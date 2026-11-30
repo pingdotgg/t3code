@@ -180,6 +180,8 @@ export const RelayManagedEndpointRuntimeConfig = Schema.Struct({
   connectorToken: TrimmedNonEmptyString,
   tunnelId: Schema.optional(TrimmedNonEmptyString),
   tunnelName: Schema.optional(TrimmedNonEmptyString),
+  uplinkUrl: Schema.optional(TrimmedNonEmptyString),
+  e2eeSupported: Schema.optional(Schema.Boolean),
 });
 export type RelayManagedEndpointRuntimeConfig = typeof RelayManagedEndpointRuntimeConfig.Type;
 
@@ -718,6 +720,16 @@ export const RelayClientEnvironmentRecord = Schema.Struct({
   label: TrimmedNonEmptyString,
   endpoint: RelayManagedEndpoint,
   linkedAt: TrimmedNonEmptyString,
+  environmentPublicKey: Schema.optional(TrimmedNonEmptyString),
+  e2eeSupported: Schema.optional(Schema.Boolean),
+  lanHints: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  liveStatus: Schema.optional(
+    Schema.Struct({
+      status: Schema.Literals(["online", "offline"]),
+      checkedAt: TrimmedNonEmptyString,
+      descriptor: Schema.optional(ExecutionEnvironmentDescriptor),
+    }),
+  ),
 });
 export type RelayClientEnvironmentRecord = typeof RelayClientEnvironmentRecord.Type;
 

@@ -8,14 +8,14 @@ import {
 const packagedPolicy: MainWindowRequestHeaderPolicy = {
   desktopOrigin: "t3code://app",
   mainWebContentsId: 42,
-  clerkFrontendApiHostname: "clerk.t3.codes",
+  relayHostname: "relay.t3.codes",
   isDevelopment: false,
 };
 
 const devPolicy: MainWindowRequestHeaderPolicy = {
   desktopOrigin: "t3code-dev://app",
   mainWebContentsId: 42,
-  clerkFrontendApiHostname: "clerk.t3.codes",
+  relayHostname: "relay.t3.codes",
   devServerOrigin: "http://devbox.internal:5733",
   isDevelopment: true,
 };
@@ -65,8 +65,11 @@ describe("RemoteRequestHeaders", () => {
     });
   });
 
-  it("preserves headers for Clerk frontend API requests", () => {
-    for (const url of ["https://clerk.t3.codes/v1/client", "https://CLERK.T3.CODES./v1/client"]) {
+  it("preserves headers for OpenConnect relay API requests", () => {
+    for (const url of [
+      "https://relay.t3.codes/oauth/token",
+      "https://RELAY.T3.CODES./oauth/token",
+    ]) {
       const headers = stripDesktopOriginHeaders(packagedPolicy, {
         url,
         webContentsId: 42,

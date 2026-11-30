@@ -9,6 +9,7 @@ import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
@@ -216,10 +217,90 @@ export function makeCloudCliOAuthConfig({
   );
 }
 
-export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
+const DEFAULT_OPENCONNECT_CLI_CLIENT_ID = "t3-cli";
 
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+export type CloudCliOAuthStrategy =
+  | {
+      readonly _tag: "Clerk";
+      readonly config: CloudCliOAuthConfig;
+    }
+  | {
+      readonly _tag: "OpenConnectDiscovery";
+      readonly relayUrl: string;
+      readonly discoveryUrl: string;
+      readonly clientId: string;
+      readonly loopbackPort: number;
+      readonly redirectUri: string;
+      readonly scopes: typeof CLOUD_CLI_OAUTH_SCOPES;
+    };
+
+function makeOptionalValueConfig(name: string, fallback: string) {
+  return Config.String(name).pipe(
+    Config.option,
+    Config.map((value) =>
+      Option.match(value, {
+        onNone: () => fallback.trim(),
+        onSome: (raw) => raw.trim(),
+      }),
+    ),
+  );
+}
+
+export const makeCloudCliOAuthStrategyConfig = Effect.fnUntraced(function* ({
+  relayUrlFallback = buildTimeRelayUrl,
+  clerkPublishableKeyFallback = buildTimeClerkPublishableKey,
+  clerkCliOAuthClientIdFallback = buildTimeClerkCliOAuthClientId,
+}: {
+  readonly relayUrlFallback?: string;
+  readonly clerkPublishableKeyFallback?: string;
+  readonly clerkCliOAuthClientIdFallback?: string;
+} = {}) {
+  const authMode = (yield* makeOptionalValueConfig(
+    "T3CODE_OPENCONNECT_AUTH_MODE",
+    "",
+  )).toLowerCase();
+  const clerkPublishableKey = yield* makeOptionalValueConfig(
+    "T3CODE_CLERK_PUBLISHABLE_KEY",
+    clerkPublishableKeyFallback,
+  );
+  const clerkClientId = yield* makeOptionalValueConfig(
+    "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
+    clerkCliOAuthClientIdFallback,
+  );
+  const openConnectClientId = yield* makeOptionalValueConfig(
+    "T3CODE_OPENCONNECT_CLI_CLIENT_ID",
+    "",
+  );
+
+  const preferOpenConnect = authMode === "openconnect" || !clerkPublishableKey || !clerkClientId;
+
+  if (!preferOpenConnect) {
+    const config = yield* makeCloudCliOAuthConfig({
+      clerkPublishableKeyFallback,
+      clerkCliOAuthClientIdFallback,
+    });
+    return { _tag: "Clerk", config } satisfies CloudCliOAuthStrategy;
+  }
+
+  const relayUrl = yield* makeRelayUrlConfig(relayUrlFallback);
+  return {
+    _tag: "OpenConnectDiscovery",
+    relayUrl,
+    discoveryUrl: `${relayUrl}/.well-known/oauth-authorization-server`,
+    clientId: openConnectClientId || clerkClientId || DEFAULT_OPENCONNECT_CLI_CLIENT_ID,
+    loopbackPort: CLOUD_CLI_OAUTH_LOOPBACK_PORT,
+    redirectUri: connectLoopbackRedirectUri(CLOUD_CLI_OAUTH_LOOPBACK_PORT),
+    scopes: CLOUD_CLI_OAUTH_SCOPES,
+  } satisfies CloudCliOAuthStrategy;
+});
+
+export const cloudCliOAuthStrategyConfig = makeCloudCliOAuthStrategyConfig();
+
+export function resolveHasCloudPublicConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  fallbackRelayUrl = buildTimeRelayUrl,
+): boolean {
+  return Boolean(normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "") ?? fallbackRelayUrl);
+}
+
+export const hasCloudPublicConfig = resolveHasCloudPublicConfig();

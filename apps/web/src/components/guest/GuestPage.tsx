@@ -188,6 +188,11 @@ const STATUS_LABEL: Record<ThreadGuestMessageStatus, string> = {
 /** Same column as the owner's timeline, so both views wrap text at the same width. */
 const LANE = "chat-content-lane px-4";
 
+const GUEST_WS_PING_INTERVAL_MS = 55_000;
+const GUEST_WS_RECONNECT_BASE_MS = 1_000;
+const GUEST_WS_RECONNECT_MAX_MS = 10_000;
+const GUEST_WS_REJECTED_CLOSE_CODES = new Set([1008, 4401, 4403, 4404]);
+
 type GuestAccess = "checking" | "session" | "name" | "none";
 
 export function GuestPage() {
@@ -259,8 +264,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the awaiting row ids to sessionStorage so a reload keeps them
   useEffect(() => writeAwaitingRowIds(stream.awaitingRowIds), [stream.awaitingRowIds]);
-  // EventSource closes for good only on a non-200 response, which the guest routes send for a
-  // missing, invalid, or ended session. Network drops reconnect on their own.
+  // Custom close codes (or EventSource closing on a non-200 response) mark the share rejected.
   const [rejected, setRejected] = useState(false);
 
   const [historyLoad, setHistoryLoad] = useState<{
@@ -294,21 +298,123 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
     if (stream.view) document.title = stream.view.title;
   }, [stream.view]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest WebSocket stream (with EventSource fallback) and closes it on cleanup
   useEffect(() => {
-    const source = new EventSource(
-      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
-    );
-    source.addEventListener("message", (message) => {
-      const event = parseGuestStreamEvent(message.data);
-      if (event === null) return;
-      dispatch(event);
-      if (event.type === "ended") source.close();
-    });
-    source.addEventListener("error", () => {
-      if (source.readyState === EventSource.CLOSED) setRejected(true);
-    });
-    return () => source.close();
+    const encodedShareId = encodeURIComponent(shareId);
+    const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${wsProtocol}//${window.location.host}${GUEST_ROUTE_PREFIX}/ws?${GUEST_SHARE_PARAM}=${encodedShareId}`;
+    const sseUrl = `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodedShareId}`;
+
+    let disposed = false;
+    let readyOnce = false;
+    let openedThisAttempt = false;
+    let readyOnCurrentAttempt = false;
+    let ended = false;
+    let rejectedByServer = false;
+    let reconnectDelayMs = GUEST_WS_RECONNECT_BASE_MS;
+    let activeSocket: WebSocket | null = null;
+    let activeSource: EventSource | null = null;
+    let pingTimer: number | null = null;
+    let reconnectTimer: number | null = null;
+
+    const clearPing = () => {
+      if (pingTimer !== null) {
+        window.clearInterval(pingTimer);
+        pingTimer = null;
+      }
+    };
+
+    const openEventSource = () => {
+      if (disposed || ended || rejectedByServer) return;
+      const source = new EventSource(sseUrl);
+      activeSource = source;
+      source.addEventListener("message", (message) => {
+        if (disposed) return;
+        const event = parseGuestStreamEvent(message.data);
+        if (event === null) return;
+        dispatch(event);
+        if (event.type === "ended") {
+          ended = true;
+          source.close();
+        }
+      });
+      source.addEventListener("error", () => {
+        if (!disposed && source.readyState === EventSource.CLOSED) {
+          rejectedByServer = true;
+          setRejected(true);
+        }
+      });
+    };
+
+    const connectWebSocket = () => {
+      if (disposed || ended || rejectedByServer) return;
+      openedThisAttempt = false;
+      readyOnCurrentAttempt = false;
+      const socket = new WebSocket(wsUrl);
+      activeSocket = socket;
+
+      socket.addEventListener("open", () => {
+        if (disposed) {
+          socket.close(1000);
+          return;
+        }
+        openedThisAttempt = true;
+        clearPing();
+        pingTimer = window.setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) socket.send("ping");
+        }, GUEST_WS_PING_INTERVAL_MS);
+      });
+
+      socket.addEventListener("message", (message) => {
+        if (disposed || typeof message.data !== "string" || message.data === "pong") return;
+        const event = parseGuestStreamEvent(message.data);
+        if (event === null) return;
+        readyOnce = true;
+        readyOnCurrentAttempt = true;
+        reconnectDelayMs = GUEST_WS_RECONNECT_BASE_MS;
+        dispatch(event);
+        if (event.type === "ended") {
+          ended = true;
+          socket.close(1000);
+        }
+      });
+
+      socket.addEventListener("close", (event) => {
+        clearPing();
+        if (activeSocket === socket) activeSocket = null;
+        if (disposed || ended || rejectedByServer) return;
+        if (GUEST_WS_REJECTED_CLOSE_CODES.has(event.code)) {
+          rejectedByServer = true;
+          setRejected(true);
+          return;
+        }
+        // Fall back to SSE if WS never became ready on first load, or if the edge upgraded (101)
+        // and closed before the host delivered a stream event (e.g. share revoked/expired).
+        if (!readyOnce || (openedThisAttempt && !readyOnCurrentAttempt)) {
+          openEventSource();
+          return;
+        }
+        const delay = reconnectDelayMs;
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, GUEST_WS_RECONNECT_MAX_MS);
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          connectWebSocket();
+        }, delay);
+      });
+    };
+
+    connectWebSocket();
+
+    return () => {
+      disposed = true;
+      clearPing();
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      activeSocket?.close(1000);
+      activeSource?.close();
+    };
   }, [shareId]);
 
   if (stream.ended || (rejected && stream.view !== null)) {

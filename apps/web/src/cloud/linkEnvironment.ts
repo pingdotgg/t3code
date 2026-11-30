@@ -181,10 +181,14 @@ function endpointOrigin(httpBaseUrl: string) {
 
 const MANAGED_ENDPOINT_PROVIDER_KIND =
   "cloudflare_tunnel" satisfies RelayManagedEndpointProviderKind;
+const MANAGED_ENDPOINT_PROVIDER_KINDS: ReadonlySet<RelayManagedEndpointProviderKind> = new Set([
+  "cloudflare_tunnel",
+  "t3_relay",
+]);
 
 function ensureLinkedEnvironmentMatches(input: {
   readonly expectedEnvironmentId: string;
-  readonly expectedProviderKind: RelayManagedEndpointProviderKind;
+  readonly expectedProviderKinds: ReadonlySet<RelayManagedEndpointProviderKind>;
   readonly link: RelayEnvironmentLinkResponse;
 }): Effect.Effect<void, CloudEnvironmentLinkError> {
   if (input.link.environmentId !== input.expectedEnvironmentId) {
@@ -192,7 +196,7 @@ function ensureLinkedEnvironmentMatches(input: {
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-  if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
+  if (!input.expectedProviderKinds.has(input.link.endpoint.providerKind)) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });
@@ -472,7 +476,9 @@ export const linkEnvironmentToCloud: (input: {
     );
   yield* ensureLinkedEnvironmentMatches({
     expectedEnvironmentId: input.target.environmentId,
-    expectedProviderKind: providerKind,
+    expectedProviderKinds: managedTunnelsEnabled
+      ? MANAGED_ENDPOINT_PROVIDER_KINDS
+      : new Set([PUBLISH_ONLY_PROVIDER_KIND]),
     link,
   });
 

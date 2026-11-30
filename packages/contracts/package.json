@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/contracts",
-  "version": "0.1.13-pr.16076.36",
+  "version": "0.1.13-pr.16076.37",
   "private": true,
   "files": [
     "dist"
@@ -18,6 +18,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./openconnect": {
+      "types": "./src/openconnect.ts",
+      "import": "./src/openconnect.ts"
     }
   },
   "scripts": {

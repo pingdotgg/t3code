@@ -343,5 +343,72 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.lengthOf(tokenRequests(server.requests), 1);
       }),
     );
+
+    it.effect(
+      "discovers OpenConnect OAuth endpoints from T3CODE_RELAY_URL without Clerk keys",
+      () =>
+        Effect.gen(function* () {
+          const requests: Array<string> = [];
+          const openConnectHttp = Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.sync(() => {
+                requests.push(request.url);
+                if (
+                  request.url ===
+                  "https://openconnect.example.test/.well-known/oauth-authorization-server"
+                ) {
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    Response.json({
+                      issuer: "https://openconnect.example.test",
+                      authorization_endpoint: "https://openconnect.example.test/oauth/authorize",
+                      token_endpoint: "https://openconnect.example.test/oauth/token",
+                      device_authorization_endpoint:
+                        "https://openconnect.example.test/oauth/device_authorization",
+                    }),
+                  );
+                }
+                if (request.url === "https://openconnect.example.test/oauth/device_authorization") {
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    new Response(DEVICE_AUTHORIZATION_BODY, { status: 200 }),
+                  );
+                }
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(tokenGranted.body, {
+                    status: tokenGranted.status,
+                    headers: { "content-type": "application/json" },
+                  }),
+                );
+              }),
+            ),
+          );
+
+          const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+            Effect.provide(
+              Layer.merge(
+                openConnectHttp,
+                ConfigProvider.layer(
+                  ConfigProvider.fromEnv({
+                    env: { T3CODE_RELAY_URL: "https://openconnect.example.test" },
+                  }),
+                ),
+              ),
+            ),
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust(Duration.seconds(5));
+          const { token } = yield* Fiber.join(fiber);
+
+          assert.equal(token.accessToken, "access-token-1");
+          assert.deepEqual(requests, [
+            "https://openconnect.example.test/.well-known/oauth-authorization-server",
+            "https://openconnect.example.test/oauth/device_authorization",
+            "https://openconnect.example.test/oauth/token",
+          ]);
+        }),
+    );
   },
 );

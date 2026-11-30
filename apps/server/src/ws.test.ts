@@ -3319,3 +3319,135 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
+
+it.live(
+  "t3-rpc-v2 negotiates subprotocol, authenticates via first-frame OpenConnectWsFirstFrameAuth, and closes 4401 on invalid auth",
+  () =>
+    Effect.gen(function* () {
+      const firstSeenUrl = yield* Deferred.make<string>();
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ServerBrowser.ServerBrowser)({
+          profileReporter: Effect.succeed(() => Effect.void),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          authenticateWebSocketUpgrade: (request) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(firstSeenUrl, request.url);
+              const parsed = new URL(request.url, "http://127.0.0.1");
+              if (
+                parsed.searchParams.get("wsTicket") === "valid-v2-ticket" &&
+                parsed.searchParams.get("dpop") === "valid-v2-dpop"
+              ) {
+                return {
+                  sessionId: AuthSessionId.make("v2-session"),
+                  subject: "cloud-connect",
+                  method: "bearer-access-token" as const,
+                  scopes: [AuthOrchestrationReadScope],
+                };
+              }
+              return yield* new EnvironmentAuth.ServerAuthInvalidCredentialError({
+                diagnostic: "bad v2 ticket",
+              });
+            }),
+        }),
+        Layer.mock(SessionStore.SessionStore)({
+          cookieName: "v2-test",
+          legacyCookieName: undefined,
+          markConnected: () => Effect.void,
+          markDisconnected: () => Effect.void,
+          awaitInvalidation: () => Effect.never,
+        }),
+        Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(VcsProcess.VcsProcess)({
+          run: () => Effect.die("unused"),
+        }),
+        ProviderInstallationGate.layer,
+        FetchHttpClient.layer,
+      );
+      const context = yield* Layer.build(
+        HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, {
+              host: "127.0.0.1",
+              port: 0,
+            }),
+          ),
+          Layer.provide(services),
+          Layer.provide(layerConfigSources),
+        ),
+      );
+      const server = Context.get(context, HttpServer.HttpServer);
+      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+
+      // 1. Valid first-frame auth succeeds and keeps t3-rpc-v2 subprotocol open
+      const validSocket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+              "t3-rpc-v2",
+              { origin: "t3code://app" },
+            ),
+        ),
+        (socket) => Effect.sync(() => socket.terminate()),
+      );
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            validSocket.once("open", resolve);
+            validSocket.once("error", reject);
+          }),
+      );
+      assert.equal(validSocket.protocol, "t3-rpc-v2");
+      validSocket.send(
+        JSON.stringify({
+          type: "t3_ws_auth_v2",
+          wsTicket: "valid-v2-ticket",
+          dpop: "valid-v2-dpop",
+        }),
+      );
+      const seenUrl = yield* Deferred.await(firstSeenUrl);
+      assert.include(seenUrl, "wsTicket=valid-v2-ticket");
+      assert.include(seenUrl, "dpop=valid-v2-dpop");
+
+      // 2. Invalid first-frame auth closes with 4401
+      const badSocket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+              "t3-rpc-v2",
+              { origin: "t3code://app" },
+            ),
+        ),
+        (socket) => Effect.sync(() => socket.terminate()),
+      );
+      const closeCode = yield* Effect.promise(
+        () =>
+          new Promise<number>((resolve, reject) => {
+            badSocket.once("open", () => {
+              badSocket.send(
+                JSON.stringify({
+                  type: "t3_ws_auth_v2",
+                  wsTicket: "wrong-ticket",
+                }),
+              );
+            });
+            badSocket.once("close", (code) => resolve(code));
+            badSocket.once("error", reject);
+          }),
+      );
+      assert.equal(closeCode, 4401);
+    }).pipe(Effect.scoped),
+);

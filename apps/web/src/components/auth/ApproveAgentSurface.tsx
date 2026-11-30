@@ -1,4 +1,3 @@
-import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import {
@@ -11,12 +10,11 @@ import * as Schema from "effect/Schema";
 import { msg, T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useCloudAuth } from "../../cloud/openConnectAuth";
 import { m } from "../../i18n/messages";
 
-import { isElectron } from "../../env";
 import { runConnectMcpApproval } from "../../state/connectMcpApproval";
-import { resolveClerkSignInProps } from "../clerk/authRedirect";
-import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { useAuthLoadFailed, useRetryAuthLoad } from "./authLoadFailure";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
@@ -89,17 +87,16 @@ export function ApproveAgentSurface() {
   const [transport] = useState(() =>
     environmentId === null ? null : connectTransport(environmentId, setEnvironment),
   );
-  const clerk = useClerk();
-  const { isLoaded, isSignedIn } = useAuth();
-  const loadFailed = useClerkLoadFailed();
+  const { isLoaded, isSignedIn, openSignIn: openAuthSignIn, signOut } = useCloudAuth();
+  const loadFailed = useAuthLoadFailed();
+  const retryLoad = useRetryAuthLoad();
   const session = useAtomValue(managedRelaySessionAtom);
   const signInOpened = useRef(false);
 
-  const openSignIn = () =>
-    clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
+  const openSignIn = () => openAuthSignIn();
   const openSignInOnLoad = useEffectEvent(openSignIn);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens Clerk sign-in once Clerk has loaded and nobody is signed in
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens OpenConnect sign-in once auth has loaded and nobody is signed in
   useEffect(() => {
     if (!isLoaded || isSignedIn || signInOpened.current || framed) return;
     signInOpened.current = true;
@@ -131,7 +128,7 @@ export function ApproveAgentSurface() {
         description={gt("T3 Connect sign-in did not load. Check your connection, then try again.")}
       >
         <div className="mt-6">
-          <Button type="button" onClick={retryClerkLoad}>
+          <Button type="button" onClick={retryLoad}>
             <T>Retry sign-in</T>
           </Button>
         </div>
@@ -191,7 +188,7 @@ export function ApproveAgentSurface() {
           <Button
             size="sm"
             variant="link"
-            onClick={() => void clerk.signOut({ redirectUrl: window.location.href })}
+            onClick={() => void signOut({ redirectUrl: window.location.href })}
             type="button"
           >
             <T>Use another account</T>

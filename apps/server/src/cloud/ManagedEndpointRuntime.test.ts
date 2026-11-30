@@ -1,6 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Binds an ephemeral local HTTP server for uplink handshake tests.
+import * as NodeHttp from "node:http";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -22,7 +26,14 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import {
+  HttpClient,
+  HttpClientResponse,
+  HttpRouter,
+  HttpServer,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as RelayClient from "@t3tools/shared/relayClient";
 
@@ -1576,6 +1587,110 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(yield* Queue.take(spawned)).toBe("2026.9.3");
       yield* Deferred.succeed(releaseInstall, undefined);
       expect(yield* Queue.take(spawned)).toBe(RelayClient.CLOUDFLARED_VERSION);
+    }),
+  );
+
+  it.effect("delegates t3_relay configs to EdgeTunnelUplink without spawning cloudflared", () =>
+    Effect.gen(function* () {
+      let spawnCount = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.sync(() => {
+          spawnCount += 1;
+          return makeHandle({ pid: 99, onKill: () => {} });
+        }),
+      );
+      const authHeader = yield* Deferred.make<string | undefined>();
+      const helloFrameReceived = yield* Deferred.make<void>();
+      const uplinkServerRoute = HttpRouter.add(
+        "GET",
+        "/v2/uplink/env-t3-relay",
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest;
+          yield* Deferred.succeed(authHeader, req.headers.authorization);
+          const socket = yield* req.upgrade;
+          const reader = yield* socket.reader;
+          yield* reader.pull;
+          yield* Deferred.succeed(helloFrameReceived, undefined);
+          return yield* Effect.never;
+        }).pipe(
+          Effect.scoped,
+          Effect.orElseSucceed(() => HttpServerResponse.empty()),
+        ),
+      );
+      const serverLayer = HttpRouter.serve(uplinkServerRoute, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(
+        Layer.provideMerge(
+          NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
+        ),
+      );
+
+      const store = new Map<string, Uint8Array>();
+      const secretStoreLayer = Layer.mock(ServerSecretStore.ServerSecretStore)({
+        get: (name) => Effect.sync(() => Option.fromNullishOr(store.get(name))),
+        set: (name, value) =>
+          Effect.sync(() => {
+            store.set(name, new Uint8Array(value));
+          }),
+        create: (name, value) =>
+          Effect.sync(() => {
+            store.set(name, new Uint8Array(value));
+          }),
+        remove: (name) =>
+          Effect.sync(() => {
+            store.delete(name);
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const httpServer = yield* HttpServer.HttpServer;
+        const port = (httpServer.address as { readonly port: number }).port;
+        const runtime = yield* buildCloudManagedEndpointRuntime(
+          spawner,
+          layerRelayClientAvailable,
+          unusedHttpClient,
+          secretStoreLayer,
+        );
+
+        const status = yield* runtime.applyConfig(
+          {
+            providerKind: "t3_relay",
+            connectorToken: "oc_env_token_123",
+            tunnelName: "abc123.env.example.com",
+            uplinkUrl: `ws://127.0.0.1:${port}/v2/uplink/env-t3-relay`,
+            e2eeSupported: true,
+          },
+          {
+            localOrigin: `http://127.0.0.1:${port}`,
+            descriptor: {
+              environmentId: EnvironmentId.make("env-t3-relay"),
+              label: "Edge Uplink Test",
+              platform: { os: "darwin", arch: "arm64" },
+              serverVersion: "0.1.0-test",
+              capabilities: { repositoryIdentity: true },
+            },
+          },
+        );
+
+        expect(status).toEqual({
+          status: "running",
+          providerKind: "t3_relay",
+          tunnelName: "abc123.env.example.com",
+        });
+        expect(spawnCount).toBe(0);
+        expect(yield* Deferred.await(authHeader)).toBe("Bearer oc_env_token_123");
+        yield* Deferred.await(helloFrameReceived);
+
+        const facts = yield* runtime.inspectConnector;
+        expect(facts?.protocol).toBe("edge_ws");
+        expect(facts?.origin).toBe(`http://127.0.0.1:${port}`);
+        expect(facts?.hostname).toBe("abc123.env.example.com");
+
+        const stopped = yield* runtime.applyConfig(null);
+        expect(stopped).toEqual({ status: "disabled" });
+        expect(yield* runtime.inspectConnector).toBeNull();
+      }).pipe(Effect.provide(serverLayer));
     }),
   );
 });

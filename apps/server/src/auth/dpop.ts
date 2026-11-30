@@ -2,6 +2,7 @@ import {
   type DpopVerificationFailureCode as DpopVerificationFailureCodeType,
   verifyDpopProof,
 } from "@t3tools/shared/dpop";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import type { DpopFailureReason } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -20,6 +21,89 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 export const DPOP_REPLAY_MARKER_PREFIX = "dpop-proof-";
+
+function firstHeaderValue(value: string | undefined): string | undefined {
+  const first = value?.split(",")[0]?.trim();
+  return first && first.length > 0 ? first : undefined;
+}
+
+function readPeerAddress(request: HttpServerRequest.HttpServerRequest): string | null {
+  const fromRequest =
+    request.remoteAddress && Option.isSome(request.remoteAddress)
+      ? request.remoteAddress.value
+      : undefined;
+  const source = request.source;
+  const fromSource =
+    source && typeof source === "object"
+      ? ((
+          source as {
+            readonly remoteAddress?: string | null;
+            readonly socket?: {
+              readonly remoteAddress?: string | null;
+            };
+          }
+        ).socket?.remoteAddress ??
+        (
+          source as {
+            readonly remoteAddress?: string | null;
+          }
+        ).remoteAddress)
+      : undefined;
+  const raw = fromRequest ?? fromSource;
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return trimmed.startsWith("::ffff:") ? trimmed.slice("::ffff:".length) : trimmed;
+}
+
+function parseForwardedHost(raw: string | undefined): string | null {
+  const value = firstHeaderValue(raw);
+  if (!value || /[\s/\\?#@]/u.test(value)) {
+    return null;
+  }
+  const parsed = URL.parse(`http://${value}`);
+  if (!parsed || parsed.username !== "" || parsed.password !== "" || !parsed.hostname) {
+    return null;
+  }
+  return value;
+}
+
+export function resolveDpopRequestUrl(
+  request: HttpServerRequest.HttpServerRequest,
+): Option.Option<URL> {
+  const base = requestUrl(request);
+  if (Option.isNone(base)) {
+    return base;
+  }
+  const peerAddress = readPeerAddress(request);
+  const fromTrustedLoopback =
+    peerAddress !== null
+      ? isLocalLoopbackHost(peerAddress)
+      : isLocalLoopbackHost(base.value.hostname);
+  if (!fromTrustedLoopback) {
+    return base;
+  }
+  const forwardedHost = parseForwardedHost(request.headers["x-forwarded-host"]);
+  const forwardedProto = firstHeaderValue(request.headers["x-forwarded-proto"])?.toLowerCase();
+  const hasValidForwardedProto = forwardedProto === "http" || forwardedProto === "https";
+  if (!forwardedHost && !hasValidForwardedProto) {
+    return base;
+  }
+  const resolved = new URL(base.value.href);
+  if (hasValidForwardedProto) {
+    resolved.protocol = `${forwardedProto}:`;
+  }
+  if (forwardedHost) {
+    // WHATWG URL retains the old port when assigning `host` without a port.
+    resolved.port = "";
+    resolved.host = forwardedHost;
+  }
+  return Option.some(resolved);
+}
 
 const mapDpopFailureReason = (code: DpopVerificationFailureCodeType): DpopFailureReason => {
   switch (code) {
@@ -62,7 +146,7 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
   readonly expectedAccessToken?: string;
 }) {
   const proof = input.proof ?? input.request.headers.dpop;
-  const url = requestUrl(input.request);
+  const url = resolveDpopRequestUrl(input.request);
   if (Option.isNone(url)) {
     return yield* new ServerAuthInvalidCredentialError({
       diagnostic: "Invalid DPoP request URL.",

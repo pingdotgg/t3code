@@ -156,3 +156,9 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+
+export const OPENCONNECT_AUTH_GET_STATE_CHANNEL = "desktop:openconnect-auth-get-state";
+export const OPENCONNECT_AUTH_SIGN_IN_CHANNEL = "desktop:openconnect-auth-sign-in";
+export const OPENCONNECT_AUTH_GET_TOKEN_CHANNEL = "desktop:openconnect-auth-get-token";
+export const OPENCONNECT_AUTH_SIGN_OUT_CHANNEL = "desktop:openconnect-auth-sign-out";
+export const OPENCONNECT_AUTH_STATE_CHANGE_CHANNEL = "desktop:openconnect-auth-state-change";

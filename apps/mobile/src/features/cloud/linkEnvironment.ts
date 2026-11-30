@@ -54,6 +54,13 @@ const isEnvironmentCloudApiError = Schema.is(
 
 // Live Activities need only agent activity, so a phone never starts a tunnel on the host.
 const PUBLISH_ONLY_PROVIDER_KIND = "manual" satisfies RelayManagedEndpointProviderKind;
+const MANAGED_ENDPOINT_PROVIDER_KINDS: ReadonlySet<RelayManagedEndpointProviderKind> = new Set([
+  "cloudflare_tunnel",
+  "t3_relay",
+]);
+const PUBLISH_ONLY_PROVIDER_KINDS: ReadonlySet<RelayManagedEndpointProviderKind> = new Set([
+  PUBLISH_ONLY_PROVIDER_KIND,
+]);
 
 function cloudEnvironmentLinkError(
   message: string,
@@ -143,9 +150,9 @@ function endpointOrigin(httpBaseUrl: string) {
   };
 }
 
-function ensureLinkedEnvironmentMatches(input: {
+export function ensureLinkedEnvironmentMatches(input: {
   readonly expectedEnvironmentId: string;
-  readonly expectedProviderKind: RelayManagedEndpointProviderKind;
+  readonly managedTunnelsEnabled: boolean;
   readonly link: RelayEnvironmentLinkResponseType;
 }): Effect.Effect<void, CloudEnvironmentLinkError> {
   if (input.link.environmentId !== input.expectedEnvironmentId) {
@@ -153,7 +160,10 @@ function ensureLinkedEnvironmentMatches(input: {
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-  if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
+  const allowedProviderKinds = input.managedTunnelsEnabled
+    ? MANAGED_ENDPOINT_PROVIDER_KINDS
+    : PUBLISH_ONLY_PROVIDER_KINDS;
+  if (!allowedProviderKinds.has(input.link.endpoint.providerKind)) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });
@@ -221,7 +231,7 @@ const CLOUD_LINK_REQUEST_TIMEOUT_MS = 60_000;
 /** Links the supervised environment, signing its requests with this device's own credential. */
 export const linkEnvironmentToCloudWithPreference = Effect.fn(
   "linkEnvironment.linkEnvironmentToCloudWithPreference",
-)(function* (input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean }) {
+)(function* (input: { readonly accessToken: string; readonly liveActivitiesEnabled: boolean }) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
   if (Option.isNone(prepared)) {
@@ -262,7 +272,7 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
   const liveActivitiesEnabled = input.liveActivitiesEnabled;
   const challenge = yield* relayClient
     .createEnvironmentLinkChallenge({
-      clerkToken: input.clerkToken,
+      clerkToken: input.accessToken,
       payload: {
         notificationsEnabled: true,
         liveActivitiesEnabled,
@@ -298,7 +308,7 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
   );
   const link = yield* relayClient
     .linkEnvironment({
-      clerkToken: input.clerkToken,
+      clerkToken: input.accessToken,
       payload: {
         deviceId,
         proof,
@@ -312,7 +322,7 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
     );
   yield* ensureLinkedEnvironmentMatches({
     expectedEnvironmentId: environmentId,
-    expectedProviderKind: PUBLISH_ONLY_PROVIDER_KIND,
+    managedTunnelsEnabled: false,
     link,
   });
 

@@ -1,27 +1,30 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { resolveCloudPublicConfig } from "./publicConfig";
+import {
+  hasCloudPublicConfig,
+  resolveCloudPublicConfig,
+  resolveCloudRedirectUri,
+  resolveCloudUrlScheme,
+} from "./publicConfig";
+
+const mockConstants = vi.hoisted(() => ({
+  expoConfig: {
+    scheme: ["t3code-dev", "mncode-dev"] as string | string[] | undefined,
+    extra: {} as Record<string, unknown>,
+  },
+}));
 
 vi.mock("expo-constants", () => ({
-  default: {
-    expoConfig: {
-      extra: {},
-    },
-  },
+  default: mockConstants,
 }));
 
 describe("resolveCloudPublicConfig", () => {
   it("rejects an insecure relay URL", () => {
     expect(
       resolveCloudPublicConfig({
-        clerk: { publishableKey: "pk_test_example", jwtTemplate: "t3-relay" },
         relay: { url: "http://relay.example.test" },
       }),
     ).toEqual({
-      clerk: {
-        publishableKey: "pk_test_example",
-        jwtTemplate: "t3-relay",
-      },
       relay: {
         url: null,
       },
@@ -32,4 +35,42 @@ describe("resolveCloudPublicConfig", () => {
       },
     });
   });
+
+  it("enables cloud config whenever a secure relay URL is configured", () => {
+    mockConstants.expoConfig.extra = {
+      relay: { url: "https://relay.example.test" },
+    };
+    expect(hasCloudPublicConfig()).toBe(true);
+
+    mockConstants.expoConfig.extra = {};
+    expect(hasCloudPublicConfig()).toBe(false);
+  });
+});
+
+describe("resolveCloudUrlScheme & resolveCloudRedirectUri", () => {
+  it.each([
+    { scheme: ["t3code-dev", "mncode-dev"], expected: "t3code-dev" },
+    { scheme: ["t3code-preview", "mncode-preview"], expected: "t3code-preview" },
+    { scheme: ["t3code", "mncode"], expected: "t3code" },
+    { scheme: ["mncode-dev", "t3code-dev"], expected: "mncode-dev" },
+    { scheme: "mncode", expected: "mncode" },
+  ])("resolves parameterized scheme $expected", ({ scheme, expected }) => {
+    expect(resolveCloudUrlScheme({ scheme })).toBe(expected);
+    expect(resolveCloudRedirectUri({ scheme })).toBe(`${expected}://auth/callback`);
+  });
+
+  it.each([
+    { appVariant: "development", expected: "t3code-dev" },
+    { appVariant: "preview", expected: "t3code-preview" },
+    { appVariant: "production", expected: "t3code" },
+    { appVariant: undefined, expected: "t3code" },
+  ])(
+    "falls back by APP_VARIANT ($appVariant -> $expected) when scheme is omitted",
+    ({ appVariant, expected }) => {
+      expect(resolveCloudUrlScheme({ scheme: undefined, extra: { appVariant } })).toBe(expected);
+      expect(resolveCloudRedirectUri({ scheme: undefined, extra: { appVariant } })).toBe(
+        `${expected}://auth/callback`,
+      );
+    },
+  );
 });

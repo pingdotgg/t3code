@@ -118,7 +118,8 @@ Most code changes do not need an internal documentation change. Agents can read 
 - `apps/web` - React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/marketing` is the site.
 - `packages/contracts` - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
 - `packages/shared` - shared runtime utils, subpath exports, no barrel.
-- `packages/client-runtime` - client connection and domain state shared by web and mobile (including `@t3tools/client-runtime/state/bots`).
+- `packages/client-runtime` - client connection and domain state shared by web and mobile (including `@t3tools/client-runtime/state/bots` and OpenConnect `t3-rpc-v2` blind-E2EE client transport in `src/rpc/e2eeSocket.ts`).
+- `infra/openconnect` - 100% Cloudflare-native open-source relay & auth Worker (`AuthCore`, `UserVaultDO`, Hibernatable WS `EnvironmentEdgeDO`, D1 index `migrations/d1/0001_global_index.sql`), replacing Clerk across web, desktop, and mobile.
 - `.repos/` - vendored read-only references. Never edit or import from them (`vpr sync:repos` updates them; if sparse-checked-out, read via `git show origin/main:.repos/<path>`).
 
 ### Internal docs by area

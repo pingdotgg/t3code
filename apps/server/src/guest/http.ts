@@ -24,6 +24,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Multipart } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
@@ -212,6 +214,59 @@ const streamRoute = HttpRouter.add(
   }),
 );
 
+const wsRoute = HttpRouter.add(
+  "GET",
+  `${GUEST_ROUTE_PREFIX}/ws`,
+  Effect.gen(function* () {
+    const guestShares = yield* GuestShareService;
+    return yield* guestShares.stream(yield* sessionToken).pipe(
+      Effect.flatMap((events) =>
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const socket = yield* request.upgrade;
+          const reader = yield* socket.reader;
+          const writer = yield* socket.writer;
+          const writeEvents = events.pipe(
+            Stream.mapEffect((event) =>
+              encodeStreamEvent(event).pipe(
+                Effect.matchEffect({
+                  onFailure: () =>
+                    Effect.logWarning("Dropped a stream event that failed to encode."),
+                  onSuccess: (json) => writer.write(json),
+                }),
+              ),
+            ),
+            Stream.runDrain,
+            Effect.andThen(writer.write(new Socket.CloseEvent(1000))),
+          );
+          const isPingFrame = (frame: string | Uint8Array): boolean =>
+            frame === "ping" ||
+            (frame instanceof Uint8Array &&
+              frame.byteLength === 4 &&
+              frame[0] === 0x70 &&
+              frame[1] === 0x69 &&
+              frame[2] === 0x6e &&
+              frame[3] === 0x67);
+          const readFrames = Effect.forever(
+            reader.pull.pipe(
+              Effect.flatMap((frames) =>
+                Effect.forEach(
+                  frames,
+                  (frame) => (isPingFrame(frame) ? writer.write("pong") : Effect.void),
+                  { discard: true },
+                ),
+              ),
+            ),
+          );
+          yield* Effect.raceFirst(writeEvents, readFrames).pipe(Effect.ignore);
+          return HttpServerResponse.empty();
+        }).pipe(Effect.scoped),
+      ),
+      Effect.catchTags({ GuestShareAccessError: errorResponse }),
+    );
+  }),
+);
+
 // Lets a returning guest skip the name form when this browser already joined the share.
 const sessionRoute = HttpRouter.add(
   "GET",
@@ -357,6 +412,7 @@ export const layer = Layer.mergeAll(
   sessionRoute,
   submitRoute,
   streamRoute,
+  wsRoute,
   renderRoute,
   itemRoute,
   historyRoute,

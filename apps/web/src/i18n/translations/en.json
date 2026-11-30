@@ -1607,6 +1607,7 @@
   "e7018d0e5c5f7d75": "Could not export DPoP public key.",
   "56700638f4a38b40": "Generated DPoP public key is invalid.",
   "33fdee6fc52c06c6": "Could not import DPoP private key.",
+  "5054e58dc04a4173": "Could not acquire DPoP key lock.",
   "87338da304e4dd3e": "Could not load DPoP proof key.",
   "b2ee6fa8c91540d0": "Could not sign DPoP proof.",
   "73234ec7fb238593": "Could not check relay client availability.",
@@ -1636,6 +1637,29 @@
   "20732c0363a295a8": "Could not obtain environment link proof: {detail}",
   "78bf018d20589722": "Could not configure environment relay access.",
   "a5e3ff0d1a60b766": "Could not configure environment relay access: {detail}",
+  "b92cc3b6679d854a": "OpenConnect is not configured.",
+  "a9d370d05ad6f5f1": "Invalid bootstrap token.",
+  "5d38cd3bf25bccfe": "An owner account is already initialized. Sign in instead.",
+  "01a9a849fb79afc5": "An invite code is required to create an account.",
+  "4fc47b0e1e791e47": "Invalid or expired invite code.",
+  "c561ca0c9fe2fb1d": "This passkey is not registered for this relay. Try another passkey or sign-in method.",
+  "3ebf09e36f3401ea": "Passkey verification failed. Try again.",
+  "233587c5b021dc94": "Invalid email or recovery code.",
+  "6510bc896cd16f3f": "Verification timed out. Please try again.",
+  "b7ed857ae4e3a9d0": "Could not load desktop session.",
+  "e5d54a0b79bdb618": "Could not connect to OpenConnect.",
+  "b27e256eea29c823": "Relay URL is not configured.",
+  "e5b378629863e0e0": "Could not start passkey sign-in.",
+  "ca4719c24b559c1f": "Invalid passkey login options.",
+  "b69900fda6875f48": "Passkey was not recognized.",
+  "4a346f0ba68500b9": "Passkey verification failed.",
+  "a3eba63865538fd5": "Missing session token from OpenConnect.",
+  "bd6fb7fd65dd7a09": "Passkey sign-in failed.",
+  "fd606fadd9d5850a": "Could not start passkey registration.",
+  "9deb0363101253ba": "Invalid passkey registration options.",
+  "959c7680962941b4": "Primary Passkey",
+  "af0d37b8adbf5626": "Passkey registration failed.",
+  "9da1b9f9ee8676dd": "Recovery code verification failed.",
   "f114d7eeba92999a": "T3 Connect timed out. Try again.",
   "579aa59f3ebfa0f5": "Could not reach T3 Connect. Check your network.",
   "5d3727cbd7242151": "T3 Connect is unavailable. Try again.",
@@ -3366,6 +3390,85 @@
   "49e3cf16b3ac3e5f": "Access",
   "9699d255b374e215": "What it may do",
   "86f5769278f5fa4d": "Beyond read only, it can start, message and stop threads, and none of them can run with more than the mode you pick.",
+  "8ce90793d1015f97": "approvals",
+  "a9c225799aa20802": "input requests",
+  "d0b0ade1000b6c5d": "completions",
+  "f07ee6ffaf8be1d6": "failures",
+  "4ada07b086207850": "Push notifications are disabled on this device.",
+  "27cad68c16d8319e": "Alerts enabled for {alerts}.",
+  "8a6c4a16bbe525fd": "Push notifications are enabled, but no alert types are selected.",
+  "8ad69907267e0025": "Update time unavailable",
+  "f3dccf6e19d563c4": "Updated {date}",
+  "91006c3879ec381d": "{label}: On",
+  "eb07bd6db4bff025": "{label}: Off",
+  "83f75e4112dc53c0": "Push notifications",
+  "9136f66277655b85": "Live Activities",
+  "ad468960fdd08480": "Loading mobile clients",
+  "3647d568e852c86d": "Mobile clients",
+  "943d150a9045394c": "Mobile devices that get notifications from your environments.",
+  "fe4e834cd36123fe": "No mobile clients",
+  "3260726e13a6882b": "Install T3 Code on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
+  "de111af2fe5653a6": "Could not load mobile clients",
+  "bf5e60dd258d2e17": "Could not load passkeys.",
+  "e28a1bada2f4955b": "Passkey removed",
+  "0eadeaa906c60079": "Could not remove passkey",
+  "c91d43ec9f73c638": "Account deleted",
+  "885744eeb1ffb715": "Could not delete account",
+  "edaebeea1915f9c1": "Account",
+  "30b44e9cc10e2917": "Manage your OpenConnect identity, passkeys, and session.",
+  "40dc3a94fef381e7": "Added {date}",
+  "c0470bb0775ac73c": "Last used {date}",
+  "00c7f45eaaafa45a": "Account sections",
+  "78a1a02732fc74e8": "Sign out",
+  "331d35dea790c645": "Passkeys",
+  "e8327dd81211ca4e": "Registered passkeys for signing in to this account.",
+  "dca61fc48485631e": "Loading passkeys…",
+  "c74b5ac3288dd5c5": "No passkeys registered.",
+  "111a44209dc6e701": "Remove",
+  "5192478c86d5d047": "Delete account",
+  "ed14d3070673f2c9": "Permanently remove this OpenConnect account and revoke linked devices.",
+  "865f527bc2f2f1a4": "Confirm account deletion",
+  "ae0559288056a209": "All passkeys, OAuth links, mobile device registrations, and T3 Connect environment links on this account will be deleted.",
+  "8d01ed931a4c5812": "Deleting…",
+  "dca7952cd131b123": "T3 Connect account",
+  "893bb44a7b9c9094": "Refresh",
+  "b8cc144aeaae0c18": "Could not create passkey account.",
+  "58817f632b444f92": "Invalid recovery code.",
+  "e28e5eb8f878f074": "you@example.com",
+  "72fcd24abd213e79": "Your name",
+  "25d31215fa4ccd0f": "Owner bootstrap token",
+  "f12715ed92481605": "Invite code",
+  "ba23c6144d4cfcbb": "XXXX-XXXX",
+  "400dbef6d82904cd": "Create T3 Connect account",
+  "971302b3eeb5e951": "Use a recovery code",
+  "17e626c7b23f9992": "Save your recovery codes",
+  "6fa695d3a822bb9e": "Sign in to T3 Connect",
+  "7eb8ae2a4c288256": "Email or passkey",
+  "dc282d0e587771e7": "Sign in with passkey",
+  "25e5fbe77d7cc75c": "or",
+  "7d495961136154b2": [
+    "Continue with ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8450121ebdfa1dae": "Create account",
+  "3075e19443ed7681": "Use recovery code",
+  "ee21fef822c4f18b": "Display name",
+  "effdcd633af15789": "Email",
+  "88d30ce3d1bf98f4": "Bootstrap token",
+  "6dd9c9e04f862c07": "Invite code",
+  "f836829945f935b6": "Create passkey",
+  "8ccb457223c43434": "Already have an account? Sign in",
+  "54aefebcb8eb8532": "Recovery code",
+  "878442366e85619e": "Verify recovery code",
+  "1401a820a6a4dae5": "Back to passkey sign-in",
+  "6b13fbba8a099ded": "Store these one-time recovery codes in a safe place. Each code can sign you in once if you lose access to your passkeys, and they will not be shown again.",
+  "e7588632064e0364": "Copied",
+  "0c4a579020915cfe": "Copy codes",
+  "7ac4455553fe632a": "Continue",
   "4f3982f640dfed5b": "This link adds a backend to this browser. Continue only if you trust it.",
   "41b32a424841adb7": "This pairing link has an invalid backend host.",
   "ec2a82b05e616aa0": "This pairing link is missing its backend host or token.",
@@ -3407,6 +3510,133 @@
   "984c25ffcae69300": "Add backend",
   "08570ee0982df89d": "Pairing...",
   "3bbae7c96b6cbfc3": "Open app",
+  "5d138bbbce733537": "T3 Connect settings",
+  "ff2d5256c7b57d7f": "It's no longer on your T3 Connect account.",
+  "fba00de8e861f8c1": "T3 Connect settings",
+  "83a0e763474f61be": [
+    "Remove ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " from this device?"
+  ],
+  "e4881cc289fa945c": "This forgets its pairing, credentials, and cached threads here.",
+  "c6e67d2a213f4e8d": [
+    "It stays on your T3 Connect account and keeps its host space. Deregister it in",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " to free it."
+  ],
+  "221ad7ff2e9f5452": [
+    "This doesn't change your T3 Connect account. To deregister it there, use",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "3bd17825c03a079e": "Remove from this device",
+  "0c908cde609c9b94": "Link a paid T3 Chat account for more T3 Connect tunnels: up to {pro} with Pro, {premier} with Premier.",
+  "fa83ec856513632c": "Not linked",
+  "24bab46ab33849d8": "You confirm the link on t3.chat.",
+  "beee4f20216dd965": "Unlinking…",
+  "ce63a11bca54e095": "Unlink",
+  "33816562fde5450a": "Opening…",
+  "059a4cf9769039b8": "Link T3 Chat",
+  "7a61689a0b789db0": [
+    "Premier · up to ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " tunnels"
+  ],
+  "eadafc8408e122aa": [
+    "Pro · up to ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " tunnels.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Upgrade on T3 Chat"
+    },
+    " ",
+    "to Premier for ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    "."
+  ],
+  "b50f44cd6c5c9bfa": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Upgrade on T3 Chat"
+    },
+    " ",
+    "for more tunnels"
+  ],
+  "c62b030942233a2e": "Could not load T3 Chat link",
+  "2b1386a3500f4e07": "This T3 Connect server does not support T3 Chat linking.",
+  "ac298836b1483a1a": [
+    "Confirm on",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "t3.chat"
+    },
+    ", then select Refresh."
+  ],
+  "b40217dc5989ea0e": "Manage account",
+  "cf09d31e268af127": "Retry T3 Connect",
+  "b28a147f66b0e088": "Link date unavailable",
+  "6f0589fb1a5e38a9": "Linked {date}",
+  "ba921b079703d6d5": "Managed tunnel",
+  "a8716f4cb9fcf7bb": "Activity publishing only",
+  "e535cf8977e2a253": "Confirm deregistration of {environment}",
+  "c36af6045c0cf0c3": "Deregistering…",
+  "794422807b4a8af0": "Deregister",
+  "d56bcdf4eef03768": "Server deregistered",
+  "9a106f4095fb6661": "T3 Connect access was revoked and a host space is now available.",
+  "90f209d56fdf349a": "Could not deregister the server.",
+  "d06958d5b5b0ab3a": "Could not deregister server",
+  "cd5769ff8c6cde3d": "Environments registered to your account. Connections on this device are managed in Settings.",
+  "1ff145de35f3d3d2": "Deregister",
+  "f46ef5a6005bb954": "Deregister server",
+  "5f7f976fec024153": [
+    "“",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "” will be removed from this account."
+  ],
+  "f5dfd8cd69fc27fd": "T3 Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
+  "7364ee75aca1673d": "Upgrade on T3 Chat",
+  "aba7671e39196e96": "Could not load T3 Connect environments",
+  "6e9c36110fff2893": "Loading environments…",
+  "9a436356fa2081b5": "No T3 Connect environments",
+  "a781423e2493c002": "Link an environment from its local Settings to make it available through T3 Connect.",
+  "4ca5cd9620f5034e": "Could not start linking",
+  "cb9a3a318d10fcbf": "Could not unlink T3 Chat",
   "a384caa631df7f49": "Failed to update bot apps",
   "f35f9526c4dbe631": "Update failed.",
   "40bcd17afecea716": "Failed to configure {name}",
@@ -4337,7 +4567,6 @@
   "4740c38b2edd194d": "Read only. These subagents cannot take messages.",
   "5a0125dd9241cdec": "Loading…",
   "292cccd1075abd6e": "The provider has no record of which subagents this call started.",
-  "893bb44a7b9c9094": "Refresh",
   "9c1ae7fa9c9b2d0d": "Earlier steps are not shown.",
   "19074843c7d134dc": "No transcript yet.",
   "e1ae6781c12a346b": "Open",
@@ -4995,7 +5224,6 @@
   "0cb5a221e9e13a4e": "The agent reads T3 Code's logs and source here, and asks before it applies a fix or posts anything.",
   "b29e1856c4aab31f": "This machine",
   "275a97b4af3c6482": "Copy command, for a terminal",
-  "e7588632064e0364": "Copied",
   "996f7752fa033da6": [
     "or run",
     {
@@ -5355,7 +5583,6 @@
   "c67822e09763ef0d": "{model} on {serverId} kept repeating the same text, so T3 Code stopped it and freed the server.",
   "fd8bb7ce43e8fc83": "{model} on {serverId} reasoned at length without answering, so T3 Code stopped it and freed the server.",
   "052cf9cb968e87d9": "{model} on {serverId} stopped sending anything, so T3 Code stopped it and freed the server.",
-  "7ac4455553fe632a": "Continue",
   "f5948facf9a10261": "{count, plural, one {Started {count} thread in background} other {Started {count} threads in background}}",
   "d2a83704191622a6": "Failed to send messages.",
   "c11072d4a6072902": "A background prompt could not be sent",
@@ -5431,152 +5658,6 @@
   "91688a74a7e860d1": "Failed to fork this response.",
   "831fba9edc1a8f8c": "The fork was created, but its thread data did not reach this client. Reconnect and try opening it from the sidebar.",
   "8e1c73b331981bf5": "Usage limits are unavailable for this provider",
-  "8ce90793d1015f97": "approvals",
-  "a9c225799aa20802": "input requests",
-  "d0b0ade1000b6c5d": "completions",
-  "f07ee6ffaf8be1d6": "failures",
-  "4ada07b086207850": "Push notifications are disabled on this device.",
-  "27cad68c16d8319e": "Alerts enabled for {alerts}.",
-  "8a6c4a16bbe525fd": "Push notifications are enabled, but no alert types are selected.",
-  "8ad69907267e0025": "Update time unavailable",
-  "f3dccf6e19d563c4": "Updated {date}",
-  "91006c3879ec381d": "{label}: On",
-  "eb07bd6db4bff025": "{label}: Off",
-  "83f75e4112dc53c0": "Push notifications",
-  "9136f66277655b85": "Live Activities",
-  "ad468960fdd08480": "Loading mobile clients",
-  "3647d568e852c86d": "Mobile clients",
-  "943d150a9045394c": "Mobile devices that get notifications from your environments.",
-  "fe4e834cd36123fe": "No mobile clients",
-  "3260726e13a6882b": "Install T3 Code on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
-  "de111af2fe5653a6": "Could not load mobile clients",
-  "5d138bbbce733537": "T3 Connect settings",
-  "ff2d5256c7b57d7f": "It's no longer on your T3 Connect account.",
-  "fba00de8e861f8c1": "T3 Connect settings",
-  "83a0e763474f61be": [
-    "Remove ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " from this device?"
-  ],
-  "e4881cc289fa945c": "This forgets its pairing, credentials, and cached threads here.",
-  "c6e67d2a213f4e8d": [
-    "It stays on your T3 Connect account and keeps its host space. Deregister it in",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " to free it."
-  ],
-  "221ad7ff2e9f5452": [
-    "This doesn't change your T3 Connect account. To deregister it there, use",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Remove from this device",
-  "0c908cde609c9b94": "Link a paid T3 Chat account for more T3 Connect tunnels: up to {pro} with Pro, {premier} with Premier.",
-  "fa83ec856513632c": "Not linked",
-  "24bab46ab33849d8": "You confirm the link on t3.chat.",
-  "beee4f20216dd965": "Unlinking…",
-  "ce63a11bca54e095": "Unlink",
-  "33816562fde5450a": "Opening…",
-  "059a4cf9769039b8": "Link T3 Chat",
-  "7a61689a0b789db0": [
-    "Premier · up to ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " tunnels"
-  ],
-  "eadafc8408e122aa": [
-    "Pro · up to ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " tunnels.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Upgrade on T3 Chat"
-    },
-    " ",
-    "to Premier for ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
-      "v": "v"
-    },
-    "."
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Upgrade on T3 Chat"
-    },
-    " ",
-    "for more tunnels"
-  ],
-  "c62b030942233a2e": "Could not load T3 Chat link",
-  "2b1386a3500f4e07": "This T3 Connect server does not support T3 Chat linking.",
-  "ac298836b1483a1a": [
-    "Confirm on",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    ", then select Refresh."
-  ],
-  "cf09d31e268af127": "Retry T3 Connect",
-  "6fa695d3a822bb9e": "Sign in to T3 Connect",
-  "b28a147f66b0e088": "Link date unavailable",
-  "6f0589fb1a5e38a9": "Linked {date}",
-  "ba921b079703d6d5": "Managed tunnel",
-  "a8716f4cb9fcf7bb": "Activity publishing only",
-  "e535cf8977e2a253": "Confirm deregistration of {environment}",
-  "c36af6045c0cf0c3": "Deregistering…",
-  "794422807b4a8af0": "Deregister",
-  "d56bcdf4eef03768": "Server deregistered",
-  "9a106f4095fb6661": "T3 Connect access was revoked and a host space is now available.",
-  "90f209d56fdf349a": "Could not deregister the server.",
-  "d06958d5b5b0ab3a": "Could not deregister server",
-  "cd5769ff8c6cde3d": "Environments registered to your account. Connections on this device are managed in Settings.",
-  "1ff145de35f3d3d2": "Deregister",
-  "f46ef5a6005bb954": "Deregister server",
-  "5f7f976fec024153": [
-    "“",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "” will be removed from this account."
-  ],
-  "f5dfd8cd69fc27fd": "T3 Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
-  "7364ee75aca1673d": "Upgrade on T3 Chat",
-  "aba7671e39196e96": "Could not load T3 Connect environments",
-  "6e9c36110fff2893": "Loading environments…",
-  "9a436356fa2081b5": "No T3 Connect environments",
-  "a781423e2493c002": "Link an environment from its local Settings to make it available through T3 Connect.",
-  "4ca5cd9620f5034e": "Could not start linking",
-  "cb9a3a318d10fcbf": "Could not unlink T3 Chat",
   "a8734a05e0d05791": "T3 Connect route added",
   "97e57975f9afd3b5": "Environment added",
   "b6631e5ea82c8714": "{environment} falls back to T3 Connect when its other routes are unreachable.",
@@ -6301,7 +6382,6 @@
   "e0e736810f3cbef2": "Ask the owner for a new link. Each link works in one browser.",
   "c3c53aa46f7330e5": "This link has ended",
   "4a5ce89cc389c0cb": "The owner stopped sharing this thread.",
-  "72fcd24abd213e79": "Your name",
   "deba6c55f3fa2585": "You",
   "f3bf76280efcb4b3": "Model: {model}",
   "3ce15b040d294453": "Attached files",
@@ -8718,7 +8798,6 @@
   "d4703b165d6e7c97": "Custom…",
   "a3ff891f04a7a07f": "Choices",
   "0eef76cf8ecee457": "Add choice",
-  "ee21fef822c4f18b": "Display name",
   "7ea2b2ddea55aa92": "Options shown in the composer",
   "b1137657751dd7f0": "Copy from…",
   "5bcce79726ce6ad8": "No custom options. The composer uses the provider's default options.",
@@ -9240,7 +9319,6 @@
       "v": "v"
     }
   ],
-  "111a44209dc6e701": "Remove",
   "a3538ba5ca802bd7": [
     "Remove ",
     {
@@ -9926,7 +10004,6 @@
   "39a7578443219b8f": "Provider sign-in failed. Try again.",
   "179d3c67e76bb669": "This sign-in link is not a web address, so it was not opened.",
   "d80e10905a0fb8fb": "Could not open the sign-in page. Copy the link and open it in your browser.",
-  "edaebeea1915f9c1": "Account",
   "249cfb7532e0b380": "Sign-in method",
   "8e184b3520eac9bc": "Provider default",
   "1dea42922c13841d": "Copy sign-in link",
@@ -9950,7 +10027,6 @@
   "366e370da9d8b04c": "Open browser",
   "50c877d9fa8db3ec": "Copy sign-in link",
   "663df6ba60de573b": "Open docs",
-  "78a1a02732fc74e8": "Sign out",
   "e53ca6f665197e44": [
     "Enter code",
     " ",

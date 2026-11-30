@@ -172,6 +172,10 @@ export interface PreparedConnection {
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  readonly e2ee?: {
+    readonly environmentPublicKey: string;
+    readonly clientDpopThumbprint?: string;
+  };
 }
 
 export type SupervisorConnectionPhase =

@@ -2,6 +2,27 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.13-pr.16076.37] - 2026-11-30
+
+### OpenConnect — 100% Cloudflare-Native Open-Source Relay & Auth (Zero Clerk)
+
+- **Self-hosted Cloudflare relay (`infra/openconnect`):** replaced proprietary Clerk/PlanetScale/Axiom/`cloudflared` dependencies with a Cloudflare-native Worker (`worker.ts`), thin D1 index (`0001_global_index.sql` + `*/15 * * * *` pruning cron), per-user SQLite Durable Object (`UserVaultDO` for passkeys, DPoP replay JTI ledger, refresh-token family rotation, deletion tombstones, and mobile device registration), and per-environment Hibernatable WebSocket Durable Object (`EnvironmentEdgeDO` with `setWebSocketAutoResponse("ping", "pong")`, embedded offline `HookInbox`, and 1st-level wildcard subdomain origin isolation on `*.<envDomain>`).
+- **Zero `@clerk/` across Web, Desktop & Mobile:**
+  - **Web (`apps/web`):** replaced Clerk with `openConnectAuth.tsx`, WebAuthn Passkeys (Conditional UI, Quick Sign-In, explicit 404 Signal API), `navigator.locks`-serialized DPoP keygen, opt-in `SharedWorker` transport, and visual-parity `@base-ui/react` dialogs (`OpenConnectSignInDialog`, `OpenConnectAccountDialog`, `T3ConnectSidebarSignIn`), cutting auth bundle weight to ~11 KB gzip (0 Clerk chunks).
+  - **Desktop (`apps/desktop`):** extracted `DesktopInstanceLinks.ts` and `DesktopAuth.ts` (OAuth 2.1 PKCE via system browser + Electron `safeStorage`, `DesktopBridge.openConnectAuth` IPC).
+  - **Mobile (`apps/mobile`):** implemented native OpenConnect auth/profile store and screens (`openConnectAuthStore.ts`, `OpenConnectAuthView.tsx`, `OpenConnectProfileView.tsx`, `SettingsAuthRouteScreen.tsx`) with `ASWebAuthenticationSession`/Expo AuthSession, generation-guarded concurrent refresh, and Hermes runtime gating (`supportsOpenConnectE2eeRuntime()`).
+- **Blind-Relay E2EE (`t3-rpc-v2`) & Hibernatable Guest WebSocket:**
+  - Added `packages/shared/src/{dpopWebCrypto,originValidation,edgeMux}.ts` (native WebCrypto P-256 DPoP verification, 13-byte binary mux codec, `e2ee_v1:p256-hkdf-aes256gcm`, 16ms frame coalescer, bounded `deflate-raw` compression).
+  - Added client E2EE WebSocket wrapper (`packages/client-runtime/src/rpc/e2eeSocket.ts`), wired `RelayEnvironmentDiscovery` into `ConnectionResolver` (`connection/layer.ts`, `connection/resolver.ts`), and negotiated `t3-rpc-v2` end-to-end with host key pinning (`E2EE_INIT` → `E2EE_ACK`) before transmitting `t3_ws_auth_v2` encrypted inside `RPC_DATA` (zero plaintext credentials or RPC payloads visible to the edge).
+  - Added `GET /api/guest/ws` (`apps/server/src/guest/http.ts`) and hibernatable WS client transport in `GuestPage.tsx` with snapshot-based readiness, bounded backoff, and automatic `EventSource(/api/guest/stream)` fallback.
+- **Verified in real Cloudflare `workerd` (`wrangler 4.166.0`):** 7-stage live E2E proof covering D1 migrations, RFC 8414 discovery/JWKS, ASN.1 DER ES256 passkey assertion, DPoP enforcement, 1-RTT `?includeStatus=1`, HTTP 200/204 proxying, hibernatable Guest WS `ping`→`pong`, `t3-rpc-v2` negotiation, and CSWSH `Origin` rejection.
+
+### Security Audit & Hardening (`SA-001`, `SA-002` + Independent Reviews)
+
+- Enforced `OPENCONNECT_SIGNUP_MODE` (`owner_bootstrap_token` / `invite_only`) on OAuth/OIDC social callbacks (`AuthCore.ts`, `SA-001`), preventing uninvited social account creation on restricted relays while preserving sign-in for linked accounts.
+- Fixed offline `HEAD` webhook replay in `EnvironmentEdgeDO.drainDueWebhooks` (`body: null` for `GET`/`HEAD` plus per-row error isolation, `SA-002`).
+- Hardened `EnvironmentEdgeDO` and `EdgeTunnelUplink`: stripped untrusted `sec-websocket-protocol` offers on v1/guest upgrades, isolated loopback WebSocket constructor errors, serialized per-channel v1 decompression/close ordering, closed stale clients (`1012`) on uplink replacement, propagated host close codes (`4401`/`4403`/`4404`), blocked plaintext non-ping frames on v2, deferred v2 loopback dial until `E2EE_INIT`, and drained in-flight encrypted responses before remote close in `e2eeSocket.ts`.
+
 ## [0.1.13-pr.16076.36] - 2026-11-30
 
 ### Performance Hillclimb (Measured)

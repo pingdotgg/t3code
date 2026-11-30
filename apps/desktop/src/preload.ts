@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopOpenConnectAuthState,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -8,7 +9,6 @@ import type {
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
 } from "@t3tools/contracts";
-import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
@@ -30,8 +30,6 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
     (id === undefined || typeof id === "string")
   );
 }
-
-exposeClerkBridge({ passkeys: true });
 
 interface PreloadBootConfig {
   readonly legacyLocalStorage?: Record<string, string> | null;
@@ -656,6 +654,25 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
+    },
+  },
+  openConnectAuth: {
+    getState: () => ipcRenderer.invoke(IpcChannels.OPENCONNECT_AUTH_GET_STATE_CHANNEL),
+    signIn: (input) => ipcRenderer.invoke(IpcChannels.OPENCONNECT_AUTH_SIGN_IN_CHANNEL, input),
+    getToken: () => ipcRenderer.invoke(IpcChannels.OPENCONNECT_AUTH_GET_TOKEN_CHANNEL),
+    signOut: () => ipcRenderer.invoke(IpcChannels.OPENCONNECT_AUTH_SIGN_OUT_CHANNEL),
+    onStateChange: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
+        if (typeof state !== "object" || state === null) return;
+        listener(state as DesktopOpenConnectAuthState);
+      };
+      ipcRenderer.on(IpcChannels.OPENCONNECT_AUTH_STATE_CHANGE_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(
+          IpcChannels.OPENCONNECT_AUTH_STATE_CHANGE_CHANNEL,
+          wrappedListener,
+        );
+      };
     },
   },
 } satisfies DesktopBridge);

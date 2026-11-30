@@ -6,7 +6,9 @@ import * as Result from "effect/Result";
 import {
   hostedAppUrlConfig,
   makeCloudCliOAuthConfig,
+  makeCloudCliOAuthStrategyConfig,
   makeRelayUrlConfig,
+  resolveHasCloudPublicConfig,
   resolveRelayClientTracingConfig,
 } from "./publicConfig.ts";
 
@@ -80,3 +82,49 @@ it("product opt-out disables relay tracing with either built-in or runtime crede
     null,
   );
 });
+
+it("enables cloud config from T3CODE_RELAY_URL alone without Clerk env vars", () => {
+  assert.isTrue(
+    resolveHasCloudPublicConfig({ T3CODE_RELAY_URL: "https://relay.example.test" }, ""),
+  );
+  assert.isFalse(
+    resolveHasCloudPublicConfig({ T3CODE_RELAY_URL: "http://relay.example.test" }, ""),
+  );
+  assert.isFalse(resolveHasCloudPublicConfig({}, ""));
+});
+
+it.effect(
+  "uses OpenConnect OIDC discovery when Clerk keys are absent or openconnect mode is forced",
+  () =>
+    Effect.gen(function* () {
+      const noClerk = yield* makeCloudCliOAuthStrategyConfig().pipe(
+        provideEnv({ T3CODE_RELAY_URL: "https://openconnect.example.test" }),
+      );
+      assert.deepEqual(noClerk, {
+        _tag: "OpenConnectDiscovery",
+        relayUrl: "https://openconnect.example.test",
+        discoveryUrl: "https://openconnect.example.test/.well-known/oauth-authorization-server",
+        clientId: "t3-cli",
+        loopbackPort: 34338,
+        redirectUri: "http://127.0.0.1:34338/callback",
+        scopes: ["openid", "profile", "email", "offline_access"],
+      });
+
+      const forcedOpenConnect = yield* makeCloudCliOAuthStrategyConfig({
+        clerkPublishableKeyFallback: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+        clerkCliOAuthClientIdFallback: "oauth_client_embedded",
+      }).pipe(
+        provideEnv({
+          T3CODE_RELAY_URL: "https://openconnect.example.test",
+          T3CODE_OPENCONNECT_AUTH_MODE: "openconnect",
+        }),
+      );
+      assert.equal(forcedOpenConnect._tag, "OpenConnectDiscovery");
+
+      const legacyClerk = yield* makeCloudCliOAuthStrategyConfig({
+        clerkPublishableKeyFallback: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+        clerkCliOAuthClientIdFallback: "oauth_client_embedded",
+      }).pipe(provideEnv({}));
+      assert.equal(legacyClerk._tag, "Clerk");
+    }),
+);

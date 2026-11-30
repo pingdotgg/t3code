@@ -50,7 +50,7 @@ const updateEnvironment = vi.fn<
 const linkEnvironment = vi.fn<
   (
     id: EnvironmentId,
-    input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean },
+    input: { readonly accessToken: string; readonly liveActivitiesEnabled: boolean },
   ) => Effect.Effect<void, CloudEnvironmentLinkError>
 >(() => Effect.void);
 
@@ -95,7 +95,7 @@ describe("liveActivityPreferences", () => {
           saveLocalPreference,
           enabled: false,
           previousEnabled: true,
-          clerkToken: "clerk-token",
+          accessToken: "openconnect-token",
           connections: [connection, otherConnection],
           canConfigureEnvironment: () => false,
           canUpdateEnvironment: () => true,
@@ -133,7 +133,7 @@ describe("liveActivityPreferences", () => {
           saveLocalPreference,
           enabled: true,
           previousEnabled: false,
-          clerkToken: "clerk-token",
+          accessToken: "openconnect-token",
           connections: [connection],
           canConfigureEnvironment: () => false,
           canUpdateEnvironment: () => true,
@@ -163,7 +163,7 @@ describe("liveActivityPreferences", () => {
           saveLocalPreference,
           enabled: true,
           previousEnabled: false,
-          clerkToken: "clerk-token",
+          accessToken: "openconnect-token",
           connections: [connection],
           canConfigureEnvironment: () => true,
           canUpdateEnvironment: () => true,
@@ -204,7 +204,7 @@ describe("liveActivityPreferences", () => {
         saveLocalPreference,
         enabled: true,
         previousEnabled: false,
-        clerkToken: "clerk-token",
+        accessToken: "openconnect-token",
         connections: [readOnlyConnection, dpopConnection],
         canUpdateEnvironment: (environmentId) => environmentId === connection.environmentId,
         canConfigureEnvironment: (environmentId) => environmentId === connection.environmentId,
@@ -214,7 +214,7 @@ describe("liveActivityPreferences", () => {
         liveActivitiesEnabled: true,
       });
       expect(linkEnvironment).toHaveBeenCalledExactlyOnceWith(connection.environmentId, {
-        clerkToken: "clerk-token",
+        accessToken: "openconnect-token",
         liveActivitiesEnabled: true,
       });
     }).pipe(withRelayClient);
@@ -234,7 +234,7 @@ describe("liveActivityPreferences", () => {
         saveLocalPreference,
         enabled: false,
         previousEnabled: true,
-        clerkToken: "clerk-token",
+        accessToken: "openconnect-token",
         connections: [dpopConnection],
         canConfigureEnvironment: () => false,
         canUpdateEnvironment: () => true,
@@ -259,7 +259,7 @@ describe("liveActivityPreferences", () => {
         saveLocalPreference,
         enabled: false,
         previousEnabled: true,
-        clerkToken: "clerk-token",
+        accessToken: "openconnect-token",
         connections: [connection],
         canConfigureEnvironment: () => canConfigureEnvironment,
         canUpdateEnvironment: () => canConfigureEnvironment,

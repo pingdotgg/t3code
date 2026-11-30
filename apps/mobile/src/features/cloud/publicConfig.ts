@@ -1,24 +1,7 @@
 import Constants from "expo-constants";
-import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
-import * as Schema from "effect/Schema";
-
-export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
-  "CloudPublicConfigMissingError",
-  {
-    key: Schema.Literal("T3CODE_CLERK_JWT_TEMPLATE"),
-  },
-) {
-  override get message(): string {
-    return `${this.key} is not configured.`;
-  }
-}
 
 export interface CloudPublicConfig {
-  readonly clerk: {
-    readonly publishableKey: string | null;
-    readonly jwtTemplate: string | null;
-  };
   readonly relay: {
     readonly url: string | null;
   };
@@ -34,9 +17,19 @@ type UntrustedSection<T> = {
 };
 
 type ExpoExtra =
-  | {
+  | ({
       readonly [Section in keyof CloudPublicConfig]?: UntrustedSection<CloudPublicConfig[Section]>;
+    } & {
+      readonly appVariant?: unknown;
+    })
+  | undefined;
+
+type ExpoSchemeConfig =
+  | {
+      readonly scheme?: string | readonly string[] | undefined;
+      readonly extra?: { readonly appVariant?: unknown } | undefined;
     }
+  | null
   | undefined;
 
 function trimNonEmpty(value: unknown): string | null {
@@ -58,10 +51,6 @@ function normalizeSecureUrl(value: unknown): string | null {
 
 export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
   return {
-    clerk: {
-      publishableKey: trimNonEmpty(extra?.clerk?.publishableKey),
-      jwtTemplate: trimNonEmpty(extra?.clerk?.jwtTemplate),
-    },
     relay: {
       url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
     },
@@ -74,8 +63,34 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
 }
 
 export function hasCloudPublicConfig(): boolean {
-  const config = resolveCloudPublicConfig();
-  return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
+  return Boolean(resolveCloudPublicConfig().relay.url);
+}
+
+export function resolveCloudUrlScheme(expoConfig: ExpoSchemeConfig = Constants.expoConfig): string {
+  const scheme = expoConfig?.scheme;
+  if (Array.isArray(scheme)) {
+    const configured = scheme.find((entry) => typeof entry === "string" && entry.trim().length > 0);
+    if (configured) {
+      return configured.trim();
+    }
+  } else if (typeof scheme === "string" && scheme.trim().length > 0) {
+    return scheme.trim();
+  }
+
+  switch (expoConfig?.extra?.appVariant) {
+    case "development":
+      return "t3code-dev";
+    case "preview":
+      return "t3code-preview";
+    default:
+      return "t3code";
+  }
+}
+
+export function resolveCloudRedirectUri(
+  expoConfig: ExpoSchemeConfig = Constants.expoConfig,
+): string {
+  return `${resolveCloudUrlScheme(expoConfig)}://auth/callback`;
 }
 
 type Configured<T> = {
@@ -94,12 +109,4 @@ export function hasTracingPublicConfig(
     config.observability.tracesDataset &&
     config.observability.tracesToken,
   );
-}
-
-export function resolveRelayClerkTokenOptions() {
-  const { jwtTemplate } = resolveCloudPublicConfig().clerk;
-  if (!jwtTemplate) {
-    throw new CloudPublicConfigMissingError({ key: "T3CODE_CLERK_JWT_TEMPLATE" });
-  }
-  return relayClerkTokenOptions(jwtTemplate);
 }

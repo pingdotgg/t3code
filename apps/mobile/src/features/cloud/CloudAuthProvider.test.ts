@@ -6,19 +6,11 @@ import {
   activateCloudRelayAccount,
   cloudAccountService,
   deactivateCloudRelayAccount,
+  type CloudAuthSource,
 } from "./cloudAccountService";
 import { setAgentAwarenessRelayTokenProvider } from "../agent-awareness/remoteRegistration";
 import { requestConnectOnboarding } from "./connectOnboarding";
 import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
-
-vi.mock("@clerk/expo", () => ({
-  ClerkProvider: vi.fn(),
-  useAuth: vi.fn(),
-}));
-
-vi.mock("@clerk/expo/token-cache", () => ({
-  tokenCache: {},
-}));
 
 vi.mock("../../lib/runtime", () => ({
   runtime: {
@@ -44,10 +36,10 @@ vi.mock("../../state/use-composer-drafts", () => ({
 
 vi.mock("./publicConfig", () => ({
   resolveCloudPublicConfig: vi.fn(() => ({
-    clerk: { publishableKey: null },
     relay: { url: null },
+    observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
   })),
-  resolveRelayClerkTokenOptions: vi.fn(),
+  resolveCloudRedirectUri: vi.fn(() => "t3code://auth/callback"),
 }));
 
 vi.mock("../agent-awareness/remoteRegistration", () => ({
@@ -56,21 +48,26 @@ vi.mock("../agent-awareness/remoteRegistration", () => ({
   unregisterAgentAwarenessDeviceForCurrentUser: vi.fn(),
 }));
 
-type ClerkListener = (resources: { readonly user: { readonly id: string } | null }) => void;
+type AuthListener = Parameters<CloudAuthSource["addListener"]>[0];
 
-function fakeClerk() {
-  const listeners = new Set<ClerkListener>();
-  const clerk = {
-    session: null,
-    addListener: (listener: ClerkListener) => {
+function fakeOpenConnectAuth(token = "openconnect-access-token") {
+  const listeners = new Set<AuthListener>();
+  const source: CloudAuthSource = {
+    getToken: vi.fn(async () => token),
+    addListener: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-  } as unknown as Parameters<typeof cloudAccountService.attach>[0];
-  const emit = (userId: string | null) => {
-    for (const listener of listeners) listener({ user: userId === null ? null : { id: userId } });
   };
-  return { clerk, emit };
+  const emit = (userId: string | null) => {
+    for (const listener of listeners) {
+      listener({
+        client: { id: "openconnect" },
+        user: userId === null ? null : { id: userId },
+      });
+    }
+  };
+  return { source, emit };
 }
 
 afterEach(() => {
@@ -95,8 +92,8 @@ describe("CloudAuthProvider relay account isolation", () => {
 
 describe("cloudAccountService", () => {
   it("activates the signed-in account once its drafts are restored", async () => {
-    const { clerk, emit } = fakeClerk();
-    using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
+    const { source, emit } = fakeOpenConnectAuth();
+    using _detach = { [Symbol.dispose]: cloudAccountService.attach(source) };
 
     emit("account-1");
     expect(appAtomRegistry.get(managedRelaySessionAtom)).toBeNull();
@@ -105,13 +102,13 @@ describe("cloudAccountService", () => {
       expect(appAtomRegistry.get(managedRelaySessionAtom)?.accountId).toBe("account-1"),
     );
     expect(vi.mocked(restoreCloudComposerDrafts)).toHaveBeenCalledWith("account-1");
-    // Clerk already had this account on its first emission, so this is not a fresh sign-in.
+    // Already signed in on the first emission, so this is not a fresh sign-in.
     expect(vi.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
   });
 
   it("retries an activation whose draft restore failed on the next emission", async () => {
-    const { clerk, emit } = fakeClerk();
-    using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
+    const { source, emit } = fakeOpenConnectAuth();
+    using _detach = { [Symbol.dispose]: cloudAccountService.attach(source) };
     vi.mocked(restoreCloudComposerDrafts).mockRejectedValueOnce(new Error("Storage busy."));
 
     emit("account-1");

@@ -223,6 +223,18 @@
       "types": "./src/dpop.ts",
       "import": "./src/dpop.ts"
     },
+    "./dpopWebCrypto": {
+      "types": "./src/dpopWebCrypto.ts",
+      "import": "./src/dpopWebCrypto.ts"
+    },
+    "./edgeMux": {
+      "types": "./src/edgeMux.ts",
+      "import": "./src/edgeMux.ts"
+    },
+    "./originValidation": {
+      "types": "./src/originValidation.ts",
+      "import": "./src/originValidation.ts"
+    },
     "./desktopBootstrapToken": {
       "types": "./src/desktopBootstrapToken.ts",
       "import": "./src/desktopBootstrapToken.ts"

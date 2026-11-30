@@ -724,4 +724,72 @@ describe("RelayEnvironmentDiscovery", () => {
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
+
+  it.effect(
+    "preserves environmentPublicKey and liveStatus from 1-RTT includeStatus=1 and skips redundant /status hops",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const pinnedKey =
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAtest\n-----END PUBLIC KEY-----";
+        yield* Ref.set(harness.listedEnvironments, [
+          {
+            ...environments[0]!,
+            endpoint: {
+              httpBaseUrl: "https://one.example.test",
+              wsBaseUrl: "wss://one.example.test",
+              providerKind: "t3_relay",
+            },
+            environmentPublicKey: pinnedKey,
+            e2eeSupported: true,
+            lanHints: ["http://192.168.1.25:3773"],
+            liveStatus: {
+              status: "online",
+              checkedAt: "2026-11-29T12:00:00.000Z",
+              descriptor: {
+                environmentId: environments[0]!.environmentId,
+                label: "Environment One",
+                platform: { os: "darwin", arch: "arm64" },
+                serverVersion: "0.1.0",
+                capabilities: { repositoryIdentity: true },
+              },
+            },
+          },
+          environments[1]!,
+        ]);
+
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          const refreshFiber = yield* Effect.forkChild(discovery.refresh);
+
+          // Environment 1 is immediately online from liveStatus without waiting for /status
+          const afterList = yield* SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter((s) => s.listed),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+          const env1 = afterList.environments.get(environments[0]!.environmentId)!;
+          expect(env1.availability).toBe("online");
+          expect(env1.environment.environmentPublicKey).toBe(pinnedKey);
+          expect(Option.getOrUndefined(env1.status)?.descriptor?.label).toBe("Environment One");
+          expect(afterList.environments.get(environments[1]!.environmentId)!.availability).toBe(
+            "checking",
+          );
+
+          // Only environment 2 triggers a /status call
+          const requests = yield* Ref.get(harness.statusRequests);
+          yield* Deferred.succeed(
+            requests.get(environments[1]!.environmentId)!,
+            status(environments[1]!, "offline"),
+          );
+          yield* Fiber.join(refreshFiber);
+
+          expect(yield* Ref.get(harness.statusCalls)).toBe(1);
+          const finalState = yield* SubscriptionRef.get(discovery.state);
+          expect(finalState.environments.get(environments[1]!.environmentId)!.availability).toBe(
+            "offline",
+          );
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
 });

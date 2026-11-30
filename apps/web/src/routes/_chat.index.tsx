@@ -21,7 +21,7 @@ import {
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 
-// Only the hosted app shows it, under the Clerk shell; a static import ships Clerk to every local visit.
+// Only the hosted app shows it, under the OpenConnect shell; a static import ships auth UI to every local visit.
 const HostedEmptyState = lazy(() =>
   import("../components/HostedEmptyState").then((module) => ({ default: module.HostedEmptyState })),
 );

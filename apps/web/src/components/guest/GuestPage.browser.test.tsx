@@ -2,6 +2,8 @@ import {
   EventId,
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_RENDER_ROUTE,
+  GUEST_ROUTE_PREFIX,
+  GUEST_SHARE_PARAM,
   GuestMessageId,
   GuestShareId,
   GuestStreamEvent,
@@ -180,6 +182,70 @@ const finalOutput = JSON.stringify({
   running: false,
 });
 
+type FakeSocketHandle = EventTarget & {
+  readonly url: string;
+  readyState: number;
+  readonly sent: Array<string | ArrayBufferLike | Blob | ArrayBufferView>;
+  close: (code?: number, reason?: string) => void;
+};
+
+/**
+ * Delivers the opening as soon as the guest WebSocket subscribes, unless `failBeforeOpen` is set.
+ * `sockets` collects each created socket so tests can inspect sent pings and drive live events.
+ */
+function fakeWebSocket(
+  events: ReadonlyArray<GuestStreamEvent>,
+  sockets: Array<FakeSocketHandle> = [],
+  options?: {
+    readonly failBeforeOpen?: boolean;
+    readonly closeCode?: number;
+  },
+) {
+  return class extends EventTarget {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
+    readonly CONNECTING = 0;
+    readonly OPEN = 1;
+    readonly CLOSING = 2;
+    readonly CLOSED = 3;
+    readyState = 0;
+    readonly sent: Array<string | ArrayBufferLike | Blob | ArrayBufferView> = [];
+
+    constructor(readonly url: string) {
+      super();
+      sockets.push(this);
+      queueMicrotask(() => {
+        if (this.readyState === 3) return;
+        if (options?.failBeforeOpen) {
+          this.readyState = 3;
+          this.dispatchEvent(new Event("error"));
+          this.dispatchEvent(
+            new CloseEvent("close", { code: options.closeCode ?? 1006, wasClean: false }),
+          );
+          return;
+        }
+        this.readyState = 1;
+        this.dispatchEvent(new Event("open"));
+        for (const event of events) {
+          this.dispatchEvent(new MessageEvent("message", { data: encodeEvent(event) }));
+        }
+      });
+    }
+
+    send(data: string | ArrayBufferLike | Blob | ArrayBufferView) {
+      this.sent.push(data);
+    }
+
+    close(code = 1000, reason = "") {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this.dispatchEvent(new CloseEvent("close", { code, reason, wasClean: code === 1000 }));
+    }
+  };
+}
+
 /**
  * Delivers the opening as soon as the page subscribes, or a command's final output. `sources`
  * collects the streams, so a test can send more events.
@@ -221,10 +287,15 @@ describe("GuestPage", () => {
     using _session = vi
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
+    const sockets: Array<FakeSocketHandle> = [];
+    using _ws = vi
+      .spyOn(window, "WebSocket")
+      .mockImplementation(
+        fakeWebSocket(opening([run("run-1", 1, "completed")], items), sockets) as never,
+      );
     using _stream = vi
       .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
-    using socket = vi.spyOn(window, "WebSocket");
+      .mockImplementation(fakeEventSource([]) as never);
     const container = document.createElement("div");
     container.style.cssText = "height: 900px; width: 900px; display: flex; flex-direction: column;";
     await using screen = await render(<GuestPage />, { container });
@@ -244,7 +315,9 @@ describe("GuestPage", () => {
       );
     // Guests cannot act on the thread, so no control offers to.
     expect(screen.container.querySelector('[aria-label="Fork from this response"]')).toBeNull();
-    expect(socket).not.toHaveBeenCalled();
+    expect(
+      sockets.map((socket) => new URL(socket.url).pathname + new URL(socket.url).search),
+    ).toEqual([`${GUEST_ROUTE_PREFIX}/ws?${GUEST_SHARE_PARAM}=${SHARE_ID}`]);
     // The composer names the thread's model, as the owner's does, with nothing to pick.
     await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();
   });
@@ -254,9 +327,9 @@ describe("GuestPage", () => {
     using fetchSpy = vi
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
-    using _stream = vi
-      .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    using _ws = vi
+      .spyOn(window, "WebSocket")
+      .mockImplementation(fakeWebSocket(opening([run("run-1", 1, "completed")], items)) as never);
     await using screen = await render(<GuestPage />);
 
     await expect.element(screen.getByLabelText("Attach files")).toBeVisible();
@@ -287,7 +360,7 @@ describe("GuestPage", () => {
     using _session = vi
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
-    const sources: Array<EventTarget> = [];
+    const sockets: Array<FakeSocketHandle> = [];
     // Enough turns that the thread overflows the page.
     const longItems = Array.from({ length: 12 }, (_, index) =>
       reply(
@@ -296,13 +369,13 @@ describe("GuestPage", () => {
         `Reply ${index}\n\n${"A long paragraph about the change. ".repeat(20)}`,
       ),
     );
-    using _stream = vi
-      .spyOn(window, "EventSource")
+    using _ws = vi
+      .spyOn(window, "WebSocket")
       .mockImplementation(
-        fakeEventSource(opening([run("run-1", 1, "running")], longItems), sources) as never,
+        fakeWebSocket(opening([run("run-1", 1, "running")], longItems), sockets) as never,
       );
     const send = (event: GuestStreamEvent) =>
-      sources.at(-1)!.dispatchEvent(new MessageEvent("message", { data: encodeEvent(event) }));
+      sockets.at(-1)!.dispatchEvent(new MessageEvent("message", { data: encodeEvent(event) }));
     const container = document.createElement("div");
     container.style.cssText = "height: 600px; width: 900px; display: flex; flex-direction: column;";
     await using screen = await render(<GuestPage />, { container });
@@ -398,5 +471,163 @@ describe("GuestPage", () => {
       await expectAtEnd();
       await expect.element(screen.getByText("Logout reply")).toBeInTheDocument();
     }
+  });
+
+  it("falls back to EventSource when the WebSocket fails before opening", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    const sockets: Array<FakeSocketHandle> = [];
+    using _ws = vi
+      .spyOn(window, "WebSocket")
+      .mockImplementation(fakeWebSocket([], sockets, { failBeforeOpen: true }) as never);
+    const sources: Array<EventTarget> = [];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(opening([run("run-1", 1, "completed")], items), sources) as never,
+      );
+    await using screen = await render(<GuestPage />);
+
+    await expect.element(screen.getByText("All checks pass.")).toBeVisible();
+    expect(sockets).toHaveLength(1);
+    expect(
+      sources.some((s) => (s as { url?: string }).url?.startsWith(`${GUEST_ROUTE_PREFIX}/stream`)),
+    ).toBe(true);
+  });
+
+  it("pings while open, ignores pong, closes cleanly on ended, and reconnects with bounded backoff on transient drops", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+
+    const pingCallbacks: Array<() => void> = [];
+    const realSetInterval = window.setInterval.bind(window);
+    using _interval = vi.spyOn(window, "setInterval").mockImplementation(((
+      handler: TimerHandler,
+      timeout?: number,
+      ...args: unknown[]
+    ) => {
+      if (timeout === 55_000 && typeof handler === "function") {
+        pingCallbacks.push(handler as () => void);
+        return 999_001 as unknown as number;
+      }
+      return realSetInterval(handler, timeout, ...(args as []));
+    }) as typeof window.setInterval);
+
+    const captureNextTimeout = (fn: () => void) => {
+      const realSetTimeout = window.setTimeout.bind(window);
+      let captured: { readonly delay: number; readonly callback: () => void } | null = null;
+      using _timeout = vi.spyOn(window, "setTimeout").mockImplementation(((
+        handler: TimerHandler,
+        timeout?: number,
+        ...args: unknown[]
+      ) => {
+        if (typeof timeout === "number" && typeof handler === "function" && captured === null) {
+          captured = { delay: timeout, callback: handler as () => void };
+          return 999_101 as unknown as number;
+        }
+        return realSetTimeout(handler, timeout, ...(args as []));
+      }) as typeof window.setTimeout);
+      fn();
+      return captured as { readonly delay: number; readonly callback: () => void } | null;
+    };
+
+    const sockets: Array<FakeSocketHandle> = [];
+    using _ws = vi
+      .spyOn(window, "WebSocket")
+      .mockImplementation(
+        fakeWebSocket(opening([run("run-1", 1, "completed")], items), sockets) as never,
+      );
+    await using screen = await render(<GuestPage />);
+
+    await expect.element(screen.getByText("All checks pass.")).toBeVisible();
+    expect(sockets).toHaveLength(1);
+    expect(pingCallbacks).toHaveLength(1);
+
+    pingCallbacks[0]!();
+    expect(sockets[0]!.sent).toEqual(["ping"]);
+    sockets[0]!.dispatchEvent(new MessageEvent("message", { data: "pong" }));
+
+    // Transient drop schedules reconnect at 1s; reopening resets backoff to 1s; dropping before
+    // reopen backs off to 2s.
+    const firstRetry = captureNextTimeout(() => sockets[0]!.close(1006, "network drop"));
+    expect(firstRetry?.delay).toBe(1_000);
+    firstRetry!.callback();
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    await vi.waitFor(() => expect(sockets[1]!.readyState).toBe(1));
+
+    const secondRetry = captureNextTimeout(() => sockets[1]!.close(1006, "network drop"));
+    expect(secondRetry?.delay).toBe(1_000);
+    const thirdRetry = captureNextTimeout(() => {
+      secondRetry!.callback();
+      sockets[2]!.close(1006, "still offline");
+    });
+    expect(thirdRetry?.delay).toBe(2_000);
+    thirdRetry!.callback();
+    await vi.waitFor(() => expect(sockets).toHaveLength(4));
+    await vi.waitFor(() => expect(sockets[3]!.readyState).toBe(1));
+
+    // Receiving `ended` closes cleanly without scheduling another reconnect.
+    const afterEnded = captureNextTimeout(() =>
+      sockets[3]!.dispatchEvent(
+        new MessageEvent("message", { data: encodeEvent({ type: "ended" }) }),
+      ),
+    );
+    await expect.element(screen.getByText("This link has ended")).toBeVisible();
+    expect(sockets[3]!.readyState).toBe(3);
+    expect(afterEnded).toBeNull();
+  });
+
+  it("marks the share rejected on custom auth/gone close codes without reconnecting", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    const sockets: Array<FakeSocketHandle> = [];
+    using _ws = vi
+      .spyOn(window, "WebSocket")
+      .mockImplementation(
+        fakeWebSocket([], sockets, { failBeforeOpen: true, closeCode: 4401 }) as never,
+      );
+    const sources: Array<EventTarget> = [];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource([], sources) as never);
+    await using screen = await render(<GuestPage />);
+
+    await expect.element(screen.getByText("This link has ended or is not valid")).toBeVisible();
+    expect(sockets).toHaveLength(1);
+    expect(sources).toHaveLength(0);
+  });
+
+  it("falls back to SSE and surfaces revocation when the edge opens WS (101) then closes before snapshot", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    const sockets: Array<FakeSocketHandle> = [];
+    using _ws = vi
+      .spyOn(window, "WebSocket")
+      .mockImplementation(fakeWebSocket([], sockets) as never);
+    const sources: Array<EventTarget> = [];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource([], sources) as never);
+    await using screen = await render(<GuestPage />);
+
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    await vi.waitFor(() => expect(sockets[0]!.readyState).toBe(1));
+    // Edge closes 1000 after host rejected /api/guest/ws upgrade — no snapshot ever arrived.
+    sockets[0]!.close(1000, "closed_by_host");
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    // SSE hits HTTP 401/404 and closes with readyState CLOSED -> marks link ended instead of looping WS.
+    Object.defineProperty(sources[0]!, "readyState", { value: EventSource.CLOSED });
+    sources[0]!.dispatchEvent(new Event("error"));
+
+    await expect.element(screen.getByText("This link has ended or is not valid")).toBeVisible();
+    expect(sockets).toHaveLength(1);
   });
 });
