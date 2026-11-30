@@ -3045,12 +3045,12 @@ describe("Kin migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("K248 upgrades a K247-shaped database and preserves a promised default", () =>
+  it.effect("K250 upgrades a K249-shaped database and preserves a promised default", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`DROP TABLE kin_asks`;
       yield* sql`ALTER TABLE kin_messages DROP COLUMN ask_ref_json`;
-      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 248`;
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 250`;
       yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES ('tidewater', 'Tidewater Freight', 1)`;
       yield* sql`INSERT INTO kin_questions
         (org_id, question_id, agent_id, person_id, chat_id, kind, question, default_label, safe,
@@ -3059,15 +3059,15 @@ describe("Kin migrations", () => {
           'File it', 1, 1, 2, 2, 'open')`;
       const legacy = sql`SELECT * FROM kin_questions`;
       const before = yield* legacy;
-      assert.deepStrictEqual(yield* runKinMigrations(), [[248, "Asks"]]);
+      assert.deepStrictEqual(yield* runKinMigrations(), [[250, "Asks"]]);
       assert.deepStrictEqual(yield* legacy, before);
       assert.isEmpty(yield* sql`SELECT 1 FROM kin_asks`);
       assert.lengthOf(
         yield* sql`SELECT 1 FROM pragma_table_info('kin_messages') WHERE name = 'ask_ref_json'`,
         1,
       );
-      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 248`;
-      assert.deepStrictEqual(yield* runKinMigrations(), [[248, "Asks"]]);
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 250`;
+      assert.deepStrictEqual(yield* runKinMigrations(), [[250, "Asks"]]);
       assert.deepStrictEqual(yield* legacy, before);
     }).pipe(Effect.provide(layer)),
   );
