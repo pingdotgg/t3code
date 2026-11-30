@@ -112,6 +112,7 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
       turnKey.startsWith(prefix) && Number(turnKey.slice(prefix.length)) <= own.throughRunOrdinal
     );
   });
+const MAX_IDLE_UNLOAD_ATTEMPTS = 3;
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
@@ -364,8 +365,7 @@ interface LiveSessionEntry {
 }
 
 interface IdleThreadUnload {
-  /** An in-flight or failed unload invalidated this app thread's cached load. */
-  readonly invalidatedLoad?: true;
+  readonly failedAttempts?: number;
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
@@ -2340,7 +2340,8 @@ export const layerWithOptions = (
                 pending === undefined ||
                 pending.generation !== input.generation ||
                 unloadThread === undefined ||
-                !entry.attachedThreadIds.has(input.threadId) ||
+                (pending.failedAttempts === undefined &&
+                  !entry.attachedThreadIds.has(input.threadId)) ||
                 hasBusyTurn(entry, pending.providerThread.id)
               ) {
                 return "skipped" as const;
@@ -2360,40 +2361,34 @@ export const layerWithOptions = (
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;
-              const canUnload = yield* Ref.modify(sessions, (current) => {
+              const invalidatedLoad = yield* Ref.modify(sessions, (current) => {
                 const latest = current.get(key);
                 if (
                   latest?.runtime !== entry.runtime ||
                   latest.idleThreadUnloads.get(input.providerThreadId)?.generation !==
                     input.generation
                 ) {
-                  return [false, current] as const;
+                  return [null, current] as const;
                 }
                 // A native thread a fresh session replaced is not what the app thread has loaded.
                 const isCurrent = isLoadKeyFor(
                   latest.loadedProviderThreadKeyByThread.get(input.threadId),
                   pending.providerThread,
                 );
-                if (!isCurrent) return [true, current] as const;
+                if (!isCurrent) return [false, current] as const;
                 const loadedProviderThreadKeyByThread = new Map(
                   latest.loadedProviderThreadKeyByThread,
                 );
                 loadedProviderThreadKeyByThread.delete(input.threadId);
-                const idleThreadUnloads = new Map(latest.idleThreadUnloads);
-                idleThreadUnloads.set(input.providerThreadId, {
-                  ...pending,
-                  invalidatedLoad: true,
-                });
                 return [
                   true,
                   new Map(current).set(key, {
                     ...latest,
                     loadedProviderThreadKeyByThread,
-                    idleThreadUnloads,
                   }),
                 ] as const;
               });
-              if (!canUnload) return "skipped" as const;
+              if (invalidatedLoad === null) return "skipped" as const;
               const unload = (archiveThread: boolean) =>
                 unloadThread({
                   providerThread: pending.providerThread,
@@ -2421,7 +2416,11 @@ export const layerWithOptions = (
                 Effect.as(true),
                 Effect.catchCause((cause) => logFailure(cause).pipe(Effect.as(false))),
               );
-              if (!unloaded) return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              const failedAttempts = (pending.failedAttempts ?? 0) + 1;
+              const retry =
+                !unloaded &&
+                input.archiveOnly !== true &&
+                failedAttempts < MAX_IDLE_UNLOAD_ATTEMPTS;
               const detached = yield* Ref.modify(sessions, (current) => {
                 const latest = current.get(key);
                 const latestPending = latest?.idleThreadUnloads.get(input.providerThreadId);
@@ -2432,20 +2431,30 @@ export const layerWithOptions = (
                   return [false, current] as const;
                 }
                 const idleThreadUnloads = new Map(latest.idleThreadUnloads);
-                idleThreadUnloads.delete(input.providerThreadId);
+                if (retry) {
+                  idleThreadUnloads.set(input.providerThreadId, {
+                    ...latestPending,
+                    failedAttempts,
+                  });
+                } else {
+                  idleThreadUnloads.delete(input.providerThreadId);
+                }
                 const updated = { ...latest, idleThreadUnloads };
                 if (latest.loadedProviderThreadKeyByThread.has(input.threadId)) {
                   return [false, new Map(current).set(key, updated)] as const;
                 }
-                // Session updates go to every attached thread, so a shared process that kept
-                // its finished threads attached wrote each update once per thread ever run.
+                // Failed native unloads can retry after the app thread leaves update fan-out.
+                // Other native threads still awaiting idle checks keep the attachment.
                 const detach =
                   latest.supportsMultipleProviderThreads &&
+                  pending.failedAttempts === undefined &&
+                  latest.attachedThreadIds.has(input.threadId) &&
                   ![...idleThreadUnloads.values()].some(
-                    (other) => other.threadId === input.threadId,
+                    (other) =>
+                      other.threadId === input.threadId && other.failedAttempts === undefined,
                   );
                 const linkedEnvironmentsByThread = new Map(latest.linkedEnvironmentsByThread);
-                if (detach || latestPending.invalidatedLoad === true) {
+                if (detach || invalidatedLoad) {
                   linkedEnvironmentsByThread.delete(input.threadId);
                 }
                 const attachedThreadIds = new Set(latest.attachedThreadIds);
@@ -2465,7 +2474,9 @@ export const layerWithOptions = (
                   threadId: input.threadId,
                 }).pipe(Effect.catchCause(logFailure));
               }
-              return "unloaded" as const;
+              return retry
+                ? { retryAfterMs: idleTimeoutFor(entry.runtime) }
+                : ("finished" as const);
             }),
           );
           // Wait outside the lock so the next attach is not blocked.
