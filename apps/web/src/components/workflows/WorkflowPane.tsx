@@ -178,7 +178,8 @@ export default function WorkflowPane({
           />
         ) : (
           <p className="p-3 text-xs text-muted-foreground" role="status">
-            {detail.data === null ? gt("Loading…") : gt("This run no longer lists it.")}
+            {detail.error ??
+              (detail.data === null ? gt("Loading…") : gt("This run no longer lists it."))}
           </p>
         )}
       </div>
