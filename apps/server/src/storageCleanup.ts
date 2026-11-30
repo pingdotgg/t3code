@@ -1871,8 +1871,6 @@ const make = Effect.gen(function* () {
               !integrated &&
               pullRequest?.state === "merged" &&
               pullRequest.baseRef !== branch &&
-              pullRequest.headRef === thread.branch &&
-              pullRequest.headSha === head.commitSha &&
               (yield* mergeCommitOnDefault(
                 worktreePath,
                 pullRequest.mergeCommitSha,
