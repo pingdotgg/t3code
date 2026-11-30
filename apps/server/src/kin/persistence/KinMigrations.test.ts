@@ -178,6 +178,8 @@ const tableNames = [
   "kin_record_links",
   "kin_record_payments",
   "kin_records",
+  "kin_reference_rate_status",
+  "kin_reference_rates",
   "kin_registers",
   "kin_retirement_holds",
   "kin_routine_folds",
@@ -540,7 +542,8 @@ describe("Kin migrations", () => {
           yield* sql`SELECT name FROM pragma_index_info('kin_client_builds_seen')`,
           [{ name: "last_seen_at" }],
         );
-        // Host sessions carry no org. The FTS5 tables are reached through kin_search_rows.
+        // Host sessions and the host's public reference rates carry no org. The FTS5 tables are
+        // reached through kin_search_rows.
         for (const { name } of before.filter(
           (row) =>
             ![
@@ -548,6 +551,8 @@ describe("Kin migrations", () => {
               "kin_auth_key_repairs",
               "kin_auth_paired_sessions",
               "kin_client_builds",
+              "kin_reference_rates",
+              "kin_reference_rate_status",
               "kin_search",
             ].includes(row.name) && !row.name.startsWith("kin_search_"),
         )) {
