@@ -493,7 +493,7 @@ export interface ChatComposerProps {
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
   onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
   canMoveEditingQueuedMessageToStash?: boolean | undefined;
-  onMoveEditingQueuedMessageToStash?: (() => void) | undefined;
+  onMoveEditingQueuedMessageToStash?: (() => Promise<boolean>) | undefined;
 
   onCompactContext: () => void;
   onSend: (
@@ -2724,7 +2724,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeEditingQueuedAttachments !== null && onMoveEditingQueuedMessageToStash
         ? {
             canMoveToStash: canMoveEditingQueuedMessageToStash === true,
-            onMovedToStash: onMoveEditingQueuedMessageToStash,
+            removeQueuedMessage: onMoveEditingQueuedMessageToStash,
           }
         : null,
   });

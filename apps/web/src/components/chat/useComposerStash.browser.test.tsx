@@ -208,10 +208,10 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
     },
   };
   const promptRef = { current: "Queued follow-up, edited" };
-  const onMovedToStash = vi.fn();
+  const removeQueuedMessage = vi.fn().mockResolvedValue(true);
   await using _screen = await render(
     <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash })}
+      input={queuedEditInput(target, promptRef, { canMoveToStash: true, removeQueuedMessage })}
     />,
   );
 
@@ -222,8 +222,7 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
       "Queued follow-up, edited",
     ]);
   });
-  expect(onMovedToStash).toHaveBeenCalledTimes(1);
-  expect(promptRef.current).toBe("");
+  expect(removeQueuedMessage).toHaveBeenCalledTimes(1);
 });
 
 it("leaves an edited queued message alone when the stash cannot hold all of it", async () => {
@@ -238,17 +237,17 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
     },
   };
   const promptRef = { current: "Queued follow-up with a screenshot" };
-  const onMovedToStash = vi.fn();
+  const removeQueuedMessage = vi.fn().mockResolvedValue(true);
   await using _screen = await render(
     <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: false, onMovedToStash })}
+      input={queuedEditInput(target, promptRef, { canMoveToStash: false, removeQueuedMessage })}
     />,
   );
 
   await act(pressStashShortcut);
 
   expect(usePromptStashStore.getState().entries).toEqual([]);
-  expect(onMovedToStash).not.toHaveBeenCalled();
+  expect(removeQueuedMessage).not.toHaveBeenCalled();
   expect(promptRef.current).toBe("Queued follow-up with a screenshot");
 });
 

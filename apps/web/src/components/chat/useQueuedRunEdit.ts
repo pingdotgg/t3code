@@ -258,6 +258,7 @@ export function useQueuedRunEdit(input: {
   // A stash entry holds only the draft, so it must hold everything a save would keep: thread and
   // machine records and the referenced reply live in the draft; any other kept record does not.
   const canMoveEditToStash =
+    !isSaving &&
     editing !== null &&
     editing.existingAttachments.length === 0 &&
     (editing.context?.records ?? []).every(
@@ -409,11 +410,22 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  const removeEditedRun = useStableCallback(() => {
-    if (editing === null) return;
+  const removeEditedRun = useStableCallback(async () => {
+    if (editing === null || !canMoveEditToStash) return false;
+    const finishSave = queuedRunEdits.startSave(editKey);
+    if (finishSave === null) return false;
     const { threadId, runId } = editing;
-    cancelEdit();
-    void cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const removed = result._tag === "Success";
+    if (finishSave(removed) && removed) {
+      discardQueuedEditDraft(draftTarget);
+      if (currentRouteThreadKeyRef.current === editKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+        focusComposerSoon();
+      }
+    }
+    return removed;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(
