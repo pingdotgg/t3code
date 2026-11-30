@@ -40,10 +40,15 @@ const writeFile = Effect.fn("writeFile")(function* (filePath: string, contents: 
   yield* fileSystem.writeFileString(filePath, contents);
 });
 
-const writeDist = Effect.fn("writeDist")(function* (distDir: string, dist: Dist) {
+// Packaging replaces the build's icons with branded ones; a build in the checkout has the defaults.
+const BRANDED_ICON = "branded icon";
+const BUILT_ICON = "the build's default icon";
+
+const writeDist = Effect.fn("writeDist")(function* (distDir: string, dist: Dist, icon: string) {
   const path = yield* Path.Path;
   yield* writeFile(path.join(distDir, "bin.mjs"), dist.server);
   yield* writeFile(path.join(distDir, "client", "index.html"), dist.client);
+  yield* writeFile(path.join(distDir, "client", "favicon.ico"), icon);
 });
 
 const backendConfig = (entryPath: string): DesktopBackendStartConfig => ({
@@ -118,7 +123,7 @@ const withUpgrade = <A, E>(
             },
       ),
     );
-    yield* writeDist(path.join(appRoot, "apps", "server", "dist"), bundled);
+    yield* writeDist(path.join(appRoot, "apps", "server", "dist"), bundled, BRANDED_ICON);
 
     const checkout: Harness["checkout"] = {
       dist: bundled,
@@ -147,7 +152,11 @@ const withUpgrade = <A, E>(
             yield* Deferred.await(checkout.hold.value.release);
           }
           if (checkout.exitCode === 0) {
-            yield* writeDist(path.join(sourceRoot, "apps", "server", "dist"), checkout.dist).pipe(
+            yield* writeDist(
+              path.join(sourceRoot, "apps", "server", "dist"),
+              checkout.dist,
+              BUILT_ICON,
+            ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
             );
@@ -295,6 +304,11 @@ describe("DesktopLiveBuildUpgrade", () => {
           yield* fileSystem.readFileString(path.join(clientDir, "index.html")),
           "client-2",
         );
+        // The window keeps the app's branded icons and not the build's defaults.
+        assert.strictEqual(
+          yield* fileSystem.readFileString(path.join(clientDir, "favicon.ico")),
+          BRANDED_ICON,
+        );
         assert.isTrue(
           (yield* fileSystem.readLink(
             path.join(path.dirname(yield* liveBuild.serverDistDir), "node_modules"),
@@ -304,6 +318,7 @@ describe("DesktopLiveBuildUpgrade", () => {
     ),
   );
 
+  // The build's icons differ from the bundle's branded ones, which must not count as a change.
   it.effect("changes nothing when the checkout builds what already runs", () =>
     withUpgrade(({ upgrade, liveBuild, window }) =>
       Effect.gen(function* () {
