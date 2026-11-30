@@ -17,6 +17,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { splitServerUrl } from "../serverUrl.ts";
 import { readServerUsageLimits } from "./usageLimits.ts";
 
 /** OpenCode 2 accepts only HTTP Basic auth, always with this user name. */
@@ -260,10 +261,6 @@ const fillCompactionRecents = HttpClient.transformResponse(
   }),
 );
 
-export const splitServerUrl = (configured: string) => {
-  const url = new URL(configured);
-  return { baseUrl: `${url.origin}${url.pathname.replace(/\/+$/, "")}`, query: url.searchParams };
-};
 /** @public */
 export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
