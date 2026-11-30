@@ -18,6 +18,7 @@ import type { AsyncResult } from "effect/reactivity";
 
 import type { SupervisorConnectionState } from "../connection/model.ts";
 import { kinRetiredAgentIds } from "./kinAgentRetire.ts";
+import { KIN_RETRY } from "./kinAnswers.ts";
 import type { KinSynced } from "./kinStreams.ts";
 import { kinHostLink, type KinHost, type KinRouteHost } from "./kinHost.ts";
 import { kinMessageGistMarkdown } from "./kinMessagePage.ts";
@@ -97,6 +98,18 @@ export function kinInboxScreenState(
   if (isAuthorizationError(Cause.squash(inbox.cause))) return { _tag: "unauthorized" };
   return { _tag: "error", message: causeMessage(inbox.cause), retry: "inbox" };
 }
+
+/** How long a load spins before it says it's taking long and offers to try again. */
+export const KIN_SLOW_LOAD_MS = 10_000;
+
+export const KIN_SLOW_LOAD_COPY = {
+  line: "This is taking longer than usual.",
+  retry: KIN_RETRY,
+} as const;
+
+/** A load that began at `startedAtMs`, as it stands at `nowMs`. */
+export const kinLoadPhase = (startedAtMs: number, nowMs: number): "loading" | "slow" =>
+  nowMs - startedAtMs >= KIN_SLOW_LOAD_MS ? "slow" : "loading";
 
 type KinReadyScreenState = Extract<KinInboxScreenState, { readonly _tag: "ready" }>;
 

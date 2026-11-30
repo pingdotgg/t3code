@@ -24,7 +24,7 @@ import {
 import { KinListId, type SessionGrantInput } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { useEffect, useState } from "react";
+import { Activity, useEffect, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -40,6 +40,7 @@ import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentSession } from "../../state/session";
 import { KinChatsList } from "./KinChatsScreen";
+import { kinMountedTabs } from "./kinHomeTabs";
 import { KinListTab } from "./KinListScreen";
 import { KinDock, kinDockClearance, type KinDockProps } from "./components/KinDock";
 import { useKinTasksNeedsYou } from "./state/useKinAttention";
@@ -160,7 +161,10 @@ function KinHomeTabs(props: {
     tabs,
     known: props.known,
   });
-  const list = kinListOfSection(tab);
+  // A tab stays mounted once visited, paused while hidden, so it comes back where it was left.
+  const [mounted, setMounted] = useState<ReadonlyArray<KinDockTab>>(() => [tab]);
+  const nextMounted = kinMountedTabs(mounted, tab, tabs);
+  if (nextMounted !== mounted) setMounted(nextMounted);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the host took the open place away: let it go, so switching it back on doesn't reopen it
   useEffect(() => {
     if (leave) {
@@ -177,6 +181,41 @@ function KinHomeTabs(props: {
     icon: "gearshape",
     onPress: () => navigation.navigate("SettingsKin"),
   };
+  const renderTab = (id: KinDockTab) => {
+    const list = kinListOfSection(id);
+    if (list !== null && isListId(list) && workTarget !== null) {
+      return <KinListTab {...workTarget} list={list} />;
+    }
+    if (id !== "chats" && !kinIsListSection(id) && workTarget !== null) {
+      return (
+        <KinPlace
+          // Asked again to narrow Tasks, it starts again from what it was asked.
+          key={id === "tasks" ? held.opened : 0}
+          {...workTarget}
+          place={{ place: id, projects: false }}
+          party={id === "tasks" ? (held.tasks?.party ?? null) : null}
+          project={id === "tasks" ? (held.tasks?.project ?? null) : null}
+        />
+      );
+    }
+    return accessEnded ? (
+      <KinHomeMessage title="Kin" bottomClearance={bottomClearance} actions={[settings]}>
+        <EmptyState
+          variant="plain"
+          title={ACCESS_ENDED.title}
+          detail={ACCESS_ENDED.detail}
+          actionLabel={ACCESS_ENDED.action}
+          onAction={() => navigation.navigate("KinJoin")}
+        />
+      </KinHomeMessage>
+    ) : (
+      <KinChatsList
+        bottomClearance={bottomClearance}
+        actions={[settings]}
+        {...(teammate ? { empty: KIN_TEAMMATE_WELCOME } : {})}
+      />
+    );
+  };
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       {/* Home's route carries the coding workspace's brand title, and a tab's bar keeps what the
@@ -190,34 +229,11 @@ function KinHomeTabs(props: {
         }}
       />
       <KinTabContext value={docked ? { bottomClearance } : null}>
-        {list !== null && isListId(list) && workTarget !== null ? (
-          <KinListTab key={tab} {...workTarget} list={list} />
-        ) : tab !== "chats" && !kinIsListSection(tab) && workTarget !== null ? (
-          <KinPlace
-            // Asked again to narrow Tasks, it starts again from what it was asked.
-            key={`${tab}:${held.opened}`}
-            {...workTarget}
-            place={{ place: tab, projects: false }}
-            party={tab === "tasks" ? (held.tasks?.party ?? null) : null}
-            project={tab === "tasks" ? (held.tasks?.project ?? null) : null}
-          />
-        ) : accessEnded ? (
-          <KinHomeMessage title="Kin" bottomClearance={bottomClearance} actions={[settings]}>
-            <EmptyState
-              variant="plain"
-              title={ACCESS_ENDED.title}
-              detail={ACCESS_ENDED.detail}
-              actionLabel={ACCESS_ENDED.action}
-              onAction={() => navigation.navigate("KinJoin")}
-            />
-          </KinHomeMessage>
-        ) : (
-          <KinChatsList
-            bottomClearance={bottomClearance}
-            actions={[settings]}
-            {...(teammate ? { empty: KIN_TEAMMATE_WELCOME } : {})}
-          />
-        )}
+        {nextMounted.map((id) => (
+          <Activity key={id} mode={id === tab ? "visible" : "hidden"}>
+            <View className="flex-1">{renderTab(id)}</View>
+          </Activity>
+        ))}
       </KinTabContext>
       {!docked ? null : workTarget === null ? (
         <KinDock

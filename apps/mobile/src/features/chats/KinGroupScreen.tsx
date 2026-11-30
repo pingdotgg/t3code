@@ -44,7 +44,6 @@ import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { View } from "react-native";
 
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -62,6 +61,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "../settings/components/SettingsRow";
 import { KinAvatar } from "./components/KinAvatar";
+import { KinLoading } from "./components/KinScreenState";
 import { kinClient } from "./state/kinClient";
 import { useKinHostAt } from "./state/useKinHost";
 import { KinWorkToggleRow } from "./components/KinWorkPieces";
@@ -144,14 +144,7 @@ function KinGroupBody(props: {
               onChanged={() => appAtomRegistry.refresh(atom)}
             />
           ) : AsyncResult.isInitial(result) ? (
-            <View
-              className="items-center py-12"
-              accessible
-              accessibilityRole="progressbar"
-              accessibilityLabel="Loading group"
-            >
-              <AppActivityIndicator />
-            </View>
+            <KinLoading label="Loading group" onRetry={() => appAtomRegistry.refresh(atom)} />
           ) : (
             <EmptyState
               variant="plain"
