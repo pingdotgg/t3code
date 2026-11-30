@@ -1971,20 +1971,20 @@ unlisted:
   "rpc:kin.lead.access.list": Served; no client shows an agent's access grants yet.
   "rpc:kin.lead.access.grant": Served; no client grants an agent access yet.
   "rpc:kin.lead.access.revoke": Served; no client revokes an agent's access yet.
-  "rpc:kin.approvals.list": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
-  "rpc:kin.approvals.get": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
-  "rpc:kin.approvals.challenge": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
-  "rpc:kin.approvals.submitGrant": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
-  "rpc:kin.approvals.reject": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
-  "rpc:kin.approvals.keyChallenge": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
-  "rpc:kin.approvals.registerKey": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
-  "rpc:kin.approvals.revokeKey": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.list": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
+  "rpc:kin.approvals.get": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
+  "rpc:kin.approvals.challenge": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
+  "rpc:kin.approvals.submitGrant": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
+  "rpc:kin.approvals.reject": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
+  "rpc:kin.approvals.keyChallenge": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
+  "rpc:kin.approvals.registerKey": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
+  "rpc:kin.approvals.revokeKey": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
   "rpc:kin.approvals.listKeys": Retired; returns empty keys and activity to an old phone during the same compatibility window.
   "rpc:kin.audit.list": Served; no client shows the audit log yet.
   "rpc:kin.audit.verify": Served; no client checks the audit log yet.
   "rpc:kin.levels.get": Served; no client shows levels yet.
   "rpc:kin.levels.lower": Served; no client changes levels yet.
-  "rpc:kin.levels.raise": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.levels.raise": Retired; answers no-longer-available until the minimum phone app is raised past the first build without approvals.
   "rpc:kin.docs.clearRecipeLabel": Served; no client clears a recipe's label yet.
   "rpc:kin.work.statementPasswords": Served; no client manages statement passwords yet.
   "rpc:kin.work.statementForgetAccount": Served; no client forgets a statement account yet.
