@@ -57,8 +57,9 @@ const MARKDOWN_CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)
 const URL_PROSE_BREAK = String.raw`[${URL_WORD_BREAK}][^\p{L}\s${URL_WORD_BREAK}]*(?=${RTL_LETTER.source})\p{L}`;
 const VISIBLE_URL = String.raw`https?://(?:(?!${URL_PROSE_BREAK})[^\s<>])+`;
 // Link and image destinations and reference definitions are hidden, so they never vote.
-const HIDDEN_DESTINATION = String.raw`\]\(\s*(?:<https?://[^<>\n]*>|https?://(?:[^()\s]|\([^()\s]*\))+)(?=[\s)])`;
-const REFERENCE_DEFINITION = String.raw`(?<![^\n])[ \t>]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:<https?://[^<>\n]*>|https?://\S+)`;
+const HTTP_DESTINATION = String.raw`(?:<https?://[^<>\n]*>|https?://\S+)`;
+const HIDDEN_DESTINATION = String.raw`\]\(\s*${HTTP_DESTINATION}`;
+const REFERENCE_DEFINITION = String.raw`(?<![^\n])[ \t>]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?${HTTP_DESTINATION}`;
 const MARKDOWN_CODE_OR_URL = new RegExp(
   `${MARKDOWN_CODE.source}|${HIDDEN_DESTINATION}|${REFERENCE_DEFINITION}|<https?://[^\\s<>]+>|${VISIBLE_URL}`,
   "giu",

@@ -110,6 +110,16 @@ describe("markdownProseDirection", () => {
       "ltr",
     ],
     [
+      "English link label with nested parentheses in its URL",
+      "[English](https://x.com/((a))—مرحبا—بكم)",
+      "ltr",
+    ],
+    [
+      "English label with a reference destination on the next line",
+      "[English][1]\n\n[1]:\nhttps://x.com/a—مرحبا—بكم",
+      "ltr",
+    ],
+    [
       "English label with a reference destination",
       "[English][1]\n\n[1]: https://x.com/a\u200Bمرحبا\u200Bبكم",
       "ltr",
