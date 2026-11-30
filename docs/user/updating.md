@@ -4,6 +4,10 @@ The app you use and the server running your agents can be on different machines.
 When a server is behind your web or desktop app, the update button at the bottom
 of the sidebar and **Settings → Environments** offer to update it.
 
+The macOS preview has no automatic app update feed. To update it, download the
+new Apple Silicon DMG from [GitHub Releases](https://github.com/kodji7202-code/simplycode/releases)
+and replace the app in Applications. See [Desktop app](./install.md#desktop-app).
+
 ## Update everything at once
 
 The update button at the bottom of the sidebar updates every connected machine
@@ -37,6 +41,9 @@ and how many can resume afterwards. See **Continue threads after restarts**
 below.
 
 ## Switch between Stable and Nightly
+
+These controls require releases on both tracks. The public preview does not
+currently publish SimplyCode nightly builds.
 
 In the desktop app, change **Settings → About → Update track**. SimplyCode shows each
 connected machine it will move and each one it skips, then moves them in one
@@ -137,22 +144,9 @@ update can roll back to the previous version. If the update still fails:
 2. Check that you updated the server's machine, not only the device you are using.
 3. For a command-line server, stop it and relaunch the exact version shown in the notice.
 
-Only one server can use a T3 home directory at a time. If startup reports that
+Only one server can use a SimplyCode home directory at a time. If startup reports that
 another server owns it, stop that server before retrying, or use a separate home
 directory and pair with the running server.
-
-### macOS app does not reopen after an Alpha update
-
-Updating an older **SimplyCode (Alpha)** installation can replace it with
-**SimplyCode** without reopening the app. Open **SimplyCode** from
-Applications, or run:
-
-```sh
-open "/Applications/SimplyCode.app"
-```
-
-If an old Dock shortcut no longer opens the app, remove it and add the Beta app
-from Applications again.
 
 ## If the desktop app does not start
 
@@ -207,8 +201,6 @@ there before refreshing to find newer versions. The same setting controls whethe
 SimplyCode downloads model catalog updates, so with it off new models may not appear
 until you enable it and refresh provider status.
 
-Install App Store or Google Play releases as usual. The mobile app can also
-download updates in the background and apply them when you next leave the app.
-It saves drafts and queued messages before restarting. If you keep the app open
-for a long time, it may ask to install immediately; choosing **Later** leaves the
-update queued for the next suitable moment.
+SimplyCode does not currently publish mobile updates through the App Store or
+Google Play. If you built the app from source, follow the
+[mobile development guide](../../apps/mobile/README.md) to rebuild it.

@@ -1,7 +1,7 @@
 # SimplyCode Mobile
 
 > [!NOTE]
-> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
+> SimplyCode is not published on the App Store or Google Play. This guide covers building it from source.
 
 ## Quickstart
 

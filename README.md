@@ -10,14 +10,14 @@ SimplyCode is an **unofficial community fork** of [T3 Code](https://github.com/p
 
 ## Public preview install
 
-The public preview ships a Windows x64 desktop installer, macOS DMGs, and the
-`simplycode` CLI for Windows x64 and Linux x64. Signed installers and the mobile
-apps are not part of this preview yet.
+The v0.1.12 public preview ships a Windows x64 desktop installer, an Apple Silicon
+macOS DMG, and the `simplycode` CLI for Windows x64 and Linux x64. Intel Mac builds
+are coming later. There are no Linux desktop or mobile store releases yet.
 
-macOS: check [GitHub Releases](https://github.com/kodji7202-code/simplycode/releases)
-for the DMG for your Mac: `x64` for Intel or `arm64` for Apple Silicon, when available.
-Drag SimplyCode to Applications. Because the DMGs are ad-hoc signed rather than
-notarized, the first launch can require **System Settings → Privacy & Security → Open Anyway**.
+macOS: download the `arm64` DMG from
+[GitHub Releases](https://github.com/kodji7202-code/simplycode/releases) and drag
+SimplyCode to Applications. The app is ad-hoc signed, not notarized. If macOS
+blocks the first launch, use **System Settings → Privacy & Security → Open Anyway**.
 
 Windows PowerShell:
 
@@ -79,8 +79,10 @@ and pinned bots, an overview of all bots, per-bot conversation lists, a
 run-now composer, and an inline profile panel for editing. Scheduled tasks can
 be owned by a bot, and every bot run is an ordinary thread.
 
-Planned: delegation between bots, per-bot memory and skills, and review
-pipelines.
+Bots can have their own memory and skills. Use
+[Teams and pipelines](docs/user/bot-teams-and-pipelines.md) to delegate between bots
+and run review pipelines. You can save a bot or scheduled task before signing in
+to its provider; sign in before running it.
 
 ## Differences from upstream
 

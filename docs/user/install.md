@@ -3,7 +3,9 @@
 SimplyCode runs coding agents on your computer and lets you control them from its
 desktop, web, or mobile app. Set up the machine where the agents will work first.
 
-> **Preview status:** the public preview currently ships the Windows x64 desktop app and the `simplycode` CLI for Windows x64 and Linux x64. Package-manager, macOS desktop, and mobile-store install paths are not published yet.
+> **Preview status (v0.1.12):** desktop installers are available for Windows x64
+> and Apple Silicon Macs. Intel Mac builds are coming later. Linux x64 has a CLI
+> only, and SimplyCode is not published in the mobile stores.
 
 ## Requirements
 
@@ -11,6 +13,9 @@ You need an installed, authenticated provider before starting a thread. You can
 launch SimplyCode and configure providers afterwards.
 
 ## Command line
+
+The preview publishes standalone CLI archives for Linux x64 and Windows x64.
+On Linux x64:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kodji7202-code/simplycode/main/scripts/install.sh | sh
@@ -58,13 +63,13 @@ the nightly train, run your installed `simplycode` (for example `simplycode conn
 
 ### Intel Macs
 
-There is no `simplycode` executable for Intel Macs (the desktop app is available). To
-run a server there, build it from source with `vp`, which provides the Node version it needs
+The preview has no Intel Mac installer or standalone CLI. To run a server on an
+Intel Mac, build it from source with `vp`, which provides the Node version it needs
 ([Install vp](../operations/00_development.md#first-checkout)):
 
 ```bash
 git clone https://github.com/kodji7202-code/simplycode
-cd t3code && vp i && vp run build:desktop
+cd simplycode && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
@@ -73,69 +78,21 @@ update it with `git pull` and a rebuild.
 
 ## Desktop app
 
-Download a release from [GitHub Releases](https://github.com/kodji7202-code/simplycode/releases),
-or use a package manager:
+Download the installer for your machine from
+[GitHub Releases](https://github.com/kodji7202-code/simplycode/releases).
 
-| Platform           | Install                                                      |
-| ------------------ | ------------------------------------------------------------ |
-| Windows            | `winget install T3Tools.SimplyCode`                          |
-| Windows (Scoop)    | `scoop install extras/t3code`                                |
-| macOS              | `brew install --cask t3-code`                                |
-| Debian, Ubuntu     | `sudo apt install ./SimplyCode-*.deb`                        |
-| Arch Linux         | `yay -S simplycode-bin`                                      |
-| Arch Linux nightly | `yay -S simplycode-nightly-bin`                              |
-| Nix                | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code` |
+- **Windows x64:** Run the `x64.exe` installer. It is unsigned, so Windows SmartScreen may warn before running it.
+- **Apple Silicon:** Open the `arm64.dmg` and drag SimplyCode to Applications. The app is ad-hoc signed, not notarized. If macOS blocks the first launch, open **System Settings → Privacy & Security** and choose **Open Anyway**.
 
-### Linux
-
-AppImage and `.deb` downloads are available for x86_64 and ARM64. Check your
-architecture with `uname -m`: for `x86_64`, choose a file ending in
-`x86_64.AppImage` or `amd64.deb`; for `aarch64`, choose `arm64.AppImage` or
-`arm64.deb`.
-
-To launch an AppImage, open a terminal in its download folder. Replace
-`SimplyCode.AppImage` below with the exact filename you downloaded:
-
-```bash
-chmod +x ./SimplyCode.AppImage
-./SimplyCode.AppImage
-```
-
-The `.deb` updates itself like the other desktop builds. It asks for your
-password to install each update. If your desktop has no password prompt, the
-update fails. Download the new `.deb` and install it the same way.
-
-The AUR packages support x86_64 and ARM64.
-Update AUR installs with your AUR helper, such as `yay -Syu`, instead of the
-in-app updater.
-
-### Nix (nixpkgs)
-
-SimplyCode is maintained in [nixpkgs](https://github.com/NixOS/nixpkgs/tree/nixos-unstable/pkgs/by-name/t3/t3code).
-The command above installs from `nixos-unstable` and requires Nix 2.30 or later with
-`nix-command` and `flakes` enabled. Launch the desktop app with `simplycode-desktop`;
-the package also includes the `simplycode` command.
-
-On NixOS, you can instead add the package to your system configuration, using
-a nixpkgs revision that includes `t3code`:
-
-```nix
-environment.systemPackages = [ pkgs.t3code ];
-```
-
-Apply the change with `sudo nixos-rebuild switch`. For Home Manager, add
-`pkgs.t3code` to `home.packages` and run `home-manager switch`.
-
-Update a profile installation with `nix profile upgrade t3code`. For NixOS or
-Home Manager, update your configuration's nixpkgs input or channel and rebuild.
-Nix manages both the desktop app and the bundled
-`simplycode` command; use Nix to update them instead of the in-app updater or `simplycode update`.
+Intel Mac installers are coming later. Linux x64 users can
+[install the command-line tool](#command-line); there is no Linux desktop download.
+Desktop package managers are not supported by this preview.
 
 ### The `simplycode` command
 
 The desktop app includes the `simplycode` command-line tool. A new install sets it up
 on first launch; after an update, or any time, choose **Install** next to
-**simplycode command** in **Settings → About**. On macOS and Linux it adds a `simplycode` link
+**simplycode command** in **Settings → About**. On macOS it adds a `simplycode` link
 in `~/.local/bin` (or `~/bin`); on Windows it adds the app's command folder to
 your `PATH`. Open a new terminal afterwards. If the folder is not on your
 `PATH`, **Add to PATH** on the Welcome page or in **Settings → About** adds one
@@ -171,24 +128,8 @@ folder paths, so in the web app use **Add project** instead.
 
 ## Mobile app
 
-Install SimplyCode from the
-[App Store](https://github.com/kodji7202-code/simplycode/releases) or
-[Google Play](https://play.google.com/store/apps/details?id=io.github.kodji7202code.simplycode).
-The phone connects to a server on another machine. Follow
-[remote access](./remote-access.md) to link it through T3 Connect or a pairing URL.
-
-Store links and QR codes are also available in **Settings → About → Mobile app**
-on web and desktop. The store apps work with both stable and Nightly servers. Test builds are optional:
-
-- **iPhone and iPad:** TestFlight is invite-only.
-- **Android:** download an APK from the
-  [Android beta releases](https://github.com/kodji7202-code/simplycode/releases?q=android-beta-).
-
-If the app crashes during launch, open Settings → Diagnostics on the next launch
-that succeeds. It lists startup crashes from the last 7 days with the error and
-component stack that store crash reports leave out. Copy the report and paste it
-into a GitHub issue. Error messages can quote values from the app, so read it over
-before sharing.
+SimplyCode has no public App Store or Google Play release. For development, see
+[how to build the mobile app from source](../../apps/mobile/README.md).
 
 ## Providers
 
