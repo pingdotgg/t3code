@@ -1,3 +1,4 @@
+import { expect } from "vite-plus/test";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -494,6 +495,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
+    readonly beforeScopeClose?: Effect.Effect<void>;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
@@ -507,10 +509,13 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const countClose = Effect.addFinalizer(() =>
-    Ref.update(state, (current) => ({
-      ...current,
-      closeCount: current.closeCount + 1,
-    })).pipe(
+    (options.beforeScopeClose ?? Effect.void).pipe(
+      Effect.andThen(
+        Ref.update(state, (current) => ({
+          ...current,
+          closeCount: current.closeCount + 1,
+        })),
+      ),
       Effect.andThen(
         options.unloads === undefined ? Effect.void : Queue.offer(options.unloads, "close"),
       ),
@@ -686,6 +691,7 @@ function layerTest(input: {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
+  readonly beforeScopeClose?: Effect.Effect<void>;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
@@ -737,6 +743,7 @@ function layerTest(input: {
       ...(input.backgroundTasksEndWithProcess === undefined
         ? {}
         : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
+      ...(input.beforeScopeClose === undefined ? {} : { beforeScopeClose: input.beforeScopeClose }),
       ...(input.hangSessionScopeClose === undefined
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
@@ -4500,6 +4507,60 @@ it.effect("ProviderSessionManagerV2 retries release records that failed to persi
     );
   }),
 );
+
+const slowShutdown = (status: "ready" | "error" | "stopped") =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const closing = yield* Deferred.make<void>();
+    const finishClosing = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:slow-provider-shutdown");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      yield* open;
+      const release = yield* manager
+        .release({ providerSessionId, reason: "idle_timeout" })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(closing);
+      yield* status === "stopped" ? open.pipe(Effect.forkScoped) : open;
+      if (status === "error")
+        yield* manager.release({ providerSessionId, reason: "runtime_error" });
+      if (status !== "stopped") yield* Deferred.succeed(finishClosing, undefined);
+      yield* Fiber.join(release);
+
+      const projection = yield* projectionStore.getThreadProjection(threadId);
+      expect(
+        projection.providerSessions.find((session) => session.id === providerSessionId)?.status,
+      ).toBe(status);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          beforeOpen: Effect.fnUntraced(function* () {
+            if (status !== "stopped" || !(yield* Deferred.isDone(closing))) return;
+            return yield* Effect.andThen(Deferred.succeed(finishClosing, undefined), Effect.never);
+          }),
+          beforeScopeClose: Deferred.succeed(closing, undefined).pipe(
+            Effect.flatMap((first) => (first ? Deferred.await(finishClosing) : Effect.void)),
+          ),
+        }),
+      ),
+    );
+  });
+it.effect.each(["ready", "error", "stopped"] as const)("slow shutdown: %s", slowShutdown);
 
 // regression: #15048 runs got stuck after a failed session release
 it.effect("ProviderSessionManagerV2 release retries leave a replacement session alone", () =>
