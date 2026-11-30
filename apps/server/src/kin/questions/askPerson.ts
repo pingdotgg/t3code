@@ -37,6 +37,7 @@ import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { directKey } from "../lead/LeadAccess.ts";
 import type { KinLevelGate } from "../lead/LevelGate.ts";
 import { outsideStamp, renderSource, stampEvent } from "../lead/OutsideContent.ts";
+import { OUTSIDE_WORDS_REFUSAL } from "./answerFromWords.ts";
 import * as Reach from "../lead/Reach.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { signedIn } from "../people/signedIn.ts";
@@ -389,7 +390,8 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
   const chat = yield* Effect.serviceOption(KinChatService);
   const queue = yield* Effect.serviceOption(KinEventQueue);
   if (onCard.length !== 1 || Option.isNone(chat) || Option.isNone(queue)) return undefined;
-  // Whatever closed it first, her tap or this, the card now waits on a redraft or on nothing.
+  // Whatever closed it first, her tap or this, the card now waits on a redraft or on nothing. A
+  // turn that read outside text closes nothing and says so: its card waits for her tap.
   yield* sql
     .withTransaction(
       closeQuestion(
@@ -404,7 +406,12 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
         queue.value,
       ),
     )
-    .pipe(Effect.catchTags({ KinChatError: () => Effect.void }));
+    .pipe(
+      Effect.catchTags({
+        KinChatError: (error) =>
+          error.message === OUTSIDE_WORDS_REFUSAL ? Effect.fail(error) : Effect.void,
+      }),
+    );
   const now = yield* matching(yield* waitingRedrafts(turn, chatId));
   return now.length === 1 ? now[0] : undefined;
 });

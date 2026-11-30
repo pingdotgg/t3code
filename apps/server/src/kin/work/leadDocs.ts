@@ -36,6 +36,7 @@ import {
   redoRefused,
   redraftWaits,
 } from "../questions/askPerson.ts";
+import { OUTSIDE_WORDS_REFUSAL } from "../questions/answerFromWords.ts";
 import { effectiveAudience, turnChat, turnPeople } from "../lead/Audience.ts";
 import { directKey } from "../lead/LeadAccess.ts";
 import { docHeadStart } from "../pulse/draftWake.ts";
@@ -952,8 +953,20 @@ const putBackOrShow = Effect.fnUntraced(function* (
 ) {
   const redrafting =
     written.created && !sensitiveOf(written.row)
-      ? yield* redraftOf(lead, { docKey: written.row.key }, undefined, written.row)
+      ? yield* redraftOf(lead, { docKey: written.row.key }, undefined, written.row).pipe(
+          // In a turn that read outside text the edit stands; the card waits for her tap.
+          Effect.catchTags({
+            KinChatError: (error) =>
+              error.message === OUTSIDE_WORDS_REFUSAL
+                ? Effect.succeed({ _tag: "outside" as const, note: error.message })
+                : Effect.fail(error),
+          }),
+        )
       : undefined;
+  if (redrafting !== undefined && "_tag" in redrafting) {
+    yield* shown(lead, written, card);
+    return { ...writeResult(written, written.created), note: redrafting.note };
+  }
   const back =
     redrafting === undefined
       ? undefined

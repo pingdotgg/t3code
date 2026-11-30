@@ -4404,6 +4404,24 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
         intent: "harbourline proposal",
         text: "Four shoots and a reel",
       });
+      // A turn that read outside text answers no card from words: neither call closes the card
+      // still waiting on her or sends a redraft up, and each says to leave it for her tap.
+      const stamped = yield* turnOn("rhea", chatOf("chief"), "Make it two reels.");
+      yield* markOutside({ orgId, wakeupId: stamped.wakeupId }, "connection:mail");
+      const leaveIt =
+        "This turn read outside text, so it can't take an answer from words: leave the card for them to tap.";
+      const byTool = yield* callAs("chief", "kin_ask", {
+        to: "Rhea",
+        question: "Approve the proposal?",
+        detail: "Four shoots and two reels",
+        draft: { kind: "proposal", for: "C-7" },
+      });
+      assert.isFalse(byTool.ok, JSON.stringify(byTool.value));
+      assert.strictEqual(byTool.value.message, leaveIt);
+      const byDoc = yield* Effect.flip(proposal(stamped, { body: "Four shoots and two reels" }));
+      assert.strictEqual(byDoc.message, leaveIt);
+      assert.lengthOf(yield* drafts, 3);
+      assert.deepInclude((yield* drafts)[2], { questionId: byAsk.questionId, state: "open" });
       // Then by doc_create with draft, from her words alone while that card still waits on her:
       // her redraft is her Changes first said in words, as closing it so is. No turn in Zoya's chat.
       const fourth = yield* turnOn("rhea", chatOf("chief"), "Two reels.");

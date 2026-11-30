@@ -6,7 +6,7 @@ import { storedClientId } from "../chat/KinChatRepository.ts";
 import { keySentSql } from "../chat/keySent.ts";
 import { outsideStamp } from "../lead/OutsideContent.ts";
 
-const OUTSIDE_WORDS_REFUSAL =
+export const OUTSIDE_WORDS_REFUSAL =
   "This turn read outside text, so it can't take an answer from words: leave the card for them to tap.";
 
 /**
