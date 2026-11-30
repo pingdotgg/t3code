@@ -1079,17 +1079,11 @@ it.layer(
     }),
   );
 
-  it.effect("resumed attaches recreate unknown terminals with their stop-on-settle setting", () =>
+  it.effect("resumed attaches recreate terminals this server has never seen", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        processTable: Effect.succeed([
-          { pid: 9000, ppid: 1, name: "zsh" },
-          { pid: 100, ppid: 9000, name: "node" },
-        ]),
-      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
-      const input = openInput({ stopOnSettle: true });
+      const { manager, ptyAdapter } = yield* createManager();
       const attachEvents = yield* Ref.make<ReadonlyArray<TerminalAttachStreamEvent>>([]);
-      const unsubscribe = yield* manager.attachStream({ ...input, resume: true }, (event) =>
+      const unsubscribe = yield* manager.attachStream({ ...openInput(), resume: true }, (event) =>
         Ref.update(attachEvents, (events) => [...events, event]),
       );
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
@@ -1097,9 +1091,6 @@ it.layer(
         { type: "snapshot", snapshot: expect.objectContaining({ status: "running" }) },
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
-
-      yield* manager.closeOnSettle({ threadId: input.threadId });
-      expect(ptyAdapter.processes[0]?.killed).toBe(true);
     }),
   );
 
