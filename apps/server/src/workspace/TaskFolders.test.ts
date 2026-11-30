@@ -1151,6 +1151,25 @@ it.live("takes back a checkout whose hook failed and restores the repository's l
   ),
 );
 
+it.live("takes back a checkout whose hook failed when creating a task folder", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = shop;
+      // Git keeps a worktree whose post-checkout hook failed.
+      const hook = path.join(api, ".git", "hooks", "post-checkout");
+      yield* fileSystem.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+      yield* fileSystem.chmod(hook, 0o755);
+
+      yield* create("feature", [{ path: api }]).pipe(Effect.flip);
+      assert.equal(yield* worktreeCount(api), 1);
+      assert.notInclude(yield* run(api, "branch", "--list", "feature"), "feature");
+    }),
+  ),
+);
+
 it.live("keeps a repository git will not remove and removes the rest", () =>
   withState((state) =>
     Effect.gen(function* () {
