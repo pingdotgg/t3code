@@ -5,7 +5,7 @@ import {
 } from "./terminalOutput.ts";
 
 const ERASE_IN_LINE = /(?:\u001b\0*\[|\u009b)[\d;\0]*K/u;
-const ERASES_IN_LINE = new RegExp(ERASE_IN_LINE, "gu");
+const SAVED_CSI = /(?:\u001b\0*\[|\u009b)[0-?\0]*(?:[ -/][ -/\0]*)?[@-~]/gu;
 
 export function notebookStreamText(
   text: string,
@@ -17,14 +17,16 @@ export function notebookStreamText(
   // out of the replay so a saved stream cannot overwrite previous rows.
   const lines = text.split(/(\r?\n)/u);
   for (let index = 0; index < lines.length; index += 2) {
-    let line = lines[index]!;
-    // Drop NUL padding from erase commands before replaying the saved line.
-    if (line.includes("\0")) {
-      line = line.replaceAll(ERASES_IN_LINE, (erase) => erase.replaceAll("\0", ""));
+    const line = lines[index]!;
+    if (!ERASE_IN_LINE.test(line)) {
+      lines[index] = stripControls(line);
+      continue;
     }
-    lines[index] = ERASE_IN_LINE.test(line)
-      ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
-      : stripControls(line);
+    // Cursor commands that position an erase can contain NUL padding too.
+    const replay = line.includes("\0")
+      ? line.replaceAll(SAVED_CSI, (sequence) => sequence.replaceAll("\0", ""))
+      : line;
+    lines[index] = terminalOutputReplayLineEdits(replay) ?? stripControls(replay);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
 }
