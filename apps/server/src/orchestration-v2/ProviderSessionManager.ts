@@ -3544,29 +3544,32 @@ export const layerWithOptions = (
                 sessionStatus
                   .withLock(
                     input.providerSessionId,
-                    Ref.update(sessions, (current) => {
-                      const updated = new Map(current);
-                      updated.set(key, entry);
-                      pendingReleaseStatus.delete(key);
-                      return updated;
+                    Effect.gen(function* () {
+                      yield* Ref.update(sessions, (current) => {
+                        const updated = new Map(current);
+                        updated.set(key, entry);
+                        pendingReleaseStatus.delete(key);
+                        return updated;
+                      });
+                      yield* dropReservation;
+                      yield* restore(
+                        withActivityError(
+                          input.providerSessionId,
+                          Effect.gen(function* () {
+                            if ((yield* Ref.get(sessions)).get(key)?.scope !== sessionScope) return;
+                            yield* writeProviderSessionEvents({
+                              runtime,
+                              threadIds: [input.threadId],
+                              type: "provider-session.attached",
+                              payload: runtime.providerSession,
+                            });
+                          }),
+                        ),
+                      );
                     }),
                   )
                   .pipe(
-                    Effect.andThen(dropReservation),
-                    Effect.andThen(
-                      restore(
-                        withActivityError(
-                          input.providerSessionId,
-                          writeProviderSessionEvents({
-                            runtime,
-                            threadIds: [input.threadId],
-                            type: "provider-session.attached",
-                            payload: runtime.providerSession,
-                          }),
-                        ),
-                      ),
-                    ),
-                    // An interrupted publication still owns its runtime until release.
+                    // Release also takes the status lock, so run cleanup after leaving it.
                     Effect.onError((cause) =>
                       releaseEntry(
                         Cause.hasInterruptsOnly(cause)
