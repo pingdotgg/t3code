@@ -81,7 +81,9 @@ export function KinBriefsSetting(props: {
             status={
               brief.on && kinCoveredLine(brief) !== null ? (
                 <KinSettingsStatus tone="quiet">{KIN_CHECK_INS.coveredToday}</KinSettingsStatus>
-              ) : null
+              ) : kinBriefTurnsOff(brief) ? null : (
+                <KinSettingsStatus tone="quiet">{KIN_BRIEFS.alwaysOn}</KinSettingsStatus>
+              )
             }
             openLabel={`${KIN_BRIEFS.edit}: ${kinBriefTitle(brief)}`}
             onOpen={() => setEditing(brief)}
