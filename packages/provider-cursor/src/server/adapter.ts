@@ -38,6 +38,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -387,10 +388,9 @@ class CursorModelUnavailableError extends Schema.TaggedError<CursorModelUnavaila
   }
 }
 
-function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
-  const others = servers.filter((server) => server !== T3_MCP_SERVER);
+function cursorBlockedMcpServersNotice(builtIn: boolean, others: ReadonlyArray<string>): string {
   return [
-    ...(servers.includes(T3_MCP_SERVER)
+    ...(builtIn
       ? [
           "Your Cursor team's MCP policy blocks T3 Code's MCP server, so Cursor runs in this thread without T3 Code tools such as delegation, thread tools, and device control. A Cursor team admin can allow the t3-code server.",
         ]
@@ -1147,7 +1147,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly runtime: string | undefined;
         } | null>(null);
         // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
-        const blockedMcpServers = yield* Ref.make<ReadonlySet<string>>(new Set());
+        // A user definition counts until it is edited; the built-in one's credentials rotate on their own.
+        const blockedMcpServers = yield* Ref.make<{
+          readonly builtIn: boolean;
+          readonly definitions: ReadonlyMap<string, McpServerConfig>;
+        }>({ builtIn: false, definitions: new Map() });
         // Cursor drops a run cancelled before its first checkpoint, so the next message carries its prompt.
         const interruptedPrompt = yield* Ref.make<{
           readonly agent: string;
@@ -2970,7 +2974,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         );
         const resolveUserMessage = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-          mcpServers: Record<string, McpServerConfig> | undefined,
+          hasT3Mcp: boolean,
           hasDeviceTools: boolean,
           delivered: {
             readonly orchestration: boolean;
@@ -2994,7 +2998,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
-            hasT3Mcp: mcpServers !== undefined,
+            hasT3Mcp,
             hasDeviceTools,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
@@ -3041,7 +3045,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             });
           }
           const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
+            agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: "Cursor",
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
@@ -3121,13 +3125,38 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
+            // Every inline server goes only in the send, read again each turn: Cursor checks an agent's
+            // own servers against team MCP policy on every run, even when a send replaces them.
+            // The policy check and its retry use the same definitions.
+            const workspaceMcpServers = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
+            const sessionMcpServers = cursorMcpServers(mcpSession);
+            const rejected = yield* Ref.get(blockedMcpServers);
+            const offerMcpServers = (blockedNow: ReadonlyArray<string>) => {
+              const hasT3Mcp =
+                sessionMcpServers !== undefined &&
+                !rejected.builtIn &&
+                !blockedNow.includes(T3_MCP_SERVER);
+              const servers: Record<string, McpServerConfig> = {
+                ...workspaceMcpServers,
+                ...sessionMcpServers,
+              };
+              if (sessionMcpServers !== undefined && !hasT3Mcp) delete servers[T3_MCP_SERVER];
+              for (const [name, config] of Object.entries(servers)) {
+                if (
+                  blockedNow.includes(name) ||
+                  Equal.equals(rejected.definitions.get(name), config)
+                ) {
+                  delete servers[name];
+                }
+              }
+              return { hasT3Mcp, servers };
+            };
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
-            const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              const mcpServers = blocked.has(T3_MCP_SERVER)
-                ? undefined
-                : cursorMcpServers(mcpSession);
-              const hasDeviceTools =
-                mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
+            const send = Effect.fnUntraced(function* ({
+              hasT3Mcp,
+              servers: turnMcpServers,
+            }: ReturnType<typeof offerMcpServers>) {
+              const hasDeviceTools = hasT3Mcp && mcpSession?.capabilities?.has("device") === true;
               // A replay resends the stopped request as written, T3 instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
@@ -3147,19 +3176,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       }
                     : yield* resolveUserMessage(
                         turnInput,
-                        mcpServers,
+                        hasT3Mcp,
                         hasDeviceTools,
                         delivered,
                         dropped?.text,
                       );
               const compacted = resume === undefined && prompt === undefined;
-              // Every inline server goes only here, read again each turn: Cursor checks an agent's own
-              // servers against team MCP policy on every run, even when a send replaces them.
-              const turnMcpServers: Record<string, McpServerConfig> = {
-                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy)),
-                ...mcpServers,
-              };
-              for (const name of blocked) delete turnMcpServers[name];
               const sdkRun = yield* agent.session
                 .send({
                   message,
@@ -3190,7 +3212,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 .pipe(Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)));
               return {
                 sdkRun,
-                mcpServers,
+                hasT3Mcp,
                 hasDeviceTools,
                 message,
                 prompt,
@@ -3199,32 +3221,42 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               };
             });
             // The SDK names every blocked server at once, so one retry without them is enough.
-            let noticeServers: ReadonlyArray<string> = [];
-            const skipped = yield* Ref.get(blockedMcpServers);
+            let notice: string | undefined;
+            const offered = offerMcpServers([]);
             const {
               sdkRun,
-              mcpServers,
+              hasT3Mcp,
               hasDeviceTools,
               message,
               prompt,
               runtimeInstructions,
               compacted,
-            } = yield* sendWithout(skipped).pipe(
+            } = yield* send(offered).pipe(
               Effect.catch((error) => {
                 const servers = CursorAgentSdk.blockedInlineMcpServers(error);
                 if (servers.length === 0) return Effect.fail(error);
-                const blocked = new Set([...skipped, ...servers]);
+                const builtIn = offered.hasT3Mcp && servers.includes(T3_MCP_SERVER);
+                const others = servers.filter((name) => !(builtIn && name === T3_MCP_SERVER));
                 return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
                   providerSessionId: input.providerSessionId,
                   servers,
                 }).pipe(
-                  Effect.andThen(sendWithout(blocked)),
+                  Effect.andThen(send(offerMcpServers(servers))),
                   // Kept only once a turn starts without them, so a failed retry still warns next time.
                   Effect.tap(() =>
-                    Ref.set(blockedMcpServers, blocked).pipe(
+                    Ref.update(blockedMcpServers, (previous) => ({
+                      builtIn: previous.builtIn || builtIn,
+                      definitions: new Map([
+                        ...previous.definitions,
+                        ...others.flatMap((name) => {
+                          const config = offered.servers[name];
+                          return config === undefined ? [] : [[name, config] as const];
+                        }),
+                      ]),
+                    })).pipe(
                       Effect.andThen(
                         Effect.sync(() => {
-                          noticeServers = servers;
+                          notice = cursorBlockedMcpServersNotice(builtIn, others);
                         }),
                       ),
                     ),
@@ -3242,10 +3274,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             if (resume === undefined) {
               yield* Ref.set(told, {
                 agent: agent.nativeThreadId,
-                orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
+                orchestration: !compacted && (delivered.orchestration || hasT3Mcp),
                 device: !compacted && hasDeviceTools,
-                backgroundWait:
-                  !compacted && (delivered.backgroundWait || mcpServers !== undefined),
+                backgroundWait: !compacted && (delivered.backgroundWait || hasT3Mcp),
                 runtime: compacted ? undefined : delivered.runtime,
               });
             }
@@ -3306,8 +3337,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               status: "active",
               updatedAt: startedAt,
             });
-            if (noticeServers.length > 0) {
-              yield* emitNotice(context, cursorBlockedMcpServersNotice(noticeServers));
+            if (notice !== undefined) {
+              yield* emitNotice(context, notice);
             }
             for (const update of pendingUpdates) {
               yield* handleInteractionUpdate(context, update);
