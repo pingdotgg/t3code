@@ -327,7 +327,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   <Select
                     value={target?.environmentId ?? null}
                     onValueChange={(value) => {
-                      if (value) setTargetId(value);
+                      if (!value) return;
+                      setTargetId(value);
+                      setError(null);
                     }}
                     items={targets.map((t) => ({ value: t.environmentId, label: t.label }))}
                   >
@@ -372,7 +374,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   value={protocol ? [protocol] : []}
                   onValueChange={(next) => {
                     const value = next[0];
-                    if (value === "ssh" || value === "https") setProtocol(value);
+                    if (value !== "ssh" && value !== "https") return;
+                    setProtocol(value);
+                    setError(null);
                   }}
                 >
                   <Toggle value="ssh">SSH</Toggle>
@@ -391,9 +395,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               <Input
                 id={`${id}-path`}
                 value={destinationPath}
-                onChange={(event) =>
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value))
-                }
+                onChange={(event) => {
+                  setPathOverride(resolvePastedPath(destinationPath, event.target.value));
+                  setError(null);
+                }}
                 spellCheck={false}
                 autoComplete="off"
               />
