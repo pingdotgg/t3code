@@ -235,7 +235,34 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
     }),
   );
 
-  it.live("skips the check of a launch canceled while it queues behind hung checks", () =>
+  it.live("lets a healthy retry queue when the preceding launch was canceled", () =>
+    Effect.gen(function* () {
+      const first = "/bin/true";
+      const second = "/t3code-hung/b/tool";
+      const waiter = "/t3code-hung/c/tool";
+      const access = yield* holdAccess([first, second, waiter]);
+      for (const path of [first, second]) {
+        yield* launch(path);
+        yield* access.started(path);
+      }
+      yield* launch(waiter);
+      yield* Fiber.interrupt(yield* launch("/bin/canceled"));
+      const retry = yield* launch("/bin/echo", ["ready"]);
+
+      access.release(first);
+      yield* access.started(waiter);
+      yield* nextTurn;
+      const later = yield* launch("/usr/bin/true");
+      yield* nextTurn;
+      access.release(waiter);
+
+      expect(yield* Fiber.join(retry)).toEqual({ output: "ready\n" });
+      expect(yield* Fiber.join(later)).toEqual({ output: "" });
+      expect(access.checked).toEqual([first, second, waiter, "/bin/echo", "/usr/bin/true"]);
+    }).pipe(Effect.scoped, Effect.provide(wrapped)),
+  );
+
+  it.live("skips a check canceled while waiting for a global slot", () =>
     Effect.gen(function* () {
       const hung = ["/t3code-hung/a/tool", "/t3code-hung/b/tool"];
       const access = yield* holdAccess(hung);
@@ -243,8 +270,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         yield* launch(path);
         yield* access.started(path);
       }
-      // Queued behind the hung check in its directory, with both slots taken.
-      yield* Fiber.interrupt(yield* launch("/t3code-hung/a/canceled"));
+      const canceled = yield* launch("/t3code-hung/c/canceled");
+      yield* nextTurn;
+      yield* Fiber.interrupt(canceled);
       const healthy = yield* launch("/bin/echo", ["ready"]);
       access.release("/t3code-hung/a/tool");
       expect(yield* Fiber.join(healthy)).toEqual({ output: "ready\n" });
@@ -256,6 +284,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
 /** Starts a command in the background, as a launch a caller can cancel. */
 const launch = (command: string, args: ReadonlyArray<string> = []) =>
   outcome(ChildProcess.make(command, args)).pipe(Effect.forkChild({ startImmediately: true }));
+
+// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Drain the directory handoff microtasks without waiting for elapsed time.
+const nextTurn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 /** Holds `access` on each of `paths` until released or the scope closes; other paths pass. */
 const holdAccess = (paths: ReadonlyArray<string>) =>
