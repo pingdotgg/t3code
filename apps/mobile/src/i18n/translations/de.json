@@ -4914,7 +4914,7 @@
   "c6339e4d34ec73c1": "Zeigt den vollständigen Pi-Status",
   "18c6460bce3132af": "Agenten öffnen, {agents}",
   "5e3c9bba8874ee07": "Öffnet die Subagenten dieser Runde",
-  "033b171a794d21df": "{count, plural, one {Warteschlange öffnen, {count} Nachricht} other {Warteschlange öffnen, {count} Nachrichten}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Warteschlange öffnen, {count} Nachricht} other {Warteschlange öffnen, {count} Nachrichten}}",
   "8b860386e64fd37e": "Öffnet eingereihte Nachrichten, um sie jetzt zu senden, zu bearbeiten oder zu entfernen",
   "9d95dabc4cf982ea": "{count, plural, one {{count} eingereiht} other {{count} eingereiht}}",
   "9073907c0a93baa1": "Zum Ende scrollen",

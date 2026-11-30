@@ -4914,7 +4914,7 @@
   "c6339e4d34ec73c1": "Visar hela Pi-statusen",
   "18c6460bce3132af": "Öppna agenter, {agents}",
   "5e3c9bba8874ee07": "Öppnar omgångens subagenter",
-  "033b171a794d21df": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
   "8b860386e64fd37e": "Öppnar köade meddelanden för att skicka nu, redigera eller ta bort",
   "9d95dabc4cf982ea": "{count, plural, one {{count} köad} other {{count} köade}}",
   "9073907c0a93baa1": "Rulla till slutet",
