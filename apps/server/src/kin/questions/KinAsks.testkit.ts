@@ -40,7 +40,8 @@ export const agentId = KinAgentId.make("finance");
 export const threadId = ThreadId.make("finance-thread");
 export const groupId = KinChatId.make("team-chat");
 export const started = Date.parse("2026-11-27T12:00:00.000Z");
-const at = DateTime.formatIso(DateTime.makeUnsafe(started));
+export const wakeupId = KinWakeupId.make("open-turn");
+export const at = DateTime.formatIso(DateTime.makeUnsafe(started));
 const person = (name: string) =>
   ({ _tag: "person", orgId, personId: KinPersonId.make(name.toLowerCase()) }) as const;
 export const rhea = person("Rhea");
@@ -139,8 +140,15 @@ export const seed = Effect.fn("test.seedAsks")(function* () {
     mootAsks: ({ key, state }) =>
       chat.mootAsks({ orgId, reason: { kind: "record", key, state } }).pipe(Effect.asVoid),
   });
-  const open = (opts: Partial<Parameters<typeof asks.open>[0]> = {}) =>
-    asks.open({
+  const open = Effect.fn("test.openAsk")(function* (
+    opts: Partial<Extract<Parameters<typeof asks.open>[0], { source: "agent" }>> = {},
+  ) {
+    yield* sql`INSERT INTO kin_wakeups (org_id, agent_id, wakeup_id, model, started_at, status, event_ids)
+      VALUES (${orgId}, ${agentId}, ${wakeupId}, 'test', ${started}, 'running', '[]')
+      ON CONFLICT (org_id, wakeup_id) DO NOTHING`;
+    return yield* asks.open({
+      source: "agent",
+      wakeupId,
       orgId,
       agentId,
       askerChatId: groupId,
@@ -151,8 +159,10 @@ export const seed = Effect.fn("test.seedAsks")(function* () {
       about: [],
       ...opts,
     });
+  });
   const events = sql<{ key: string; agent: string }>`SELECT dedupe_key AS key, agent_id AS agent
-    FROM kin_events WHERE org_id = ${orgId} AND dedupe_key LIKE 'ask:%' ORDER BY rowid`;
+    FROM kin_events WHERE org_id = ${orgId} AND dedupe_key LIKE 'ask:%'
+      AND dedupe_key NOT LIKE '%:receipt' ORDER BY rowid`;
   return { sql, repo, chat, asks, open, events, queue, direct, records };
 });
 

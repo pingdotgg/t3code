@@ -983,13 +983,16 @@ it.effect("removal moots only the leaver's personal asks", () =>
       const asks = yield* KinAsks;
       const open = (personId: KinPersonId) =>
         asks.open({
+          source: "host",
           orgId,
           agentId: chief,
           askerChatId: ctx.ownerChat,
           to: personId,
           clientId: personId,
-          question: "Is this ready?",
-          options: [{ label: "Yes" }, { label: "No" }],
+          render: () => ({
+            question: "Is this ready?",
+            options: [{ label: "Yes" }, { label: "No" }],
+          }),
           about: [],
         });
       const personal = yield* open(zoyaId);

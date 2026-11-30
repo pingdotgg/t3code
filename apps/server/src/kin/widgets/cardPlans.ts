@@ -90,6 +90,16 @@ const RecordPlan = Schema.Struct({
   heldMeeting: Schema.optional(Schema.Literal(true)),
   draw: CardDraw,
 });
+const StartPlan = Schema.Struct({
+  kind: Schema.Literal("start"),
+  itemId: Schema.String,
+  dueAt: Schema.Number,
+  title: Schema.String,
+  /** The deferral's own chat and source event, read from memory at draw: who its work goes to. */
+  chat: Schema.NullOr(Schema.String),
+  sourceEvent: Schema.NullOr(Schema.String),
+  draw: CardDraw,
+});
 const ListPlan = Schema.Struct({
   kind: Schema.Literal("create_list"),
   proposalId: Schema.String,
@@ -255,6 +265,7 @@ const BillPaidPlan = Schema.Struct({
 export type BillPaidPlan = typeof BillPaidPlan.Type;
 const RunPlan = Schema.Union([
   RecordPlan,
+  StartPlan,
   ListPlan,
   PaymentPlan,
   RepaidPlan,
@@ -491,6 +502,7 @@ export type QuietPlan = typeof QuietPlan.Type;
 export const isQuiet = Schema.is(QuietPlan);
 export const CardPlan = Schema.Union([
   RecordPlan,
+  StartPlan,
   ListPlan,
   PaymentPlan,
   ApplyPlan,

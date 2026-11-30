@@ -1,4 +1,4 @@
-import { KIN_ASK_BLOCKS_VERSION, KinTrimmedText } from "@t3tools/contracts";
+import { KIN_ASK_BLOCKS_VERSION, type KinAskBlocks, KinTrimmedText } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -84,13 +84,13 @@ export const proposeMoney = (
       const action = select(input);
       if ("refusal" in action) return yield* refuseAsk(action.refusal);
       const asks = yield* KinAsks;
-      const request = askRequest(lead, "money_propose", input);
+      const { target } = yield* askRecipient(lead, chatId, input.to, true);
+      const request = askRequest(lead, chatId, target, "money_propose", input);
       const previous = yield* asks.retry(request);
       if (previous !== undefined) {
         yield* sensitiveShown(lead);
         return askReceipt(previous);
       }
-      const { target } = yield* askRecipient(lead, chatId, input.to, true);
       const prepared = yield* draw(lead, chatId, action);
       const plan = prepared.plan;
       if (!("key" in plan) || !isBuilt(plan.kind))
@@ -98,33 +98,32 @@ export const proposeMoney = (
       const primary = plan.kind === "record_payment" && "bankKey" in plan ? plan.bankKey : plan.key;
       const hasLongFacts = prepared.line.length > 200;
       const line = hasLongFacts ? "See the exact figures above." : prepared.line;
+      const blocks: KinAskBlocks = {
+        v: KIN_ASK_BLOCKS_VERSION,
+        show: hasLongFacts
+          ? [{ type: "text", text: prepared.line, fallback: prepared.line.slice(0, 600) }]
+          : [],
+        ask: [],
+        buttons: [
+          {
+            id: "option-1",
+            label: prepared.label,
+            line,
+            main: true,
+            protected: true,
+            does: { action: MONEY_ACTIONS[action.kind] },
+          },
+          { id: "option-2", label: "Not now", does: "answer" },
+        ],
+      };
       const opened = yield* asks.open({
         ...request,
-        to: target,
-        askerChatId: chatId,
         question: prepared.label + "?",
         options: [{ label: prepared.label }, { label: "Not now" }],
         ...(hasLongFacts ? { detail: prepared.line } : {}),
         about: [primary],
         plans: [{ ...prepared, line }],
-        blocks: {
-          v: KIN_ASK_BLOCKS_VERSION,
-          show: hasLongFacts
-            ? [{ type: "text", text: prepared.line, fallback: prepared.line.slice(0, 600) }]
-            : [],
-          ask: [],
-          buttons: [
-            {
-              id: "option-1",
-              label: prepared.label,
-              line,
-              main: true,
-              protected: true,
-              does: { action: MONEY_ACTIONS[action.kind] },
-            },
-            { id: "option-2", label: "Not now", does: "answer" },
-          ],
-        },
+        blocks,
       });
       yield* sensitiveShown(lead);
       return askReceipt(opened);

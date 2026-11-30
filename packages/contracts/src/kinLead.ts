@@ -923,6 +923,7 @@ export const KinEvent = Schema.Union([
         type: Schema.Literal("ask"),
         askId: KinAskId,
         ending: Schema.Literals(["answered", "withdrawn", "replaced", "expired", "moot", "due"]),
+        receipt: Schema.optionalKey(Schema.Literal(true)),
       }),
       // One run of a scheduled task; `runId` names the fire or Run now tap that started it.
       Schema.Struct({

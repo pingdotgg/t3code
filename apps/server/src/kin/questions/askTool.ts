@@ -7,15 +7,12 @@ import {
   type KinChatId,
   type KinPersonId,
 } from "@t3tools/contracts";
-import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a synchronous content key for a tool retry.
-import * as NodeCrypto from "node:crypto";
 
 import { KinChatService } from "../chat/KinChatService.ts";
 import { privateTo } from "../connections/privateTurn.ts";
@@ -91,12 +88,21 @@ export const inAskTurn = Effect.fn("KinAskTool.inTurn")(function* <A, E, R>(
   );
 });
 
-export const askRequest = (lead: Lead, tool: Tool, input: unknown) => ({
+export const askRequest = (
+  lead: Lead,
+  askerChatId: KinChatId,
+  to: Target,
+  tool: Tool,
+  toolInput: unknown,
+) => ({
+  source: "agent" as const,
   orgId: lead.orgId,
   agentId: lead.agentId,
   wakeupId: lead.wakeupId,
-  clientId:
-    tool + ":" + NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex"),
+  askerChatId,
+  to,
+  clientId: tool,
+  toolInput,
 });
 
 const personLabel = Effect.fn("KinAskTool.personLabel")(function* (
@@ -338,10 +344,6 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
   if (invalid !== undefined) return yield* refuseAsk(invalid);
   if (input.close !== undefined) return yield* closeAsk(lead, chatId, input.close, input.answer);
   const asks = yield* KinAsks;
-  const request = askRequest(lead, "kin_ask", input);
-  const previous = yield* asks.retry(request);
-  if (previous !== undefined) return askReceipt(previous);
-
   const { target, asker, direct } = yield* askRecipient(lead, chatId, input.to, false);
   if (typeof target !== "string") return yield* refuseAsk("Name one person in to.");
   if (input.draft !== undefined) {
@@ -366,6 +368,9 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
     };
   }
 
+  const request = askRequest(lead, chatId, target, "kin_ask", input);
+  const previous = yield* asks.retry(request);
+  if (previous !== undefined) return askReceipt(previous);
   const about = [...new Set([...(input.about ?? []), ...(yield* turnTaskKeys(lead))])];
   const options =
     input.fill !== undefined
@@ -473,8 +478,6 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
   }
   const opened = yield* asks.open({
     ...request,
-    askerChatId: chatId,
-    to: target,
     question: card.question,
     options,
     detail,
