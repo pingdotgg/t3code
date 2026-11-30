@@ -157,6 +157,7 @@ function Surface({
     // With nothing of the person's own in the editor, it follows the file.
     const change = diskChange({ source, baseline, dirty, saving: savingText });
     if (change === "stale") setStaleAt({ source });
+    else if (change === "settle") setStaleAt(null);
     else if (change === "follow") adopt();
   }
   // Why a saved file did not run is old news once the server loads it cleanly.
