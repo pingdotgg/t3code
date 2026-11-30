@@ -17575,12 +17575,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
             return { run, dispatch };
           }
-          if (isLiveRun(run) || run.status === "waiting") {
+          if (isActiveRun(run)) {
             if (
-              projection.runs.some(
-                (other) =>
-                  other.ordinal > run.ordinal && (isLiveRun(other) || other.status === "waiting"),
-              )
+              projection.runs.some((other) => other.ordinal > run.ordinal && isActiveRun(other))
             ) {
               return { run };
             }
