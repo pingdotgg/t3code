@@ -580,8 +580,12 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (text) send({ type: "text", text });
     resetInput();
   };
+  const onBlur = () => {
+    probe = null;
+  };
 
   if (interactive) {
+    window.addEventListener("blur", onBlur);
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerEnd);
@@ -686,6 +690,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     stop: () => {
       stopped = true;
       observer.disconnect();
+      window.removeEventListener("blur", onBlur);
       visualViewport?.removeEventListener("resize", followVisualViewport);
       visualViewport?.removeEventListener("scroll", followVisualViewport);
       if (resizeTimer !== null) clearTimeout(resizeTimer);
@@ -699,6 +704,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       if (video) video.srcObject = null;
     },
     command: (message) => {
+      probe = null;
       send(message);
     },
     togglePictureInPicture,
