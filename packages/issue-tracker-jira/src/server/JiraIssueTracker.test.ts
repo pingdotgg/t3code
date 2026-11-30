@@ -402,6 +402,51 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("finds and applies a Jira label beyond the loaded catalogue", () =>
+    Effect.gen(function* () {
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/label": ({ query }) => ({
+          values: Array.from(
+            { length: 100 },
+            (_, i) => `label-${Number(query.get("startAt")) + i}`,
+          ),
+        }),
+        "GET /rest/api/3/user/assignable/search": () => [],
+        "GET /rest/api/3/jql/autocompletedata/suggestions": ({ query }) => {
+          expect(query.get("fieldName")).toBe("labels");
+          expect(query.get("maxResults")).toBe("50");
+          if (query.get("fieldValue") === "label") {
+            return { results: Array.from({ length: 50 }, (_, i) => ({ value: `label-${i}` })) };
+          }
+          expect(query.get("fieldValue")).toBe("cs-");
+          return { results: [{ value: "cs-billing", displayName: "<b>cs-</b>billing" }] };
+        },
+        "PUT /rest/api/3/issue/ENG-7": () => null,
+      });
+      const api = yield* tracker;
+      const loaded = yield* api.listCandidates!(target);
+      expect(loaded.labelSearch).toBe(true);
+      expect(loaded.labels.some((label) => label.name === "cs-billing")).toBe(false);
+      requests.length = 0;
+
+      const searched = yield* api.listCandidates!({ ...target, labelQuery: "cs-" });
+      expect(searched.labels).toEqual([{ name: "cs-billing", color: null, description: null }]);
+      expect(searched.truncated).toBe(false);
+      expect(requests.map((request) => request.path)).toEqual([
+        "/rest/api/3/jql/autocompletedata/suggestions",
+      ]);
+      yield* api.update({
+        ...target,
+        key: "ENG-7",
+        labels: searched.labels.map((label) => label.name),
+      });
+      expect(requests.at(-1)?.body).toEqual({ fields: { labels: ["cs-billing"] } });
+      expect(yield* api.listCandidates!({ ...target, labelQuery: "label" })).toMatchObject({
+        truncated: true,
+      });
+    }),
+  );
+
   it.effect("refuses to rewrite a description markdown would lose part of", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({

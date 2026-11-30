@@ -730,6 +730,7 @@ const make = Effect.gen(function* () {
                 host: project.host,
                 scope: project.scope,
                 ...(input.query?.trim() ? { query: input.query.trim() } : {}),
+                ...(input.labelQuery?.trim() ? { labelQuery: input.labelQuery.trim() } : {}),
               })
               .pipe(Effect.mapError(toIssueError("candidates"))),
       ),
