@@ -2356,10 +2356,16 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     });
   }
   // The real tool refuses an incomplete layout, so a mock must not accept one.
+  const layout = name === "t3_theme_set" ? input.sidebarRowLayout : undefined;
   const layoutProblem =
-    name === "t3_theme_set" && isRecord(input.sidebarRowLayout)
-      ? sidebarRowLayoutProblem(input.sidebarRowLayout as StoredSidebarRowLayout)
-      : null;
+    layout === undefined
+      ? null
+      : isRecord(layout) &&
+          Object.values(layout).every(
+            (ids) => Array.isArray(ids) && ids.every((id) => typeof id === "string"),
+          )
+        ? sidebarRowLayoutProblem(layout as StoredSidebarRowLayout)
+        : "`sidebarRowLayout` maps each line to an array of item ids.";
   if (layoutProblem !== null) return failed(layoutProblem);
   // A pasted secret is saved without a card, so a mocked card outcome does not apply.
   if (mock !== undefined && mock !== "default" && !pastedSecret(name, input)) {

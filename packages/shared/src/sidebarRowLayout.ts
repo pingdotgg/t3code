@@ -76,7 +76,8 @@ export function sidebarRowLayoutProblem(layout: StoredSidebarRowLayout): string 
   for (const [line, values] of Object.entries(layout)) {
     if (line === "keep") {
       // Clients keep both lines or neither, so one alone would not mean what it says.
-      if (values.length > 0 && [...values].sort().join() !== "bottom,middle") {
+      const both = values.length === 2 && values.includes("middle") && values.includes("bottom");
+      if (values.length > 0 && !both) {
         return '`keep` must be [] or ["middle", "bottom"].';
       }
       continue;

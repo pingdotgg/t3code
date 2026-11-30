@@ -193,9 +193,10 @@ describe("adopting both defaults together", () => {
       // An older set from a stale cached config arrives while a newer one saves.
       const newer = Promise.withResolvers<object>();
       persistClientSettingsUpdate.mockReturnValueOnce(newer.promise);
-      void adoptLayout("2026-11-30T10:00:00.000Z");
-      void adoptLayout("2026-11-29T12:00:00.000Z");
+      const adopting = [adoptLayout("2026-11-30T10:00:00.000Z")];
+      adopting.push(adoptLayout("2026-11-29T12:00:00.000Z"));
       newer.resolve({});
+      await Promise.all(adopting);
       expect(persistClientSettingsUpdate).toHaveBeenCalledTimes(3);
     } finally {
       vi.unstubAllGlobals();
