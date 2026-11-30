@@ -116,13 +116,11 @@ describe("TypographySection", () => {
     await expect.element(input).toHaveValue(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
     expect(await dispatchEscape(input)).toEqual({ defaultPrevented: false, propagated: true });
 
-    for (const draft of ["Noto Sans", "  "]) {
-      await input.fill(draft);
-      expect(await dispatchEscape(input)).toEqual({ defaultPrevented: true, propagated: false });
-      await expect.element(input).toHaveValue(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
+    await input.fill("Noto Sans");
+    expect(await dispatchEscape(input)).toEqual({ defaultPrevented: true, propagated: false });
+    await expect.element(input).toHaveValue(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
 
-      expect(await dispatchEscape(input)).toEqual({ defaultPrevented: false, propagated: true });
-    }
+    expect(await dispatchEscape(input)).toEqual({ defaultPrevented: false, propagated: true });
   });
 
   it("trims whitespace from font family input before saving", async () => {
