@@ -118,20 +118,7 @@ class T3ScrollPullView(
     }
     when (event.actionMasked) {
       MotionEvent.ACTION_MOVE -> if (dragging && !multiTouch) {
-        val y = event.y.toInt()
-        val previous = lastY ?: y
-        lastY = y
-        // A stretch at the end takes the travel ScrollView could not scroll, and gives it back
-        // before scrolling again, so the unscrolled travel is the pull.
-        var scrolled = target.scrollY - scrollYBefore
-        if (pull > 0 && scrolled < 0 && target.overScrollMode == View.OVER_SCROLL_NEVER) {
-          val held = min(pull, -scrolled)
-          target.scrollBy(0, held)
-          scrolled += held
-        }
-        val unscrolled = previous - y - scrolled
-        val next = if (target.canScrollVertically(1)) 0 else max(0, pull + unscrolled)
-        update(next, event.x, event.y)
+        trackMove(target, event, scrollYBefore)
       }
       MotionEvent.ACTION_POINTER_DOWN -> {
         end(released = false)
@@ -145,6 +132,23 @@ class T3ScrollPullView(
         staticDownY = null
       }
     }
+  }
+
+  private fun trackMove(target: ViewGroup, event: MotionEvent, scrollYBefore: Int) {
+    val y = event.y.toInt()
+    val previous = lastY ?: y
+    lastY = y
+    // A stretch at the end takes the travel ScrollView could not scroll, and gives it back
+    // before scrolling again, so the unscrolled travel is the pull.
+    var scrolled = target.scrollY - scrollYBefore
+    if (pull > 0 && scrolled < 0 && target.overScrollMode == View.OVER_SCROLL_NEVER) {
+      val held = min(pull, -scrolled)
+      target.scrollBy(0, held)
+      scrolled += held
+    }
+    val unscrolled = previous - y - scrolled
+    val next = if (target.canScrollVertically(1)) 0 else max(0, pull + unscrolled)
+    update(next, event.x, event.y)
   }
 
   private fun update(next: Int, x: Float, y: Float) {
