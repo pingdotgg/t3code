@@ -70,7 +70,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <Popover>
-      <div className="group/host-pressure relative shrink-0">
+      <div className="group/host-pressure relative mx-(--sidebar-row-content-inset) shrink-0">
         <PopoverTrigger
           render={
             <Button
