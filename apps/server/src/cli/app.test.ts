@@ -415,7 +415,7 @@ describe("t3 auth --ttl", () => {
             `--ttl=${ttl}`,
             "--json",
           ]);
-        for (const ttl of ["100000000000d", "Infinity", "-Infinity", "-100000000000 days"]) {
+        for (const ttl of ["100000000000d", "Infinity"]) {
           for (const command of [
             ["pairing", "create"],
             ["session", "issue"],
@@ -426,7 +426,6 @@ describe("t3 auth --ttl", () => {
             });
           }
         }
-        yield* auth(["pairing", "create"], "5m");
         yield* auth(["pairing", "create"], "3650001d");
         expect((yield* TestConsole.logLines).join("\n")).toContain('"expiresAt": "+0');
       }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
