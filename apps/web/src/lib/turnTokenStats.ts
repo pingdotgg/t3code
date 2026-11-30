@@ -1,18 +1,10 @@
-import type {
-  OrchestrationV2ProviderTurn,
-  TurnTokenUsage,
-} from "@t3tools/contracts";
+import type { Utc } from "effect/DateTime";
+import type { OrchestrationV2ProviderTurn, TurnTokenUsage } from "@t3tools/contracts";
 
 /**
- * Per-turn token accounting for the chat timeline footer.
- *
- * The server already persists `turnTokenUsage` (input/output/cached/reasoning
- * tokens) plus `startedAt` / `completedAt` on every `OrchestrationV2ProviderTurn`.
- * The stock UI only surfaces a session-wide "Context: N tokens used". This module
- * derives a per-turn summary, including output tokens per second, so each
- * assistant response can show what that turn cost.
- *
- * Runtime-dependency free (type-only imports), so it can be unit tested directly.
+ * Per-turn token accounting for the chat timeline footer. Derives input/output/
+ * cached/reasoning tokens and output tokens per second from the server's
+ * `OrchestrationV2ProviderTurn.turnTokenUsage` and turn timestamps.
  */
 
 export interface TurnTokenStats {
@@ -36,18 +28,30 @@ function finiteNonNegative(value: number | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-export function computeTurnTokenStats(
-  turn: Pick<
-    OrchestrationV2ProviderTurn,
-    "id" | "startedAt" | "completedAt" | "turnTokenUsage" | "model"
-  >,
-): TurnTokenStats | null {
+/**
+ * `Schema.DateTimeUtc` decodes to `DateTime.Utc` in the client projection;
+ * the wire format (and unit-test fixtures) uses ISO strings. Accept both.
+ */
+type WireOrDecodedTime = Utc | string | null;
+
+type TurnForStats = Pick<OrchestrationV2ProviderTurn, "id" | "turnTokenUsage" | "model"> & {
+  readonly startedAt: WireOrDecodedTime;
+  readonly completedAt: WireOrDecodedTime;
+};
+
+function epochMillis(value: WireOrDecodedTime): number {
+  if (value === null) return Number.NaN;
+  if (typeof value === "string") return Date.parse(value);
+  return value.epochMilliseconds;
+}
+
+export function computeTurnTokenStats(turn: TurnForStats): TurnTokenStats | null {
   const usage: TurnTokenUsage | undefined = turn.turnTokenUsage;
   // No report at all: never render a misleading row of zeroes.
   if (usage === undefined) return null;
 
-  const startedAt = Date.parse(turn.startedAt ?? "");
-  const completedAt = Date.parse(turn.completedAt ?? "");
+  const startedAt = epochMillis(turn.startedAt);
+  const completedAt = epochMillis(turn.completedAt);
   const durationMs =
     Number.isFinite(startedAt) && Number.isFinite(completedAt) && completedAt > startedAt
       ? completedAt - startedAt
@@ -80,7 +84,7 @@ export function computeTurnTokenStats(
 
 /** Keyed by provider turn id, matching `OrchestrationV2TurnItem.providerTurnId`. */
 export function buildTurnTokenStatsById(
-  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  turns: ReadonlyArray<TurnForStats>,
 ): ReadonlyMap<string, TurnTokenStats> {
   const result = new Map<string, TurnTokenStats>();
   for (const turn of turns) {
