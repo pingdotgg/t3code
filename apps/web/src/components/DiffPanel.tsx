@@ -717,6 +717,18 @@ export default function DiffPanel({
     baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
   );
   const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoiceByItem.keys()];
+  // Git resolves legacy short names against remotes first. A partial list cannot rule one out.
+  const selectedBaseRefItem =
+    selectedBaseRef !== null &&
+    selectedBaseRef.includes("/") &&
+    !selectedBaseRef.startsWith("refs/") &&
+    baseRefQuery.trim().length === 0 &&
+    remoteBranchRefs.isSuccess &&
+    !remoteBranchRefs.isPending &&
+    remoteBranchRefs.data?.nextCursor === null &&
+    !remoteBranchRefs.data.refs.some((ref) => ref.name === selectedBaseRef)
+      ? comparisonBranchRef(selectedBaseRef, "local")
+      : selectedBaseRef;
   const filteredBaseRefItems = [
     ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
@@ -1347,7 +1359,7 @@ export default function DiffPanel({
             <Combobox
               items={baseRefItems}
               filteredItems={filteredBaseRefItems}
-              value={selectedBaseRef ?? AUTOMATIC_BASE_REF}
+              value={selectedBaseRefItem ?? AUTOMATIC_BASE_REF}
               onOpenChange={(open) => {
                 if (!open) setBaseRefQuery("");
               }}

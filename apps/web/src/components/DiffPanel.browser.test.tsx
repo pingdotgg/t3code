@@ -603,3 +603,52 @@ it("filters base-ref dropdown rows against the search query", async () => {
   await expect.element(mainOption).toBeVisible();
   await expect.element(remoteOption).toBeVisible();
 });
+
+it.each([
+  { result: "complete", selected: true },
+  { result: "pending", selected: false },
+  { result: "failed", selected: false },
+  { result: "paginated", selected: false },
+  { result: "matching remote", selected: false },
+] as const)(
+  "restores a saved short local base with $result remote results",
+  async ({ result, selected }) => {
+    const baseRef = "feature/topic";
+    using context = setup(baseRef);
+    const localRefs = AsyncResult.getOrThrow(context.registry.get(state.localRefs));
+    const remoteRefs = AsyncResult.getOrThrow(context.registry.get(state.remoteRefs));
+    state.localRefs = Atom.make(
+      AsyncResult.success({
+        ...localRefs,
+        refs: [{ name: baseRef, current: false, isDefault: false, worktreePath: null }],
+        totalCount: 1,
+      }),
+    );
+    const remoteResult = {
+      ...remoteRefs,
+      ...(result === "paginated" ? { nextCursor: 1, totalCount: 2 } : {}),
+      ...(result === "matching remote"
+        ? { refs: [{ ...remoteRefs.refs[0]!, name: baseRef, remoteName: "feature" }] }
+        : {}),
+    };
+    state.remoteRefs = Atom.make(
+      result === "pending"
+        ? AsyncResult.initial()
+        : result === "failed"
+          ? AsyncResult.fail(new Error("Could not list remote refs"))
+          : AsyncResult.success(remoteResult),
+    );
+    state.previews.set(baseRef, Atom.make(AsyncResult.success(preview())));
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </RegistryContext.Provider>,
+    );
+    await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
+    const options = page.getByRole("option", { name: new RegExp(baseRef) });
+    await expect.element(options.first()).toHaveAttribute("aria-selected", String(selected));
+    if (result === "matching remote") {
+      await expect.element(options.last()).toHaveAttribute("aria-selected", "true");
+    }
+  },
+);
