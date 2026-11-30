@@ -9,6 +9,8 @@ describe("resolveWebLocaleSelection", () => {
     ["en", ["en-GB"], "en", undefined],
     ["en", ["de-DE"], "en", "en"],
     ["de", ["en-US"], "de", "de"],
+    ["tr", ["en-US"], "tr", "tr"],
+    ["system", ["tr-TR", "en-US"], "tr", undefined],
   ] as const)("%s with browser languages %j", (language, browserLocales, catalog, formatting) => {
     expect(resolveWebLocaleSelection(language, browserLocales)).toEqual({
       catalogLocale: catalog,
