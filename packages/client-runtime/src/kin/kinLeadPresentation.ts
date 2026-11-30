@@ -219,9 +219,8 @@ export const KIN_OTHER_PROVIDER_AGENTS = {
 /** The host's switch on Settings → Agents, web and phone: a reply clears its turn's progress updates. */
 export const KIN_CLEAR_UPDATES = {
   section: "Chats",
-  row: "Clear progress updates once the reply arrives",
-  rowDetail:
-    "Applies to everyone's chats in this company; updates from a turn that ends without a reply stay, and nothing is deleted.",
+  row: "Hide progress updates once the agent replies",
+  rowDetail: "For everyone's chats in this company. Nothing is deleted.",
 };
 
 /** What an agent on this provider can't do, from the providers table; null when nothing. */
@@ -356,20 +355,17 @@ export const KIN_AGENTS_PAGE = {
   model: "Model for new agents",
   defaultsTitle: "Choose what new agents run on",
   defaultsLabel: "Model",
-  /** The row's line while nobody has chosen: what they start on meanwhile. */
-  unchosen: (line: string) => `${line}, as your first agent`,
   save: "Save model",
 } as const;
 
 /** Settings → Agents, web and desktop: the model reading bills and verified-done checks run on. */
 export const KIN_BACKGROUND_MODEL = {
   row: "Model for background checks",
-  /** The row's line; `line` is the model's line, so no model is named here in fixed words. */
+  /** The row's value; `line` is the model's line, so no model is named here in fixed words. */
   detail: (line: string, kind: "default" | "chosen") =>
-    `${line}${kind === "default" ? " (the default)" : ""} reads bills and marks work done once GitHub shows it finished.`,
-  each: "Each agent's own model reads bills and marks work done once GitHub shows it finished.",
-  cantRun: (line: string) =>
-    `${line} can't run here now, so each agent's own model does these checks meanwhile.`,
+    kind === "default" ? `${line}, the default` : line,
+  each: "Each agent's own model",
+  cantRun: (line: string) => `${line} can't run here now; each agent's own model fills in.`,
   cantRunStatus: "Can't run now",
   title: "Choose the model for background checks",
   description:
