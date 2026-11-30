@@ -323,7 +323,7 @@ function GapReasons({
               ? gt("Some older tasks are counted from their first run only")
               : gap === "unreadThreads"
                 ? gt(
-                    "{count, plural, one {# thread's usage can't be read} other {# threads' usage can't be read}}",
+                    "{count, plural, one {{count} thread's usage can't be read} other {{count} threads' usage can't be read}}",
                     {
                       count: unreadThreads,
                     },

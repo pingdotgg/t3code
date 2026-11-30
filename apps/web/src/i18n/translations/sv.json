@@ -13308,5 +13308,5 @@
   "128b9a2c28c302c6": "Innehåller {count, plural, one {{count} tråd} other {{count} trådar}}",
   "8820d2390363bab6": "Kostnad per modell",
   "bb59b87267c87343": "Det går inte att läsa användningen för den här tråden",
-  "60917972b9408c6e": "{count, plural, one {Det går inte att läsa användningen för # tråd} other {Det går inte att läsa användningen för # trådar}}"
+  "f9c9d05f67733d83": "{count, plural, one {Det går inte att läsa användningen för {count} tråd} other {Det går inte att läsa användningen för {count} trådar}}"
 }

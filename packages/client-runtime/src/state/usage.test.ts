@@ -27,6 +27,7 @@ import {
   resolveThreadCost,
   resetCreditFailureText,
   threadCostActivityMs,
+  threadCostActivityMsForActiveThreads,
   threadUsageSummaryInput,
 } from "./usage.ts";
 
@@ -467,4 +468,25 @@ describe("threadCostActivityMs", () => {
       0,
     );
   });
+});
+
+it("refreshes thread cost when an active managed thread's latest run completes", () => {
+  const projection = { providerTurns: [], subagents: [] } as const;
+  const target = ThreadId.make("managed-target");
+  let latestRun: { startedAt: string | null; completedAt: string | null } | null = {
+    startedAt: "2026-09-05T12:00:00.000Z",
+    completedAt: null,
+  };
+  const activity = () =>
+    threadCostActivityMsForActiveThreads(projection, [target], (threadId) =>
+      threadId === target ? latestRun : null,
+    );
+  const shouldRefresh = makeTurnEndRefresh();
+
+  expect(shouldRefresh(activity(), false)).toBe(false);
+  latestRun = {
+    startedAt: "2026-09-05T12:00:00.000Z",
+    completedAt: "2026-09-05T12:01:00.000Z",
+  };
+  expect(shouldRefresh(activity(), false)).toBe(true);
 });

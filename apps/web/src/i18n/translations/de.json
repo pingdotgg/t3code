@@ -13301,5 +13301,5 @@
   "128b9a2c28c302c6": "Enthält {count, plural, one {{count} Thread} other {{count} Threads}}",
   "8820d2390363bab6": "Kosten pro Modell",
   "bb59b87267c87343": "Die Nutzung für diesen Thread kann nicht gelesen werden",
-  "60917972b9408c6e": "{count, plural, one {Die Nutzung für # Thread kann nicht gelesen werden} other {Die Nutzung für # Threads kann nicht gelesen werden}}"
+  "f9c9d05f67733d83": "{count, plural, one {Die Nutzung für {count} Thread kann nicht gelesen werden} other {Die Nutzung für {count} Threads kann nicht gelesen werden}}"
 }

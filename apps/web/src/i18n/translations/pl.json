@@ -13309,5 +13309,5 @@
   "128b9a2c28c302c6": "Obejmuje {count, plural, one {{count} wątek} few {{count} wątki} many {{count} wątków} other {{count} wątku}}",
   "8820d2390363bab6": "Koszt według modelu",
   "bb59b87267c87343": "Nie można odczytać użycia tego wątku",
-  "60917972b9408c6e": "{count, plural, one {Nie można odczytać użycia # wątku} few {Nie można odczytać użycia # wątków} many {Nie można odczytać użycia # wątków} other {Nie można odczytać użycia # wątku}}"
+  "f9c9d05f67733d83": "{count, plural, one {Nie można odczytać użycia {count} wątku} few {Nie można odczytać użycia {count} wątków} many {Nie można odczytać użycia {count} wątków} other {Nie można odczytać użycia {count} wątku}}"
 }

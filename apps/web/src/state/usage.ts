@@ -17,7 +17,7 @@ import {
   makeTurnEndRefresh,
   refreshUsage,
   resolveThreadCost,
-  threadCostActivityMs,
+  threadCostActivityMsForActiveThreads,
   threadUsageSummaryInput,
   type ThreadCost,
   usageSummaryInput,
@@ -307,7 +307,9 @@ const threadCostAtom = Atom.family((key: string) => {
     if (AsyncResult.isSuccess(result) && summary !== null) {
       activeThreadIds = summary.threadScope?.activeThreadIds ?? [];
     }
-    const activeRuns = activeThreadIds.map(
+    const lastTurnEndMs = threadCostActivityMsForActiveThreads(
+      projection,
+      activeThreadIds,
       (activeThreadId) =>
         get(
           environmentThreadShells.quietThreadShellAtom({
@@ -316,7 +318,6 @@ const threadCostAtom = Atom.family((key: string) => {
           }),
         )?.latestRun ?? null,
     );
-    const lastTurnEndMs = threadCostActivityMs(projection, activeRuns);
     if (shouldRefresh(lastTurnEndMs, result.waiting)) get.refresh(query);
     if (AsyncResult.isFailure(result) && !AsyncResult.isInterrupted(result)) {
       answered = { status: "unavailable", reason: "readFailed" };

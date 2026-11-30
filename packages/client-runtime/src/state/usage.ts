@@ -99,6 +99,19 @@ export function threadCostActivityMs(
   );
 }
 
+export function threadCostActivityMsForActiveThreads(
+  projection: Pick<ThreadStructure, "providerTurns" | "subagents">,
+  activeThreadIds: ReadonlyArray<ThreadId>,
+  latestRunOf: (
+    threadId: ThreadId,
+  ) => { readonly startedAt: string | null; readonly completedAt: string | null } | null,
+): number {
+  return threadCostActivityMs(
+    projection,
+    activeThreadIds.map((threadId) => latestRunOf(threadId)),
+  );
+}
+
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
 /** The Usage tab asks each environment with that environment's configured model filter. */

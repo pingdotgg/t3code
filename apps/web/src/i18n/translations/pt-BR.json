@@ -13301,5 +13301,5 @@
   "128b9a2c28c302c6": "Inclui {count, plural, one {{count} conversa} other {{count} conversas}}",
   "8820d2390363bab6": "Custo por modelo",
   "bb59b87267c87343": "Não é possível ler o uso desta conversa",
-  "60917972b9408c6e": "{count, plural, one {Não é possível ler o uso de # conversa} other {Não é possível ler o uso de # conversas}}"
+  "f9c9d05f67733d83": "{count, plural, one {Não é possível ler o uso de {count} conversa} other {Não é possível ler o uso de {count} conversas}}"
 }
