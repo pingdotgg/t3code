@@ -42,6 +42,8 @@ import {
   KIN_CLIENTS_DEFAULT_FILTER,
   kinLastContactLine,
   kinProjectPageView,
+  kinProjectPeopleFold,
+  kinProjectTasks,
   kinProjectsByClient,
   kinTaskProjectsAllowed,
   kinTouchAt,
@@ -962,6 +964,79 @@ describe("kinProjectPageView", () => {
     const hidden = kinProjectPageView(billed, names, now, invoicesOff);
     expect(hidden.money).toEqual([]);
     expect(hidden.why).not.toContain("1 invoice for this project is overdue.");
+  });
+
+  it("opens on done of the counted tasks, the next milestone and money as one row", () => {
+    const base = page([]);
+    const milestone = (key: string, state: "open" | "done", done: number) => ({
+      recordId: KinRecordId.make(`rec-${key}`),
+      key: KinRecordKey.make(key),
+      title: `Invented ${key}`,
+      state,
+      dueAt: null,
+      dueAllDay: true,
+      total: 10,
+      done,
+      late: false,
+      atRisk: false,
+      rev: 1,
+    });
+    const full: KinProjectPage = {
+      ...base,
+      counts: { open: 20, doing: 8, waiting: 5, done: 25, dropped: 2, late: 0 },
+      milestones: [milestone("M-1", "done", 10), milestone("M-2", "open", 4)],
+      money: {
+        quoted: [{ minor: 106200000, currency: "INR" }],
+        invoiced: [{ minor: 31860000, currency: "INR" }],
+        received: [{ minor: 31860000, currency: "INR" }],
+        unpaid: [{ minor: 0, currency: "INR" }],
+      },
+    };
+    const view = kinProjectPageView(full, names, now);
+    // Dropped tasks are neither done nor still to do, so the count leaves them out.
+    expect(view.progress?.line).toBe("25 of 58 done");
+    expect(view.openTasks).toBe(33);
+    expect(view.closedTasks).toEqual({
+      label: "27 done and dropped",
+      detail: "25 done · 2 dropped",
+    });
+    expect(view.nextMilestone?.key).toBe("M-2");
+    expect(view.milestones.map((one) => one.next)).toEqual([false, true]);
+    expect(view.money.map((line) => line.label)).toEqual(["Value", "Invoiced", "Received"]);
+    expect(view.moneyLine).toEqual({ text: "₹10,62,000 value · nothing owed now", owed: false });
+    const owing = kinProjectPageView(
+      {
+        ...full,
+        money: { ...full.money!, unpaid: [{ minor: 962500, currency: "EUR" }] },
+      },
+      names,
+      now,
+    );
+    expect(owing.moneyLine).toEqual({ text: "Client owes €9,625", owed: true });
+    expect(owing.money.at(-1)).toEqual({ label: "Client owes", value: "€9,625" });
+    expect(kinProjectPageView(base, names, now).closedTasks).toBeNull();
+    expect(
+      kinProjectPageView({ ...base, counts: { ...base.counts, open: 0 } }, names, now).progress,
+    ).toBeNull();
+  });
+
+  it("shows a few open tasks and people, then one row that says how many more", () => {
+    const records = ["W-1", "W-2", "W-3", "W-4"];
+    expect(kinProjectTasks({ records, total: 33 }, 30)).toEqual({
+      records,
+      open: 33,
+      all: "All 33 open tasks",
+    });
+    expect(kinProjectTasks({ records, total: 4 }, 4).all).toBeNull();
+    // Before the read lands, the page's own count titles the section and no row promises more.
+    expect(kinProjectTasks(null, 33)).toEqual({ records: [], open: 33, all: null });
+    const people = Array.from({ length: 25 }, (_, n) => n);
+    expect(kinProjectPeopleFold(people, 8, false)).toEqual({
+      rows: people.slice(0, 8),
+      toggle: "Show 17 more people",
+    });
+    expect(kinProjectPeopleFold(people, 8, true)).toEqual({ rows: people, toggle: "Show fewer" });
+    expect(kinProjectPeopleFold(people.slice(0, 8), 8, false).toggle).toBeNull();
   });
 
   it("offers nothing new under a project opened by its link while Clients is off", () => {

@@ -66,6 +66,7 @@ import {
   type KinImportRunsInput,
   type KinWorkGetInput,
   type KinWorkSubscribeInput,
+  type KinWorkListInput,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -1572,6 +1573,15 @@ export function makeKinClient<R, ER>(
       }) {
         const page = yield* readWorkList({ ...input, open: true, byMove: true, limit: 1 });
         return page.counts ?? null;
+      }),
+      refreshTrigger: kinWorkRefreshOn(["work"]),
+    }),
+    /** A project page's first few open tasks, soonest due, and how many are open in all. */
+    workProjectTasks: createKinQueryAtomFamily(runtime, {
+      label: "kin:work:project-tasks",
+      execute: Effect.fn("KinClient.workProjectTasks")(function* (input: KinWorkListInput) {
+        const page = yield* readWorkList(input);
+        return { records: page.records, total: page.total };
       }),
       refreshTrigger: kinWorkRefreshOn(["work"]),
     }),

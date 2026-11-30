@@ -2,10 +2,12 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { kinWorkPrincipalKey, type KinWorkNames } from "@t3tools/client-runtime/kin/kinWork";
 import { kinPeoplePickerChoices } from "@t3tools/client-runtime/kin/kinWorkList";
 import {
+  KIN_PROJECT_LEAD,
   KIN_PROJECT_PEOPLE,
   KIN_PROJECTS,
   kinProjectPageView,
   kinProjectPeopleChoices,
+  kinProjectPeopleFold,
   type KinProjectPageView,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
 import { kinWorkSend, type KinWorkFormProblem } from "@t3tools/client-runtime/kin/kinWorkForms";
@@ -26,7 +28,9 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
+import { confirm } from "../../components/ui/Dialog";
 import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -35,7 +39,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { KinAvatar } from "./components/KinAvatar";
 import { KinLoadFailed } from "./components/KinLoadFailed";
 import { KinPeoplePicker } from "./components/KinPeoplePicker";
-import { KinFoldSection, KinMissingLink, KinWorkProblemNotice } from "./components/KinWorkPieces";
+import { KinMissingLink, KinWorkProblemNotice } from "./components/KinWorkPieces";
 import { kinClient } from "./state/kinClient";
 import { kinHostConnected } from "./state/useKinHost";
 import { useKinProjectPage, useKinWorkDirectory, type KinWorkTarget } from "./state/useKinWork";
@@ -57,6 +61,10 @@ const decodeKey = Schema.decodeUnknownOption(KinRecordKey);
 export function KinProjectPeopleSection(
   props: KinWorkTarget & {
     readonly view: KinProjectPageView;
+    /** How many show before "Show N more people". */
+    readonly shown: number;
+    /** Opens the lead picker from the lead's row; null for whoever can't change it. */
+    readonly onChangeLead: (() => void) | null;
     readonly onAdd: () => void;
     readonly onChanged: () => void;
   },
@@ -64,9 +72,11 @@ export function KinProjectPeopleSection(
   const { environmentId, orgId, view } = props;
   const send = useAtomCommand(kinClient.workProjectPeople, { reportFailure: false });
   const [busy, setBusy] = useState(false);
+  const [allShown, setAllShown] = useState(false);
   const [problem, setProblem] = useState<KinWorkFormProblem | null>(null);
   const changes = view.changesPeople && view.closed === null;
   if (view.people.length === 0 && !changes) return null;
+  const fold = kinProjectPeopleFold(view.people, props.shown, allShown);
   const remove = async (who: KinWorkPrincipal) => {
     if (busy) return;
     setBusy(true);
@@ -87,32 +97,62 @@ export function KinProjectPeopleSection(
       {problem === null ? null : (
         <KinWorkProblemNotice problem={problem} onDismiss={() => setProblem(null)} />
       )}
-      <KinFoldSection
-        title={KIN_PROJECTS.people}
-        summary={
+      <ListSection
+        title={
           view.people.length === 0
-            ? KIN_PROJECT_PEOPLE.none
-            : KIN_PROJECTS.count(view.people.length, "person", "people")
+            ? KIN_PROJECTS.people
+            : `${KIN_PROJECTS.people} · ${view.people.length.toLocaleString()}`
         }
       >
-        {view.people.map((row) => (
-          <ListRowLayout
-            key={row.key}
-            leading={<KinAvatar avatar={row.avatar} size="small" />}
-            label={row.name}
-            description={row.line}
-            accessory={
-              changes && row.member ? (
-                <IconButton
-                  icon="xmark"
-                  accessibilityLabel={KIN_PROJECT_PEOPLE.remove(row.name)}
-                  disabled={busy}
-                  onPress={() => void remove(row.who)}
-                />
-              ) : null
-            }
+        {view.people.length === 0 ? (
+          <ListRowLayout label={KIN_PROJECT_PEOPLE.none} disabled />
+        ) : null}
+        {fold.rows.map((row) =>
+          row.lead && props.onChangeLead !== null ? (
+            <ListRow
+              key={row.key}
+              leading={<KinAvatar avatar={row.avatar} size="small" />}
+              label={row.name}
+              description={row.line}
+              detail={KIN_PROJECT_LEAD.change}
+              disabled={busy}
+              onPress={props.onChangeLead}
+            />
+          ) : (
+            <ListRowLayout
+              key={row.key}
+              leading={<KinAvatar avatar={row.avatar} size="small" />}
+              label={row.name}
+              description={row.line}
+              accessory={
+                changes && row.member ? (
+                  <IconButton
+                    icon="xmark"
+                    accessibilityLabel={KIN_PROJECT_PEOPLE.remove(row.name)}
+                    disabled={busy}
+                    onPress={() =>
+                      confirm({
+                        title: KIN_PROJECT_PEOPLE.removeAsk(row.name),
+                        message: KIN_PROJECT_PEOPLE.removeDetail,
+                        confirmText: KIN_PROJECT_PEOPLE.remove(row.name),
+                        cancelText: KIN_PROJECT_PEOPLE.cancel,
+                        destructive: true,
+                        onConfirm: () => void remove(row.who),
+                      })
+                    }
+                  />
+                ) : null
+              }
+            />
+          ),
+        )}
+        {fold.toggle === null ? null : (
+          <ListRow
+            icon={allShown ? "chevron.up" : "chevron.down"}
+            label={fold.toggle}
+            onPress={() => setAllShown(!allShown)}
           />
-        ))}
+        )}
         {changes ? (
           <ListRow
             icon="plus"
@@ -121,7 +161,7 @@ export function KinProjectPeopleSection(
             onPress={props.onAdd}
           />
         ) : null}
-      </KinFoldSection>
+      </ListSection>
     </>
   );
 }
@@ -182,7 +222,7 @@ export function KinProjectPeopleScreen({ route }: StaticScreenProps<KinProjectPe
   const key = Option.getOrNull(decodeKey(route.params.project));
   return (
     <View collapsable={false} className="flex-1 bg-screen">
-      <AppBar title={KIN_PROJECT_PEOPLE.choose} onClose={() => navigation.goBack()} />
+      <AppBar title={KIN_PROJECT_PEOPLE.add} onClose={() => navigation.goBack()} />
       <ScreenContent surface="screen">
         <ScreenScrollView
           className="flex-1"
@@ -263,7 +303,9 @@ function KinProjectPeopleAdd(props: KinWorkTarget & { readonly projectKey: KinRe
       />
       <Button
         tone="primary"
-        label={KIN_PROJECT_PEOPLE.save}
+        label={
+          picked.length === 0 ? KIN_PROJECT_PEOPLE.save : KIN_PROJECT_PEOPLE.addCount(picked.length)
+        }
         loading={busy}
         disabled={busy || picked.length === 0 || !view.changesPeople}
         onPress={() => void save()}

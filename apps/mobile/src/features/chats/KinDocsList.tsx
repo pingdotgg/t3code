@@ -1043,6 +1043,8 @@ export function KinDocsUnder(
   props: KinWorkTarget & {
     readonly under: KinDocsUnderOf;
     readonly names: KinWorkDirectory["names"];
+    /** Fewer than the read holds, newest first, where the page has less room. */
+    readonly shown?: number;
   },
 ) {
   const openRecord = useKinWorkLink();
@@ -1054,9 +1056,10 @@ export function KinDocsUnder(
     "party" in under ? { party: under.party.key } : { project: under.project.key },
   );
   if (read === null || read.total === 0) return null;
+  const docs = props.shown === undefined ? read.docs : read.docs.slice(0, props.shown);
   return (
     <ListSection title={`${KIN_DOCS.title} · ${read.total}`}>
-      {read.docs.map((doc) => (
+      {docs.map((doc) => (
         <KinDocRowButton
           key={doc.recordId}
           bare
@@ -1071,7 +1074,7 @@ export function KinDocsUnder(
           }
         />
       ))}
-      {read.total > read.docs.length ? (
+      {read.total > docs.length ? (
         <ListActionRow
           label={KIN_DOCS.allUnder(read.total)}
           onPress={() =>

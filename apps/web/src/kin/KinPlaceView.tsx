@@ -965,6 +965,10 @@ export function KinPlaceView({
           setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, project, view: "waiting" });
           onGo("tasks", null, false);
         }}
+        onSeeTasks={(project, view) => {
+          setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, project, view });
+          onGo("tasks", null, false);
+        }}
         onAddTask={addTask}
         onOpenList={fromRecord.list}
       />

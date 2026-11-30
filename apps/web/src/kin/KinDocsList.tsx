@@ -793,6 +793,8 @@ export function KinDocsUnder(
   props: KinWorkTarget & {
     readonly under: KinDocsUnderOf;
     readonly directory: KinWorkDirectory;
+    /** Fewer than the read holds, newest first, where the page has less room. */
+    readonly shown?: number;
     readonly onOpen: (key: KinRecordKey) => void;
     readonly onSeeAll: (under: KinDocsUnderOf) => void;
   },
@@ -805,10 +807,11 @@ export function KinDocsUnder(
       : { project: props.under.project.key },
   );
   if (read === null || read.total === 0) return null;
+  const docs = props.shown === undefined ? read.docs : read.docs.slice(0, props.shown);
   return (
     <KinWorkSection title={`${KIN_DOCS.title} · ${read.total}`}>
       <ul className="-mx-2 flex flex-col">
-        {read.docs.map((doc) => (
+        {docs.map((doc) => (
           <li key={doc.recordId}>
             <KinDocRowButton
               bare
@@ -818,7 +821,7 @@ export function KinDocsUnder(
           </li>
         ))}
       </ul>
-      {read.total > read.docs.length ? (
+      {read.total > docs.length ? (
         <div>
           <Button size="xs" variant="ghost" onClick={() => props.onSeeAll(props.under)}>
             {KIN_DOCS.allUnder(read.total)}
