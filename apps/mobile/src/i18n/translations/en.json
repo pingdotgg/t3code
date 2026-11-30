@@ -1322,6 +1322,8 @@
   "9758c2ede06aa19b": "{hour} today",
   "9102fd47fc686f0f": "{hour} yesterday",
   "72777a9fb1f7f637": "Overall",
+  "09419db01447f967": "Gemini limits are unavailable. Antigravity does not share quotas with connected apps.",
+  "bce3fd2ebc398acd": "Read the quota update",
   "cb42b8946f737f0c": "All usage on your plan this billing cycle.",
   "935292957f8578fb": "Cursor Models",
   "23eed587f1bef1a6": "Grok, Composer, and Auto use this allowance.",

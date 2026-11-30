@@ -170,6 +170,28 @@ export type LimitPresentations = ReadonlyMap<
   }
 >;
 
+export function shouldShowAntigravityLimitsNotice(
+  presentations: LimitPresentations,
+  pools: readonly LimitPool[],
+): boolean {
+  if (pools.some((pool) => pool.driver === "antigravity")) return false;
+  for (const { serverConfig } of presentations.values()) {
+    if (
+      serverConfig?.providers.some(
+        (provider) =>
+          provider.driver === "antigravity" &&
+          provider.enabled &&
+          provider.installed &&
+          isProviderAvailable(provider) &&
+          provider.auth.status === "authenticated" &&
+          provider.usageLimits === undefined,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
   accountLabel = (provider: string, environment: string) => `${provider} on ${environment}`,

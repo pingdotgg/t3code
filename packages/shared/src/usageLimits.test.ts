@@ -15,6 +15,7 @@ import {
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
   hasProviderUsageLimits,
+  shouldShowAntigravityLimitsNotice,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectLimitAccounts,
@@ -1878,6 +1879,33 @@ describe("sameUsageLimitCommandCoverage", () => {
 });
 
 describe("external usage settings", () => {
+  it("explains missing quotas for a connected Antigravity account until limits are reported", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const notice = (providers: readonly ServerProvider[]) => {
+      const presentations = new Map([
+        [
+          EnvironmentId.make("desk"),
+          { entry: { target: { label: "Desk" } }, serverConfig: { providers } },
+        ],
+      ]);
+      return shouldShowAntigravityLimitsNotice(
+        presentations,
+        collectLimitPools(collectLimitAccounts(presentations), now),
+      );
+    };
+    const connected = provider({ driver });
+    expect(notice([connected])).toBe(true);
+    expect(notice([])).toBe(false);
+    expect(notice([provider({}), { ...connected, enabled: false }])).toBe(false);
+    expect(notice([{ ...connected, auth: { status: "unauthenticated" } }])).toBe(false);
+    expect(
+      notice([
+        connected,
+        provider({ driver, usageLimits: { checkedAt: connected.checkedAt, windows: [window] } }),
+      ]),
+    ).toBe(false);
+  });
+
   it("deduplicates destinations across accounts and environments without inventing quota pools", () => {
     const managed = provider({
       usageLimits: {

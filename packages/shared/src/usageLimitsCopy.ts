@@ -22,6 +22,14 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+export const ANTIGRAVITY_LIMITS_NOTICE = {
+  message: msg(
+    "Gemini limits are unavailable. Antigravity does not share quotas with connected apps.",
+  ),
+  linkLabel: msg("Read the quota update"),
+  url: "https://github.com/pingdotgg/t3code/issues/43955#issuecomment-7210253520",
+};
+
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
   Record<string, { readonly label: string; readonly description: string }>
 > = {
