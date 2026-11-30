@@ -287,6 +287,11 @@ const SPACED_PATH_LINKS: ReadonlyArray<readonly [string, ReadonlyArray<string>, 
     ["/Users/me/My Plots/plot (1).png", "/Users/me/My Plots/"],
     '![plot](</Users/me/My Plots/plot (1).png> "Plot") [dir](</Users/me/My Plots/>)',
   ],
+  [
+    "![v4](/Users/me/Library/Mobile Documents/iCloud~md~obsidian/Documents/My Vault/v4.png)",
+    ["/Users/me/Library/Mobile Documents/iCloud~md~obsidian/Documents/My Vault/v4.png"],
+    "![v4](</Users/me/Library/Mobile Documents/iCloud~md~obsidian/Documents/My Vault/v4.png>)",
+  ],
   ["[run](/usr/bin/node server.js)", [], "[run](/usr/bin/node server.js)"],
   ["[a](/home/user/My Folder/a.pdf -v)", [], "[a](/home/user/My Folder/a.pdf -v)"],
   [
