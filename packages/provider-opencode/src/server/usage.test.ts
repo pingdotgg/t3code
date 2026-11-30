@@ -519,6 +519,43 @@ describe("readOpenCodeUsage", () => {
   );
 
   it.effect(
+    "leaves claude-agent replies to the Claude Code transcript that also records them",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+        const db = yield* openDatabase(path.join(dir, "opencode.db"));
+        yield* db.unsafe(
+          "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)",
+        );
+        const created = 1780000000000;
+        const insert = (seq: number, id: string, providerID: string) =>
+          db.unsafe("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)", [
+            id,
+            "session-1",
+            "assistant",
+            seq,
+            created + seq,
+            JSON.stringify({
+              time: { created: created + seq },
+              model: { id: "sonnet", providerID },
+              cost: 0,
+              tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+            }),
+          ]);
+        yield* insert(1, "assistant-1", "claude-agent");
+        yield* insert(2, "assistant-2", "anthropic");
+
+        const result = yield* readOpenCodeUsage(dir, 0);
+        assert.deepStrictEqual(
+          result.files.flatMap((file) => file.records.map((record) => record.dedupeKey)),
+          ["opencode:assistant-2"],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "projects both SQLite formats without changing malformed or optional field handling",
     () =>
       Effect.gen(function* () {
