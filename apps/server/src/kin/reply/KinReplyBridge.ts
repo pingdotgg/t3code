@@ -57,7 +57,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import { toPersistenceSqlError } from "../../persistence/Errors.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
-import { ownerPrivateChat } from "../chat/executionNotices.ts";
+import { ownerPrivateChat } from "../chat/ownerPrivateChat.ts";
 import {
   isContinuation,
   isPrivateWriteRefused,
