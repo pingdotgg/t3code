@@ -252,6 +252,7 @@ function LicenseManifestError({ message, onRetry }: { message: string; onRetry: 
 
 export function OpenSourceLicensesPanel() {
   const gt = useGT();
+  const messages = useMessages();
   const result = useAtomValue(licenseManifestAtom);
   const retry = useAtomRefresh(licenseManifestAtom);
   const [query, setQuery] = useState("");
@@ -259,7 +260,7 @@ export function OpenSourceLicensesPanel() {
   const [openEntryKey, setOpenEntryKey] = useState<string | null>(null);
   const manifest = result._tag === "Success" ? result.value : null;
   const entries = manifest?.entries ?? [];
-  const filteredEntries = filterThirdPartyLicenseEntries(entries, query);
+  const filteredEntries = filterThirdPartyLicenseEntries(entries, query, messages);
   const errorMessage =
     result._tag === "Failure" && !result.waiting
       ? Option.match(Cause.findErrorOption(result.cause), {
