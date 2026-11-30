@@ -52,8 +52,24 @@ export function slackSearchQuery(input: string): string | null {
   return input.trim().slice(0, SLACK_SEARCH_QUERY_MAX_CHARS).trim() || null;
 }
 
+export function slackPageListTab(
+  tab: SlackPageTab,
+  query: string | undefined,
+): SlackListTab | null {
+  return tab === "activity" || query !== undefined ? null : tab;
+}
+
 export function slackUnreadRowCount(rows: ReadonlyArray<SlackRow>): number {
   return rows.reduce((count, row) => count + Number(row.unread), 0);
+}
+
+export function slackKnownUnread(
+  known: Readonly<Partial<Record<SlackListTab, number>>>,
+  tab: SlackListTab,
+  rows: ReadonlyArray<SlackRow>,
+): Readonly<Partial<Record<SlackListTab, number>>> {
+  const count = slackUnreadRowCount(rows);
+  return known[tab] === count ? known : { ...known, [tab]: count };
 }
 
 /** Keys of the open conversation's rows that are unread now, so they stay under New once seen. */

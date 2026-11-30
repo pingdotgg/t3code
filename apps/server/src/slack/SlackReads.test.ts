@@ -227,10 +227,15 @@ describe("SlackReads.listConversations dms", () => {
       });
       expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([adaRow]);
       const before = calls.length;
+      yield* TestClock.adjust("61 seconds");
+      yield* localState.markSeen("DADA", SlackTs.make("19.999999"));
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([adaRow]);
       yield* localState.markSeen("DADA", SlackTs.make("20.000000"));
       const list = yield* reads.listConversations({ tab: "dms" });
       expect(list.rows).toStrictEqual([{ ...adaRow, unread: false, unreadCount: 0 }]);
       expect(list.degraded).toBe(false);
+      yield* localState.clearSeen("DADA");
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([adaRow]);
       expect(calls.length).toBe(before);
     }),
   );
@@ -239,29 +244,53 @@ describe("SlackReads.listConversations dms", () => {
 describe("SlackReads.listConversations cache", () => {
   it.effect("serves a fresh cache, refetches after invalidation and at five minutes", () =>
     Effect.gen(function* () {
-      const { reads, argsOf } = yield* setup({
+      let unreadCount = 1;
+      const { reads, argsOf, calls } = yield* setup({
         ...directoryHandlers,
+        slack_get_channel_info: () =>
+          Effect.succeed({
+            channel: {
+              id: "DADA",
+              is_im: true,
+              user: "UADA",
+              last_read: "10.000000",
+              unread_count_display: unreadCount,
+            },
+          }),
         slack_search: () => Effect.succeed({ results: { messages: [adaLunch] } }),
       });
       const searches = () => argsOf("slack_search").length;
       yield* reads.listConversations({ tab: "dms" });
+      const before = calls.length;
+      unreadCount = 2;
       yield* TestClock.adjust("299999 millis");
       expect((yield* reads.listConversations({ tab: "dms" })).fetchedAt).toBe(epoch);
       yield* reads.invalidate(["threads", "channels"]);
-      yield* reads.listConversations({ tab: "dms" });
-      expect(searches()).toBe(1);
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([adaRow]);
+      expect(calls.length).toBe(before);
 
       yield* reads.invalidate(["dms"]);
       const refetched = yield* reads.listConversations({ tab: "dms" });
       expect(searches()).toBe(2);
       expect(refetched.fetchedAt).toBe("1970-01-01T00:04:59.999Z");
+      expect(refetched.rows).toStrictEqual([{ ...adaRow, unreadCount: 2 }]);
+      expect(argsOf("slack_get_channel_info")).toStrictEqual([
+        { channel_id: "DADA" },
+        { channel_id: "DADA" },
+      ]);
 
+      unreadCount = 3;
       yield* TestClock.adjust("299999 millis");
-      yield* reads.listConversations({ tab: "dms" });
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([
+        { ...adaRow, unreadCount: 2 },
+      ]);
       expect(searches()).toBe(2);
       yield* TestClock.adjust("1 millis");
-      yield* reads.listConversations({ tab: "dms" });
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([
+        { ...adaRow, unreadCount: 3 },
+      ]);
       expect(searches()).toBe(3);
+      expect(argsOf("slack_get_channel_info")).toHaveLength(3);
     }),
   );
 
@@ -294,25 +323,37 @@ describe("SlackReads.listConversations cache", () => {
     }),
   );
 
-  it.effect("shares one fetch between concurrent requests for a tab", () =>
-    Effect.gen(function* () {
-      const release = yield* Deferred.make<void>();
-      const { reads, argsOf } = yield* setup({
-        ...directoryHandlers,
-        slack_search: () =>
-          Deferred.await(release).pipe(Effect.as({ results: { messages: [adaLunch] } })),
-      });
-      const first = yield* reads
-        .listConversations({ tab: "dms" })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      const second = yield* reads
-        .listConversations({ tab: "dms" })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.succeed(release, undefined);
-      expect((yield* Fiber.join(first)).rows).toStrictEqual([adaRow]);
-      expect((yield* Fiber.join(second)).rows).toStrictEqual([adaRow]);
-      expect(argsOf("slack_search")).toHaveLength(1);
-    }),
+  it.effect.each([
+    { infoUnavailable: false, name: "Ada Park", unreadCount: 1 },
+    { infoUnavailable: true, name: null, unreadCount: null },
+  ])(
+    "shares one search and row preparation between concurrent list requests with info unavailable: $infoUnavailable",
+    ({ infoUnavailable, name, unreadCount }) =>
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        const unavailable = new SlackError({ reason: "unavailable", message: "offline" });
+        const { reads, argsOf } = yield* setup({
+          ...directoryHandlers,
+          ...(infoUnavailable && { slack_get_channel_info: () => Effect.fail(unavailable) }),
+          slack_search: () =>
+            Deferred.await(release).pipe(Effect.as({ results: { messages: [adaLunch] } })),
+        });
+        const first = yield* reads
+          .listConversations({ tab: "dms" })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const second = yield* reads
+          .listConversations({ tab: "dms" })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+        const expected = {
+          rows: [{ ...adaRow, conversation: { ...adaRow.conversation, name }, unreadCount }],
+          degraded: infoUnavailable,
+        };
+        expect(yield* Fiber.join(first)).toMatchObject(expected);
+        expect(yield* Fiber.join(second)).toMatchObject(expected);
+        expect(argsOf("slack_search")).toHaveLength(1);
+        expect(argsOf("slack_get_channel_info")).toStrictEqual([{ channel_id: "DADA" }]);
+      }),
   );
 
   it.effect("refetches when invalidated while a fetch was in flight", () =>
@@ -405,47 +446,93 @@ describe("SlackReads.listConversations cache", () => {
       steps: [{ userId: me, teamId: undefined }],
       cleared: false,
     },
+    {
+      name: "another team after the team was temporarily unknown",
+      steps: [
+        { userId: me, teamId: undefined },
+        { userId: me, teamId: otherTeam },
+      ],
+      cleared: true,
+    },
   ] as const)(
-    "serves another identity's cache only when it is $name: cleared $cleared",
+    "resets a prepared list when the next identity is $name: $cleared",
     ({ steps, cleared }) =>
       Effect.gen(function* () {
-        const { reads, budget } = yield* setup({
+        const { reads, budget, argsOf } = yield* setup({
           ...directoryHandlers,
           slack_search: () => Effect.succeed({ results: { messages: [adaLunch] } }),
         });
         yield* reads.setIdentity(ident);
-        yield* reads.listConversations({ tab: "dms" });
+        expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([
+          { ...adaRow, conversation: { ...adaRow.conversation, teamId: team } },
+        ]);
         yield* Effect.forEach(steps, (step) => reads.setIdentity(step));
         yield* spend(budget, 9);
         const result = yield* Effect.result(reads.listConversations({ tab: "dms" }));
         if (cleared) {
-          expect(result._tag === "Failure" ? result.failure.reason : "success").toBe(
-            "rate-limited",
-          );
+          expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "rate-limited" } });
         } else {
-          expect(result._tag === "Success" ? result.success.stale : undefined).toBe(false);
+          expect(result._tag === "Success" ? result.success : undefined).toStrictEqual({
+            tab: "dms",
+            stale: false,
+            degraded: false,
+            fetchedAt: epoch,
+            rows: [
+              steps.at(-1)?.teamId === undefined
+                ? adaRow
+                : { ...adaRow, conversation: { ...adaRow.conversation, teamId: team } },
+            ],
+          });
         }
+        expect(argsOf("slack_search")).toHaveLength(1);
       }),
   );
 
-  it.effect("does not store a list fetched under the identity it was started with", () =>
-    Effect.gen(function* () {
-      const release = yield* Deferred.make<void>();
-      const { reads, argsOf } = yield* setup({
-        ...directoryHandlers,
-        slack_search: () =>
-          Deferred.await(release).pipe(Effect.as({ results: { messages: [adaLunch] } })),
-      });
-      yield* reads.setIdentity(ident);
-      const pending = yield* reads
-        .listConversations({ tab: "dms" })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* reads.setIdentity({ userId: otherUser, teamId: team });
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(pending);
-      yield* reads.listConversations({ tab: "dms" });
-      expect(argsOf("slack_search")).toHaveLength(2);
-    }),
+  it.effect.each(["search", "channel info"] as const)(
+    "discards a list when the account changes during %s",
+    (stage) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const hold = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
+        let switched = false;
+        const { reads, argsOf } = yield* setup({
+          ...directoryHandlers,
+          slack_search: () =>
+            (stage === "search" && !switched ? hold : Effect.void).pipe(
+              Effect.as({ results: { messages: [switched ? adaMorning : adaLunch] } }),
+            ),
+          slack_get_channel_info: () =>
+            (stage === "channel info" && !switched ? hold : Effect.void).pipe(
+              Effect.as({ channel: { id: "DADA", is_im: true } }),
+            ),
+        });
+        yield* reads.setIdentity(ident);
+        const pending = yield* reads
+          .listConversations({ tab: "dms" })
+          .pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(started);
+        const queued = yield* reads
+          .listConversations({ tab: "dms" })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* reads.setIdentity({ userId: otherUser, teamId: otherTeam });
+        switched = true;
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* Fiber.join(pending)).toMatchObject({
+          _tag: "Failure",
+          failure: { reason: "unavailable" },
+        });
+        expect((yield* Fiber.join(queued)).rows).toMatchObject([
+          {
+            key: "DADA@10.000000",
+            conversation: { teamId: otherTeam },
+            preview: "Morning",
+          },
+        ]);
+        expect(argsOf("slack_search")).toHaveLength(2);
+      }),
   );
 
   it.effect("fails instead of serving the cache when Slack is unavailable", () =>
@@ -466,6 +553,54 @@ describe("SlackReads.listConversations cache", () => {
 });
 
 describe("SlackReads.listConversations threads", () => {
+  it.effect("resolves the new thread reply author and mention on refetch", () =>
+    Effect.gen(function* () {
+      let updated = false;
+      const thread = hit("CDEPLOYS", "101.000000", "Starting", ada, "100.000000");
+      const names: Readonly<Record<string, string>> = {
+        UADA: "Ada",
+        UBEN: "Ben",
+        UCASEY: "Casey",
+        UDREW: "Drew",
+      };
+      const { reads, argsOf } = yield* setup({
+        ...directoryHandlers,
+        slack_search: () => Effect.succeed({ results: { messages: [thread] } }),
+        slack_get_thread_replies: ({ oldest }) =>
+          Effect.succeed({
+            messages:
+              oldest === undefined
+                ? [{ ts: "100.000000", latest_reply: "102.000000", reply_count: 2 }]
+                : [
+                    {
+                      ts: "102.000000",
+                      user: updated ? "UCASEY" : "UADA",
+                      text: updated ? "Thanks <@UDREW>" : "Thanks <@UBEN>",
+                    },
+                  ],
+          }),
+        slack_get_user_profile: ({ user_id }) =>
+          Effect.succeed({
+            profile: { display_name: names[user_id] },
+          }),
+      });
+      expect((yield* reads.listConversations({ tab: "threads" })).rows).toMatchObject([
+        { author: { id: "UADA", name: "Ada" }, preview: "Thanks @Ben", replyCount: 2 },
+      ]);
+      updated = true;
+      yield* reads.invalidate(["threads"]);
+      expect((yield* reads.listConversations({ tab: "threads" })).rows).toMatchObject([
+        { author: { id: "UCASEY", name: "Casey" }, preview: "Thanks @Drew", replyCount: 2 },
+      ]);
+      expect(argsOf("slack_get_user_profile")).toStrictEqual([
+        { user_id: "UADA" },
+        { user_id: "UBEN" },
+        { user_id: "UCASEY" },
+        { user_id: "UDREW" },
+      ]);
+    }),
+  );
+
   it.effect("shows each thread's last reply and reads it at most twice", () =>
     Effect.gen(function* () {
       const mine = { id: "UME", name: "me" };

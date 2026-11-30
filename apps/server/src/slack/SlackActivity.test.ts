@@ -1562,24 +1562,37 @@ describe("SlackActivity seen and dismiss", () => {
       const { slack, subscription } = yield* withOneRow();
       const read = (yield* subscription.until(() => true)).rows[0];
       expect(read?.unread).toBe(true);
-      const allTabs = { _tag: "lists-invalidated", tabs: ["dms", "threads", "channels"] };
+      const channels = { _tag: "lists-invalidated", tabs: ["channels"] };
+      const other = yield* slack.subscribe();
+      yield* other.until((current) => current.rows.length === 1);
 
       yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_A });
-      expect(yield* subscription.next).toEqual(allTabs);
+      expect(yield* subscription.next).toEqual(channels);
+      expect(yield* other.next).toEqual(channels);
 
       yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_B });
       expect(yield* subscription.next).toMatchObject({
         _tag: "activity-upsert",
         row: { key: rowKey, unread: false },
       });
-      expect(yield* subscription.next).toEqual(allTabs);
+      expect(yield* subscription.next).toEqual(channels);
+      expect(yield* other.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { key: rowKey, unread: false },
+      });
+      expect(yield* other.next).toEqual(channels);
 
       yield* slack.activity.markUnseen({ channelId: DEPLOYS });
       expect(yield* subscription.next).toMatchObject({
         _tag: "activity-upsert",
         row: { key: rowKey, unread: true },
       });
-      expect(yield* subscription.next).toEqual(allTabs);
+      expect(yield* subscription.next).toEqual(channels);
+      expect(yield* other.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { key: rowKey, unread: true },
+      });
+      expect(yield* other.next).toEqual(channels);
     }),
   );
 
@@ -1601,14 +1614,56 @@ describe("SlackActivity seen and dismiss", () => {
       );
 
       yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_C });
-      expect((yield* subscription.next)._tag).toBe("lists-invalidated");
+      expect(yield* subscription.next).toEqual({ _tag: "lists-invalidated", tabs: ["channels"] });
       yield* slack.activity.markSeen({ channelId: DEPLOYS, threadTs: TS_A, ts: TS_B });
       expect(yield* subscription.next).toMatchObject({
         _tag: "activity-upsert",
         row: { unread: false },
       });
+      expect(yield* subscription.next).toEqual({ _tag: "lists-invalidated", tabs: ["threads"] });
     }),
   );
+
+  it.effect.each([
+    { ref: { channelId: DM_ADA }, tabs: ["dms"] },
+    { ref: { channelId: DEPLOYS }, tabs: ["channels"] },
+    { ref: { channelId: GROUP_DM }, tabs: ["dms", "channels"] },
+    { ref: { channelId: GROUP_DM, threadTs: TS_A }, tabs: ["threads"] },
+  ])("invalidates exactly $tabs for each seen or unseen call on $ref", ({ ref, tabs }) =>
+    Effect.gen(function* () {
+      const slack = yield* start({});
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+      yield* subscription.until((current) => current.status._tag === "connected");
+
+      yield* slack.activity.markSeen({ ...ref, ts: TS_B });
+      yield* slack.activity.markSeen({ ...ref, ts: TS_B });
+      yield* slack.activity.markSeen({ ...ref, ts: TS_A });
+      yield* slack.activity.markUnseen(ref);
+      yield* slack.activity.markUnseen(ref);
+      yield* Effect.all(
+        [slack.activity.markSeen({ ...ref, ts: TS_B }), slack.activity.markUnseen(ref)],
+        { concurrency: 2 },
+      );
+      yield* slack.activity.markUnseen({ channelId: PRIVATE_G_ID, threadTs: TS_A });
+      yield* slack.activity.markUnseen({ channelId: PRIVATE_G_ID });
+
+      const event = { _tag: "lists-invalidated", tabs };
+      const expected = [
+        event,
+        event,
+        event,
+        event,
+        event,
+        event,
+        event,
+        { _tag: "lists-invalidated", tabs: ["threads"] },
+        { _tag: "lists-invalidated", tabs: ["dms", "channels"] },
+      ];
+      expect(yield* Effect.forEach(expected, () => subscription.next)).toStrictEqual(expected);
+    }),
+  );
+
   it.effect("updates only the rows of the marked conversation that actually changed", () =>
     Effect.gen(function* () {
       const slack = yield* start({

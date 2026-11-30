@@ -855,7 +855,8 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     }),
   );
 
-  const recompute = Effect.fnUntraced(function* (conversationKey: string) {
+  const recompute = Effect.fnUntraced(function* (ref: SlackConversationRef) {
+    const conversationKey = slackConversationKey(ref);
     const seenTs = yield* store.seenTs(conversationKey);
     const changed = yield* Ref.modify(rows, (current): [Array<SlackRow>, Rows] => {
       const next = new Map(current);
@@ -873,19 +874,27 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       return [shown, next];
     });
     for (const row of changed) yield* publish({ _tag: "activity-upsert", row });
-    yield* publish({ _tag: "lists-invalidated", tabs: ALL_TABS });
+    const tabs: ReadonlyArray<SlackListTab> =
+      ref.threadTs !== undefined
+        ? ["threads"]
+        : ref.channelId.startsWith("D")
+          ? ["dms"]
+          : ref.channelId.startsWith("G")
+            ? ["dms", "channels"]
+            : ["channels"];
+    yield* publish({ _tag: "lists-invalidated", tabs });
   });
 
   const markSeen = Effect.fn("SlackActivity.markSeen")(function* (input: SlackMarkSeenInput) {
     const conversationKey = slackConversationKey(input);
     yield* store.markSeen(conversationKey, input.ts);
-    yield* recompute(conversationKey);
+    yield* recompute(input);
   });
 
   const markUnseen = Effect.fn("SlackActivity.markUnseen")(function* (input: SlackConversationRef) {
     const conversationKey = slackConversationKey(input);
     yield* store.clearSeen(conversationKey);
-    yield* recompute(conversationKey);
+    yield* recompute(input);
   });
 
   const setDismissed = (key: string, dismissed: boolean) =>

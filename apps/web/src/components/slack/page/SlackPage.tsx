@@ -199,6 +199,7 @@ export function SlackPage() {
           {header}
           {live && environmentId !== null ? (
             <SlackPageListColumn
+              key={environmentId}
               environmentId={environmentId}
               search={search}
               activityRows={rows}
