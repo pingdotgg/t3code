@@ -267,6 +267,7 @@ import {
 } from "./thread-work-log";
 import { VoiceMessageStatus } from "../voice-input/VoiceMessageStatus";
 import { VoiceMessageWaveform } from "../voice-input/VoiceMessageWaveform";
+import { withoutVoicePlaceholder } from "../voice-input/voiceThreadMessages";
 import {
   appendGuestPendingMessages,
   appendPendingThreadMessages,
@@ -2390,10 +2391,17 @@ function renderFeedEntry(
             context: message.context,
           })
         : null;
+      const awaitingVoice =
+        entry.pendingMessage?.awaitingVoiceId !== undefined && !entry.acknowledged;
+      const bubbleText = awaitingVoice
+        ? withoutVoicePlaceholder(presentation.text)
+        : presentation.text;
+      const showsWaveform = presentation.voice || awaitingVoice;
       const hasBubble =
         fileCards === null &&
         (foldRowId !== null ||
-          presentation.text.trim().length > 0 ||
+          showsWaveform ||
+          bubbleText.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
       return (
         <Animated.View
@@ -2488,10 +2496,10 @@ function renderFeedEntry(
               ) : null}
               {bubbleBodyVisible ? (
                 <View className={cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")}>
-                  {presentation.voice ? (
+                  {showsWaveform ? (
                     <VoiceMessageWaveform
                       seed={message.id}
-                      text={presentation.text}
+                      text={bubbleText}
                       accessibilityLabel={
                         presentation.author
                           ? m(msg("Voice message from {author}", { author: presentation.author }))
@@ -2570,7 +2578,7 @@ function renderFeedEntry(
                       })}
                     </View>
                   ) : null}
-                  {presentation.text.trim().length > 0 ? (
+                  {bubbleText.trim().length > 0 ? (
                     <MarkdownImageAvailableWidthContext
                       value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
                     >
@@ -2583,7 +2591,7 @@ function renderFeedEntry(
                         bubbleColor={userBubbleColor}
                       >
                         <UserMessageContent
-                          text={renderedText}
+                          text={bubbleText}
                           environmentId={props.environmentId}
                           context={message.context}
                           markdownStyles={styles}
