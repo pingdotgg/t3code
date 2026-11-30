@@ -39,6 +39,7 @@ const decodeRequest = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
 const encoder = new TextEncoder();
+const passiveCodeyCatalogFlags = ["--codex-speed-capabilities", "--custom-provider-catalog"];
 const personalSkill = {
   name: "skill:personal",
   source: "skill",
@@ -58,7 +59,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
       const piVersion = command.args.includes("--pi-version");
       const codey = command.command === "codey";
       const version = piVersion || command.args.includes("--version");
-      const unsupported = command.args.includes("--codex-speed-capabilities");
+      const unsupported = passiveCodeyCatalogFlags.some((flag) => command.args.includes(flag));
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
       return ChildProcessSpawner.makeHandle({
@@ -169,14 +170,19 @@ it.layer(layerTest)("Pi-family workspace discovery", (it) => {
           [["--version"], ["--pi-version"]],
         );
         yield* instance.snapshotForCwd!("/project");
-        const probe = launches.find((launch) => launch.args.includes("--codex-speed-capabilities"));
-        assert.includeMembers(
-          [...(probe?.args ?? [])],
-          ["--no-mcp", "--no-extensions", "--no-tools", "--offline"],
-        );
+        for (const flag of passiveCodeyCatalogFlags) {
+          const probe = launches.find((launch) => launch.args.includes(flag));
+          assert.includeMembers(
+            [...(probe?.args ?? [])],
+            ["--no-mcp", "--no-extensions", "--no-tools", "--offline"],
+          );
+          assert.equal(probe?.options.env?.CODEY_CODING_AGENT_DIR, "/home/test/codey-home");
+          assert.isUndefined(probe?.options.env?.PI_CODING_AGENT_DIR);
+        }
         const rpc = launches.filter(
           (launch) =>
-            launch.args.includes("rpc") && !launch.args.includes("--codex-speed-capabilities"),
+            launch.args.includes("rpc") &&
+            !passiveCodeyCatalogFlags.some((flag) => launch.args.includes(flag)),
         );
         assert.lengthOf(rpc, 2);
         for (const launch of rpc) {
