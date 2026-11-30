@@ -3781,12 +3781,28 @@ export const layerWithOptions = (
                   ) {
                     return null;
                   }
-                  const previous = yield* updateIdleThreadUnload(
-                    input.providerSessionId,
-                    handoff.id,
-                    (current) => (current === pending ? undefined : current),
-                  );
-                  return previous === pending ? pending.fiber : null;
+                  return yield* Ref.modify(sessions, (current) => {
+                    const latest = current.get(key);
+                    const scheduled = latest?.idleThreadUnloads.get(handoff.id);
+                    // Rescheduling preserves the failed attempt. Loading anew clears it.
+                    if (
+                      latest?.runtime !== entry.runtime ||
+                      scheduled === undefined ||
+                      (scheduled !== pending &&
+                        (pending.failedAttempts === undefined ||
+                          scheduled.failedAttempts !== pending.failedAttempts ||
+                          scheduled.threadId !== pending.threadId ||
+                          scheduled.providerThread !== pending.providerThread))
+                    ) {
+                      return [null, current] as const;
+                    }
+                    const idleThreadUnloads = new Map(latest.idleThreadUnloads);
+                    idleThreadUnloads.delete(handoff.id);
+                    return [
+                      scheduled.fiber,
+                      new Map(current).set(key, { ...latest, idleThreadUnloads }),
+                    ] as const;
+                  });
                 }),
               );
               yield* cancelIdleFiber(retryFiber);

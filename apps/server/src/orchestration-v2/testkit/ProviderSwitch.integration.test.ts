@@ -34,6 +34,9 @@ import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
@@ -4178,6 +4181,132 @@ describe("orchestration v2 provider switching", () => {
         [projection.runs[0]?.id, projection.runs[1]?.id, projection.runs[2]?.id],
       );
     }),
+  );
+
+  it.effect.each([false, true])(
+    "cancels failed idle cleanup after handoff (late terminal: %s)",
+    (lateTerminal) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("idle-unload-handoff");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const backgroundWork = yield* Ref.make(true);
+        const unloads = yield* Ref.make<ReadonlyArray<boolean>>([]);
+        const closing = yield* Deferred.make<void>();
+        const closed = yield* Deferred.make<void>();
+        const terminal = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2Event>();
+        const lateEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const adapter = makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: { 1: "Done." },
+          capturedTurns,
+          backgroundWork,
+          unloadThread: ({ awaitClosed }) =>
+            Effect.gen(function* () {
+              yield* Ref.update(unloads, (calls) => [...calls, awaitClosed === true]);
+              if (!awaitClosed) return yield* unimplemented(CODEX_DRIVER, "Idle unload failed.");
+              yield* Deferred.succeed(closing, undefined);
+              yield* Deferred.await(closed);
+            }),
+        });
+        const registry = ProviderAdapterRegistry.layerFromAdapters([
+          {
+            ...adapter,
+            openSession: (input) =>
+              adapter.openSession(input).pipe(
+                Effect.map((runtime) => ({
+                  ...runtime,
+                  events: Stream.merge(
+                    runtime.events.pipe(
+                      Stream.tap((event) =>
+                        event.type === "turn.terminal"
+                          ? Deferred.succeed(terminal, event)
+                          : Effect.void,
+                      ),
+                    ),
+                    Stream.fromQueue(lateEvents),
+                  ),
+                })),
+              ),
+          },
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+          const sourceThread = ThreadId.make("thread:idle-unload-handoff");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:idle-unload-handoff:create"),
+            threadId: sourceThread,
+            projectId,
+            title: "Idle unload handoff",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:idle-unload-handoff:send"),
+            threadId: sourceThread,
+            messageId: MessageId.make("message:idle-unload-handoff"),
+            text: "Reply with Done.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* waitForIdle(sourceThread);
+          const projection = yield* orchestrator.getThreadProjection(sourceThread);
+          const providerThread = projection.providerThreads[0]!;
+          const providerSessionId = providerThread.providerSessionId!;
+          const runtime = Option.getOrThrow(yield* sessions.get(providerSessionId));
+          yield* TestClock.adjust("2 minutes");
+          assert.deepEqual(yield* Ref.get(unloads), [false]);
+
+          const handoff = yield* sessions
+            .detach({
+              providerSessionId,
+              threadId: sourceThread,
+              handoffProviderThread: providerThread,
+            })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(closing);
+          if (lateTerminal) {
+            const subscription = yield* runtime.subscribeEvents!;
+            yield* Queue.offer(lateEvents, yield* Deferred.await(terminal));
+            yield* subscription.events.pipe(Stream.runHead);
+          }
+          yield* Deferred.succeed(closed, undefined);
+          yield* Fiber.join(handoff);
+          yield* TestClock.adjust("2 minutes");
+          assert.deepEqual(yield* Ref.get(unloads), [false, true]);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "idle-unload-handoff",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
+                },
+              },
+              registry,
+            ),
+          ),
+          Effect.scoped,
+        );
+      }),
   );
 
   it.live.each([
