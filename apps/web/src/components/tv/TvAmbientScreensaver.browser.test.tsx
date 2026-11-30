@@ -691,7 +691,9 @@ it("enters standby after trusted input stops, ignoring synthetic input and live 
   await userEvent.fill(screen.getByRole("textbox", { name: "Workspace draft" }), "After setup");
   expect(keepScreenOn).toHaveBeenLastCalledWith(false);
   await act(() => vi.advanceTimersByTime(20_000));
-  await userEvent.click(screen.getByRole("button", { name: "Mute completion sound" }));
+  // Vitest advances fake timers during locator clicks, but not during keyboard input.
+  screen.getByRole("button", { name: "Mute completion sound" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   await act(() => vi.advanceTimersByTime(29_999));
   window.dispatchEvent(new WheelEvent("wheel"));
   await screen.rerender(workspace());
