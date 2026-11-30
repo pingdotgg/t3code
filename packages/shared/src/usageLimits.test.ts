@@ -1007,20 +1007,12 @@ describe("pools", () => {
       const [pool] = collectLimitPools(accounts, now);
       const rows = new Map(pool?.windows.map((row) => [row.id, row]));
       expect(rows.size).toBe(2);
-      expect(rows.get("monthly")).toMatchObject({
-        label: "Monthly",
-        remainingPercent: 80,
-      });
-      expect(rows.get("monthly:individual")).toMatchObject({
-        label: "Monthly credit limit",
-        remainingPercent: 0,
-      });
-      expect(rows.get("monthly")?.members.every((member) => member.window.id === "primary")).toBe(
-        true,
-      );
-      expect(
-        rows.get("monthly:individual")?.members.every((member) => member.window.id === "individual"),
-      ).toBe(true);
+      const subscription = rows.get("monthly");
+      const credits = rows.get("monthly:individual");
+      expect(subscription).toMatchObject({ label: "Monthly", remainingPercent: 80 });
+      expect(credits).toMatchObject({ label: "Monthly credit limit", remainingPercent: 0 });
+      expect(subscription?.members.every((member) => member.window.id === "primary")).toBe(true);
+      expect(credits?.members.every((member) => member.window.id === "individual")).toBe(true);
     }
   });
 
