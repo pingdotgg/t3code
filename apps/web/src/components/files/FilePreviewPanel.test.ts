@@ -8,6 +8,8 @@ import { ProjectReadFileError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { isBrowserPreviewFile } from "~/browser/openFileInPreview";
+import { isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
   filePreviewReadErrorMessage,
@@ -91,6 +93,16 @@ describe("isMarkdownPreviewFile", () => {
     expect(isMarkdownPreviewFile("docs/guide.MARKDOWN")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mdown")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mkd")).toBe(true);
+  });
+});
+
+describe("browser document file detection", () => {
+  it("treats hash and question marks in workspace paths as filename characters", () => {
+    expect(isPdfPreviewFile("spec.pdf#notes.txt")).toBe(false);
+    expect(isPdfPreviewFile("Q#4/report.pdf")).toBe(true);
+    expect(isPdfPreviewFile("why?.pdf")).toBe(true);
+    expect(isBrowserPreviewFile("page.html#notes.txt")).toBe(false);
+    expect(isBrowserPreviewFile("Q#4/index.html")).toBe(true);
   });
 });
 
