@@ -3552,17 +3552,15 @@ export const layerWithOptions = (
                         return updated;
                       });
                       yield* dropReservation;
+                      // Even a concurrent release needs this binding before it records the stop.
                       yield* restore(
                         withActivityError(
                           input.providerSessionId,
-                          Effect.gen(function* () {
-                            if ((yield* Ref.get(sessions)).get(key)?.scope !== sessionScope) return;
-                            yield* writeProviderSessionEvents({
-                              runtime,
-                              threadIds: [input.threadId],
-                              type: "provider-session.attached",
-                              payload: runtime.providerSession,
-                            });
+                          writeProviderSessionEvents({
+                            runtime,
+                            threadIds: [input.threadId],
+                            type: "provider-session.attached",
+                            payload: runtime.providerSession,
                           }),
                         ),
                       );
