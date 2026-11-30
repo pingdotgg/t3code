@@ -56,6 +56,15 @@ describe("folderDropTarget", () => {
       "remote",
     ],
     [
+      "this computer's background service reached at its LAN address",
+      {
+        ...thinClient,
+        hostEnvironmentId: environmentId,
+        connection: savedServer("http://192.168.1.20:3773"),
+      },
+      "local",
+    ],
+    [
       "a saved loopback server in a browser",
       { ...thinClient, isDesktopRenderer: false, connection: savedServer("http://localhost:3773") },
       "remote",
