@@ -1500,6 +1500,7 @@ function layerStartEffectWorker(
   const executor = EffectWorker.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(EventSink.EventSinkV2)({}),
         harness.layer,
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         Layer.mock(ProviderTurnControlService.ProviderTurnControlServiceV2)(control),

@@ -331,7 +331,11 @@ it.effect("reports a failed client restart and lets the user retry the same nati
       const siblingId = ThreadId.make("thread:client-restart-sibling");
       const providerSessionId = ProviderSessionId.make("session:client-restart");
       const modelSelection = initialSelection;
-      const runtimePolicy = { cwd, runtimeMode: "full-access" as const };
+      const runtimePolicy = {
+        cwd,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as const;
       for (const id of [threadId, siblingId]) {
         yield* orchestrator.dispatch({
           type: "thread.create",
