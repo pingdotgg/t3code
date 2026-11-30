@@ -1,8 +1,3 @@
-import type { Nodes } from "mdast";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
-
 export type TextDirection = "ltr" | "rtl";
 
 // Hebrew through Arabic Extended-A, their presentation forms, and the
@@ -11,9 +6,8 @@ export const RTL_LETTER =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 export const LETTER = /\p{L}/u;
 const SENTENCE_END = /(?<=[.!?؟])(?<!\b(?:e\.g|i\.e)\.)[\s\u200B]+|\n+/i;
-const URL_WORD_BREAK = /[\u200B\u2014]/;
-const WORD_SEPARATOR_CHARACTERS = String.raw`\s${URL_WORD_BREAK.source.slice(1, -1)}`;
-const WORD_SEPARATOR = new RegExp(`[${WORD_SEPARATOR_CHARACTERS}]+`);
+const URL_WORD_BREAK = /\u200B\u2014/.source;
+const WORD_SEPARATOR = new RegExp(`[\\s${URL_WORD_BREAK}]+`);
 
 function majority(
   units: Iterable<TextDirection | undefined>,
@@ -59,52 +53,17 @@ export function textDirection(text: string): TextDirection | undefined {
 }
 
 const MARKDOWN_CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)/;
-const HTTP_URL = /^https?:\/\//i;
 // A separator inside a URL starts prose only if the next word's first letter is RTL.
-const URL_PROSE_BREAK = new RegExp(
-  String.raw`${URL_WORD_BREAK.source}[^\p{L}${WORD_SEPARATOR_CHARACTERS}]*(?=${RTL_LETTER.source})\p{L}`,
-  "u",
-);
-const VISIBLE_URL = String.raw`https?://(?:(?!${URL_PROSE_BREAK.source})[^\s<>])+`;
+const URL_PROSE_BREAK = String.raw`[${URL_WORD_BREAK}][^\p{L}\s${URL_WORD_BREAK}]*(?=${RTL_LETTER.source})\p{L}`;
+const VISIBLE_URL = String.raw`https?://(?:(?!${URL_PROSE_BREAK})[^\s<>])+`;
+// Link and image destinations and reference definitions are hidden, so they never vote.
+const HIDDEN_DESTINATION = String.raw`\]\(\s*(?:<https?://[^<>\n]*>|https?://(?:[^()\s]|\([^()\s]*\))+)(?=[\s)])`;
+const REFERENCE_DEFINITION = String.raw`(?<![^\n])[ \t>]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:<https?://[^<>\n]*>|https?://\S+)`;
 const MARKDOWN_CODE_OR_URL = new RegExp(
-  `${MARKDOWN_CODE.source}|<${VISIBLE_URL}>|${VISIBLE_URL}`,
+  `${MARKDOWN_CODE.source}|${HIDDEN_DESTINATION}|${REFERENCE_DEFINITION}|<${VISIBLE_URL}>|${VISIBLE_URL}`,
   "giu",
 );
-const markdownParser = unified().use(remarkParse).use(remarkGfm).freeze();
-
-function withoutExplicitHttpDestinations(markdown: string): string {
-  if (!markdown.includes("[") || !URL_PROSE_BREAK.test(markdown)) return markdown;
-  let prose = "";
-  let copied = 0;
-
-  function visit(node: Nodes) {
-    if ("children" in node) {
-      for (const child of node.children) visit(child);
-    }
-    if (node.type !== "link" && node.type !== "image" && node.type !== "definition") return;
-    if (!HTTP_URL.test(node.url) || !URL_PROSE_BREAK.test(node.url)) return;
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (start === undefined || end === undefined) return;
-    if (node.type === "link" && markdown[start] !== "[") return;
-
-    // The parser accounts for container prefixes and supplies the source end of the label.
-    const hiddenStart =
-      node.type === "link" ? (node.children.at(-1)?.position?.end.offset ?? start + 1) : start;
-    const replacement = node.type === "image" ? (node.alt ?? "") : "";
-    prose +=
-      markdown.slice(copied, hiddenStart) +
-      replacement +
-      markdown.slice(hiddenStart, end).replace(/[^\r\n]+/g, " ");
-    copied = end;
-  }
-
-  visit(markdownParser.parse(markdown));
-  return prose + markdown.slice(copied);
-}
 
 export function markdownProseDirection(markdown: string): TextDirection | undefined {
-  return textDirection(
-    withoutExplicitHttpDestinations(markdown).replace(MARKDOWN_CODE_OR_URL, " "),
-  );
+  return textDirection(markdown.replace(MARKDOWN_CODE_OR_URL, " "));
 }
