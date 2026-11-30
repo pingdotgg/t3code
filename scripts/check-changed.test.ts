@@ -24,6 +24,7 @@ import {
   runSteps,
   splitTests,
   type Step,
+  typecheckWorkers,
 } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
@@ -36,6 +37,19 @@ describe("check:changed", () => {
     assert.strictEqual(defaultConcurrency(4, 15 * GiB), 2);
     assert.strictEqual(defaultConcurrency(4, 2 * GiB), 1);
     assert.strictEqual(defaultConcurrency(1, 64 * GiB), 1);
+  });
+
+  it("gives typecheck the budget the other steps leave, so every step can start at once", () => {
+    const knip = {};
+    const quick = { weight: 0 };
+    const test = { serial: true };
+    // format, lint, two knip passes, two serial test steps: 3 slots reserved.
+    const others = [quick, quick, knip, knip, test, test];
+    assert.strictEqual(typecheckWorkers(8, 11, others), 5);
+    assert.strictEqual(typecheckWorkers(8, 2, others), 2);
+    // A crowded budget still typechecks, one package at a time.
+    assert.strictEqual(typecheckWorkers(3, 11, others), 1);
+    assert.strictEqual(typecheckWorkers(16, 11, []), 11);
   });
 
   it("runs the server tests for the one guide they read and leaves other docs inert", () => {
