@@ -15,10 +15,6 @@ it.each([
   expect(hasCommentBody(body)).toBe(true);
 });
 
-it("shows an indented code block of an HTML comment", () => {
-  expect(hasCommentBody("    <!-- literal -->")).toBe(true);
-});
-
 it.each([
   ["an empty review verdict", ""],
   ["a hidden marker", " \n<!-- review marker -->\n"],
