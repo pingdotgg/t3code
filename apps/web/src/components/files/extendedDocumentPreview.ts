@@ -21,8 +21,8 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-const NOTEBOOK_CONTROL_PATTERN =
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\))/gu;
+// Window-title (OSC) controls; terminalOutputPlainText strips only CSI.
+const NOTEBOOK_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
 
 function base64ImageFits(base64: string) {
   return (
@@ -556,21 +556,18 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
+        // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+        const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"]))
+          .replaceAll(NOTEBOOK_OSC_PATTERN, "")
+          .trim();
         const raw = notebookText(
           output.text ??
-            data["text/plain"] ??
+            (plainIsBlank ? undefined : data["text/plain"]) ??
             data["text/markdown"] ??
             tracebackLines(output.traceback),
         );
-        let text =
+        const text =
           output.output_type === "stream" ? notebookStreamText(raw) : terminalOutputPlainText(raw);
-        if (
-          output.text == null &&
-          !text.replaceAll(NOTEBOOK_CONTROL_PATTERN, "").trim() &&
-          data["text/markdown"] != null
-        ) {
-          text = terminalOutputPlainText(notebookText(data["text/markdown"]));
-        }
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
