@@ -56,14 +56,9 @@ import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-<<<<<<< HEAD
-import { isActiveRun } from "./CommandPolicy.ts";
-import { contextBoundaryOrdinal } from "./contextBoundary.ts";
-import { ExternalSessionHolds, externalSessionHeldMessage } from "./ExternalSessionHolds.ts";
-=======
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
->>>>>>> 163c174803
+import { ExternalSessionHolds, externalSessionHeldMessage } from "./ExternalSessionHolds.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -784,7 +779,6 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-<<<<<<< HEAD
       // Admission refuses held sessions; this catches runs that started without it (queued
       // runs, restart continuations) or raced a terminal attaching. Settled, not retried.
       const holder = externalSessionHolds.heldBy(input.threadId);
@@ -810,7 +804,7 @@ export const layer: Layer.Layer<
           },
         });
         return;
-=======
+      }
       if (
         carriedSideChatHandoffs.length > 0 &&
         run.freshContext === true &&
@@ -835,7 +829,6 @@ export const layer: Layer.Layer<
           ),
         });
         if (!retired.committed) return;
->>>>>>> 163c174803
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";

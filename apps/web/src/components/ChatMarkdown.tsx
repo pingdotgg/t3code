@@ -103,12 +103,8 @@ import {
   renderCodexInlineDirectivesAsMarkdown,
 } from "../markdown/markdownText";
 import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
-<<<<<<< HEAD
-import { MarkdownMath } from "./chat/MarkdownMath";
 import { ConfirmBlock } from "./chat/confirmBlock/ConfirmBlock";
 import { parseConfirmSection } from "./chat/confirmBlock/confirmBlock.logic";
-=======
->>>>>>> 163c174803
 import {
   resolveMarkdownMediaPreview,
   type ExpandedImagePreview,
@@ -116,12 +112,8 @@ import {
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
-<<<<<<< HEAD
-import { remoteMediaHost, resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
-=======
 import { useFileDownload } from "./files/useFileDownload";
-import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
->>>>>>> 163c174803
+import { remoteMediaHost, resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
@@ -2256,16 +2248,6 @@ function ChatMarkdown({
   confirmBlock,
   ...props
 }: ChatMarkdownProps) {
-<<<<<<< HEAD
-  const confirmSection =
-    confirmBlock !== undefined && !inline && props.isStreaming !== true
-      ? parseConfirmSection(text)
-      : null;
-  const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props });
-  const hasInsights = renderInsights && text.includes("★ Insight");
-  // Streaming re-renders only the last block; offsets for task edits need the whole text.
-=======
   const { isStreaming, streamingId } = props;
   const [textAtMount] = useState(text);
   const [remounted] = useState(
@@ -2275,9 +2257,12 @@ function ChatMarkdown({
   useEffect(() => {
     if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
   }, [isStreaming, streamingId]);
+  const confirmSection =
+    confirmBlock !== undefined && !inline && isStreaming !== true
+      ? parseConfirmSection(text)
+      : null;
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
->>>>>>> 163c174803
   const streamingBlocks =
     props.isStreaming === true && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
       ? (splitMarkdownBlocks(text) ?? [text])
@@ -2288,37 +2273,13 @@ function ChatMarkdown({
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
   };
-<<<<<<< HEAD
-  const sharedRemarkPlugins =
-    CHAT_MARKDOWN_REMARK_PLUGIN_SETS[
-      componentState.mathEnabled
-        ? lineBreaks
-          ? "mathBreaks"
-          : "math"
-        : lineBreaks
-          ? "breaks"
-          : "plain"
-    ];
-  // The incremental parser keeps per-instance state, so its output is not shared.
-  const uncachedPlugins = incrementalParsing;
-  const remarkPlugins = incrementalParsing
-    ? [...sharedRemarkPlugins, ...extraRemarkPlugins, createIncrementalMarkdownPlugin()]
-    : withExtraPlugins(
-        hasInsights
-          ? withExtraPlugins(INSIGHT_REMARK_PLUGINS, sharedRemarkPlugins)
-          : sharedRemarkPlugins,
-        extraRemarkPlugins,
-      );
-  const blocks = streamingBlocks ?? [confirmSection?.body ?? text];
-=======
   const markdown = wordsOptions(extensions, {
     math: componentState.mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     insights: renderInsights && text.includes("★ Insight"),
   });
-  const blocks = streamingBlocks ?? [text];
->>>>>>> 163c174803
+  const blocks = streamingBlocks ?? [confirmSection?.body ?? text];
 
   return (
     <Root

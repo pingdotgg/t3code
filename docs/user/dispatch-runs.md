@@ -1,13 +1,12 @@
 # Dispatch runs
 
-A dispatch run is an initiative's driver and supervisor pair, shown while it works. The driver
-does the work. The supervisor checks in on it, asks you when a decision is yours, and wraps up
-near the budget. Each run appears as one group in the sidebar; see
-[Working with threads](thread-sidebar.md) for how that group is laid out.
+A dispatch run is an initiative's driver and supervisor pair. The driver does the work. The
+supervisor checks in on it, asks you when a decision is yours, and wraps up near the budget. See
+[Open the Board](thread-sidebar.md#open-the-board) to follow the initiative's progress.
 
 ## Watch a run
 
-Open the **Driver** or **Supervisor** row to see that session with a bar above it. The bar shows
+On web and desktop, open the driver or supervisor's thread. The bar above the conversation shows
 the run's status, how much it has spent against its budget, and a **Message supervisor** button.
 In a wide window the status card floats at the top right of the chat. In a narrow one, select the
 status badge to open it. The card also lists flags and the supervisor's last check-in.
@@ -57,23 +56,9 @@ The composer says why it can't send when the pair is closed, the environment is 
 is missing or too old there, Claude is signed out there, or the environment can't run terminal
 sessions or Claude Code.
 
-To end a run without dropping its initiative, choose **Close pair…** from the run's menu. It
+To end a run and keep its initiative open, choose **Close pair…** from the menu above its conversation. It
 sends the supervisor a request, with an optional reason. The supervisor can close only a finished
 pair: one whose driver wrote its done file and whose parts are all recorded as merged.
-
-## Drop an initiative
-
-Choose **Drop initiative…** from the menu of a run or of its initiative folder in the sidebar. The
-dialog asks **Why drop it?** and **Drop initiative** stays off until you write a reason of up to
-500 characters. Dropping marks the initiative as dropped. RuCode can't reopen it, so drop it only
-when you are sure. Its threads and branches stay as they are.
-
-If the initiative's pair is still open afterwards, RuCode copies the `dp pair close … --abandon`
-command that closes it. dispatch accepts that command only from you at a terminal, so paste it into
-one on the machine that runs the pair.
-
-The menu item is turned off, with the reason beneath it, when dispatch is missing, too old or
-can't be checked on that environment, or when you don't have permission to drop initiatives there.
 
 ## On the phone
 
@@ -84,9 +69,8 @@ leads back to the page. The composer is addressed **To: Supervisor** by default,
 delivery states: messages that haven't been delivered stay listed with **Cancel** or **Send
 again** where they apply.
 
-Dropping an initiative, closing a pair, taking over a session, opening it in a terminal and
-attachments are not available on the phone. A stuck message says to restart the session from a
-computer.
+Use a computer to close a pair, take over a session, open it in a terminal, send attachments, or
+restart a session after a message gets stuck.
 
 When a run needs a decision or degrades, your phone gets an alert if
 [mobile notifications](mobile-notifications.md) are on. Tap it to open the run.

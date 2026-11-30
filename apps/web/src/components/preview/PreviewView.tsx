@@ -982,9 +982,7 @@ export function PreviewView({
     };
   }, [visible]);
 
-<<<<<<< HEAD
   const iter8Bridge = previewBridge && tabId && !isServerTab ? previewBridge : null;
-=======
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
   );
@@ -1011,7 +1009,6 @@ export function PreviewView({
       ) : null}
     </>
   );
->>>>>>> 163c174803
 
   return (
     <div
@@ -1164,7 +1161,8 @@ export function PreviewView({
                       : null
                   }
                   visible={visible}
-                  onFirstFrame={() => setServerFrameTabId(runtimeTabId)}
+                  onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
+                  onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                   onControl={(control) =>
                     setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
                   }
@@ -1178,79 +1176,22 @@ export function PreviewView({
             previewBridge ? (
               <BrowserSurfaceSlot
                 key={runtimeTabId}
-<<<<<<< HEAD
                 tabId={runtimeTabId}
                 visible={visible && !isUnreachable}
                 className="absolute inset-0 h-full w-full"
-              />
+              >
+                {pageOverlays}
+              </BrowserSurfaceSlot>
             ) : (
               <div className="flex h-full items-center justify-center p-8 text-center">
                 <p className="max-w-sm text-sm text-muted-foreground">
-                  This tab is open in the RuCode desktop app.
+                  <T>This tab is open in the RuCode desktop app.</T>
                 </p>
               </div>
             )
           ) : null}
           {showEmptyState ? (
             <PreviewEmptyState
-=======
-                ref={serverSurfaceRef}
-                environmentId={threadRef.environmentId}
-                threadId={threadRef.threadId}
-                tabId={snapshot.tabId}
-                pdfUrl={
-                  navStatus._tag === "Success"
-                    ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
-                    : null
-                }
-                visible={visible}
-                onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
-                onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
-                onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
-                }
-                onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
-                // Stays connected under the empty state so a URL picked there reaches the page.
-                className="absolute inset-0 h-full w-full"
-              />
-            </div>
-          </>
-        ) : runtimeTabId && snapshot && !showEmptyState ? (
-          previewBridge ? (
-            <BrowserSurfaceSlot
-              key={runtimeTabId}
-              tabId={runtimeTabId}
-              visible={visible && !isUnreachable}
-              className="absolute inset-0 h-full w-full"
-            >
-              {pageOverlays}
-            </BrowserSurfaceSlot>
-          ) : (
-            <div className="flex h-full items-center justify-center p-8 text-center">
-              <p className="max-w-sm text-sm text-muted-foreground">
-                <T>This tab is open in the RuCode desktop app.</T>
-              </p>
-            </div>
-          )
-        ) : null}
-        {showEmptyState ? (
-          <PreviewEmptyState
-            threadRef={threadRef}
-            environmentId={threadRef.environmentId}
-            configuredUrls={configuredUrls}
-            recentEntries={recentHistoryEntries}
-            onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
-            onOpenUrl={(next) => void handleOpenServerUrl(next)}
-          />
-        ) : null}
-        {snapshot && desktopOverlay ? (
-          <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
-        ) : null}
-        {desktopSlotShown ? null : pageOverlays}
-        {navStatus._tag === "LoadFailed" && navStatus.download ? (
-          <div className="absolute inset-0 z-10 bg-background">
-            <ServerTabFileNotShown
->>>>>>> 163c174803
               threadRef={threadRef}
               environmentId={threadRef.environmentId}
               configuredUrls={configuredUrls}
@@ -1262,25 +1203,7 @@ export function PreviewView({
           {snapshot && desktopOverlay ? (
             <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
           ) : null}
-          {runtimeTabId &&
-          desktopOverlay &&
-          !showEmptyState &&
-          !isUnreachable &&
-          !activeRecordingTabIds.has(runtimeTabId) ? (
-            <AgentBrowserCursor
-              tabId={runtimeTabId}
-              zoomFactor={layoutZoomFactor}
-              controller={controller}
-            />
-          ) : null}
-          {find && canFindInPage && find.tabId === runtimeTabId ? (
-            <PreviewFindBar
-              key={find.tabId}
-              tabId={find.tabId}
-              focusRequestId={find.requestId}
-              onClose={closeFind}
-            />
-          ) : null}
+          {desktopSlotShown ? null : pageOverlays}
           {navStatus._tag === "LoadFailed" && navStatus.download ? (
             <div className="absolute inset-0 z-10 bg-background">
               <ServerTabFileNotShown

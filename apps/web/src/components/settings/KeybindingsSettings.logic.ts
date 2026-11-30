@@ -15,18 +15,12 @@ import {
 } from "@t3tools/shared/keybindings";
 import { msg } from "gt-react";
 
-<<<<<<< HEAD
+import { m, type MessageResolver } from "../../i18n/messages";
 import {
   effectiveShortcutsForCommand,
   formatShortcutLabel,
   shortcutConflictKey,
-=======
-import { m, type MessageResolver } from "../../i18n/messages";
-import {
-  formatShortcutLabel,
-  shortcutConflictKey,
   shortcutForContext,
->>>>>>> 163c174803
   shortcutKeyFromEvent,
 } from "../../keybindings";
 import { isMacPlatform } from "../../lib/utils";
@@ -68,11 +62,8 @@ export interface KeybindingRow {
   readonly defaultWhen: string;
   readonly binding: ResolvedKeybindingRule;
   readonly conflicts: ReadonlyArray<string>;
-<<<<<<< HEAD
   readonly prefixShortcut: KeybindingShortcut | null;
-=======
   readonly previewLabels: ReadonlyArray<string>;
->>>>>>> 163c174803
 }
 
 export type WhenVariableOption = string;
@@ -342,7 +333,9 @@ export function keybindingRowShortcutLabel(
   row: KeybindingRow,
   platform = navigator.platform,
 ): string {
-  if (row.isUnassigned) return "Unassigned";
+  if (row.isUnassigned) {
+    return m(msg("Unassigned", { $context: "keyboard shortcut with no key assigned" }));
+  }
   const label = formatShortcutLabel(row.binding.shortcut, platform);
   return row.prefixShortcut
     ? `${formatShortcutLabel(row.prefixShortcut, platform)}, ${label}`
@@ -355,10 +348,8 @@ export function buildKeybindingRows(
   sendShortcut: ClientSettings["sendShortcut"] = "enter",
   resolve: MessageResolver = m,
 ): ReadonlyArray<KeybindingRow> {
-<<<<<<< HEAD
   const prefixShortcut =
     effectiveShortcutsForCommand(keybindings, "prefix.start", { platform })[0] ?? null;
-=======
   // Multiline sending can use either shortcut; settings have no active composer prompt.
   const modifierModes =
     sendShortcut === "mod-enter-multiline" ? [false, true] : [sendShortcut === "mod-enter"];
@@ -379,7 +370,6 @@ export function buildKeybindingRows(
       laterBindings.add(conditionKey);
     }
   }
->>>>>>> 163c174803
   const rowsById = new Map<string, KeybindingRow>();
   for (const [index, binding] of keybindings.entries()) {
     const defaultBinding = defaultBindingForBinding(binding, keybindings);
@@ -400,11 +390,8 @@ export function buildKeybindingRows(
       defaultWhen: whenAstToExpression(defaultBinding?.whenAst),
       binding,
       conflicts: [],
-<<<<<<< HEAD
       prefixShortcut: whenRequiresPrefix(binding.whenAst) ? prefixShortcut : null,
-=======
       previewLabels: [...previewLabels[index]!],
->>>>>>> 163c174803
     });
   }
   const rows = [...rowsById.values()];
@@ -600,6 +587,9 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "view.reopenClosed": msg("Reopen Closed Tab"),
   "preview.focusUrl": msg("Preview: Focus URL"),
   "preview.find": msg("Preview: Find on Page"),
+  "slack.open": msg("Slack: Open"),
+  "thread.nextWaiting": msg("Thread: Next Waiting"),
+  "prefix.start": msg("Prefix: Start"),
 };
 
 export function commandLabel(command: KeybindingCommand, resolve: MessageResolver = m): string {

@@ -395,6 +395,8 @@ it.layer(NodeServices.layer)("runRebrand", (it) => {
         "evals/cases/title.json",
         "PRODUCT.md",
         "CLAUDE.md",
+        "TRADEMARK.md",
+        "SECURITY.md",
         "apps/marketing/src/lib/tweets.ts",
         "apps/marketing/src/pages/privacy-policy.astro",
         "apps/marketing/src/pages/terms-of-service.astro",
@@ -414,6 +416,12 @@ it.layer(NodeServices.layer)("runRebrand", (it) => {
         "docs/operations/upstream-sync-notes.md",
         "apps/marketing/src/pages/index.astro",
         "apps/web/CLAUDE.md",
+        "docs/TRADEMARK.md",
+        "docs/SECURITY.md",
+        "TRADEMARKXmd",
+        "SECURITYXmd",
+        "TRADEMARK.md.bak",
+        "SECURITY.md.bak",
       ];
       const tree = yield* makeTree(
         Object.fromEntries([...excluded, ...included].map((file) => [file, "T3 Code\n"])),
@@ -429,6 +437,37 @@ it.layer(NodeServices.layer)("runRebrand", (it) => {
       assert.deepStrictEqual(apply.changed, included);
       for (const file of excluded) assert.strictEqual(read(tree.root, file), "T3 Code\n", file);
       for (const file of included) assert.strictEqual(read(tree.root, file), "RuCode\n", file);
+    }),
+  );
+
+  it.effect("preserves the AGENTS.md trademark sentence while rebranding adjacent copy", () =>
+    Effect.gen(function* () {
+      const trademark =
+        "A large number of our users run forks (our MIT license covers source code only, not T3 Code's trademarks or branding; see [TRADEMARK.md](TRADEMARK.md)).";
+      const tree = yield* makeTree({
+        "AGENTS.md": `${trademark}\nOpen T3 Code.\n`,
+        "docs/AGENTS.md": `${trademark}\n`,
+      });
+
+      const check = runRebrand({ ...tree, mode: "check" });
+      assert.deepStrictEqual(check.remaining, [
+        { path: "AGENTS.md", line: 2, text: "Open T3 Code." },
+        { path: "docs/AGENTS.md", line: 1, text: trademark },
+      ]);
+      assert.strictEqual(read(tree.root, "AGENTS.md"), `${trademark}\nOpen T3 Code.\n`);
+
+      const apply = runRebrand({ ...tree, mode: "apply" });
+      assert.deepStrictEqual(apply.changed, ["AGENTS.md", "docs/AGENTS.md"]);
+      assert.strictEqual(read(tree.root, "AGENTS.md"), `${trademark}\nOpen RuCode.\n`);
+      assert.strictEqual(
+        read(tree.root, "docs/AGENTS.md"),
+        "A large number of our users run forks (our MIT license covers source code only, not RuCode's trademarks or branding; see [TRADEMARK.md](TRADEMARK.md)).\n",
+      );
+      assert.deepStrictEqual(runRebrand({ ...tree, mode: "apply" }), {
+        changed: [],
+        remaining: [],
+        pinProblems: [],
+      });
     }),
   );
 

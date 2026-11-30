@@ -238,16 +238,14 @@ function relationshipHint(
       ? resolve(msg("Open subagent"))
       : resolve(msg("Open parent agent in this chat"));
   }
-<<<<<<< HEAD
   if (edge.kind === "spawned") {
-    return edge.sourceThreadId === currentThreadId ? "Spawned session" : "Parent thread";
+    return edge.sourceThreadId === currentThreadId
+      ? resolve(msg("Open spawned session in this chat"))
+      : resolve(msg("Open parent thread in this chat"));
   }
-  return edge.sourceThreadId === currentThreadId ? "Fork" : "Parent thread";
-=======
   return edge.sourceThreadId === currentThreadId
     ? resolve(msg("Open fork in this chat"))
     : resolve(msg("Open parent thread in this chat"));
->>>>>>> 163c174803
 }
 
 function relationshipThreadTitle(input: {

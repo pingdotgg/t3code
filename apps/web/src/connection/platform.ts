@@ -344,9 +344,6 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       }
       return new ConnectionBlockedError({
         reason: "configuration",
-<<<<<<< HEAD
-        detail: `${descriptor.label} runs RuCode ${descriptor.serverVersion}, but this desktop is ${APP_VERSION}, and that server could not accept its pairing. Restart the RuCode server on ${descriptor.label} so it runs ${APP_VERSION}, then retry.`,
-=======
         detail: m(
           msg(
             "{label} runs RuCode {serverVersion}, but this desktop is {appVersion}, and that server could not accept its pairing. Restart the RuCode server on {label} so it runs {appVersion}, then retry.",
@@ -357,7 +354,6 @@ const authenticateDesktopSshEnvironment = Effect.fn(
             },
           ),
         ),
->>>>>>> 163c174803
       });
     },
   });

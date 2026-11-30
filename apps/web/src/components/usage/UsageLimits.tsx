@@ -18,7 +18,6 @@ import {
   remainingPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { useGT } from "gt-react";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
@@ -45,12 +44,6 @@ import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsC
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-<<<<<<< HEAD
-const PACE_ICON: Record<LimitPace, typeof GaugeIcon> = {
-  ahead: TrendingUpIcon,
-  on: GaugeIcon,
-  under: TrendingDownIcon,
-=======
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
   ahead: {
     label: msg("Ahead of pace: spending faster than the window elapses"),
@@ -61,7 +54,6 @@ const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof Ga
     label: msg("Under pace: headroom left for the rest of the window"),
     icon: TrendingDownIcon,
   },
->>>>>>> 163c174803
 };
 
 export function barColor(driver: ServerProvider["driver"]): string {
@@ -72,27 +64,6 @@ export function barColor(driver: ServerProvider["driver"]): string {
 }
 
 export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
-<<<<<<< HEAD
-  const gt = useGT();
-  const labels = {
-    ahead: gt("Ahead of pace: spending faster than the window elapses"),
-    on: gt("On pace with the window"),
-    under: gt("Under pace: headroom left for the rest of the window"),
-  } satisfies Record<LimitPace, string>;
-  const label = labels[pace];
-  const Icon = PACE_ICON[pace];
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span role="img" aria-label={label} className="inline-flex text-muted-foreground" />
-        }
-      >
-        <Icon className="size-3.5" aria-hidden />
-      </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
-    </Tooltip>
-=======
   const Icon = PACE[pace].icon;
   const m = useMessages();
   return (
@@ -108,7 +79,6 @@ export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
     >
       <Icon className="size-3.5" aria-hidden />
     </SharedTooltipTrigger>
->>>>>>> 163c174803
   );
 }
 

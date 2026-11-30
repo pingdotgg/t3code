@@ -32,11 +32,7 @@ export interface TurnItemPositionStoreV2Shape {
   readonly normalize: (
     item: OrchestrationV2TurnItem,
     runOrdinal?: number,
-<<<<<<< HEAD
-    rangeRunId?: RunId,
-=======
-    moveToEnd?: boolean,
->>>>>>> 163c174803
+    options?: { readonly rangeRunId?: RunId | undefined; readonly moveToEnd?: boolean },
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
 }
 
@@ -152,18 +148,14 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
     return TurnItemPositionStoreV2.of({
       allocate,
       // Per-event normalization shares the enclosing orchestration span.
-<<<<<<< HEAD
-      normalize: Effect.fnUntraced(function* (item, runOrdinal, rangeRunId) {
-=======
-      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
->>>>>>> 163c174803
+      normalize: Effect.fnUntraced(function* (item, runOrdinal, options) {
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
-          runId: item.runId ?? rangeRunId ?? null,
+          runId: item.runId ?? options?.rangeRunId ?? null,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
-          moveToEnd,
+          moveToEnd: options?.moveToEnd ?? false,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),

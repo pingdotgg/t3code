@@ -2921,15 +2921,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSCameraUsageDescription:
           "RuCode lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-<<<<<<< HEAD
-          "RuCode lets commands run by terminals and coding agents use the microphone.",
-=======
           "RuCode lets commands run by terminals and coding agents use the microphone.",
         NSAppleEventsUsageDescription:
           "RuCode lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
           "RuCode transcribes your dictation on this Mac when you choose Apple Speech.",
->>>>>>> 163c174803
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [

@@ -66,7 +66,10 @@ vi.mock("../state/entities", () => ({
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
-<<<<<<< HEAD
+vi.mock("../state/threadHandoff", () => ({
+  openThreadHandoffDialog: () => {},
+  readCanMoveThreads: () => false,
+}));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => "primary",
   readEnvironmentProviders: () => [],
@@ -75,13 +78,6 @@ vi.mock("gt-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("gt-react")>()),
   useGT: () => (text: string) => text,
 }));
-=======
-vi.mock("../state/threadHandoff", () => ({
-  openThreadHandoffDialog: () => {},
-  readCanMoveThreads: () => false,
-}));
-vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
->>>>>>> 163c174803
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {

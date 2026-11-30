@@ -1,10 +1,7 @@
-<<<<<<< HEAD
 import { useAtomValue } from "@effect/atom-react";
-=======
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
->>>>>>> 163c174803
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,

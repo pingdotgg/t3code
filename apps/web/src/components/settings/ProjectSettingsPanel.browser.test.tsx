@@ -171,14 +171,6 @@ vi.mock(import("./ProjectDefaultsSettings"), async (original) => ({
   ...(await original()),
   ProjectDefaultsSettings: (() => null) as never,
 }));
-<<<<<<< HEAD
-=======
-vi.mock(import("./ProjectActionsSettings"), async (original) => ({
-  ...(await original()),
-  ProjectActionsSettings: (() => <div data-testid="project-actions" />) as never,
-}));
-
->>>>>>> 163c174803
 vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
   ...(await original()),
   getProjectFileQueryAtom: () => missingProjectFile,
@@ -753,7 +745,8 @@ describe("project settings scope", () => {
     setup();
     await using _screen = await mountSettings({});
 
-    await expect.element(page.getByTestId("project-actions")).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Add action" })).toBeVisible();
+    await expect.element(page.getByRole("switch", { name: "Suggest actions" })).toBeVisible();
   });
 
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {
@@ -1061,10 +1054,9 @@ const suggestedAction: ProjectScript = {
 };
 
 type SuggestionInput = Parameters<typeof useProjectScriptEditing>[0];
-const suggestionInput = (project: Project | null, scripts: readonly ProjectScript[] = []) => ({
+const suggestionInput = (project: Project | null) => ({
   environmentId: project?.environmentId ?? primaryId,
   project,
-  scripts,
   settings: DEFAULT_UNIFIED_SETTINGS,
 });
 
@@ -1226,12 +1218,17 @@ describe("project action suggestions controller", () => {
     const sameCommand = { ...suggestedAction, id: "other-test" };
     const unrelated = { ...suggestedAction, id: "build", command: "make build" };
     const keep = [edited, sameCommand, unrelated];
-    const input = suggestionInput(project, [suggestedAction, ...keep]);
+    const input = suggestionInput(project);
     await using screen = await mountSuggestionController({
       ...input,
       settings: {
         ...input.settings,
-        projectSettingsOverrides: { [project.id]: { suggestProjectActions: false } },
+        projectSettingsOverrides: {
+          [project.id]: {
+            suggestProjectActions: false,
+            defaultProjectScripts: [suggestedAction, ...keep],
+          },
+        },
       },
     });
 
@@ -1271,7 +1268,7 @@ describe("project action suggestions controller", () => {
       },
     };
     await using screen = await mountSuggestionController({
-      ...suggestionInput(active, activeScripts),
+      ...suggestionInput(active),
       settings,
     });
 

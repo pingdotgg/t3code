@@ -1,8 +1,10 @@
-<<<<<<< HEAD
-import { ComposerContextId, SlackChannelId, ThreadId } from "@t3tools/contracts";
-=======
-import { ChatAttachmentId, ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
->>>>>>> 163c174803
+import {
+  ChatAttachmentId,
+  ComposerContextId,
+  EnvironmentId,
+  SlackChannelId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { composerFileNeedsReattach } from "~/composerDraftStore";

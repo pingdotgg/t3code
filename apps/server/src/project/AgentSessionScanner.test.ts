@@ -3779,6 +3779,7 @@ describe("parseAgentSessionTranscript", () => {
       messages: [
         { role: "user", text: "Fix authentication" },
         { role: "user", text: "/review the login flow" },
+        { role: "user", text: "<local-command-stdout>Enabled plan mode</local-command-stdout>" },
         { role: "user", text: "!npm test" },
         { role: "assistant", text: "Updated the login flow" },
         { role: "assistant", text: "The provider request failed" },
@@ -3786,7 +3787,6 @@ describe("parseAgentSessionTranscript", () => {
     });
   });
 
-<<<<<<< HEAD
   const reviewCommand =
     "<command-message>review-pr</command-message>\n<command-name>/review-pr</command-name>";
   const modelCommand =
@@ -3801,7 +3801,7 @@ describe("parseAgentSessionTranscript", () => {
     {
       content: `${reviewCommand}\n<command-args>PR 12</command-args>`,
       expected: "$review-pr PR 12",
-      title: "$review-pr PR 12",
+      title: "PR 12",
     },
     {
       content:
@@ -3867,24 +3867,36 @@ describe("parseAgentSessionTranscript", () => {
       expected: "/model opus",
     },
     {
-      content: [
-        { type: "text", text: "<local-command-stdout>(no content)</local-command-stdout>" },
-      ],
-      expected: "<local-command-stdout>(no content)</local-command-stdout>",
+      content: [{ type: "text", text: modelCommand }],
+      localOutput: "<local-command-stdout>(no content)</local-command-stdout>",
+      expected: "/model opus",
     },
     {
-      content: "<local-command-stdout></local-command-stdout>",
-      expected: "<local-command-stdout></local-command-stdout>",
+      content: modelCommand,
+      localOutput: "<local-command-stdout></local-command-stdout>",
+      expected: "/model opus",
+    },
+    {
+      content: "<command-message>review-pr</command-message>\n<command-args>PR 12</command-args>",
+      expected: "/review-pr PR 12",
+    },
+    {
+      content: `${reviewCommand}\n<command-message>review-pr</command-message>`,
+      expected: "/review-pr",
+    },
+    {
+      content: `${reviewCommand}\n<command-name>/review-pr</command-name>`,
+      expected: "/review-pr",
+    },
+    {
+      content: `${reviewCommand}\n<command-args>first line</command-args>\n<command-args>second line</command-args>`,
+      expected: "/review-pr first line",
     },
     ...[
       "Why does <command-name> show up?",
       `Explain this record: ${reviewCommand}`,
       `${reviewCommand}\nExplain this record.`,
-      "<command-message>review-pr</command-message>\n<command-args>PR 12</command-args>",
       "<command-message>review-pr</command-message>\n<command-name>/review-pr</command-args>",
-      `${reviewCommand}\n<command-message>review-pr</command-message>`,
-      `${reviewCommand}\n<command-name>/review-pr</command-name>`,
-      `${reviewCommand}\n<command-args>first line</command-args>\n<command-args>second line</command-args>`,
       `${reviewCommand}\n<local-command-stdout>Set model to opus</local-command-stdout>`,
       "<local-command-stdout>Set model to opus",
       "<local-command-stdout>Set model to opus</local-command-stdout> is an example.",
@@ -3923,7 +3935,7 @@ describe("parseAgentSessionTranscript", () => {
       ]);
     },
   );
-=======
+
   const parseClaudeUserTurns = (userTurns: ReadonlyArray<string>) =>
     AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
@@ -3970,7 +3982,15 @@ describe("parseAgentSessionTranscript", () => {
         .map((message) => message.text),
     ).toEqual(["What happened?"]);
   });
->>>>>>> 163c174803
+
+  it("drops Claude command output that does not follow its command", () => {
+    expect(
+      parseClaudeUserTurns([
+        "<local-command-stdout>Compacted</local-command-stdout>",
+        "What happened?",
+      ])?.messages.map((message) => message.text),
+    ).toEqual(["What happened?", "Here is what happened."]);
+  });
 
   it.each([
     { customTitles: ["Refactor auth module"], expected: "Refactor auth module" },

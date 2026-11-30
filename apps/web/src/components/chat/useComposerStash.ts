@@ -176,7 +176,6 @@ export function useComposerStash(input: {
   };
 
   // Stable, so the check after the verify await sees a question that opened during it.
-<<<<<<< HEAD
   const refuseContextInAnswer = useStableCallback((menuEntry: PromptStashEntry) => {
     // An answer to an agent's question carries no machines or Slack conversations, so
     // restoring here would drop them.
@@ -187,27 +186,11 @@ export function useComposerStash(input: {
     toastManager.add({
       type: "error",
       title: hasMachines
-        ? "Stashed machines can't go in an answer"
-        : "Stashed Slack conversations can't go in an answer",
-      description: "Restore this prompt after the agent's question is answered.",
+        ? m(msg("Stashed machines can't go in an answer"))
+        : m(msg("Stashed Slack conversations can't go in an answer")),
+      description: m(msg("Restore this prompt after the agent's question is answered.")),
     });
     return true;
-=======
-  const refuseMachinesInAnswer = useStableCallback((menuEntry: PromptStashEntry) => {
-    // An answer to an agent's question carries no machines, so restoring here would drop them.
-    if (
-      pendingUserInputs.length > 0 &&
-      menuEntry.records?.some((record) => record.kind === "environment")
-    ) {
-      toastManager.add({
-        type: "error",
-        title: m(msg("Stashed machines can't go in an answer")),
-        description: m(msg("Restore this prompt after the agent's question is answered.")),
-      });
-      return true;
-    }
-    return false;
->>>>>>> 163c174803
   });
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {

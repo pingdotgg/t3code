@@ -4,19 +4,13 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
-<<<<<<< HEAD
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-=======
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
->>>>>>> 163c174803
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
 import * as DateTime from "effect/DateTime";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
-<<<<<<< HEAD
-import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
-=======
 import { m, type MessageResolver } from "../../i18n/messages";
->>>>>>> 163c174803
+import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
 import { type WorkEntryIconName } from "./TimelineToolActivityIcon";
 import {

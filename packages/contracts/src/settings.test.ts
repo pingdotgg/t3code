@@ -159,14 +159,16 @@ describe("ClientSettings sidebar layout", () => {
     Schema.fromJsonString(ClientSettingsSchema),
   );
 
-  it("defaults to the Projects layout with Needs you first", () => {
+  it("defaults to the Projects layout with Needs you first and sidebar folders disabled", () => {
     const settings = decodeClientSettings({});
     expect(settings.sidebarLayout).toBe("projects");
     expect(settings.sidebarNeedsYouFirst).toBe(true);
+    expect(settings).toHaveProperty("boringSidebarEnabled", false);
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("boringSidebarEnabled");
   });
 
-  it("moves a stored boringSidebarEnabled: false to the new defaults and drops the key", () => {
-    const stored = { boringSidebarEnabled: false, boringSidebarMultilineRows: true };
+  it.each([false, true])("keeps boringSidebarEnabled set to %s", (boringSidebarEnabled) => {
+    const stored = { boringSidebarEnabled, boringSidebarMultilineRows: true };
     for (const settings of [
       decodeClientSettings(stored),
       decodeStoredClientSettingsJson(JSON.stringify(stored)),
@@ -174,33 +176,33 @@ describe("ClientSettings sidebar layout", () => {
       expect(settings.sidebarLayout).toBe("projects");
       expect(settings.sidebarNeedsYouFirst).toBe(true);
       expect(settings.boringSidebarMultilineRows).toBe(true);
-      expect("boringSidebarEnabled" in settings).toBe(false);
-      expect("boringSidebarEnabled" in encodeClientSettings(settings)).toBe(false);
+      expect(settings).toHaveProperty("boringSidebarEnabled", boringSidebarEnabled);
+      expect(encodeClientSettings(settings)).toHaveProperty(
+        "boringSidebarEnabled",
+        boringSidebarEnabled,
+      );
     }
+    expect(decodeClientSettingsPatch({ boringSidebarEnabled })).toEqual({ boringSidebarEnabled });
   });
 
-  it("keeps saved choices", () => {
-    const saved = { sidebarLayout: "list", sidebarNeedsYouFirst: false };
-    for (const settings of [
-      decodeClientSettings(saved),
-      decodeStoredClientSettingsJson(JSON.stringify(saved)),
-    ]) {
-      expect(settings.sidebarLayout).toBe("list");
-      expect(settings.sidebarNeedsYouFirst).toBe(false);
-    }
-    const roundTripped = decodeClientSettings(encodeClientSettings(decodeClientSettings(saved)));
-    expect(roundTripped.sidebarLayout).toBe("list");
-    expect(roundTripped.sidebarNeedsYouFirst).toBe(false);
+  it.each(["list", "projects"] as const)("keeps the saved %s layout", (sidebarLayout) => {
+    const saved = { sidebarLayout, sidebarNeedsYouFirst: false };
+    const decoded = decodeClientSettings(saved);
+    expect(decoded).toMatchObject(saved);
+    expect(decodeStoredClientSettingsJson(JSON.stringify(saved))).toMatchObject(saved);
+    expect(decodeClientSettings(encodeClientSettings(decoded))).toMatchObject(saved);
+    expect(decodeClientSettingsPatch(saved)).toEqual(saved);
   });
 
-  it("rejects an unknown layout and accepts both keys in a patch", () => {
-    expect(() => decodeClientSettings({ sidebarLayout: "grid" })).toThrow();
-    expect(
-      decodeClientSettingsPatch({ sidebarLayout: "list", sidebarNeedsYouFirst: false }),
-    ).toEqual({
-      sidebarLayout: "list",
-      sidebarNeedsYouFirst: false,
-    });
+  it.each(["", "grid", 0, null])("rejects an invalid sidebar layout of %j", (sidebarLayout) => {
+    expect(() => decodeClientSettings({ sidebarLayout })).toThrow();
+    expect(() => decodeClientSettingsPatch({ sidebarLayout })).toThrow();
+  });
+
+  it("rejects a non-boolean sidebar folders setting", () => {
+    const input = { boringSidebarEnabled: "false" };
+    expect(() => decodeClientSettings(input)).toThrow();
+    expect(() => decodeClientSettingsPatch(input)).toThrow();
   });
 });
 
@@ -459,6 +461,40 @@ describe("ServerSettings worktree defaults", () => {
   });
 });
 
+describe("ServerSettings notes directory", () => {
+  it.each([
+    { name: "absent", input: {}, expected: {} },
+    {
+      name: "a single character",
+      input: { notesDirectory: "n" },
+      expected: { notesDirectory: "n" },
+    },
+    {
+      name: "a path with surrounding whitespace",
+      input: { notesDirectory: " /work/project notes/ " },
+      expected: { notesDirectory: "/work/project notes/" },
+    },
+    { name: "empty", input: { notesDirectory: "" }, expected: null },
+    { name: "blank", input: { notesDirectory: " \t\n " }, expected: null },
+    { name: "null", input: { notesDirectory: null }, expected: null },
+    { name: "undefined", input: { notesDirectory: undefined }, expected: null },
+    { name: "a number", input: { notesDirectory: 0 }, expected: null },
+  ])("decodes a notes directory that is $name in settings and patches", ({ input, expected }) => {
+    if (expected === null) {
+      expect(() => decodeServerSettings(input)).toThrow();
+      expect(() => decodeServerSettingsPatch(input)).toThrow();
+      return;
+    }
+
+    const settings = decodeServerSettings(input);
+    expect(Object.hasOwn(settings, "notesDirectory")).toBe(
+      Object.hasOwn(expected, "notesDirectory"),
+    );
+    expect(settings.notesDirectory).toBe(expected.notesDirectory);
+    expect(decodeServerSettingsPatch(input)).toStrictEqual(expected);
+  });
+});
+
 describe("ServerSettings.sourceControlWritingStyle", () => {
   it.each([
     { legacy: "", mode: "repo_conventions", customInstructions: "" },
@@ -617,6 +653,19 @@ describe("ServerSettings outbound defaults", () => {
   it("keeps the upstream model list and version lookups off until the user switches them on", () => {
     expect(decodeServerSettings({}).enableProviderUpdateChecks).toBe(false);
     expect(DEFAULT_SERVER_SETTINGS.enableProviderUpdateChecks).toBe(false);
+    expect(decodeServerSettingsPatch({})).not.toHaveProperty("enableProviderUpdateChecks");
+  });
+
+  it.each([false, true])("keeps provider update checks set to %s", (enableProviderUpdateChecks) => {
+    const input = { enableProviderUpdateChecks };
+    expect(decodeServerSettings(input).enableProviderUpdateChecks).toBe(enableProviderUpdateChecks);
+    expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+
+  it("rejects a non-boolean provider update checks setting", () => {
+    const input = { enableProviderUpdateChecks: "false" };
+    expect(() => decodeServerSettings(input)).toThrow();
+    expect(() => decodeServerSettingsPatch(input)).toThrow();
   });
 });
 

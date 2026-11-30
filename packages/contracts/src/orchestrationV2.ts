@@ -1953,7 +1953,6 @@ const OrchestrationV2LinkRequestFields = {
   failure: Schema.optional(Schema.String),
 } as const;
 
-<<<<<<< HEAD
 export const OrchestrationV2CommandViewKind = Schema.Literals([
   "glab.mr.view",
   "glab.ci.get",
@@ -2006,7 +2005,7 @@ export const OrchestrationV2CommandSummary = Schema.Struct({
   chips: Schema.Array(OrchestrationV2CommandSummaryChip).check(Schema.isMaxLength(3)),
 });
 export type OrchestrationV2CommandSummary = typeof OrchestrationV2CommandSummary.Type;
-=======
+
 export const OrchestrationV2HandoffRequestStatus = Schema.Literals([
   "pending",
   "accepted",
@@ -2044,7 +2043,6 @@ const OrchestrationV2FeedbackRequestFields = {
   conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
->>>>>>> 163c174803
 
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({

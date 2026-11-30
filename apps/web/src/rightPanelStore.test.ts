@@ -1,7 +1,6 @@
-<<<<<<< HEAD
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  type EnvironmentId,
+  EnvironmentId,
   RunId,
   SlackChannelId,
   type SlackConversationRef,
@@ -12,14 +11,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { openSlackConversationInPanel, openSlackInboxInPanel } from "./components/slack/slackPanel";
-=======
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
-
-import { useClosedViewStore } from "./closedViewStore";
 import { linkedThreadTitle } from "./linkedThreadSurface";
->>>>>>> 163c174803
 import { reopenClosedView } from "./reopenClosedView";
 import {
   hostRightPanel,
@@ -655,6 +647,36 @@ describe("rightPanelStore", () => {
         { id: "thread:side", kind: "thread", threadId: "side" },
         { id: "thread:sub", kind: "thread", threadId: "sub" },
       ],
+    });
+  });
+
+  it("drops a surface kind this build does not know and falls back to the default layout", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "board:roadmap",
+          surfaces: [
+            { id: "diff", kind: "diff" },
+            { id: "board:roadmap", kind: "board" },
+          ],
+        },
+        "env-1:thread-B": {
+          isOpen: true,
+          activeSurfaceId: "board:roadmap",
+          surfaces: [{ id: "board:roadmap", kind: "board" }],
+        },
+      },
+    });
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff", kind: "diff" }],
+    });
+    expect(migrated.byThreadKey["env-1:thread-B"]).toEqual({
+      isOpen: false,
+      activeSurfaceId: null,
+      surfaces: [],
     });
   });
 

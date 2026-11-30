@@ -1,4 +1,4 @@
-import { msg, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { m } from "~/i18n/messages";
 import type {
   EnvironmentId,
@@ -7,13 +7,9 @@ import type {
   ServerProvider,
   UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
-import {
-  collectProviderUsageLimits,
-  formatDuration,
-  hasProviderUsageLimits,
-} from "@t3tools/shared/usageLimits";
+import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -115,8 +111,8 @@ export function useUsageLimitsPanel(input: {
     providers,
     sources,
   } = input;
-<<<<<<< HEAD
   const gt = useGT();
+  const messages = useMessages();
   const environmentConnected =
     useEnvironment(threadRef.environmentId)?.connection.phase === "connected";
   const now = Date.parse(`${useNowMinute()}:00Z`);
@@ -125,9 +121,6 @@ export function useUsageLimitsPanel(input: {
     EMPTY_DISMISSALS,
     UsageMeterDismissalsSchema,
   );
-=======
-  const messages = useMessages();
->>>>>>> 163c174803
   const [panel, setPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
@@ -153,18 +146,18 @@ export function useUsageLimitsPanel(input: {
       : null;
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const explicitPanelVisible = explicitBanner !== null;
-  let model: ReturnType<typeof usageMeterModel> | null = null;
+  let meterModel: ReturnType<typeof usageMeterModel> | null = null;
   if (!explicitPanelVisible && provider !== undefined) {
-    const usage = collectProviderUsageLimits(provider.instanceId, providers, sources, now);
+    const usage = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
     const account = usage?.accounts.find((entry) => entry.instanceId === provider.instanceId);
-    model = usageMeterModel({
+    meterModel = usageMeterModel({
       limits: account?.limits ?? provider.usageLimits,
       environmentConnected,
       now,
     });
   }
   const nearLimit = composerUsageFallback({
-    model,
+    model: meterModel,
     providerInstanceId,
     meterOnScreen: false,
     dismissed: liveUsageMeterDismissals(storedDismissals, now),
@@ -194,7 +187,9 @@ export function useUsageLimitsPanel(input: {
       description:
         nearLimit.resetsAt === null
           ? gt("Reset time unavailable")
-          : gt("Resets in {duration}", { duration: formatDuration(nearLimit.resetsAt - now) }),
+          : gt("Resets in {duration}", {
+              duration: formatDuration(nearLimit.resetsAt - now, messages),
+            }),
       dismissLabel,
       onDismiss: () =>
         setDismissals((current) => [

@@ -1,12 +1,11 @@
-<<<<<<< HEAD
 import { EnvironmentId, ProjectId, type ProjectScript } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import "../index.css";
 import { ThreadDetailsSection } from "./chat/ThreadDetailsSection";
 import type {
@@ -14,7 +13,7 @@ import type {
   ProjectActionSuggestionsController,
   SuggestTrigger,
 } from "./projectActionSuggestions.logic";
-import ProjectScriptsControl from "./ProjectScriptsControl";
+import ProjectScriptsControl, { type ProjectScriptActionResult } from "./ProjectScriptsControl";
 import { AnchoredToastProvider, ToastProvider } from "./ui/toast";
 
 const environmentId = EnvironmentId.make("environment");
@@ -375,15 +374,6 @@ it("renders the plain empty row when no controller is passed", async () => {
   await expect.element(page.getByRole("status")).not.toBeInTheDocument();
   expect(suggest).not.toHaveBeenCalled();
 });
-=======
-import { EnvironmentId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
-
-import { act, render } from "../../test/render";
-import ProjectScriptsControl, { type ProjectScriptActionResult } from "./ProjectScriptsControl";
 
 it.each(["edit", "dismiss", "newer import fails first"] as const)(
   "keeps a failed import from replacing a newer action after %s",
@@ -427,6 +417,8 @@ it.each(["edit", "dismiss", "newer import fails first"] as const)(
 
     switch (nextAction) {
       case "edit":
+        // The app stylesheet is loaded here, so the edit button appears only on row hover.
+        await page.getByRole("menuitem", { name: /Local check/ }).hover();
         await page.getByRole("button", { name: "Edit Local check" }).click();
         await act(async () => older.resolve(failure));
         expect(name.query()).toHaveProperty("value", "Local check");
@@ -448,4 +440,3 @@ it.each(["edit", "dismiss", "newer import fails first"] as const)(
     }
   },
 );
->>>>>>> 163c174803

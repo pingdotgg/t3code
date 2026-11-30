@@ -18,13 +18,9 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
-<<<<<<< HEAD
-  type OrchestrationV2TurnItem,
   type ProviderInstanceId,
   type ProviderThreadId,
   type RuntimeMode,
-=======
->>>>>>> 163c174803
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";

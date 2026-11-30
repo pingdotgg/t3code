@@ -1,23 +1,16 @@
-<<<<<<< HEAD
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { m } from "~/i18n/messages";
 import {
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type T3ProjectFileScript,
 } from "@t3tools/contracts";
-=======
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
-import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { EnvironmentId, type T3ProjectFileScript } from "@t3tools/contracts";
->>>>>>> 163c174803
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { useGT } from "gt-react";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -48,11 +41,11 @@ import { SettingsRow, SettingsSection, SettingResetButton } from "./settingsLayo
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettingsWriteAllowed, useUpdateScopedSettings } from "./useScopedSettings";
 
-<<<<<<< HEAD
-export function ProjectActionsSettings({ suggestionsOnly = false }: { suggestionsOnly?: boolean }) {
+export function ProjectActionsSettings() {
+  const gt = useGT();
   return (
-    <SettingsSection id="project-actions" title="Actions">
-      {!suggestionsOnly && <ProjectActionsEditor />}
+    <SettingsSection id="project-actions" title={gt("Actions")}>
+      <ProjectActionsEditor />
       <SuggestProjectActionsSetting />
     </SettingsSection>
   );
@@ -81,7 +74,7 @@ function SuggestProjectActionsSetting() {
       resetAction={
         differsFromDefault ? (
           <SettingResetButton
-            label={title}
+            ariaLabel={gt("Reset Suggest actions to default")}
             onClick={() => updateSettings({ suggestProjectActions: defaultValue })}
           />
         ) : null
@@ -100,10 +93,7 @@ function SuggestProjectActionsSetting() {
 }
 
 function ProjectActionsEditor() {
-=======
-export function ProjectActionsSettings() {
   const gt = useGT();
->>>>>>> 163c174803
   const { scope, targets, target } = useSettingsScope();
   const { environments } = useEnvironments();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -185,11 +175,7 @@ export function ProjectActionsSettings() {
   };
 
   return (
-<<<<<<< HEAD
     <>
-=======
-    <SettingsSection id="project-actions" title={gt("Actions")}>
->>>>>>> 163c174803
       <SettingsRow
         serverScoped
         settingKeys={["defaultProjectScripts"]}

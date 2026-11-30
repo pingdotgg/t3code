@@ -7,24 +7,21 @@ import {
   ProviderInstanceId,
   ThreadId,
   type AuthSessionState,
+  type PluginLiveInitiative,
   type ScopedThreadRef,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
-<<<<<<< HEAD
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-=======
 import * as Effect from "effect/Effect";
->>>>>>> 163c174803
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
-<<<<<<< HEAD
 const state = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
@@ -32,8 +29,12 @@ const state = vi.hoisted(() => {
     folder: "",
     pullRequests: [] as unknown[],
     configLoaded: true,
+    hasServerThread: true,
+    statusAtom: null as unknown,
+    refsAtom: null as unknown,
     usageNow: "",
     connectionPhase: "connected",
+    initiative: null as PluginLiveInitiative | null,
     refresh: vi.fn(),
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -70,25 +71,24 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
       ...actual.serverEnvironment,
       refreshProviders: {
         ...actual.serverEnvironment.refreshProviders,
-        run: async (_registry, command) => {
-          state.refresh(command);
-          return AsyncResult.success({ providers: [] });
-        },
+        run: (_registry, command) =>
+          Effect.sync(() => {
+            state.refresh(command);
+            return { providers: [] };
+          }),
       } satisfies typeof actual.serverEnvironment.refreshProviders,
     },
   };
 });
-=======
-const state = vi.hoisted(() => ({
-  workspaceRoot: "",
-  folder: "",
-  pullRequests: [] as unknown[],
-  configLoaded: true,
-  hasServerThread: true,
-  statusAtom: null as unknown,
-  refsAtom: null as unknown,
-}));
->>>>>>> 163c174803
+
+// The thread's initiative arrives through the live plugin stream; null until the read settles.
+vi.mock(import("~/pluginCards/live/liveAtoms"), async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    ...(await importOriginal()),
+    useThreadInitiative: () => useSyncExternalStore(state.subscribe, () => state.initiative),
+  };
+});
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
 const t3File = vi.hoisted(() => ({
@@ -234,17 +234,13 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
-<<<<<<< HEAD
 import { act, render } from "../../../test/render";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
 } from "../../hooks/useSettings";
 import appCss from "../../index.css?inline";
-=======
-import { render } from "../../../test/render";
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
->>>>>>> 163c174803
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ThreadDetailsItemsRow } from "../settings/ThreadDetailsItemsRow";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -325,9 +321,17 @@ function setup(input: {
   };
 }
 
-<<<<<<< HEAD
+const machines = (["This Mac", "Server"] as const).map((label, index) => ({
+  environmentId: EnvironmentId.make(index === 0 ? "environment" : "other"),
+  projectId: ProjectId.make("project"),
+  label,
+  isPrimary: index === 0,
+  machine: "server" as const,
+}));
+
 const emptyUsage: ThreadDetailsUsageInput = {
   providerInstanceId: null,
+  model: null,
   providers: [],
   sources: [],
   contextWindow: null,
@@ -338,22 +342,6 @@ function Panel({
   usage = emptyUsage,
   environmentId = threadRef.environmentId,
   panelHeight = placement.height,
-}: {
-  fixture: ReturnType<typeof setup>;
-  usage?: ThreadDetailsUsageInput;
-  environmentId?: EnvironmentId;
-  panelHeight?: number;
-=======
-const machines = (["This Mac", "Server"] as const).map((label, index) => ({
-  environmentId: EnvironmentId.make(index === 0 ? "environment" : "other"),
-  projectId: ProjectId.make("project"),
-  label,
-  isPrimary: index === 0,
-  machine: "server" as const,
-}));
-
-function Panel({
-  fixture,
   draftId,
   draftEnvMode,
   worktreePath,
@@ -364,6 +352,9 @@ function Panel({
   withScripts = false,
 }: {
   fixture: ReturnType<typeof setup>;
+  usage?: ThreadDetailsUsageInput;
+  environmentId?: EnvironmentId;
+  panelHeight?: number;
   draftId?: DraftId;
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
@@ -373,7 +364,6 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
->>>>>>> 163c174803
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -431,12 +421,8 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
-<<<<<<< HEAD
         usage={usage}
-=======
-        usage={{} as never}
         taskList={null}
->>>>>>> 163c174803
       />
     </ChatCanvasContext>
   );
@@ -455,7 +441,23 @@ it("offers no git controls in a No project thread, but shows its linked pull req
     .not.toBeInTheDocument();
 });
 
-<<<<<<< HEAD
+it("shows Current checkout where no worktree can come from, even when New worktree is the default", async () => {
+  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: SCRATCH_ROOT });
+  await using _screen = await render(<Panel fixture={fixture} draftEnvMode="worktree" />);
+  await expect.element(page.getByLabelText("Run context: Current checkout")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Run context/ })).not.toBeInTheDocument();
+});
+
+it("offers only machines where no worktree can come from and several machines exist", async () => {
+  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: SCRATCH_ROOT });
+  await using _screen = await render(
+    <Panel fixture={fixture} draftEnvMode="worktree" onMachines />,
+  );
+  await page.getByRole("button", { name: "Run context: This Mac, Current checkout" }).click();
+  await expect.element(page.getByText("Run on")).toBeVisible();
+  await expect.element(page.getByText("New worktree")).not.toBeInTheDocument();
+});
+
 const sessionReset = new Date(2026, 10, 20, 14, 14).toISOString();
 const weeklyReset = new Date(2026, 10, 24, 9).toISOString();
 const liveReading: ServerProviderUsageLimits = {
@@ -523,7 +525,21 @@ function setupUsage() {
   };
 }
 
+/** Ids of the blocks the card shows, top to bottom. */
+const shownBlockIds = () =>
+  [...document.querySelectorAll<HTMLElement>("[data-thread-details-block-id]")]
+    .filter((block) => block.getClientRects().length > 0)
+    .map((block) => block.dataset.threadDetailsBlockId);
+const firstShownBlockId = () => shownBlockIds()[0];
+
 const usageTrigger = () => page.getByRole("button", { name: /Claude usage/ });
+// The meter is a movable block, so its drag grip takes the tab stop before it.
+async function tabToUsageTrigger() {
+  await userEvent.tab();
+  await expect.element(page.getByRole("button", { name: "Move Usage meter" })).toHaveFocus();
+  await userEvent.tab();
+  await expect.element(usageTrigger()).toHaveFocus();
+}
 const usagePopover = () => page.getByRole("dialog", { name: "Claude usage" });
 
 it.each(["focus", "hover", "click"] as const)(
@@ -537,9 +553,7 @@ it.each(["focus", "hover", "click"] as const)(
     for (const text of ["5h", "42%", "2h", "7d", "18%", "Tue"]) {
       await expect.element(trigger.getByText(text, { exact: true })).toBeVisible();
     }
-    expect(trigger.element().closest(".group\\/details-items")?.firstElementChild).toBe(
-      trigger.element().parentElement,
-    );
+    expect(firstShownBlockId()).toBe("usageMeter");
     const rail = trigger.getByTestId("usage-meter-fill").elements()[0]?.parentElement;
     const track = rail?.parentElement;
     const tick = rail?.nextElementSibling;
@@ -559,7 +573,7 @@ it.each(["focus", "hover", "click"] as const)(
       );
     await expect.element(usagePopover()).not.toBeInTheDocument();
 
-    if (interaction === "focus") await userEvent.tab();
+    if (interaction === "focus") await tabToUsageTrigger();
     if (interaction === "hover") await trigger.hover();
     if (interaction === "click") await trigger.click();
 
@@ -606,9 +620,7 @@ it.each([
       .toHaveAttribute("data-density", density);
     const trigger = usageTrigger();
     await expect.element(trigger.getByText("42%", { exact: true })).toBeVisible();
-    expect(trigger.element().closest(".group\\/details-items")?.firstElementChild).toBe(
-      trigger.element().parentElement,
-    );
+    expect(firstShownBlockId()).toBe("usageMeter");
   },
 );
 
@@ -717,7 +729,7 @@ it.each([
     const trigger = usageTrigger();
     await expect.element(trigger.getByText("Usage unavailable", { exact: true })).toBeVisible();
     await expect.element(trigger.getByText("42%", { exact: true })).not.toBeInTheDocument();
-    await userEvent.tab();
+    await tabToUsageTrigger();
     await expect.element(usagePopover().getByText(notice, { exact: true })).toBeVisible();
     await screen.rerender(<Panel fixture={fixture} usage={usageReading(liveReading)} />);
     await expect.element(trigger.getByText("42%", { exact: true })).toBeVisible();
@@ -755,7 +767,7 @@ it.each([
   await expect.element(trigger.getByText("90%", { exact: true })).toBeVisible();
   await expect.element(fill).toHaveClass("bg-muted-foreground");
   await expect.element(fill).not.toHaveClass("bg-error");
-  await userEvent.tab();
+  await tabToUsageTrigger();
   await expect.element(usagePopover().getByText(notice, { exact: true })).toBeVisible();
 
   if (cause === "disconnect") {
@@ -832,23 +844,122 @@ it("hides the usage meter from thread details and restores it from Settings", as
   await userEvent.keyboard("{Enter}");
   await item.click();
   await expect.element(trigger.getByText("42%", { exact: true })).toBeVisible();
-=======
-it("shows Current checkout where no worktree can come from, even when New worktree is the default", async () => {
-  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: SCRATCH_ROOT });
-  await using _screen = await render(<Panel fixture={fixture} draftEnvMode="worktree" />);
-  await expect.element(page.getByLabelText("Run context: Current checkout")).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /Run context/ })).not.toBeInTheDocument();
 });
 
-it("offers only machines where no worktree can come from and several machines exist", async () => {
-  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: SCRATCH_ROOT });
-  await using _screen = await render(
-    <Panel fixture={fixture} draftEnvMode="worktree" onMachines />,
+const alpha: PluginLiveInitiative = {
+  slug: "alpha",
+  title: "Alpha",
+  closed: false,
+  wave: { current: 1, total: 2, partsSettled: 1, partsTotal: 3 },
+  settled: { count: 2, total: 4 },
+  running: 1,
+  openDecisions: 0,
+  spend: { usd: null, state: "unknown" },
+  orchestratorThreadId: null,
+  asOf: "2026-11-20T12:00:00.000Z",
+  parts: [],
+};
+
+function setupInitiative(
+  initiative: PluginLiveInitiative | null,
+  settings: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {},
+) {
+  state.initiative = initiative;
+  state.connectionPhase = "connected";
+  state.usageNow = "2026-11-20T12:05";
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...settings });
+  const fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  const stylesheet = document.createElement("style");
+  stylesheet.textContent = appCss;
+  document.head.append(stylesheet);
+  return {
+    ...fixture,
+    [Symbol.dispose]() {
+      stylesheet.remove();
+      fixture[Symbol.dispose]();
+      state.initiative = null;
+      __resetClientSettingsPersistenceForTests();
+    },
+  };
+}
+
+const initiativeRegion = () => page.getByRole("region", { name: "Initiative" });
+const blockIds = () =>
+  [...document.querySelectorAll<HTMLElement>("[data-thread-details-block-id]")].map(
+    (block) => block.dataset.threadDetailsBlockId,
   );
-  await page.getByRole("button", { name: "Run context: This Mac, Current checkout" }).click();
-  await expect.element(page.getByText("Run on")).toBeVisible();
-  await expect.element(page.getByText("New worktree")).not.toBeInTheDocument();
->>>>>>> 163c174803
+
+it("shows the thread's initiative as the block after Lineage and side chats", async () => {
+  // Usage limits is on so a block follows the initiative in the default order.
+  using fixture = setupInitiative(alpha, { threadDetailsItems: { usage: true } });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(initiativeRegion()).toBeVisible();
+  await expect.element(initiativeRegion().getByRole("link", { name: "Alpha" })).toBeVisible();
+  await expect.element(initiativeRegion().getByText("Runs settled")).toBeVisible();
+  const ids = blockIds();
+  const ordered = ["environment", "relationships", "initiative", "usage"];
+  expect(ids.filter((id) => id !== undefined && ordered.includes(id))).toEqual(ordered);
+  expect(ids.indexOf("initiative")).toBe(ids.indexOf("relationships") + 1);
+});
+
+it("puts the initiative block where the saved block order puts it", async () => {
+  using fixture = setupInitiative(alpha, { threadDetailsOrder: ["initiative", "environment"] });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(initiativeRegion()).toBeVisible();
+  expect(
+    blockIds().filter(
+      (id) => id === "initiative" || id === "environment" || id === "relationships",
+    ),
+  ).toEqual(["initiative", "environment", "relationships"]);
+});
+
+it("omits the initiative block when the item is turned off", async () => {
+  using fixture = setupInitiative(alpha, { threadDetailsItems: { initiative: false } });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+  await expect.element(initiativeRegion()).not.toBeInTheDocument();
+  expect(blockIds()).not.toContain("initiative");
+});
+
+it("shows nothing for the initiative until its read settles, then shows it", async () => {
+  using fixture = setupInitiative(null);
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+  await expect.element(initiativeRegion()).not.toBeInTheDocument();
+  expect(shownBlockIds()).not.toContain("initiative");
+
+  await act(() => {
+    state.initiative = alpha;
+    state.publish();
+  });
+  await expect.element(initiativeRegion()).toBeVisible();
+  expect(shownBlockIds()).toContain("initiative");
+});
+
+it("removes the initiative block when the thread no longer has one, keeping the other blocks", async () => {
+  using fixture = setupInitiative(alpha);
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(initiativeRegion()).toBeVisible();
+
+  await act(() => {
+    state.initiative = null;
+    state.publish();
+  });
+  await expect.element(initiativeRegion()).not.toBeInTheDocument();
+  expect(shownBlockIds()).not.toContain("initiative");
+  await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+});
+
+it("keeps the last shown initiative while the connection is down", async () => {
+  using fixture = setupInitiative(alpha);
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(initiativeRegion()).toBeVisible();
+
+  await act(() => {
+    state.connectionPhase = "reconnecting";
+    state.publish();
+  });
+  await expect.element(initiativeRegion().getByRole("link", { name: "Alpha" })).toBeVisible();
 });
 
 it("shows a linked pull request in a folder that is not a git repository", async () => {
@@ -890,7 +1001,7 @@ it("lists the t3.json actions on disk when the actions menu opens again after th
   await chooser.click();
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
 
-  // A setup hook rewrites this checkout's t3.json outside RuCode.
+  // A setup hook rewrites this checkout's t3.json outside T3 Code.
   t3File.disk = t3Json("Dev 4200");
 
   await chooser.click();

@@ -76,11 +76,7 @@ export const ptBR: Messages = {
     browseSource: "Ver o código",
     ctaTitle: "Seus agentes merecem mais do que um terminal.",
     ctaSub:
-<<<<<<< HEAD
-      "O RuCode é gratuito, open source e rápido. Instale, conecte a assinatura que você já tem e deixe seus agentes trabalharem.",
-=======
       "O RuCode é gratuito, open source e rápido. Instale, conecte o provedor que você já paga para usar e coloque seus agentes para trabalhar.",
->>>>>>> 163c174803
     otherPlatforms: "Outras plataformas",
   },
   download: {

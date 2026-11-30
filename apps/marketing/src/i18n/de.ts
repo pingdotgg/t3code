@@ -2,19 +2,11 @@ import type { Messages } from "./en";
 
 export const de: Messages = {
   layout: {
-<<<<<<< HEAD
-    defaultTitle: "RuCode",
-    defaultDescription: "RuCode. Die Open-Source-Steuerzentrale für Coding-Agents.",
-    socialImageAlt:
-      "RuCode: die Open-Source-Steuerzentrale für Coding-Agents, mit Claude Code, Codex, Cursor, OpenCode, Grok und Antigravity.",
-    homeLabel: "Startseite von RuCode",
-=======
     defaultTitle: "RuCode",
     defaultDescription: "RuCode. Die Open-Source-Steuerzentrale für Coding-Agenten.",
     socialImageAlt:
       "RuCode: die Open-Source-Steuerzentrale für Coding-Agenten, mit Claude Code, Codex, Cursor, OpenCode, Grok und Antigravity.",
     homeLabel: "Startseite von RuCode",
->>>>>>> 163c174803
     download: "Download",
     starsLabel: "RuCode auf GitHub einen Stern geben, {stars} Sterne",
     githubStars: "{stars} GitHub-Sterne",
@@ -27,15 +19,9 @@ export const de: Messages = {
     security: "Sicherheit",
   },
   home: {
-<<<<<<< HEAD
-    title: "RuCode | Die Open-Source-Steuerzentrale für Coding-Agents",
-    description: "RuCode. Die Open-Source-Steuerzentrale für Coding-Agents.",
-    heroTitle: ["Die Open-Source-", "Steuerzentrale", "für Coding-Agents."],
-=======
     title: "RuCode | Die Open-Source-Steuerzentrale für Coding-Agenten",
     description: "RuCode. Die Open-Source-Steuerzentrale für Coding-Agenten.",
     heroTitle: ["Die Open-Source-", "Steuerzentrale", "für Coding-Agenten."],
->>>>>>> 163c174803
     heroSub:
       "Steuere Claude Code, Codex, Antigravity, OpenCode, Cursor und Grok von einer Oberfläche aus. Nutze dein eigenes Abo. Forke das ganze Ding.",
     downloadForMac: "Für macOS herunterladen",
@@ -45,12 +31,8 @@ export const de: Messages = {
     downloadForAndroid: "Für Android herunterladen",
     sourceLink: "Klau unseren Code (legal)",
     alsoOnPhone: "Auch auf deinem Handy:",
-<<<<<<< HEAD
-    screenshotAlt: "RuCode führt Subagents von Claude, Codex, Muse und Gemini in einem Thread aus",
-=======
     screenshotAlt:
       "RuCode führt Subagenten von Claude, Codex, Muse und Gemini in einem Thread aus",
->>>>>>> 163c174803
     endorsementsTitle: "Toleriert von über {users} Devs",
     endorsementsSub: "Ein paar haben sogar Nettes getwittert.",
     endorsementsLabel: "Stimmen von Entwicklern",
@@ -94,11 +76,7 @@ export const de: Messages = {
     browseSource: "Quellcode ansehen",
     ctaTitle: "Deine Agenten verdienen Besseres als ein Terminal.",
     ctaSub:
-<<<<<<< HEAD
-      "RuCode ist kostenlos, Open Source und schnell. Installier es, verbinde das Abo, für das du schon zahlst, und lass deine Agents loslegen.",
-=======
       "RuCode ist kostenlos, Open Source und schnell. Installier es, verbinde die Agenten, für die du schon zahlst, und lass sie direkt loslegen.",
->>>>>>> 163c174803
     otherPlatforms: "Andere Plattformen",
   },
   download: {

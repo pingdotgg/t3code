@@ -82,7 +82,7 @@ export const pl: Messages = {
   download: {
     title: "Pobierz RuCode na macOS, Windows i Linux | RuCode",
     description:
-      "Pobierz oficjalną aplikację desktopową RuCode na macOS, Windows lub Linux albo pobierz aplikacje na iOS i Androida. t3.codes to jedyna oficjalna strona pobierania.",
+      "Pobierz aplikację desktopową RuCode na macOS, Windows lub Linux. t3.codes to oficjalna strona projektu, z którego wywodzi się RuCode, czyli T3.",
     breadcrumb: "Pobierz",
     heading: "Pobierz RuCode",
     channelLabel: "Kanał wydań",

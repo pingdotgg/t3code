@@ -101,19 +101,11 @@ describe("resolveSpeechVocabulary", () => {
     const resolved = resolveSpeechVocabulary({
       personal,
       project: [{ term: "effect", aliases: ["a fact"] }],
-<<<<<<< HEAD
-      hints: ["  RuCode   Desktop ", "word1", "", "x".repeat(51)],
-    });
-    expect(resolved).toHaveLength(100);
-    expect(resolved.slice(0, 3)).toEqual([
-      { term: "RuCode Desktop", aliases: [] },
-=======
-      hints: ["  T3   Code ", "word1", "", "x".repeat(51), "t3 code"],
+      hints: ["  RuCode ", "word1", "", "x".repeat(51), "rucode"],
     });
     expect(resolved.speechHints).toEqual(["RuCode"]);
     expect(resolved.speechCustomWords).toHaveLength(100);
     expect(resolved.speechCustomWords.slice(0, 2)).toEqual([
->>>>>>> 163c174803
       { term: "effect", aliases: ["a fact"] },
       { term: "word0", aliases: [] },
     ]);

@@ -31,13 +31,8 @@ export const ru: Messages = {
     downloadForAndroid: "Скачать для Android",
     sourceLink: "Украдите наш код (легально)",
     alsoOnPhone: "Есть и для телефона:",
-<<<<<<< HEAD
-    screenshotAlt: "RuCode запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
-    endorsementsTitle: "Нас терпят более {users} разработчиков",
-=======
     screenshotAlt: "RuCode запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
     endorsementsTitle: "Более {users} разработчиков не против",
->>>>>>> 163c174803
     endorsementsSub: "Некоторые даже написали об этом в X.",
     endorsementsLabel: "Отзывы разработчиков",
     readPost: "Читать пост {handle} в X",
@@ -77,11 +72,7 @@ export const ru: Messages = {
     browseSource: "Исходный код",
     ctaTitle: "Ваши агенты заслуживают лучшего, чем терминал.",
     ctaSub:
-<<<<<<< HEAD
-      "RuCode бесплатный, открытый и быстрый. Установите его, подключите подписку, за которую уже платите, и дайте агентам поработать.",
-=======
       "RuCode бесплатный, открытый и быстрый. Установите его, подключите провайдера, которому уже платите, и агенты сразу возьмутся за дело.",
->>>>>>> 163c174803
     otherPlatforms: "Другие платформы",
   },
   download: {

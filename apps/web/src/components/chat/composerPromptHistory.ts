@@ -160,24 +160,18 @@ export function recallComposerMessage(
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
-<<<<<<< HEAD
   const slackRecords = records.filter(isSlackContextRecord);
-  const prompt = recallableComposerPrompt(
-    message.text,
-    new Set(
-      [...threadRecords, ...environmentRecords, ...slackRecords].map((record) => record.contextId),
-    ),
-=======
   const prompt = replaceComposerContextReferences(
     recallableComposerPrompt(
       message.text,
       new Set([
-        ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
+        ...[...threadRecords, ...environmentRecords, ...slackRecords].map(
+          (record) => record.contextId,
+        ),
         ...attachmentChips.keys(),
       ]),
     ),
     (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
->>>>>>> 163c174803
   );
   // A record whose chip is gone from the text would put the chip back when written to the draft.
   const referenced = new Set<string>(

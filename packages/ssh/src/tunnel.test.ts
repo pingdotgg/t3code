@@ -351,7 +351,6 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
-<<<<<<< HEAD
   it("downloads a published version's archive and checksums from the fork's release", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
     try {
@@ -388,7 +387,7 @@ describe("ssh tunnel scripts", () => {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
   });
-=======
+
   it.each([
     { installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
     { installed: ARCHIVE.archiveVersion, status: 1, reuses: false },
@@ -430,7 +429,6 @@ describe("ssh tunnel scripts", () => {
       }
     },
   );
->>>>>>> 163c174803
 
   // sha256sum and shasum escape a newline in a file name they print, so the home path has one.
   const checksumTools =
@@ -1621,6 +1619,32 @@ describe("SSH tunnel revalidation", () => {
         { probes, forwarded, closed, remoteShellCommands },
         { probes: [], forwarded: [], closed: [], remoteShellCommands: [] },
       );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    { name: "live", response: Effect.succeed(200), expectedClosed: [] },
+    { name: "stale", response: Effect.never, expectedClosed: ["http://127.0.0.1:41773/"] },
+  ])("revalidates a $name forward with a pending claim", ({ response, expectedClosed }) => {
+    const { layer, responses, forwarded, closed, probes, remoteShellCommands } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const original = yield* manager.ensureEnvironment(target("devbox"), { claimTunnel: true });
+      assert(original.tunnelClaim !== undefined);
+      responses.set(original.httpBaseUrl, response);
+      probes.length = 0;
+
+      const revalidation = yield* Effect.forkChild(manager.revalidateTunnels);
+      yield* TestClock.adjust(1_500);
+      yield* Fiber.join(revalidation);
+      assert.deepEqual(probes, [original.httpBaseUrl]);
+      assert.deepEqual(closed, expectedClosed);
+
+      yield* manager.finishTunnelClaim(original.tunnelClaim, false);
+      yield* manager.finishTunnelClaim(original.tunnelClaim, false);
+      assert.deepEqual(closed, [original.httpBaseUrl]);
+      assert.deepEqual(forwarded, [original.httpBaseUrl]);
+      assert.deepEqual(remoteShellCommands, []);
     }).pipe(Effect.provide(layer));
   });
 

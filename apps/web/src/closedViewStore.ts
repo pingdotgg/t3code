@@ -123,17 +123,17 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   }
 };
 
-<<<<<<< HEAD
-const restorableEntries = (entries: unknown): ClosedViewEntry[] =>
-  Array.isArray(entries) ? entries.filter(isClosedViewEntry).filter(isPersistentView) : [];
-=======
 /** A closed side chat tab saved before its surface became `thread`. */
 const renamedSideChatTab = (entry: unknown): unknown => {
   const view = entry as { kind?: unknown; surface?: { kind?: unknown } | null } | null;
   if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
   return { ...view, surface: decodeThreadSurface(view.surface) };
 };
->>>>>>> 163c174803
+
+const restorableEntries = (entries: unknown): ClosedViewEntry[] =>
+  Array.isArray(entries)
+    ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
+    : [];
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
@@ -164,8 +164,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-<<<<<<< HEAD
-      version: 2,
+      version: 3,
       migrate: (persisted) => ({
         entries: restorableEntries((persisted as { entries?: unknown } | null)?.entries),
       }),
@@ -173,18 +172,6 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         persisted
           ? { ...current, entries: restorableEntries((persisted as { entries?: unknown }).entries) }
           : current,
-=======
-      version: 3,
-      migrate: (persisted) => {
-        const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
-          ?.entries;
-        return {
-          entries: Array.isArray(entries)
-            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
-            : [],
-        };
-      },
->>>>>>> 163c174803
       partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
     },
   ),

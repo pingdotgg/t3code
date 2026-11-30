@@ -3,11 +3,7 @@ import "~/index.css";
 import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-<<<<<<< HEAD
-import { page, userEvent } from "vite-plus/test/browser";
-=======
 import { commands, page, userEvent } from "vite-plus/test/browser";
->>>>>>> 163c174803
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
@@ -350,7 +346,6 @@ describe("device tab rename", () => {
   });
 });
 
-<<<<<<< HEAD
 describe("Slack surface entry", () => {
   const SLACK_SURFACE: RightPanelSurface = { id: "slack", kind: "slack" };
   const tabs = (overrides: Partial<RightPanelTabsProps>) => {
@@ -406,7 +401,9 @@ describe("Slack surface entry", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add panel surface" }));
     await expect.element(page.getByRole("menuitem", { name: /Terminal/ })).toBeVisible();
     expect(page.getByRole("menuitem", { name: /Slack/ }).query()).toBeNull();
-=======
+  });
+});
+
 describe("add surface launcher", () => {
   it("hides the button, closes the open menu and stops taking Mod+T and the desktop menu action once no surface can be added", async () => {
     const menuListeners = new Set<(action: string) => void>();
@@ -461,6 +458,5 @@ describe("add surface launcher", () => {
     expect(menuListeners.size).toBe(0);
     expect(await pressModT()).toBe(false);
     expect(page.getByRole("menu").query()).toBeNull();
->>>>>>> 163c174803
   });
 });

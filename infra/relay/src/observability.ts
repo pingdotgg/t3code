@@ -33,7 +33,7 @@ export const RelayObservability = Effect.gen(function* () {
   const traces = yield* Axiom.Dataset("RelayTracesDataset", {
     name: relayResourceNameForStage("t3-code-relay-traces", stage),
     kind: "otel:traces:v1",
-    description: "RuCode relay Worker HTTP request spans.",
+    description: "T3 Code relay Worker HTTP request spans.",
     // Spans carry user ids; this keeps them inside the 30 days we promise for deleting account data.
     retentionDays: 28,
     useRetentionPeriod: true,
@@ -49,7 +49,7 @@ export const RelayObservability = Effect.gen(function* () {
 
   const mobileIngestToken = yield* Axiom.ApiToken("RelayMobileAxiomIngestToken", {
     name: relayResourceNameForStage("t3-code-mobile-otel-ingest", stage),
-    description: "Owned by Alchemy. Scoped OTLP ingest token for RuCode mobile spans.",
+    description: "Owned by Alchemy. Scoped OTLP ingest token for T3 Code mobile spans.",
     datasetCapabilities: Output.map(traces.name, (dataset) => ({
       [dataset]: { ingest: ["create" as const] },
     })),
@@ -67,14 +67,14 @@ export const RelayObservability = Effect.gen(function* () {
   const mobileLogs = yield* Axiom.Dataset("MobileLogsDataset", {
     name: relayResourceNameForStage("t3-code-mobile-logs", stage),
     kind: "otel:logs:v1",
-    description: "RuCode mobile app errors, crashes, and log events from expo-observe.",
+    description: "T3 Code mobile app errors, crashes, and log events from expo-observe.",
     retentionDays: 30,
     useRetentionPeriod: true,
   });
   const mobileMetrics = yield* Axiom.Dataset("MobileMetricsDataset", {
     name: relayResourceNameForStage("t3-code-mobile-metrics", stage),
     kind: "otel:metrics:v1",
-    description: "RuCode mobile app startup and update metrics from expo-observe.",
+    description: "T3 Code mobile app startup and update metrics from expo-observe.",
     retentionDays: 30,
     useRetentionPeriod: true,
   });

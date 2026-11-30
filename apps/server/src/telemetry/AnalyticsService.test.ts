@@ -484,15 +484,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromUnknown({
-<<<<<<< HEAD
           ...switchEnv,
-          T3CODE_POSTHOG_KEY: "phc_test_key",
-          T3CODE_POSTHOG_HOST: "http://localhost",
-=======
-          T3CODE_TELEMETRY_ENABLED: false,
           T3CODE_TELEMETRY_KEY: "phc_test_key",
           T3CODE_TELEMETRY_HOST: "http://localhost",
->>>>>>> 163c174803
         }),
       );
       const layerBatchServer = HttpServer.serve(
@@ -519,7 +513,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         const analytics = yield* AnalyticsService.AnalyticsService;
         yield* analytics.record("test.disabled", { index: 1 });
         yield* analytics.flush;
-      }).pipe(Effect.provide(layerRuntime));
+      }).pipe(
+        Effect.provide(layerRuntime),
+        // Off outside CI too: a CI runner would switch analytics off whatever the default.
+        Effect.provideService(HostProcess.Environment, {}),
+      );
 
       assert.deepEqual(capturedPaths, []);
     }),

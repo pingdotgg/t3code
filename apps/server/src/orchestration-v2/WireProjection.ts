@@ -206,16 +206,13 @@ export function presentClaudeCommandRecordText(
 
 export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
-<<<<<<< HEAD
     case "user_message":
       return presentClaudeCommandRecordText(item);
-=======
     case "notification": {
       if (item.source.kind !== "command") return item;
       const detail = truncateDetail(item.detail);
       return detail === item.detail ? item : { ...item, detail, detailTruncated: true };
     }
->>>>>>> 163c174803
     case "checkpoint":
       return capCheckpointFiles(item);
     case "handoff": {

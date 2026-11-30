@@ -1,12 +1,10 @@
+import { decodeMsg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-<<<<<<< HEAD
   isDefaultThreadDetailsVisibility,
-=======
   moveThreadDetailsBlock,
   resolveThreadDetailsOrder,
->>>>>>> 163c174803
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
   setThreadDetailsItem,
@@ -46,6 +44,7 @@ describe("thread details items", () => {
     expect(visibility.context).toBe(row.context);
     expect(visibility).toMatchObject({ usageMeter: row.usageMeter });
     expect(visibility.servers).toBe(true);
+    expect(visibility.initiative).toBe(true);
   });
 
   it("stores only choices that differ from the default", () => {
@@ -56,8 +55,9 @@ describe("thread details items", () => {
     const hidden = { threadDetailsItems: { servers: false }, threadDetailsUsageEnabled: false };
     expect(setThreadDetailsItem(hidden, servers, true)).toEqual({});
 
-    const meter = THREAD_DETAILS_ITEMS[0];
-    expect(meter).toEqual({ id: "usageMeter", label: "Usage meter", defaultVisible: true });
+    const meter = THREAD_DETAILS_ITEMS.find((item) => item.id === "usageMeter")!;
+    expect(decodeMsg(meter.label)).toBe("Usage meter");
+    expect(meter.defaultVisible).toBe(true);
     const meterHidden = { ...hidden, threadDetailsItems: { servers: false, usageMeter: false } };
     expect(setThreadDetailsItem(hidden, meter, false)).toEqual(meterHidden.threadDetailsItems);
     expect(setThreadDetailsItem(meterHidden, meter, true)).toEqual({ servers: false });
@@ -80,7 +80,9 @@ describe("thread details items", () => {
         threadDetailsOrder: ["relationships", "retired", "environment", "branch", "relationships"],
       }),
     ).toEqual([
+      "usageMeter",
       "relationships",
+      "initiative",
       "tasks",
       "usage",
       "context",
@@ -98,7 +100,24 @@ describe("thread details items", () => {
 
   it("saves an order equal to the default as empty", () => {
     const order = resolveThreadDetailsOrder({ threadDetailsOrder: [] });
-    const moved = moveThreadDetailsBlock(order, "usage", "environment");
+    expect(order).toEqual([
+      "usageMeter",
+      "environment",
+      "openIn",
+      "scripts",
+      "branch",
+      "git",
+      "repositories",
+      "servers",
+      "automations",
+      "relationships",
+      "initiative",
+      "tasks",
+      "usage",
+      "context",
+      "machineLoad",
+    ]);
+    const moved = moveThreadDetailsBlock(order, "usage", "usageMeter");
     expect(moved[0]).toBe("usage");
     expect(
       moveThreadDetailsBlock(
@@ -107,7 +126,8 @@ describe("thread details items", () => {
         "tasks",
       ),
     ).toEqual([]);
-    expect(moveThreadDetailsBlock(order, "environment", "openIn").slice(0, 2)).toEqual([
+    expect(moveThreadDetailsBlock(order, "environment", "openIn").slice(0, 3)).toEqual([
+      "usageMeter",
       "openIn",
       "environment",
     ]);

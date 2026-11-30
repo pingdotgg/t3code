@@ -309,9 +309,7 @@ describe("searchSettings", () => {
       ["Native sessions", "providers"],
       ["CODEX_HOME path", "providers"],
       ["Shadow home path", "providers"],
-<<<<<<< HEAD
       ["Slack", "slack"],
-=======
       ["ChatGPT account", "providers"],
       ["Live Processes", "diagnostics"],
       ["Most Common Failures", "diagnostics"],
@@ -319,7 +317,6 @@ describe("searchSettings", () => {
       ["Slowest Spans", "diagnostics"],
       ["Third-party notices", "open-source-licenses"],
       ["Your dictionary", "speech-dictionary"],
->>>>>>> 163c174803
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
     }
@@ -362,22 +359,18 @@ describe("settings search targets", () => {
     expect(isSettingsSearchScopeAvailable(fallback.scope, "environment")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "all")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "project")).toBe(false);
-<<<<<<< HEAD
     const slack = getSettingsSearchTargetScope("slack")!;
     expect(slack.scope).toBe("environment-defaults");
     expect(isSettingsSearchScopeAvailable(slack.scope, "environment")).toBe(true);
     expect(isSettingsSearchScopeAvailable(slack.scope, "all")).toBe(true);
     expect(isSettingsSearchScopeAvailable(slack.scope, "project")).toBe(false);
-    for (const id of ["response-streaming", "speech-project-dictionary"]) {
-=======
     for (const id of ["response-streaming", "speech-project-dictionary", "project-actions"]) {
->>>>>>> 163c174803
       expect(getSettingsSearchTargetScope(id)?.scope).toBe("project-defaults");
     }
     for (const scope of ["all", "environment", "project"] as const) {
       expect(isSettingsSearchScopeAvailable("project-defaults", scope)).toBe(true);
     }
-    for (const id of ["tool-call-visibility", "sidebar-layout"]) {
+    for (const id of ["tool-call-visibility", "boring-sidebar"]) {
       expect(getSettingsSearchTargetScope(id)!.scope).toBeNull();
     }
   });

@@ -111,11 +111,7 @@ function headline(
     case "approval_pending":
       return resolve(msg("{host} is waiting for someone to approve this device", { host }));
     case "outdated":
-<<<<<<< HEAD
-      return `${host} runs an older RuCode`;
-=======
       return resolve(msg("{host} runs an older RuCode", { host }));
->>>>>>> 163c174803
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
     case "not_linked":
@@ -130,15 +126,9 @@ function headline(
     case "tunnel_down":
       return resolve(msg("{host}'s tunnel is offline", { host }));
     case "origin_unreachable":
-<<<<<<< HEAD
-      return `Tunnel works, but RuCode on ${host} did not answer`;
-    case "invalid_response":
-      return `RuCode on ${host} sent an unexpected answer`;
-=======
       return resolve(msg("Tunnel works, but RuCode on {host} did not answer", { host }));
     case "invalid_response":
       return resolve(msg("RuCode on {host} sent an unexpected answer", { host }));
->>>>>>> 163c174803
     case "dns":
       return resolve(msg("{host}'s tunnel address did not resolve", { host }));
     case "tls":
@@ -167,13 +157,8 @@ function headline(
         : resolve(msg("T3 Connect could not reach {host}'s tunnel", { host }));
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
-<<<<<<< HEAD
-        ? `RuCode on ${host} did not accept this device`
-        : `RuCode on ${host} did not answer`;
-=======
         ? resolve(msg("RuCode on {host} did not accept this device", { host }))
         : resolve(msg("RuCode on {host} did not answer", { host }));
->>>>>>> 163c174803
   }
 }
 
@@ -188,19 +173,11 @@ function steps(
   );
   switch (located.cause) {
     case "offline":
-<<<<<<< HEAD
-      return ["Connect this device to the internet. RuCode reconnects on its own."];
-    case "session_pending":
-      return [
-        "Wait a moment. RuCode retries on its own.",
-        "If it keeps waiting, reload or restart RuCode on this device.",
-=======
       return [resolve(msg("Connect this device to the internet. RuCode reconnects on its own."))];
     case "session_pending":
       return [
         resolve(msg("Wait a moment. RuCode retries on its own.")),
         resolve(msg("If it keeps waiting, reload or restart RuCode on this device.")),
->>>>>>> 163c174803
       ];
     case "approval_pending": {
       const code =
@@ -228,11 +205,7 @@ function steps(
       ];
     }
     case "outdated":
-<<<<<<< HEAD
-      return [`Update RuCode on ${host}.`];
-=======
       return [resolve(msg("Update RuCode on {host}.", { host }))];
->>>>>>> 163c174803
     case "clock_skew":
       return [
         resolve(
@@ -251,19 +224,11 @@ function steps(
         ),
       ];
     case "tunnel_pending":
-<<<<<<< HEAD
-      return ["Wait a minute. RuCode retries on its own.", checkHost];
-    case "relay_error":
-      return [
-        "Wait a few minutes. RuCode retries on its own.",
-        "If it keeps failing, copy the diagnostics and report it.",
-=======
       return [resolve(msg("Wait a minute. RuCode retries on its own.")), checkHost];
     case "relay_error":
       return [
         resolve(msg("Wait a few minutes. RuCode retries on its own.")),
         resolve(msg("If it keeps failing, copy the diagnostics and report it.")),
->>>>>>> 163c174803
       ];
     case "tunnel_not_enabled":
       return [
@@ -274,11 +239,7 @@ function steps(
     case "released":
     case "tunnel_down":
       return [
-<<<<<<< HEAD
-        `Make sure ${host} is awake and RuCode is running on it.`,
-=======
         resolve(msg("Make sure {host} is awake and RuCode is running on it.", { host })),
->>>>>>> 163c174803
         checkHost,
         resolve(
           msg(
@@ -289,11 +250,7 @@ function steps(
       ];
     case "origin_unreachable":
     case "invalid_response":
-<<<<<<< HEAD
-      return [`Open or restart RuCode on ${host}.`, checkHost];
-=======
       return [resolve(msg("Open or restart RuCode on {host}.", { host })), checkHost];
->>>>>>> 163c174803
     // The relay saw these on its way to the host, so the fix is on the host.
     case "dns":
     case "tls":
@@ -307,15 +264,10 @@ function steps(
   switch (located.hop) {
     case "device":
       return [
-<<<<<<< HEAD
-        "Restart RuCode on this device.",
-        `If it keeps failing, remove ${host} from this device and add it again.`,
-=======
         resolve(msg("Restart RuCode on this device.")),
         resolve(
           msg("If it keeps failing, remove {host} from this device and add it again.", { host }),
         ),
->>>>>>> 163c174803
       ];
     case "relay":
       return failure?.reason === "authentication"
@@ -344,13 +296,8 @@ function steps(
             ),
           ]
         : [
-<<<<<<< HEAD
-            `Make sure RuCode is running on ${host}.`,
-            "Retry. If it keeps failing, copy the diagnostics.",
-=======
             resolve(msg("Make sure RuCode is running on {host}.", { host })),
             resolve(msg("Retry. If it keeps failing, copy the diagnostics.")),
->>>>>>> 163c174803
           ];
   }
 }
@@ -425,11 +372,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: MFunctionType): str
     case "tunnel":
       return resolve(msg("{host} tunnel", { host }));
     case "server":
-<<<<<<< HEAD
-      return `RuCode on ${host}`;
-=======
       return resolve(msg("RuCode on {host}", { host }));
->>>>>>> 163c174803
   }
 }
 

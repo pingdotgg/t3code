@@ -522,26 +522,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
-<<<<<<< HEAD
-    id: "sidebar-layout",
-    title: msg("Sidebar layout"),
-    to: "/settings/general",
-    searchTerms: ["list projects folders group tree flat sidebar threads"],
-  },
-  {
-    id: "sidebar-two-line-rows",
-    title: msg("Two-line rows"),
-    to: "/settings/general",
-    // Shown only while the layout is Projects, so search lands on the layout row.
-    targetId: "sidebar-layout",
-    searchTerms: ["folder rows multiline branch pull request agent details sidebar"],
-  },
-  {
-    id: "needs-you-first",
-    title: msg("“Needs you” first"),
-    to: "/settings/general",
-    searchTerms: ["waiting approval answer input section top sidebar attention"],
-=======
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",
@@ -554,7 +534,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
->>>>>>> 163c174803
   },
 
   {
@@ -806,7 +785,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Show Claude terminal sessions"),
     to: "/settings/general",
     scope: "environment-defaults",
-    searchTerms: ["claude code cli tmux terminal sessions sync resume"],
+    searchTerms: [msg("claude code cli tmux terminal sessions sync resume")],
   },
   {
     id: "in-app-notifications",
@@ -1284,11 +1263,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
-<<<<<<< HEAD
-    title: "Open pull requests in RuCode",
-=======
     title: msg("Open pull requests in RuCode"),
->>>>>>> 163c174803
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
@@ -1332,10 +1307,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "slack",
-    title: "Slack",
+    title: msg("Slack"),
     to: "/settings/source-control",
     scope: "environment-defaults",
-    searchTerms: ["slack mcp gateway cli messages mentions direct messages inbox"],
+    searchTerms: [msg("slack mcp gateway cli messages mentions direct messages inbox")],
   },
   {
     id: "source-control",
@@ -1731,7 +1706,7 @@ export function isSettingsSearchScopeAvailable(
   }
 }
 
-function searchableSetting(id: SettingsSearchItemId): {
+export function searchableSetting(id: SettingsSearchItemId): {
   readonly id: string;
   readonly title: string;
 } {

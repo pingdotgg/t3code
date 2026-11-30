@@ -251,7 +251,6 @@ it.effect("allows issue reads but requires a source-control grant before comment
   }).pipe(Effect.scoped),
 );
 
-<<<<<<< HEAD
 it.effect("allows Slack reads but requires the operate grant before dismissing", () =>
   Effect.gen(function* () {
     const tested = [WS_METHODS.slackListConversations, WS_METHODS.slackDismiss] as const;
@@ -290,7 +289,19 @@ it.effect("allows Slack reads but requires the operate grant before dismissing",
     });
     expect(dismissed).toEqual([]);
 
-=======
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handlers,
+          RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    yield* operator[WS_METHODS.slackDismiss](input);
+    expect(dismissed).toEqual([input.key]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("reads a linked environment's thread only for a client that may read threads here", () =>
   Effect.gen(function* () {
     const linkedThreadTags = [
@@ -403,7 +414,6 @@ it.effect("pairs a client with a linked environment only for one that may hand o
       }),
     );
     // Running agents and reading the access list do not include handing access out.
->>>>>>> 163c174803
     const operator = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.merge(
@@ -412,10 +422,6 @@ it.effect("pairs a client with a linked environment only for one that may hand o
         ),
       ),
     );
-<<<<<<< HEAD
-    yield* operator[WS_METHODS.slackDismiss](input);
-    expect(dismissed).toEqual([input.key]);
-=======
     expect(
       yield* operator[WS_METHODS.peerLinksPairClient]({ environmentId }).pipe(Effect.flip),
     ).toMatchObject({
@@ -501,7 +507,6 @@ it.effect("hands out a link code or a guest link only within what the session it
     expect(handled).toBe(1);
     yield* supervisor[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
     expect(handled).toBe(2);
->>>>>>> 163c174803
   }).pipe(Effect.scoped),
 );
 

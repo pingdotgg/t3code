@@ -2038,7 +2038,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     });
   });
 
-<<<<<<< HEAD
   const revalidateTunnels = Effect.fn("ssh/tunnel.revalidateTunnels")(function* () {
     yield* Effect.forEach(
       [...tunnels],
@@ -2076,7 +2075,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ),
         ),
       { concurrency: "unbounded", discard: true },
-=======
+    );
+  });
+
   const settleTunnelClaim = Effect.fn("ssh/tunnel.settleTunnelClaim")(function* (
     entry: SshTunnelEntry,
     claim: string,
@@ -2104,7 +2105,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     yield* withTargetLock(
       entry.key,
       settleTunnelClaim(entry, claim, retain).pipe(Effect.uninterruptible),
->>>>>>> 163c174803
     );
   });
 
@@ -2591,13 +2591,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
   return SshEnvironmentManager.of({
     ensureEnvironment,
-<<<<<<< HEAD
-    disconnectEnvironment,
-    revalidateTunnels: revalidateTunnels(),
-=======
     finishTunnelClaim,
     disconnectEnvironment,
->>>>>>> 163c174803
+    revalidateTunnels: revalidateTunnels(),
     closeAllTunnels,
   });
 });

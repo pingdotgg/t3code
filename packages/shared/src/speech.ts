@@ -97,15 +97,6 @@ export function recommendSpeechModels(
   return roles;
 }
 
-<<<<<<< HEAD
-export function cloudSpeechDisclosure(provider: CloudSpeechProvider, environment: string) {
-  return provider === "openrouter"
-    ? `After you stop, ${environment} sends the recording to OpenRouter. OpenRouter chooses who runs your model. RuCode requests zero data retention; your OpenRouter account may allow safety retention.`
-    : `After you stop, ${environment} sends your recording and vocabulary hints, including project names, to ${CLOUD_SPEECH_PROVIDER_NAMES[provider]}.`;
-}
-
-=======
->>>>>>> 163c174803
 // Only offer explicit hints understood by all cloud APIs; other languages can still be detected.
 export const cloudSpeechLanguages = {
   supportsLanguageDetection: true,

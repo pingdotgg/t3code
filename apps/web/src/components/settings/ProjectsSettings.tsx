@@ -1,10 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
-<<<<<<< HEAD
-import { useGT } from "gt-react";
-=======
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
->>>>>>> 163c174803
 import { LayersIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
@@ -17,11 +13,7 @@ import { ALL_ENVIRONMENTS_VALUE, selectEnvironmentAxis } from "./settingsScopeAx
 
 export function ProjectsSettings() {
   const gt = useGT();
-<<<<<<< HEAD
-  const { search: value, scope, selectScope } = useSettingsScope();
-=======
   const { search: value, scope, selectScope, environment } = useSettingsScope();
->>>>>>> 163c174803
   const unavailable =
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
@@ -75,19 +67,10 @@ export function ProjectsSettings() {
       ) : unavailable ? (
         unavailable
       ) : (
-<<<<<<< HEAD
-        <SettingsPageContainer>
-          <ProjectActionsSettings suggestionsOnly />
-          <SettingsScopeNotice target="project" inline>
-            {gt(
-              "Choose a project to manage its name, icon, checkouts and actions. Projects use this setting unless they set their own.",
-            )}
-=======
         <SettingsPageContainer className="gap-6">
           <ProjectActionsSettings />
           <SettingsScopeNotice inline target="project">
             {gt("Choose a project to manage its name, icon, checkouts and actions.")}
->>>>>>> 163c174803
           </SettingsScopeNotice>
         </SettingsPageContainer>
       )}

@@ -1,11 +1,3 @@
-<<<<<<< HEAD
-import type {
-  EnvironmentId,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderUsageWindow,
-  UsageLimitSourceSnapshots,
-=======
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -14,25 +6,20 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshots,
->>>>>>> 163c174803
 } from "@t3tools/contracts";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
+  collectProviderUsageLimits,
   type LimitPace,
   type LimitPoolWindow,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-<<<<<<< HEAD
-import { useGT, useLocale } from "gt-react";
-import { useId, useRef, useState, type JSX, type ReactNode } from "react";
-=======
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
->>>>>>> 163c174803
+import { useId, useRef, useState, type JSX, type ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -44,30 +31,22 @@ import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-<<<<<<< HEAD
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { PaceIcon } from "../usage/UsageLimits";
-=======
-import { Button } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
->>>>>>> 163c174803
+import { PaceIcon } from "../usage/UsageLimits";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { AccountSummary } from "./ComposerUsageLimits";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-<<<<<<< HEAD
-import { usageMeterModel, type UsageMeterWindow } from "./usageMeter.logic";
-=======
 import {
   nextPoolReset,
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
 } from "./ThreadDetailsUsage.logic";
->>>>>>> 163c174803
+import { usageMeterModel, type UsageMeterWindow } from "./usageMeter.logic";
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: msg("Ahead of pace"),
@@ -85,7 +64,6 @@ export interface ThreadDetailsUsageInput {
 
 export type UsageTone = "error" | "warning" | null;
 
-<<<<<<< HEAD
 function threadUsageAccount(
   { providerInstanceId, providers, sources }: Omit<ThreadDetailsUsageInput, "contextWindow">,
   now: number,
@@ -176,6 +154,7 @@ export function ThreadDetailsUsageMeter({
   readonly environmentId: EnvironmentId;
 }): JSX.Element | null {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
@@ -231,8 +210,8 @@ export function ThreadDetailsUsageMeter({
     let resetHint = null;
     if (row.resetsAt !== null && row.window.resetsAt !== undefined) {
       const untilReset = row.resetsAt - now;
-      const time = formatUpcomingTimestamp(row.window.resetsAt, timestampFormat, now);
-      const duration = formatDuration(untilReset);
+      const time = formatUpcomingTimestamp(row.window.resetsAt, timestampFormat, now, undefined, m);
+      const duration = formatDuration(untilReset, m);
       reset =
         untilReset < 0
           ? gt("Reset {time}", { time })
@@ -376,14 +355,6 @@ export function ThreadDetailsUsageMeter({
   );
 }
 
-/** The selected provider's limit windows. Each row reads as room left. */
-export function ThreadDetailsUsage(usage: Omit<ThreadDetailsUsageInput, "contextWindow">) {
-  const nowMinute = useNowMinute();
-  const now = Date.parse(`${nowMinute}:00Z`);
-  const { limits } = threadUsageAccount(usage, now);
-  if (!limits) return null;
-  const notice = limitsNotice(limits);
-=======
 function limitTone(left: number): UsageTone {
   if (left <= 10) return "error";
   if (left <= 20) return "warning";
@@ -404,7 +375,6 @@ export function ThreadDetailsUsage({
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
   if (!resolved && quotas.length === 0) return null;
->>>>>>> 163c174803
 
   return (
     <ThreadDetailsSection
@@ -625,9 +595,6 @@ function LimitRow({
   );
 }
 
-<<<<<<< HEAD
-/** One label, hairline, and value row; the whole row opens the details tooltip. */
-=======
 function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly now: number }) {
   const gt = useGT();
   const m = useMessages();
@@ -690,7 +657,6 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
 }
 
 /** One label, hairline, and value row; the whole row opens the details tooltip. With `opensUsage` it links to the usage page. */
->>>>>>> 163c174803
 export function UsageRow({
   label,
   fill,

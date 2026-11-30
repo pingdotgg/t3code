@@ -14,9 +14,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-<<<<<<< HEAD
-import { projectScriptMenuLabel } from "@t3tools/shared/projectScripts";
-import { useGT, useLocale } from "gt-react";
+import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import {
   ChevronDownIcon,
   DownloadIcon,
@@ -26,12 +24,7 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
-=======
-import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } from "lucide-react";
-import React, { useState } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
->>>>>>> 163c174803
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 
 import { commandForProjectScript, primaryProjectScript } from "~/projectScripts";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -69,15 +62,10 @@ import {
   MenuSubTrigger,
   MenuSubPopup,
 } from "./ui/menu";
-<<<<<<< HEAD
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Skeleton } from "./ui/skeleton";
 import { anchoredToastManager, stackedThreadToast, toastManager } from "./ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
-=======
-import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
->>>>>>> 163c174803
 import { cn } from "~/lib/utils";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -133,11 +121,8 @@ export default function ProjectScriptsControl({
   suggestions: suggestionsProp,
 }: ProjectScriptsControlProps) {
   const gt = useGT();
-<<<<<<< HEAD
-  const locale = useLocale();
-=======
   const messages = useMessages();
->>>>>>> 163c174803
+  const locale = useLocale();
   const isPanel = displayMode === "panel";
   // The placeholder, the Suggest button and the Undo notice are panel surfaces; the toolbar and menu keep today's behavior.
   const suggestions = isPanel && presentation === "toolbar" ? suggestionsProp : undefined;
@@ -159,7 +144,7 @@ export default function ProjectScriptsControl({
     setActionsMenuOpen({ presentation, ...menus });
   };
   const [editorRequest, setEditorRequest] = useState<ProjectScriptEditorRequest | null>(null);
-<<<<<<< HEAD
+  const editorRequestIdRef = React.useRef(0);
   const activeProjectId = suggestions?.projectId ?? null;
   const [addedNotice, setAddedNotice] = useState<{
     readonly projectId: ProjectId;
@@ -170,9 +155,6 @@ export default function ProjectScriptsControl({
   }
   const shownNoticeRef = React.useRef<typeof addedNotice>(null);
   const shownToastRef = React.useRef<{ id: string; projectId: ProjectId } | null>(null);
-=======
-  const editorRequestIdRef = React.useRef(0);
->>>>>>> 163c174803
 
   const primaryScript =
     (preferredScriptId ? scripts.find((script) => script.id === preferredScriptId) : undefined) ??
@@ -278,7 +260,7 @@ export default function ProjectScriptsControl({
         stackedThreadToast({
           type: "error",
           title: gt("Could not remove the added actions"),
-          description: error instanceof Error ? error.message : gt("An unexpected error occurred."),
+          description: thrownErrorMessage(error, m) ?? gt("An unexpected error occurred."),
         }),
       );
     }
@@ -439,33 +421,31 @@ export default function ProjectScriptsControl({
   );
 
   const addRow = (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <ThreadDetailsControl
-            size="xs"
-            variant={isPanel ? "ghost" : "outline"}
-            part="row"
-            panel={isPanel}
-            className={isPanel ? undefined : "w-7 sm:w-6 @3xl/header-actions:w-auto!"}
-            aria-label={isPanel ? "Add project script" : "Add action"}
-            data-toolbar-control=""
-            onClick={openAddDialog}
-          />
-        }
+    <SharedTooltipTrigger
+      render={
+        <ThreadDetailsControl
+          size="xs"
+          variant={isPanel ? "ghost" : "outline"}
+          part="row"
+          panel={isPanel}
+          className={isPanel ? undefined : "w-7 sm:w-6 @3xl/header-actions:w-auto!"}
+          aria-label={isPanel ? gt("Add project script") : gt("Add action")}
+          data-toolbar-control=""
+          onClick={openAddDialog}
+        />
+      }
+      label={isPanel ? gt("Add project script") : gt("Add action")}
+    >
+      <PlusIcon className="size-3.5" />
+      <span
+        className={cn(
+          "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
+          isPanel && cn("not-sr-only ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS),
+        )}
       >
-        <PlusIcon className="size-3.5" />
-        <span
-          className={cn(
-            "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
-            isPanel && cn("not-sr-only ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS),
-          )}
-        >
-          {isPanel ? "Add project script" : "Add action"}
-        </span>
-      </TooltipTrigger>
-      <TooltipPopup side="top">{isPanel ? "Add project script" : "Add action"}</TooltipPopup>
-    </Tooltip>
+        {isPanel ? gt("Add project script") : gt("Add action")}
+      </span>
+    </SharedTooltipTrigger>
   );
 
   return (
@@ -677,56 +657,25 @@ export default function ProjectScriptsControl({
         <div className="group relative flex h-8 items-center rounded-lg">
           {addRow}
           <div className="absolute right-1 top-1/2 -translate-y-1/2">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <ThreadDetailsControl
-                    part="meta"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => void runSuggest("manual")}
-                  />
-                }
-              >
-                <LightbulbIcon className="size-3.5" />
-                {gt("Suggest")}
-              </TooltipTrigger>
-              <TooltipPopup side="left">
-                {gt("Read {project} and suggest actions", { project: projectLabel })}
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <ThreadDetailsControl
+                  part="meta"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => void runSuggest("manual")}
+                />
+              }
+              label={gt("Read {project} and suggest actions", { project: projectLabel })}
+              side="left"
+            >
+              <LightbulbIcon className="size-3.5" />
+              {gt("Suggest")}
+            </SharedTooltipTrigger>
           </div>
         </div>
       ) : (
-<<<<<<< HEAD
         addRow
-=======
-        <SharedTooltipTrigger
-          render={
-            <ThreadDetailsControl
-              size="xs"
-              variant={isPanel ? "ghost" : "outline"}
-              part="row"
-              panel={isPanel}
-              className={isPanel ? undefined : "w-7 sm:w-6 @3xl/header-actions:w-auto!"}
-              aria-label={isPanel ? gt("Add project script") : gt("Add action")}
-              data-toolbar-control=""
-              onClick={openAddDialog}
-            />
-          }
-          label={isPanel ? gt("Add project script") : gt("Add action")}
-        >
-          <PlusIcon className="size-3.5" />
-          <span
-            className={cn(
-              "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
-              isPanel && cn("not-sr-only ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS),
-            )}
-          >
-            {isPanel ? gt("Add project script") : gt("Add action")}
-          </span>
-        </SharedTooltipTrigger>
->>>>>>> 163c174803
       )}
 
       <ProjectScriptEditorDialog

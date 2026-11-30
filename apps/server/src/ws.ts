@@ -280,11 +280,8 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
-<<<<<<< HEAD
 import * as SlackService from "./slack/SlackService.ts";
-=======
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
->>>>>>> 163c174803
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ProjectActionSuggestions from "./projectActions/ProjectActionSuggestions.ts";
@@ -1552,11 +1549,8 @@ export const layerWsRpc = (
       );
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
-<<<<<<< HEAD
       const slack = yield* SlackService.SlackService;
-=======
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
->>>>>>> 163c174803
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const projectActionSuggestions = yield* ProjectActionSuggestions.ProjectActionSuggestions;
@@ -2520,7 +2514,6 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(secretRequests.answer(input)),
           ),
-<<<<<<< HEAD
         [WS_METHODS.pluginCardsSubscribeThread]: (input) =>
           pluginCards.subscribeThread(input.threadId),
         [WS_METHODS.pluginCardsSubscribeLive]: (_input) => pluginCards.subscribeLive,
@@ -2568,9 +2561,7 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(cliSessionHandOff.continueInTerminal(input)),
           ),
-=======
         [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
->>>>>>> 163c174803
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.listWebhookDeliveries(input)),
@@ -4009,11 +4000,8 @@ export const layer = Layer.unwrap(
     const npmRelease = yield* NpmRelease.NpmRelease;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const issues = yield* IssueService.IssueService;
-<<<<<<< HEAD
     const slack = yield* SlackService.SlackService;
-=======
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
->>>>>>> 163c174803
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
@@ -4114,11 +4102,8 @@ export const layer = Layer.unwrap(
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
-<<<<<<< HEAD
               Layer.provide(Layer.succeed(SlackService.SlackService, slack)),
-=======
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
->>>>>>> 163c174803
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),

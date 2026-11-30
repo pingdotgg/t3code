@@ -680,11 +680,7 @@ async function persistScopedSettingsPlan(
       return [
         {
           ...environment,
-<<<<<<< HEAD
-          message: "This environment does not support this setting. Update RuCode on it.",
-=======
           message: m(msg("This environment does not support this setting. Update RuCode on it.")),
->>>>>>> 163c174803
         },
       ];
     }

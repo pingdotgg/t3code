@@ -1,11 +1,7 @@
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
-<<<<<<< HEAD
-import { AudioLinesIcon, ImageIcon, TriangleAlertIcon, VideoIcon } from "lucide-react";
-=======
 import { msg, useGT, useMessages } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
->>>>>>> 163c174803
+import { AudioLinesIcon, ImageIcon, TriangleAlertIcon, VideoIcon } from "lucide-react";
 import {
   createContext,
   memo,

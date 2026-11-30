@@ -3329,15 +3329,11 @@ it.layer(
 
       expect(spawnInput.env.PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_PORT).toBeUndefined();
-<<<<<<< HEAD
       expect(Object.keys(spawnInput.env).filter((key) => key.startsWith("T3CODE_"))).toEqual([
         "T3CODE_THREAD_ID",
       ]);
       expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");
-=======
-      expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");
       expect(ptyAdapter.spawnInputs[1]?.env.T3CODE_THREAD_ID).toBe("thread-1");
->>>>>>> 163c174803
       expect(spawnInput.env.VITE_DEV_SERVER_URL).toBeUndefined();
       expect(spawnInput.env.TEST_TERMINAL_KEEP).toBe("keep-me");
       expect(spawnInput.env.TMUX).toBeUndefined();
@@ -4210,7 +4206,7 @@ it.layer(
   );
 
   it.effect(
-    "terminates a live terminal with SIGTERM then SIGKILL when an in-process host shuts down",
+    "hangs up, terminates, then kills a live terminal when an in-process host shuts down",
     () =>
       Effect.gen(function* () {
         const managerScope = yield* Scope.make();
@@ -4230,7 +4226,10 @@ it.layer(
         yield* TestClock.adjust("1 second");
         yield* Fiber.join(shutdown);
 
-        expect(process.killSignals).toEqual(["SIGTERM", "SIGKILL"]);
+        const platform = yield* HostProcess.Platform;
+        expect(process.killSignals).toEqual(
+          platform === "win32" ? ["SIGTERM", "SIGKILL"] : ["SIGHUP", "SIGTERM", "SIGKILL"],
+        );
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -4261,6 +4260,36 @@ it.layer(
       expect(sessionHost.spawns).toEqual([]);
       expect(ptyAdapter.spawnInputs).toEqual([]);
       expect(adopted.process.killSignals).toEqual([]);
+    }),
+  );
+
+  it.effect("lists terminals and answers settle checks only after adopting the host's shells", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const busy = adoptedTerminal({ pid: 4301 });
+      const { manager } = yield* createManager(5, {
+        sessionHost: new FakeSessionHost({
+          adoptAll: Deferred.await(release).pipe(Effect.as([busy.session])),
+        }),
+        processTable: Effect.succeed([
+          { pid: 4301, ppid: 1, name: "zsh" },
+          { pid: 500, ppid: 4301, name: "node" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const listing = yield* manager.listMetadata.pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const checking = yield* manager
+        .hasActiveSubprocess({ threadId: "thread-1" })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+
+      yield* Deferred.succeed(release, undefined);
+
+      expect(yield* Fiber.join(listing)).toMatchObject([
+        { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, pid: 4301, status: "running" },
+      ]);
+      expect(yield* Fiber.join(checking)).toBe(true);
+      expect(busy.process.killed).toBe(false);
     }),
   );
 
@@ -4389,7 +4418,7 @@ it.layer(
 
       yield* manager.closeOnSettle({ threadId: "thread-1" });
 
-      expect(idle.process.killSignals[0]).toBe("SIGTERM");
+      expect(idle.process.killSignals.slice(0, 2)).toEqual(["SIGHUP", "SIGTERM"]);
       expect(busy.process.killed).toBe(false);
       expect([idle.process.detachCount, busy.process.detachCount]).toEqual([0, 0]);
     }),
@@ -4415,7 +4444,7 @@ it.layer(
 
       const restarted = yield* manager.open(openInput({ cwd: baseDir }));
 
-      expect(adopted.process.killSignals[0]).toBe("SIGTERM");
+      expect(adopted.process.killSignals.slice(0, 2)).toEqual(["SIGHUP", "SIGTERM"]);
       expect(restarted).toMatchObject({ pid: 7000, status: "running", cwd: baseDir });
       expect(sessionHost.spawns.map(({ key, launch }) => ({ key, launch }))).toEqual([
         {
@@ -4447,8 +4476,15 @@ it.layer(
       yield* manager.close({ threadId: "thread-1", terminalId: "closed" });
       yield* manager.close({ threadId: "thread-1", terminalId: "deleted", deleteHistory: true });
 
-      expect(closed.process.killSignals[0]).toBe("SIGTERM");
-      expect(deleted.process.killSignals[0]).toBe("SIGTERM");
+      const hangUp = (yield* HostProcess.Platform) === "win32" ? [] : ["SIGHUP"];
+      expect(closed.process.killSignals.slice(0, hangUp.length + 1)).toEqual([
+        ...hangUp,
+        "SIGTERM",
+      ]);
+      expect(deleted.process.killSignals.slice(0, hangUp.length + 1)).toEqual([
+        ...hangUp,
+        "SIGTERM",
+      ]);
       expect([closed.process.detachCount, deleted.process.detachCount]).toEqual([0, 0]);
       expect(
         (yield* getEvents)
@@ -4561,6 +4597,19 @@ it.layer(
     Effect.gen(function* () {
       const { manager, sessionHost, busy, tick } = yield* createRecordingFixture();
       for (const data of writes) yield* manager.write(writeInput(data));
+      busy.value = true;
+      yield* tick;
+      yield* sessionHost.awaitCommands(1);
+
+      expect(sessionHost.commands).toEqual([{ key: threadKey, command: jobCommand }]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("records the foreground argv, not the pasted text, after a split paste of a line", () =>
+    Effect.gen(function* () {
+      const { manager, sessionHost, busy, tick } = yield* createRecordingFixture();
+      yield* manager.write({ ...threadKey, data: "echo hi\r", plainWrite: "start" }, "paste");
+      yield* manager.write({ ...threadKey, data: "", plainWrite: "end" }, "paste");
       busy.value = true;
       yield* tick;
       yield* sessionHost.awaitCommands(1);
@@ -4728,6 +4777,23 @@ it.layer(
 
       yield* manager.write(writeInput("\r"));
       expect(shell.writes).toEqual(["echo hi\r", "\r"]);
+    }),
+  );
+
+  it.effect("passes a split paste through unchanged and disarms the restore prompt", () =>
+    Effect.gen(function* () {
+      const { manager, noticed, shell } = yield* createRestoreFixture({
+        line: "npm run dev",
+        cwd: "/other/dir",
+      });
+      yield* Deferred.await(noticed);
+
+      yield* manager.write({ ...threadKey, data: "first", plainWrite: "start" }, "paste");
+      yield* manager.write({ ...threadKey, data: "last", plainWrite: "end" }, "paste");
+      expect(shell.writes).toEqual(["first", "last"]);
+
+      yield* manager.write(writeInput("x"));
+      expect(shell.writes).toEqual(["first", "last", "x"]);
     }),
   );
 

@@ -32,11 +32,8 @@ import type {
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
-<<<<<<< HEAD
 import * as Schema from "effect/Schema";
-=======
 import { decodeMsg, msg } from "gt-react";
->>>>>>> 163c174803
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {

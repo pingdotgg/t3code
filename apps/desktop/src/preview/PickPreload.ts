@@ -28,12 +28,9 @@ import {
   type StrokeGeometry,
 } from "./AnnotationStroke.ts";
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
-<<<<<<< HEAD
 import { buildIter8Target } from "./Iter8Anchor.ts";
-=======
 import { pageWorld } from "./PageWorldBridge.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
->>>>>>> 163c174803
 import { installRecordingCursor } from "./RecordingCursor.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
@@ -1983,9 +1980,17 @@ ipcRenderer.on(
 ipcRenderer.on(ANNOTATION_SEND_ENABLED_CHANNEL, (_event, enabled: boolean) => {
   activeSession?.setSendEnabled(enabled === true);
 });
+// The preload entry draws review pins in the same theme; two handlers on this channel would race.
+const annotationThemeSubscribers: Array<(theme: DesktopPreviewAnnotationTheme) => void> = [];
+export const subscribeAnnotationTheme = (
+  subscriber: (theme: DesktopPreviewAnnotationTheme) => void,
+): void => {
+  annotationThemeSubscribers.push(subscriber);
+};
 ipcRenderer.on(ANNOTATION_THEME_CHANNEL, (_event, theme: DesktopPreviewAnnotationTheme) => {
   annotationTheme = theme;
   recordingCursor?.setTheme(theme);
   activeSession?.applyTheme(theme);
+  for (const subscriber of annotationThemeSubscribers) subscriber(theme);
 });
 ipcRenderer.on(CANCEL_PICK_CHANNEL, () => activeSession?.teardown(false));

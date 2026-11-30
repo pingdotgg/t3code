@@ -352,18 +352,12 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         notification: {
           source: { kind: "system" },
           outcome: "updated",
-<<<<<<< HEAD
-          summary: note.settled
-            ? "RuCode restarted and stopped background work"
-            : "RuCode restarted and resumed this turn",
-=======
           summary:
             input.cause === "provider_exit"
               ? "The agent runtime exited and stopped background work"
               : note.settled
                 ? "RuCode restarted and stopped background work"
                 : "RuCode restarted and resumed this turn",
->>>>>>> 163c174803
           detail: text,
         },
         attachments: [],

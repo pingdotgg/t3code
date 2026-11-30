@@ -82,24 +82,17 @@ import {
   workEntryRawCommand,
   buildToolCallExpandedBody,
   workEntryIconName,
-<<<<<<< HEAD
-  THINKING_PREVIEW_PLUGINS,
-  THOUGHT_PREVIEW_PLUGINS,
-  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
+  sliceThoughtPreviewSource,
+  thoughtPreviewMarkdown,
   workEntryCommandSummary,
 } from "./TimelineWorkEntryRow.logic";
+import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 import {
   CommandSummaryFacts,
   CommandSummaryLine,
   CommandSummaryMark,
   useCommandSummaryText,
 } from "./commandViews/CommandSummaryLine";
-=======
-  sliceThoughtPreviewSource,
-  thoughtPreviewMarkdown,
-} from "./TimelineWorkEntryRow.logic";
-import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
->>>>>>> 163c174803
 
 const NO_TARGET_ENVIRONMENT = Atom.make(null);
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
@@ -367,8 +360,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
   const { retryableWorkspacePreparationRunIds, onRetryWorkspacePreparation } = ctx;
-<<<<<<< HEAD
-  const threadTarget = useThreadReadTarget(workEntry, ctx.activeThreadEnvironmentId);
+  const threadTarget = useThreadReadTarget(
+    workEntry,
+    ctx.activeThreadEnvironmentId,
+    ctx.threadRef !== null,
+  );
   const commandItem =
     workEntry.projectedItem?.item.type === "command_execution"
       ? workEntry.projectedItem.item
@@ -381,13 +377,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   )?.child;
   const commandSummary = workEntryCommandSummary(workEntry);
   const commandSummaryText = useCommandSummaryText(commandSummary?.model ?? null);
-=======
-  const threadTarget = useThreadReadTarget(
-    workEntry,
-    ctx.activeThreadEnvironmentId,
-    ctx.threadRef !== null,
-  );
->>>>>>> 163c174803
   const createdThread =
     workEntry.projectedItem?.item.type === "thread_created"
       ? workEntry.projectedItem.item
@@ -659,14 +648,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       toggle={rowToggleProps}
       wrapLabel={wrapLabel}
       icon={
-<<<<<<< HEAD
         commandSummary ? (
           <CommandSummaryMark model={commandSummary.model} />
         ) : (
           <span
             className={iconWrapperClass}
             role={showFailedIndicator ? "img" : undefined}
-            aria-label={showFailedIndicator ? "Tool call failed" : undefined}
+            aria-label={showFailedIndicator ? gt("Tool call failed") : undefined}
           >
             <ToolActivityIconView
               icon={entryToolIcon}
@@ -687,98 +675,46 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ) : (
           <div className="min-w-0 flex-1 overflow-hidden">
             <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
-=======
-        <span
-          className={iconWrapperClass}
-          role={showFailedIndicator ? "img" : undefined}
-          aria-label={showFailedIndicator ? gt("Tool call failed") : undefined}
-        >
-          <ToolActivityIconView
-            icon={entryToolIcon}
-            fallbackName={entryIconName}
-            className="block size-4 shrink-0 stroke-2"
-            muted
-          />
-        </span>
-      }
-      label={
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
-            <span
-              ref={labelRef}
-              onClick={
-                wrapLabel
-                  ? (event) => {
-                      const selection = window.getSelection();
-                      if (
-                        selection &&
-                        !selection.isCollapsed &&
-                        event.currentTarget.contains(selection.anchorNode)
-                      ) {
-                        event.stopPropagation();
-                      }
-                    }
-                  : undefined
-              }
-              className={cn(
-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
-                wrapLabel ? "whitespace-pre-wrap select-text! wrap-anywhere" : "truncate",
-                headingClass,
-              )}
-            >
-              {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt("Thinking"))
-                      : thoughtPreviewMarkdown(gt("Thought"))
-                  }
-                />
-              ) : threadLabel ? (
-                <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
-              ) : (
-                previewText
-              )}
-            </span>
-            {answerPreview ? (
->>>>>>> 163c174803
               <span
+                ref={labelRef}
+                onClick={
+                  wrapLabel
+                    ? (event) => {
+                        const selection = window.getSelection();
+                        if (
+                          selection &&
+                          !selection.isCollapsed &&
+                          event.currentTarget.contains(selection.anchorNode)
+                        ) {
+                          event.stopPropagation();
+                        }
+                      }
+                    : undefined
+                }
                 className={cn(
-                  answerPreview ? "min-w-0" : "min-w-0 flex-1",
-                  "truncate",
+                  answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
+                  wrapLabel ? "whitespace-pre-wrap select-text! wrap-anywhere" : "truncate",
                   headingClass,
                 )}
               >
                 {isReasoning && !expanded ? (
                   <ChatMarkdown
                     inline
-                    text={(workEntry.detail ?? previewText).slice(
-                      0,
-                      THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
-                    )}
+                    text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
                     cwd={ctx.markdownCwd}
                     parseRawHtml={false}
-                    extraRemarkPlugins={
+                    extensions={
                       workEntry.toolLifecycleStatus === "inProgress"
-                        ? THINKING_PREVIEW_PLUGINS
-                        : THOUGHT_PREVIEW_PLUGINS
+                        ? thoughtPreviewMarkdown(gt("Thinking"))
+                        : thoughtPreviewMarkdown(gt("Thought"))
                     }
                   />
                 ) : threadLabel ? (
-                  <ThreadReadLabel
-                    label={threadLabel}
-                    environmentId={ctx.activeThreadEnvironmentId}
-                    linked
-                  />
+                  <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
                 ) : (
                   previewText
                 )}
               </span>
-<<<<<<< HEAD
               {answerPreview ? (
                 <span
                   className={cn(
@@ -793,6 +729,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   {answerPreview}
                 </span>
               ) : null}
+              {mcpSignIn}
             </p>
           </div>
         )
@@ -804,20 +741,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               model={commandSummary.model}
               startedAtMs={commandSummary.startedAtMs}
               durationSeconds={commandSummary.durationSeconds}
-=======
-            ) : null}
-            {mcpSignIn}
-          </p>
-        </div>
-      }
-      trailing={
-        <>
+            />
+          ) : null}
           {/* Notices skip the timestamp so hovering never moves Sign in. */}
           {item?.type !== "system_notice" ? (
             <TimelineRowTimestamp
               createdAt={workEntry.createdAt}
               timestampFormat={timestampFormat}
->>>>>>> 163c174803
             />
           ) : null}
           {createdThread ? (
@@ -852,14 +782,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           ) : null}
           {codexChild ? (
             <InlineButton
-              aria-label={`Open agent: ${codexChild.title}`}
+              aria-label={gt("Open agent: {title}", { title: codexChild.title })}
               onClick={(event) => {
                 event.stopPropagation();
                 ctx.onOpenThread(codexChild.threadId);
               }}
               onKeyDown={stopRowToggle}
             >
-              Open agent
+              <T>Open agent</T>
             </InlineButton>
           ) : null}
           {showFailedIndicator &&

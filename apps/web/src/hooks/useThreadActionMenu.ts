@@ -163,58 +163,19 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      continueInTerminal: isClaudeThread(
+        thread,
+        readEnvironmentProviders(threadRef.environmentId) ?? [],
+      )
+        ? {
+            label: gt("Continue in terminal"),
+            disabled: readThreadCliSession(threadRef.environmentId, threadRef.threadId) !== null,
+          }
+        : null,
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
-<<<<<<< HEAD
-      const thread = readThreadShell(threadRef);
-      if (!thread) {
-        failureToast("Thread actions unavailable", new Error("This thread has not loaded yet."));
-        return;
-      }
-      const now = new Date();
-      const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
-      const supports = {
-        settlement: configLoaded,
-        autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
-        snooze: configLoaded,
-        pinning: configLoaded,
-        titleRegeneration: configLoaded,
-      };
-      const isRegeneratingTitle = thread.titleRegeneration != null;
-      const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
-      const items = buildThreadActionMenuItems({
-        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-        canFind: onFind !== undefined,
-        branch: thread.branch ?? null,
-        projectFilter: null,
-        isPinned: thread.pinnedAt != null,
-        isSettled: supports.settlement && thread.settledOverride === "settled",
-        autoSettleEnabled: thread.autoSettleDisabledAt == null,
-        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
-        isRegeneratingTitle,
-        isRunning: !threadRuntimeCanArchive(thread.runtime),
-        supports,
-        snoozePresets,
-        canShareWithGuest,
-        canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-        continueInTerminal: isClaudeThread(
-          thread,
-          readEnvironmentProviders(threadRef.environmentId) ?? [],
-        )
-          ? {
-              label: gt("Continue in terminal"),
-              disabled: readThreadCliSession(threadRef.environmentId, threadRef.threadId) !== null,
-            }
-          : null,
-      });
-      const clicked = await settlePromise(() => api.contextMenu.show(items, position));
-      if (clicked._tag === "Failure" || clicked.value === null) return;
-      const action: ThreadActionMenuId = clicked.value;
-=======
->>>>>>> 163c174803
       if (
         threadActionRequiresOperate(action) &&
         !(isThreadTriageAction(action)

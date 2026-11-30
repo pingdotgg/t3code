@@ -24,11 +24,8 @@ export type ThreadActionMenuId =
   | "regenerate-title"
   | "mark-unread"
   | "share-guest"
-<<<<<<< HEAD
   | "continue-in-terminal"
-=======
   | "continue-elsewhere"
->>>>>>> 163c174803
   | "copy"
   | "copy-path"
   | "copy-branch"

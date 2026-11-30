@@ -106,7 +106,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
   // A link lets every agent here reach the other environment: Settings' bar.
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
-<<<<<<< HEAD
+  [WS_METHODS.peerLinksPairClient]: AuthAccessWriteScope,
+  [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
+  // Moving a thread ends its work here and starts it on the linked environment.
+  [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
+  // Send stores and sends a report from a thread's turn: the bar of running that thread.
+  [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.pluginCardsSubscribeThread]: AuthOrchestrationReadScope,
   [WS_METHODS.pluginCardsSubscribeLive]: AuthOrchestrationReadScope,
   [WS_METHODS.pluginCardsSubscribeInitiative]: AuthOrchestrationReadScope,
@@ -131,16 +138,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Both end a Claude process for the chat, one in a terminal and one rucode's own.
   [WS_METHODS.cliSessionsTakeOver]: AuthOrchestrationOperateScope,
   [WS_METHODS.cliSessionsContinueInTerminal]: AuthOrchestrationOperateScope,
-=======
-  [WS_METHODS.peerLinksPairClient]: AuthAccessWriteScope,
-  [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
-  // Moving a thread ends its work here and starts it on the linked environment.
-  [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
-  [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
-  [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
-  // Send stores and sends a report from a thread's turn: the bar of running that thread.
-  [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
->>>>>>> 163c174803
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

@@ -9,13 +9,9 @@ import { act, render } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
-<<<<<<< HEAD
 import { environmentThreadDetails } from "../state/threads";
 import { useConfirmBlockMode } from "./chat/confirmBlock/useConfirmBlockMode";
-import { useRightPanelStore } from "../rightPanelStore";
 import { useComposerDraftStore } from "../composerDraftStore";
-=======
->>>>>>> 163c174803
 import {
   hostRightPanel,
   selectActiveRightPanelSurface,
@@ -1429,7 +1425,6 @@ describe("ChatMarkdown host media", () => {
   });
 });
 
-<<<<<<< HEAD
 describe("ChatMarkdown remote media", () => {
   // The approval set lives for the whole module, so every case uses a URL no other case does.
   const pixel =
@@ -1928,14 +1923,16 @@ describe("confirm block", () => {
         className="user-message-markdown"
         lineBreaks
         parseRawHtml={false}
-        extraRemarkPlugins={SOURCE_NUMBER_PLUGINS}
+        extensions={USER_MESSAGE}
       />,
     );
     const items = [...screen.container.querySelectorAll("ol > li")];
     expect(items.map((item) => item.textContent?.trim())).toEqual(["yes", "Typecheck, Unit tests"]);
     expect(items.map((item) => item.getAttribute("value"))).toEqual([null, "3"]);
     expect(getComputedStyle(items[0]!.parentElement!).listStyleType).toBe("decimal");
-=======
+  });
+});
+
 describe("ChatMarkdown copy of line breaks", () => {
   it.each([
     { text: "first line\nsecond line", user: true },
@@ -1961,6 +1958,5 @@ describe("ChatMarkdown copy of line breaks", () => {
     selection.addRange(range);
 
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
->>>>>>> 163c174803
   });
 });

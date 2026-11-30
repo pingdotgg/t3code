@@ -132,13 +132,8 @@ export function RightPanelSurfaceContent(props: {
       if (!pullRequest.supported) {
         return (
           <PullRequestsUnavailableState
-<<<<<<< HEAD
-            title="Pull requests unavailable"
-            error="Update this environment's RuCode server to browse pull requests."
-=======
             title={gt("Pull requests unavailable")}
             error={gt("Update this environment's RuCode server to browse pull requests.")}
->>>>>>> 163c174803
           />
         );
       }
@@ -195,13 +190,8 @@ export function RightPanelSurfaceContent(props: {
       if (!props.issuesSupported) {
         return (
           <PullRequestsUnavailableState
-<<<<<<< HEAD
-            title="Issues unavailable"
-            error="Update this environment's RuCode server to browse issues."
-=======
             title={gt("Issues unavailable")}
             error={gt("Update this environment's RuCode server to browse issues.")}
->>>>>>> 163c174803
           />
         );
       }
@@ -243,7 +233,6 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
-<<<<<<< HEAD
     case "slack":
       return (
         <SlackInbox
@@ -255,10 +244,7 @@ export function RightPanelSurfaceContent(props: {
           onBack={() => useRightPanelStore.getState().setSlackConversation(threadRef, null)}
         />
       );
-    case "side-chat":
-=======
     case "thread":
->>>>>>> 163c174803
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
         <SideThreadPane

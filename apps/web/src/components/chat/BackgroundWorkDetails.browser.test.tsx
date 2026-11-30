@@ -109,16 +109,8 @@ it("opens full command details for short labels and keeps pending tasks current"
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
 
-<<<<<<< HEAD
-const CODEX_COMMAND = "codex exec -s read-only - < prompt.md";
-const CODEX_CHILD_ID = ThreadId.make("codex-run:thread:codex-1");
-
-function codexRunView(command: string, onOpenThread: (threadId: ThreadId) => void) {
-  return (
-=======
 it("gives a subagent the same status as the background work line", async () => {
   await using screen = await render(
->>>>>>> 163c174803
     <ThreadNow
       attention={null}
       syncPhase={null}
@@ -128,7 +120,103 @@ it("gives a subagent the same status as the background work line", async () => {
         threadId: ThreadId.make("thread"),
         tasks: [
           {
-<<<<<<< HEAD
+            taskId: "subagent-task",
+            kind: "subagent",
+            description: "Review refactor diffs",
+            childThreadId: ThreadId.make("child"),
+          },
+        ],
+        turnItems: [],
+        stopDisabled: false,
+        stopping: false,
+        onStop: async () => undefined,
+        onOpenThread: () => undefined,
+      })}
+    />,
+  );
+  await expect.element(page.getByText("Waiting · Review refactor diffs")).toBeVisible();
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  await expect
+    .element(page.getByRole("dialog").getByText("Waiting", { exact: true }))
+    .toBeVisible();
+});
+
+it("offers to open a subagent running in a linked environment", async () => {
+  const remoteItemId = TurnItemId.make("subagent-item-1");
+  await using screen = await render(
+    <ThreadNow
+      attention={null}
+      syncPhase={null}
+      goal={null}
+      work={backgroundWorkNowItem({
+        environmentId: EnvironmentId.make("mac"),
+        threadId: ThreadId.make("parent"),
+        tasks: [
+          {
+            taskId: "remote-task",
+            itemId: remoteItemId,
+            kind: "subagent",
+            description: "Implement Anzen",
+          },
+        ],
+        turnItems: [
+          {
+            id: remoteItemId,
+            threadId: ThreadId.make("parent"),
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "running",
+            title: "Implement Anzen",
+            startedAt: null,
+            completedAt: null,
+            updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+            type: "subagent",
+            subagentId: NodeId.make("subagent-1"),
+            origin: "app_owned",
+            driver: ProviderDriverKind.make("remote"),
+            providerInstanceId: ProviderInstanceId.make("remote"),
+            childThreadId: null,
+            remoteChild: {
+              environmentId: EnvironmentId.make("boat"),
+              threadId: ThreadId.make("remote-child"),
+              label: "Boat",
+            },
+            prompt: "",
+            result: null,
+          },
+        ],
+        stopDisabled: false,
+        stopping: false,
+        onStop: async () => undefined,
+        onOpenThread: () => undefined,
+      })}
+    />,
+  );
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  await expect
+    .element(page.getByRole("dialog").getByRole("button", { name: "Open subagent" }))
+    .toBeVisible();
+});
+
+const CODEX_COMMAND = "codex exec -s read-only - < prompt.md";
+const CODEX_CHILD_ID = ThreadId.make("codex-run:thread:codex-1");
+
+function codexRunView(command: string, onOpenThread: (threadId: ThreadId) => void) {
+  return (
+    <ThreadNow
+      attention={null}
+      syncPhase={null}
+      goal={null}
+      work={backgroundWorkNowItem({
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("thread"),
+        tasks: [
+          {
             taskId: "native-task",
             itemId: TurnItemId.make("codex-1"),
             kind: "command",
@@ -238,11 +326,6 @@ it("renders a command that is not a Codex run, and a subagent, as before", async
             taskId: "agent-task",
             kind: "subagent",
             description: `Review the diff ${"and report every finding in full ".repeat(8)}`,
-=======
-            taskId: "subagent-task",
-            kind: "subagent",
-            description: "Review refactor diffs",
->>>>>>> 163c174803
             childThreadId: ThreadId.make("child"),
           },
         ],
@@ -250,7 +333,6 @@ it("renders a command that is not a Codex run, and a subagent, as before", async
         stopDisabled: false,
         stopping: false,
         onStop: async () => undefined,
-<<<<<<< HEAD
         onOpenThread,
       })}
     />
@@ -268,77 +350,4 @@ it("renders a command that is not a Codex run, and a subagent, as before", async
   );
   await page.getByRole("button", { name: "Open subagent", exact: true }).click();
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ThreadId.make("child"));
-=======
-        onOpenThread: () => undefined,
-      })}
-    />,
-  );
-  await expect.element(page.getByText("Waiting · Review refactor diffs")).toBeVisible();
-  await screen.getByRole("button", { name: "Details", exact: true }).click();
-  await expect
-    .element(page.getByRole("dialog").getByText("Waiting", { exact: true }))
-    .toBeVisible();
-});
-
-it("offers to open a subagent running in a linked environment", async () => {
-  const remoteItemId = TurnItemId.make("subagent-item-1");
-  await using screen = await render(
-    <ThreadNow
-      attention={null}
-      syncPhase={null}
-      goal={null}
-      work={backgroundWorkNowItem({
-        environmentId: EnvironmentId.make("mac"),
-        threadId: ThreadId.make("parent"),
-        tasks: [
-          {
-            taskId: "remote-task",
-            itemId: remoteItemId,
-            kind: "subagent",
-            description: "Implement Anzen",
-          },
-        ],
-        turnItems: [
-          {
-            id: remoteItemId,
-            threadId: ThreadId.make("parent"),
-            runId: null,
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "running",
-            title: "Implement Anzen",
-            startedAt: null,
-            completedAt: null,
-            updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
-            type: "subagent",
-            subagentId: NodeId.make("subagent-1"),
-            origin: "app_owned",
-            driver: ProviderDriverKind.make("remote"),
-            providerInstanceId: ProviderInstanceId.make("remote"),
-            childThreadId: null,
-            remoteChild: {
-              environmentId: EnvironmentId.make("boat"),
-              threadId: ThreadId.make("remote-child"),
-              label: "Boat",
-            },
-            prompt: "",
-            result: null,
-          },
-        ],
-        stopDisabled: false,
-        stopping: false,
-        onStop: async () => undefined,
-        onOpenThread: () => undefined,
-      })}
-    />,
-  );
-  await screen.getByRole("button", { name: "Details", exact: true }).click();
-  await expect
-    .element(page.getByRole("dialog").getByRole("button", { name: "Open subagent" }))
-    .toBeVisible();
->>>>>>> 163c174803
 });

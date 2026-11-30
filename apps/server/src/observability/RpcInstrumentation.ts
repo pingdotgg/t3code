@@ -130,7 +130,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.scheduledTasksListWebhookDeliveries]: "scheduledTasks",
   [WS_METHODS.scheduledTasksGetWebhookDelivery]: "scheduledTasks",
   [WS_METHODS.secretsAnswerRequest]: "secrets",
-<<<<<<< HEAD
   [WS_METHODS.pluginCardsSubscribeThread]: "pluginCards",
   [WS_METHODS.pluginCardsSubscribeLive]: "pluginCards",
   [WS_METHODS.pluginCardsSubscribeInitiative]: "pluginCards",
@@ -151,9 +150,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.iter8SendRound]: "iter8",
   [WS_METHODS.cliSessionsTakeOver]: "cliSessions",
   [WS_METHODS.cliSessionsContinueInTerminal]: "cliSessions",
-=======
   [WS_METHODS.agentFeedbackAnswerRequest]: "agentFeedback",
->>>>>>> 163c174803
   [WS_METHODS.guestShareCreate]: "guest-share",
   [WS_METHODS.cloudGetRelayClientStatus]: "cloud",
   [WS_METHODS.cloudInstallRelayClient]: "cloud",

@@ -31,13 +31,8 @@ export const zh: Messages = {
     downloadForAndroid: "下载 Android 版",
     sourceLink: "来偷我们的代码（合法地）",
     alsoOnPhone: "手机上也能用：",
-<<<<<<< HEAD
-    screenshotAlt: "RuCode 在同一个线程中运行 Claude、Codex、Muse 和 Gemini 子智能体",
-    endorsementsTitle: "超过 {users} 名开发者表示还能忍",
-=======
     screenshotAlt: "RuCode 在同一个线程中运行 Claude、Codex、Muse 和 Gemini 子智能体",
     endorsementsTitle: "超过 {users} 名开发者觉得还行",
->>>>>>> 163c174803
     endorsementsSub: "有些人甚至发推夸了它。",
     endorsementsLabel: "开发者评价",
     readPost: "在 X 上阅读 {handle} 的帖子",

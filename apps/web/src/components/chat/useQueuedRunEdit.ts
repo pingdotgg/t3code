@@ -155,13 +155,8 @@ async function submitQueuedRunEdit(input: {
       uploadFiles,
     });
     if (input.draftChanged())
-<<<<<<< HEAD
-      return "Draft changed while preparing this message. Review it and save again.";
-    // The edit draft owns thread, machine and Slack mentions, so a chip removed while editing is dropped.
-=======
       return m(msg("Draft changed while preparing this message. Review it and save again."));
-    // The edit draft owns thread and machine mentions, so a chip removed while editing is dropped.
->>>>>>> 163c174803
+    // The edit draft owns thread, machine and Slack mentions, so a chip removed while editing is dropped.
     const keptRecords = (editing.context?.records ?? []).filter(
       (record) =>
         !isDraftOwnedRecord(record) &&

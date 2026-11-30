@@ -40,7 +40,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import { claudeTranscriptUserText } from "../provider/Drivers/ClaudeCommandTranscript.ts";
+import { claudeCommandRecord } from "../provider/Drivers/ClaudeCommandTranscript.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -492,9 +492,23 @@ function claudeUserText(text: string): { readonly text: string; readonly titleTe
   );
 }
 
-function claudeVisibleText(record: DecodedTranscriptRecord) {
+function claudeVisibleText(record: DecodedTranscriptRecord): {
+  readonly text: string;
+  readonly titleText: string;
+  readonly command?: "prompt" | "output";
+} {
   const text = extractText(record.message?.content);
-  return record.type === "user" ? claudeUserText(text) : { text, titleText: text };
+  if (record.type !== "user") return { text, titleText: text };
+  // Terminal session sync reads commands through the same record parser, so both show a
+  // skill as `$name`; raw local output stays for the wire projection to present as a note.
+  const command = claudeCommandRecord(text);
+  if (command === null) return claudeUserText(text);
+  if (command.kind === "output") return { text, titleText: "", command: "output" };
+  return {
+    text: command.text,
+    titleText: claudeUserText(text.trim()).titleText,
+    command: "prompt",
+  };
 }
 
 /** Saved titles can be the raw markup of a user turn, such as the command that opened the session. */
@@ -685,6 +699,7 @@ function parseAgentSessionRecords(
     return false;
   };
 
+  let previousClaudeCommand: "prompt" | "output" | undefined;
   let recordIndex = -1;
   for (const record of input.source === "pi" ? activePiBranch(records) : records) {
     recordIndex += 1;
@@ -703,19 +718,11 @@ function parseAgentSessionRecords(
     if (input.source === "claudeAgent") {
       if (isHiddenClaudeRecord(record)) continue;
       if (record.type !== "user" && record.type !== "assistant") continue;
-<<<<<<< HEAD
-      const extractedText = extractText(record.message?.content);
-      const text = record.type === "user" ? claudeTranscriptUserText(extractedText) : extractedText;
-      if (text === null || text.length === 0) continue;
-      retainMessage({
-        role: record.type,
-        text,
-        createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
-        codexResponseUser: false,
-      });
-=======
-      const { text, titleText } = claudeVisibleText(record);
+      const { text, titleText, command } = claudeVisibleText(record);
       if (text.length === 0) continue;
+      // A command's output is shown under the command; anywhere else it would only take a slot.
+      if (command === "output" && previousClaudeCommand !== "prompt") continue;
+      previousClaudeCommand = command;
       if (record.type === "assistant") {
         if (record.message?.model?.trim() === CLAUDE_SYNTHETIC_MODEL)
           hasClaudeSyntheticReply = true;
@@ -730,7 +737,6 @@ function parseAgentSessionRecords(
         },
         titleText,
       );
->>>>>>> 163c174803
       continue;
     }
 
@@ -867,6 +873,15 @@ function createClaudeHistoryWindow() {
   return {
     // Takes a record shouldRetainDecodedRecord kept; returns the bytes it released.
     push: (record: DecodedTranscriptRecord, bytes: number): number => {
+      // Same pairing as the parser: output away from its command never takes a slot.
+      const previous = recent.at(-1)?.record;
+      if (
+        record.type === "user" &&
+        claudeVisibleText(record).command === "output" &&
+        (previous === undefined || claudeVisibleText(previous).command !== "prompt")
+      ) {
+        return bytes;
+      }
       if (firstUser === undefined && record.type === "user") firstUser = record;
       recent.push({ record, bytes });
       if (recent.length <= MAX_IMPORTED_MESSAGES) return 0;

@@ -737,7 +737,6 @@ export const WS_METHODS = {
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   secretsAnswerRequest: "secrets.answerRequest",
-<<<<<<< HEAD
   pluginCardsSubscribeThread: "pluginCards.subscribeThread",
   pluginCardsSubscribeLive: "pluginCards.subscribeLive",
   pluginCardsSubscribeInitiative: "pluginCards.subscribeInitiative",
@@ -758,9 +757,7 @@ export const WS_METHODS = {
   iter8SendRound: "iter8.sendRound",
   cliSessionsTakeOver: "cliSessions.takeOver",
   cliSessionsContinueInTerminal: "cliSessions.continueInTerminal",
-=======
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
->>>>>>> 163c174803
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
@@ -2697,7 +2694,6 @@ const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
 });
 
-<<<<<<< HEAD
 const PluginCardsRpcError = Schema.Union([PluginCardError, EnvironmentAuthorizationError]);
 
 const WsPluginCardsSubscribeThreadRpc = Rpc.make(WS_METHODS.pluginCardsSubscribeThread, {
@@ -2823,11 +2819,11 @@ const WsCliSessionsContinueInTerminalRpc = Rpc.make(WS_METHODS.cliSessionsContin
   payload: CliSessionContinueInput,
   success: CliSessionContinueResult,
   error: CliSessionsRpcError,
-=======
+});
+
 const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerRequest, {
   payload: AgentFeedbackAnswerInput,
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
->>>>>>> 163c174803
 });
 
 const WsScheduledTasksListWebhookDeliveriesRpc = Rpc.make(
@@ -2981,7 +2977,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
   WsSecretsAnswerRequestRpc,
-<<<<<<< HEAD
   WsPluginCardsSubscribeThreadRpc,
   WsPluginCardsSubscribeLiveRpc,
   WsPluginCardsSubscribeInitiativeRpc,
@@ -3002,9 +2997,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIter8SendRoundRpc,
   WsCliSessionsTakeOverRpc,
   WsCliSessionsContinueInTerminalRpc,
-=======
   WsAgentFeedbackAnswerRequestRpc,
->>>>>>> 163c174803
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsServerReportClientActivityRpc,

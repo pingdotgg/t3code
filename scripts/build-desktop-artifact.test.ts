@@ -569,7 +569,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-<<<<<<< HEAD
   const devCommit = "0123456789abcdef0123456789abcdef01234567";
 
   it.effect.each<{
@@ -711,25 +710,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const unsigned = yield* createBuildConfig(
           "mac",
           "zip",
-=======
-  it.effect("unpacks web fonts and device models for macOS differential updates", () =>
-    Effect.gen(function* () {
-      for (const [platform, target] of [
-        ["mac", "zip"],
-        ["linux", "AppImage"],
-        ["win", "nsis"],
-      ] as const) {
-        const config = yield* createBuildConfig(
-          platform,
-          target,
->>>>>>> 163c174803
           "1.2.3",
           false,
           false,
           undefined,
           undefined,
         );
-<<<<<<< HEAD
         const developerId = yield* createBuildConfig(
           "mac",
           "zip",
@@ -813,7 +799,25 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.notProperty(config, "mac");
       assert.notProperty(config[platform], "identity");
-=======
+    }),
+  );
+
+  it.effect("unpacks web fonts and device models for macOS differential updates", () =>
+    Effect.gen(function* () {
+      for (const [platform, target] of [
+        ["mac", "zip"],
+        ["linux", "AppImage"],
+        ["win", "nsis"],
+      ] as const) {
+        const config = yield* createBuildConfig(
+          platform,
+          target,
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
         const unpacked = (file: string) =>
           (config.asarUnpack as string[]).some((glob) => NodePath.matchesGlob(file, glob));
         for (const ext of ["otf", "ttf", "woff", "woff2", "glb"]) {
@@ -826,7 +830,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isFalse(unpacked("apps/server/dist/client/assets/main.js"));
         assert.isFalse(unpacked("node_modules/example/font.ttf"));
       }
->>>>>>> 163c174803
     }),
   );
 

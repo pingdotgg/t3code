@@ -1,5 +1,4 @@
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -184,11 +183,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-<<<<<<< HEAD
-      aria-label="RuCode home"
-=======
       aria-label={gt("RuCode home")}
->>>>>>> 163c174803
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -230,36 +225,23 @@ function SidebarUtilityItem({
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
-<<<<<<< HEAD
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <SidebarMenuButton
-              aria-label={count?.accessibleLabel ?? label}
-              onClick={onClick}
-              size={count ? "default" : "icon"}
-            >
-              {icon}
-              {count ? (
-                <span aria-hidden className="text-xs tabular-nums">
-                  {count.text}
-                </span>
-              ) : null}
-            </SidebarMenuButton>
-          }
-        />
-        <TooltipPopup side="top">{label}</TooltipPopup>
-      </Tooltip>
-=======
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+          <SidebarMenuButton
+            aria-label={count?.accessibleLabel ?? label}
+            onClick={onClick}
+            size={count ? "default" : "icon"}
+          >
             {icon}
+            {count ? (
+              <span aria-hidden className="text-xs tabular-nums">
+                {count.text}
+              </span>
+            ) : null}
           </SidebarMenuButton>
         }
         label={label}
       />
->>>>>>> 163c174803
     </SidebarMenuItem>
   );
 }
@@ -380,7 +362,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarUtilityItem
             icon={<LayoutDashboardIcon />}
-            label="Board"
+            label={gt("Board")}
             onClick={handleBoardClick}
           />
           <SidebarUtilityItem

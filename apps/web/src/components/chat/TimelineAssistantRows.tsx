@@ -13,20 +13,8 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-<<<<<<< HEAD
-import { checkpointFileTotals } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { ChangedFilesCard } from "./ChangedFilesTree";
-import { useFileContextMenuHandler } from "../../fileContextMenu";
-import {
-  readResponseSubagents,
-  useAssistantMessageText,
-  useProject,
-  useQuietThreadShell,
-} from "../../state/entities";
-import { useConfirmBlockMode } from "./confirmBlock/useConfirmBlockMode";
-=======
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
->>>>>>> 163c174803
+import { useConfirmBlockMode } from "./confirmBlock/useConfirmBlockMode";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -77,11 +65,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               }
               threadRef={ctx.threadRef ?? undefined}
               isStreaming={Boolean(row.message.streaming)}
-<<<<<<< HEAD
-              confirmBlock={confirmMode}
-=======
               streamingId={row.message.id}
->>>>>>> 163c174803
+              confirmBlock={confirmMode}
               lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
               skills={ctx.skills}
               headingLevelOffset={MESSAGE_HEADING_LEVEL}

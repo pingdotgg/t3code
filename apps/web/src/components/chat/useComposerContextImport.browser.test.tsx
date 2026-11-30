@@ -11,13 +11,10 @@ import {
   type SlackContextRecord,
   ComposerContextId,
   EnvironmentId,
-<<<<<<< HEAD
   MessageId,
+  RuntimeRequestId,
   SlackChannelId,
   SlackTs,
-=======
-  RuntimeRequestId,
->>>>>>> 163c174803
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";

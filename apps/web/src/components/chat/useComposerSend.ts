@@ -652,17 +652,6 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       // An answer's text and attachments live in the question's draft, apart from this one.
       if (
-<<<<<<< HEAD
-        sendCtx.images.length > 0 ||
-        sendCtx.files.length > 0 ||
-        filterTerminalContextsWithText(sendCtx.terminalContexts).length > 0 ||
-        sendCtx.previewAnnotations.length > 0 ||
-        sendCtx.reviewComments.length > 0 ||
-        sendCtx.threadContexts.length > 0 ||
-        sendCtx.environmentContexts.length > 0 ||
-        sendCtx.slackContexts.length > 0 ||
-        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo
-=======
         sendCtx.answeringPendingUserInput &&
         (replyTo !== null ||
           sendCtx.images.length > 0 ||
@@ -671,8 +660,8 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length > 0 ||
           sendCtx.reviewComments.length > 0 ||
           sendCtx.threadContexts.length > 0 ||
-          sendCtx.environmentContexts.length > 0)
->>>>>>> 163c174803
+          sendCtx.environmentContexts.length > 0 ||
+          sendCtx.slackContexts.length > 0)
       ) {
         toastManager.add(
           stackedThreadToast({

@@ -4,19 +4,16 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
-<<<<<<< HEAD
   PluginCardError,
   type PluginLiveState,
   type PluginRun,
   type PluginRunMessage,
   type PluginRunRole,
   type PluginRunSendInput,
-=======
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderUploadFeedbackError,
->>>>>>> 163c174803
   RunId,
   ThreadId,
   WS_METHODS,
@@ -27,23 +24,13 @@ import {
   type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-<<<<<<< HEAD
-import {
-  compileResolvedKeybindingsConfig,
-  mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
-=======
->>>>>>> 163c174803
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-<<<<<<< HEAD
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-=======
->>>>>>> 163c174803
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -1084,7 +1071,6 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await expect.element(mainEditor).toHaveTextContent("main draft");
 });
 
-<<<<<<< HEAD
 const RUN_AT = "2026-01-01T00:00:00.000Z";
 
 /** Opens the thread wide, with the inline details card closed: it takes the status card's slot. */
@@ -1245,22 +1231,10 @@ it("a pair's thread keeps the terminal guard until its run resolves, then stays 
   const driver = threadWithHistory("run-resolve-driver", 1);
   using _environment = installFakeEnvironment([driver]);
   using live = serveLiveState();
-=======
-it("a subagent tab shows its read-only bar under no header of its own", async () => {
-  const parent = threadWithHistory("subagent-parent", 1);
-  const subagent = {
-    ...threadWithHistory("subagent-child", 1),
-    providerSubagentOf: parent.id,
-    olderSettled: true as const,
-  };
-  await page.viewport(1400, 900);
-  using _environment = installFakeEnvironment([parent, subagent]);
->>>>>>> 163c174803
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-<<<<<<< HEAD
   await showRunStatusCard(driver.id);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${driver.id}`] }),
@@ -1314,6 +1288,93 @@ it("a subagent tab shows its read-only bar under no header of its own", async ()
   await expect.element(page.getByText(question)).toBeVisible();
 });
 
+it("a thread's terminal session holds Send only once its status settles, and a dropped take-over keeps the last known state", async () => {
+  const thread = threadWithHistory("cli-session-thread", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using live = serveLiveState();
+  const takeOvers: unknown[] = [];
+  using _takeOver = answerRpc(WS_METHODS.cliSessionsTakeOver, (input: unknown) => {
+    takeOvers.push(input);
+    // The reply is lost with the connection, so whether the server took over is unknown.
+    return Effect.interrupt;
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Ship it");
+  const submit = page.getByRole("button", { name: "Submit message" });
+  const heldSend = page.getByRole("button", { name: "Open in a terminal", exact: true });
+
+  // Loading: nothing is known yet, so nothing is held.
+  await expect.element(submit).toBeEnabled();
+  expect(page.getByText(/^Open in a terminal/).query()).toBeNull();
+
+  await live.push(liveState({ cliSessions: [] }));
+  await expect.element(submit).toBeEnabled();
+  expect(page.getByText(/^Open in a terminal/).query()).toBeNull();
+
+  await live.push(
+    liveState({
+      cliSessions: [
+        {
+          threadId: thread.id,
+          sessionId: "cli-session",
+          owner: "terminal",
+          status: "idle",
+          name: null,
+          inTmux: true,
+          backgroundWorkKept: false,
+        },
+      ],
+    }),
+  );
+  await expect.element(page.getByText("Open in a terminal · idle")).toBeVisible();
+  await expect.element(heldSend).toBeDisabled();
+
+  await page.getByRole("button", { name: "Take over" }).click();
+  await vi.waitFor(() => expect(takeOvers).toEqual([{ threadId: thread.id }]));
+  await live.fail();
+  await expect.element(page.getByRole("button", { name: "Take over" })).toBeEnabled();
+  await expect.element(page.getByText("Open in a terminal · idle")).toBeVisible();
+  await expect.element(heldSend).toBeDisabled();
+});
+
+it("a terminal-session status that fails to load holds nothing", async () => {
+  const thread = threadWithHistory("cli-session-failed", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using live = serveLiveState();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await live.fail();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Ship it");
+
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeEnabled();
+  expect(page.getByText(/^Open in a terminal/).query()).toBeNull();
+});
+
 it("an earlier driver session shows the run's chrome and sent messages, and other threads stay plain", async () => {
   const earlier = threadWithHistory("run-chrome-driver-1", 1);
   const quiet = threadWithHistory("run-chrome-quiet", 1);
@@ -1321,86 +1382,19 @@ it("an earlier driver session shows the run's chrome and sent messages, and othe
   const current = ThreadId.make("run-chrome-driver-2");
   using _environment = installFakeEnvironment([earlier, quiet, unrelated]);
   using live = serveLiveState();
-=======
-  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
-  useRightPanelStore.getState().openThread(parentRef, subagent.id);
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
-  );
-  await router.load();
-  await using screen = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  const pane = screen.getByTestId("side-thread-pane");
-  // No header of its own: the tab names it, and only a side chat has actions to put in one.
-  await expect.element(pane.getByRole("heading", { name: subagent.title })).not.toBeInTheDocument();
-  await expect.element(pane.getByText("Runs on its own")).toBeVisible();
-  await expect.element(pane.getByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("textbox", { name: `Message ${subagent.title}`, exact: true }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true }))
-    .toBeVisible();
-});
-
-it("/feedback with a pending reply runs as feedback and keeps the reply when the upload fails", async () => {
-  const history = threadWithHistory("feedback-reply", 1);
-  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
-  // Without an active provider thread, `/feedback` asks for a first message instead.
-  const providerThread: OrchestrationV2ProviderThread = {
-    id: ProviderThreadId.make("provider-thread-feedback"),
-    driver: ProviderDriverKind.make("codex"),
-    providerInstanceId: ProviderInstanceId.make("codex"),
-    providerSessionId: null,
-    appThreadId: history.id,
-    ownerNodeId: null,
-    nativeThreadRef: null,
-    nativeConversationHeadRef: null,
-    status: "idle",
-    firstRunOrdinal: 1,
-    lastRunOrdinal: 1,
-    handoffIds: [],
-    forkedFrom: null,
-    pendingBackgroundTasks: [],
-    contextUsage: null,
-    nativeMetadata: null,
-    goal: null,
-    createdAt: at,
-    updatedAt: at,
-  };
-  const thread = { ...history, providerThreads: [providerThread] };
-  // The upload queues behind the thread's visit command, which must be answered.
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  const uploads: ProviderUploadFeedbackInput[] = [];
-  using _upload = answerRpc(
-    WS_METHODS.providerUploadFeedback,
-    (input: ProviderUploadFeedbackInput) => {
-      uploads.push(input);
-      return Effect.fail(new ProviderUploadFeedbackError({ threadId: input.threadId }));
-    },
-  );
->>>>>>> 163c174803
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-<<<<<<< HEAD
   await showRunStatusCard(earlier.id);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${earlier.id}`] }),
-=======
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
->>>>>>> 163c174803
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
-<<<<<<< HEAD
   await live.push(
     liveState({
       runs: [
@@ -1506,58 +1500,19 @@ it("Message supervisor and Reply address the supervisor and focus the composer",
   const driver = threadWithHistory("run-reply-driver", 1);
   using _environment = installFakeEnvironment([driver]);
   using live = serveLiveState();
-=======
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await page.getByRole("button", { name: "Reply to this response" }).first().click();
-  const replyBar = page.getByText("Replying to", { exact: true });
-  await expect.element(replyBar).toBeVisible();
-  const running = { ...thread.runs[0]!, status: "running" as const, completedAt: null };
-  await act(() => emitThreadEvent(thread.id, { type: "run.updated", payload: running }));
-  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
-
-  const editor = page.getByTestId("composer-editor");
-  await userEvent.click(editor);
-  await insertText("/feedback slow");
-  // Pressing it runs feedback, so it does not offer to steer the running turn.
-  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
-  await userEvent.keyboard("{Enter}");
-
-  await vi.waitFor(() => expect(uploads).toEqual([{ threadId: thread.id, reason: "slow" }]));
-  await expect
-    .element(page.getByText("Could not send feedback to OpenAI", { exact: false }).first())
-    .toBeVisible();
-  await expect.element(replyBar).toBeVisible();
-  expect(editor.element().textContent).toBe("");
-});
-
-it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
-  await page.viewport(1400, 900);
-  const thread = threadWithHistory("side-attachments", 1);
-  let holdFork = false;
-  using _environment = installFakeEnvironment([thread], {
-    acceptCommands: true,
-    holdCommand: (command) => holdFork && command.type === "thread.fork",
-  });
->>>>>>> 163c174803
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-<<<<<<< HEAD
   await showRunStatusCard(driver.id);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${driver.id}`] }),
-=======
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
->>>>>>> 163c174803
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
-<<<<<<< HEAD
   const question = "Should the migration run before the deploy?";
   await live.push(
     liveState({
@@ -1797,7 +1752,135 @@ it("a device awaiting approval keeps its environment banner in the run view", as
   await expect.element(page.getByText(/is waiting to approve this device$/)).toBeVisible();
   expect(readEnvironment(ENVIRONMENT_ID)?.connection.awaitingApproval).toBe(true);
   expect(runHeader()).not.toBeNull();
-=======
+});
+
+it("a subagent tab shows its read-only bar under no header of its own", async () => {
+  const parent = threadWithHistory("subagent-parent", 1);
+  const subagent = {
+    ...threadWithHistory("subagent-child", 1),
+    providerSubagentOf: parent.id,
+    olderSettled: true as const,
+  };
+  await page.viewport(1400, 900);
+  using _environment = installFakeEnvironment([parent, subagent]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  useRightPanelStore.getState().openThread(parentRef, subagent.id);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const pane = screen.getByTestId("side-thread-pane");
+  // No header of its own: the tab names it, and only a side chat has actions to put in one.
+  await expect.element(pane.getByRole("heading", { name: subagent.title })).not.toBeInTheDocument();
+  await expect.element(pane.getByText("Runs on its own")).toBeVisible();
+  await expect.element(pane.getByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${subagent.title}`, exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true }))
+    .toBeVisible();
+});
+
+it("/feedback with a pending reply runs as feedback and keeps the reply when the upload fails", async () => {
+  const history = threadWithHistory("feedback-reply", 1);
+  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+  // Without an active provider thread, `/feedback` asks for a first message instead.
+  const providerThread: OrchestrationV2ProviderThread = {
+    id: ProviderThreadId.make("provider-thread-feedback"),
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerSessionId: null,
+    appThreadId: history.id,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    pendingBackgroundTasks: [],
+    contextUsage: null,
+    nativeMetadata: null,
+    goal: null,
+    createdAt: at,
+    updatedAt: at,
+  };
+  const thread = { ...history, providerThreads: [providerThread] };
+  // The upload queues behind the thread's visit command, which must be answered.
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const uploads: ProviderUploadFeedbackInput[] = [];
+  using _upload = answerRpc(
+    WS_METHODS.providerUploadFeedback,
+    (input: ProviderUploadFeedbackInput) => {
+      uploads.push(input);
+      return Effect.fail(new ProviderUploadFeedbackError({ threadId: input.threadId }));
+    },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Reply to this response" }).first().click();
+  const replyBar = page.getByText("Replying to", { exact: true });
+  await expect.element(replyBar).toBeVisible();
+  const running = { ...thread.runs[0]!, status: "running" as const, completedAt: null };
+  await act(() => emitThreadEvent(thread.id, { type: "run.updated", payload: running }));
+  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("/feedback slow");
+  // Pressing it runs feedback, so it does not offer to steer the running turn.
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(uploads).toEqual([{ threadId: thread.id, reason: "slow" }]));
+  await expect
+    .element(page.getByText("Could not send feedback to OpenAI", { exact: false }).first())
+    .toBeVisible();
+  await expect.element(replyBar).toBeVisible();
+  expect(editor.element().textContent).toBe("");
+});
+
+it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("side-attachments", 1);
+  let holdFork = false;
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => holdFork && command.type === "thread.fork",
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
   using _uploads = acceptAttachmentUploads();
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
@@ -2111,5 +2194,4 @@ it("picking /clear while editing a queued message does not arm a fresh session",
   await expect
     .element(page.getByText("Your next message starts a fresh session"))
     .not.toBeInTheDocument();
->>>>>>> 163c174803
 });

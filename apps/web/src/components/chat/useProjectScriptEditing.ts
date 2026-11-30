@@ -1,10 +1,7 @@
-<<<<<<< HEAD
 import { useAtomValue } from "@effect/atom-react";
-=======
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
->>>>>>> 163c174803
 import type {
   KeybindingCommand,
   ProjectId,
@@ -25,11 +22,7 @@ import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-<<<<<<< HEAD
 import { useRef, useState } from "react";
-=======
-import { useRef } from "react";
->>>>>>> 163c174803
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   decodeProjectScriptKeybindingRule,
@@ -99,7 +92,7 @@ export function useProjectScriptEditing(input: {
   const available =
     project !== null &&
     canSuggest &&
-    resolveProjectSettings(settings, project.id).settings.suggestProjectActions;
+    resolveProjectSettings(input.settings, project.id).settings.suggestProjectActions;
   const autoAttempts = useRef(new Set<ProjectId>());
   const pendingSuggestions = useRef(new Set<ProjectId>());
   const [attemptedProjects, setAttemptedProjects] = useState(() => new Set<ProjectId>());
@@ -395,8 +388,10 @@ export function useProjectScriptEditing(input: {
             (other) => other.environmentId === environmentId && other.id === projectId,
           );
     if (!target) return AsyncResult.success(undefined);
-    const current = target === project ? scripts : resolveProjectScripts(settings, target);
+    const settings = latestSettings();
+    const current = resolveProjectScripts(settings, target);
     return persistProjectScripts({
+      settings,
       projectId,
       projectCwd: target.workspaceRoot,
       previousScripts: current,
@@ -412,16 +407,10 @@ export function useProjectScriptEditing(input: {
     suggesting: project !== null && suggestingProjects.has(project.id),
     autoAttempted: project !== null && attemptedProjects.has(project.id),
     suggest: useStableCallback(suggest),
-    undo: useStableCallback(undo),
+    undo: useStableCallback((...args: Parameters<typeof undo>) => enqueue(() => undo(...args))),
   };
 
   return {
-<<<<<<< HEAD
-    saveProjectScript: useStableCallback(saveProjectScript),
-    updateProjectScript: useStableCallback(updateProjectScript),
-    deleteProjectScript: useStableCallback(deleteProjectScript),
-    projectActionSuggestions,
-=======
     saveProjectScript: useStableCallback((...args: Parameters<typeof saveProjectScript>) =>
       enqueue(() => saveProjectScript(...args)),
     ),
@@ -431,6 +420,6 @@ export function useProjectScriptEditing(input: {
     deleteProjectScript: useStableCallback((...args: Parameters<typeof deleteProjectScript>) =>
       enqueue(() => deleteProjectScript(...args)),
     ),
->>>>>>> 163c174803
+    projectActionSuggestions,
   };
 }

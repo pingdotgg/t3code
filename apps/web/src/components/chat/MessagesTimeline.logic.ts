@@ -80,16 +80,12 @@ import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import {
-<<<<<<< HEAD
   cardPresence,
   cardRendersAsLine,
   type CardPresence,
 } from "../../pluginCards/core/cardPresence.logic";
 import {
-  collectToolFilePaths,
-=======
   dynamicToolTitle,
->>>>>>> 163c174803
   formatReadToolLabel,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
@@ -223,34 +219,6 @@ export function workEntryDisplayLabel(
   return `${heading.charAt(0).toUpperCase()}${heading.slice(1)}`;
 }
 
-<<<<<<< HEAD
-export function threadReadTargetId(entry: Pick<WorkLogEntry, "structuredPayload">) {
-  const item = entry.structuredPayload;
-  if (item?.type !== "dynamic_tool") return null;
-  if (resolveT3McpToolDefinition(item.toolName)?.summaryAction !== "thread-read") return null;
-  const input = item.input;
-  const threadId =
-    input !== null && typeof input === "object" && "threadId" in input ? input.threadId : null;
-  return typeof threadId === "string" && threadId.trim().length > 0 ? threadId.trim() : null;
-}
-
-const THREAD_READ_OBJECT = " a RuCode thread";
-
-export function threadReadTargetTitle(
-  shell: Pick<ThreadShell, "title" | "archivedAt" | "deletedAt"> | null,
-) {
-  if (!shell || shell.archivedAt !== null || shell.deletedAt !== null) return null;
-  return shell.title.trim() || null;
-}
-
-export function threadReadLabelPrefix(label: string) {
-  return label.endsWith(THREAD_READ_OBJECT)
-    ? `${label.slice(0, -THREAD_READ_OBJECT.length)} thread`
-    : null;
-}
-
-=======
->>>>>>> 163c174803
 export function workEntryReadOutput(
   entry: Pick<
     WorkLogEntry,
@@ -1675,29 +1643,6 @@ function deriveTimelineTurnFolds(
   });
 }
 
-<<<<<<< HEAD
-export function deriveMessagesTimelineRows(input: {
-  timelineEntries: ReadonlyArray<TimelineEntry>;
-  pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
-  latestRun?: TimelineLatestRun | null;
-  runningRunId?: RunId | null;
-  expandedRunIds?: ReadonlySet<RunId>;
-  expandedAttemptIds?: ReadonlySet<RunAttemptId>;
-  expandedWorkGroupIds?: ReadonlySet<string>;
-  isWorking: boolean;
-  /** Native subagent work has no app run; runless entries form the live response. */
-  runlessWorkActive?: boolean;
-  activeTurnStartedAt?: string | null;
-  turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
-  supportsConversationRollback: boolean;
-  threadStartCheckpointAvailable?: boolean;
-  availableRevertTurnCounts?: ReadonlySet<number> | undefined;
-  worktreeSetup?: WorktreeSetupSnapshot | null;
-  toolCallVisibility?: ToolCallVisibility;
-  revealedMessageId?: MessageId | null;
-  pluginCards?: ReadonlyArray<PluginCard>;
-}): MessagesTimelineRow[] {
-=======
 export function deriveMessagesTimelineRows(
   input: {
     timelineEntries: ReadonlyArray<TimelineEntry>;
@@ -1720,10 +1665,10 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    pluginCards?: ReadonlyArray<PluginCard>;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
->>>>>>> 163c174803
   const timelineEntries = timelineRowEntries(input);
   const { anchoredCards, timeCards } = placePluginCards(
     input.pluginCards,
@@ -3043,15 +2988,11 @@ export function deriveMessagesTimelineRowsWithState(
   return {
     input,
     rows:
-<<<<<<< HEAD
       (previous === null
         ? null
         : (replacePluginCardRows(input, previous) ??
-          replaceStreamingMessageRows(input, previous))) ?? deriveMessagesTimelineRows(input),
-=======
-      (previous === null ? null : replaceStreamingMessageRows(input, previous)) ??
+          replaceStreamingMessageRows(input, previous))) ??
       deriveMessagesTimelineRows(input, resolve),
->>>>>>> 163c174803
   };
 }
 

@@ -576,12 +576,8 @@ const session: EnvironmentConnectionLease["session"] = {
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
-<<<<<<< HEAD
-  closed: Effect.suspend(() => Deferred.await(sessionLost)),
-=======
   awaitingReply: Effect.succeed(false),
-  closed: Effect.never,
->>>>>>> 163c174803
+  closed: Effect.suspend(() => Deferred.await(sessionLost)),
 };
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
@@ -728,7 +724,6 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
   };
 }
 
-<<<<<<< HEAD
 /**
  * Ends the live session and refuses reconnects as blocked, which the app shows as offline, until
  * restored. A blocked connection waits for a retry, so after `restore` something must ask for one.
@@ -760,8 +755,6 @@ export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);
 }
 
-=======
->>>>>>> 163c174803
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
 export async function emitThreadEvent(
   threadId: ThreadId,

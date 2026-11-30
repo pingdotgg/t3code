@@ -23,20 +23,10 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
-<<<<<<< HEAD
-        <span
-          className="flex items-baseline gap-1.5 text-lg font-medium tracking-tight"
-          role="img"
-          aria-label="RuCode"
-        >
-          <T3Wordmark className="h-[1.32cap] w-auto shrink-0 text-foreground" aria-hidden />
-          <span>Code</span>
-=======
         <span className="flex items-baseline gap-1.5" role="img" aria-label="RuCode">
           <T3Wordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
           <span className="text-lg font-medium tracking-tight">Code</span>
->>>>>>> 163c174803
         </span>
         {context ? <span className="text-sm">{context}</span> : null}
       </div>

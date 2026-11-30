@@ -400,32 +400,46 @@ describe("isCiEnvironment", () => {
 });
 
 describe("isRelayTracingEnabled", () => {
-<<<<<<< HEAD
+  it.each(["", " ", "false", "0", "no", "off", "n", "-1", "2", "maybe"])(
+    "keeps tracing off when the telemetry flag is %j",
+    (value) => {
+      assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ T3CODE_TELEMETRY_ENABLED: value }));
+    },
+  );
+
+  it.each(["1", "true", "yes", "on", "y", " TrUe "])(
+    "keeps tracing off with DO_NOT_TRACK=%j even when telemetry is on",
+    (value) => {
+      assert.isFalse(
+        OtelEnvironment.isRelayTracingEnabled({
+          T3CODE_TELEMETRY_ENABLED: "1",
+          DO_NOT_TRACK: value,
+        }),
+      );
+    },
+  );
+
+  it.each(["", " ", "0", "false", "no", "off", "n", "-1", "2", "maybe"])(
+    "allows explicitly enabled tracing when DO_NOT_TRACK=%j",
+    (value) => {
+      assert.isTrue(
+        OtelEnvironment.isRelayTracingEnabled({
+          T3CODE_TELEMETRY_ENABLED: "1",
+          DO_NOT_TRACK: value,
+        }),
+      );
+    },
+  );
+
   it("defaults off and respects the T3CODE SDK override of the standard kill switch", () => {
     const optedIn = { T3CODE_TELEMETRY_ENABLED: "true" };
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({}));
+    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "1" }));
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ OTEL_SDK_DISABLED: "false" }));
     assert.isTrue(OtelEnvironment.isRelayTracingEnabled(optedIn));
     assert.isFalse(
       OtelEnvironment.isRelayTracingEnabled({ ...optedIn, OTEL_SDK_DISABLED: "true" }),
     );
-=======
-  it("turns off for DO_NOT_TRACK, even when T3 telemetry is on", () => {
-    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "1" }));
-    assert.isFalse(
-      OtelEnvironment.isRelayTracingEnabled({
-        DO_NOT_TRACK: "true",
-        T3CODE_TELEMETRY_ENABLED: "1",
-      }),
-    );
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "0" }));
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "" }));
-  });
-
-  it("defaults on and respects the T3CODE SDK override of the standard kill switch", () => {
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({}));
-    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ OTEL_SDK_DISABLED: "true" }));
->>>>>>> 163c174803
     assert.isTrue(
       OtelEnvironment.isRelayTracingEnabled({
         ...optedIn,

@@ -6250,7 +6250,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
-<<<<<<< HEAD
   const dispatchExternalHistoryAppend = Effect.fn("orchestrationV2.dispatch.externalHistoryAppend")(
     function* (
       command: Extract<
@@ -6381,7 +6380,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     return Effect.void;
   };
-=======
   // A turn keeps the modes it started with, so a thread lowered since can hold a broader one.
   // A turn that recorded none is taken as unrestricted.
   const turnStartedModes = (
@@ -6405,7 +6403,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }) !== undefined
     );
   });
->>>>>>> 163c174803
 
   const refuseAboveDispatchModeLimit = Effect.fn("orchestrationV2.dispatch.refuseAboveModeLimit")(
     function* (
@@ -9029,12 +9026,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nativeThreadId: `pending:${runId}`,
         });
       const legacyImportHandoff = shouldPrepareLegacyImportHandoff({
-<<<<<<< HEAD
-        hasNativeHistory: (reusableProviderThread?.nativeThreadRef ?? null) !== null,
-=======
         hasNativeHistory:
           activeProviderThread !== undefined && activeProviderThread.nativeThreadRef !== null,
->>>>>>> 163c174803
         historyOrigin: projection.thread.historyOrigin,
         hasCompletedRun: latestCompletedRun !== undefined,
         legacyImportItemCount: legacyImportItems.length,

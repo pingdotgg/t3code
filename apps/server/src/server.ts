@@ -659,11 +659,6 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   }),
 );
 
-<<<<<<< HEAD
-// The orchestrator, turn start and the effect worker's fibers read the holds at construction.
-const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
-  Layer.provide(CliSessionSync.layerHolds),
-=======
 const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -678,7 +673,9 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+// The orchestrator, turn start and the effect worker's fibers read the holds at construction.
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(CliSessionSync.layerHolds),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -686,7 +683,6 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(RuntimeLayer.layerProjectService),
     ),
   ),
->>>>>>> 163c174803
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
@@ -785,16 +781,12 @@ const layerCliSessions = Layer.mergeAll(
 ).pipe(Layer.provide(layerClaudeSessionRegistry));
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-<<<<<<< HEAD
   AgentAwarenessRelay.layer.pipe(Layer.provide(layerPluginCards)),
   layerCliSessions,
   CodexSessionSync.layer.pipe(
     Layer.provide(Layer.mergeAll(RuntimeLayer.layerEventSink, ProjectionStoreV2.layer)),
   ),
-=======
-  AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
->>>>>>> 163c174803
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,

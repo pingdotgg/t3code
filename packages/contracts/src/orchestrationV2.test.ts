@@ -3,22 +3,15 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import {
-<<<<<<< HEAD
-  MessageId,
-  NodeId,
-  RunAttemptId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  TurnItemId,
-=======
   EnvironmentId,
+  MessageId,
   NodeId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
->>>>>>> 163c174803
+  TurnItemId,
 } from "./index.ts";
 import {
   latestProviderTurnForAttempt,
@@ -37,6 +30,7 @@ import {
   OrchestrationV2TurnItemJson,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
+import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
@@ -57,6 +51,56 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
+  it.each([
+    "pluginCards.subscribeThread",
+    "pluginCards.subscribeLive",
+    "pluginCards.subscribeInitiative",
+    "pluginCards.answerDecision",
+    "pluginCards.runAction",
+    "pluginCards.readAsset",
+    "pluginCards.sendRunMessage",
+    "pluginCards.cancelRunMessage",
+    "pluginCards.retryRunMessage",
+    "pluginCards.dropInitiative",
+    "pluginCards.closePair",
+    "pluginCards.refreshDispatchReadiness",
+    "pluginCards.listRunSessions",
+    "iter8.subscribeReview",
+    "iter8.createNote",
+    "iter8.updateNote",
+    "iter8.deleteNote",
+    "iter8.sendRound",
+    "cliSessions.takeOver",
+    "cliSessions.continueInTerminal",
+    "slack.subscribe",
+    "slack.refreshStatus",
+    "slack.listConversations",
+    "slack.search",
+    "slack.readConversation",
+    "slack.markSeen",
+    "slack.markUnseen",
+    "slack.dismiss",
+    "slack.undismiss",
+    "agentFeedback.answerRequest",
+    "peerLinks.list",
+    "peerLinks.names",
+    "peerLinks.link",
+    "peerLinks.unlink",
+    "peerLinks.answerRequest",
+    "peerLinks.subscribeThread",
+    "peerLinks.threadHistoryPage",
+    "peerLinks.threadItem",
+    "peerLinks.pairClient",
+    "peerLinks.pairLink",
+    "threadHandoff.options",
+    "threadHandoff.start",
+    "threadHandoff.cancel",
+    "threadHandoff.adopt",
+  ])("registers %s in the WebSocket RPC group", (method) => {
+    expect(Object.values(WS_METHODS)).toContain(method);
+    expect(WsRpcGroup.requests.has(method)).toBe(true);
+  });
+
   it("preserves trailing spaces in file search result paths on the wire", () => {
     const codec = Schema.toCodecJson(OrchestrationV2FileSearchResult);
     const result = { fileName: "docs/Release notes.md ", line: 3 };

@@ -45,10 +45,7 @@ import {
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
-<<<<<<< HEAD
-=======
-import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
->>>>>>> 163c174803
+import { formatShortcutKeyParts } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -99,7 +96,6 @@ import {
   type KeybindingRow,
   type WhenVariableOption,
   unknownWhenVariables,
-  shortcutToKeybindingInput,
   whenAstToExpression,
   whenNodeRemoveLabel,
 } from "./KeybindingsSettings.logic";
@@ -110,48 +106,12 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-<<<<<<< HEAD
-function KeybindingPill({ value }: { value: string }) {
-  const isMac = navigator.platform.toLowerCase().includes("mac");
-  // Keys dedupe repeated parts; a literal "+" in a shortcut splits into empty strings.
-  const seenParts = new Map<string, number>();
-  const parts = value.split("+").map((part) => {
-    const seen = seenParts.get(part) ?? 0;
-    seenParts.set(part, seen + 1);
-    return { part, key: seen === 0 ? part : `${part}-${seen}` };
-  });
-  return (
-    <KbdGroup>
-      {parts.map(({ part, key }) => (
-        <Kbd key={key}>
-          {part === "mod"
-            ? isMac
-              ? "⌘"
-              : "Ctrl"
-            : part === "shift"
-              ? "⇧"
-              : part === "alt"
-                ? isMac
-                  ? "⌥"
-                  : "Alt"
-                : part === "ctrl"
-                  ? isMac
-                    ? "⌃"
-                    : "Ctrl"
-                  : part === "space"
-                    ? "Space"
-                    : part.length === 1
-                      ? part.toUpperCase()
-                      : part}
-        </Kbd>
-=======
 function KeybindingPill({ shortcut }: { shortcut: KeybindingShortcut }) {
   const parts = formatShortcutKeyParts(shortcut);
   return (
     <KbdGroup>
       {parts.map((part, index) => (
         <Kbd key={index === parts.length - 1 ? "key" : part}>{part}</Kbd>
->>>>>>> 163c174803
       ))}
     </KbdGroup>
   );
@@ -306,15 +266,10 @@ function UnknownWhenVariableWarning({
 
   return (
     <WarningTooltipIcon label={label} focusable={focusable} className="size-4.5">
-<<<<<<< HEAD
-      RuCode does not recognize this condition yet. It can still be saved, but it may not match
-      unless the runtime provides it.
-=======
       <T>
         RuCode does not recognize this condition yet. It can still be saved, but it may not match
         unless the runtime provides it.
       </T>
->>>>>>> 163c174803
     </WarningTooltipIcon>
   );
 }
@@ -952,33 +907,26 @@ function KeybindingKeyControl({
           ref={pillRef}
           type="button"
           onClick={() => setDraft({ isRecording: true })}
-<<<<<<< HEAD
-          aria-label={`Edit shortcut for ${commandLabel(row.command)}: ${keybindingRowShortcutLabel(row)}`}
-=======
           aria-label={gt("Edit shortcut for {command}: {shortcut}", {
             command: commandLabel(row.command, m),
             shortcut: row.isUnassigned
               ? gt("Unassigned", { $context: "keyboard shortcut with no key assigned" })
-              : formatShortcutLabel(row.binding.shortcut),
+              : keybindingRowShortcutLabel(row),
           })}
->>>>>>> 163c174803
           className={cn(
             "inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24",
             pillClassName,
           )}
         >
           {row.isUnassigned ? (
-<<<<<<< HEAD
-            <span className="text-sm text-muted-foreground">Unassigned</span>
-          ) : row.prefixShortcut ? (
-            <span className="inline-flex items-center gap-1">
-              <KeybindingPill value={shortcutToKeybindingInput(row.prefixShortcut)} />
-              <span className="text-sm text-muted-foreground">,</span>
-              <KeybindingPill value={row.key} />
-=======
             <span className="text-sm text-muted-foreground">
               <T context="keyboard shortcut with no key assigned">Unassigned</T>
->>>>>>> 163c174803
+            </span>
+          ) : row.prefixShortcut ? (
+            <span className="inline-flex items-center gap-1">
+              <KeybindingPill shortcut={row.prefixShortcut} />
+              <span className="text-sm text-muted-foreground">,</span>
+              <KeybindingPill shortcut={row.binding.shortcut} />
             </span>
           ) : (
             <KeybindingPill shortcut={row.binding.shortcut} />

@@ -40,12 +40,9 @@ import {
   deriveMessagesTimelineRowsWithState,
   isTimelineMinimapTurnVisible,
   resolveAssistantMessageCopyState,
-<<<<<<< HEAD
+  resolveTimelineMinimapHitStrip,
   sameRowsInput,
   timelineEntryStartsResponse,
-=======
-  resolveTimelineMinimapHitStrip,
->>>>>>> 163c174803
   type MessagesTimelineRow,
   workEntryDisplayLabel,
   workEntryReadOutput,
@@ -5393,7 +5390,6 @@ describe("isTimelineMinimapTurnVisible", () => {
   });
 });
 
-<<<<<<< HEAD
 describe("plugin card rows", () => {
   const threadId = ThreadId.make("card-thread");
   const runId = RunId.make("card-run");
@@ -5821,7 +5817,8 @@ describe("plugin card rows", () => {
       ).toEqual(["live-assistant"]);
     },
   );
-=======
+});
+
 describe("workEntryReadOutput", () => {
   it("joins relative paths to the workspace root but keeps home paths as written", () => {
     expect(
@@ -5870,5 +5867,4 @@ it("updates cached rows whose spacing or setup handoff changed without new conte
     cached,
   );
   expect(next.result).toEqual([{ ...setup, embedded: true }, settledWorking]);
->>>>>>> 163c174803
 });

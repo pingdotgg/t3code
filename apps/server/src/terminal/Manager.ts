@@ -1796,10 +1796,6 @@ function createTerminalSpawnEnv(
       );
     }
   }
-<<<<<<< HEAD
-  // Names the chat for processes started here, as an agent's environment does.
-=======
->>>>>>> 163c174803
   spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
@@ -2969,13 +2965,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     index = 0,
     lastError: PtyAdapter.PtySpawnError | Cause.TimeoutError | null = null,
   ): Effect.fn.Return<
-<<<<<<< HEAD
     { process: HostedPtyProcess; shell: string; shellLabel: string },
-    PtyAdapter.PtySpawnError
-=======
-    { process: PtyAdapter.PtyProcess; shell: string; shellLabel: string },
     PtyAdapter.PtySpawnError | Cause.TimeoutError
->>>>>>> 163c174803
   > {
     const candidate = shellCandidates[index];
     if (!candidate) {
@@ -3779,6 +3770,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         pendingRerun: null,
       };
 
+      const restorable = yield* sessionHost.restorableCommand({
+        threadId: input.threadId,
+        terminalId,
+      });
       const createdSession = session;
       // Once the session is visible as starting, finish startup even if the opener disconnects.
       yield* modifyManagerState((state) => {
@@ -3786,25 +3781,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         sessions.set(sessionKey, createdSession);
         closedSessionKeys.delete(sessionKey);
         return [undefined, { ...state, sessions }] as const;
-<<<<<<< HEAD
-      });
-
-      yield* evictInactiveSessionsIfNeeded();
-      const restorable = yield* sessionHost.restorableCommand({
-        threadId: input.threadId,
-        terminalId,
-      });
-      yield* startSession(
-        session,
-        {
-          cwd: input.cwd,
-          ...(input.worktreePath !== undefined ? { worktreePath: input.worktreePath } : {}),
-          cols,
-          rows,
-          ...(Option.isSome(restorable) ? { restore: restorable.value } : {}),
-        },
-        "started",
-=======
       }).pipe(
         Effect.andThen(() =>
           startSession(
@@ -3814,12 +3790,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               ...(input.worktreePath !== undefined ? { worktreePath: input.worktreePath } : {}),
               cols,
               rows,
+              ...(Option.isSome(restorable) ? { restore: restorable.value } : {}),
             },
             "started",
           ),
         ),
         Effect.uninterruptible,
->>>>>>> 163c174803
       );
       return session;
     }
@@ -3960,7 +3936,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return snapshot(session, input.supportsSnapshotSequenceState);
   });
 
-  const listMetadata = readManagerState.pipe(
+  const listMetadata = Deferred.await(adoptionDone).pipe(
+    Effect.andThen(readManagerState),
     Effect.map((state) =>
       [...state.sessions.values()]
         .map(summary)
@@ -4257,63 +4234,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         };
       }),
     );
-<<<<<<< HEAD
-  };
-
-  const offerMetadataEvent = (
-    listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
-    event: TerminalEvent,
-  ) =>
-    metadataEventFromTerminalEvent(event).pipe(
-      Effect.flatMap((metadataEvent) => (metadataEvent ? listener(metadataEvent) : Effect.void)),
-    );
-
-  const subscribeMetadata: TerminalManager["Service"]["subscribeMetadata"] = (listener) => {
-    let unsubscribe: (() => void) | null = null;
-
-    return Effect.gen(function* () {
-      yield* Deferred.await(adoptionDone);
-      const bufferedEvents: TerminalEvent[] = [];
-      let deliverLive = false;
-
-      unsubscribe = yield* subscribe((event) => {
-        if (!deliverLive) {
-          bufferedEvents.push(event);
-          return Effect.void;
-        }
-
-        return offerMetadataEvent(listener, event);
-      });
-
-      const terminals = yield* readAllTerminalMetadata();
-      yield* listener({
-        type: "snapshot",
-        terminals,
-      });
-
-      for (const event of bufferedEvents) {
-        yield* offerMetadataEvent(listener, event);
-      }
-
-      deliverLive = true;
-      return () => {
-        unsubscribe?.();
-        unsubscribe = null;
-      };
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.flatMap(
-          Effect.sync(() => {
-            unsubscribe?.();
-            unsubscribe = null;
-          }),
-          () => Effect.failCause(cause),
-        ),
-      ),
-    );
-  };
-=======
->>>>>>> 163c174803
 
   const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
     function* (input, viewerId) {
@@ -4343,36 +4263,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
         return;
       }
-<<<<<<< HEAD
-      session.inputCount += 1;
-      let data = input.data;
-      let binary = input.binary;
-      if (input.reply !== true) {
-        const rerun = session.pendingRerun;
-        session.pendingRerun = null;
-        // Script runners share the input path and submit text with its Enter in the same write.
-        const submittedCommand = !binary && data.endsWith("\r") && /^[^\x00-\x1f\x7f]/.test(data);
-        if (rerun !== null && !submittedCommand) {
-          // The key that answers the prompt is not shell input.
-          if (data === "\x03") return;
-          data = rerunInput(rerun, session.cwd);
-          binary = false;
-          session.pendingCommandLine = rerun.line;
-        } else {
-          session.pendingCommandLine = wholeCommandLine(data);
-        }
-      }
-      yield* Effect.try({
-        try: () => process.write(PtyAdapter.ptyInput(data, binary)),
-        catch: (cause) =>
-          new TerminalWriteError({
-            threadId: input.threadId,
-            terminalId,
-            terminalPid: process.pid,
-            cause,
-          }),
-      });
-=======
       const writeError = (cause: unknown) =>
         new TerminalWriteError({
           threadId: input.threadId,
@@ -4431,8 +4321,29 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         }
         active = activePastes.get(process);
       }
+      let data = input.data;
+      let binary = input.binary;
+      if (input.reply !== true) {
+        const rerun = session.pendingRerun;
+        session.pendingRerun = null;
+        session.pendingCommandLine = null;
+        // A paste reaches the shell as sent: it neither answers the restore prompt nor is a typed line.
+        if (phase === undefined) {
+          // Script runners share the input path and submit text with its Enter in the same write.
+          const submittedCommand = !binary && data.endsWith("\r") && /^[^\x00-\x1f\x7f]/.test(data);
+          if (rerun !== null && !submittedCommand) {
+            // The key that answers the prompt is not shell input.
+            if (data === "\x03") return;
+            data = rerunInput(rerun, session.cwd);
+            binary = false;
+            session.pendingCommandLine = rerun.line;
+          } else {
+            session.pendingCommandLine = wholeCommandLine(data);
+          }
+        }
+      }
       if (phase !== "start" || viewerId === undefined) {
-        return yield* writeData(input.data, input.binary);
+        return yield* writeData(data, binary);
       }
       if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
         return yield* writeError("Missing start of bracketed paste");
@@ -4471,7 +4382,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
         }),
       );
->>>>>>> 163c174803
     },
   );
 
@@ -4668,22 +4578,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     attachOutputStream,
     observeStream,
     resyncStream,
-<<<<<<< HEAD
     write: afterAdoption(write),
     resize: afterAdoption(resize),
     clear: afterAdoption(clear),
     close: afterAdoption(close),
     closeIdle: afterAdoption(closeIdle),
     closeOnSettle: afterAdoption(closeOnSettle),
-=======
-    write,
-    resize,
-    clear,
-    close,
-    closeIdle,
-    closeOnSettle,
-    hasActiveSubprocess,
->>>>>>> 163c174803
+    hasActiveSubprocess: afterAdoption(hasActiveSubprocess),
     subscribe,
     listMetadata,
     subscribeMetadata,

@@ -99,16 +99,8 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
   expect(countPreparingComposerImages(target)).toBe(1);
 });
 
-<<<<<<< HEAD
 it("refuses a Slack stash while an agent question is open and keeps the entry", async () => {
   const target = DraftId.make("stash-slack-question");
-=======
-it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async () => {
-  const target = DraftId.make("stash-side-chat");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
->>>>>>> 163c174803
   using _stash = {
     [Symbol.dispose]: () => {
       writePromptStashStorageForTest("");
@@ -116,7 +108,6 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
     },
   };
   const environmentId = EnvironmentId.make("stash-env");
-<<<<<<< HEAD
   const promptRef = { current: "" };
   const importContextRecords = vi.fn(() => new Map<string, string>());
   const contextId = ComposerContextId.make("slack_C0000000001");
@@ -137,16 +128,12 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
     ],
   });
   using toast = vi.spyOn(toastManager, "add");
-=======
-  const promptRef = { current: "Side chat question" };
->>>>>>> 163c174803
   const input = {
     environmentId,
     composerDraftTarget: target,
     promptRef,
     readAttachmentDraft: () => ({ images: [], files: [] }),
     readTerminalContexts: () => [],
-<<<<<<< HEAD
     routeThreadRef: { environmentId, threadId: ThreadId.make("stash-thread") },
     projectSelectionRequired: false,
     pendingUserInputs: [
@@ -160,13 +147,6 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
     ],
     activePendingProgress: null,
     prompt: "",
-=======
-    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-side-thread") },
-    projectSelectionRequired: false,
-    pendingUserInputs: [],
-    activePendingProgress: null,
-    prompt: promptRef.current,
->>>>>>> 163c174803
     composerMenuOpen: false,
     isComposerCollapsedMobile: false,
     composerPreviewAnnotations: [],
@@ -179,7 +159,6 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
     pendingThreadImportsRef: { current: new Map() },
     setComposerCursor: vi.fn(),
     setComposerTrigger: vi.fn(),
-<<<<<<< HEAD
     importContextRecords,
     expandMobileComposer: vi.fn(),
   } satisfies StashInput;
@@ -203,7 +182,44 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
   expect(importContextRecords).not.toHaveBeenCalled();
   expect(usePromptStashStore.getState().entries).toHaveLength(1);
   usePromptStashStore.getState().takeEntry("stash-slack");
-=======
+});
+
+it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async () => {
+  const target = DraftId.make("stash-side-chat");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const environmentId = EnvironmentId.make("stash-env");
+  const promptRef = { current: "Side chat question" };
+  const input = {
+    environmentId,
+    composerDraftTarget: target,
+    promptRef,
+    readAttachmentDraft: () => ({ images: [], files: [] }),
+    readTerminalContexts: () => [],
+    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-side-thread") },
+    projectSelectionRequired: false,
+    pendingUserInputs: [],
+    activePendingProgress: null,
+    prompt: promptRef.current,
+    composerMenuOpen: false,
+    isComposerCollapsedMobile: false,
+    composerPreviewAnnotations: [],
+    composerReviewComments: [],
+    composerThreadContexts: [],
+    attachmentTargetKey: target,
+    isComposerDraftTargetOpen: () => true,
+    composerEditorRef: { current: null },
+    isRevertingCheckpoint: () => false,
+    pendingThreadImportsRef: { current: new Map() },
+    setComposerCursor: vi.fn(),
+    setComposerTrigger: vi.fn(),
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
   } satisfies StashInput;
@@ -357,5 +373,47 @@ it("restores a stashed code fragment with its first-line indentation", async () 
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   expect(promptRef.current).toBe(original);
->>>>>>> 163c174803
+});
+
+it("a stashed Slack conversation travels with the prompt and comes back on restore", async () => {
+  const target = DraftId.make("stash-slack-restore");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const slack = {
+    version: 1 as const,
+    kind: "slack" as const,
+    contextId: ComposerContextId.make("slack_C0000000002"),
+    label: "#releases",
+    channelId: SlackChannelId.make("C0000000002"),
+  };
+  const original = "Summarize [#releases](t3-context://v1/slack/slack_C0000000002) for me";
+  useComposerDraftStore.getState().setPrompt(target, original);
+  useComposerDraftStore.getState().setSlackContexts(target, [slack]);
+  const promptRef = { current: original };
+  const importContextRecords = vi.fn(() => new Map<string, string>());
+  await using _screen = await render(
+    <Harness input={{ ...queuedEditInput(target, promptRef), importContextRecords }} />,
+  );
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.records)).toEqual([[slack]]);
+  });
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.slackContexts ?? []).toEqual(
+    [],
+  );
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  expect(importContextRecords).toHaveBeenCalledWith([slack], null, target);
+  expect(promptRef.current).toBe(original);
 });

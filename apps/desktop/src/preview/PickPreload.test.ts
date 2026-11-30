@@ -5,12 +5,23 @@ import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
 import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
-<<<<<<< HEAD
-const ipcSend = vi.hoisted(() => vi.fn());
-=======
 const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const windowKeydownListeners = vi.hoisted(() => {
+  const listeners: Array<(event: KeyboardEvent) => void> = [];
+  const addEventListener = window.addEventListener.bind(window);
+  window.addEventListener = ((type: string, listener: unknown, options?: unknown) => {
+    if (
+      type === "keydown" &&
+      typeof listener === "function" &&
+      listener.name === "isolateOverlayKey"
+    ) {
+      listeners.push(listener as (event: KeyboardEvent) => void);
+    }
+    addEventListener(type, listener as EventListener, options as AddEventListenerOptions);
+  }) as typeof window.addEventListener;
+  return listeners;
+});
 const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
->>>>>>> 163c174803
 
 vi.mock("electron", () => ({
   ipcRenderer: {
@@ -18,13 +29,9 @@ vi.mock("electron", () => ({
       ipcListeners.set(channel, [...(ipcListeners.get(channel) ?? []), listener]);
     },
     off: () => {},
-<<<<<<< HEAD
-    send: ipcSend,
-=======
     send: (...args: unknown[]) => {
       ipcSend.calls.push(args);
     },
->>>>>>> 163c174803
     invoke: async () => undefined,
   },
 }));
@@ -158,7 +165,6 @@ it("keeps the annotation when Escape dismisses an IME candidate in the comment",
   expect(comment.value).toBe("draft");
 });
 
-<<<<<<< HEAD
 const toolbarButton = (shadowRoot: ShadowRoot, label: string): HTMLButtonElement => {
   const button = Array.from(shadowRoot.querySelectorAll("button")).find(
     (candidate) => candidate.textContent === label,
@@ -179,6 +185,21 @@ const pressKey = (target: Element, key: string, init: KeyboardEventInit = {}) =>
   target.dispatchEvent(
     new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, composed: true, ...init }),
   );
+
+// Submitting from the keyboard ignores synthetic events, and jsdom cannot make a trusted one, so
+// this hands the overlay's own window-level key listener a stand-in event that reports itself trusted.
+const pressTrustedKey = (shadowRoot: ShadowRoot, key: string, init: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent("keydown", { key, cancelable: true, composed: true, ...init });
+  const trusted = new Proxy(event, {
+    get: (target, property) => {
+      if (property === "isTrusted") return true;
+      if (property === "target") return shadowRoot.host;
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  for (const listener of windowKeydownListeners) listener(trusted);
+};
 
 const pagePage = () => {
   window.matchMedia = ((query: string) => ({
@@ -216,7 +237,36 @@ const clickPage = (element: Element, init: MouseEventInit = {}) => {
 };
 
 const pickedCalls = () =>
-  ipcSend.mock.calls.filter(([channel]) => channel === ELEMENT_PICKED_CHANNEL);
+  ipcSend.calls.filter(([channel]) => channel === ELEMENT_PICKED_CHANNEL) as Array<
+    [string, PreviewAnnotationPayload | null, unknown, string]
+  >;
+
+// The DOM test environment has no native input source, so a synthetic click is untrusted and the
+// overlay ignores it. This hands the button's own click listeners a trusted event instead.
+const startWithTrustedClicks = (options: Parameters<typeof startAnnotation>[0] = {}) => {
+  const clickListeners = new Map<Element, Array<(event: MouseEvent) => void>>();
+  const addEventListener = HTMLButtonElement.prototype.addEventListener;
+  const spy = vi
+    .spyOn(HTMLButtonElement.prototype, "addEventListener")
+    .mockImplementation(function (this: HTMLButtonElement, type, listener, listenerOptions) {
+      if (type === "click" && typeof listener === "function") {
+        clickListeners.set(this, [...(clickListeners.get(this) ?? []), listener]);
+      }
+      return addEventListener.call(this, type, listener, listenerOptions);
+    });
+  try {
+    const shadowRoot = startAnnotation(options);
+    return {
+      shadowRoot,
+      trustedClick: (button: Element) => {
+        for (const listener of clickListeners.get(button) ?? [])
+          listener.call(button, { isTrusted: true } as MouseEvent);
+      },
+    };
+  } finally {
+    spy.mockRestore();
+  }
+};
 
 it("starts an iter8 pick on Change with only element selection available", () => {
   const shadowRoot = startAnnotation({ mode: "iter8" });
@@ -292,23 +342,23 @@ it("moves the intent with the arrow keys, wrapping at the ends, and retitles the
 
 it("replaces the selected element instead of adding a second one in an iter8 pick", async () => {
   const { first, second } = pagePage();
-  const shadowRoot = startAnnotation({ mode: "iter8" });
-  ipcSend.mockClear();
+  const { shadowRoot, trustedClick } = startWithTrustedClicks({ mode: "iter8" });
+  ipcSend.calls.length = 0;
 
   clickPage(first);
   clickPage(second, { shiftKey: true });
-  toolbarButton(shadowRoot, "Add").click();
+  trustedClick(toolbarButton(shadowRoot, "Add"));
 
   await vi.waitFor(() => expect(pickedCalls()).toHaveLength(1));
   const [, annotation] = pickedCalls()[0]!;
-  expect(annotation.elements).toHaveLength(1);
-  expect(annotation.iter8.anchor.selector).toEqual(["button#second"]);
+  expect(annotation?.elements).toHaveLength(1);
+  expect(annotation?.iter8?.anchor.selector).toEqual(["button#second"]);
 });
 
 it("adds an iter8 note with the chosen intent and anchor, even on Cmd/Ctrl+Enter", async () => {
   const { second } = pagePage();
   const shadowRoot = startAnnotation({ mode: "iter8", sendEnabled: true });
-  ipcSend.mockClear();
+  ipcSend.calls.length = 0;
   clickPage(second);
   const comment = shadowRoot.querySelector("textarea")!;
   const question = intentRadios(shadowRoot)[2]!;
@@ -316,13 +366,13 @@ it("adds an iter8 note with the chosen intent and anchor, even on Cmd/Ctrl+Enter
   comment.value = "Why is this here?";
   comment.focus();
 
-  pressKey(comment, "Enter", { ctrlKey: true });
+  pressTrustedKey(shadowRoot, "Enter", { ctrlKey: true });
 
   await vi.waitFor(() => expect(pickedCalls()).toHaveLength(1));
   const [, annotation, , submission] = pickedCalls()[0]!;
   expect(submission).toBe("attach");
-  expect(annotation.comment).toBe("Why is this here?");
-  expect(annotation.iter8).toEqual({
+  expect(annotation?.comment).toBe("Why is this here?");
+  expect(annotation?.iter8).toEqual({
     intent: "question",
     anchor: {
       selector: ["button#second"],
@@ -341,11 +391,11 @@ it("adds an iter8 note with the chosen intent and anchor, even on Cmd/Ctrl+Enter
 
 it("returns a chat annotation without an iter8 field", async () => {
   const { first } = pagePage();
-  const shadowRoot = startAnnotation();
-  ipcSend.mockClear();
+  const { shadowRoot, trustedClick } = startWithTrustedClicks();
+  ipcSend.calls.length = 0;
 
   clickPage(first);
-  toolbarButton(shadowRoot, "Attach").click();
+  trustedClick(toolbarButton(shadowRoot, "Attach"));
 
   await vi.waitFor(() => expect(pickedCalls()).toHaveLength(1));
   const [, annotation, , submission] = pickedCalls()[0]!;
@@ -356,7 +406,7 @@ it("returns a chat annotation without an iter8 field", async () => {
 it("cancels an iter8 pick on Escape with no annotation", () => {
   const { first } = pagePage();
   const shadowRoot = startAnnotation({ mode: "iter8" });
-  ipcSend.mockClear();
+  ipcSend.calls.length = 0;
   clickPage(first);
   const comment = shadowRoot.querySelector("textarea")!;
   comment.value = "half a note";
@@ -366,7 +416,8 @@ it("cancels an iter8 pick on Escape with no annotation", () => {
 
   expect(pickedCalls()).toEqual([[ELEMENT_PICKED_CHANNEL, null]]);
   expect(shadowRoot.host.isConnected).toBe(false);
-=======
+});
+
 it.each([
   { scrolled: false, rect: { x: 40, y: 60, width: 200, height: 120 } },
   // The last rect would point at whatever now sits there, so no crop beats a wrong one.
@@ -442,5 +493,4 @@ it("drops a straddling surrogate pair when falling back to outerHTML preview", a
   card.textContent = `${"a".repeat(494)}🚀tail`;
   expect(card.outerHTML.charCodeAt(499)).toBe(0xd83d);
   expect((await pickAndAttach(card))?.htmlPreview).toBe(card.outerHTML.slice(0, 499));
->>>>>>> 163c174803
 });

@@ -153,7 +153,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     toastManager.add(
       stackedThreadToast({
         type: "info",
-        title: currentIsWaiting ? "No other chat waiting" : "No chat waiting",
+        title: currentIsWaiting ? m(msg("No other chat waiting")) : m(msg("No chat waiting")),
       }),
     );
   };
@@ -211,13 +211,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           toastManager.add(
             stackedThreadToast({
               type: "info",
-<<<<<<< HEAD
-              title: "Preview is desktop-only",
-              description: "Open RuCode in the desktop app to use the in-app preview.",
-=======
               title: m(msg("Preview is desktop-only")),
               description: m(msg("Open RuCode in the desktop app to use the in-app preview.")),
->>>>>>> 163c174803
             }),
           );
           return;

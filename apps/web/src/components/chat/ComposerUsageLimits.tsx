@@ -25,17 +25,13 @@ function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
     : driver;
 }
 
-<<<<<<< HEAD
 /** @public */
 export function AccountSummary({
   account,
 }: {
   readonly account: UsageLimitsReport["accounts"][number];
 }) {
-=======
-function AccountSummary({ account }: { readonly account: UsageLimitsReport["accounts"][number] }) {
   const gt = useGT();
->>>>>>> 163c174803
   const label = accountLabel(account);
   return (
     <>
@@ -86,7 +82,6 @@ export function usageLimitsBannerItem(
   };
 }
 
-<<<<<<< HEAD
 export function usageNearLimitBannerItem({
   id,
   title,
@@ -111,24 +106,6 @@ export function usageNearLimitBannerItem({
   };
 }
 
-export function modelFallbackBannerItem({
-  fallbackModelName,
-  defaultProviderName,
-  defaultModelName,
-  resetsAt,
-  timestampFormat,
-  onUseDefault,
-  onDismiss,
-}: {
-  readonly fallbackModelName: string;
-  readonly defaultProviderName: string;
-  readonly defaultModelName: string;
-  readonly resetsAt: string | null;
-  readonly timestampFormat: TimestampFormat;
-  readonly onUseDefault: () => void;
-  readonly onDismiss: () => void;
-}): ComposerBannerStackItem {
-=======
 export function modelFallbackBannerItem(
   {
     fallbackModelName,
@@ -149,7 +126,6 @@ export function modelFallbackBannerItem(
   },
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
->>>>>>> 163c174803
   return {
     id: "fallback-model",
     variant: "info",

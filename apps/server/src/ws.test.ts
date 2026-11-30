@@ -130,11 +130,8 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ProjectActionSuggestions from "./projectActions/ProjectActionSuggestions.ts";
 import * as IssueService from "./issue/IssueService.ts";
-<<<<<<< HEAD
 import * as SlackService from "./slack/SlackService.ts";
-=======
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
->>>>>>> 163c174803
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
@@ -951,11 +948,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ProjectActionSuggestions.ProjectActionSuggestions)({}),
   Layer.mock(PullRequestService.PullRequestService)({}),
   Layer.mock(IssueService.IssueService)({}),
-<<<<<<< HEAD
   Layer.mock(SlackService.SlackService)({}),
-=======
   Layer.mock(ThreadIssueService.ThreadIssueService)({}),
->>>>>>> 163c174803
   Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
   Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
   Layer.mock(RelayClient.RelayClient)({}),

@@ -59,14 +59,11 @@ export function ThreadTimeline({
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
   return (
-<<<<<<< HEAD
     <MessagesTimeline
       {...timelineProps}
+      syncing={syncing}
       timelineEntries={displayedEntries}
       pluginCards={draftEntries === null ? pluginCards : undefined}
     />
-=======
-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
->>>>>>> 163c174803
   );
 }

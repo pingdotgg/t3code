@@ -3,7 +3,6 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-<<<<<<< HEAD
 import {
   EnvironmentId,
   RunId,
@@ -12,10 +11,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-=======
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-react";
->>>>>>> 163c174803
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -41,13 +37,9 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "issue",
-<<<<<<< HEAD
-  "side-chat",
-  "slack",
-=======
   "thread",
   "linked-thread",
->>>>>>> 163c174803
+  "slack",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -126,19 +118,16 @@ export type RightPanelSurface =
       key: string;
       url?: string;
     }
-<<<<<<< HEAD
-  | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId }
-  | SlackSurface;
-
-const isSlackConversationRef = Schema.is(SlackConversationRef);
-=======
   /**
    * A thread of the panel's environment shown beside it: a side chat or a subagent. Which one is
    * the thread's own lineage, so the surface only names it.
    */
   | ThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
-  | LinkedThreadSurface;
+  | LinkedThreadSurface
+  | SlackSurface;
+
+const isSlackConversationRef = Schema.is(SlackConversationRef);
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -157,7 +146,6 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
   if ((kind !== "thread" && kind !== "side-chat") || typeof threadId !== "string") return null;
   return threadId === "" ? null : threadSurface(ThreadId.make(threadId));
 }
->>>>>>> 163c174803
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 16;
@@ -721,11 +709,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                 threadState && typeof threadState === "object" ? threadState : null;
               const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
                 ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
-<<<<<<< HEAD
-                    if (!isPersistedSurface(surface)) return [];
-=======
                     if (!surface || typeof surface !== "object") return [];
->>>>>>> 163c174803
                     const kind = (surface as { kind?: string }).kind;
                     if (kind === "thread" || kind === "side-chat") {
                       const decoded = decodeThreadSurface(surface);
@@ -828,17 +812,13 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ];
                   })
                 : [];
-<<<<<<< HEAD
               const surfaces = withValidSlackSurface(migratedSurfaces);
-              const rawActiveSurfaceId = validThreadState?.activeSurfaceId;
-=======
               const savedActiveSurfaceId = validThreadState?.activeSurfaceId;
               const rawActiveSurfaceId =
                 typeof savedActiveSurfaceId === "string" &&
                 savedActiveSurfaceId.startsWith("side-chat:")
                   ? `thread:${savedActiveSurfaceId.slice("side-chat:".length)}`
                   : savedActiveSurfaceId;
->>>>>>> 163c174803
               const persistedActiveSurfaceId = surfaces.some(
                 (surface) => surface.id === rawActiveSurfaceId,
               )
@@ -1569,7 +1549,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
-<<<<<<< HEAD
       merge: (persisted, current) => {
         const saved = (persisted ?? {}) as Partial<RightPanelStoreState>;
         return {
@@ -1580,7 +1559,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ? withValidSlackThreadStates(saved.byThreadKey)
               : current.byThreadKey,
         };
-=======
+      },
       onRehydrateStorage: () => (state) => {
         for (const thread of Object.values(state?.byThreadKey ?? {})) {
           for (const surface of thread.surfaces) {
@@ -1589,7 +1568,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
           }
         }
->>>>>>> 163c174803
       },
     },
   ),

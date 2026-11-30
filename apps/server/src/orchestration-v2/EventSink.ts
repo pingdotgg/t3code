@@ -418,7 +418,6 @@ const layerBase: Layer.Layer<
       );
       return Effect.forEach(
         events,
-<<<<<<< HEAD
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> => {
           if (event.type !== "turn-item.updated") return Effect.succeed(event);
           const rangeRunId =
@@ -430,22 +429,10 @@ const layerBase: Layer.Layer<
             .normalize(
               event.payload,
               positionRunId === undefined ? undefined : runOrdinals.get(positionRunId),
-              rangeRunId,
+              { rangeRunId, moveToEnd: event.payload.id === moveTurnItemToEnd },
             )
             .pipe(Effect.map((payload) => ({ ...event, payload })));
         },
-=======
-        (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
-          event.type === "turn-item.updated"
-            ? turnItemPositions
-                .normalize(
-                  event.payload,
-                  event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
-                  event.payload.id === moveTurnItemToEnd,
-                )
-                .pipe(Effect.map((payload) => ({ ...event, payload })))
-            : Effect.succeed(event),
->>>>>>> 163c174803
         { concurrency: 1 },
       );
     };

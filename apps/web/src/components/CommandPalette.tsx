@@ -2,10 +2,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import { useGT } from "gt-react";
 import { useContinueInTerminal } from "../hooks/useContinueInTerminal";
 import { readThreadCliSession } from "../pluginCards/live/liveAtoms";
-import { readEnvironmentProviders } from "../state/environments";
 import { isClaudeThread } from "./cliSession.logic";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -77,11 +75,13 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayoutDashboardIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
+  SlackIcon,
   SquareTerminalIcon,
   SettingsIcon,
   MonitorIcon,
@@ -148,6 +148,7 @@ import { useNewProject } from "../hooks/useNewProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
+  readEnvironmentProviders,
   useEnvironmentProviders,
   useEnvironments,
   usePrimaryEnvironmentId,
@@ -264,17 +265,12 @@ import {
   remoteProjectSourceIcon,
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
-<<<<<<< HEAD
-import { useCommandPaletteSidebarItems } from "./CommandPaletteSidebarItems";
-import { useCommandPaletteThreadItems } from "./CommandPaletteThreadItems";
-=======
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
->>>>>>> 163c174803
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
   PORT_FORWARD_GROUP_PREFIX,
@@ -518,7 +514,6 @@ function OpenCommandPaletteDialog(props: {
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
-  const gt = useGT();
   const continueInTerminal = useContinueInTerminal();
   const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, {
     reportFailure: false,
@@ -582,14 +577,10 @@ function OpenCommandPaletteDialog(props: {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
-<<<<<<< HEAD
-  const sidebarItems = useCommandPaletteSidebarItems();
-=======
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
   });
->>>>>>> 163c174803
   const currentView = viewStack.at(-1)?.view ?? null;
   const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
   const [browseGeneration, setBrowseGeneration] = useState(0);
@@ -1510,13 +1501,8 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-<<<<<<< HEAD
-      title: "Triage an issue",
-      description: "An agent investigates a RuCode problem and helps file an issue",
-=======
       title: gt("Triage an issue"),
       description: gt("An agent investigates a RuCode problem and helps file an issue"),
->>>>>>> 163c174803
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -1810,7 +1796,6 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
-  actionItems.push(...sidebarItems);
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({
@@ -1859,6 +1844,24 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:slack",
+    searchTerms: ["slack", "messages", "mentions", "dms", "threads", "channels"],
+    title: gt("Open Slack"),
+    icon: <SlackIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "slack.open",
+    run: () => navigate({ to: "/slack" }),
+  });
+  actionItems.push({
+    kind: "action",
+    value: "action:board",
+    searchTerms: ["board"],
+    title: gt("Open board"),
+    icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+    run: () => navigate({ to: "/board" }),
+  });
+
+  actionItems.push({
+    kind: "action",
     value: "action:use-in-another-app",
     searchTerms: [
       "mcp",
@@ -1873,11 +1876,7 @@ function OpenCommandPaletteDialog(props: {
       "openclaw",
       "hermes",
     ],
-<<<<<<< HEAD
-    title: "Use RuCode in another app (MCP)",
-=======
     title: gt("Use RuCode in another app (MCP)"),
->>>>>>> 163c174803
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openUseInAnotherApp(

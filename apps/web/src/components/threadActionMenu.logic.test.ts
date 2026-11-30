@@ -66,7 +66,6 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
-<<<<<<< HEAD
   it("offers Continue in terminal only for a Claude thread, and needs permission", () => {
     const continueItem = (state: Partial<ThreadActionMenuState>) =>
       buildThreadActionMenuItems({ ...baseState, ...state }).find(
@@ -85,10 +84,7 @@ describe("buildThreadActionMenuItems", () => {
     expect(continueItem({ continueInTerminal: claude, canOperate: false })?.disabled).toBe(true);
   });
 
-  it("disables archive and turning into a project while the thread is running", () => {
-=======
   it("disables archive, moving and turning into a project while the thread is running", () => {
->>>>>>> 163c174803
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,

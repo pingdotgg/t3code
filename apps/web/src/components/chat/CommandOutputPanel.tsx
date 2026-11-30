@@ -8,12 +8,8 @@ import { useTheme } from "../../hooks/useTheme";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-<<<<<<< HEAD
 import { CommandViewPanel } from "./commandViews/CommandViewPanel";
-import { useInitialOutputReady, type TurnItemSource } from "./timelineRowContext";
-=======
 import type { TurnItemSource } from "./timelineRowContext";
->>>>>>> 163c174803
 
 const FOLLOW_SLACK_PX = 8;
 
