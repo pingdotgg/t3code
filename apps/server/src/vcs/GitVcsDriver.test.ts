@@ -3052,6 +3052,57 @@ it.effect("sparse restore rewrites manual skip-worktree files and keeps exclusio
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each(["empty", "failed", "truncated"] as const)(
+  "checkpoint deletion skips submodule enumeration only with a complete empty gitlink scan (%s)",
+  (probe) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-delete-checkpoint-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* git(["update-ref", checkpointRef, "HEAD"]);
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const commands: Array<string | undefined> = [];
+      const recordingDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            const command = input.args[2];
+            commands.push(command);
+            if (command !== "ls-files") return liveProcess.run(input);
+            if (probe === "failed") {
+              return Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 129,
+                  detail: "unsupported option",
+                }),
+              );
+            }
+            return liveProcess
+              .run(input)
+              .pipe(
+                Effect.map((result) =>
+                  probe === "truncated" ? { ...result, stdoutTruncated: true } : result,
+                ),
+              );
+          },
+        }),
+      );
+      yield* recordingDriver.checkpoints.deleteCheckpointRefs({
+        cwd,
+        checkpointRefs: [checkpointRef],
+      });
+      assert.strictEqual((yield* git(["for-each-ref", checkpointRef])).stdout, "");
+      assert.deepStrictEqual(commands, [
+        "update-ref",
+        "ls-files",
+        ...(probe === "empty" ? [] : ["submodule"]),
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("restores and deletes checkpoints inside populated submodules", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
