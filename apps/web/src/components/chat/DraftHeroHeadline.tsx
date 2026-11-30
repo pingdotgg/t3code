@@ -23,8 +23,10 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
+  filterProjectGroupsToSidebarScope,
   projectGroupsSpanEnvironments,
 } from "~/sidebarProjectGrouping";
+import { useUiStateStore } from "~/uiStateStore";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
@@ -82,6 +84,7 @@ export function DraftHeroHeadline({
   const [pickerQuery, setPickerQuery] = useState("");
   const pickerFilter = useComboboxFilter();
   const highlightedPickerValueRef = useRef<string | null>(null);
+  const sidebarProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
 
   const environmentLabelById = new Map(
@@ -98,13 +101,6 @@ export function DraftHeroHeadline({
         ] as const,
     ),
   );
-  const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
-    preferredProjectRef: activeProjectRef,
-  });
-  const projectEntryByKey = new Map(
-    projectPickerEntries.map((entry) => [entry.group.projectKey, entry] as const),
-  );
   const activeProjectGroup =
     activeProjectRef === null
       ? null
@@ -114,6 +110,17 @@ export function DraftHeroHeadline({
           ),
         ) ?? null);
   const activeProjectKey = activeProjectGroup?.projectKey ?? "";
+  const projectPickerEntries = buildSidebarProjectPickerEntries({
+    groups: filterProjectGroupsToSidebarScope(
+      pickableProjectGroups(projectGroups),
+      sidebarProjectScopeKeys,
+      activeProjectKey,
+    ),
+    preferredProjectRef: activeProjectRef,
+  });
+  const projectEntryByKey = new Map(
+    projectPickerEntries.map((entry) => [entry.group.projectKey, entry] as const),
+  );
   const hasResolvedProject = activeProjectTitle !== null;
   const canChooseProject = projectPickerEntries.length > 0;
   const shouldShowProjectMenu = canChooseProject;

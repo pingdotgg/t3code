@@ -217,6 +217,19 @@ export function buildSidebarProjectSnapshots(
   });
 }
 
+// The new-thread picker follows the sidebar filter, keeping the draft's own project so the
+// selection stays visible. A filter that matches nothing (none set, or a removed project) shows all.
+export function filterProjectGroupsToSidebarScope<T extends { readonly projectKey: string }>(
+  groups: ReadonlyArray<T>,
+  scopeKeys: ReadonlyArray<string>,
+  keepProjectKey: string | null,
+): ReadonlyArray<T> {
+  if (!groups.some((group) => scopeKeys.includes(group.projectKey))) return groups;
+  return groups.filter(
+    (group) => scopeKeys.includes(group.projectKey) || group.projectKey === keepProjectKey,
+  );
+}
+
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;

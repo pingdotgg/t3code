@@ -8,6 +8,7 @@ import {
 import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
+  filterProjectGroupsToSidebarScope,
   resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
 } from "./sidebarProjectGrouping";
@@ -340,5 +341,21 @@ describe("environment grouping", () => {
       preferredProjectRef: { environmentId: current.environmentId, projectId: current.id },
     });
     expect(entries.map((entry) => entry.group.displayName)).toEqual(["current", "pinned", "other"]);
+  });
+});
+
+describe("filterProjectGroupsToSidebarScope", () => {
+  const groups = [{ projectKey: "work" }, { projectKey: "personal" }, { projectKey: "other" }];
+
+  it("keeps the filtered projects and the draft's own project", () => {
+    expect(filterProjectGroupsToSidebarScope(groups, ["personal"], "other")).toEqual([
+      { projectKey: "personal" },
+      { projectKey: "other" },
+    ]);
+  });
+
+  it("shows every project when the filter matches none", () => {
+    expect(filterProjectGroupsToSidebarScope(groups, [], null)).toBe(groups);
+    expect(filterProjectGroupsToSidebarScope(groups, ["removed"], "work")).toBe(groups);
   });
 });
