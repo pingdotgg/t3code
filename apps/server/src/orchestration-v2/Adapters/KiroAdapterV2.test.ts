@@ -237,6 +237,15 @@ const effortOption = (currentValue: string, levels: ReadonlyArray<string>) => ({
   currentValue,
   options: levels.map((level) => option(level)),
 });
+/** kiro-cli 3.7.1's first advert of a written model before its catalog has loaded. */
+const partialKiroModelOption = {
+  type: "select",
+  id: "model",
+  name: "Model",
+  category: "model",
+  currentValue: "claude-opus-5.5",
+  options: [option("claude-opus-5.5", "Claude Opus 5.5")],
+};
 const setConfig = (configId: string, value: string) =>
   outbound("session/set_config_option", { sessionId: SESSION_ID, configId, value });
 const configResult = (configOptions: ReadonlyArray<unknown>) =>
@@ -688,6 +697,73 @@ describe("KiroAdapterV2", () => {
           yield* startTurnOn(1, "claude-opus-5.5", reasoning("high"));
           assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
         }),
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("waits past a first model advert that lists only the written model", () =>
+    Effect.gen(function* () {
+      const partialAdvertGate = makeProviderReplayGate(["catalog-advert"]);
+      // Lets T3 act on the partial advert before the full one arrives.
+      yield* Effect.promise(() => partialAdvertGate.waitForReached("catalog-advert")).pipe(
+        Effect.andThen(Effect.repeat(Effect.yieldNow, { times: 200 })),
+        Effect.andThen(Effect.sync(() => partialAdvertGate.release("catalog-advert"))),
+        Effect.forkChild,
+      );
+      return yield* runKiroScript({
+        scenario: "effort-after-partial-advert",
+        frames: [
+          outbound("initialize"),
+          answer("initialize", KIRO_V3_INITIALIZE),
+          outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
+          answer("session/new", sessionSetup([modeOption, autopilotOption("on")])),
+          setConfig("model", "claude-opus-5.5"),
+          // kiro-cli 3.7.1 before its catalog loads: `model` lists only the
+          // written model, without `_meta.kiro`, and `effortLevel` is missing.
+          update({
+            sessionUpdate: "config_option_update",
+            configOptions: [modeOption, partialKiroModelOption, autopilotOption("on")],
+          }),
+          configResult([modeOption, partialKiroModelOption, autopilotOption("on")]),
+          // The full catalog follows 10-350 ms later.
+          {
+            ...update({
+              sessionUpdate: "config_option_update",
+              configOptions: [
+                modeOption,
+                kiroModelOption("claude-opus-5.5"),
+                effortOption("medium", CLAUDE_EFFORT_LEVELS),
+                autopilotOption("on"),
+              ],
+            }),
+            label: "catalog-advert",
+          },
+          setConfig("effortLevel", "high"),
+          configResult([
+            modeOption,
+            kiroModelOption("claude-opus-5.5"),
+            effortOption("high", CLAUDE_EFFORT_LEVELS),
+            autopilotOption("on"),
+          ]),
+          setConfig("autopilot", "off"),
+          configResult([
+            modeOption,
+            kiroModelOption("claude-opus-5.5"),
+            effortOption("high", CLAUDE_EFFORT_LEVELS),
+            autopilotOption("off"),
+          ]),
+          turnPrompt,
+          answer("session/prompt", { stopReason: "end_turn" }),
+          ...closeSession,
+        ],
+        model: "claude-opus-5.5",
+        options: reasoning("high"),
+        replayGate: partialAdvertGate,
+        drive: ({ events, startTurnOn }) =>
+          Effect.gen(function* () {
+            yield* startTurnOn(1, "claude-opus-5.5", reasoning("high"));
+            assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+          }),
+      });
     }).pipe(Effect.provide(testLayer)),
   );
 
