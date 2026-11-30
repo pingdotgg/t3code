@@ -31,13 +31,16 @@ import { KinChatHub } from "../chat/KinChatHub.ts";
 import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { KinChatService, type ServiceError } from "../chat/KinChatService.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
+import { markPrivate, privateTo } from "../connections/privateTurn.ts";
 import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
-import { outsideStamp } from "../lead/OutsideContent.ts";
+import { mayReadChat, turnAsker } from "../lead/Audience.ts";
+import { outsideStamp, stampEvent, storedStamp } from "../lead/OutsideContent.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { hoursStartAfter } from "../triggers/quietHours.ts";
 import {
   ASK_ACTIONS,
+  isCompanyAskPlan,
   isStalePlan,
   planFor,
   sealPlans,
@@ -142,7 +145,9 @@ const StoredAnswer = Schema.Struct({
 const AnswerJson = Schema.fromJsonString(StoredAnswer);
 const encodeAnswer = Schema.encodeEffect(AnswerJson);
 const decodeAnswer = Schema.decodeUnknownEffect(AnswerJson);
-const companyPlan = (plan: CardPlan) => plan.kind === "record_payment";
+const privateStampKey = (key: string) => "ask-private:" + key;
+const askStampKey = (askId: KinAskId) => `ask-source:${askId}`;
+type Request = Pick<Open, "orgId" | "agentId" | "wakeupId" | "clientId">;
 
 const personName = Effect.fn("KinAsks.personName")(function* (
   orgId: KinOrgId,
@@ -165,7 +170,11 @@ const mayAnswer = Effect.fn("KinAsks.mayAnswer")(function* (ask: AskRow, personI
 const opened = Effect.fn("KinAsks.opened")(function* (row: AskRow) {
   return {
     askId: row.askId,
-    where: { chatName: row.chatName, personName: row.personName },
+    where: {
+      chatName: row.chatName,
+      personName: row.personName,
+      ownerLevel: row.recipient === "owner_level",
+    },
     toldAt: iso(row.toldAt),
     buttons: yield* decodeButtons(row.buttons),
   };
@@ -190,6 +199,18 @@ const make = Effect.gen(function* () {
   const byId = (orgId: KinOrgId, askId: KinAskId) =>
     sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks WHERE org_id = ${orgId} AND ask_id = ${askId}`;
 
+  const findRequest = Effect.fn("KinAsks.findRequest")(function* (input: Request) {
+    const key = yield* encodeStrings([input.wakeupId ?? "", input.clientId]);
+    const [row] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
+      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND request_key = ${key}`;
+    return { key, row };
+  });
+
+  const retry = Effect.fn("KinAsks.retry")(function* (input: Request) {
+    const { row } = yield* findRequest(input);
+    return row === undefined ? undefined : { ...(yield* opened(row)), retry: true as const };
+  }, context);
+
   const outbox = Effect.fn("KinAsks.outbox")(function* (
     row: AskRow,
     ending: Ending | "due",
@@ -197,9 +218,16 @@ const make = Effect.gen(function* () {
   ) {
     if (Option.isNone(queue)) return yield* unavailable;
     const dedupeKey = `ask:${row.askId}:${ending}`;
+    const eventId = KinEventId.make(`${row.orgId}:${dedupeKey}`);
+    yield* stampEvent(row.orgId, eventId, yield* storedStamp(row.orgId, askStampKey(row.askId)));
+    yield* stampEvent(
+      row.orgId,
+      privateStampKey(eventId),
+      yield* storedStamp(row.orgId, privateStampKey(row.askId)),
+    );
     yield* queue.value.enqueue({
       _tag: "deferral.due",
-      eventId: KinEventId.make(`${row.orgId}:${dedupeKey}`),
+      eventId,
       orgId: row.orgId,
       agentId: row.agentId,
       receivedAt: DateTime.makeUnsafe(now),
@@ -284,18 +312,28 @@ const make = Effect.gen(function* () {
   const open = Effect.fn("KinAsks.open")(function* (input: Open) {
     const chat = yield* KinChatService;
     const { orgId, agentId, askerChatId } = input;
-    const requestKey = yield* encodeStrings([input.wakeupId ?? "", input.clientId]);
-    const [previous] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
-      WHERE org_id = ${orgId} AND agent_id = ${agentId} AND request_key = ${requestKey}`;
-    if (previous !== undefined) return yield* opened(previous);
+    const { key: requestKey, row: previous } = yield* findRequest(input);
+    if (previous !== undefined) return { ...(yield* opened(previous)), retry: true as const };
     if (Option.isNone(queue)) return yield* unavailable;
+    let source: string | undefined;
+    let privatePerson: string | null = null;
     if (input.wakeupId !== undefined) {
       const running = yield* sql`SELECT 1 FROM kin_wakeups
         WHERE org_id = ${orgId} AND agent_id = ${agentId} AND wakeup_id = ${input.wakeupId}
           AND status = 'running'`;
       if (running.length === 0) return yield* notAllowed;
-      if ((yield* outsideStamp({ orgId, wakeupId: input.wakeupId })) !== undefined)
-        return yield* invalid("An ask can't carry information from outside the company.");
+      source = yield* outsideStamp({ orgId, wakeupId: input.wakeupId });
+      privatePerson = yield* privateTo({ orgId, wakeupId: input.wakeupId });
+      if (source !== undefined || privatePerson !== null) {
+        const asker = yield* turnAsker({ orgId, agentId, wakeupId: input.wakeupId });
+        if (
+          typeof input.to !== "string" ||
+          asker !== input.to ||
+          (privatePerson !== null && privatePerson !== asker) ||
+          (yield* personOfChat(orgId, askerChatId)) !== asker
+        )
+          return yield* invalid("An ask can't carry information from outside the company.");
+      }
     }
 
     const [agent] = yield* sql<{
@@ -322,10 +360,10 @@ const make = Effect.gen(function* () {
     const person = { _tag: "person", orgId, personId } as const;
     const plans = input.plans ?? [];
     const protectedAsk = plans.some(
-      (one) => one !== undefined && (companyPlan(one.plan) || one.plan.kind === "create_list"),
+      (one) => one !== undefined && (isCompanyAskPlan(one.plan) || one.plan.kind === "create_list"),
     );
     const supportedPlan = (plan: CardPlan) =>
-      companyPlan(plan) || Object.values(ASK_ACTIONS).some((kind) => kind === plan.kind);
+      isCompanyAskPlan(plan) || Object.values(ASK_ACTIONS).some((kind) => kind === plan.kind);
     if (
       plans.some(
         (one, i) =>
@@ -335,7 +373,7 @@ const make = Effect.gen(function* () {
             !("draw" in one.plan) ||
             one.plan.draw.agentId !== agentId),
       ) ||
-      (owner && !plans.some((one) => one !== undefined && companyPlan(one.plan))) ||
+      (owner && !plans.some((one) => one !== undefined && isCompanyAskPlan(one.plan))) ||
       input.extras?.send !== undefined
     )
       return yield* invalid("This action can't run from an ask.");
@@ -380,6 +418,8 @@ const make = Effect.gen(function* () {
 
     const home = yield* chat.createDirect(person, { orgId, agentId });
     if ((yield* personOfChat(orgId, home.chatId)) !== personId) return yield* notFound;
+    if ((source !== undefined || privatePerson !== null) && home.chatId !== askerChatId)
+      return yield* notAllowed;
     const { zone, work } = yield* personClock(orgId, personId);
     const zoned = DateTime.makeZonedUnsafe(now, { timeZone: zone });
     const today = DateTime.setParts(zoned, {
@@ -402,6 +442,8 @@ const make = Effect.gen(function* () {
       FROM kin_asks WHERE org_id = ${orgId}`;
     const serial = next!.serial;
     const askId = `ASK-${serial}`;
+    yield* stampEvent(orgId, askStampKey(askId), source);
+    yield* stampEvent(orgId, privateStampKey(askId), privatePerson ?? undefined);
     const state = choiceCardState({
       ...input.extras,
       question: input.question,
@@ -524,7 +566,7 @@ const make = Effect.gen(function* () {
         askRef: owner ? { askId, personId, ownerLevel: true } : { askId, personId },
       });
     }
-    return yield* opened(row!);
+    return { ...(yield* opened(row!)), retry: false as const };
   }, transaction);
 
   const read = Effect.fn("KinAsks.read")(function* (
@@ -574,10 +616,13 @@ const make = Effect.gen(function* () {
     const blocks = yield* decodeBlocks(card.blocks);
     const index = blocks.buttons.findIndex((button) => button.id === input.button);
     const dismissed = input.via === "tap" && input.dismiss === true;
-    const option = dismissed
-      ? { optionId: KIN_CHOICE_DISMISS_ACTION, label: "Dismissed" }
-      : ((index < 0 ? undefined : card.options[index]) ??
-        card.options.find((candidate) => candidate.optionId === input.button));
+    const option =
+      input.via === "words" && input.button === "words"
+        ? { optionId: "words", label: "Replied in words" }
+        : dismissed
+          ? { optionId: KIN_CHOICE_DISMISS_ACTION, label: "Dismissed" }
+          : ((index < 0 ? undefined : card.options[index]) ??
+            card.options.find((candidate) => candidate.optionId === input.button));
     if (option === undefined) return yield* invalid("Unknown option.");
     const sealed = yield* planFor({ ...row, optionId: option.optionId });
     if (input.via === "words") {
@@ -613,6 +658,17 @@ const make = Effect.gen(function* () {
       (input.via !== "tap" || sealed.plan === undefined || sealed.ran !== null)
     )
       return yield* notAllowed;
+    let values = input.values;
+    if (input.via === "tap" && index >= 0 && blocks.buttons[index]?.does === "submit") {
+      const fields = blocks.ask.flatMap((block) =>
+        block.type === "value" && "id" in block ? [block] : [],
+      );
+      if (fields.length > 0 && values === undefined) {
+        if (fields.some((field) => field.value === undefined))
+          return yield* invalid("Fill in the fields, or reply in this chat.");
+        values = Object.fromEntries(fields.map(({ id, value }) => [id, value!]));
+      }
+    }
     // A plan can close a record this ask refers to. Its publication must not moot its own tap.
     yield* sql`UPDATE kin_asks SET ending = 'answered' WHERE org_id = ${row.orgId} AND ask_id = ${row.askId}`;
     const ran =
@@ -628,7 +684,7 @@ const make = Effect.gen(function* () {
       button: option.label,
       ...(dismissed ? { dismissed: true as const } : {}),
       ...(input.words === undefined ? {} : { words: input.words }),
-      ...(input.values === undefined ? {} : { values: input.values }),
+      ...(values === undefined ? {} : { values }),
       ...(input.attachmentId === undefined ? {} : { attachmentId: input.attachmentId }),
       ...(ran === undefined ? {} : { outcome: ran.text }),
     };
@@ -636,6 +692,31 @@ const make = Effect.gen(function* () {
       answer: { saved, personId: input.personId, button: option.optionId, via: input.via },
     });
   }, transaction);
+
+  const findOwn = Effect.fn("KinAsks.findOwn")(function* (input: {
+    readonly orgId: KinOrgId;
+    readonly agentId: KinAgentId;
+    readonly wakeupId: KinWakeupId;
+    readonly by: "id" | "about" | "text";
+    readonly value: string;
+  }) {
+    const selector =
+      input.by === "id"
+        ? sql`ask_id = ${input.value.toUpperCase()}`
+        : input.by === "about"
+          ? sql`EXISTS (SELECT 1 FROM json_each(about_json) WHERE value = ${input.value.toUpperCase()})`
+          : sql`question = ${input.value}`;
+    const rows = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
+      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}
+        AND ${input.by === "id" ? sql`1 = 1` : sql`ending IS NULL`} AND ${selector} ORDER BY serial`;
+    return yield* Effect.filter(rows, (row) =>
+      input.by === "text"
+        ? mayReadChat(input, row.chatId)
+        : Effect.flatMap(mayReadChat(input, row.askerChatId), (ok) =>
+            ok ? Effect.succeed(true) : mayReadChat(input, row.chatId),
+          ),
+    );
+  }, context);
 
   const withdraw = Effect.fn("KinAsks.withdraw")(function* (
     input: {
@@ -717,13 +798,26 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return { open, read, ownerTap, answer, withdraw, due, expire, moot, waiting };
+  return { open, retry, findOwn, read, ownerTap, answer, withdraw, due, expire, moot, waiting };
 });
 
 export class KinAsks extends Context.Service<KinAsks, Effect.Success<typeof make>>()(
   "t3/kin/questions/KinAsks",
 ) {}
 export const layer = Layer.effect(KinAsks, make);
+
+export const inheritAskPrivacy = Effect.fn("KinAsks.inheritPrivacy")(function* (
+  turn: { readonly orgId: KinOrgId; readonly wakeupId: KinWakeupId },
+  eventIds: ReadonlyArray<string>,
+) {
+  for (const eventId of eventIds) {
+    const person = yield* storedStamp(turn.orgId, privateStampKey(eventId));
+    if (person !== undefined) {
+      yield* markPrivate(turn, person);
+      return;
+    }
+  }
+});
 
 export const openAskLines = Effect.fn("KinAsks.openLines")(function* (input: {
   readonly orgId: KinOrgId;

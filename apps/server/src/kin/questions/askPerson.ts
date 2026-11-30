@@ -43,13 +43,12 @@ import { signedIn } from "../people/signedIn.ts";
 import { heldUntil } from "../triggers/quietHold.ts";
 import { personMiss, personNamed } from "../people/personNamed.ts";
 import { laneFor } from "../reply/replyLane.ts";
-import { choiceCardState, DETAIL_MAX } from "../widgets/choiceCard.ts";
+import { AskDraftInput, choiceCardState, DETAIL_MAX } from "../widgets/choiceCard.ts";
 import { DOC_BODY_MAX } from "../work/docBody.ts";
 import { DRAFT_TEXT_MAX, draftOpening, OPENING_MAX } from "../work/draftOpening.ts";
 import { personSees, unreadableBy, viewVisible } from "../work/teamView.ts";
 import { declinedAsked } from "../work/unconfirmedFacts.ts";
 import {
-  DRAFT_KINDS,
   answeredEventId,
   approvalOf,
   CHANGES_FIRST,
@@ -95,31 +94,7 @@ export const AskPersonInput = Schema.Struct({
     Schema.Array(KinTrimmedText.check(Schema.isMaxLength(200))).check(Schema.isMaxLength(8)),
   ),
   intent: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(120))),
-  draft: Schema.optional(
-    Schema.Struct({
-      kind: Schema.Literals(DRAFT_KINDS),
-      for: Schema.optional(
-        KinTrimmedText.check(Schema.isMaxLength(120)).annotate({
-          description: "The key of the client or deal it is for.",
-        }),
-      ),
-    }).annotate({
-      description:
-        "Only from a teammate's own chat, to the owner: detail is a draft of what only the owner may finish for them. Leave out options: Kin adds Approve and Changes first, and the owner's Approve has you make that one thing at the owner's level.",
-    }),
-  ),
-});
-
-/** What `kin_ask_person` returns: where the question is, and what to tell whoever asked. */
-export const AskPersonResult = Schema.Struct({
-  questionId: KinTrimmedText,
-  to: KinTrimmedText,
-  state: Schema.Literals(["posted", "held"]),
-  at: Schema.optional(Schema.Number),
-  dueAt: Schema.Number,
-  retry: Schema.Boolean,
-  signedIn: Schema.optional(Schema.Boolean),
-  note: KinTrimmedText,
+  draft: Schema.optional(AskDraftInput),
 });
 
 /** What the agent is told when the person has never signed in: it waits, then lapses. */
@@ -180,6 +155,16 @@ export const askPerson = Effect.fn("KinQuestions.askPerson")(function* (
       }),
     );
   return yield* ask({ _tag: "turn", lead }, input, deps.chat, deps.gate.askTo);
+});
+
+export const askDraft = Effect.fn("KinQuestions.askDraft")(function* (
+  lead: TurnLead,
+  input: Omit<typeof AskPersonInput.Type, "intent" | "options" | "draft"> & {
+    readonly draft: typeof AskDraftInput.Type;
+  },
+  deps: AskDeps,
+) {
+  return yield* askPerson(lead, { ...input, intent: `draft ${input.draft.kind}` }, deps);
 });
 
 /**

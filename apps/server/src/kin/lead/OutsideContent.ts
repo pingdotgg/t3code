@@ -119,11 +119,9 @@ const defersHere: Condition = (_turn, args) => {
 export const OUTSIDE_TOOLS = {
   kin_chat_post: "allowed",
   kin_widget_upsert: "allowed",
+  // Both tools restrict the recipient to this turn's own direct chat and stamp the outcome.
   kin_ask: "allowed",
-  kin_ask_close: "allowed",
-  // The question carries the turn's stamp, so the turn its answer wakes reads as outside.
-  // A question to one person of the company, checked for what they may read; no action rides on it.
-  kin_ask_person: "allowed",
+  money_propose: "allowed",
   kin_react: "allowed",
   // Outside text could have it unsay what it said: it says what changed in a new message.
   message_withdraw: "refused",
@@ -757,6 +755,7 @@ export const pageSeen = (turn: Pick<Turn, "orgId" | "wakeupId">, address: string
 const REPO_READ_TOOLS: ReadonlySet<string> = new Set([
   // Only to the chat the turn answers (`SharedTools` inTurnChat).
   "kin_chat_post",
+  "kin_ask",
   // An emoji on a message there; no text.
   "kin_react",
   // Numbers the agent writes, drawn in the turn's own chat.

@@ -15,6 +15,7 @@ import { directChatWith } from "../../triggers/deferralOrigin.ts";
 import { isCountryFirst } from "../companyProfile.ts";
 import * as Clients from "../leadClients.ts";
 import * as Money from "../leadMoney.ts";
+import { moneyPropose } from "../moneyPropose.ts";
 import { moneyInCheck } from "../statements/moneyInCheck.ts";
 import * as Work from "../leadWork.ts";
 import * as RecordReads from "../recordReads.ts";
@@ -143,6 +144,11 @@ export const handlers = McpToolAccess.toLayer(KinWorkToolkit, {
   list_define: McpToolAccess.actsAsCaller(
     Effect.fn("KinWorkToolkit.define")(function* (input) {
       return yield* Money.define(yield* McpInvocationContext, input);
+    }, failure),
+  ),
+  money_propose: McpToolAccess.actsAsCaller(
+    Effect.fn("KinWorkToolkit.moneyPropose")(function* (input) {
+      return yield* moneyPropose(yield* McpInvocationContext, input);
     }, failure),
   ),
   payment_record: McpToolAccess.actsAsCaller(

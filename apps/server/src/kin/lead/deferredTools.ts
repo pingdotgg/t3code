@@ -7,7 +7,7 @@ import { KIN_SEARCH_HINTS } from "./searchHints.ts";
 export const KIN_ALWAYS_LOADED: ReadonlySet<string> = new Set([
   "record_update",
   "record_assign",
-  "kin_ask_person",
+  "kin_ask",
   "kin_relay",
   "kin_defer",
   "records_query",
@@ -21,7 +21,6 @@ export const KIN_CLAUDE_ALWAYS_LOADED: ReadonlySet<string> = new Set([
   "client_read",
   "doc_create",
   "record_create",
-  "kin_ask",
   "kin_send",
   "kin_skip",
 ]);

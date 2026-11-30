@@ -22,6 +22,10 @@ import * as Memory from "../../lead/LeadMemory.ts";
 import * as Clients from "../leadClients.ts";
 import { KinRecords } from "../KinRecords.ts";
 import * as Money from "../leadMoney.ts";
+import { MoneyProposeInput } from "../moneyPropose.ts";
+import { KinAsks } from "../../questions/KinAsks.ts";
+import { KinChatService } from "../../chat/KinChatService.ts";
+import { AskResult } from "../../widgets/choiceCard.ts";
 import * as MoneyIn from "../statements/moneyInCheck.ts";
 import { KinChatHub } from "../../chat/KinChatHub.ts";
 import { KinChatRepository } from "../../chat/KinChatRepository.ts";
@@ -254,6 +258,13 @@ suggested true only on an expense, quote or invoice you inferred or couldn't rea
         ],
       },
     ]),
+  Tool.make("money_propose", {
+    ...shared,
+    dependencies: [...shared.dependencies, KinAsks, KinChatService],
+    description: "Put a checked money change to an owner or co-owner for their tap.",
+    parameters: MoneyProposeInput,
+    success: AskResult,
+  }).annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("payment_record", {
     ...shared,
     description:

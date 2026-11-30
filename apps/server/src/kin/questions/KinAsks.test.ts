@@ -1,169 +1,41 @@
+import { markPrivate, privateTo } from "../connections/privateTurn.ts";
+import { askQuestion, inAskTurn } from "./askTool.ts";
+import { markOutside, outsideStamp, storedStamp } from "../lead/OutsideContent.ts";
 import { assert, it } from "@effect/vitest";
 import {
   KIN_ASK_SUBMIT_ACTION,
   KIN_CHOICE_DISMISS_ACTION,
-  KinAgentId,
-  KinChatId,
   KinChoiceCardState,
-  KinMemberId,
-  KinOrgId,
-  KinPersonId,
+  KinAgentId,
   KinWakeupId,
-  ThreadId,
-  type KinPersonAccess,
   type KinWidget,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as Sqlite from "../../persistence/Sqlite.ts";
-import * as Chat from "../chat/layer.ts";
-import { KinChatRepository } from "../chat/KinChatRepository.ts";
-import { KinChatService } from "../chat/KinChatService.ts";
-import { KinBudget } from "../lead/KinBudget.ts";
-import { KinConnections } from "../connections/ConnectionsService.ts";
-import { KinIdentity } from "../chat/KinIdentity.ts";
 import { wakeEvent } from "../lead/ChatWake.ts";
-import { environment } from "../chat/TaskCard.testkit.ts";
 import { DAY_MS } from "../durations.ts";
-import { KinEventQueue } from "../lead/KinEventQueue.ts";
-import * as KinPersistence from "../persistence/KinPersistence.ts";
-import { run } from "../widgets/cardActions.ts";
 import type { CardDraw, PaymentPlan } from "../widgets/cardPlans.ts";
-import { KinRecords } from "../work/KinRecords.ts";
-import { askTurnText, KinAsks } from "./KinAsks.ts";
+import { askTurnText, inheritAskPrivacy } from "./KinAsks.ts";
 
-const layer = Chat.layerWithWork.pipe(
-  Layer.provideMerge(KinPersistence.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
-  Layer.provideMerge(environment),
-);
-const orgId = KinOrgId.make("tidewater");
-const agentId = KinAgentId.make("finance");
-const threadId = ThreadId.make("finance-thread");
-const groupId = KinChatId.make("team-chat");
-const started = Date.parse("2026-11-27T12:00:00.000Z");
-const at = DateTime.formatIso(DateTime.makeUnsafe(started));
+import {
+  agentId,
+  arjun,
+  askTurn,
+  groupId,
+  layer,
+  meera,
+  orgId,
+  rhea,
+  seed,
+  threadId,
+  zoya,
+} from "./KinAsks.testkit.ts";
+
 const decode = Schema.decodeUnknownSync(KinChoiceCardState);
-const person = (name: string) =>
-  ({ _tag: "person", orgId, personId: KinPersonId.make(name.toLowerCase()) }) as const;
-const rhea = person("Rhea");
-const meera = person("Meera");
-const zoya = person("Zoya");
-const arjun = person("Arjun");
-
-const seed = Effect.fn("test.seedAsks")(function* () {
-  yield* TestClock.setTime(started);
-  const sql = yield* SqlClient.SqlClient;
-  const repo = yield* KinChatRepository;
-  const chat = yield* KinChatService;
-  const asks = yield* KinAsks;
-  const queue = yield* KinEventQueue;
-  const records = yield* KinRecords;
-  yield* repo.insertOrg({ orgId, name: "Tidewater Freight", createdAt: at });
-  for (const [name, access] of [
-    ["Rhea", "owner"],
-    ["Meera", "co_owner"],
-    ["Zoya", "member"],
-    ["Arjun", "member"],
-  ] satisfies ReadonlyArray<readonly [string, KinPersonAccess]>) {
-    yield* repo.insertPerson({
-      ...person(name),
-      handle: name.toLowerCase(),
-      displayName: name,
-      githubLogin: null,
-      createdAt: at,
-    });
-    yield* sql`UPDATE kin_people SET access = ${access}, time_zone = 'Etc/UTC'
-      WHERE org_id = ${orgId} AND person_id = ${person(name).personId}`;
-  }
-  yield* repo.insertAgent({
-    orgId,
-    agentId,
-    ownerPersonId: rhea.personId,
-    displayName: "Finance",
-    role: "lead",
-    createdAt: at,
-  });
-  yield* repo.registerAgentThread({
-    orgId,
-    agentId,
-    threadId,
-    startedAt: at,
-    endedAt: null,
-  });
-  const direct = yield* chat.createDirect(rhea, { orgId, agentId });
-  yield* sql`INSERT INTO kin_leads (org_id, agent_id, name, level_since, thread_id,
-    models_json, worker_projects_json, owner_chat_id)
-    VALUES (${orgId}, ${agentId}, 'Finance', 0, ${threadId}, '{}', '[]', ${direct.chatId})`;
-  yield* repo.createChat({
-    orgId,
-    chatId: groupId,
-    kind: "team_group",
-    title: "Team chat",
-    teamId: null,
-    directKey: null,
-    lastMessageAt: null,
-    createdAt: at,
-    archivedAt: null,
-  });
-  for (const principal of [rhea, zoya, arjun, meera, { _tag: "agent", agentId } as const]) {
-    const id = principal._tag === "person" ? principal.personId : principal.agentId;
-    yield* repo.addMember({
-      orgId,
-      chatId: groupId,
-      memberId: KinMemberId.make(`group:${id}`),
-      principal,
-      role: id === "rhea" ? "owner" : "member",
-      joinedAt: at,
-      leftAt: null,
-      mutedUntil: null,
-    });
-  }
-  const services = yield* Effect.context<
-    | KinBudget
-    | KinChatRepository
-    | KinChatService
-    | KinEventQueue
-    | KinIdentity
-    | KinRecords
-    | SqlClient.SqlClient
-  >();
-  yield* chat.attachChoiceAnswers((input) =>
-    input.plan === undefined
-      ? Effect.undefined
-      : run(input, input.plan, { records, chat }).pipe(
-          Effect.provide(Layer.mock(KinConnections)({})),
-          Effect.provide(services),
-        ),
-  );
-  yield* records.attachClosing({
-    subject: () => Effect.void,
-    savedFacts: () => Effect.void,
-    mootAsks: ({ key, state }) =>
-      chat.mootAsks({ orgId, reason: { kind: "record", key, state } }).pipe(Effect.asVoid),
-  });
-  const open = (opts: Partial<Parameters<typeof asks.open>[0]> = {}) =>
-    asks.open({
-      orgId,
-      agentId,
-      askerChatId: groupId,
-      to: zoya.personId,
-      clientId: "request-1",
-      question: "Which shipment should we move?",
-      options: [{ label: "Juniper" }, { label: "Neither" }],
-      about: [],
-      ...opts,
-    });
-  const events = sql<{ key: string; agent: string }>`SELECT dedupe_key AS key, agent_id AS agent
-    FROM kin_events WHERE org_id = ${orgId} AND dedupe_key LIKE 'ask:%' ORDER BY rowid`;
-  return { sql, chat, asks, open, events, queue, direct, records };
-});
 const tap = (widget: KinWidget, revision = widget.revision) => ({
   widgetId: widget.widgetId,
   revision,
@@ -183,6 +55,99 @@ const writer = {
   via: "owner",
   askedBy: rhea.personId,
 } as const;
+
+it.effect(
+  "the ask tool directs the card, closes only its own ask and retries without opening it again",
+  () =>
+    Effect.gen(function* () {
+      const { chat, sql, direct } = yield* seed();
+      const lead = yield* askTurn("Move a shipment?", direct.chatId, rhea);
+      const call = (input: Parameters<typeof askQuestion>[2]) =>
+        inAskTurn(lead, "kin_ask", input, (turn, chatId) => askQuestion(turn, chatId, input));
+      const question = "Which shipment should we move to the next available day?";
+      const answers = [{ label: "Juniper" }, { label: "Neither" }];
+      const args = { to: "Zoya", question, answers };
+      const withKey = { ...args, about: ["JUNIPER-1"] };
+      const opened = yield* call(withKey);
+      assert.deepInclude(opened, {
+        to: "Zoya",
+        where: "Zoya's chat with you",
+        buttons: ["Juniper", "Neither"],
+      });
+      const card = yield* chat.readAsk([zoya], opened.askId);
+      assert.notStrictEqual(card.chatId, direct.chatId);
+      const foreign = yield* askQuestion(
+        { ...lead, agentId: KinAgentId.make("other-agent") },
+        direct.chatId,
+        { close: "JUNIPER-1" },
+      ).pipe(Effect.flip);
+      assert.notInclude(foreign.message, opened.askId);
+      assert.isNull((yield* chat.readAsk([zoya], opened.askId)).widget.closedAt);
+      assert.strictEqual((yield* call({ close: "JUNIPER-1" })).askId, opened.askId);
+      const retried = yield* call(withKey);
+      assert.strictEqual(retried.askId, opened.askId);
+      assert.match(retried.note, /^Already asked:/);
+      assert.isNotNull((yield* chat.readAsk([zoya], opened.askId)).widget.closedAt);
+      const another = yield* call(args);
+      assert.notStrictEqual(another.askId, opened.askId);
+      assert.strictEqual((yield* call({ close: question })).askId, another.askId);
+      assert.strictEqual(
+        (yield* call({ ...args, action: { kind: "record_payment", target: "BNK-1" } }).pipe(
+          Effect.flip,
+        )).message,
+        "Money goes through money_propose.",
+      );
+      assert.match(
+        (yield* call({ ...args, default: "Juniper" }).pipe(Effect.flip)).message,
+        /^There's no default:/,
+      );
+      const sameQuestion = {
+        ...args,
+        to: "Rhea",
+        other: true as const,
+        answers: [...answers, { label: "The first" }, { label: "The second" }],
+      };
+      yield* markOutside(lead, "mail:test");
+      yield* markPrivate(lead, rhea.personId);
+      assert.strictEqual(
+        (yield* call({ ...args, question: "Another question?" }).pipe(Effect.flip)).message,
+        "This turn read outside text, so it can only ask Rhea here.",
+      );
+      const here = yield* call(sameQuestion);
+      assert.lengthOf(here.buttons, 5);
+      const hereCard = yield* chat.readAsk([rhea], here.askId);
+      assert.strictEqual(hereCard.chatId, direct.chatId);
+      const stamp = yield* outsideStamp(lead);
+      assert.isDefined(stamp);
+      yield* chat.act(rhea, tap(hereCard.widget));
+      const [event] = yield* sql<{
+        id: string;
+      }>`SELECT event_id AS id FROM kin_events WHERE dedupe_key = ${"ask:" + here.askId + ":answered"}`;
+      assert.strictEqual(yield* storedStamp(orgId, event!.id), stamp);
+      const next = { orgId, wakeupId: KinWakeupId.make("after-ask") };
+      yield* inheritAskPrivacy(next, [event!.id]);
+      assert.strictEqual(yield* privateTo(next), rhea.personId);
+
+      const fill = yield* call({
+        question: "Fill in the shipment code?",
+        fill: [{ label: "Shipment code" }],
+      });
+      const fillCard = decode((yield* chat.readAsk([rhea], fill.askId)).widget.state);
+      assert.deepInclude(fillCard.options[0], { label: "Answer in the chat" });
+      const noValues = yield* chat
+        .act(rhea, tap((yield* chat.readAsk([rhea], fill.askId)).widget))
+        .pipe(Effect.flip);
+      assert.strictEqual(noValues.message, "Fill in the fields, or reply in this chat.");
+      const close = { close: fill.askId, answer: "Juniper morning" };
+      assert.strictEqual((yield* call(close).pipe(Effect.result))._tag, "Failure");
+      yield* chat.send(rhea, {
+        chatId: direct.chatId,
+        body: close.answer,
+        clientMessageId: "answer-in-words",
+      });
+      assert.strictEqual((yield* call(close)).askId, fill.askId);
+    }).pipe(Effect.provide(layer)),
+);
 
 it.effect(
   "posts in Zoya's own chat, only references it in the asking chat and refuses other members",
@@ -252,9 +217,9 @@ it.effect(
     Effect.gen(function* () {
       const { open, asks, sql } = yield* seed();
       const first = yield* open();
-      assert.deepStrictEqual(yield* open(), first);
+      assert.deepStrictEqual(yield* open(), { ...first, retry: true });
       assert.strictEqual(yield* asks.withdraw({ orgId, agentId, askId: first.askId }), 1);
-      assert.deepStrictEqual(yield* open(), first);
+      assert.deepStrictEqual(yield* open(), { ...first, retry: true });
       assert.lengthOf(yield* sql`SELECT 1 FROM kin_widgets`, 1);
       assert.lengthOf(yield* sql`SELECT 1 FROM kin_asks`, 1);
       for (const clientId of ["a", "b", "c", "d", "e"]) yield* open({ clientId });

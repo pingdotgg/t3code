@@ -1382,7 +1382,12 @@ it.effect.each([true, false])(
         // Listed by name only, as the provider defers it, beside the other number tools.
         assert.notInclude(engineering.upFront, "numbers_watch");
         assert.notInclude(engineering.upFront, "kin_place");
-        assert.strictEqual(engineering.upFrontBytes, contextBudget.kinLeadAlwaysLoadedToolBytes);
+        assert.include(engineering.names, "kin_ask");
+        assert.include(engineering.names, "money_propose");
+        assert.notInclude(engineering.upFront, "money_propose");
+        assert.notInclude(engineering.names, "kin_ask_person");
+        assert.notInclude(engineering.names, "kin_ask_close");
+        expect.soft(engineering.upFrontBytes).toBe(contextBudget.kinLeadAlwaysLoadedToolBytes);
         const seats = {
           finance: yield* seatList("finance"),
           social: yield* seatList("social"),
@@ -2341,6 +2346,16 @@ it.effect.each([true, false])(
           })}, 0, 0, 'claimed', ${wakeupId})`;
         yield* sql`INSERT INTO kin_wakeup_outside_reads (org_id, wakeup_id, read_at, source)
           VALUES (${person.orgId}, ${wakeupId}, 0, 'mail:invented')`;
+        const choices = {
+          question: "Which order?",
+          answers: [{ label: "Juniper" }, { label: "Neither" }],
+        };
+        expect
+          .soft(yield* call("kin_ask", { ...choices, default: "Neither" }))
+          .toContain("There's no default:");
+        expect
+          .soft(yield* call("kin_ask", { ...choices, action: { kind: "record_payment" } }))
+          .toContain("Money goes through money_propose.");
         const laterRun = {
           sourceEventId,
           chatId: chat.chatId,

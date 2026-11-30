@@ -16,7 +16,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Prompt, Tool } from "effect/ai";
 import { turnEventToolkit } from "../eventIds.ts";
-import { AdvertisedDescriptions } from "../../../mcp/advertisedJsonSchema.ts";
+import {
+  AcceptedUnadvertisedArguments,
+  AdvertisedDescriptions,
+} from "../../../mcp/advertisedJsonSchema.ts";
 import { McpInvocationContext } from "../../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { KIN_VISUAL_PAGE_GUIDE, KIN_VISUAL_TOOL_NAME } from "@t3tools/shared/kinVisual";
@@ -34,7 +37,8 @@ import * as ChartCard from "../../widgets/chartCard.ts";
 import * as ChoiceCard from "../../widgets/choiceCard.ts";
 import * as VisualCard from "../../widgets/visualCard.ts";
 import * as Handoff from "../Handoff.ts";
-import * as AskPerson from "../../questions/askPerson.ts";
+import { KinEventQueue } from "../KinEventQueue.ts";
+import { KinAsks } from "../../questions/KinAsks.ts";
 import { KinChatService } from "../../chat/KinChatService.ts";
 import * as Team from "../../team/KinTeam.ts";
 import * as PeopleRead from "../peopleRead.ts";
@@ -170,27 +174,14 @@ export const KinLeadToolkit = turnEventToolkit(
   }).annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("kin_ask", {
     ...chat,
+    dependencies: [...chat.dependencies, KinAsks, KinChatService, KinEventQueue],
     description:
-      "Ask with 2-4 tap-to-answer options in the chat your reply goes to; kind marks a yes/no pair. default: the label of a done or drop action Kin may run if the person hasn't answered, or \"none\" to wait for an answer; by: the day the answer is due, YYYY-MM-DD (left out: the end of their next working day); about: the record keys or a pull request's URL; intent: what you'd do, in a few words. Kin refuses an ask another agent already made. It shows under your reply: don't restate it; say what you did, and above an option with an action, in a line, what its tap will do. An option may carry action {kind, target}, which Kin runs when it is tapped, with no turn of yours: done or drop a task, start a due deferral, create_list for a new list from your list_define proposal, record_payment to record a Bank transactions credit as the payment of the invoice Kin's bank matching ranks first for it (only an owner's tap records it); after the credit's key and that invoice, more open invoices of the same client in the order to settle them, Kin keeping what is left as the client's credit; apply_credit, target a client's credit (RCT-3) and that client's invoice, to set the credit against it (only an owner's tap applies it), mark_repaid to mark the expenses a Bank transactions debit pays a partner back for as repaid, target the debit's key (only an owner's tap marks them), only for a debit Kin told you pays them back exactly: for any other Kin can't tell which expenses it repaid, so say that and that the owner marks them on the expenses in Money, or take_default of an open question of yours (it runs that default's own action), record_bill to record a bill to pay you suggested, target its key (only an owner's tap records it), mark_bill_paid to mark as paid the bill to pay that a Bank transactions debit matches, target the debit's key (only an owner's tap marks it). Kin checks it now, as you could do it (record_payment, against its bank matching), and writes that option's button and the line under it itself; your label for it isn't shown. A reaction never runs it. A plain option's tap arrives later and is never an approval. When the payment_seen fact says a credit looks like one invoice's payment, offer one record_payment, target the credit's key alone (BNK-1, not BNK-1 INV-12), and no option for an invoice it also fits less closely; a credit more than that invoice owes is the exception: the credit, that invoice, then the client's other open invoices (BNK-4 INV-12 INV-14). When Kin can't tell which of a client's invoices a credit pays, record_payment may start with any of them. For record_payment and apply_credit, use spaces between all keys in the target and set default to \"none\".",
+      "Ask one person, read the answer in their chat with you, or close an ask of yours.",
     parameters: ChoiceCard.LeadAskInput,
     success: ChoiceCard.AskResult,
-  }).annotate(McpSchema.EnabledWhen, enabled),
-  Tool.make("kin_ask_close", {
-    ...chat,
-    dependencies: [...chat.dependencies, KinServer],
-    description:
-      "Close an open question you asked: answered when its person answered it in words, in the turn their message in its chat woke; withdrawn when it no longer stands. Its card stops taking taps and Kin won't take its default; they can undo an answer.",
-    parameters: ChoiceCard.CloseInput,
-    success: ChoiceCard.CloseResult,
-  }).annotate(McpSchema.EnabledWhen, enabled),
-  Tool.make("kin_ask_person", {
-    ...chat,
-    dependencies: [...chat.dependencies, KinChatService],
-    description:
-      "Ask one person who isn't in this chat a tap-to-answer question only they can answer, for whoever you're answering, or for the owner in a check-in. Kin posts it in their chat with you, says who asks, and holds it through their quiet hours and away days. They haven't read this chat: write the question, options and detail as the first they hear of it, naming who it is for, the thing and what you need; never an earlier ask, withdrawn or not, or what was said here. to: their name as people_read gives it. 2-4 options (none with draft); no default, so only they answer. by: YYYY-MM-DD; intent or about is required, and Kin refuses what anyone already asked them. Their answer comes back here and wakes you once; say in one line it's with them. A message to pass on, not a question, is kin_relay. A refusal asked nothing.",
-    parameters: AskPerson.AskPersonInput,
-    success: AskPerson.AskPersonResult,
-  }).annotate(McpSchema.EnabledWhen, enabled),
+  })
+    .annotate(AcceptedUnadvertisedArguments, ["action", "default", "options", "answers[].action"])
+    .annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("kin_chart", {
     ...chat,
     description:

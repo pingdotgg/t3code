@@ -237,6 +237,7 @@ const TOOL_LABELS: ReadonlyArray<readonly [RegExp, string | null]> = [
   [/(?:^|__|\.)pulse_handle$/, null],
   [/(?:^|__|\.)pulse_nudge$/, "Nudging a teammate"],
   [ASK_TOOL, "Writing a question"],
+  [/(?:^|__|\.)money_propose$/, "Preparing a money card"],
   [/(?:^|__|\.)kin_ask_close$/, "Closing a question"],
   [/(?:^|__|\.)message_withdraw$/, "Taking back a message"],
   [/(?:^|__|\.)message_replace$/, "Updating a message"],

@@ -45,6 +45,9 @@ import { CodingAgentCall } from "./keyCall.ts";
 import * as LeadClients from "./leadClients.ts";
 import * as ShellMcp from "../shell/mcp.ts";
 import * as NumbersWatch from "../numbers/watch.ts";
+import { moneyPropose } from "./moneyPropose.ts";
+import { KinChatService } from "../chat/KinChatService.ts";
+import { KinAsks } from "../questions/KinAsks.ts";
 import * as LeadMoney from "./leadMoney.ts";
 import * as LeadWork from "./leadWork.ts";
 import { handlers as workHandlers } from "./mcp/handlers.ts";
@@ -127,6 +130,7 @@ const identity = Layer.mock(KinIdentity)({
 const gate = Layer.mock(KinLevelGate)({
   ask: () => Effect.fail(new KinChatError({ reason: "unavailable", message: "No chat here." })),
   askTo: () => Effect.fail(new KinChatError({ reason: "unavailable", message: "No chat here." })),
+  amend: () => Effect.fail(new KinChatError({ reason: "unavailable", message: "No chat here." })),
 });
 const layer = Layer.mergeAll(
   KinRecords.layer,
@@ -2320,6 +2324,13 @@ it.effect("every Work tool whose result shows the lead a sensitive entry marks i
       VALUES (${orgId}, 'watch', 'goals', 'G-1', 'DAU', 'agent', ${lead}, 'system',
         'invented-watch', '{"measure":"manual","source":"Invented report"}', 0, 0)`;
     const calls = {
+      money_propose: [
+        moneyPropose(scope, { kind: "record_payment", target: "BNK-1" }).pipe(
+          Effect.flip,
+          Effect.provide(Layer.merge(Layer.mock(KinChatService)({}), Layer.mock(KinAsks)({}))),
+        ),
+        false,
+      ],
       records_query: [LeadWork.query(scope, { keys: ["W-2"] }), true],
       record_get: [LeadWork.get(scope, { key: "W-2" }), true],
       // Setting up a client that exists returns it, and shows it, sensitive.

@@ -1,3 +1,4 @@
+import { legacyAskCall } from "./legacyAsk.testkit.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as ChatLayers from "../chat/layer.ts";
@@ -179,6 +180,13 @@ const callAs = Effect.fn("test.callAs")(function* (
   name: string,
   args: Record<string, unknown>,
 ) {
+  if (name.startsWith("legacy_")) {
+    const services = Option.getOrThrow((yield* Kin.KinServer).services);
+    const legacy = yield* legacyAskCall(scopeOf(agent), name, args).pipe(
+      Effect.provideContext(services),
+    );
+    if (legacy !== undefined) return { ok: legacy.ok, value: legacy.value };
+  }
   const server = yield* McpServer.McpServer;
   const identity = Context.get(Option.getOrThrow((yield* Kin.KinServer).services), KinIdentity);
   const result = yield* server
@@ -351,7 +359,7 @@ it.effect("a plain default waits at its day while a sealed task default is taken
           "finance",
           yield* chats.send(owner, { chatId, body: message, clientMessageId: message }),
         );
-        const asked = yield* callAs("finance", "kin_ask", input);
+        const asked = yield* callAs("finance", "legacy_ask", input);
         assert.isTrue(asked.ok, JSON.stringify(asked.value));
         assert.strictEqual(asked.value.by, TUE_1930_ISO);
         return asked.value.question as string;
@@ -445,7 +453,7 @@ it.effect("a question is asked once, and its default is taken once at its day", 
           clientMessageId: "m1",
         }),
       );
-      const asked = yield* callAs("finance", "kin_ask", input);
+      const asked = yield* callAs("finance", "legacy_ask", input);
       assert.isTrue(asked.ok, JSON.stringify(asked.value));
       assert.strictEqual(asked.value.by, TUE_1930_ISO);
       const questionId = asked.value.question as string;
@@ -467,7 +475,7 @@ it.effect("a question is asked once, and its default is taken once at its day", 
           clientMessageId: "m2",
         }),
       );
-      const again = yield* callAs("chief", "kin_ask", {
+      const again = yield* callAs("chief", "legacy_ask", {
         ...input,
         question: "Should Finance close the Tidewater Freight notes task?",
         options: [{ label: "Yes" }, { label: "No" }],
@@ -598,7 +606,7 @@ it.effect("a question is asked once, and its default is taken once at its day", 
           clientMessageId: "m3",
         }),
       );
-      const money = yield* callAs("finance", "kin_ask", {
+      const money = yield* callAs("finance", "legacy_ask", {
         ...reminderAsk,
         question: "Shall I draft VIOM's second reminder for INV-8?",
         intent: "draft second reminder",
@@ -624,7 +632,7 @@ it.effect("a question is asked once, and its default is taken once at its day", 
           clientMessageId: "m4",
         }),
       );
-      const weekend = yield* callAs("chief", "kin_ask", {
+      const weekend = yield* callAs("chief", "legacy_ask", {
         question: "Shall I book the studio for Monday's shoot?",
         options: [{ label: "Book it" }, { label: "Leave it" }],
         default: "Book it",
@@ -668,7 +676,8 @@ it.effect("no card is raised about what is set aside, but its owner may be asked
           set_by_kind, set_by_id, on_word_of, note, set_at)
         VALUES ('hold-c8', ${orgId}, 'r-c8', NULL, ${IST_MON_1130 + 3 * 86_400_000}, 'agent',
           'finance', ${owner.personId}, NULL, ${IST_MON_1130 - 86_400_000})`;
-      const ask = (n: number) => callAs("chief", "kin_ask", { ...reminderAsk, intent: `ask ${n}` });
+      const ask = (n: number) =>
+        callAs("chief", "legacy_ask", { ...reminderAsk, intent: `ask ${n}` });
       const checkIn = startAgentWakeup({
         orgId,
         agentId: KinAgentId.make("chief"),
@@ -739,7 +748,7 @@ it.effect("a question with no safe default is raised once, then waits for its an
           clientMessageId: "m1",
         }),
       );
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         question: "Send VIOM the reminder mail I drafted?",
         options: [{ label: "Send it" }, { label: "Hold it" }],
         default: "Send it",
@@ -829,7 +838,7 @@ it.effect("a question of a retired agent can close", () =>
           clientMessageId: "m1",
         }),
       );
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         question: "Send VIOM the reminder mail I drafted?",
         options: [{ label: "Send it" }, { label: "Hold it" }],
         default: "Send it",
@@ -872,7 +881,7 @@ it.effect("a restored agent's questions are raised again as open cards, once", (
             clientMessageId: `late-${n}`,
           }),
         );
-        const asked = yield* callAs("finance", "kin_ask", {
+        const asked = yield* callAs("finance", "legacy_ask", {
           question: `Send the reminder mail I drafted for ${ref}?`,
           options: [{ label: "Send it" }, { label: "Hold it" }],
           default: "Send it",
@@ -953,7 +962,7 @@ it.effect("only the asker takes an answer from the person's own words, and she c
       const say = (chatId: KinChatId, body: string, who = owner) =>
         chats.send(who, { chatId, body, clientMessageId: body });
       const answer = (agent: string) =>
-        callAs(agent, "kin_ask_close", {
+        callAs(agent, "legacy_ask_close", {
           question: questionId,
           outcome: "answered",
           answer: "Draft it",
@@ -965,13 +974,13 @@ it.effect("only the asker takes an answer from the person's own words, and she c
         assert.strictEqual((yield* questionRow(sql, questionId)).state, "open");
       });
       yield* wake("finance", yield* say(chatOf("finance"), "VIOM?"));
-      const asked = yield* callAs("finance", "kin_ask", reminderAsk);
+      const asked = yield* callAs("finance", "legacy_ask", reminderAsk);
       const questionId = asked.value.question as string;
       // The words that woke the turn that asked were written before it.
       yield* refused("finance", /own message/);
       // The Chief of staff, in a chat with Rhea too, may neither withdraw it nor answer it.
       yield* wake("chief", yield* say(chatOf("chief"), "Tell Finance: draft it."));
-      const withdraw = yield* callAs("chief", "kin_ask_close", {
+      const withdraw = yield* callAs("chief", "legacy_ask_close", {
         question: questionId,
         outcome: "withdrawn",
       });
@@ -1159,7 +1168,8 @@ it.effect("a question in words nobody answered lapses quietly but reads lapsed",
         yield* chats.send(owner, { chatId: chatOf("chief"), body: "Later.", clientMessageId: "m" }),
       );
       assert.deepStrictEqual(
-        (yield* callAs("chief", "kin_ask_close", { question: text!, outcome: "withdrawn" })).value,
+        (yield* callAs("chief", "legacy_ask_close", { question: text!, outcome: "withdrawn" }))
+          .value,
         { question: text!, state: "lapsed" },
       );
     }).pipe(Effect.provide(layer)),
@@ -1844,7 +1854,7 @@ it.effect("an ask too long for its card is refused before anything is made, sayi
       ]);
       const before = yield* made;
       const over = refusal(
-        yield* callAs("chief", "kin_ask_person", {
+        yield* callAs("chief", "legacy_ask_person", {
           to: "Meera",
           question: "Do the new terms stand?",
           options: [{ label: "Yes" }, { label: "No" }],
@@ -1859,7 +1869,7 @@ it.effect("an ask too long for its card is refused before anything is made, sayi
       );
       assert.deepStrictEqual(yield* made, before);
       assert.isFalse(
-        (yield* callAs("chief", "kin_ask_person", {
+        (yield* callAs("chief", "legacy_ask_person", {
           to: "Meera",
           question: "Do the new terms stand?",
           options: [{ label: "Yes" }, { label: "No" }],
@@ -1867,7 +1877,7 @@ it.effect("an ask too long for its card is refused before anything is made, sayi
           intent: "mail terms",
         })).ok,
       );
-      const fits = yield* callAs("chief", "kin_ask_person", {
+      const fits = yield* callAs("chief", "legacy_ask_person", {
         to: "Meera",
         question: "Do the new terms stand?",
         options: [{ label: "Yes" }, { label: "No" }],
@@ -1902,7 +1912,7 @@ it.effect("an ask too long for its card is refused before anything is made, sayi
       });
       const sendUp = Effect.fn("test.sendUp")(function* (key: string, text: string) {
         yield* wakeOn("chief", "zoya", zoyaChat, `Can you draft this? ${text}`);
-        return yield* callAs("chief", "kin_ask_person", proposal(key, text));
+        return yield* callAs("chief", "legacy_ask_person", proposal(key, text));
       });
       const draftOf = (n: number) => `Pilot proposal. ${"x".repeat(n - 16)}`;
       const way = (n: string, room: string) =>
@@ -4690,7 +4700,7 @@ it.effect("withdrawing a question its person never saw says so", () =>
       assert.strictEqual(held.state, "held");
       assert.isNull((yield* cardOf(held.questionId)).widgetId);
       const close = (question: string, outcome: "answered" | "withdrawn") =>
-        callAs("chief", "kin_ask_close", { question, outcome });
+        callAs("chief", "legacy_ask_close", { question, outcome });
       assert.deepInclude((yield* close("missing-question", "withdrawn")).value, {
         reason: "not_found",
         message:
@@ -4741,7 +4751,7 @@ it.effect(
         const team = yield* askingTeam;
         const { sql, chatOf, chiefChat, askFor, wakeOn } = team;
         const close = (outcome: "answered" | "withdrawn", question: string, answer?: string) =>
-          callAs("chief", "kin_ask_close", {
+          callAs("chief", "legacy_ask_close", {
             question,
             outcome,
             ...(answer === undefined ? {} : { answer }),
@@ -5507,7 +5517,7 @@ it.effect(
             0, 'agent', 'finance', 'lead', 'updated',
             ${JSON.stringify([{ field: "waitingOn", from: null, to: `person:${owner.personId}` }])},
             ${asking})`;
-        const asked = yield* callAs("finance", "kin_ask", {
+        const asked = yield* callAs("finance", "legacy_ask", {
           question: "Which way should I build the client portal?",
           options: [{ label: "Static site" }, { label: "Web app" }, { label: "Hosted tool" }],
           default: "Static site",
@@ -5882,7 +5892,7 @@ const dismissedPayment = Effect.fn("test.dismissedPayment")(function* () {
   const fixture = yield* paymentChat();
   const { wake, widget } = fixture;
   yield* wake("chief");
-  const first = yield* callAs("chief", "kin_ask", paymentAsk);
+  const first = yield* callAs("chief", "legacy_ask", paymentAsk);
   assert.isTrue(first.ok, JSON.stringify(first.value));
   const original = yield* widget(String(first.value.widgetId));
 
@@ -5906,7 +5916,7 @@ it.effect.each(
               WHERE org_id = ${orgId} AND question_id = ${String(first.value.question)}`;
       yield* TestClock.setTime(Date.UTC(2026, 10, 16, 14, 25, 52));
       yield* tally();
-      const again = yield* callAs("chief", "kin_ask", tallyAsk);
+      const again = yield* callAs("chief", "legacy_ask", tallyAsk);
       assert.isTrue(again.ok, JSON.stringify(again.value));
       const shown = yield* widget(String(again.value.widgetId));
       assert.notStrictEqual(shown.widgetId, original.widgetId);
@@ -5976,7 +5986,7 @@ it.effect.each(
       const { sql, chats, owner, orgId, chatOf, wake, services } = yield* ambermill;
       const repo = Context.get(services, KinChatRepository);
       yield* wake("chief");
-      const asked = yield* callAs("chief", "kin_ask", paymentAsk);
+      const asked = yield* callAs("chief", "legacy_ask", paymentAsk);
       assert.isTrue(asked.ok, JSON.stringify(asked.value));
       const questionId = String(asked.value.question);
       const widgetId = KinWidgetId.make(String(asked.value.widgetId));
@@ -6048,7 +6058,7 @@ it.effect(
         const { chats, owner, orgId, chatOf, wake, tally, repo } = yield* dismissedPayment();
         yield* TestClock.setTime(Date.UTC(2026, 10, 16, 14, 25, 52));
         yield* tally();
-        const repeat = yield* callAs("chief", "kin_ask", tallyAsk);
+        const repeat = yield* callAs("chief", "legacy_ask", tallyAsk);
         assert.isFalse(repeat.ok, JSON.stringify(repeat.value));
         assert.deepInclude(repeat.value, {
           message:
@@ -6057,7 +6067,7 @@ it.effect(
         assert.lengthOf(yield* repo.listOpenWaiting(owner), 0);
 
         const elsewhere = { ...tallyAsk, about: ["INV-10"], question: "Apply the next receipt?" };
-        const separate = yield* callAs("chief", "kin_ask", elsewhere);
+        const separate = yield* callAs("chief", "legacy_ask", elsewhere);
         assert.isTrue(separate.ok, JSON.stringify(separate.value));
         const widgetId = KinWidgetId.make(String(separate.value.widgetId));
         const card = Option.getOrThrow(yield* repo.getWidget({ orgId, widgetId }));
@@ -6069,7 +6079,7 @@ it.effect(
           clientActionId: "answer-separate",
         });
         yield* tally();
-        const answered = yield* callAs("chief", "kin_ask", elsewhere);
+        const answered = yield* callAs("chief", "legacy_ask", elsewhere);
         assert.isTrue(answered.ok, JSON.stringify(answered.value));
         assert.notStrictEqual(answered.value.widgetId, separate.value.widgetId);
 
@@ -6081,7 +6091,7 @@ it.effect(
             clientMessageId: "please-ask-again",
           }),
         );
-        const onRequest = yield* callAs("chief", "kin_ask", tallyAsk);
+        const onRequest = yield* callAs("chief", "legacy_ask", tallyAsk);
         assert.isTrue(onRequest.ok, JSON.stringify(onRequest.value));
       }).pipe(Effect.provide(layer)),
     ),
@@ -6098,11 +6108,11 @@ it.effect("takes the same scheduled ask on day eight after a dismissal", () =>
       yield* sql`UPDATE kin_questions SET closed_at = ${now - 7 * day + 60_000}
         WHERE org_id = ${orgId} AND question_id = ${String(first.value.question)}`;
       yield* tally();
-      const daySeven = yield* callAs("chief", "kin_ask", tallyAsk);
+      const daySeven = yield* callAs("chief", "legacy_ask", tallyAsk);
       assert.isFalse(daySeven.ok, JSON.stringify(daySeven.value));
       yield* TestClock.adjust("1 minute");
       yield* tally();
-      const dayEight = yield* callAs("chief", "kin_ask", tallyAsk);
+      const dayEight = yield* callAs("chief", "legacy_ask", tallyAsk);
       assert.isTrue(dayEight.ok, JSON.stringify(dayEight.value));
     }).pipe(Effect.provide(layer)),
   ),
@@ -6154,7 +6164,7 @@ it.effect.each([
         const intent = "as both credit hdfc invoice neft payment record";
 
         yield* wake("chief");
-        const first = yield* callAs("chief", "kin_ask", {
+        const first = yield* callAs("chief", "legacy_ask", {
           ...paymentAsk,
           question:
             "Record the ₹95,000 as Corran Tiles paying QST/2026-27/011 and QST/2026-27/012 in full?",
@@ -6173,7 +6183,7 @@ it.effect.each([
             WHERE org_id = ${orgId} AND question_id = ${firstId}`;
           yield* TestClock.setTime(Date.UTC(2026, 10, 16, 14, 25, 52));
           yield* tally();
-          asked = yield* callAs("chief", "kin_ask", {
+          asked = yield* callAs("chief", "legacy_ask", {
             ...tallyAsk,
             question:
               "Record Corran Tiles' ₹95,000 from 23 Nov as paid against QST/2026-27/011 (₹50,000) and QST/2026-27/012 (₹45,000)?",
