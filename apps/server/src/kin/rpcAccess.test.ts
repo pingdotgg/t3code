@@ -268,7 +268,17 @@ it.layer(accessLayer)("KIN_RPC_ACCESS", (it) => {
           "kin.work.statementSelect",
           "kin.work.statementRows",
         ] as const;
+        const unpairedApiSession = {
+          ...session("unpaired-api"),
+          method: "bearer-access-token" as const,
+          scopes: AuthAdministrativeClientScopes,
+        };
         for (const method of ownerLevelRows) {
+          yield* authorizeRpc(unpairedApiSession.scopes, method, {});
+          assert.isTrue(
+            yield* Effect.isFailure(admits(unpairedApiSession, services, kinRpcAccess(method))),
+            method,
+          );
           for (const dev of devSessions) {
             // The paired development credential already reaches the base role gate as the owner.
             // Standing rules still have a separate service-layer provenance check.
