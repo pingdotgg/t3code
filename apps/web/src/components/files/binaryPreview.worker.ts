@@ -258,7 +258,10 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
           modified: Number.isNaN(file.date.getTime()) ? null : file.date.toISOString().slice(0, -1),
         };
       });
-    } else if (/\.(gz|tgz)$/i.test(input.name) || new Uint8Array(input.bytes)[0] === 0x1f) {
+    } else if (
+      /\.(gz|tgz)$/i.test(input.name) ||
+      (input.bytes.byteLength >= 2 && new DataView(input.bytes).getUint16(0) === 0x1f8b)
+    ) {
       const bytes = await gunzip(input.bytes);
       if (/\.(tar\.gz|tgz)$/i.test(input.name)) entries = tarEntries(bytes);
       else {
