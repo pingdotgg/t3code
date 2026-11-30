@@ -67,9 +67,7 @@ test(
     const pasted = await browser.evaluate(
       () => document.querySelector<HTMLTextAreaElement>('[aria-label="Pasted rows"]')!.value,
     );
-    if (!pasted.includes("Shipment 1")) throw new Error("No sheet cells reached the clipboard");
     await app.screenshot("pasted-sheet");
-    expect(pasted.match(/Final shipment/g) ?? []).toEqual(["Final shipment"]);
     expect(pasted.replaceAll("\r\n", "\n").split("\n")).toEqual([
       ...Array.from({ length: 147 }, (_, index) => `Shipment ${index + 1}`),
       "-12.50",

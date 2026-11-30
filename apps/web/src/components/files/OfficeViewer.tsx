@@ -373,8 +373,6 @@ function ExtendedOfficeViewer(props: {
             <p className="p-6 text-xs text-muted-foreground">
               <T>This sheet is empty.</T>
             </p>
-          ) : copyText === undefined ? (
-            <FileSurfaceLoading />
           ) : (
             <PreviewPositionKey
               value={filePositionKey === null ? null : `${filePositionKey}:${page}`}
@@ -386,7 +384,9 @@ function ExtendedOfficeViewer(props: {
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
-                onCopyAll={(clipboard) => clipboard.setData("text/plain", copyText)}
+                {...(copyText === undefined
+                  ? {}
+                  : { onCopyAll: (clipboard) => clipboard.setData("text/plain", copyText) })}
                 getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
                 loadPage={(index) => {
                   const key = `${page}:${index}`;
