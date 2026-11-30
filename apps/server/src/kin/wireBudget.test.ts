@@ -101,9 +101,9 @@ import {
   wireBytes,
 } from "./wireBudget.testkit.ts";
 
-// What Kin's hot reads send each kind of person on an invented company; kinWireBudget.json must
-// equal the measurement, so growth shows as that file's diff in the PR. At a real company's size,
-// with a time ceiling per read, it runs nightly, and by hand from the repo root:
+// What Kin's hot reads send each kind of person on an invented company, at or under each byte pin
+// in kinWireBudget.json, so growth shows as that file's diff. At a real company's size, with a
+// time ceiling per read, it runs nightly, and by hand from the repo root:
 //   KIN_WIRE_ENTRIES=20000 node apps/server/scripts/kin-wire-scaled.ts
 
 /**
@@ -701,6 +701,24 @@ const looksBytes = Effect.fn("KinWireBudget.looks")(function* () {
   };
 });
 
+/**
+ * Where a measurement leaves its pins: a byte figure over its pin, a count that differs, or a key
+ * on one side only. A byte pin is a ceiling; rows, items, reads and topics are exact.
+ */
+const offPin = (
+  measured: Readonly<Record<string, number>>,
+  pins: Readonly<Record<string, number>>,
+) =>
+  [...new Set([...Object.keys(measured), ...Object.keys(pins)])].toSorted().flatMap((key) => {
+    const value = measured[key];
+    const pin = pins[key];
+    const fits =
+      value !== undefined &&
+      pin !== undefined &&
+      (/bytes$/i.test(key) ? value <= pin : value === pin);
+    return fits ? [] : [`${key}: measured ${value ?? "none"}, pinned ${pin ?? "none"}`];
+  });
+
 /** The pinned keys of one test: chat's are `chat.`, every other key is the hot reads'. */
 const pinned = (chat: boolean) =>
   Object.fromEntries(
@@ -724,7 +742,7 @@ const connections = Layer.mock(KinConnections)({
 });
 
 withLayer(Layer.merge(layer, connections))("Kin wire budget", (it) => {
-  it.effect("hot reads and one change's stream match kinWireBudget.json", () =>
+  it.effect("hot reads and one change's stream fit kinWireBudget.json", () =>
     Effect.gen(function* () {
       yield* seed(BASE_SIZE);
       const measured: Record<string, number> = {};
@@ -761,9 +779,9 @@ withLayer(Layer.merge(layer, connections))("Kin wire budget", (it) => {
 
       expect(over, `Unpaged Kin reads over ${UNPAGED_CEILING} bytes: page them.`).toEqual([]);
       expect(
-        measured,
-        "Set kinWireBudget.json to the measured values. Growth shows in review as that file's diff; say why in the PR.",
-      ).toEqual(pinned(false));
+        offPin(measured, pinned(false)),
+        "A byte figure over its pin in kinWireBudget.json: raise the pin to the measured value and say why in the PR. A count or key that differs: set it to the measured value.",
+      ).toEqual([]);
     }),
   );
 });
@@ -968,14 +986,14 @@ const chatBudget = Effect.fn("KinWireBudget.chat")(function* () {
 
 withLayer(chatLayer)("Kin chat wire budget", (it) => {
   it.effect(
-    "the team room's list, history, pins, backlog, card and reaction match kinWireBudget.json",
+    "the team room's list, history, pins, backlog, card and reaction fit kinWireBudget.json",
     () =>
       Effect.gen(function* () {
         const measured = yield* Effect.scoped(chatBudget());
         expect(
-          measured,
-          "Set kinWireBudget.json's chat keys to the measured values; say why in the PR.",
-        ).toEqual(pinned(true));
+          offPin(measured, pinned(true)),
+          "A chat byte figure over its pin in kinWireBudget.json: raise the pin to the measured value and say why in the PR. A count or key that differs: set it to the measured value.",
+        ).toEqual([]);
       }),
   );
 });
