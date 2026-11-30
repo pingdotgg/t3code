@@ -97,7 +97,9 @@ function hostedRepositoryOf(value: string): PromptLinkRepository | null {
 
 export function parsePromptLinkRepository(value: string): PromptLinkRepository | null {
   const trimmed = value.trim();
-  const url = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/?$/i.exec(trimmed);
+  const url = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(
+    trimmed,
+  );
   if (url === null && /^https?:\/\/(?:www\.)?github\.com(?:[/?#:]|$)/i.test(trimmed)) return null;
   if (url === null && /^https?:\/\//i.test(trimmed)) return hostedRepositoryOf(trimmed);
   const short = /^([^/\s]+)\/([^/\s]+)$/.exec(trimmed);
