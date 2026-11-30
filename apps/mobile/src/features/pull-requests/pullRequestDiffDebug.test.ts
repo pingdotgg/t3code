@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 vi.mock("react-native", () => ({ View: () => null }));
 vi.mock("expo", () => ({ requireNativeView: vi.fn() }));
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
+vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 
 import {
   handlePullRequestDiffDebugEvent,
