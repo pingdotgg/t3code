@@ -568,24 +568,20 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const watchFolder = Stream.unwrap(
     Effect.gen(function* () {
       const watching = yield* Deferred.make<void>();
-      const events = fileSystem.watch(directory, {
-        onReady: () => {
-          warned = false;
-          Deferred.doneUnsafe(watching, Exit.void);
-        },
-      });
+      const onReady = () => {
+        warned = false;
+        Deferred.doneUnsafe(watching, Exit.void);
+      };
       // Rescan once the watch is attached to catch edits made while there was no watch.
       return Stream.merge(
-        events.pipe(Stream.as(undefined)),
+        fileSystem.watch(directory, { onReady }).pipe(Stream.as(undefined)),
         Stream.fromEffect(Deferred.await(watching)),
-        {
-          haltStrategy: "left",
-        },
+        { haltStrategy: "left" },
       );
     }),
   ).pipe(
     Stream.catchCause((cause) =>
-      Stream.fromEffect(
+      Stream.fromEffectDrain(
         Effect.suspend(() => {
           if (warned || Cause.hasInterruptsOnly(cause)) return Effect.void;
           warned = true;
@@ -594,7 +590,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
             Cause.pretty(cause),
           );
         }),
-      ).pipe(Stream.drain),
+      ),
     ),
     Stream.repeat(Schedule.spaced(WATCH_RETRY)),
   );
