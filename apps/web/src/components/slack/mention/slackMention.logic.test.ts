@@ -1,10 +1,16 @@
 import { EnvironmentId, SlackChannelId, SlackTs, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { expect, it } from "vite-plus/test";
 
+import { DraftId } from "~/composerDraftStore";
 import { makeThreadFixture } from "~/test-fixtures";
 import type { ThreadShell } from "~/types";
 
-import { latestMentionTargetThread, slackMentionLabel } from "./slackMention.logic";
+import {
+  latestMentionTargetThread,
+  mentionComposerTarget,
+  slackMentionLabel,
+} from "./slackMention.logic";
 
 const channelId = SlackChannelId.make("C0000000001");
 const dmId = SlackChannelId.make("D0000000001");
@@ -148,4 +154,17 @@ it("returns null when every thread in the environment is excluded", () => {
   expect(
     latestMentionTargetThread([archived, remote], environmentId, "created_at", now),
   ).toBeNull();
+});
+
+it("mentions into the queued-edit draft while a server thread is being edited", () => {
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
+  const editDraft = DraftId.make("queued-edit-draft");
+  expect(mentionComposerTarget({ kind: "server", threadRef }, editDraft)).toBe(editDraft);
+  expect(mentionComposerTarget({ kind: "server", threadRef }, null)).toBe(threadRef);
+});
+
+it("mentions into the draft thread the route shows, ignoring any queued edit", () => {
+  const draftId = DraftId.make("route-draft");
+  const routeTarget = { kind: "draft", draftId } as const;
+  expect(mentionComposerTarget(routeTarget, DraftId.make("queued-edit-draft"))).toBe(draftId);
 });

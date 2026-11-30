@@ -4,6 +4,7 @@ import {
   MessageId,
   OrchestrationMessageContext,
   SlackChannelId,
+  SlackContextRecord,
   SlackTs,
   ThreadId,
   TurnItemId,
@@ -41,6 +42,7 @@ import {
 } from "./composerContextRecords";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
+const isSlackContextRecord = Schema.is(SlackContextRecord);
 
 const annotation: PreviewAnnotationPayload = {
   id: "ann_1",
@@ -88,6 +90,28 @@ describe("composerContextRecords", () => {
         permalink: null,
       }).label,
     ).toBe(expected);
+  });
+
+  it.each([
+    { name: "a non-https scheme", permalink: "http://example.slack.com/archives/C0000000001/p1" },
+    { name: "whitespace", permalink: "https://example.slack.com/archives/C0000000001/p1 x" },
+    { name: "angle brackets", permalink: "https://example.slack.com/a<b>" },
+    { name: "a double quote", permalink: 'https://example.slack.com/a"b' },
+    { name: "a single quote", permalink: "https://example.slack.com/a'b" },
+    { name: "a backtick", permalink: "https://example.slack.com/a`b" },
+    { name: "a control character", permalink: "https://example.slack.com/a\u0007b" },
+    {
+      name: "more than 2048 characters",
+      permalink: `https://example.slack.com/${"a".repeat(2_048)}`,
+    },
+  ])("omits a Slack permalink with $name", ({ permalink }) => {
+    const record = slackContextRecord({
+      ref: { channelId: SlackChannelId.make("C0000000001") },
+      label: "#deploys",
+      permalink,
+    });
+    expect(record).not.toHaveProperty("permalink");
+    expect(isSlackContextRecord(record)).toBe(true);
   });
 
   it("uses the channel and optional thread timestamp for Slack identity", () => {

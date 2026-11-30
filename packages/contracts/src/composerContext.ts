@@ -256,14 +256,20 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
+// https only, and no character that could break the provider text's one-line-per-field layout.
+const SLACK_PERMALINK_PATTERN = /^https:\/\/[^\s<>"'`\u0000-\u001f\u007f]+$/;
+
+export const SlackPermalink = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(2_048),
+  Schema.isPattern(SLACK_PERMALINK_PATTERN),
+);
+
 export const SlackContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("slack"),
   channelId: SlackChannelId,
   threadTs: Schema.optional(SlackTs),
-  permalink: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(2_048), Schema.isPattern(/^https:\/\//)),
-  ),
+  permalink: Schema.optional(SlackPermalink),
 });
 export type SlackContextRecord = typeof SlackContextRecord.Type;
 

@@ -9,6 +9,7 @@ import type {
 import { useGT } from "gt-react";
 import { useContext } from "react";
 
+import { activeQueuedRunEditDraftId } from "~/components/chat/useQueuedRunEdit";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -17,7 +18,11 @@ import { slackContextRecord } from "~/lib/composerContextRecords";
 import { environmentThreadShells } from "~/state/threads";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
-import { latestMentionTargetThread, slackMentionLabel } from "./slackMention.logic";
+import {
+  latestMentionTargetThread,
+  mentionComposerTarget,
+  slackMentionLabel,
+} from "./slackMention.logic";
 
 interface SlackMentionInput {
   readonly environmentId: EnvironmentId;
@@ -47,7 +52,10 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
     const record = slackContextRecord({ ref: conversation, label, permalink });
     if (routeTarget !== null) {
       addSlackContexts(
-        routeTarget.kind === "server" ? routeTarget.threadRef : routeTarget.draftId,
+        mentionComposerTarget(
+          routeTarget,
+          routeTarget.kind === "server" ? activeQueuedRunEditDraftId(routeTarget.threadRef) : null,
+        ),
         [record],
       );
       return;

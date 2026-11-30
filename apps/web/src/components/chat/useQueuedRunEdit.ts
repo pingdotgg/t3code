@@ -203,6 +203,11 @@ function useEditQueuedRunCommand() {
   return useAtomCommand(threadEnvironment.editQueuedRun, { reportFailure: false });
 }
 
+export function activeQueuedRunEditDraftId(routeThreadRef: ScopedThreadRef) {
+  const editing = appAtomRegistry.get(queuedRunEdits.atom)[scopedThreadKey(routeThreadRef)];
+  return editing === undefined ? null : queuedRunEditDraftId(routeThreadRef, editing.runId);
+}
+
 /** Edits preserve the thread draft; attachment removals stay local until save. */
 export function useQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;

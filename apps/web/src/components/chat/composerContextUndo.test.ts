@@ -128,6 +128,22 @@ describe("reconcileRetainedRecords", () => {
     });
   });
 
+  it("returns the live records untouched without scanning references when nothing is held", () => {
+    class UniterableSet extends Set<string> {
+      override [Symbol.iterator](): never {
+        throw new Error("referenced ids scanned");
+      }
+    }
+    const live: ReadonlyArray<SlackContextRecord> = [];
+    const result = reconcileRetainedRecords({
+      referencedContextIds: new UniterableSet(["slack_C0000000001"]),
+      live,
+      retained: new Map(),
+    });
+    expect(result).toEqual({ next: [], changed: false });
+    expect(result.next).toBe(live);
+  });
+
   it("leaves a still-referenced record alone", () => {
     const retained = new Map<string, SlackContextRecord>();
     expect(

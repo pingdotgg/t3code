@@ -7,6 +7,7 @@ import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
+  SlackPermalink,
   slackConversationKey,
 } from "@t3tools/contracts";
 import type {
@@ -29,6 +30,7 @@ import type {
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
@@ -50,6 +52,8 @@ import {
   type TerminalContextDraft,
 } from "./terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
+
+const isSlackPermalink = Schema.is(SlackPermalink);
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
 const RESPONSE_LABEL_MAX_CHARS = 64;
@@ -254,7 +258,7 @@ export function slackContextRecord(input: {
     label: sanitizeComposerContextLabel(input.label, "slack"),
     channelId: input.ref.channelId,
     ...(input.ref.threadTs !== undefined ? { threadTs: input.ref.threadTs } : {}),
-    ...(input.permalink !== null && input.permalink.startsWith("https://")
+    ...(input.permalink !== null && isSlackPermalink(input.permalink)
       ? { permalink: input.permalink }
       : {}),
   };

@@ -7,6 +7,8 @@ import {
   type SlackConversationRef,
   type SlackConversationSummary,
 } from "@t3tools/contracts";
+import type { ComposerThreadTarget, DraftId } from "~/composerDraftStore";
+import type { ThreadRouteTarget } from "~/threadRoutes";
 import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 
@@ -67,4 +69,12 @@ export function latestMentionTargetThread<T extends EnvironmentThreadShell>(
       sortOrder,
     )[0] ?? null
   );
+}
+
+export function mentionComposerTarget(
+  routeTarget: ThreadRouteTarget,
+  queuedEditDraftId: DraftId | null,
+): ComposerThreadTarget {
+  if (routeTarget.kind === "draft") return routeTarget.draftId;
+  return queuedEditDraftId ?? routeTarget.threadRef;
 }

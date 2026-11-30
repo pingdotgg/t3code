@@ -65,13 +65,14 @@ export function reconcileRetainedRecords<T extends { contextId: string }>(input:
   referencedContextIds: ReadonlySet<string>;
   live: ReadonlyArray<T>;
   retained: Map<string, T>;
-}): { next: T[]; changed: boolean } {
+}): { next: ReadonlyArray<T>; changed: boolean } {
+  if (input.live.length === 0 && input.retained.size === 0) {
+    return { next: input.live, changed: false };
+  }
   const liveIds = new Set<string>(input.live.map((record) => record.contextId));
-  const restored = [...input.referencedContextIds].flatMap((contextId) => {
-    if (liveIds.has(contextId)) return [];
-    const record = input.retained.get(contextId);
-    return record ? [record] : [];
-  });
+  const restored = [...input.retained.values()].filter(
+    (record) => input.referencedContextIds.has(record.contextId) && !liveIds.has(record.contextId),
+  );
   const next = [
     ...input.live.filter((record) => input.referencedContextIds.has(record.contextId)),
     ...restored,
