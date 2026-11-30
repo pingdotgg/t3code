@@ -718,7 +718,7 @@ features:
   - id: bills-add
     name: Add many bills at once, as photos or PDFs
     tab: money
-    web: [money, menu:Add, chat]
+    web: [money, menu:Add, button:Bills]
     phone: [tab:money, menu:Add, KinChat]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: Add › Bills opens the chat with the agent that reads bills (Finance, else the Chief of staff) with "Bills to add" in its box and the photo picker open; nothing goes until the person sends it. A photo or PDF shared into Kin from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Kin reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.
@@ -758,7 +758,7 @@ features:
   - id: receipt-apply
     name: Set a receipt against an invoice
     tab: money
-    web: [money, section:Receipts, dialog:Set against]
+    web: [money, section:Receipts, dialog:Set against invoice]
     phone: [tab:money, section:Receipts, KinReceiptApply]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
@@ -970,7 +970,7 @@ features:
   - id: deal-concern-deals
     name: The deals a concern was raised on
     tab: clients
-    web: [clients, button:Deals, section:What we hear, dialog:Deals that raised it]
+    web: [clients, button:Deals, section:What we hear]
     phone: [tab:clients, button:Deals, KinDealsConcern]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
@@ -1071,7 +1071,7 @@ features:
       - apps/server/src/kin/shell/KinShell.test.ts
 
   - id: sections-settings
-    name: Settings › Sections, switching Clients, Deals, Money, and Invoices and quotes, and renaming Clients
+    name: Switch off or remove sections such as Clients, Deals, Money, and Invoices and quotes; rename Clients
     tab: settings
     web: [settings, section:Sections]
     phone: [SettingsKin, KinSections]
@@ -1250,9 +1250,9 @@ features:
       - packages/client-runtime/src/kin/kinDocs.test.ts
 
   - id: list-settings
-    name: Define or change a list
+    name: List settings, set who can see a list
     tab: docs
-    web: [docs, "?list", dialog:List settings]
+    web: [docs, "?list", dialog:List settings, button:The team works on this list]
     phone: [tab:docs, KinList, KinListSettings]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
@@ -1279,7 +1279,7 @@ features:
     proof: [.agents/skills/verify-kin/scripts/checkin-new-agent.sh]
 
   - id: company
-    name: Company details, brand and templates
+    name: Company details, country, brand and templates
     tab: settings
     web: [settings, section:Company details]
     phone: [SettingsKin, KinCompany]
@@ -1410,7 +1410,7 @@ features:
       - apps/web/src/kin/KinRecommendations.browser.test.tsx
 
   - id: check-ins
-    name: Check-ins, an agent's regular round
+    name: Add, change or pause a check-in
     tab: settings
     web: [settings, section:Check-ins, sheet:Add check-in]
     phone: [SettingsKin, section:Briefs, KinCheckInForm]
@@ -1420,7 +1420,7 @@ features:
       Settings is a modal, so on web the form opens as a dialog over it; on the phone, a sheet.
       On the phone the weekly brief sits in Briefs after the person's own briefs; its sheet is
       time, days, on or off and Run now. Adding one, its words and Remove are on the computer.
-      A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning
+      This includes the afternoon check-in. A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning
       check-in is the brief; one in quiet hours (22:00 to 07:00 unless set) waits for their end.
     proof:
       - apps/server/src/kin/pulse/checkIn.test.ts
@@ -1479,7 +1479,7 @@ features:
   - id: mail-rules
     name: Mail rules, a lead acting when mail like this arrives in a company mailbox
     tab: settings
-    web: [settings, section:Connections, section:Connection, section:Rules, section:Mail rule]
+    web: [settings, section:Connections, section:Mail and calendar, section:Rules]
     phone: [SettingsKin, KinMailRules, KinMailRule]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     tools: [mail_rule]
@@ -1495,9 +1495,9 @@ features:
       - apps/mobile/src/features/chats/connections/kinMailRuleText.test.ts
 
   - id: own-mailbox
-    name: Your mailbox, each person's own
+    name: Connect your own mailbox
     tab: settings
-    web: [settings, section:Connections, section:Your mailbox]
+    web: [settings, section:Connections, section:Your mailboxes]
     phone: [SettingsKin, KinMyMailbox]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
@@ -1547,26 +1547,33 @@ features:
   - id: social-link
     name: Send a connect link for an account
     tab: settings
-    web: [settings, section:Connections, section:Social accounts, dialog:A connect link]
+    web: [settings, section:Connections, section:Social accounts, button:Send a connect link]
     phone: [KinConnections, KinSocialLink]
-    form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
     proof: [apps/server/src/kin/social/Social.test.ts]
 
   - id: connection-add
-    name: Add a connection
+    name: Connect a company mailbox
     tab: settings
-    web: [settings, section:Connections, dialog:Add connection]
+    web: [settings, section:Connections, section:Mail and calendar, button:Add account]
     phone: [KinConnections, KinConnectionAdd]
-    form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
-    note: Connect a company mailbox or another service.
-    proof: [packages/client-runtime/src/kin/kinConnections.test.ts]
+    proof:
+      - apps/web/src/kin/KinConnections.browser.test.tsx
+      - packages/client-runtime/src/kin/kinConnections.test.ts
+
+  - id: connection-service-add
+    name: Connect an external service
+    tab: settings
+    web: [settings, section:Connections, section:Other services, button:Add service]
+    roles: { owner: web, co_owner: web, lead: none, member: none }
+    note: Add a supported service or use a custom MCP endpoint.
+    proof: [apps/web/src/kin/KinConnections.browser.test.tsx]
 
   - id: connection-edit
     name: Rename a connection, change its key or note
     tab: settings
-    web: [settings, section:Connections, section:Connection, dialog:Rename]
+    web: [settings, section:Connections, dialog:Rename connection]
     phone: [KinConnections, KinConnection, KinConnectionEdit]
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
@@ -1672,7 +1679,7 @@ features:
       - packages/client-runtime/src/kin/kinTeam.test.ts
 
   - id: invite
-    name: Add a teammate
+    name: Add or invite a teammate
     tab: settings
     web: [settings, section:Team, dialog:Add teammate]
     phone: [SettingsKin, KinTeam, KinInvite]

@@ -17,12 +17,22 @@ import { KIN_PLACES } from "./places.ts";
 
 type Role = keyof (typeof KIN_PLACES)[number]["roles"];
 
+const RECORD_STEPS: Readonly<Record<string, string>> = {
+  chat: "a chat",
+  "?client": "a client",
+  "?task": "a task",
+  "?list": "a list",
+  "?doc": "a doc",
+  "?project": "a project",
+};
+
 export const placeWords = (steps: ReadonlyArray<string>) =>
-  (steps[0] === "home" && steps[1] === "menu:New" ? steps.slice(1) : steps)
+  (steps[0] === "home" ? (steps.length === 1 ? ["chats"] : steps.slice(1)) : steps)
     .map((step) => {
       const label = /^(?:section|dialog|sheet|menu|button|card):(.+)$/.exec(step)?.[1];
       return (
         label ??
+        RECORD_STEPS[step] ??
         step
           .replace(/^\?/, "")
           .replace(/[-/]/g, " ")
@@ -32,22 +42,42 @@ export const placeWords = (steps: ReadonlyArray<string>) =>
     .join(" › ");
 
 const STOP_WORDS = new Set(
-  "a an am and are be can could do does for from how i in is it me my of on or please should that the this to up was what when where which who will with would you your find set".split(
+  "a an am and are be can could do does for from how i in is it me my of on or our please should that the this to turn up was what when where which who will with would you your find".split(
     " ",
   ),
 );
+const SYNONYMS: Readonly<Record<string, string>> = {
+  email: "mailbox",
+  gmail: "mailbox",
+  outlook: "mailbox",
+  mail: "mailbox",
+  person: "teammate",
+  someone: "teammate",
+  change: "set",
+  create: "add",
+  off: "pause",
+  stripe: "service",
+};
+const ACTIONS = new Set(["add", "connect", "delete", "invite", "pause", "remove", "rename", "set"]);
+const NAME_ACTIONS = new Set(["add", "connect", "delete", "invite", "pause"]);
 const tokens = (text: string) =>
   new Set(
-    (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    (
+      text
+        .toLowerCase()
+        .replace(/\bcheck-ins?\b/g, "checkin")
+        .match(/[\p{L}\p{N}]+/gu) ?? []
+    )
       .filter((word) => !STOP_WORDS.has(word))
       .map((word) => word.replace(/(.{3}[^su])s$/, "$1"))
-      .map((word) => (word === "create" ? "add" : word === "connection" ? "connect" : word)),
+      .map((word) => (Object.hasOwn(SYNONYMS, word) ? SYNONYMS[word]! : word)),
   );
 
 const Match = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   say: Schema.String,
+  phone: Schema.optional(Schema.String),
   reach: Schema.Literals(["yes", "owner"]),
   note: Schema.optional(Schema.String),
 });
@@ -61,33 +91,66 @@ const NO_PLACE = {
   note: "Kin's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
 } as const;
 
+type Place = (typeof KIN_PLACES)[number];
+
+function sayPlace(place: Place, query: ReadonlySet<string>) {
+  const adding = query.has("add") || query.has("invite");
+  const last = place.web.at(-1);
+  const steps =
+    place.form && !adding && last !== undefined && /^(?:dialog|sheet):/.test(last)
+      ? place.web.slice(0, -1)
+      : place.web;
+  const path = placeWords(steps);
+  if (place.id !== "check-ins" || adding) return path;
+  if (query.has("pause")) return `${path}. Use the check-in's Turn off switch.`;
+  if (query.has("set")) return `${path}. Open the check-in to edit it; its switch is Turn off.`;
+  return path;
+}
+
 export function findPlaces(about: string, role: Role): typeof PlaceResult.Type {
   if (
-    /\b(?:cards?|buttons?)\b/i.test(about) &&
-    /\b(?:dismiss(?:ed|ing)?|cancel(?:l?ed|l?ing)?|confirm(?:ed|ing)?|approv(?:e|ed|ing))\b/i.test(
-      about,
-    )
+    /\bdismiss(?:ed|ing)?\b/i.test(about) ||
+    (/\b(?:cards?|buttons?)\b/i.test(about) &&
+      /\b(?:cancel(?:l?ed|l?ing)?|confirm(?:ed|ing)?|approv(?:e|ed|ing))\b/i.test(about))
   )
     return NO_PLACE;
-  const query = [...tokens(about)];
-  const matches = KIN_PLACES.flatMap((place) => {
+  const query = tokens(about);
+  const words = [...query];
+  const topics = words.filter((word) => !ACTIONS.has(word));
+  const actions = words.filter((word) => NAME_ACTIONS.has(word));
+  const candidates = KIN_PLACES.flatMap((place) => {
+    if (place.id === "join" && !query.has("join")) return [];
     const ownerOnly = place.roles[role] === "none";
     const reach = ownerOnly ? place.roles.owner : place.roles[role];
     if (reach !== "both" && reach !== "web") return [];
     const name = tokens(place.name);
+    if (!topics.some((word) => name.has(word)) || !actions.every((word) => name.has(word)))
+      return [];
     const note = tokens(place.note);
-    const overlap = query.filter((word) => name.has(word) || note.has(word)).length;
-    const inName = query.filter((word) => name.has(word)).length;
-    return overlap === 0 ? [] : [{ place, overlap, inName, ownerOnly }];
-  })
-    .sort((a, b) => b.overlap + b.inName - (a.overlap + a.inName) || b.inName - a.inName)
+    const overlap = words.filter((word) => name.has(word) || note.has(word)).length;
+    if (overlap * 2 < words.length) return [];
+    const inName = words.filter((word) => name.has(word)).length;
+    return [{ place, ownerOnly, score: overlap + inName }];
+  }).sort((a, b) => b.score - a.score);
+  const matches = candidates
+    .filter(({ score }) => score === candidates[0]?.score)
     .slice(0, 3)
     .map(({ place, ownerOnly }) => ({
       id: place.id,
       name: place.name,
-      say: placeWords(place.web),
+      say: sayPlace(place, query),
+      ...(place.web[0] === "settings"
+        ? { phone: "On the phone, Settings is the gear on Chats." }
+        : {}),
       reach: ownerOnly ? ("owner" as const) : ("yes" as const),
-      ...(ownerOnly ? { note: "The owner does this." } : {}),
+      ...(ownerOnly
+        ? {
+            note:
+              place.roles.co_owner === "none"
+                ? "The owner does this."
+                : "The owner or a co-owner does this.",
+          }
+        : {}),
     }));
   return matches.length > 0 ? { matches } : NO_PLACE;
 }

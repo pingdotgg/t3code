@@ -19,13 +19,14 @@ const map = loadFeatureMap();
 if (process.argv[2] === "--places") {
   const out = process.argv[3];
   if (!out) throw new Error("--places needs an output path relative to apps/server");
-  const places = map.features.map(({ id, name, web, phone, roles, note }) => ({
+  const places = map.features.map(({ id, name, web, phone, roles, note, form }) => ({
     id,
     name,
     web: web ?? [],
     phone: phone ?? [],
     roles,
     note: note ?? "",
+    form: form === true,
   }));
   NodeFS.writeFileSync(
     NodePath.resolve(import.meta.dirname, "..", out),
