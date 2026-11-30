@@ -56,9 +56,9 @@ export const KIN_MEMORY_FORGOTTEN = {
 };
 /** The owner's switch for whether agents use team memory in chats with teammates. */
 export const KIN_MEMORY_TEAM_SWITCH = {
-  label: "Agents use team memory in chats with teammates",
-  on: "They use only what's under The team can know. The rest stays with you.",
-  off: "Teammates' chats don't use memory yet. Your own chats do.",
+  label: "Use team memory in teammates' chats",
+  on: "Agents use only what's under The team can know. The rest stays with you.",
+  off: "On, agents can use what's under The team can know when they work with teammates.",
   /** The team's group while the switch is off. */
   offHint: "Teammates' chats don't use these until team memory is on.",
   failed: "Couldn't change team memory.",
@@ -578,7 +578,7 @@ export type KinMemoryActions = ReturnType<typeof createKinMemoryActions>;
 export const KIN_MEMORY_SETTINGS = {
   purpose:
     "What your agents remember from working with you, and whether your teammates' chats use it.",
-  teamRow: "Use team memory in teammates' chats",
+  teamRow: KIN_MEMORY_TEAM_SWITCH.label,
   remembered: "Remembered",
   empty: "What your agents learn while working with you shows up here.",
   open: "Open memory",
@@ -597,5 +597,5 @@ export const KIN_MEMORY_SETTINGS = {
 export const KIN_MEMORY_COPY = {
   loading: "Loading what your agents remember",
   ownerOnly: "Only the owner can open this",
-  ownerOnlyDetail: "What the agents remember is shown to the person who runs this workspace.",
+  ownerOnlyDetail: "What the agents remember is shown to the company's owner.",
 } as const;

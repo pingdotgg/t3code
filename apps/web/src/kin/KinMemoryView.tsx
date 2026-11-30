@@ -202,6 +202,7 @@ function KinMemoryBody({
               (item) => (
                 <KinSettingsRow
                   key={item.itemId}
+                  wrap
                   title={item.title}
                   detail={item.preview ?? item.from ?? item.origin?.line}
                   openLabel={`${KIN_MEMORY_SETTINGS.open}: ${item.title}`}
