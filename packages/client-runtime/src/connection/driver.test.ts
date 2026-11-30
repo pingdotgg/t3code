@@ -13,7 +13,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
+import {
+  BearerConnectionProfile,
+  type ConnectionCatalogEntry,
+  type ConnectionRoute,
+} from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   BearerConnectionTarget,
@@ -405,24 +409,80 @@ describe("ConnectionDriver", () => {
       }),
     );
 
-    it.effect("returns an answered route's retryable failure without trying a silent route", () =>
+    const silent = { target: sshTarget("silent"), profile: Option.none() };
+    const checkWithSilentFallback = (
+      route: ConnectionRoute,
+    ): Effect.Effect<ConnectionDriver.RouteCheck> =>
+      Effect.succeed(route.target === silent.target ? "silent" : "answered");
+
+    it.effect(
+      "connects through a silent fallback after a retryable failure and a version mismatch",
+      () =>
+        Effect.gen(function* () {
+          const connection = {
+            prepared: { target: silent.target } as PreparedConnection,
+            session: {} as RpcSession.RpcSession,
+          };
+          const lease = yield* ConnectionDriver.connectOverRoutes(
+            { ...ENTRY, alternateRoutes: [...ENTRY.alternateRoutes!, silent] },
+            checkWithSilentFallback,
+            (route) => {
+              if (route.target === silent.target) return Effect.succeed(connection);
+              return Effect.fail(route.target === ENTRY.target ? transport : outdated);
+            },
+          ).pipe(Effect.scoped);
+
+          expect(lease.prepared).toBe(connection.prepared);
+        }),
+    );
+
+    it.effect.each([
+      { reason: "endpoint-unavailable", failureCause: "tunnel_pending" },
+      { reason: "endpoint-unavailable", failureCause: "approval_pending" },
+      { reason: "approval-pending" },
+      { reason: "session-pending" },
+    ] as const)("keeps retrying a pending T3 Connect route (%j)", (pending) =>
       Effect.gen(function* () {
-        const silent = { target: sshTarget("silent"), profile: Option.none() };
+        const { environmentId, label } = ENTRY.target;
+        const relay = {
+          target: new RelayConnectionTarget({ environmentId, label }),
+          profile: Option.none(),
+        };
+        const retry = new ConnectionTransientError({ ...pending, detail: "Connection pending." });
         const error = yield* ConnectionDriver.connectOverRoutes(
-          { ...ENTRY, alternateRoutes: [...ENTRY.alternateRoutes!, silent] },
+          { ...ENTRY, alternateRoutes: [relay] },
           (route) =>
             Effect.succeed<ConnectionDriver.RouteCheck>(
-              route.target === silent.target ? "silent" : "answered",
+              route.target === relay.target ? "unchecked" : "answered",
             ),
-          (route) => {
-            if (route.target === silent.target)
-              return Effect.die("Unexpected silent route attempt");
-            return Effect.fail(route.target === ENTRY.target ? transport : outdated);
-          },
+          (route) => Effect.fail(route.target === relay.target ? retry : outdated),
         ).pipe(Effect.scoped, Effect.flip);
 
-        expect(error).toBe(transport);
+        expect(error).toBe(retry);
       }),
+    );
+
+    it.effect.each([false, true])(
+      "preserves the credential refusal with version mismatch %s",
+      (hasMismatch) =>
+        Effect.gen(function* () {
+          const error = yield* ConnectionDriver.connectOverRoutes(
+            {
+              ...ENTRY,
+              alternateRoutes: hasMismatch ? [...ENTRY.alternateRoutes!, silent] : [silent],
+            },
+            checkWithSilentFallback,
+            (route, confirmCompatibility) => {
+              if (route.target === silent.target) {
+                confirmCompatibility();
+                return Effect.fail(transport);
+              }
+              return Effect.fail(route.target === ENTRY.target ? refused : outdated);
+            },
+          ).pipe(Effect.scoped, Effect.flip);
+
+          expect(error).toBe(refused);
+        }),
     );
   });
 
