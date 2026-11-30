@@ -163,6 +163,38 @@ describe("holdIssuePages", () => {
     expect(held.nextCursors).toEqual(cursors);
   });
 
+  it("keeps loaded issues if a refresh cannot reread their tracker page", async () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const both = { ...cursors, "github.com acme/web": "web-2" };
+    const otherIssue = entry({ key: "0", projectId: "web" as ProjectId, scope: "acme/web" });
+    const firstPage = [entry({ key: "3" })];
+    const continued = continueIssuePage(
+      hold(answer({ entries: firstPage, nextCursors: both })),
+      answer({ entries: [entry({ key: "2" }), entry({ key: "1" }), otherIssue] }),
+      both,
+    );
+    const refreshed = answer({ entries: firstPage, nextCursors: both });
+    const held = holdIssuePages(
+      [[environmentId, refreshed]],
+      new Map([[environmentId, continued]]),
+    ).get(environmentId)!;
+    const reread = await rereadIssuePage({ ...held, rereading: refreshed }, async () =>
+      answer({
+        errors: [
+          { projectId: api, projectTitle: "api", message: "GitHub API rate limit exceeded" },
+        ],
+        nextCursors: cursors,
+      }),
+    );
+    expect(reread.entries.map((issue) => issue.displayKey)).toEqual(["#3", "#2", "#1"]);
+    expect(reread.errors.map((error) => error.message)).toEqual(["GitHub API rate limit exceeded"]);
+    const offline = await rereadIssuePage({ ...held, rereading: refreshed }, async () => ({
+      failure: "offline",
+    }));
+    expect(offline.entries.map((issue) => issue.displayKey)).toEqual(["#3", "#2", "#1", "#0"]);
+    expect(offline.moreFailure).toBe("offline");
+  });
+
   it("reads the loaded pages again, dropping a continuation ticket closed out of an open list", async () => {
     const cursors = { "github.com acme/api": "page-2" };
     const firstPage = [entry({ key: "4" }), entry({ key: "3" })];
