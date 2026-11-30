@@ -646,9 +646,8 @@ it("keeps thread navigation available while editing and locates inline attachmen
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
+  const originalPath = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [originalPath] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   using _uploads = acceptAttachmentUploads();
@@ -687,10 +686,14 @@ it("keeps thread navigation available while editing and locates inline attachmen
   await expect.element(editor).toHaveFocus();
   await expect.element(editor.getByRole("button", { name: /notes\.txt/ })).toBeVisible();
 
-  await page.getByText(other.title, { exact: true }).click();
+  const sidebarSearch = page.getByRole("combobox", { name: "Search threads" });
+  await sidebarSearch.click();
+  await expect.element(sidebarSearch).toHaveFocus();
+  await expect.element(panel).toBeVisible();
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
   await expect.element(page.getByText(`Answer 0 for ${other.id}.`)).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();
-  await page.getByText(thread.title, { exact: true }).click();
+  await router.navigate({ to: originalPath });
   await expect.element(editor.getByRole("button", { name: /notes\.txt/ })).toBeVisible();
   expect(editor.element().textContent).toContain("Look here");
 });

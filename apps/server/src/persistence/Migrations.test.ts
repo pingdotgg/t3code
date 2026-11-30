@@ -70,7 +70,10 @@ describe("runMigrations", () => {
         )
       `;
 
-      assert.deepStrictEqual(yield* runMigrations(), [[120, "PeerLinkReachabilityErrors"]]);
+      assert.deepStrictEqual(yield* runMigrations(), [
+        [120, "PeerLinkReachabilityErrors"],
+        [124, "AgentFeedbackErrorCode"],
+      ]);
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.deepStrictEqual(yield* sql`SELECT cents FROM usage_subscription_payments`, [
         { cents: 2000 },
