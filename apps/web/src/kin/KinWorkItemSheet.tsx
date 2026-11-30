@@ -661,8 +661,8 @@ function KinTaskSteps(props: {
       {rows(fold.open)}
       {fold.more === null ? null : (
         <div>
-          <Button size="xs" variant="ghost" onClick={() => setAllOpen(true)}>
-            <ChevronDownIcon />
+          <Button size="xs" variant="ghost" onClick={() => setAllOpen(!allOpen)}>
+            {allOpen ? <ChevronUpIcon /> : <ChevronDownIcon />}
             {fold.more}
           </Button>
         </div>

@@ -876,14 +876,15 @@ describe("a long task folds", () => {
     expect(fold).toMatchObject({ more: null, done: null });
   });
 
-  it("shows open steps first up to the cap, then folds the rest and the done ones", () => {
+  it("shows open steps first up to the cap, folds the rest and the done ones, and closes again", () => {
     const shut = kinTaskStepsFold(steps(12, 28), { cap: 8, allOpen: false, doneOpen: false });
     expect(titles(shut.open)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `open ${n}`));
     expect(shut.more).toBe("Show 4 more steps");
     expect(shut.done).toEqual({ label: "28 done", open: false, items: [] });
     const opened = kinTaskStepsFold(steps(12, 28), { cap: 8, allOpen: true, doneOpen: true });
     expect(opened.open).toHaveLength(12);
-    expect(opened.more).toBeNull();
+    // Opened, the same row closes them again in place.
+    expect(opened.more).toBe("Show fewer");
     expect(opened.done?.items).toHaveLength(28);
     expect(
       kinTaskStepsFold(steps(6, 0), { cap: 5, allOpen: false, doneOpen: false }),

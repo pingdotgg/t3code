@@ -18,6 +18,7 @@ import {
 
 import { KIN_RETIRED_LABEL } from "./kinAgentRetire.ts";
 import { kinAwayDay } from "./kinAway.ts";
+import { kinFold } from "./kinFold.ts";
 import { kinSafeWebUrl } from "./kinLinks.ts";
 import { formatKinTime, type KinAvatarView } from "./kinScreenState.ts";
 import {
@@ -71,6 +72,7 @@ export const KIN_TASK_RECORD = {
   earlierNotes: (count: number) => `Earlier notes · ${count.toLocaleString()}`,
   hideEarlier: "Hide earlier notes",
   moreSteps: (count: number) => `Show ${count} more ${count === 1 ? "step" : "steps"}`,
+  fewerSteps: "Show fewer",
   stepsDone: (count: number) => `${count} done`,
   dueOn: (due: string) => `Due ${due}`,
 } as const;
@@ -80,15 +82,15 @@ export const KIN_TASK_STEPS_SHOWN = { phone: 5, web: 8 } as const;
 
 /**
  * Which of a task's steps its page draws. A short checklist reads whole, in order; a longer one
- * shows its open steps first, `cap` of them until "Show N more", and folds the done ones into one
- * row that opens in place.
+ * shows its open steps first, `cap` of them until "Show N more" (which closes again from "Show
+ * fewer", `kinFold`), and folds the done ones into one row that opens in place.
  */
 export function kinTaskStepsFold<S extends { readonly done: boolean }>(
   items: ReadonlyArray<S>,
   input: { readonly cap: number; readonly allOpen: boolean; readonly doneOpen: boolean },
 ): {
   readonly open: ReadonlyArray<S>;
-  /** "Show 4 more steps", or null with none hidden. */
+  /** "Show 4 more steps", "Show fewer" once open, or null when the open steps fit. */
   readonly more: string | null;
   /** The finished steps' row ("28 done"), whether it is open, and what it shows; null unfolded. */
   readonly done: {
@@ -100,11 +102,13 @@ export function kinTaskStepsFold<S extends { readonly done: boolean }>(
   if (items.length <= input.cap) return { open: items, more: null, done: null };
   const open = items.filter((step) => !step.done);
   const done = items.filter((step) => step.done);
-  const shown = input.allOpen ? open : open.slice(0, input.cap);
-  const hidden = open.length - shown.length;
+  const shown = kinFold(open, input.cap, input.allOpen, {
+    more: KIN_TASK_RECORD.moreSteps,
+    fewer: KIN_TASK_RECORD.fewerSteps,
+  });
   return {
-    open: shown,
-    more: hidden === 0 ? null : KIN_TASK_RECORD.moreSteps(hidden),
+    open: shown.rows,
+    more: shown.toggle,
     done:
       done.length === 0
         ? null

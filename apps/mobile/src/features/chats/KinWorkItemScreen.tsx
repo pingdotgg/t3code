@@ -1387,7 +1387,11 @@ function KinTaskSteps(props: {
       >
         {fold.open.map(row)}
         {fold.more === null ? null : (
-          <ListRow icon="chevron.down" label={fold.more} onPress={() => setAllOpen(true)} />
+          <ListRow
+            icon={allOpen ? "chevron.up" : "chevron.down"}
+            label={fold.more}
+            onPress={() => setAllOpen(!allOpen)}
+          />
         )}
         {onChange === null ? null : (
           <View className="min-h-12 flex-row items-center gap-3 px-4 py-2">
