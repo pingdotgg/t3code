@@ -41,6 +41,8 @@ const isFailedCheck = (check: PullRequestCheck) =>
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
+const owedKey = (check: PullRequestCheck) =>
+  check.url !== null && workflowRunOf(check.url) !== null ? check.url : check.name;
 
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   return (
@@ -161,9 +163,9 @@ export function evaluatePullRequestWatch(
                     check.status === "pending" &&
                     workflowRunOf(check.url) !== null,
                 )
-                .map((check) => check.name),
+                .map(owedKey),
             ]),
-          ].filter((name) => !required.some((check) => check.name === name))
+          ].filter((key) => !required.some((check) => owedKey(check) === key))
         : [];
     const finished =
       awaitingApproval.length === 0 && checks.every((check) => check.status !== "pending");
@@ -179,7 +181,7 @@ export function evaluatePullRequestWatch(
         required.length > 0
           ? checks
               .filter((check) => check.required !== true && check.status === "pending")
-              .map((check) => check.name)
+              .map(owedKey)
           : [];
     } else if (finished && owed.length > 0) {
       changes.push(

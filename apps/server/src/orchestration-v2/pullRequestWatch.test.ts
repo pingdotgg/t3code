@@ -635,19 +635,23 @@ describe("evaluatePullRequestWatch", () => {
   });
 
   // regression: #23712 required checks woke the agent early and the rest finishing never did
-  it("wakes again when the other checks finish after the required ones passed", () => {
-    const required = (name: string, status: PullRequestCheck["status"]) => ({
+  it.each([false, true])("wakes again when the other checks finish (Actions: %s)", (actions) => {
+    const job = (name: string, status: PullRequestCheck["status"]) => ({
       ...check(name, status),
+      ...(actions ? { url: `${run(101)}/job/${name}` } : {}),
+    });
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...job(name, status),
       required: true,
     });
     const early = detail({
-      checks: [required("test", "success"), check("e2e", "pending")],
+      checks: [required("test", "success"), job("e2e", "pending")],
     });
     const first = evaluatePullRequestWatch(watch(), early, noRemarks);
     assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required: true }]);
 
     const done = detail({
-      checks: [required("test", "success"), check("e2e", "success")],
+      checks: [required("test", "success"), job("e2e", "success")],
     });
     const final = evaluatePullRequestWatch(first.next, done, noRemarks);
     assert.deepEqual(
@@ -748,15 +752,24 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
-  it.each([false, true])(
-    "keeps completion owed when an unfinished workflow disappears (jobs observed: %s)",
-    (jobsObserved) => {
-      const required = { ...check("test", "success"), required: true };
+  it.each([
+    { jobsObserved: false, workflowName: "Preview" },
+    { jobsObserved: true, workflowName: "Preview" },
+    { jobsObserved: false, workflowName: "test" },
+    { jobsObserved: true, workflowName: "test" },
+  ])(
+    "keeps completion owed when workflow $workflowName disappears (jobs observed: $jobsObserved)",
+    ({ jobsObserved, workflowName }) => {
+      const required = {
+        ...check("test", "success"),
+        required: true,
+        url: `${run(101)}/job/0`,
+      };
       const green = detail({ checks: [required] });
       const first = evaluatePullRequestWatch(watch(), green, noRemarks);
       const queued = evaluatePullRequestWatch(
         first.next,
-        detail({ checks: [required, { ...check("Preview", "pending"), url: run(101) }] }),
+        detail({ checks: [required, { ...check(workflowName, "pending"), url: run(101) }] }),
         noRemarks,
       );
       assert.deepEqual(queued.changes, []);

@@ -90,8 +90,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   /**
-   * Marks one wake owed once every check finishes: pending work after required checks pass,
-   * including late Actions jobs and retries, or failed checks while a failure holds the gate.
+   * Names or Actions check URLs owed one wake when pending work finishes after required checks
+   * pass, or failed check names while a failure holds the gate.
    */
   owedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** Approval holds keyed by workflow run URL, or check name when no run URL is known. */
