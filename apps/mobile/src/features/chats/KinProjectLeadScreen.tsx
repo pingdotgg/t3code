@@ -4,6 +4,7 @@ import {
   kinProjectLeadChoices,
   kinProjectPageView,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
+import { kinPeoplePickerChoices } from "@t3tools/client-runtime/kin/kinWorkList";
 import { kinWorkSend, type KinWorkFormProblem } from "@t3tools/client-runtime/kin/kinWorkForms";
 import { EnvironmentId, KinOrgId, KinRecordKey, type KinPersonId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -14,13 +15,13 @@ import { View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { KinLoadFailed } from "./components/KinLoadFailed";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
-import { ListSection } from "../../components/ui/ListSection";
+import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { KinMissingLink, KinWorkProblemNotice } from "./components/KinWorkPieces";
+import { KinPeoplePicker } from "./components/KinPeoplePicker";
 import { kinClient } from "./state/kinClient";
 import { kinHostConnected } from "./state/useKinHost";
 import { useKinProjectPage, useKinWorkDirectory, type KinWorkTarget } from "./state/useKinWork";
@@ -116,18 +117,26 @@ function KinProjectLeadChoices(props: KinWorkTarget & { readonly projectKey: Kin
       {problem === null ? null : (
         <KinWorkProblemNotice problem={problem} onDismiss={() => setProblem(null)} />
       )}
-      <ListSection title={KIN_PROJECT_LEAD.choose} footer={KIN_PROJECT_LEAD.detail}>
-        {kinProjectLeadChoices(directory.people).map((choice, index) => (
-          <ListChoiceRow
-            key={choice.personId}
-            label={choice.name}
-            selected={choice.personId === view.lead.personId}
-            separated={index > 0}
-            disabled={busy}
-            onPress={() => void choose(choice.personId)}
-          />
-        ))}
-      </ListSection>
+      <Text textRole="footnote" className="px-2 text-foreground-muted">
+        {KIN_PROJECT_LEAD.detail}
+      </Text>
+      <KinPeoplePicker
+        choices={kinPeoplePickerChoices(
+          kinProjectLeadChoices(directory.people).map((choice) => ({
+            who: { _tag: "person", personId: choice.personId },
+            name: choice.name,
+          })),
+          view.lead.personId === null ? null : { _tag: "person", personId: view.lead.personId },
+        )}
+        me={directory.names.me}
+        agentLine={null}
+        currentLine={KIN_PROJECT_LEAD.leads}
+        picked={[]}
+        disabled={busy}
+        onPress={(row) => {
+          if (row.principal._tag === "person") void choose(row.principal.personId);
+        }}
+      />
     </>
   );
 }

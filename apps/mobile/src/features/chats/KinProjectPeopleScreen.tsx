@@ -1,5 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import type { KinWorkNames } from "@t3tools/client-runtime/kin/kinWork";
+import { kinWorkPrincipalKey, type KinWorkNames } from "@t3tools/client-runtime/kin/kinWork";
+import { kinPeoplePickerChoices } from "@t3tools/client-runtime/kin/kinWorkList";
 import {
   KIN_PROJECT_PEOPLE,
   KIN_PROJECTS,
@@ -25,16 +26,15 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
-import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { KinAvatar } from "./components/KinAvatar";
 import { KinLoadFailed } from "./components/KinLoadFailed";
+import { KinPeoplePicker } from "./components/KinPeoplePicker";
 import { KinFoldSection, KinMissingLink, KinWorkProblemNotice } from "./components/KinWorkPieces";
 import { kinClient } from "./state/kinClient";
 import { kinHostConnected } from "./state/useKinHost";
@@ -49,11 +49,6 @@ export type KinProjectPeopleParams = {
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeOrgId = Schema.decodeUnknownOption(KinOrgId);
 const decodeKey = Schema.decodeUnknownOption(KinRecordKey);
-
-const same = (a: KinWorkPrincipal, b: KinWorkPrincipal) =>
-  a._tag === "person"
-    ? b._tag === "person" && a.personId === b.personId
-    : b._tag === "agent" && a.agentId === b.agentId;
 
 /**
  * Who is on a project, as its page shows them; the owner, a co-owner and its lead put people and
@@ -131,7 +126,7 @@ export function KinProjectPeopleSection(
   );
 }
 
-/** Teammates, then agents at work, to put on a project: each tap ticks or unticks one. */
+/** Teammates and agents at work to put on a project, ticked in the one people picker. */
 export function KinProjectPeoplePicker(props: {
   readonly people: ReadonlyArray<KinPerson> | null;
   readonly names: KinWorkNames;
@@ -141,50 +136,41 @@ export function KinProjectPeoplePicker(props: {
   readonly onChange: (picked: ReadonlyArray<KinWorkPrincipal>) => void;
   readonly footer?: string;
 }) {
-  const choices = kinProjectPeopleChoices({
+  const rows = kinProjectPeopleChoices({
     people: props.people,
     names: props.names,
     on: props.on,
   });
-  if (choices.length === 0)
+  if (rows.length === 0)
     return (
       <Text textRole="footnote" className="px-4 text-foreground-muted">
         {KIN_PROJECT_PEOPLE.nobodyLeft}
       </Text>
     );
-  const section = (agent: boolean) => choices.filter((one) => one.agent === agent);
+  const picked = props.picked.map(kinWorkPrincipalKey);
   return (
-    <>
-      {[false, true].map((agent) =>
-        section(agent).length === 0 ? null : (
-          <ListSection
-            key={agent ? "agents" : "people"}
-            title={agent ? KIN_PROJECT_PEOPLE.agents : KIN_PROJECT_PEOPLE.people}
-            {...(!agent && props.footer !== undefined ? { footer: props.footer } : {})}
-          >
-            {section(agent).map((choice, index) => {
-              const picked = props.picked.some((who) => same(who, choice.who));
-              return (
-                <ListChoiceRow
-                  key={choice.key}
-                  label={choice.name}
-                  selected={picked}
-                  separated={index > 0}
-                  disabled={props.disabled === true}
-                  onPress={() =>
-                    props.onChange(
-                      picked
-                        ? props.picked.filter((who) => !same(who, choice.who))
-                        : [...props.picked, choice.who],
-                    )
-                  }
-                />
-              );
-            })}
-          </ListSection>
-        ),
+    <View className="gap-2">
+      {props.footer === undefined ? null : (
+        <Text textRole="footnote" className="px-2 text-foreground-muted">
+          {props.footer}
+        </Text>
       )}
-    </>
+      <KinPeoplePicker
+        several
+        choices={kinPeoplePickerChoices(rows)}
+        me={props.names.me}
+        agentLine={null}
+        picked={picked}
+        {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+        onPress={(row) =>
+          props.onChange(
+            picked.includes(row.key)
+              ? props.picked.filter((who) => kinWorkPrincipalKey(who) !== row.key)
+              : [...props.picked, row.principal],
+          )
+        }
+      />
+    </View>
   );
 }
 

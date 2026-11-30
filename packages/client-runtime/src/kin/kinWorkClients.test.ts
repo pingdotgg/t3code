@@ -700,14 +700,14 @@ describe("kinShortFormFold", () => {
   it("asks the few first and folds the rest, in order, showing what the form opened holding", () => {
     expect(kinShortFormFold("task")).toEqual({
       first: ["title", "owner", "due"],
-      more: ["repeat", "client", "project", "notes"],
-      moreLine: "Repeats, client, project and notes",
+      more: ["repeat", "with", "client", "project", "notes"],
+      moreLine: "Repeats, with, client, project and notes",
     });
     // Opened from a client's page: the client it holds stays in sight; with no projects, none.
     expect(kinShortFormFold("task", { held: ["client"], absent: ["project"] })).toEqual({
       first: ["title", "owner", "due", "client"],
-      more: ["repeat", "notes"],
-      moreLine: "Repeats and notes",
+      more: ["repeat", "with", "notes"],
+      moreLine: "Repeats, with and notes",
     });
     // A teammate's prospect: no kind to pick and no owner's fields.
     expect(

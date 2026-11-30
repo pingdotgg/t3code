@@ -66,6 +66,8 @@ export const KIN_PROJECT_LEAD = {
   detail:
     "The lead and their agent run this project without asking: its tasks, milestones, docs, the client's contacts, and draft quotes and invoices. Issuing, payments and anything sent out stay with the owner and co-owners.",
   save: "Make lead",
+  /** Under whoever leads it now, in the lead picker. */
+  leads: "Leads it",
   failed: "The lead didn't change.",
 } as const;
 
@@ -1690,7 +1692,13 @@ export const KIN_SHORT_FORMS = {
 const SHORT_FORM_FIELDS = {
   task: {
     first: ["title", "owner", "due"],
-    more: { repeat: "repeats", client: "client", project: "project", notes: "notes" },
+    more: {
+      repeat: "repeats",
+      with: "with",
+      client: "client",
+      project: "project",
+      notes: "notes",
+    },
   },
   party: {
     first: ["name", "contact", "value"],

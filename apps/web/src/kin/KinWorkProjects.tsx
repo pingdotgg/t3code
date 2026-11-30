@@ -25,6 +25,7 @@ import {
   kinWorkTimeline,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
 import { KIN_PINS_COPY } from "@t3tools/client-runtime/kin/kinPins";
+import { kinPeoplePickerChoices } from "@t3tools/client-runtime/kin/kinWorkList";
 import { kinWorkSend, type KinWorkFormProblem } from "@t3tools/client-runtime/kin/kinWorkForms";
 import type { KinCampaignResultId } from "@t3tools/client-runtime/kin/kinMarketing";
 import type { KinListOpen } from "@t3tools/client-runtime/kin/kinMoney";
@@ -44,7 +45,6 @@ import { Button } from "../components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { Label } from "../components/ui/label";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
-import { Radio, RadioGroup } from "../components/ui/radio-group";
 import {
   Sheet,
   SheetDescription,
@@ -55,6 +55,7 @@ import {
 import { Switch } from "../components/ui/switch";
 import { useAtomCommand } from "../state/use-atom-command";
 import { KinAskRecord } from "./KinAskRecord";
+import { KinPeoplePickerList } from "./KinPeoplePicker";
 import { KinPinToChatDialog } from "./KinPinToChatDialog";
 import { KinAsideNote, KinAttentionSection } from "./KinAttention";
 import { KinDocsUnder } from "./KinDocsList";
@@ -670,6 +671,7 @@ function ProjectPage(
       {choosingLead ? (
         <KinProjectLeadSheet
           current={view.lead.personId}
+          me={props.directory.names.me}
           people={props.directory.people}
           busy={busy}
           onSave={async (personId) => {
@@ -846,6 +848,7 @@ function KinProjectHistorySheet(
 /** The owner picks who leads a project; the host applies it on the lead's next request. */
 function KinProjectLeadSheet(props: {
   readonly current: KinPersonId | null;
+  readonly me: KinPersonId | null;
   readonly people: Parameters<typeof kinProjectLeadChoices>[0];
   readonly busy: boolean;
   readonly onSave: (personId: KinPersonId) => Promise<void>;
@@ -866,24 +869,25 @@ function KinProjectLeadSheet(props: {
           <SheetDescription>{KIN_PROJECT_LEAD.detail}</SheetDescription>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6">
-          <RadioGroup
-            value={picked ?? ""}
+          <KinPeoplePickerList
+            choices={kinPeoplePickerChoices(
+              choices.map((choice) => ({
+                who: { _tag: "person", personId: choice.personId },
+                name: choice.name,
+              })),
+              props.current === null ? null : { _tag: "person", personId: props.current },
+            )}
+            me={props.me}
+            agentLine={null}
+            currentLine={KIN_PROJECT_LEAD.leads}
+            several={false}
+            picked={picked === null ? null : `person:${picked}`}
             disabled={props.busy}
-            onValueChange={(value) => {
-              const choice = choices.find((held) => held.personId === value);
+            onPick={(key) => {
+              const choice = choices.find((held) => `person:${held.personId}` === key);
               if (choice !== undefined) setPicked(choice.personId);
             }}
-          >
-            {choices.map((choice) => (
-              <label
-                key={choice.personId}
-                className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 hover:bg-accent"
-              >
-                <Radio value={choice.personId} />
-                <span className="truncate text-sm text-foreground">{choice.name}</span>
-              </label>
-            ))}
-          </RadioGroup>
+          />
         </div>
         <div className="flex justify-end gap-2 border-t border-border px-6 py-4">
           <Button variant="outline" disabled={props.busy} onClick={props.onClose}>
