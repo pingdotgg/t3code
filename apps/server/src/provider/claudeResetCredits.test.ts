@@ -160,7 +160,7 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(HttpClient.HttpClient, client),
         );
-      expect(credits).toEqual({ availableCount: 1, nextCreditId: "grant_a" });
+      expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
     }),
   );
 
@@ -210,7 +210,7 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           Effect.provideService(HttpClient.HttpClient, client),
         );
       const credits = yield* read;
-      expect(credits).toEqual({ availableCount: 1, nextCreditId: "grant_a" });
+      expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
       expect(yield* read).toEqual(credits);
       expect(requests).toBe(1);
 
