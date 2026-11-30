@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { EnvironmentAuthorizationError, AuthKinChatScope } from "./auth.ts";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -583,6 +585,20 @@ const KinCompanyProfileFields = {
     Schema.withDecodingDefaultKey(Effect.succeed(KIN_DEFAULT_HOME_CURRENCY)),
   ),
   rates: KinCurrencyRates.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /**
+   * Whether a currency with no rate typed is estimated at the daily reference rates. On unless an
+   * owner turns it off; off, estimates use typed rates only. Absent reads as on, and on is sent
+   * and stored as absent, so a profile that never turned it off reads byte for byte as before.
+   */
+  autoRates: Schema.optionalKey(Schema.Boolean).pipe(
+    Schema.decodeTo(
+      Schema.Boolean,
+      SchemaTransformation.transformOptional<boolean, boolean>({
+        decode: (raw) => Option.some(Option.getOrElse(raw, () => true)),
+        encode: (on) => Option.filter(on, (value) => !value),
+      }),
+    ),
+  ),
   /**
    * Where the company is. Stored before countries existed it is absent: a rupee company reads as
    * India, any other as unset. Unset has no tax line and a January year.

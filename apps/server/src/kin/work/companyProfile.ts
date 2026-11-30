@@ -73,6 +73,7 @@ const EMPTY: KinCompanyProfileData = {
   brand: { primaryColor: null, secondaryColor: null, font: null, footer: null },
   homeCurrency: KIN_DEFAULT_HOME_CURRENCY,
   rates: [],
+  autoRates: true,
 };
 /** A client only clears the logo; a new one is Kin's copy of a file, from an agent's card. */
 export type ProfilePatch = Omit<KinCompanyProfileSetInput, "orgId" | "rev" | "logo"> & {
@@ -327,6 +328,12 @@ export const readProfile = Effect.fn("KinCompanyProfile.read")(function* (orgId:
   return profileOf(yield* storedProfile(orgId));
 });
 
+/** The rates people typed, and whether an estimate may use reference rates for the rest. */
+export const typedRates = Effect.fn("KinCompanyProfile.typedRates")(function* (orgId: KinOrgId) {
+  const { data } = yield* storedProfile(orgId);
+  return { rates: data.rates, autoRates: data.autoRates };
+});
+
 /** What an agent reads instead of a currency, country, year or tax while the country waits. */
 export const COUNTRY_NEEDED =
   "This company's country isn't chosen yet, so Kin knows no currency or tax for it. An owner chooses it in Settings, Company details.";
@@ -338,7 +345,9 @@ export const COUNTRY_NEEDED =
 export const agentProfile = Effect.fn("KinCompanyProfile.agentRead")(function* (orgId: KinOrgId) {
   const stored = yield* storedProfile(orgId);
   const profile = profileOf(stored);
-  if (!stored.pending) return { profile, shown: profile, countryNeeded: undefined };
+  // The switch is a person's own setting, which no card proposes; an agent reads only its effect.
+  const { autoRates: _autoRates, ...read } = profile;
+  if (!stored.pending) return { profile, shown: read, countryNeeded: undefined };
   const {
     homeCurrency: _home,
     country: _country,
@@ -346,7 +355,7 @@ export const agentProfile = Effect.fn("KinCompanyProfile.agentRead")(function* (
     tax: _tax,
     rates,
     ...rest
-  } = profile;
+  } = read;
   const { financialYearStartMonth, tax } = stored.data;
   return {
     profile,
