@@ -161,4 +161,47 @@ describe("ElectronBrowserHost", () => {
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
   });
+  // A webview is announced as a frame; without a name, screen readers say only "frame".
+  const accessibleName = (node: Element) =>
+    node.getAttribute("aria-label") ?? node.getAttribute("title") ?? "";
+
+  it("names a tab's webview after its page title for screen readers", async () => {
+    using _state = setup();
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [
+        {
+          ...snapshot("tab_named", "2026-01-01T00:00:01.000Z"),
+          navStatus: {
+            _tag: "Success",
+            url: "https://example.com/speech",
+            title: "Speech test page",
+          },
+        },
+      ],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+
+    const webview = screen.container.querySelector("webview")!;
+    expect(accessibleName(webview)).toContain("Speech test page");
+  });
+
+  it("gives an untitled tab's webview a non-empty name for screen readers", async () => {
+    using _state = setup();
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [
+        {
+          ...snapshot("tab_blank", "2026-01-01T00:00:01.000Z"),
+          navStatus: { _tag: "Idle" },
+        },
+      ],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+
+    const webview = screen.container.querySelector("webview")!;
+    expect(accessibleName(webview).trim()).not.toBe("");
+  });
 });
