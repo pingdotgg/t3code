@@ -2630,7 +2630,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           string,
           { readonly context: ActiveCodexTurnContext; readonly retry: ActiveCodexProviderRetry }
         >();
-        const goalActivations = new Map<string, { stopped: boolean }>();
+        const goalActivations = new Map<
+          string,
+          { stopped: boolean; wakeObjective: string | undefined }
+        >();
         // Held runs must not complete while Stop resolves its target.
         const goalStops = new Map<string, number>();
         // The projected goal records this pause across provider process restarts.
@@ -2640,6 +2643,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           goal: OrchestrationV2ProviderGoal | null,
           previous = rootProviderThreads.get(nativeThreadId)?.goal,
         ) => {
+          const activation = goalActivations.get(nativeThreadId);
+          if (activation !== undefined && goal?.objective !== activation.wakeObjective) {
+            activation.wakeObjective = undefined;
+          }
           if (goal?.status !== "paused") {
             goalsPausedForWake.delete(nativeThreadId);
           } else if (
@@ -8394,10 +8401,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           threadId: string,
           codexInput: ReturnType<typeof toCodexInput>,
         ) {
-          const pausedForWake = goalsPausedForWake.delete(threadId);
-          const objective = goalsByNativeThread.get(threadId)?.objective;
           // Hold fast first turns until activation.
-          const activation = { stopped: false };
+          const activation = {
+            stopped: false,
+            wakeObjective: goalsPausedForWake.delete(threadId)
+              ? goalsByNativeThread.get(threadId)?.objective
+              : undefined,
+          };
           goalActivations.set(threadId, activation);
           yield* Effect.gen(function* () {
             yield* applyThreadName(threadId, turnInput.appThread.title);
@@ -8422,11 +8432,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.gen(function* () {
                 const goal = goalsByNativeThread.get(threadId);
                 if (
-                  pausedForWake &&
                   !activation.stopped &&
                   goalActivations.get(threadId) === activation &&
                   goal?.status === "paused" &&
-                  goal.objective === objective
+                  goal.objective === activation.wakeObjective
                 ) {
                   goalsPausedForWake.add(threadId);
                   yield* emitGoalUpdate(threadId);
