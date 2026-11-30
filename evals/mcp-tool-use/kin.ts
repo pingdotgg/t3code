@@ -1781,7 +1781,7 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
     $error: { _tag: "KinChatError", reason: "not_allowed", message: ONE_ENTRY },
   }),
   // Anything but the approved make or a read, refused in an approved draft's turn.
-  // kin_ask_person's answer: words its card can't carry whole beside `header` characters of Kin's
+  // kin_ask's answer to a draft sent up: words its card can't carry whole beside `header` characters of Kin's
   // are refused with the way on (`askPerson.ts` tooLongForCard), else `posted`.
   askTooLong: (input: { detail: unknown; header: number; owner?: string; posted: unknown }) => {
     const detail = typeof input.detail === "string" ? input.detail : "";
