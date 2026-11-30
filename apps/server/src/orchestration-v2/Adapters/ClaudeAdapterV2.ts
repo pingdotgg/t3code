@@ -7031,11 +7031,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
         ): Effect.fn.Return<WakeReport> {
           const key = opaqueTaskKey(nativeThreadId, message.task_id);
+          const known = (yield* Ref.get(lastKnownOpaqueTasks)).get(key);
           const task =
             rosterForNativeThread(
               yield* Ref.get(pendingBackgroundTasksByNativeThread),
               nativeThreadId,
-            ).get(message.task_id) ?? (yield* Ref.get(lastKnownOpaqueTasks)).get(key);
+            ).get(message.task_id) ?? known;
           yield* Ref.update(lastKnownOpaqueTasks, (current) => {
             if (!current.has(key)) return current;
             const updated = new Map(current);
@@ -7056,7 +7057,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 kind: "command",
                 label,
                 outcome,
-                ...(task?.runId === undefined ? {} : { completionRunId: task.runId }),
+                ...(known?.runId === undefined ? {} : { completionRunId: known.runId }),
               };
           }
         });
@@ -7652,7 +7653,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             : Ref.update(lastKnownOpaqueTasks, (current) => {
                 const updated = new Map(current);
                 for (const task of tasks) {
-                  updated.set(opaqueTaskKey(nativeThreadId, task.taskId), task);
+                  const key = opaqueTaskKey(nativeThreadId, task.taskId);
+                  const previous = updated.get(key);
+                  updated.set(
+                    key,
+                    previous?.runId === undefined ? task : { ...task, runId: previous.runId },
+                  );
                 }
                 for (const oldest of updated.keys()) {
                   if (updated.size <= 64) break;
@@ -7667,36 +7673,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeThreadId: string,
             tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
           ) {
-            const next = yield* Ref.updateAndGet(
-              pendingBackgroundTasksByNativeThread,
-              (current) => {
-                const updated = new Map(current);
-                if (tasks.length === 0) {
-                  updated.delete(nativeThreadId);
-                } else {
-                  updated.set(
-                    nativeThreadId,
-                    new Map(
-                      tasks.map((task) => {
-                        const previous = current.get(nativeThreadId)?.get(task.taskId);
-                        return [
-                          task.taskId,
-                          {
-                            ...previous,
-                            ...task,
-                            ...(previous?.runId === undefined ? {} : { runId: previous.runId }),
-                          },
-                        ] as const;
-                      }),
-                    ),
-                  );
-                }
-                return updated;
-              },
-            );
-            yield* rememberOpaqueTasks(nativeThreadId, [
-              ...(next.get(nativeThreadId)?.values() ?? []),
-            ]);
+            yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
+              const updated = new Map(current);
+              if (tasks.length === 0) {
+                updated.delete(nativeThreadId);
+              } else {
+                updated.set(
+                  nativeThreadId,
+                  new Map(
+                    tasks.map(({ runId: _runId, ...task }) => {
+                      const previous = current.get(nativeThreadId)?.get(task.taskId);
+                      return [task.taskId, { ...previous, ...task }] as const;
+                    }),
+                  ),
+                );
+              }
+              return updated;
+            });
+            yield* rememberOpaqueTasks(nativeThreadId, tasks);
             if (tasks.length > 0) {
               yield* markWakeEligibleOpaqueBackgroundTasks(
                 nativeThreadId,
@@ -7722,7 +7716,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeThreadId: string,
             task: OrchestrationV2PendingBackgroundTask,
           ) {
-            const { startedWait, attributedTask } = yield* Ref.modify(
+            const startedWait = yield* Ref.modify(
               pendingBackgroundTasksByNativeThread,
               (current) => {
                 const roster = new Map(rosterForNativeThread(current, nativeThreadId));
@@ -7733,13 +7727,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     : task.kind === "command" &&
                       previous?.command === undefined &&
                       isClaudeSleepTimer(task.command);
-                const attributedTask =
-                  previous?.runId === undefined ? task : { ...task, runId: previous.runId };
-                roster.set(task.taskId, attributedTask);
-                return [
-                  { startedWait, attributedTask },
-                  new Map(current).set(nativeThreadId, roster),
-                ] as const;
+                const { runId: _runId, ...pendingTask } = task;
+                roster.set(task.taskId, pendingTask);
+                return [startedWait, new Map(current).set(nativeThreadId, roster)] as const;
               },
             );
             if (startedWait) {
@@ -7749,7 +7739,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 [task.taskId],
               );
             }
-            yield* rememberOpaqueTasks(nativeThreadId, [attributedTask]);
+            yield* rememberOpaqueTasks(nativeThreadId, [task]);
             yield* markWakeEligibleOpaqueBackgroundTasks(nativeThreadId, [task.taskId]);
           });
 
