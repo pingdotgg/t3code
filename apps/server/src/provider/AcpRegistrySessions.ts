@@ -177,7 +177,9 @@ const make = Effect.gen(function* () {
       ),
     );
     if (existing !== null) {
-      if (existing.projectId !== input.projectId) return { threadId, imported: false } as const;
+      // A derived ID alone does not verify the native session binding for a cross-project repair.
+      if (owner === null && existing.projectId !== input.projectId)
+        return { threadId, imported: false } as const;
       const repairing = AgentSessionImporter.isNativeHistoryPending({
         historyOrigin: existing.historyOrigin,
         hasRun: existing.latestRunId !== null,
@@ -250,16 +252,17 @@ const make = Effect.gen(function* () {
       });
     }
     const launchedThreadId = launched.success.threadId;
-    // The thread is usable without its history, so a failed read only logs.
+    // The launched thread stays history-pending, so importing this session again repairs it.
     yield* agentSessionImporter
       .importNativeHistory({ threadId: launchedThreadId, workspaceRoot })
       .pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not import ACP session history", {
-            instanceId: input.instanceId,
-            sessionId: input.sessionId,
-            cause,
-          }),
+        Effect.mapError(
+          (cause) =>
+            new AcpRegistryOperationError({
+              reason: "session_import_failed",
+              message: "Could not import the ACP session history.",
+              cause,
+            }),
         ),
       );
     return { threadId: launchedThreadId, imported: true } as const;

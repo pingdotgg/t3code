@@ -59,7 +59,7 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
 
 const PreviewStatusTool = Tool.make("preview_status", {
   description:
-    "Report tab owner, dialog, URL, title, loading, viewport and size. tabs lists this thread's tabs; profiles lists logins for preview_open. Read any listed tab; act only on yours or an unclaimed tab with no human controlling it.",
+    "Owner, dialog, URL, title, loading, viewport. `tabId:null`: try `preview_open`. `tabs`: thread tabs. `profiles`: logins. Read any listed tab. Act only on yours or unclaimed tabs no human controls.",
   parameters: PreviewAutomationTabTargetInput,
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,
@@ -213,7 +213,11 @@ const PreviewRecordingStartTool = safeBrowserTool(
   Tool.make("preview_recording_start", {
     description: "Start recording the chosen tab.",
     parameters: PreviewAutomationTabTargetInput,
-    success: Schema.Struct({ ...PreviewAutomationRecordingStatus.fields, ...presentationFields }),
+    success: Schema.Struct({
+      ...PreviewAutomationRecordingStatus.fields,
+      maxSizeBytes: Schema.Int,
+      ...presentationFields,
+    }),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Start browser recording"),
