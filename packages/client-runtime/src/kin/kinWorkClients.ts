@@ -66,6 +66,8 @@ export const KIN_PROJECT_LEAD = {
   detail:
     "The lead and their agent run this project without asking: its tasks, milestones, docs, the client's contacts, and draft quotes and invoices. Issuing, payments and anything sent out stay with the owner and co-owners.",
   save: "Make lead",
+  /** Under whoever leads it now, in the lead picker. */
+  leads: "Leads it",
   failed: "The lead didn't change.",
 } as const;
 
@@ -184,6 +186,9 @@ export const KIN_CLIENTS = {
       ? `${lookedAfter} looks after this one, and adds and changes its contacts.`
       : `${lookedAfter}, who looks after this one, and anyone with an open deal here add and change its contacts.`,
   projects: "Projects",
+  /** A client page's last contact or project row, past the first few. */
+  allContacts: (total: number) => `All ${kinCount(total, "contact")}`,
+  allProjects: (total: number) => `All ${kinCount(total, "project")}`,
   noProjects: "No projects for them yet.",
   terms: "Terms",
   noTerms: "No terms noted.",
@@ -299,6 +304,7 @@ export const KIN_PROJECTS = {
   add: "New project",
   loadFailed: "Couldn't load your projects",
   blocked: "Blocked",
+  allWaiting: (total: number) => `All ${total} waiting`,
   nextDue: "Next due",
   pullRequests: "Open pull requests",
   changed: "This week",
@@ -947,8 +953,17 @@ export interface KinClientPageView {
   readonly theyOwe: KinOwedView;
   /** "Renews 1 Mar · notice by 31 Dec" under the name; amber when `soon`. Null with no renewal. */
   readonly contract: { readonly text: string; readonly soon: boolean } | null;
+  /** The first few; `projectsMore` opens the rest in Projects. */
   readonly projects: ReadonlyArray<KinProjectRowView>;
+  readonly projectsMore: string | null;
+  /** All that came; `contactsMore` folds them past `shown`. */
   readonly contacts: ReadonlyArray<KinContactView>;
+  /** `list`: more than came, so the row opens the client's contact list rather than unfolding. */
+  readonly contactsMore: {
+    readonly label: string;
+    readonly shown: number;
+    readonly list: boolean;
+  } | null;
   /** Who adds and changes its contacts, for a reader who can't; null for one who can. */
   readonly contactsWho: string | null;
   readonly terms: string | null;
@@ -964,6 +979,9 @@ export interface KinClientPageView {
   /** Unapplied advance credits this reader may see, oldest first; empty when none or hidden. */
   readonly credit: ReadonlyArray<KinClientCreditView>;
 }
+
+/** How many of a client's contacts and projects its page shows before one row folds the rest. */
+const KIN_CLIENT_PAGE_SHOWN = 10;
 
 export function kinClientPageView(
   page: KinPartyPage,
@@ -999,6 +1017,8 @@ export function kinClientPageView(
     page.touches === undefined ? null : page.touches.map((touch) => kinTouchView(touch, now));
   const can = page.can ?? (ownerLevel ? CAN_ALL : CAN_NONE);
   const lookedAfter = kinWorkName(party.owner, names);
+  const contactsTotal = page.contactsTotal ?? page.contacts.length;
+  const projectsTotal = page.projectsTotal ?? page.projects.length;
   return {
     key: party.key,
     rev: party.rev,
@@ -1032,8 +1052,22 @@ export function kinClientPageView(
     weOwe: owed(page.weOwe, weOwe),
     theyOwe: owed(page.theyOwe, theyOwe),
     contract: kinContractLine(page.contract),
-    projects: page.projects.map((row) => kinProjectRow(row, names, now, ref)),
+    projects: page.projects
+      .slice(0, KIN_CLIENT_PAGE_SHOWN)
+      .map((row) => kinProjectRow(row, names, now, ref)),
+    projectsMore:
+      projectsTotal > KIN_CLIENT_PAGE_SHOWN ? KIN_CLIENTS.allProjects(projectsTotal) : null,
     contacts: page.contacts.map(kinContactView),
+    // Contacts are edited here, so all of them unfold in place; only past what came do they open
+    // the client's contact list.
+    contactsMore:
+      contactsTotal > KIN_CLIENT_PAGE_SHOWN
+        ? {
+            label: KIN_CLIENTS.allContacts(contactsTotal),
+            shown: KIN_CLIENT_PAGE_SHOWN,
+            list: contactsTotal > page.contacts.length,
+          }
+        : null,
     contactsWho: (can.contacts ?? can.edit) ? null : KIN_CLIENTS.contactsWho(lookedAfter, vendor),
     terms: terms === "" ? null : terms,
     address: party.address?.trim() || null,
@@ -1100,6 +1134,8 @@ export const kinClientPageKeys = (page: KinPartyPage): ReadonlySet<string> =>
 export interface KinProjectsFilter {
   readonly view: KinProjectState;
   readonly text: string;
+  /** One client's projects, as its page's "All N projects" opens them. */
+  readonly party?: KinWorkRef;
 }
 
 export const KIN_PROJECTS_DEFAULT_FILTER: KinProjectsFilter = { view: "open", text: "" };
@@ -1114,14 +1150,29 @@ export const KIN_PROJECT_VIEWS: ReadonlyArray<{
 ];
 
 export const kinProjectsSameFilter = (a: KinProjectsFilter, b: KinProjectsFilter) =>
-  a.view === b.view && a.text.trim() === b.text.trim();
+  a.view === b.view && a.text.trim() === b.text.trim() && a.party?.key === b.party?.key;
 
 export function kinProjectsQuery(
   orgId: KinOrgId,
   filter: KinProjectsFilter,
 ): Omit<KinProjectsInput, "cursor" | "limit"> {
   const text = filter.text.trim().slice(0, 200);
-  return { orgId, state: filter.view, ...(text === "" ? {} : { text }) };
+  return {
+    orgId,
+    state: filter.view,
+    ...(text === "" ? {} : { text }),
+    ...(filter.party === undefined ? {} : { party: filter.party.key }),
+  };
+}
+
+/** The one removable chip: what the list narrows to, or null when it shows what is under way. */
+export function kinProjectsChip(filter: KinProjectsFilter): string | null {
+  const view =
+    filter.view === KIN_PROJECTS_DEFAULT_FILTER.view
+      ? null
+      : (KIN_PROJECT_VIEWS.find((one) => one.id === filter.view)?.label ?? null);
+  const parts = [view, filter.party?.title ?? null].filter((part) => part !== null);
+  return parts.length === 0 ? null : parts.join(" · ");
 }
 
 /** How a project is going, as the host worked it out. Shown, never typed. */
@@ -1346,6 +1397,8 @@ export interface KinProjectPageView {
     /** "Waiting on Mira for 9 days". */
     readonly line: string;
   }>;
+  /** Past the first few, how many wait in all: the row that opens them in Tasks. */
+  readonly blockedMore: string | null;
   readonly nextDue: KinWorkRowView | null;
   readonly pullRequests: ReadonlyArray<{
     readonly key: string;
@@ -1463,6 +1516,9 @@ function kinMilestoneView(
   };
 }
 
+/** How many waiting tasks a project page lists before one row opens the rest in Tasks. */
+const PROJECT_BLOCKED_SHOWN = 5;
+
 export function kinProjectPageView(
   page: KinProjectPage,
   names: KinWorkNames,
@@ -1547,7 +1603,7 @@ export function kinProjectPageView(
     ]
       .filter((part) => part !== null)
       .join(" · "),
-    blocked: page.blocked.map((row) => ({
+    blocked: page.blocked.slice(0, PROJECT_BLOCKED_SHOWN).map((row) => ({
       key: row.record.key,
       title: row.record.title,
       line: [
@@ -1557,6 +1613,11 @@ export function kinProjectPageView(
         waited(row.since, now),
       ].join(" "),
     })),
+    // The host's count of what waits is of the same tasks its list is cut from.
+    blockedMore:
+      Math.max(counts.waiting, page.blocked.length) > PROJECT_BLOCKED_SHOWN
+        ? KIN_PROJECTS.allWaiting(Math.max(counts.waiting, page.blocked.length))
+        : null,
     nextDue:
       page.nextDue === null
         ? null
@@ -1690,7 +1751,13 @@ export const KIN_SHORT_FORMS = {
 const SHORT_FORM_FIELDS = {
   task: {
     first: ["title", "owner", "due"],
-    more: { repeat: "repeats", client: "client", project: "project", notes: "notes" },
+    more: {
+      repeat: "repeats",
+      with: "with",
+      client: "client",
+      project: "project",
+      notes: "notes",
+    },
   },
   party: {
     first: ["name", "contact", "value"],

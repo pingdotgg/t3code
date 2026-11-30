@@ -8,6 +8,7 @@ import {
   KIN_LIST_DEFAULT_FILTER,
   kinCategoryLabel,
 } from "@t3tools/client-runtime/kin/kinLists";
+import type { KinListOpen } from "@t3tools/client-runtime/kin/kinMoney";
 import { kinWorkReadUnreachable } from "@t3tools/client-runtime/kin/kinWorkForms";
 import { kinListShown } from "@t3tools/client-runtime/kin/kinWorkList";
 import {
@@ -16,6 +17,7 @@ import {
   KIN_EMPTY_LINE,
   KIN_LINES,
   KIN_OUTLOOK,
+  KIN_OUTLOOK_MORE,
   KIN_QUOTES,
   KIN_QUOTES_LIST,
   kinBudgetCategoryShown,
@@ -299,6 +301,7 @@ function OutlookRows(props: {
   readonly all: boolean;
   readonly more: number;
   readonly onOpen: (key: KinRecordKey) => void;
+  readonly onMore: () => void;
 }) {
   if (props.rows.length === 0 || !props.all) return null;
   return (
@@ -316,7 +319,9 @@ function OutlookRows(props: {
           {...(row.key === null ? {} : { onPress: () => props.onOpen(row.key!) })}
         />
       ))}
-      {props.all && props.more > 0 ? <Plain>{KIN_OUTLOOK.more(props.more)}</Plain> : null}
+      {props.all && props.more > 0 ? (
+        <ListActionRow label={KIN_OUTLOOK.more(props.more)} onPress={props.onMore} />
+      ) : null}
     </>
   );
 }
@@ -435,7 +440,15 @@ function PartnersOwed(
 /** What is expected in and out over the next 30 days, by currency, and runway. */
 export function KinOutlookSection(props: Section) {
   const now = new Date(useNowMinuteMs());
+  const navigation = useNavigation();
   const open = useOpenEntry(props);
+  const openMore = (more: KinListOpen) =>
+    navigation.navigate("KinList", {
+      environmentId: props.environmentId,
+      orgId: props.orgId,
+      list: more.list,
+      filter: JSON.stringify(more.filter),
+    });
   const { state, refresh } = useKinOutlook(props, true);
   const [all, setAll] = useState(false);
   const link = kinHostLink(useKinHostAt(props.environmentId));
@@ -492,6 +505,7 @@ export function KinOutlookSection(props: Section) {
             all={all}
             more={view.more.incoming}
             onOpen={open}
+            onMore={() => openMore(KIN_OUTLOOK_MORE.incoming)}
           />
           <OutlookRows
             title={KIN_OUTLOOK.goingOut}
@@ -499,6 +513,7 @@ export function KinOutlookSection(props: Section) {
             all={all}
             more={view.more.outgoing}
             onOpen={open}
+            onMore={() => openMore(KIN_OUTLOOK_MORE.outgoing)}
           />
           <PartnersOwed {...props} rows={view.partners} unsaid={view.unsaid} />
           {view.notes.length + view.runway.length === 0 ? null : (

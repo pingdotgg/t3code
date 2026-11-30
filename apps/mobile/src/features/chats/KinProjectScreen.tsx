@@ -93,6 +93,7 @@ import { KinAsideNote, KinAttentionSection } from "./KinAttention";
 import { KinProjectNoteSection } from "./components/KinProjectNote";
 import { KinSinceLookedLine, useKinScreenVisible } from "./components/KinSinceLookedLine";
 import { useKinWorkLink } from "./state/kinWorkLink";
+import { useKinOpenPlace } from "./state/kinHomeTab";
 import { useKinIsOwnerLevel } from "./state/kinChatOnly";
 
 export type KinProjectParams = {
@@ -204,6 +205,7 @@ function KinProjectBody(
   const navigation = useNavigation();
   const openRecord = useKinWorkLink();
   const { environmentId, orgId } = props;
+  const openPlace = useKinOpenPlace(props);
   const canChange = useAtomValue(kinClient.workProjectUpdate.permissionAtom(environmentId));
   const canNote = useAtomValue(kinClient.workProjectNote.permissionAtom(environmentId));
   const dealsOn = useKinSectionOn(environmentId, "deals");
@@ -379,6 +381,9 @@ function KinProjectBody(
                 onDismissProblem={() => setProblem(null)}
                 onOpenTask={openTask}
                 onOpenClient={(to) => openRecord("KinClient", { environmentId, orgId, party: to })}
+                onSeeWaiting={() =>
+                  openPlace("tasks", { party: null, project: view.ref, view: "waiting" })
+                }
                 onAddMilestone={
                   (canChange || leads) && view.adds && view.state === "open"
                     ? () =>
@@ -450,7 +455,7 @@ function KinProjectBody(
                     environmentId={environmentId}
                     orgId={orgId}
                     names={props.directory.names}
-                    under={{ project: view.key }}
+                    under={{ project: { key: view.key, title: view.name } }}
                   />
                 }
               />
@@ -592,6 +597,8 @@ function KinProjectSummary(props: {
   readonly onOpenTask: (key: KinRecordKey) => void;
   readonly onOpenClient: (key: KinRecordKey) => void;
   readonly onAddMilestone: (() => void) | null;
+  /** Opens Tasks narrowed to the project's waiting tasks. */
+  readonly onSeeWaiting: () => void;
   /** The owner's way to pick who leads it; null for anyone else. */
   readonly onChangeLead: (() => void) | null;
   /** The owner's switch; anyone else sees only the private mark. */
@@ -726,6 +733,9 @@ function KinProjectSummary(props: {
               onPress={() => props.onOpenTask(row.key)}
             />
           ))}
+          {view.blockedMore === null ? null : (
+            <ListActionRow label={view.blockedMore} onPress={props.onSeeWaiting} />
+          )}
         </ListSection>
       )}
       {view.money.length === 0 ? null : (

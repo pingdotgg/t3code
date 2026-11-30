@@ -1345,7 +1345,7 @@ export function kinWorkAudience(
   const people = view.project === null ? "People on it" : "People on it and the project";
   const current: KinWorkAudience = view.privacy.private ? "me" : view.shared ? "team" : "people";
   const owner = names === undefined ? null : ownerWord(names);
-  // Kept to whoever marked it: "Only me" to them, their name to anyone else who sees it.
+  // Kept to whoever marked it: "you" to them, their name to anyone else who sees it.
   const marker =
     names === undefined || current !== "me" ? null : markerWord(view.markedBy ?? null, names);
   const answer =
@@ -1359,7 +1359,7 @@ export function kinWorkAudience(
   const label = {
     people,
     team: "The whole team",
-    me: marker === null ? "Only me" : `Only ${marker}`,
+    me: "Private",
   };
   const now = { private: view.privacy.private && !view.privacy.inherited, shared: view.shared };
   // A choice is offered only when the host takes every change it makes.

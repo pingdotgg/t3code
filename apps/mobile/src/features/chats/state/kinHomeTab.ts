@@ -3,7 +3,7 @@ import { kinAccessMeAtom } from "@t3tools/client-runtime/kin/kinAccess";
 import type { KinDockTab } from "@t3tools/client-runtime/kin/kinJoin";
 import type { KinListOpen } from "@t3tools/client-runtime/kin/kinMoney";
 import { kinPlaceInDock } from "@t3tools/client-runtime/kin/kinShell";
-import type { KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
+import type { KinWorkRef, KinWorkViewId } from "@t3tools/client-runtime/kin/kinWork";
 import type { KinWorkPlace } from "@t3tools/client-runtime/kin/kinWorkHome";
 import { Atom } from "effect/reactivity";
 
@@ -23,6 +23,8 @@ const kinTabInDock = (target: KinWorkTarget, place: KinWorkPlace) =>
 export interface KinTasksNarrow {
   readonly party: KinWorkRef | null;
   readonly project: KinWorkRef | null;
+  /** Tasks' view to start on; its default otherwise. */
+  readonly view?: KinWorkViewId;
 }
 
 /**
@@ -32,8 +34,10 @@ export interface KinTasksNarrow {
 export const kinHomeTabAtom = Atom.make<{
   readonly tab: KinDockTab;
   readonly tasks: KinTasksNarrow | null;
+  /** What Docs was last asked to narrow to: one client's or project's docs. */
+  readonly docs: KinTasksNarrow | null;
   readonly opened: number;
-}>({ tab: "chats", tasks: null, opened: 0 }).pipe(Atom.keepAlive);
+}>({ tab: "chats", tasks: null, docs: null, opened: 0 }).pipe(Atom.keepAlive);
 
 /**
  * "See all" from a record: where the places are tabs, the place's tab, narrowed, with every page
@@ -46,7 +50,8 @@ export function useKinOpenPlace(target: KinWorkTarget) {
       const held = appAtomRegistry.get(kinHomeTabAtom);
       appAtomRegistry.set(kinHomeTabAtom, {
         tab: place,
-        tasks: narrow ?? null,
+        tasks: place === "tasks" ? (narrow ?? null) : held.tasks,
+        docs: place === "docs" ? (narrow ?? null) : held.docs,
         opened: held.opened + 1,
       });
       if ((navigation.getState()?.index ?? 0) > 0) navigation.dispatch(StackActions.popToTop());
@@ -63,6 +68,7 @@ export function useKinOpenPlace(target: KinWorkTarget) {
         ...(narrow?.project == null
           ? {}
           : { project: narrow.project.key, projectName: narrow.project.title }),
+        ...(narrow?.view === undefined ? {} : { view: narrow.view }),
       }),
     );
   };

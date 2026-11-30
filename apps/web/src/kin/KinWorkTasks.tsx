@@ -15,6 +15,8 @@ import {
   kinTaskLine,
   kinTasksOnCount,
   kinTaskStep,
+  kinTaskRowStep,
+  kinTasksSharedAbout,
   kinTaskStepStatusShown,
   kinTasksByMove,
   kinTasksDealFacts,
@@ -50,6 +52,7 @@ import {
   KIN_WORK_COPY,
   kinWorkApplied,
   kinWorkListNotice,
+  kinWorkNoticeLine,
   type KinWorkAction,
   type KinWorkNotice as KinWorkNoticeState,
 } from "@t3tools/client-runtime/kin/kinWorkChanges";
@@ -331,6 +334,10 @@ export function KinWorkTaskList(
     listState.more,
     hostEdits,
   );
+  // Rows leave out what their heading or every row already says.
+  const sharedAbout = kinTasksSharedAbout(
+    items.flatMap((item) => (item.type === "task" ? [item.record] : [])),
+  );
   const grouped = kinTaskGroupedChip(within === undefined ? filter.groupBy : undefined);
   return (
     <>
@@ -364,7 +371,11 @@ export function KinWorkTaskList(
               onChange={setFilter}
             />
             {notice === null || notice.undo !== null ? null : (
-              <KinWorkListNotice notice={notice} onDismiss={changes.dismiss} />
+              <KinWorkListNotice
+                notice={notice}
+                line={kinWorkNoticeLine(notice, records)}
+                onDismiss={changes.dismiss}
+              />
             )}
             {answers.problem === null ? null : (
               <p role="alert" className="px-2 text-xs text-destructive-foreground">
@@ -513,10 +524,12 @@ export function KinWorkTaskList(
             case "task": {
               const { record } = item;
               const step = kinTaskStep(record, item.move, names);
-              const shown =
+              const shown = kinTaskRowStep(
                 step?.kind === "nudge" && steps.nudged.has(record.key)
                   ? { ...step, nudged: true }
-                  : step;
+                  : step,
+                item.key === props.openKey,
+              );
               return (
                 <div className="mx-auto w-full max-w-3xl border-b border-border/60 px-4">
                   <KinTaskRow
@@ -528,7 +541,10 @@ export function KinWorkTaskList(
                     )}
                     line={kinTaskLine(record, names, now, {
                       inProject: item.inProject,
-                      quietNoDate: shown !== null && shown.kind !== "told",
+                      quietNoDate:
+                        (shown !== null && shown.kind !== "told") || item.move?.under === "noDate",
+                      ownList: within === undefined,
+                      sharedAbout,
                     })}
                     step={shown}
                     status={kinTaskStepStatusShown(steps.status[record.key], shown)}
@@ -562,7 +578,7 @@ export function KinWorkTaskList(
       {notice === null || notice.undo === null ? null : (
         <KinTasksUndoToast
           key={`${notice.key}:${notice.text}`}
-          text={`${notice.key}: ${notice.text}`}
+          text={kinWorkNoticeLine(notice, records)}
           onUndo={() =>
             void changes.undo(
               names,
@@ -1021,6 +1037,7 @@ function KinWorkFilters(props: {
 /** A change that failed or was refused, said once above the rows; the way back is the toast's. */
 function KinWorkListNotice(props: {
   readonly notice: KinWorkNoticeState;
+  readonly line: string;
   readonly onDismiss: () => void;
 }) {
   const { notice } = props;
@@ -1028,9 +1045,7 @@ function KinWorkListNotice(props: {
     <Alert
       variant={notice.kind === "saved" ? "success" : notice.kind === "failed" ? "error" : "warning"}
     >
-      <AlertDescription>
-        {notice.key}: {notice.text}
-      </AlertDescription>
+      <AlertDescription>{props.line}</AlertDescription>
       <AlertAction>
         <Button size="icon-xs" variant="ghost" aria-label="Dismiss" onClick={props.onDismiss}>
           <XIcon />

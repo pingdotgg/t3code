@@ -35,7 +35,7 @@ import { KIN_WORK_HOME, kinWorkAskDraft } from "@t3tools/client-runtime/kin/kinW
 import { kinHostLink } from "@t3tools/client-runtime/kin/kinHost";
 import { kinListShown } from "@t3tools/client-runtime/kin/kinWorkList";
 import type { KinWorkLive } from "@t3tools/client-runtime/kin/kinWorkStream";
-import { kinWorkOffline } from "@t3tools/client-runtime/kin/kinWork";
+import { kinWorkOffline, type KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
 import type { EnvironmentId, KinPersonId, KinRecordKey } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
@@ -46,6 +46,7 @@ import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types"
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -479,7 +480,13 @@ function showMenu(
 }
 
 /** Clients, or their projects grouped under them, one segment at a time. */
-export function KinClientsList(props: ListProps & { readonly projects: boolean }) {
+export function KinClientsList(
+  props: ListProps & {
+    readonly projects: boolean;
+    /** Projects start narrowed to this client, as its page's "All N projects" asks. */
+    readonly party?: KinWorkRef | null;
+  },
+) {
   const named = useKinSectionNamed(props.environmentId);
   const { me } = props.directory.names;
   const remembered = kinClientsTabAtom(`${props.environmentId}:${me ?? ""}`);
@@ -568,6 +575,7 @@ export function KinClientsList(props: ListProps & { readonly projects: boolean }
         ask={ask}
         header={header}
         view={showing.view}
+        party={props.party ?? null}
       />
     );
   const key = `clients:${showing.clients.show}:${showing.clients.cameFrom ?? ""}:${showing.clients.tag ?? ""}`;
@@ -748,7 +756,12 @@ function ClientsView(
   );
 }
 
-function ProjectsView(props: ViewProps & { readonly view: KinProjectsFilter["view"] }) {
+function ProjectsView(
+  props: ViewProps & {
+    readonly view: KinProjectsFilter["view"];
+    readonly party: KinWorkRef | null;
+  },
+) {
   const KIN_CLIENTS = useKinSectionWords(props.environmentId, KIN_CLIENTS_WORDS);
   const navigation = useNavigation();
   const { environmentId, orgId } = props;
@@ -759,8 +772,11 @@ function ProjectsView(props: ViewProps & { readonly view: KinProjectsFilter["vie
     props,
     props.stale ? null : props.live.seq,
     props.view,
+    true,
+    props.party,
   );
   const { filter } = state;
+  const { party } = filter;
   const items = kinProjectsByClient(state.records, props.directory.names, now).flatMap(
     (group): ReadonlyArray<ListItem> => [
       { type: "group", id: `group:${group.id}`, title: group.title, party: group.party },
@@ -773,7 +789,24 @@ function ProjectsView(props: ViewProps & { readonly view: KinProjectsFilter["vie
       title={KIN_CLIENTS.title}
       menu={props.menu}
       ask={props.ask}
-      header={props.header}
+      header={
+        party === undefined ? (
+          props.header
+        ) : (
+          <View className="gap-3">
+            {props.header}
+            <View className="flex-row">
+              <Chip
+                label={party.title}
+                selected
+                trailingIcon="xmark"
+                accessibilityLabel={`Showing ${party.title}. ${KIN_WORK_HOME.clearFilter}`}
+                onPress={() => list.setFilter({ view: filter.view, text: filter.text })}
+              />
+            </View>
+          </View>
+        )
+      }
       stale={props.stale || state.stale}
       items={items}
       shown={state.records.length}

@@ -520,6 +520,27 @@ export function makeKinClient<R, ER>(
     readonly input: { readonly orgId: KinOrgId };
   }) => billsAddedFamily(`${target.environmentId}:${target.input.orgId}`);
 
+  // Expenses move as bills are read and kept; the screen follows the batch's card for the rest.
+  const billsMoved = kinWorkRefreshOn(["expenses"], (target) =>
+    Atom.make(
+      (get) => `${get(billsAdded(target))}:${get(kinRefreshOn("moneyStatements")(target))}`,
+    ),
+  );
+  const billsChangesFamily = Atom.family((key: string) => {
+    const [environmentId, orgId] = JSON.parse(key) as [EnvironmentId, KinOrgId];
+    const moved = billsMoved({ environmentId, input: { orgId } });
+    let last: string | undefined;
+    let count = 0;
+    return Atom.make((get) => {
+      const now = get(moved);
+      if (now !== last) {
+        last = now;
+        count += 1;
+      }
+      return count;
+    });
+  });
+
   const workFilesRead = createKinRpcCommand(runtime, {
     label: "kin:work:files:read",
     tag: "kin.work.files",
@@ -2104,13 +2125,11 @@ export function makeKinClient<R, ER>(
         return yield* readBills(input);
       }),
       staleTimeMs: 30_000,
-      // Expenses move as bills are read and kept; the screen follows the batch's card for the rest.
-      refreshTrigger: kinWorkRefreshOn(["expenses"], (target) =>
-        Atom.make(
-          (get) => `${get(billsAdded(target))}:${get(kinRefreshOn("moneyStatements")(target))}`,
-        ),
-      ),
+      refreshTrigger: billsMoved,
     }),
+    /** Rises each time bills may have moved: what the batches list reads again on. */
+    billsChanges: (target: { readonly environmentId: EnvironmentId; readonly orgId: KinOrgId }) =>
+      billsChangesFamily(JSON.stringify([target.environmentId, target.orgId])),
     billsAdd: createKinRpcCommand(runtime, {
       label: "kin:bills:add",
       tag: "kin.bills.add",

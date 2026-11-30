@@ -129,6 +129,7 @@ export const KIN_CONNECTIONS_COPY = {
   instructionsChanged: "The service changed its notes to agents.",
   callsTitle: "Recent use",
   noCalls: "No agent has used this yet.",
+  earlierCalls: "Earlier",
   openWeb: "Can reach the open web",
   reachTitle: "Reaches only this service",
   reachRow: "Only reads this service",

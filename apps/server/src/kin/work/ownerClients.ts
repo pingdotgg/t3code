@@ -256,12 +256,15 @@ export const party = Effect.fn("KinWork.party")(function* (
   yield* unseen(viewer, row, input);
   const { now, seq } = yield* asOf(input.orgId, viewer);
   const readers = people.filter((one) => one.orgId === input.orgId).map((one) => one.personId);
-  const page = yield* read(Crm.partyPage(row, now, seq, viewer, readers));
-  if (viewer._tag === "ownerLevel")
+  if (viewer._tag === "ownerLevel") {
+    const page = yield* read(Crm.partyPage(row, now, seq, viewer, readers));
     return { ...page, can: { edit: true, log: true, owner: true } } satisfies KinPartyPage;
+  }
   const [team] = viewer.people;
   if (team === undefined) return yield* noClients;
-  if (yield* switchedOn(input.orgId, viewer)) return yield* read(memberPage(page, team, row));
+  const member = yield* switchedOn(input.orgId, viewer);
+  const page = yield* read(Crm.partyPage(row, now, seq, viewer, readers, member ? null : team));
+  if (member) return yield* read(memberPage(page, team, row));
   // Built from what it may carry, so nothing added to the page later reaches a name-only reader.
   const shown = yield* read(
     teamVisible(input.orgId, team, [
@@ -288,7 +291,9 @@ export const party = Effect.fn("KinWork.party")(function* (
     contacts: page.contacts
       .filter((one) => shown.has(one.recordId))
       .map((one) => ({ ...one, email: null, phone: null, emails: [], phones: [] })),
+    ...(page.contactsTotal === undefined ? {} : { contactsTotal: page.contactsTotal }),
     projects: page.projects.filter((one) => shown.has(one.recordId)),
+    ...(page.projectsTotal === undefined ? {} : { projectsTotal: page.projectsTotal }),
     weOwe: none,
     theyOwe: none,
     ...(page.touches === undefined ? {} : { touches: [] }),

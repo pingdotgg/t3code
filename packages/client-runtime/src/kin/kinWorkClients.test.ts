@@ -23,6 +23,10 @@ import {
   kinClientContactLine,
   kinClientPageKeys,
   kinClientPageView,
+  kinProjectsChip,
+  kinProjectsQuery,
+  kinProjectsSameFilter,
+  KIN_PROJECTS_DEFAULT_FILTER,
   kinClientsChosenAtom,
   kinClientsChosenKey,
   kinClientRow,
@@ -337,6 +341,19 @@ describe("kinClientsChosenAtom", () => {
   });
 });
 
+describe("the projects list", () => {
+  it("narrows to one client when that client's page opens it, and the chip clears it", () => {
+    const orgId = KinOrgId.make("org");
+    const acme = { key: KinRecordKey.make("C-4"), title: "Acme Freight" };
+    const narrowed = { ...KIN_PROJECTS_DEFAULT_FILTER, party: acme };
+    expect(kinProjectsQuery(orgId, narrowed)).toEqual({ orgId, state: "open", party: "C-4" });
+    expect(kinProjectsChip(narrowed)).toBe("Acme Freight");
+    expect(kinProjectsChip({ ...narrowed, view: "done" })).toBe("Done · Acme Freight");
+    expect(kinProjectsChip(KIN_PROJECTS_DEFAULT_FILTER)).toBeNull();
+    expect(kinProjectsSameFilter(narrowed, KIN_PROJECTS_DEFAULT_FILTER)).toBe(false);
+  });
+});
+
 describe("kinClientPageView", () => {
   const now = new Date("2026-11-20T10:00:00.000Z");
   const zoya = KinPersonId.make("zoya");
@@ -397,6 +414,65 @@ describe("kinClientPageView", () => {
     expect(kinClientPageView(page({}), names, now, true, clientsOff)).toMatchObject({
       adds: false,
       can: { edit: true },
+    });
+  });
+
+  it("folds a client's contacts and projects past ten into one counted row", () => {
+    const contact = (n: number) => ({
+      key: `CT-${n}`,
+      rev: 1,
+      name: `Contact ${n}`,
+      role: null,
+      email: null,
+      phone: null,
+      emails: [],
+      phones: [],
+      notes: "",
+      active: true,
+    });
+    const project = (n: number) => ({
+      key: `P-${n}`,
+      name: `Project ${n}`,
+      party: null,
+      owner: { _tag: "person", personId: zoya },
+      state: "open",
+      targetAt: null,
+      targetAllDay: false,
+      health: null,
+      open: 0,
+      late: 0,
+      sensitive: false,
+      sensitiveInherited: false,
+    });
+    const capped = {
+      ...page({}),
+      contacts: Array.from({ length: 100 }, (_, n) => contact(n + 1)),
+      contactsTotal: 240,
+      projects: Array.from({ length: 100 }, (_, n) => project(n + 1)),
+      projectsTotal: 130,
+    } as unknown as KinPartyPage;
+    const view = kinClientPageView(capped, names, now, true);
+    expect(view.contacts).toHaveLength(100);
+    expect(view.contactsMore).toEqual({ label: "All 240 contacts", shown: 10, list: true });
+    expect(view.projects.map((one) => one.key)).toEqual(
+      Array.from({ length: 10 }, (_, n) => `P-${n + 1}`),
+    );
+    expect(view.projectsMore).toBe("All 130 projects");
+    // Every contact came, so they unfold here, where each can still be edited.
+    const eleven = {
+      ...capped,
+      contactsTotal: undefined,
+      contacts: capped.contacts.slice(0, 11),
+      projectsTotal: undefined,
+      projects: capped.projects.slice(0, 11),
+    } as unknown as KinPartyPage;
+    expect(kinClientPageView(eleven, names, now, true)).toMatchObject({
+      contactsMore: { label: "All 11 contacts", shown: 10, list: false },
+      projectsMore: "All 11 projects",
+    });
+    expect(kinClientPageView(page({}), names, now, true)).toMatchObject({
+      contactsMore: null,
+      projectsMore: null,
     });
   });
 
@@ -700,14 +776,14 @@ describe("kinShortFormFold", () => {
   it("asks the few first and folds the rest, in order, showing what the form opened holding", () => {
     expect(kinShortFormFold("task")).toEqual({
       first: ["title", "owner", "due"],
-      more: ["repeat", "client", "project", "notes"],
-      moreLine: "Repeats, client, project and notes",
+      more: ["repeat", "with", "client", "project", "notes"],
+      moreLine: "Repeats, with, client, project and notes",
     });
     // Opened from a client's page: the client it holds stays in sight; with no projects, none.
     expect(kinShortFormFold("task", { held: ["client"], absent: ["project"] })).toEqual({
       first: ["title", "owner", "due", "client"],
-      more: ["repeat", "notes"],
-      moreLine: "Repeats and notes",
+      more: ["repeat", "with", "notes"],
+      moreLine: "Repeats, with and notes",
     });
     // A teammate's prospect: no kind to pick and no owner's fields.
     expect(
@@ -842,6 +918,19 @@ describe("kinProjectPageView", () => {
         now,
       ).why,
     ).toEqual(["Nothing is late."]);
+  });
+
+  it("shows the five longest waiting, and past them how many there are in all", () => {
+    const rows = Array.from({ length: 50 }, (_, n) => ({
+      record: { ...waiting, key: `W-${n + 1}` },
+      on: null,
+      since: "2026-11-17T09:00:00.000Z",
+    }));
+    const capped = { ...page(rows), counts: { ...page(rows).counts, waiting: 52 } };
+    const view = kinProjectPageView(capped, names, now);
+    expect(view.blocked.map((row) => row.key)).toEqual(["W-1", "W-2", "W-3", "W-4", "W-5"]);
+    expect(view.blockedMore).toBe("All 52 waiting");
+    expect(kinProjectPageView(page(rows.slice(0, 5)), names, now).blockedMore).toBeNull();
   });
 
   it("leaves the money and overdue invoices off the page with Invoices and quotes off", () => {

@@ -30,6 +30,7 @@ import {
   kinTaskQuickFilters,
   kinTasksSharedAbout,
   kinTaskStep,
+  kinTaskRowStep,
   kinTaskStepStatusShown,
   kinTasksByMove,
   kinTasksDealFacts,
@@ -290,7 +291,7 @@ describe("kinTasksByMove", () => {
         }),
       ),
     ).toEqual([
-      "Needs you -",
+      "Waiting on you -",
       "F",
       "C",
       "B",
@@ -323,7 +324,7 @@ describe("kinTasksByMove", () => {
       names: { ...names, zone },
       read: true,
     });
-    expect(groups(items)).toEqual(["Needs you -", ...order]);
+    expect(groups(items)).toEqual(["Waiting on you -", ...order]);
     // Its flag is on its row; urgent alone puts nothing else in Needs you.
     expect(kinTaskLine(records[2]!, names, now).urgent).toBe(true);
     expect(kinTaskLine(records[1]!, names, now).urgent).toBe(false);
@@ -349,7 +350,7 @@ describe("kinTasksByMove", () => {
         }),
       ),
     ).toEqual([
-      "Needs you 0",
+      "Waiting on you 0",
       "clear",
       "Waiting on others 60",
       "D",
@@ -400,7 +401,7 @@ describe("kinTasksByMove", () => {
         }),
       ),
     ).toEqual([
-      "Needs you 1",
+      "Waiting on you 1",
       "L",
       "No date 4",
       "N",
@@ -428,7 +429,7 @@ describe("kinTasksByMove", () => {
           read: true,
         }),
       ),
-    ).toEqual(["Needs you 2", "Your projects 1", "K", "foot"]);
+    ).toEqual(["Waiting on you 2", "Your projects 1", "K", "foot"]);
   });
 });
 
@@ -828,6 +829,20 @@ describe("kinTaskStepStatusShown", () => {
     expect(kinTaskStepStatusShown(sent, step("w-2"))).toBeNull();
     const busy = { kind: "busy", id: "confirm" } as const;
     expect(kinTaskStepStatusShown(busy, step("w-2"))).toBe(busy);
+  });
+
+  it("leaves the open task's card to the task beside it, and keeps a nudge on its row", () => {
+    const asked = kinTaskStep(
+      row("A", { owner: chief }),
+      { key: "A", group: "needsYou", card: card() },
+      names,
+      now,
+    );
+    expect(asked).not.toBeNull();
+    expect(kinTaskRowStep(asked, false)).toBe(asked);
+    expect(kinTaskRowStep(asked, true)).toBeNull();
+    const told = { kind: "told", line: "Zoya handed it back" } as const;
+    expect(kinTaskRowStep(told, true)).toBe(told);
   });
 });
 

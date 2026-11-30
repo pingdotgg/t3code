@@ -177,9 +177,18 @@ export const commentsPage = Effect.fn("KinRecordComments.page")(function* (
       AND NOT (removed_at IS NOT NULL AND body = '' AND substr(comment_id, 1, ${NOTE_ID.length}) = ${NOTE_ID})
       AND ${beforeSeq === undefined ? sql`1 = 1` : sql`seq < ${beforeSeq}`}
     ORDER BY seq DESC LIMIT ${KIN_RECORD_COMMENTS_PAGE + 1}`;
+  const shown = rows.slice(0, KIN_RECORD_COMMENTS_PAGE);
+  const first = shown.at(-1);
+  const older = rows.length > KIN_RECORD_COMMENTS_PAGE && first !== undefined;
+  const [before] = older
+    ? yield* sql<{ count: number }>`SELECT COUNT(*) AS count FROM kin_record_comments
+        WHERE org_id = ${orgId} AND record_id = ${recordId} AND seq < ${first.seq}
+          AND NOT (removed_at IS NOT NULL AND body = '' AND substr(comment_id, 1, ${NOTE_ID.length}) = ${NOTE_ID})`
+    : [];
   return {
-    comments: rows.slice(0, KIN_RECORD_COMMENTS_PAGE).toReversed().map(toComment),
-    older: rows.length > KIN_RECORD_COMMENTS_PAGE,
+    comments: shown.toReversed().map(toComment),
+    older,
+    olderCount: before?.count ?? 0,
   };
 });
 

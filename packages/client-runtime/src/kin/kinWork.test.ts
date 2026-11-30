@@ -786,8 +786,8 @@ describe("kinWorkItemView", () => {
     );
     // She may make it private; un-marking and sharing stay the owner's.
     expect(hers.choices.map((one) => one.id)).toEqual(["people", "me"]);
-    // Picking it reads "Only me" to her as to the owner.
-    expect(hers.choices.find((one) => one.id === "me")?.label).toBe("Only me");
+    // Picking it reads "Private" to her as to the owner.
+    expect(hers.choices.find((one) => one.id === "me")?.label).toBe("Private");
     const marked = kinWorkAudience(at(true, false), lead, priyas);
     expect(marked.answer).toBe("Only Invented Owner, co-owners and whoever has it or is with it");
     expect(marked.choices).toEqual([]);
@@ -798,14 +798,14 @@ describe("kinWorkItemView", () => {
       answer: "Only you, co-owners and whoever has it or is with it",
       choices: [
         { id: "people", label: "People on it" },
-        { id: "me", label: "Only me" },
+        { id: "me", label: "Private" },
       ],
     });
     expect(
       kinWorkAudience(herMark, owner, { ...names, owner: me.personId }).choices.find(
         (one) => one.id === "me",
       )?.label,
-    ).toBe("Only Priya");
+    ).toBe("Private");
     expect(kinWorkAudience(at(true, false), owner, { ...names, owner: me.personId }).answer).toBe(
       "Only you, co-owners and whoever has it or is with it",
     );

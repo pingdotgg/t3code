@@ -641,7 +641,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A member sees what they hold, made, gave or kept to themselves, their projects' tasks and what is shared with the whole team. Every role reads the same groups: Needs you (due within the week, late, or asking them), No date, Waiting on others, Coming up, then the rest; a row leads with who has it, agents by name, except on the reader's own Tasks for their own.",
+    "note": "A member sees what they hold, made, gave or kept to themselves, their projects' tasks and what is shared with the whole team. Every role reads the same groups: Waiting on you (due within the week, late, or asking them), No date, Waiting on others, Coming up, then the rest; a row leads with who has it, agents by name, except on the reader's own Tasks for their own, and leaves out what its heading or every row already says. On the web the open task's row leaves its question to the task beside it.",
     "form": false
   },
   {
@@ -682,7 +682,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "",
+    "note": "It asks what, who and when; repeats, with, client, project and notes wait under More. Give it to is the people picker on the web, and five likely people plus Someone else… on the phone. The web Due is a date button with a calendar.",
     "form": true
   },
   {
@@ -702,7 +702,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Status and Edit title and brief sit on the page itself; give, hand back, take back and drop are in More (web) and ••• (phone). Each shows only where the host takes it from that person. Its Steps (checklist lines, never tasks) and the Urgent switch are on the page too, for whoever may change the task; all steps ticked leaves it open.",
+    "note": "It opens short: who has it and the due date sit on the card, one tap each, and the status chip at the top is the one status control. Urgent, repeats, who can see it, who asked and the rest wait behind one More row. Give, hand back, take back and drop are in the page's menu (web) and ••• (phone). Each shows only where the host takes it from that person. Steps (checklist lines, never tasks) show open ones first, then Show N more and one \"N done\" row that opens in place; all steps ticked leaves it open. There are no task codes.",
     "form": true
   },
   {
@@ -768,12 +768,12 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Anyone who sees the task adds a note, and whoever holds it is told.",
+    "note": "Anyone who sees the task adds a note, and whoever holds it is told. The newest three show; Earlier notes · N opens the rest in place, and the host counts older notes and changes so nothing is cut silently.",
     "form": false
   },
   {
     "id": "task-private",
-    "name": "Only me, a private task",
+    "name": "Private, a task kept to its people",
     "web": [
       "tasks",
       "?task",
@@ -790,7 +790,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "none"
     },
-    "note": "A lead may mark a task private and undo their own mark; others who see it read whose it is. Sharing with the team is owner-level.",
+    "note": "A lead may mark a task Private and undo their own mark; one line under it says who still sees it. Sharing with the team is owner-level.",
     "form": true
   },
   {
@@ -1327,7 +1327,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Its people list its tasks as they see them; a task marked \"Only me\" stays out.",
+    "note": "Its people list its tasks as they see them; a task marked Private stays out.",
     "form": false
   },
   {

@@ -25,6 +25,7 @@ import { ownerLevel } from "../people/KinAccess.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
 import { alsoOnPeople, type AssignNotice, tellPeople } from "./assignNotices.ts";
 import { KinRecords } from "./KinRecords.ts";
+import { changesPage } from "./ownerWork.ts";
 import { KinToolText } from "./leadSchemas.ts";
 import { admitted, leadTool, type Lead, namer, viewOf, viewWriter, writerFor } from "./leadWork.ts";
 import { type CodingAgentConnection, connectionReaches } from "./codingAgent.ts";
@@ -214,9 +215,19 @@ export const page = Effect.fn("KinWorkComments.page")(function* (
   )
     return yield* notFound(input.key);
   const shown = yield* commentsPage(input.orgId, row.recordId, input.beforeSeq).pipe(workFailure);
+  const changes =
+    input.changesBeforeSeq === undefined
+      ? null
+      : yield* changesPage(people, {
+          orgId: input.orgId,
+          key: input.key,
+          beforeSeq: input.changesBeforeSeq,
+        });
   return {
     comments: shown.comments.map((one) => withCanRemove(viewer, one)),
     older: shown.older,
+    olderCount: shown.olderCount,
+    ...(changes === null ? {} : { changes: changes.changes, olderChanges: changes.older }),
   };
 });
 

@@ -101,7 +101,7 @@ export function KinWorkAudienceRow(
     props.names,
   );
   if (props.onMark === null) return null;
-  // One line: who in a few words; the whole answer is read out.
+  // Who in a few words; a private task also says who still sees it.
   const row = (
     <View accessible accessibilityLabel={`${KIN_WORK_AUDIENCE.label}: ${audience.answer}`}>
       <ListRowLayout
@@ -109,7 +109,11 @@ export function KinWorkAudienceRow(
         label={KIN_WORK_AUDIENCE.label}
         detail={audience.short}
         detailEllipsizeMode="tail"
-        {...(failed ? { description: KIN_WORK_AUDIENCE.failed } : {})}
+        {...(failed
+          ? { description: KIN_WORK_AUDIENCE.failed }
+          : audience.current === "me"
+            ? { description: audience.answer }
+            : {})}
         disabled={props.disabled || pending}
       />
     </View>

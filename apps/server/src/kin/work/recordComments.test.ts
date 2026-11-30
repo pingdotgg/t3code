@@ -268,6 +268,49 @@ it.effect("a person's comment on an agent's task wakes it once, and a retry wake
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "a sheet says how many older changes and notes it leaves out, and Earlier pages both",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const made = yield* task("plan the launch", { owner: { _tag: "person", personId: zoyaId } });
+      let rev = made.rev;
+      for (let round = 1; round <= 52; round++)
+        rev = (yield* OwnerWork.update([rhea], {
+          orgId,
+          key: made.key,
+          rev,
+          title: `Plan ${round}`,
+        })).rev;
+      for (let round = 1; round <= 53; round++)
+        yield* say(zoya, made.key, `Invented: note ${round}`);
+      for (const reader of [rhea, zoya]) {
+        const sheet = yield* OwnerWork.get([reader], { orgId, key: made.key });
+        assert.lengthOf(sheet.changes, 50);
+        assert.lengthOf(sheet.comments ?? [], 50);
+        assert.include(sheet, { olderChanges: 3, olderCommentCount: 3, olderComments: true });
+        const earlier = yield* Comments.page([reader], {
+          orgId,
+          key: made.key,
+          beforeSeq: sheet.comments![0]!.seq,
+          changesBeforeSeq: sheet.changes.at(-1)!.seq,
+        });
+        assert.deepStrictEqual(
+          earlier.comments.map((one) => one.body),
+          ["Invented: note 1", "Invented: note 2", "Invented: note 3"],
+        );
+        assert.include(earlier, { older: false, olderCount: 0, olderChanges: 0 });
+        assert.deepStrictEqual(
+          earlier.changes?.map((one) => one.kind),
+          ["updated", "updated", "created"],
+        );
+      }
+      // Without the changes cursor the page is as it always was.
+      const plain = yield* Comments.page([rhea], { orgId, key: made.key, beforeSeq: 100 });
+      assert.isUndefined(plain.changes);
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect("its author takes a comment back, an owner any, and nobody else", () =>
   Effect.gen(function* () {
     yield* seed;

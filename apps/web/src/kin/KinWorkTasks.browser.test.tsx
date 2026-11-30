@@ -286,7 +286,7 @@ describe("Tasks on the web, by whose move", () => {
     });
     await using _screen = await render(<Tasks me={rhea.personId} org="ambermill-1" />);
     await expect.element(page.getByText("Done in the last 14 days")).toBeVisible();
-    expect(headings()).toEqual(["Needs you", "Waiting on others"]);
+    expect(headings()).toEqual(["Waiting on you", "Waiting on others"]);
     await expect.element(page.getByText("5", { exact: true })).toBeVisible();
     await expect.element(page.getByText("4", { exact: true })).toBeVisible();
     expect(host.reads).toContainEqual(expect.objectContaining({ byMove: true }));
@@ -362,7 +362,7 @@ describe("Tasks on the web, by whose move", () => {
         page.getByText("You see tasks you hold, tasks you asked for, and tasks on your projects."),
       )
       .toBeVisible();
-    expect(headings()).toEqual(["Needs you", "Your projects"]);
+    expect(headings()).toEqual(["Waiting on you", "Your projects"]);
     expect(page.getByRole("button", { name: /^Approve and send/ }).elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: /^Nudge/ }).elements()).toHaveLength(0);
   });
@@ -417,7 +417,7 @@ describe("Tasks on the web, by whose move", () => {
       counts: { needsYou: 2, waiting: 1, rest: 0, doneRecently: 0 },
     });
     await using _screen = await render(<Tasks me={rhea.personId} org="ambermill-5" />);
-    await expect.element(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: "Filter" }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "Project" }));
@@ -427,7 +427,7 @@ describe("Tasks on the web, by whose move", () => {
     expect(localStorage.getItem("kin:tasks:groupBy")).toContain("project");
 
     await userEvent.click(page.getByRole("button", { name: "Grouped by project. Clear grouping" }));
-    await expect.element(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
     expect(page.getByRole("button", { name: /Clear grouping/ }).elements()).toHaveLength(0);
   });
 });

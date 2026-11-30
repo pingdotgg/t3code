@@ -5,13 +5,13 @@ import {
   type KinProjectPageView,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
 import { kinWorkSend, type KinWorkFormProblem } from "@t3tools/client-runtime/kin/kinWorkForms";
-import type { KinWorkNames } from "@t3tools/client-runtime/kin/kinWork";
+import { kinWorkPrincipalKey, type KinWorkNames } from "@t3tools/client-runtime/kin/kinWork";
+import { kinPeoplePickerChoices } from "@t3tools/client-runtime/kin/kinWorkList";
 import type { KinPerson, KinWorkPrincipal } from "@t3tools/contracts";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../components/ui/button";
-import { Checkbox } from "../components/ui/checkbox";
 import {
   Sheet,
   SheetDescription,
@@ -21,6 +21,7 @@ import {
 } from "../components/ui/sheet";
 import { useAtomCommand } from "../state/use-atom-command";
 import { KinAvatar } from "./KinAvatar";
+import { KinPeoplePickerList } from "./KinPeoplePicker";
 import { KinWorkProblem, KinWorkSection } from "./KinWorkParts";
 import { kinClient } from "./kinClient";
 import { kinHostConnected } from "./useKinHost";
@@ -122,7 +123,7 @@ export function KinProjectPeopleSection(
   );
 }
 
-/** Teammates and agents to put on a project, ticked in a list. */
+/** Teammates and agents to put on a project, ticked in the one people picker. */
 export function KinProjectPeoplePicker(props: {
   readonly people: ReadonlyArray<KinPerson> | null;
   readonly names: KinWorkNames;
@@ -131,50 +132,27 @@ export function KinProjectPeoplePicker(props: {
   readonly disabled?: boolean;
   readonly onChange: (picked: ReadonlyArray<KinWorkPrincipal>) => void;
 }) {
-  const choices = kinProjectPeopleChoices({
+  const rows = kinProjectPeopleChoices({
     people: props.people,
     names: props.names,
     on: props.on,
   });
-  if (choices.length === 0)
+  if (rows.length === 0)
     return <p className="text-sm text-muted-foreground">{KIN_PROJECT_PEOPLE.nobodyLeft}</p>;
-  const isPicked = (key: string) =>
-    props.picked.some((who) =>
-      who._tag === "person" ? `person:${who.personId}` === key : `agent:${who.agentId}` === key,
-    );
   return (
-    <ul className="flex flex-col">
-      {choices.map((choice, at) => (
-        <li key={choice.key}>
-          {choice.agent && choices[at - 1]?.agent !== true ? (
-            <p className="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">
-              {KIN_PROJECT_PEOPLE.agents}
-            </p>
-          ) : null}
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 hover:bg-accent">
-            <Checkbox
-              checked={isPicked(choice.key)}
-              disabled={props.disabled === true}
-              onCheckedChange={(checked) =>
-                props.onChange(
-                  checked
-                    ? [...props.picked, choice.who]
-                    : props.picked.filter((who) => !same(who, choice.who)),
-                )
-              }
-            />
-            <span className="truncate text-sm text-foreground">{choice.name}</span>
-          </label>
-        </li>
-      ))}
-    </ul>
+    <KinPeoplePickerList
+      choices={kinPeoplePickerChoices(rows)}
+      me={props.names.me}
+      agentLine={null}
+      several
+      picked={props.picked.map(kinWorkPrincipalKey)}
+      {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+      onPick={(keys) =>
+        props.onChange(rows.filter((row) => keys.includes(row.key)).map((row) => row.who))
+      }
+    />
   );
 }
-
-const same = (a: KinWorkPrincipal, b: KinWorkPrincipal) =>
-  a._tag === "person"
-    ? b._tag === "person" && a.personId === b.personId
-    : b._tag === "agent" && a.agentId === b.agentId;
 
 function KinProjectPeopleSheet(props: {
   readonly title: string;

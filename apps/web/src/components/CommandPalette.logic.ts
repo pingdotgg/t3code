@@ -589,6 +589,8 @@ export function filterCommandPaletteGroups(
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
     /** Kin work items and docs the server matched, in its order; they are not ranked again here. */
     kinItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** Said beside Kin's heading when the server's answer was cut at its limit. */
+    kinNarrow?: string | null;
     now?: number;
   },
   resolve: MessageResolver = m,
@@ -702,8 +704,14 @@ export function filterCommandPaletteGroups(
       : [{ value: "threads-messages", label: resolve(msg("In messages")), items: messageItems }]),
     ...(kinItems.length === 0
       ? []
-      : // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
-        [{ value: "kin-search", label: "Work and docs", items: kinItems }]),
+      : [
+          {
+            value: "kin-search",
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
+            label: input.kinNarrow ? `Work and docs · ${input.kinNarrow}` : "Work and docs",
+            items: kinItems,
+          },
+        ]),
   ];
 }
 

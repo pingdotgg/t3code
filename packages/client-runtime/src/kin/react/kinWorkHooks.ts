@@ -31,6 +31,7 @@ import {
   kinWorkAnswerOf,
   type KinWorkAnswers,
   type KinWorkAnswersHeld,
+  type KinWorkRef,
   type KinWorkScreenState,
 } from "../kinWork.ts";
 import {
@@ -395,8 +396,10 @@ export function makeKinWorkHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinWorkUse
     seq: number | null,
     view: KinProjectsFilter["view"] = "open",
     active = true,
+    /** Where it starts: one client's projects, when its page opened it. */
+    party: KinWorkRef | null = null,
   ) {
-    const initial = { ...KIN_PROJECTS_DEFAULT_FILTER, view };
+    const initial = { ...KIN_PROJECTS_DEFAULT_FILTER, view, ...(party === null ? {} : { party }) };
     return useKinPagedList<KinProjectsFilter, KinProjectRow>(
       initial,
       (onChange) =>
@@ -418,7 +421,7 @@ export function makeKinWorkHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinWorkUse
       seq,
       {
         keeper: projectLists,
-        key: JSON.stringify([environmentId, orgId, view]),
+        key: JSON.stringify([environmentId, orgId, view, party?.key ?? null]),
         viewer: useKinViewer(app.runtime, environmentId),
       },
       active,

@@ -1,3 +1,4 @@
+import type { KinDocsUnder as KinDocsUnderOf } from "@t3tools/client-runtime/kin/kinDocs";
 import { KIN_PROMISES } from "@t3tools/client-runtime/kin/kinPromises";
 import {
   useKinClientsStart,
@@ -23,6 +24,7 @@ import {
   KIN_CLIENT_GONE,
   KIN_PROJECTS,
   KIN_PROJECTS_DEFAULT_FILTER,
+  kinProjectsChip,
   KIN_PROJECT_VIEWS,
   KIN_CLIENTS_DEFAULT_FILTER,
   KIN_CLIENTS_SHOW,
@@ -452,12 +454,20 @@ export function KinWorkProjectsTab(
     readonly onAdd: (() => void) | null;
     /** The project showing beside the list, marked in it. */
     readonly selected?: KinRecordKey | null;
+    /** Where it starts: one client's projects, when its page opened it. */
+    readonly party?: KinWorkRef | null;
   },
 ) {
   const shell = useKinShell(props.environmentId);
   const now = new Date(useNowMinuteMs());
   const scope = useKinViewerScope(props.environmentId);
-  const { state, list } = useKinProjectsList(props, props.stale ? null : props.live.seq);
+  const { state, list } = useKinProjectsList(
+    props,
+    props.stale ? null : props.live.seq,
+    "open",
+    true,
+    props.party ?? null,
+  );
   const { filter } = state;
   const listShown = kinListShown(state, kinHostLink(useKinHostAt(props.environmentId)));
   const items = kinProjectsByClient(state.records, props.directory.names, now).flatMap(
@@ -467,7 +477,6 @@ export function KinWorkProjectsTab(
     ],
   );
   const nothing = kinProjectsNothing(filter, scope);
-  const view = KIN_PROJECT_VIEWS.find((held) => held.id === filter.view);
   return (
     <LegendList<ProjectsItem>
       data={items}
@@ -494,8 +503,8 @@ export function KinWorkProjectsTab(
               />
             </div>
             <KinFilter
-              chip={filter.view === KIN_PROJECTS_DEFAULT_FILTER.view ? null : (view?.label ?? null)}
-              onClear={() => list.setFilter({ ...filter, view: KIN_PROJECTS_DEFAULT_FILTER.view })}
+              chip={kinProjectsChip(filter)}
+              onClear={() => list.setFilter({ ...KIN_PROJECTS_DEFAULT_FILTER, text: filter.text })}
               groups={[
                 {
                   label: KIN_PROJECTS.title,
@@ -667,6 +676,10 @@ export function KinWorkClientPage(
     readonly onOpenClient: (key: KinRecordKey) => void;
     readonly onOpenProject: (key: KinRecordKey) => void;
     readonly onOpenDoc: (key: KinRecordKey) => void;
+    /** Opens Docs narrowed to this client. */
+    readonly onSeeAllDocs: (under: KinDocsUnderOf) => void;
+    /** Opens Projects narrowed to this client. */
+    readonly onSeeAllProjects: (party: KinWorkRef) => void;
     /** Opens the task list narrowed to this client. */
     readonly onSeeAll: (party: KinWorkRef) => void;
     /** Opens the new-task form already about this client; null where tasks can't be added. */
@@ -728,6 +741,7 @@ function ClientPage(
   const now = new Date(useNowMinuteMs());
   const [dialog, setDialog] = useState<ClientDialog>(null);
   const [tagList, setTagList] = useState<string | null>(null);
+  const [allContacts, setAllContacts] = useState<"here" | "list" | null>(null);
   const [problem, setProblem] = useState<KinWorkFormProblem | null>(null);
   const [busy, setBusy] = useState(false);
   const [askClose, setAskClose] = useState(false);
@@ -975,6 +989,13 @@ function ClientPage(
                 ))}
               </ul>
             )}
+            {view.projectsMore === null ? null : (
+              <div>
+                <Button size="xs" variant="ghost" onClick={() => props.onSeeAllProjects(view.ref)}>
+                  {view.projectsMore}
+                </Button>
+              </div>
+            )}
           </KinWorkSection>
         )}
         {view.vendor || !dealsOn ? null : (
@@ -1012,7 +1033,10 @@ function ClientPage(
           ) : (
             <>
               <ul className="flex flex-col gap-3">
-                {view.contacts.map((contact) => (
+                {(view.contactsMore === null || allContacts === "here"
+                  ? view.contacts
+                  : view.contacts.slice(0, view.contactsMore.shown)
+                ).map((contact) => (
                   <li key={contact.key}>
                     <ContactRow
                       contact={contact}
@@ -1026,6 +1050,17 @@ function ClientPage(
                   </li>
                 ))}
               </ul>
+              {view.contactsMore === null || allContacts === "here" ? null : (
+                <div>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setAllContacts(view.contactsMore?.list ? "list" : "here")}
+                  >
+                    {view.contactsMore.label}
+                  </Button>
+                </div>
+              )}
               {full ? (
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <KinWorkPrivateMark />
@@ -1068,8 +1103,9 @@ function ClientPage(
           environmentId={props.environmentId}
           orgId={props.orgId}
           directory={props.directory}
-          under={{ party: props.clientKey }}
+          under={{ party: view.ref }}
           onOpen={props.onOpenDoc}
+          onSeeAll={props.onSeeAllDocs}
         />
         {view.touches === null || !full ? null : (
           <KinClientContact
@@ -1233,6 +1269,15 @@ function ClientPage(
             props.onOpenClient(key);
           }}
           onClose={() => setDialog(null)}
+        />
+      ) : allContacts === "list" ? (
+        <KinContactListDialog
+          environmentId={environmentId}
+          orgId={orgId}
+          input={{ orgId, party: view.key }}
+          title={view.name}
+          onOpenClient={() => setAllContacts(null)}
+          onClose={() => setAllContacts(null)}
         />
       ) : tagList !== null ? (
         <KinContactListDialog

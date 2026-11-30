@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import { kinEstimate, kinRateDay, type KinRates } from "./kinCurrency.ts";
 import {
   afterLabel,
+  KIN_LIST_DEFAULT_FILTER,
   kinBankKnownText,
   kinCategoryLabel,
   kinMoneyText,
@@ -32,6 +33,7 @@ import {
   kinSuggestionText,
   kinTotalsLines,
 } from "./kinLists.ts";
+import type { KinListOpen } from "./kinMoney.ts";
 import { kinSectionOn } from "./kinShell.ts";
 import { formatKinTime } from "./kinScreenState.ts";
 import { kinWorkDueLabel, type KinWorkRef } from "./kinWork.ts";
@@ -431,6 +433,21 @@ export interface KinOutlookView {
 
 /** The expenses and totals a partner row showed; the host changes exactly those or nothing. */
 export type KinPartnerSeen = NonNullable<KinMatchPartnerInput["seen"]>;
+
+/**
+ * Where the outlook's "N more" leads: owed invoices, or unpaid expenses, as Money counts them.
+ * Going out can also hold another list's entries; Expenses is where most of them live.
+ */
+export const KIN_OUTLOOK_MORE: Record<"incoming" | "outgoing", KinListOpen> = {
+  incoming: {
+    list: "invoices",
+    filter: { ...KIN_LIST_DEFAULT_FILTER, kept: true, show: "waiting" },
+  },
+  outgoing: {
+    list: "expenses",
+    filter: { ...KIN_LIST_DEFAULT_FILTER, kept: true, show: "notClosed" },
+  },
+};
 
 /** Runway in a line: the host's months when it has them, else plainly why not. */
 export function kinRunwayText(one: KinRunway): string {

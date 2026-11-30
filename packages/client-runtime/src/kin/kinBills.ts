@@ -15,6 +15,7 @@ import {
   type KinBillState,
   type KinBillsAddResult,
   type KinBillsKeepReadResult,
+  type KinBillsListResult,
   type KinFileRef,
   type KinOrgId,
   type KinRecordKey,
@@ -27,6 +28,7 @@ import * as Schema from "effect/Schema";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import { kinCategoryLabel, kinListSend, kinMoneyText } from "./kinLists.ts";
+import { createKinPagedList, mapPage, type KinPagedListState } from "./kinWorkList.ts";
 
 /**
  * Bills added in bulk, as both apps show them: the words, what each bill offers by its state, the
@@ -68,6 +70,8 @@ export const KIN_BILLS = {
   review: "Review",
   /** On Expenses: where bills added in bulk are, once there are any. */
   added: "Bills added",
+  /** Below the batches when older ones are still on the host. */
+  earlier: "Earlier bills",
   batchTitle: (addedAt: string, now: Date) =>
     `Bills added on ${kinBillDay(addedAt, now)}, ${timeOfDay.format(new Date(addedAt))}`,
   newest: (addedAt: string, now: Date) => `Newest on ${kinBillDay(addedAt, now)}`,
@@ -564,6 +568,43 @@ export const kinBillsUnreadAgain = (views: ReadonlyArray<KinBillRowView>) =>
 
 /** Keep all is offered while at least one bill was read cleanly and is still a suggestion. */
 export const kinBillsCanKeepAll = (counts: KinBillCounts) => counts.read > 0;
+
+const ALL_BATCHES = { text: "" };
+
+/**
+ * Every batch, newest first, on Work's pager: Earlier reads the host's next page. The host sends
+ * no total or change number for batches, so `changes` stands in for the number and the rows held
+ * are the total.
+ */
+export function createKinBillBatchesList(options: {
+  readonly read: (
+    cursor: number | undefined,
+  ) => Promise<AtomCommandResult<KinBillsListResult, unknown>>;
+  /** Rises whenever the batches may have changed. */
+  readonly changes: () => number;
+  readonly onChange: (state: KinPagedListState<typeof ALL_BATCHES, KinBillBatchSummary>) => void;
+  readonly schedule: (run: () => void, ms: number) => () => void;
+}) {
+  return createKinPagedList<typeof ALL_BATCHES, KinBillBatchSummary>({
+    initial: ALL_BATCHES,
+    sameFilter: () => true,
+    idOf: (batch) => batch.batchId,
+    onChange: options.onChange,
+    schedule: options.schedule,
+    read: async (_filter, page) => {
+      const seq = options.changes();
+      return mapPage(
+        await options.read(page.cursor === undefined ? undefined : Number(page.cursor)),
+        (value) => ({
+          rows: value.batches,
+          total: value.batches.length,
+          nextCursor: value.next === undefined ? null : String(value.next),
+          seq,
+        }),
+      );
+    },
+  });
+}
 
 /**
  * Expenses' quiet way to bills added in bulk: none before the first batch; one batch opens

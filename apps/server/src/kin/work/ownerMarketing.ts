@@ -22,7 +22,7 @@ import { inList } from "./ownerWork.ts";
 import { read, reader, switchedOn } from "./ownerClients.ts";
 import { notFound, selectRecords, type RecordRow } from "./recordRows.ts";
 import { companyTags, spellingsOf } from "./tags.ts";
-import { crmSeenBy, crmVisible, type KinViewer } from "./teamView.ts";
+import { crmSeenBy, crmVisible, personSees, teamVisible, type KinViewer } from "./teamView.ts";
 
 /**
  * Marketing's reads: the tags and places "Came from" offers, and lists. A list is a saved filter
@@ -97,6 +97,23 @@ const listOf = Effect.fn("KinWork.list.of")(function* (
         WHERE ${sql.and([sql`c.org_id = ${input.orgId}`, sql`c.register_id = 'clients'`, ...where])})`,
     };
   }
+  if ("party" in input) {
+    // As the client's page reads it: hidden answers as absent, and a name-only reader's own.
+    const client = yield* inList(input.orgId, input.party, "clients").pipe(
+      Effect.mapError(() => notFound(input.party)),
+    );
+    const people = viewer._tag === "people" ? viewer.people : [];
+    for (const person of people)
+      if (!(yield* read(teamVisible(input.orgId, person, [client.recordId]))).has(client.recordId))
+        return yield* notFound(input.party);
+    return {
+      title: client.title,
+      where: sql.and([
+        sql`r.party_id = ${client.recordId}`,
+        ...(details ? [] : people.map((person) => personSees(sql, person))),
+      ]),
+    };
+  }
   if (!details) return yield* LISTS_NEED_CLIENTS;
   if ("tag" in input)
     return {
@@ -148,7 +165,7 @@ const contactsOf = Effect.fn("KinWork.list.contacts")(function* (
   const filter = sql.and([
     sql`r.org_id = ${input.orgId}`,
     sql`r.register_id = 'contacts'`,
-    sql`r.state = 'open'`,
+    "party" in input ? sql`1 = 1` : sql`r.state = 'open'`,
     where,
     crmSeenBy(sql, viewer),
   ]);
@@ -156,7 +173,7 @@ const contactsOf = Effect.fn("KinWork.list.contacts")(function* (
     WHERE ${filter}`);
   const rows = yield* read(sql<RecordRow & { partyOwnerKind: string; partyOwnerId: string }>`
     ${selectRecords(sql)} WHERE ${filter}
-    ORDER BY lower(pa.title), pa.key, lower(r.title), r.key LIMIT ${limit}`);
+    ORDER BY lower(pa.title), pa.key, r.state != 'open', lower(r.title), r.key LIMIT ${limit}`);
   const owners = yield* read(
     sql<{ recordId: string; kind: string; id: string }>`SELECT c.record_id AS "recordId",
         c.owner_kind AS kind, c.owner_id AS id FROM kin_records c
