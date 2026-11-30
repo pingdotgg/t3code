@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type { AntigravityRuntimeState } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
+import { antigravityTransportTimeoutFailure } from "../../fork/antigravityCliRuntime/antigravityTransportTimeout.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
@@ -264,6 +265,8 @@ function turnFailure(
     );
   }
   if (apiError === null) {
+    const timeout = antigravityTransportTimeoutFailure(text);
+    if (timeout !== undefined) return reusable(timeout);
     return reusable(
       makeProviderFailure({
         class: "provider_error",
