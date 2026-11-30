@@ -154,7 +154,7 @@ function Profile(
           <KinWorkPrivateMark label="" />
         </View>
         <Text textRole="footnote" className="min-w-0 flex-1 text-foreground-muted">
-          {KIN_COMPANY.private}
+          {canEdit ? `${KIN_COMPANY.private} ${KIN_COMPANY.onComputer}` : KIN_COMPANY.private}
         </Text>
       </View>
       {canEdit && waiting ? (
@@ -194,7 +194,13 @@ function Profile(
         </>
       ) : (
         kinCompanyGlance(profile).map((section) => (
-          <ListSection key={section.title} title={section.title}>
+          <ListSection
+            key={section.title}
+            title={section.title}
+            {...(section.rows.some((row) => row.missing)
+              ? { footer: KIN_COMPANY.invoicesNeed }
+              : {})}
+          >
             {section.rows.map((row) =>
               row.id === "country" && canEdit && !waiting ? (
                 <View key={row.id}>
@@ -227,11 +233,6 @@ function Profile(
       <KinBankSendersSection environmentId={environmentId} orgId={orgId} />
       <KinBillSendersSection environmentId={environmentId} orgId={orgId} />
       <CompanyTimeZone environmentId={environmentId} orgId={orgId} />
-      {canEdit ? (
-        <Text textRole="footnote" className="px-2 text-foreground-muted">
-          {KIN_COMPANY.onComputer}
-        </Text>
-      ) : null}
     </KinWorkFrame>
   );
 }
