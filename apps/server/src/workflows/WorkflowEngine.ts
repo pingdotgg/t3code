@@ -520,8 +520,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 );
               }
               for (const { entry, created } of fresh) {
-                // Remember starts at the boundary even when their skipped runs are pruned.
-                // A different item at that same instant can still start a run.
+                // The key is the address, so an issue seen twice is still one run. One the
+                // workflow turns down is passed over, so it does not hold back the ones after it.
+                // Items started at the mark are remembered, since their runs may be pruned.
                 if (startedAtCursor.has(entry.url)) continue;
                 const key = `trigger:${id}:${entry.url}`;
                 if (
