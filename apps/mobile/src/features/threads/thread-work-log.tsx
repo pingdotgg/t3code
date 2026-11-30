@@ -1394,7 +1394,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               answer={row.workEntry.questionAnswer}
             />
           ) : null}
-          {viewedImagePath ? (
+          {/* The stored picture is what the agent read and outlives the file, so it replaces the host copy. */}
+          {viewedImagePath && outputImages.length === 0 ? (
             <View className="pb-1.5">
               {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
             </View>
