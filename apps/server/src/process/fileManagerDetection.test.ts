@@ -188,6 +188,11 @@ it("splits commands like a shell, and refuses ones that need a shell", () => {
     "c d",
     "e f",
   ]);
+  assert.deepEqual(splitCommandLine(String.raw`"/opt/FM\Tools/flea" "a\"b" --gui`), [
+    String.raw`/opt/FM\Tools/flea`,
+    'a"b',
+    "--gui",
+  ]);
   assert.equal(splitCommandLine("flea $(pwd)"), undefined);
   assert.equal(splitCommandLine("flea | tee"), undefined);
   assert.deepEqual(
@@ -211,6 +216,18 @@ it("reads the explicit setting, terminal flag included", () => {
   assert.equal(
     fileManagerFromSetting({ command: "my-tui", runsInTerminal: true }, "darwin")?.terminal,
     true,
+  );
+  for (const command of ["kitty", "uwsm app -- foot", "/"]) {
+    assert.equal(fileManagerFromSetting({ command, runsInTerminal: false }, "linux"), undefined);
+  }
+  assert.deepEqual(
+    fileManagerFromSetting({ command: "foot -e yazi", runsInTerminal: false }, "linux"),
+    {
+      name: "yazi",
+      source: "setting",
+      argv: ["yazi"],
+      terminal: true,
+    },
   );
   assert.equal(
     fileManagerFromSetting({ command: `"C:\\Tools\\Files.exe"`, runsInTerminal: false }, "win32")

@@ -15,7 +15,7 @@ export function editorLabelForPlatform(
   fileManagerName: string | null = null,
 ): string {
   if (editorId === "file-manager") {
-    return fileManagerName ?? getLocalFileManagerName(platform, resolve);
+    return fileManagerName || getLocalFileManagerName(platform, resolve);
   }
 
   return (

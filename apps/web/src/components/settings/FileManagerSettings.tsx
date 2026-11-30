@@ -19,6 +19,7 @@ export function FileManagerSettingsSection() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixedCommand = useScopedSettingsMixed(["fileManagerCommand"]);
+  const mixedTerminal = useScopedSettingsMixed(["fileManagerRunsInTerminal"]);
   if (
     connectedEnvironments.length === 0 ||
     connectedEnvironments.some(
@@ -90,8 +91,9 @@ export function FileManagerSettingsSection() {
           "Open the command above inside this machine's terminal, for terminal file managers such as yazi.",
         )}
         resetAction={
+          mixedTerminal ||
           settings.fileManagerRunsInTerminal !==
-          DEFAULT_SERVER_SETTINGS.fileManagerRunsInTerminal ? (
+            DEFAULT_SERVER_SETTINGS.fileManagerRunsInTerminal ? (
             <SettingResetButton
               ariaLabel={gt("Reset runs in a terminal to default")}
               onClick={() =>

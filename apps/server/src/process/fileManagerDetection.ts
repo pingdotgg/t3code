@@ -113,8 +113,17 @@ export function splitCommandLine(
       else current += char;
       continue;
     }
-    if (options.backslashEscapes && char === "\\" && index + 1 < input.length) {
-      current += input[(index += 1)];
+    // Inside double quotes a backslash escapes only $, `, ", \ and newline, as in POSIX sh.
+    const escapable = quote === '"' ? '$`"\\\n' : undefined;
+    const next = input[index + 1];
+    if (
+      options.backslashEscapes &&
+      char === "\\" &&
+      next !== undefined &&
+      (escapable === undefined || escapable.includes(next))
+    ) {
+      current += next;
+      index += 1;
       started = true;
       continue;
     }
@@ -474,7 +483,7 @@ function parseDesktopEntry(content: string): DesktopEntry {
   }
   const exec = fields.get("Exec");
   return {
-    name: fields.get("Name"),
+    name: fields.get("Name") || undefined,
     // Field codes (%f, %U, …) mark where the folder goes; it is appended instead.
     exec:
       exec === undefined
@@ -641,11 +650,14 @@ export function fileManagerFromSetting(
   platform: NodeJS.Platform,
 ): FileManagerChoice | undefined {
   const argv = splitCommandLine(setting.command, { backslashEscapes: platform !== "win32" });
-  if (argv?.[0] === undefined) return undefined;
+  // A bare terminal emulator is never a file manager, even when chosen; detection takes over.
+  const unwrapped = argv === undefined ? undefined : unwrapLaunchCommand(argv);
+  const name = unwrapped?.argv[0] === undefined ? "" : commandName(unwrapped.argv[0]);
+  if (unwrapped === undefined || name === "") return undefined;
   return {
-    name: commandName(argv[0]),
+    name,
     source: "setting",
-    argv,
-    terminal: setting.runsInTerminal || isTerminalFileManager(argv[0]),
+    argv: unwrapped.argv,
+    terminal: setting.runsInTerminal || unwrapped.terminal,
   };
 }
