@@ -758,6 +758,10 @@ describe("workflowOneLine", () => {
       "Fixed foo_bar and see x now.",
     );
     expect(workflowOneLine("**Status**:ready, *one*,two.")).toBe("Status:ready, one,two.");
+    expect(workflowOneLine("Status:**ready**, “**Done**” —**bold** `x`**:** ok.")).toBe(
+      "Status:ready, “Done” —bold x: ok.",
+    );
+    expect(workflowOneLine("已修复**登录问题**。")).toBe("已修复登录问题。");
     expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
