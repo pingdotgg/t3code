@@ -1602,6 +1602,8 @@ it.layer(
   it.effect.each([
     ["zsh", "\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K", "\x1b[?1h\x1b=\x1b[?2004h"],
     ["bash", "\x1b[?2004h", "$ "],
+    ["bash with a colored prompt", "\x1b[?2004h\x1b[0", "m$ "],
+    ["bash with a window title", "\x1b[?2004h\x1b]0;~", "\x07$ "],
   ] as const)(
     "closes a successful %s setup shell whose prompt redraw ends in a separate write",
     ([, firstWrite, lastWrite]) =>

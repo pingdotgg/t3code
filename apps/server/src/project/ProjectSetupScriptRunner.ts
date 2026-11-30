@@ -148,9 +148,13 @@ function completionSentinelPattern(token: string): RegExp {
 }
 
 // ECMA-48: CSI, OSC, then any other escape as intermediates (0x20-0x2F) and one final byte.
+// An escape still open at the end continues in the next write, so none of it is text yet.
 function stripTerminalControl(text: string): string {
   return text
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]/g, "")
+    .replace(
+      /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[ -/]*)$|\x1b[ -/]*[0-~]/g,
+      "",
+    )
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 }
 
