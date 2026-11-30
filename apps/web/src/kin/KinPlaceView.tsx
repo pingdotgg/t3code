@@ -330,14 +330,18 @@ export function KinPlacesRoute() {
         });
       }}
       tab={tab}
-      onTab={(next) => {
+      onTab={(next, closing = false) => {
         const { kinInvalidLink: _cleared, ...keptState } = location.state;
         void navigate({
           to: KIN_PLACE_PATH.clients,
           params,
-          search: { ...kinSearchOf(record), ...(next === "clients" ? {} : { tab: next }) },
-          replace: true,
-          state: keptState,
+          search: {
+            ...(closing ? {} : kinSearchOf(record)),
+            ...(next === "clients" ? {} : { tab: next }),
+          },
+          // Leaving the record open for the tab is a step on, so Back returns to the record.
+          replace: !closing,
+          state: closing ? { kinDepth: 0 } : keptState,
         });
       }}
       openKey={search.task ?? null}
@@ -414,7 +418,8 @@ export function KinPlaceView({
   readonly invalidLink?: KinInvalidLink | null;
   /** Which of Clients and Projects the Clients place lists. */
   readonly tab: KinClientsTab;
-  readonly onTab: (tab: KinClientsTab) => void;
+  /** `closing`: the open record closes as the tab opens. */
+  readonly onTab: (tab: KinClientsTab, closing?: boolean) => void;
   readonly record: KinRecordWhere | null;
   /** `stack`: opened from inside a record, so it is one more step back rather than a swap. */
   readonly onGo: (place: KinPlace, record: KinRecordWhere | null, stack: boolean) => void;
@@ -475,6 +480,8 @@ export function KinPlaceView({
     setDocsStart(under);
     onGo("docs", null, false);
   };
+  // Where Projects starts when a client's page opened it: narrowed to that client.
+  const [projectsStart, setProjectsStart] = useState<KinWorkRef | null>(null);
   // Where a list starts when a figure or a client opened it: narrowed to what is behind it.
   const [listStart, setListStart] = useState<KinListOpen | null>(null);
 
@@ -797,7 +804,10 @@ export function KinPlaceView({
         />
       ) : tab === "projects" ? (
         <KinWorkProjectsTab
+          // Opened from a client, the list starts over narrowed to it.
+          key={projectsStart?.key ?? "all"}
           {...props}
+          party={projectsStart}
           live={state.live}
           stale={state.stale}
           directory={directory}
@@ -919,6 +929,10 @@ export function KinPlaceView({
           onOpenProject={fromRecord.project}
           onOpenDoc={fromRecord.doc}
           onSeeAllDocs={seeAllDocs}
+          onSeeAllProjects={(party) => {
+            setProjectsStart(party);
+            onTab("projects", true);
+          }}
           onSeeAll={(party) => {
             setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, party });
             onGo("tasks", null, false);

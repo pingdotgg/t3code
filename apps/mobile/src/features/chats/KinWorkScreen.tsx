@@ -323,7 +323,8 @@ export function KinPlace(
         />
       );
     }
-    if (place.place === "clients") return <KinClientsList {...shared} projects={place.projects} />;
+    if (place.place === "clients")
+      return <KinClientsList {...shared} projects={place.projects} party={props.party} />;
     if (place.place === "money") return <KinMoneyArea {...shared} />;
     return (
       <KinTasksList

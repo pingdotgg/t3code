@@ -2,7 +2,7 @@ import { KIN_MARKETING } from "@t3tools/client-runtime/kin/kinMarketing";
 import { KIN_RETRY, kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { KIN_PROMISES, type KinPromiseView } from "@t3tools/client-runtime/kin/kinPromises";
 import { kinWorkHostEdits } from "@t3tools/client-runtime/kin/kinWork";
 import {
@@ -219,6 +219,7 @@ function KinClientBody(
   const history = useKinWorkHistory(target, props.clientKey, page.seq);
   const removeTouch = useAtomCommand(kinClient.workTouchRemove, { reportFailure: false });
   const [refused, setRefused] = useState<string | null>(null);
+  const [allContacts, setAllContacts] = useState(false);
   const grows = useKinTextGrows();
   // A logged contact taken back, after a plain confirm; what Kin read from its records stays.
   const askRemoveTouch = (touch: KinTouchView) =>
@@ -580,6 +581,22 @@ function KinClientBody(
               />
             ))
           )}
+          {view.projectsMore === null ? null : (
+            <ListActionRow
+              label={view.projectsMore}
+              onPress={() =>
+                navigation.dispatch(
+                  StackActions.push("KinWork", {
+                    environmentId,
+                    orgId,
+                    show: "projects",
+                    party: view.key,
+                    partyName: view.name,
+                  }),
+                )
+              }
+            />
+          )}
           {can.owner && view.adds && !view.closed ? (
             <ListActionRow
               label={KIN_PROJECTS.add}
@@ -608,7 +625,10 @@ function KinClientBody(
             disabled
           />
         ) : (
-          view.contacts.map((contact) => (
+          (view.contactsMore === null || allContacts
+            ? view.contacts
+            : view.contacts.slice(0, view.contactsMore.shown)
+          ).map((contact) => (
             <KinContactRows
               key={contact.key}
               contact={contact}
@@ -629,6 +649,21 @@ function KinClientBody(
               }
             />
           ))
+        )}
+        {view.contactsMore === null || allContacts ? null : (
+          <ListActionRow
+            label={view.contactsMore.label}
+            onPress={() =>
+              view.contactsMore?.list
+                ? navigation.navigate("KinMarketingList", {
+                    environmentId,
+                    orgId,
+                    title: view.name,
+                    party: view.key,
+                  })
+                : setAllContacts(true)
+            }
+          />
         )}
         {keepsContacts && view.adds ? (
           <ListActionRow
