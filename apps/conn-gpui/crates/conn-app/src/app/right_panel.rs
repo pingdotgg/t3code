@@ -130,6 +130,7 @@ impl ConnApp {
             .update(cx, |panel, cx| panel.navigate_browser(id, url, cx));
         if background && self.layout.right_panel_open {
             self.save_thread_panels(cx);
+            self.sync_preview_host(cx);
             cx.notify();
         } else {
             self.show_right_panel_surface(cx);
@@ -294,6 +295,9 @@ impl ConnApp {
         self.thread_panels
             .prepare(owner, tab, &mut self.right_panel_tabs);
         self.save_thread_panels(cx);
+        // The server waits for a new Browser tab to register; without it the agent falls back
+        // to the server's own browser, which cannot reach this Mac's local sites.
+        self.sync_preview_host(cx);
         error
     }
 

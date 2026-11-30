@@ -193,3 +193,66 @@ fn chromium_starts_on_the_first_browser_or_agent_page(cx: &mut TestAppContext) {
     frames(cx);
     assert!(requests() > after_agent, "the shown Browser tab asks too");
 }
+
+/// An agent's `preview_open` on a thread the user is not looking at asks for a Browser panel
+/// there (`open_desktop_tab`). The tab it makes registers at once, without the thread showing,
+/// so the agent drives it instead of falling back to the server's own browser.
+#[gpui_kit::test]
+fn a_background_threads_new_browser_tab_registers_without_showing(cx: &mut TestAppContext) {
+    let (window, app) = mount_two_thread_app(cx);
+    let server = Arc::new(FakeServer::default());
+    let environment = cx.update(|cx| {
+        app.read(cx)
+            .panel_owner_for_test("thread-selected")
+            .environment
+    });
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_thread("thread-selected", cx);
+            app.set_preview_envs_for_test(
+                vec![EnvConnection {
+                    environment,
+                    api: server.clone(),
+                    connection: None,
+                    connected: true,
+                }],
+                cx,
+            );
+        })
+    });
+    let request = super::panel_request(serde_json::json!({
+        "requestId": "preview-open-1",
+        "threadId": "thread-other",
+        "panel": "browser",
+        "focusWindow": false,
+    }));
+    let refused = cx
+        .update_window(window, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.prepare_background_panel_for_test(&request, window, cx)
+            })
+        })
+        .expect("window");
+    assert_eq!(refused, None);
+    wait_for("the background thread's registration", || {
+        server.registrations().len() == 1
+    });
+    assert_eq!(server.registrations()[0].0, "thread-other");
+    cx.update(|cx| {
+        assert_eq!(
+            app.read(cx).layout().selected_thread_id.as_deref(),
+            Some("thread-selected"),
+            "an agent never switches threads"
+        );
+    });
+
+    // The host's streams end before the test does: the test scheduler refuses late wakeups.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            let owner = app.panel_owner_for_test("thread-other");
+            app.release_thread_panel(&owner, cx)
+        })
+    });
+    wait_for("the close", || server.closed().len() == 1);
+    wait_for("the stream to end", || server.live_streams() == 0);
+}
