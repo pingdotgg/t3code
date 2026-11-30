@@ -421,6 +421,9 @@ jobs:
         env:
           DEBUG: vite:deps,vite:resolve,vitest:browser:*,pw:browser
           VITEST_PW_DEBUG: "1"
+          # Chromium's shared-memory mappings can accumulate even with plenty of free space in /tmp.
+          # Keep Vitest 5.0.5's between-file collection active on the Linux runner.
+          VITEST_CHROMIUM_GC_DISK_THRESHOLD_GB: "1000000"
         run: |
           set -o pipefail
           vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
