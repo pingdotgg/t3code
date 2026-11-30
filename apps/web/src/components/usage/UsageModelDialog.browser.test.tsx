@@ -92,12 +92,19 @@ const summary = (sinceDay: string, costUsd: number) =>
     scanDurationMs: 0,
   });
 
-function summaryAtom(sinceDay: string) {
-  const atom = Atom.make<AsyncResult.AsyncResult<UsageSummary, Error>>(
-    AsyncResult.initial(true),
-  ).pipe(Atom.keepAlive);
-  summaries.set(sinceDay, atom);
-  return atom;
+function summaryAtom() {
+  return Atom.make<AsyncResult.AsyncResult<UsageSummary, Error>>(AsyncResult.initial(true)).pipe(
+    Atom.keepAlive,
+  );
+}
+
+function setup() {
+  summaries.clear();
+  const month = summaryAtom();
+  const week = summaryAtom();
+  summaries.set("2026-11-01", month);
+  summaries.set("2026-11-24", week);
+  return { registry: AtomRegistry.make(), month, week };
 }
 
 function ModelDialogOnUsage({ input }: { readonly input: UsageSummaryInput }) {
@@ -177,9 +184,7 @@ describe("UsageModelDialog", () => {
   });
 
   it("keeps the trend on the retained window until the next window answers", async () => {
-    const registry = AtomRegistry.make();
-    const month = summaryAtom("2026-11-01");
-    const week = summaryAtom("2026-11-24");
+    const { registry, month, week } = setup();
     registry.set(month, AsyncResult.success(summary("2026-11-01", 10)));
     const ui = (input: UsageSummaryInput) => (
       <RegistryContext.Provider value={registry}>
