@@ -17595,15 +17595,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return { run, dispatch };
           }
           // The failure reactor may not have acquired this lock to queue its retry yet.
-          const pending = yield* awaitsRestartContinuation(run).pipe(mapDispatchError(command));
-          const retryable =
-            !pending &&
-            run.status === "failed" &&
-            run.restartContinuationOfRunId !== undefined &&
-            (yield* readContinuationStartRetry(command.threadId, run.id).pipe(
-              mapDispatchError(command),
-            )) !== undefined;
-          if (!pending && !retryable) return { run };
+          const owesContinuation =
+            (yield* awaitsRestartContinuation(run).pipe(mapDispatchError(command))) ||
+            (run.status === "failed" &&
+              run.restartContinuationOfRunId !== undefined &&
+              (yield* readContinuationStartRetry(command.threadId, run.id).pipe(
+                mapDispatchError(command),
+              )) !== undefined);
+          if (!owesContinuation) return { run };
           if (run.rootNodeId === null || run.providerThreadId === null) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
