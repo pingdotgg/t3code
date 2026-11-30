@@ -25,7 +25,7 @@ import {
   resetCreditExpiryText,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { type ReactNode, useContext, useRef, useState } from "react";
+import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -38,6 +38,8 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNowMinuteMs } from "../../lib/clock";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { useMessageTimeFormatter } from "../threads/useMessageTimeFormatter";
 import {
   limitsAutoRefreshSetAtom,
@@ -351,8 +353,13 @@ export function useRefreshLimits(
   active = false,
 ) {
   const registry = useContext(RegistryContext);
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const now = useNowMinuteMs();
+  // A retained Usage tab stays mounted while another tab is shown; it holds still until shown.
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const presentations = useAtomValueWhileVisible(
+    environmentPresentations.presentationsAtom,
+    tabActive,
+  );
+  const now = useNowMinuteMs(tabActive);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
   const selected = [...presentations].filter(
@@ -363,7 +370,9 @@ export function useRefreshLimits(
     .filter(([, presentation]) => presentation.connection.phase === "connected")
     .map(([environmentId]) => environmentId);
   const connectedKey = environmentIdsKey(connectedIds);
-  useAtomMount(active && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM);
+  useAtomMount(
+    active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
+  );
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );

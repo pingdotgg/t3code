@@ -132,7 +132,7 @@ describe("SidebarHostPressureWarning", () => {
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("Machine overloaded");
+    expect(screen.container.textContent).toBe("cups is overloaded");
   });
 
   it("leaves out a disconnected machine's last reading", async () => {
