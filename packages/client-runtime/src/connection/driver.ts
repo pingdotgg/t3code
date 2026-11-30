@@ -140,22 +140,35 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     // An incompatible server is the same server on every route.
     if (result.failure.reason === "unsupported") return yield* result.failure;
   }
-  const late = yield* Effect.forEach(silent, ({ index }) => Fiber.join(checks[index]!), {
-    concurrency: "unbounded",
-  });
-  const answeredLate = silent.filter((_, position) => late[position] !== "silent");
-  const stillSilent = silent.filter((_, position) => late[position] === "silent");
-  for (const { route } of [...answeredLate, ...stillSilent]) {
+  const stillSilent: typeof silent = [];
+  while (silent.length > 0) {
+    const { candidate, position, check } = yield* Effect.raceAllFirst(
+      silent.map((candidate, position) =>
+        Fiber.join(checks[candidate.index]!).pipe(
+          Effect.map((check) => ({ candidate, position, check })),
+        ),
+      ),
+    );
+    silent.splice(position, 1);
+    if (check === "silent") {
+      stillSilent.push(candidate);
+      continue;
+    }
+    const result = yield* attempt(candidate.route);
+    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+    if (result.failure.reason === "unsupported") return yield* result.failure;
+  }
+  stillSilent.sort((left, right) => left.index - right.index);
+  for (const { route } of stillSilent) {
     // A route still silent after its whole check can hold the attempt open far
     // longer than the check did. Once another route failed in a way that
     // retries, the retry reaches it sooner than waiting here would.
-    const neverAnswered = stillSilent.some((entry) => entry.route === route);
-    if (transient !== undefined && neverAnswered) break;
+    if (transient !== undefined) break;
     const result = yield* attempt(route);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
     if (result.failure.reason === "unsupported") return yield* result.failure;
     // A route that never answered cannot explain why a host that answered refused.
-    if (neverAnswered && (blocked ?? relayRefused) !== undefined) transient = undefined;
+    if ((blocked ?? relayRefused) !== undefined) transient = undefined;
   }
   return yield* (
     transient ??
