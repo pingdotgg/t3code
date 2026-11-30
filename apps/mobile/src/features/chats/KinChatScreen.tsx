@@ -111,11 +111,7 @@ import {
   useKinStandIn,
 } from "./components/KinScreenState";
 import { KinIntro } from "./components/KinIntro";
-import {
-  KinPresenceLines,
-  useKinPresenceNow,
-  type KinStopState,
-} from "./components/KinPresenceLine";
+import { KinPresenceLines, useKinPresenceNow } from "./components/KinPresenceLine";
 import {
   KinDayLine,
   KinDraftBubble,
@@ -170,6 +166,7 @@ import {
   kinPresenceLine,
   kinPresenceNeedsClock,
   kinLatestReadableSeq,
+  type KinStopState,
 } from "@t3tools/client-runtime/kin/kinLive";
 import {
   kinAgentAvatar,
@@ -1700,6 +1697,17 @@ function KinChatFeed(props: {
         editorRef={editorRef}
         ref={composerRef}
         mentionable={props.mentionable}
+        stop={
+          onStop === null
+            ? null
+            : {
+                presence: props.presence,
+                mayStop: props.mayStop,
+                stops,
+                agentNames: props.viewer.agentNames,
+                onStop,
+              }
+        }
       />
     );
 
@@ -1925,10 +1933,8 @@ function KinChatFeed(props: {
               presence={props.presence}
               visible={focused && followsEnd}
               showName={!props.direct}
-              mayStop={props.mayStop}
               agentNames={props.viewer.agentNames}
               stops={stops}
-              onStop={onStop}
             />
           </View>
         }

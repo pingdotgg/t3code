@@ -1,4 +1,3 @@
-import { KIN_CHAT_COPY } from "@t3tools/client-runtime/kin/kinChatFeed";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, View } from "react-native";
 import Animated, {
@@ -12,8 +11,8 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
-import { ComposerActionButton, ComposerToolbarButton } from "../../../components/ComposerToolbar";
 import { AppText as Text } from "../../../components/ui/AppText";
+import { cn } from "../../../lib/cn";
 import { useReduceMotionEnabled } from "../../../lib/appState";
 import { KinAvatar } from "./KinAvatar";
 import { kinAgentAvatar } from "@t3tools/client-runtime/kin/kinScreenState";
@@ -27,6 +26,7 @@ import {
   kinPresenceNeedsClock,
   kinPresenceTimerStart,
   kinWorkingLines,
+  type KinStopState,
   type KinWorkingLine,
 } from "@t3tools/client-runtime/kin/kinLive";
 
@@ -53,8 +53,6 @@ export function useKinPresenceNow(active: boolean): number {
   return now;
 }
 
-export type KinStopState = "idle" | "stopping" | "failed";
-
 /**
  * What each working agent is doing, one line each above the composer: pulsing dots while it is
  * queued or starting, else its avatar and a gently breathing line while it works. The row keeps
@@ -65,11 +63,9 @@ export function KinPresenceLines(props: {
   /** The row is on screen: the chat is focused and its end shows. Motion stops otherwise. */
   readonly visible: boolean;
   readonly showName?: boolean;
-  readonly mayStop: (agentId: string) => boolean;
   readonly agentNames: ReadonlyMap<string, string>;
+  /** A Stop asked for from the composer, said on its agent's line until the run ends. */
   readonly stops: ReadonlyMap<string, KinStopState>;
-  /** Null when nothing here can be stopped. */
-  readonly onStop: ((wakeupId: string) => void) | null;
 }) {
   const now = useKinPresenceNow(props.presence.some(kinPresenceNeedsClock));
   const [hold] = useState(createKinLabelHold);
@@ -80,12 +76,7 @@ export function KinPresenceLines(props: {
   }, [hold, props.presence]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending label-hold timers on unmount
   useEffect(() => () => hold.dispose(), [hold]);
-  const rows = kinWorkingLines(
-    props.presence,
-    now,
-    props.onStop === null ? noStop : props.mayStop,
-    held,
-  );
+  const rows = kinWorkingLines(props.presence, now, noStop, held);
   // Empty placeholder matches a single working row's height so the composer and feed never jump.
   if (rows.length === 0) {
     return (
@@ -108,7 +99,6 @@ export function KinPresenceLines(props: {
               ? "idle"
               : (props.stops.get(row.presence.wakeupId) ?? "idle")
           }
-          onStop={props.onStop}
         />
       ))}
     </View>
@@ -122,7 +112,6 @@ function KinPresenceLine(props: {
   readonly name: string | null;
   readonly showName: boolean;
   readonly visible: boolean;
-  readonly onStop: ((wakeupId: string) => void) | null;
   readonly stop: KinStopState;
 }) {
   const { presence, line } = props.row;
@@ -136,14 +125,7 @@ function KinPresenceLine(props: {
   // Motion only while a run is live and on screen; Reduce Motion leaves the row still.
   const animate = props.visible && !reduceMotion;
 
-  const { onStop, stop } = props;
-  const wakeupId = presence.wakeupId;
-  const stoppable = props.row.stop !== "none" && onStop !== null && wakeupId !== null;
-  const press = () => {
-    if (wakeupId !== null) onStop?.(wakeupId);
-  };
-  const stopName = props.name ?? "the agent";
-  const stopLabel = stop === "failed" ? KIN_CHAT_COPY.stopAgain : `Stop ${stopName}`;
+  const { stop } = props;
   const timerStart = kinPresenceTimerStart(presence);
   return (
     <View className="min-h-12 flex-row items-center gap-2 px-5 py-0.5 android:min-h-[52px]">
@@ -180,36 +162,17 @@ function KinPresenceLine(props: {
         </KinBreathing>
       </View>
       {timerStart === null ? null : <KinWorkingTimer startedAt={timerStart} />}
-      {stoppable ? (
-        <View className="shrink-0 flex-row items-center gap-2">
-          {stop === "idle" ? null : (
-            <Text
-              textRole="caption"
-              className={stop === "failed" ? "text-danger-foreground" : "text-foreground-muted"}
-            >
-              {stop === "failed" ? "Couldn't stop" : "Stopping…"}
-            </Text>
+      {stop === "idle" ? null : (
+        <Text
+          textRole="caption"
+          className={cn(
+            "shrink-0",
+            stop === "failed" ? "text-danger-foreground" : "text-foreground-muted",
           )}
-          {props.row.stop === "urgent" ? (
-            <ComposerActionButton
-              accessibilityLabel={stopLabel}
-              icon="stop.fill"
-              variant="danger"
-              disabled={stop === "stopping"}
-              onPress={press}
-            />
-          ) : (
-            <ComposerToolbarButton
-              label="Stop"
-              accessibilityLabel={stopLabel}
-              icon="stop.fill"
-              showChevron={false}
-              disabled={stop === "stopping"}
-              onPress={press}
-            />
-          )}
-        </View>
-      ) : null}
+        >
+          {stop === "failed" ? "Couldn't stop" : "Stopping…"}
+        </Text>
+      )}
     </View>
   );
 }

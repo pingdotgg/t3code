@@ -1379,6 +1379,8 @@ export const KIN_CHAT_COPY = {
   none: "No messages yet",
   sayHello: (agentName: string) => `Say hello to ${agentName}`,
   stopAgain: "Try stopping again",
+  stopAgent: (name: string) => `Stop ${name}`,
+  stopAll: "Stop all",
   earlierFailed: "Couldn't load earlier messages.",
   empty: "Messages in this chat show up here.",
   awayHolds: (away: string) => `${away}. Kin holds what can wait until then.`,
