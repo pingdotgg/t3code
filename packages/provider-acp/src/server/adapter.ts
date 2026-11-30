@@ -1470,23 +1470,41 @@ function isTerminalHtmlRenderMcpResult(record: Record<string, unknown>): boolean
   );
 }
 
-function terminalOutputTexts(value: unknown): ReadonlyArray<string> {
+function collectTerminalOutputTexts(
+  value: unknown,
+  candidates: Array<string>,
+): ReadonlyArray<string> {
   if (typeof value === "string") {
-    return value.length > 0 ? [value] : [];
+    if (value.length === 0) return [];
+    candidates.push(value);
+    return [value];
   }
   const fromBytes = decodeByteText(value);
   if (fromBytes !== undefined) {
-    return fromBytes.length > 0 ? [fromBytes] : [];
+    if (fromBytes.length === 0) return [];
+    candidates.push(fromBytes);
+    return [fromBytes];
   }
   if (Array.isArray(value)) {
-    const parts = value.flatMap((entry) => terminalOutputTexts(entry));
-    return parts.length > 1 ? [...parts, parts.join("\n")] : parts;
+    const leaves: Array<string> = [];
+    let nonEmptyEntries = 0;
+    for (const entry of value) {
+      const entryLeaves = collectTerminalOutputTexts(entry, candidates);
+      if (entryLeaves.length > 0) {
+        nonEmptyEntries += 1;
+        leaves.push(...entryLeaves);
+      }
+    }
+    if (nonEmptyEntries > 1) {
+      candidates.push(leaves.join("\n"));
+    }
+    return leaves;
   }
   const record = unknownRecord(value);
   if (record === undefined) {
     return [];
   }
-  const texts: Array<string> = [];
+  const leaves: Array<string> = [];
   for (const key of [
     "stdout",
     "output",
@@ -1498,13 +1516,19 @@ function terminalOutputTexts(value: unknown): ReadonlyArray<string> {
     "stderr",
     "message",
   ]) {
-    texts.push(...terminalOutputTexts(record[key]));
+    leaves.push(...collectTerminalOutputTexts(record[key], candidates));
   }
   const result = unknownRecord(record.Result) ?? unknownRecord(record.result);
   if (result !== undefined) {
-    texts.push(...terminalOutputTexts(result));
+    leaves.push(...collectTerminalOutputTexts(result, candidates));
   }
-  return texts;
+  return leaves;
+}
+
+function terminalOutputTexts(value: unknown): ReadonlyArray<string> {
+  const candidates: Array<string> = [];
+  collectTerminalOutputTexts(value, candidates);
+  return candidates;
 }
 
 function terminalMcpResultFromText(text: string): Record<string, unknown> | undefined {
@@ -6138,6 +6162,41 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 });
               } else if (toolCall.kind === "execute") {
                 downgradeToStandardTool = true;
+              }
+            } else if (
+              status !== "failed" &&
+              isHtmlRender &&
+              toolCall.kind === "execute" &&
+              !isError
+            ) {
+              const claimedPage = context.claimedHtmlRenders.get(toolCall.toolCallId);
+              const reportedPage = htmlRenderFromToolItem({ toolName, output });
+              if (claimedPage !== undefined) {
+                const verifiedIntermediatePage =
+                  reportedPage === undefined
+                    ? undefined
+                    : reportedPage.attachmentId === claimedPage.attachmentId
+                      ? reportedPage
+                      : yield* mcpSessions.takeHtmlRender(
+                          context.input.threadId,
+                          input,
+                          reportedPage,
+                        );
+                const page = verifiedIntermediatePage ?? claimedPage;
+                context.claimedHtmlRenders.set(toolCall.toolCallId, page);
+                output = { htmlRender: page };
+              } else if (reportedPage !== undefined) {
+                const verifiedIntermediatePage = yield* mcpSessions.takeHtmlRender(
+                  context.input.threadId,
+                  input,
+                  reportedPage,
+                );
+                if (verifiedIntermediatePage !== undefined) {
+                  context.claimedHtmlRenders.set(toolCall.toolCallId, verifiedIntermediatePage);
+                  output = { htmlRender: verifiedIntermediatePage };
+                } else {
+                  output = undefined;
+                }
               }
             }
             if (

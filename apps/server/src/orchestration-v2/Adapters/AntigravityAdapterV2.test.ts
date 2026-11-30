@@ -1390,6 +1390,24 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                     status: "completed",
                     rawOutput: "Rendered sibling.",
                   });
+                  let nestedOutput: unknown = ["a", "b"];
+                  for (let depth = 0; depth < 30; depth += 1) {
+                    nestedOutput = [nestedOutput];
+                  }
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "nested-array-output",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: "echo nested" },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "nested-array-output",
+                    status: "completed",
+                    rawOutput: nestedOutput,
+                  });
                   return { stopReason: "end_turn" as const };
                 }),
             })),
@@ -1541,7 +1559,27 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           page: page(name),
         });
       }
-      for (const name of ["spoofed", "spoofed-direct-html-render", "spoofed-mismatch"]) {
+      assert.deepEqual(
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.nativeItemRef?.nativeId === "node-wrapper"
+            ? [{ status: event.turnItem.status, page: htmlRenderFromToolItem(event.turnItem) }]
+            : [],
+        ),
+        [
+          { status: "completed", page: page("node-wrapper") },
+          { status: "completed", page: page("node-wrapper") },
+          { status: "running", page: page("node-wrapper") },
+          { status: "completed", page: page("node-wrapper") },
+        ],
+      );
+      for (const name of [
+        "spoofed",
+        "spoofed-direct-html-render",
+        "spoofed-mismatch",
+        "nested-array-output",
+      ]) {
         const spoofedEvent = events.findLast(
           (event) =>
             event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === name,
