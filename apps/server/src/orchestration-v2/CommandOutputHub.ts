@@ -178,28 +178,22 @@ export const make = Effect.gen(function* () {
         );
 
         // Persisted items provide settlement and final output; snapshot-only providers (ACP, Pi) also stream here.
-        let projectionSequence = 0;
         let observedSequence = -1;
         let snapshotOutput: string | undefined;
         let lost: Cause.Cause<unknown> | undefined;
         let settled: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> | undefined;
+        // Sequences order the projection read against replayed and live events.
         const observe = (item: OrchestrationV2TurnItem, sequence: number) =>
           Effect.suspend(() => {
-            if (
-              item.type !== "command_execution" ||
-              sequence < projectionSequence ||
-              sequence <= observedSequence
-            ) {
+            if (item.type !== "command_execution" || sequence <= observedSequence)
               return Effect.void;
-            }
+            observedSequence = sequence;
             if (!isOrchestrationV2WorkActive(item.status)) {
-              observedSequence = sequence;
               settled = item;
-            } else {
-              if (item.output === undefined) return Effect.void;
-              observedSequence = sequence;
-              if (item.output === snapshotOutput) return Effect.void;
+            } else if (item.output !== undefined && item.output !== snapshotOutput) {
               snapshotOutput = item.output;
+            } else {
+              return Effect.void;
             }
             subscriber.needsReplace = true;
             return Queue.offer(wake, undefined);
@@ -233,8 +227,6 @@ export const make = Effect.gen(function* () {
             message: "No such command.",
           });
         }
-        // Ignore replay from before the same database view that supplied the item.
-        projectionSequence = snapshot.sequence;
         yield* observe(snapshot.item, snapshot.sequence);
         yield* Queue.offer(wake, undefined);
 
