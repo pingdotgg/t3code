@@ -9,7 +9,16 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { threadRelationshipStatusDotClass } from "./ThreadRelationshipIcon.logic";
+
+// Approval and input match the sidebar status pills.
+function statusDotClass(status: string | null) {
+  if (["running", "in_progress", "pending", "waiting"].includes(status ?? "")) return "bg-info";
+  if (status === "failed" || status === "error") return "bg-destructive";
+  if (status === "completed") return "bg-success";
+  if (status === "approval") return "bg-warning";
+  if (status === "input") return "bg-indigo-500 dark:bg-indigo-300/90";
+  return "bg-muted-foreground/45";
+}
 
 export function threadRelationshipStatusLabel(
   status: string | null,
@@ -99,7 +108,7 @@ export function ThreadRelationshipIcon({
         className={cn(
           "absolute -right-1 size-2 rounded-full border-2 border-card",
           anyInstanceBadge ? "-top-1" : "-bottom-1",
-          threadRelationshipStatusDotClass(status),
+          statusDotClass(status),
         )}
         aria-hidden="true"
       />
