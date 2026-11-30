@@ -1084,8 +1084,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   yield* markSynchronizing;
   // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
   let httpMisses = 0;
-  // An import can bring a deleted thread back under its id, so a deletion kept from an
-  // earlier mount asks the server once, over HTTP, before it parks.
+  // An import can bring a deleted thread back under its id. Recheck a retained deletion
+  // over HTTP until the server confirms whether the thread exists.
   let recheckDeletion = initialState.status === "deleted";
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
@@ -1187,7 +1187,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             case "unavailable": {
               if (recheckDeletion) {
-                recheckDeletion = false;
                 return yield* Effect.never;
               }
               break;
