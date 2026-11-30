@@ -9119,6 +9119,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be interrupted.`,
                 );
               }
+              // Wait before tracking Stop so a queued turn that never starts cannot enter
+              // interrupt cleanup and be finalized without sending turn/interrupt.
+              for (const context of interruptTargetContexts) {
+                if (
+                  context.capacityRetryPending !== undefined ||
+                  context.nativeStartReady === undefined
+                )
+                  continue;
+                const ready = yield* Deferred.await(context.nativeStartReady).pipe(
+                  Effect.timeoutOption("10 seconds"),
+                );
+                if (Option.isNone(ready)) {
+                  return yield* toProtocolError(
+                    "Codex did not start the queued turn within 10 seconds; Stop could not be delivered.",
+                  );
+                }
+              }
               const interruptTargets: Array<{
                 readonly context: ActiveCodexTurnContext;
                 readonly completion: Deferred.Deferred<void, never>;
@@ -9419,17 +9436,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       completedAt: yield* DateTime.now,
                     });
                     continue;
-                  }
-                  // Null start timestamps ACK queued turns; interruption must wait for turn/started.
-                  if (context.nativeStartReady !== undefined) {
-                    const ready = yield* Deferred.await(context.nativeStartReady).pipe(
-                      Effect.timeoutOption("10 seconds"),
-                    );
-                    if (Option.isNone(ready)) {
-                      return yield* toProtocolError(
-                        "Codex did not start the queued turn within 10 seconds; Stop could not be delivered.",
-                      );
-                    }
                   }
                   if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) {
                     continue;
