@@ -95,13 +95,12 @@ export function idleCompactionWindow(
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  if (
-    (usages[0]?.usedTokens ?? 0) < compactionSuggestionMinTokens(usages[0]?.autoCompactThreshold)
-  )
+  const latest = usages[0];
+  if ((latest?.usedTokens ?? 0) < compactionSuggestionMinTokens(latest?.autoCompactThreshold))
     return null;
   // A request served fully from cache creates no cache entry and reports no
   // TTL, but it still refreshes the cache. Treat it as unknown and skip.
-  const expiresAt = usages[0]?.promptCacheExpiresAt;
+  const expiresAt = latest?.promptCacheExpiresAt;
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
   return { runId: latestRun.id, startMs: endMs - LEAD_MS, endMs };
