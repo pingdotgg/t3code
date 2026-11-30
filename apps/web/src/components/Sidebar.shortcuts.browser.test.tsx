@@ -200,6 +200,9 @@ it("yields macOS Command+ArrowUp to a custom sidebar thread shortcut when its wh
     },
   };
 
+  await expect
+    .poll(() => document.activeElement?.getAttribute("data-testid"))
+    .toBe("composer-editor");
   await act(async () => scroller.focus());
   await expect.poll(() => document.activeElement).toBe(scroller);
   await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
@@ -218,8 +221,12 @@ it("yields macOS Command+ArrowUp to a custom sidebar thread shortcut when its wh
     firstScroller.scrollTop = firstScroller.scrollHeight - firstScroller.clientHeight;
   });
   await vi.waitFor(() => expect(firstScroller.scrollTop).toBeGreaterThan(100));
+  await expect
+    .poll(() => document.activeElement?.getAttribute("data-testid"))
+    .toBe("composer-editor");
   const scrollBeforeTopThreadCmdUp = firstScroller.scrollTop;
   await act(async () => firstScroller.focus());
+  await expect.poll(() => document.activeElement).toBe(firstScroller);
   await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`);
   expect(firstScroller.scrollTop).toBe(scrollBeforeTopThreadCmdUp);
