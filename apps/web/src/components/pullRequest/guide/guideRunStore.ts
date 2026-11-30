@@ -25,11 +25,12 @@ export interface GuideProgress {
 }
 
 const NO_PROGRESS: GuideProgress = { position: 0, seen: new Set() };
+const MAX_PAGE_DETAIL_TABS = 100;
 
 interface GuideRunStoreState {
   readonly watches: Readonly<Record<string, GuideRunWatch>>;
-  /** The tab the pull requests page shows, for the pull request (run key) it was chosen on. */
-  readonly pageDetailTab: { readonly key: string; readonly tab: PullRequestDetailTab } | null;
+  /** The tab the pull requests page shows, keyed by pull request (run key). */
+  readonly pageDetailTabs: Readonly<Record<string, PullRequestDetailTab>>;
   readonly progress: Readonly<Record<string, GuideProgress>>;
   readonly setProgress: (key: string, change: (current: GuideProgress) => GuideProgress) => void;
   readonly watch: (watch: GuideRunWatch) => void;
@@ -43,7 +44,7 @@ export function guideRunKey(environmentId: EnvironmentId, reference: PullRequest
 
 export const useGuideRunStore = create<GuideRunStoreState>()((set) => ({
   watches: {},
-  pageDetailTab: null,
+  pageDetailTabs: {},
   progress: {},
   setProgress: (key, change) =>
     set((state) => ({
@@ -61,7 +62,20 @@ export const useGuideRunStore = create<GuideRunStoreState>()((set) => ({
       const { [key]: _settled, ...watches } = state.watches;
       return { watches };
     }),
-  showPageDetailTab: (key, tab) => set({ pageDetailTab: { key, tab } }),
+  showPageDetailTab: (key, tab) =>
+    set((state) => {
+      if (state.pageDetailTabs[key] === tab) return state;
+      const next = { ...state.pageDetailTabs };
+      delete next[key];
+      next[key] = tab;
+      const keys = Object.keys(next);
+      if (keys.length > MAX_PAGE_DETAIL_TABS) {
+        for (const oldest of keys.slice(0, keys.length - MAX_PAGE_DETAIL_TABS)) {
+          delete next[oldest];
+        }
+      }
+      return { pageDetailTabs: next };
+    }),
 }));
 
 export function guideProgressKey(runKey: string, headSha: string): string {
