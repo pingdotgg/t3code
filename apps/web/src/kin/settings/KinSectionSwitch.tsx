@@ -15,6 +15,7 @@ import {
   kinDockRoom,
   kinListSectionDocked,
   kinPlaceDockDetail,
+  kinPlaceDockLabel,
   kinPlaceDockSwitch,
   kinListCanBeSection,
   kinListSectionId,
@@ -168,14 +169,15 @@ function KinPlaceDockRow(props: {
 }) {
   const dock = kinPlaceDockSwitch(props.shell, props.id);
   const detail = dock.full ? KIN_PLACE_DOCK.full : kinPlaceDockDetail(props.shell, props.id);
+  const label = kinPlaceDockLabel(props.shell, props.id);
   return (
     <KinSettingsRow
-      title={KIN_PLACE_DOCK.label}
+      title={label}
       wrap
       detail={detail}
       control={
         <Switch
-          aria-label={`${kinSectionName(props.shell, props.id)}: ${KIN_PLACE_DOCK.label}`}
+          aria-label={label}
           aria-busy={props.busy}
           aria-description={detail}
           checked={dock.docked}
