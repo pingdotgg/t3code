@@ -1047,7 +1047,14 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy = resolvedPolicy.success;
+      const resolvedRuntimePolicy = {
+        ...resolvedPolicy.success,
+        ...(resolvedPolicy.success.codeyWorktreeTrust === undefined
+          ? {}
+          : {
+              codeyWorktreeTrust: { ...resolvedPolicy.success.codeyWorktreeTrust, runId: run.id },
+            }),
+      };
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,

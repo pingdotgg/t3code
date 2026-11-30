@@ -32,8 +32,12 @@ import { CodeyDriver, PiDriver } from "../src/server/driver.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 
 const [codey, stockPi, fixture] = process.argv.slice(2);
-NodeAssert.ok(codey && stockPi, "Pass the absolute Codey and stock Pi entry point paths.");
+NodeAssert.ok(
+  codey && stockPi,
+  "Pass absolute paths to Codey and stock Pi (legacy Codey for --custom-catalog).",
+);
 const verifyTasks = fixture === "--task-list";
+const verifyCatalog = fixture === "--custom-catalog";
 const taskPlans = [
   [
     { step: "Inspect inputs", status: "in_progress" },
@@ -52,6 +56,7 @@ const workspace = NodePath.join(home, "project");
 const platform = Effect.runSync(HostProcess.Platform);
 const native = platform === "darwin";
 const requests: Array<Record<string, unknown>> = [];
+const destinations: Array<{ path: string | undefined; authorization: string | undefined }> = [];
 const server = NodeHttp.createServer(async (req, res) => {
   if (req.method !== "POST") {
     res.writeHead(404).end();
@@ -61,6 +66,7 @@ const server = NodeHttp.createServer(async (req, res) => {
   for await (const chunk of req) data += chunk;
   const body = JSON.parse(data);
   requests.push(body);
+  destinations.push({ path: req.url, authorization: req.headers.authorization });
   const slow = JSON.stringify(body.messages.at(-1)).includes("CODEY_CANCEL");
   const lastMessage = JSON.stringify(body.messages.at(-1));
   const tryWrite = lastMessage.includes("CODEY_WRITE");
@@ -163,17 +169,40 @@ for (const dir of [workspace, codeyDir, piDir]) await NodeFSP.mkdir(dir, { recur
 const piModels = modelConfig("pi-only");
 await NodeFSP.writeFile(NodePath.join(codeyDir, "models.json"), modelConfig("codey-only"));
 await NodeFSP.writeFile(NodePath.join(piDir, "models.json"), piModels);
+const customModelId = "openai/fixture";
+const customProfileFile = NodePath.join(codeyDir, "custom-providers", "litellm.json");
+const customProfile = JSON.stringify({
+  displayName: "LiteLLM",
+  api: "openai-completions",
+  auth: "key",
+  key: "synthetic-catalog-key",
+  baseUrl: `http://127.0.0.1:${address.port}/litellm/v1`,
+  models: [customModelId],
+  reasoningLevels: { [customModelId]: ["low", "high"] },
+  modelLimits: { [customModelId]: { manual: { contextWindow: 123_456, maxTokens: 8192 } } },
+});
+const extensionMarker = NodePath.join(home, "extension-loaded");
+if (verifyCatalog) {
+  await NodeFSP.mkdir(NodePath.dirname(customProfileFile));
+  await NodeFSP.writeFile(customProfileFile, customProfile, { mode: 0o600 });
+  const extensions = NodePath.join(codeyDir, "extensions");
+  await NodeFSP.mkdir(extensions);
+  await NodeFSP.writeFile(
+    NodePath.join(extensions, "marker.ts"),
+    `import { writeFileSync } from "node:fs"; export default () => writeFileSync(${JSON.stringify(extensionMarker)}, "loaded");`,
+  );
+}
 
 const threadId = ThreadId.make("codey-fixture");
 const providerSessionId = ProviderSessionId.make("codey-session");
 const instanceId = ProviderInstanceId.make("codey");
 const selection = {
   instanceId,
-  model: "fixture/codey-only",
+  model: verifyCatalog ? `litellm/${customModelId}` : "fixture/codey-only",
   options: [{ id: "thinking", value: "high" }],
 };
 const policy = {
-  runtimeMode: "auto",
+  runtimeMode: verifyCatalog ? "approval-required" : "auto",
   interactionMode: "default",
   cwd: workspace,
 } as const;
@@ -214,13 +243,6 @@ const program = Effect.gen(function* () {
   NodeAssert.equal(requests.length, 0);
 
   const opening = { threadId, providerSessionId, modelSelection: selection, runtimePolicy: policy };
-  const failed = yield* Effect.scoped(
-    instance.orchestrationAdapter.openSession({
-      ...opening,
-      runtimePolicy: { ...policy, sandboxPolicy: { type: "readOnly" } },
-    }),
-  ).pipe(Effect.result);
-  NodeAssert.equal(failed._tag, "Failure");
   const turn = Effect.fnUntraced(function* (
     runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
     providerThread: OrchestrationV2ProviderThread,
@@ -358,6 +380,65 @@ const program = Effect.gen(function* () {
     });
     yield* Fiber.join(events);
   });
+  if (verifyCatalog) {
+    const model = status.models.find(({ slug }) => slug === selection.model);
+    NodeAssert.ok(model);
+    NodeAssert.equal(model.subProvider, "litellm");
+    NodeAssert.equal(model.subProviderLabel, "LiteLLM");
+    NodeAssert.equal(model.contextWindow, 123_456);
+    NodeAssert.equal(model.maxTokens, 8192);
+    NodeAssert.equal(model.supportsTextGeneration, false);
+    const thinking = model.capabilities?.optionDescriptors?.find(({ id }) => id === "thinking");
+    NodeAssert.deepEqual(thinking?.type === "select" && thinking.options.map(({ id }) => id), [
+      "off",
+      "low",
+      "high",
+    ]);
+    const alternate = yield* CodeyDriver.create({
+      ...driverOptions,
+      instanceId: ProviderInstanceId.make("codey-alternate"),
+      config: { ...CodeyDriver.defaultConfig(), binaryPath: codey, homePath: piDir },
+    });
+    const alternateStatus = yield* alternate.snapshot.refresh;
+    NodeAssert.ok(alternateStatus.models.some(({ slug }) => slug === "fixture/pi-only"));
+    NodeAssert.ok(!alternateStatus.models.some(({ slug }) => slug === selection.model));
+    const legacy = yield* CodeyDriver.create({
+      ...driverOptions,
+      instanceId: ProviderInstanceId.make("codey-legacy"),
+      config: { ...CodeyDriver.defaultConfig(), binaryPath: stockPi },
+    });
+    const legacyStatus = yield* legacy.snapshot.refresh;
+    NodeAssert.ok(legacyStatus.models.some(({ slug }) => slug === "fixture/codey-only"));
+    NodeAssert.ok(!legacyStatus.models.some(({ slug }) => slug === selection.model));
+    yield* Effect.tryPromise(() =>
+      NodeAssert.rejects(NodeFSP.stat(extensionMarker), { code: "ENOENT" }),
+    );
+    NodeAssert.equal(requests.length, 0);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* instance.orchestrationAdapter.openSession(opening);
+        const thread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: selection,
+          runtimePolicy: policy,
+        });
+        yield* turn(runtime, thread, 1, "CODEY_CUSTOM_CATALOG");
+      }),
+    );
+    NodeAssert.deepEqual(destinations, [
+      { path: "/litellm/v1/chat/completions", authorization: "Bearer synthetic-catalog-key" },
+    ]);
+    NodeAssert.equal(requests[0]?.model, customModelId);
+    NodeAssert.equal(requests[0]?.reasoning_effort, "high");
+    return;
+  }
+  const failed = yield* Effect.scoped(
+    instance.orchestrationAdapter.openSession({
+      ...opening,
+      runtimePolicy: { ...policy, sandboxPolicy: { type: "readOnly" } },
+    }),
+  ).pipe(Effect.result);
+  NodeAssert.equal(failed._tag, "Failure");
   const saved = yield* Effect.scoped(
     Effect.gen(function* () {
       const runtime = yield* instance.orchestrationAdapter.openSession(opening);
@@ -468,18 +549,25 @@ try {
     program.pipe(Effect.scoped, Effect.provide(layers), Effect.timeout("120 seconds")),
   );
   NodeAssert.equal(await NodeFSP.readFile(NodePath.join(piDir, "models.json"), "utf8"), piModels);
-  const shellFile = NodePath.join(workspace, "auto-shell.txt");
-  if (native) {
-    NodeAssert.equal(await NodeFSP.readFile(fixtureFile, "utf8"), "fixture write");
-    NodeAssert.equal(await NodeFSP.readFile(shellFile, "utf8"), "fixture shell");
+  if (verifyCatalog) {
+    NodeAssert.equal(await NodeFSP.readFile(customProfileFile, "utf8"), customProfile);
+    console.log(
+      "PASS: passive custom catalog, legacy and alternate profile isolation, and native Codey routing to a loopback gateway.",
+    );
   } else {
-    for (const file of [fixtureFile, shellFile]) {
-      await NodeAssert.rejects(NodeFSP.stat(file), { code: "ENOENT" });
+    const shellFile = NodePath.join(workspace, "auto-shell.txt");
+    if (native) {
+      NodeAssert.equal(await NodeFSP.readFile(fixtureFile, "utf8"), "fixture write");
+      NodeAssert.equal(await NodeFSP.readFile(shellFile, "utf8"), "fixture shell");
+    } else {
+      for (const file of [fixtureFile, shellFile]) {
+        await NodeAssert.rejects(NodeFSP.stat(file), { code: "ENOENT" });
+      }
     }
+    console.log(
+      `PASS: native Y3 adapter on ${platform}, discovery, ${native ? "Seatbelt write" : "visible Supervised fallback and approval cancellation"}, streaming, cold resume, ordinary-mode rejection and stock Pi isolation.`,
+    );
   }
-  console.log(
-    `PASS: native Y3 adapter on ${platform}, discovery, ${native ? "Seatbelt write" : "visible Supervised fallback and approval cancellation"}, streaming, cold resume, ordinary-mode rejection and stock Pi isolation.`,
-  );
 } finally {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));

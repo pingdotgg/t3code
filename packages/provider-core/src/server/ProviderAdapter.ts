@@ -74,6 +74,13 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /** Set by the host for a local, non-delegated worktree startup. */
+  codeyWorktreeTrust: Schema.optional(
+    Schema.Struct({
+      source: Schema.optional(Schema.String),
+      runId: Schema.optional(RunId),
+    }),
+  ),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

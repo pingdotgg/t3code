@@ -23,6 +23,7 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -2734,6 +2735,66 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       }
       if (Option.isSome(claimedByB)) {
         yield* outbox.succeed({ effectId: claimedByB.value.id, workerId: "worker-b" });
+      }
+    }),
+  );
+
+  it.effect("delivers the matching worktree trust reply ahead of work blocked by startup", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const commandId = CommandId.make("command:worktree-trust-lane");
+      const threadId = ThreadId.make("thread:worktree-trust-lane");
+      const runId = RunId.make("run:worktree-trust-lane");
+      const request = {
+        type: "runtime-request.respond",
+        providerSessionId: ProviderSessionId.make("session:worktree-trust-lane"),
+        requestId: RuntimeRequestId.make("request:worktree-trust-lane"),
+        decision: "accept",
+      } as const;
+      yield* outbox.enqueue([
+        {
+          id: "start-worktree",
+          commandId,
+          threadId,
+          request: { type: "provider-turn.start", runId },
+        },
+      ]);
+      const start = Option.getOrThrow(yield* outbox.claimNext({ workerId: "starter" }));
+      assert.equal(start.id, "start-worktree");
+
+      yield* outbox.enqueue([
+        {
+          id: "rename-thread",
+          commandId,
+          threadId,
+          request: { type: "provider-session.apply-thread-title", title: "Renamed worktree" },
+        },
+        {
+          id: "other-run-reply",
+          commandId,
+          threadId,
+          request: {
+            ...request,
+            worktreeTrustRunId: RunId.make("run:other"),
+          },
+        },
+        { id: "normal-reply", commandId, threadId, request },
+        {
+          id: "worktree-reply",
+          commandId,
+          threadId,
+          request: { ...request, worktreeTrustRunId: runId },
+        },
+      ]);
+      const answer = Option.getOrThrow(yield* outbox.claimNext({ workerId: "answerer" }));
+      assert.equal(answer.id, "worktree-reply");
+      yield* outbox.succeed({ effectId: answer.id, workerId: "answerer" });
+      assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "answerer" })));
+      yield* outbox.succeed({ effectId: start.id, workerId: "starter" });
+      for (const expectedId of ["rename-thread", "other-run-reply", "normal-reply"]) {
+        const effect = Option.getOrThrow(yield* outbox.claimNext({ workerId: "answerer" }));
+        assert.equal(effect.id, expectedId);
+        yield* outbox.succeed({ effectId: effect.id, workerId: "answerer" });
       }
     }),
   );
