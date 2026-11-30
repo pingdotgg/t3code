@@ -431,6 +431,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   .nav-inner {
     max-width: 1240px;
     margin: 0 auto;
+    /* 63px + the nav's 1px border = 64px, which the docs sidebar's sticky offset assumes. */
+    min-height: 63px;
     padding: 12px 32px;
     display: flex;
     align-items: center;
