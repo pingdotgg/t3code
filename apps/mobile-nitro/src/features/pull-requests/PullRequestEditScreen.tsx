@@ -4,13 +4,14 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
+import { Text, TextInput, View } from "react-nitro-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import {
@@ -133,15 +134,20 @@ export function PullRequestEditScreen() {
         ? m(msg("Edit description"))
         : m(msg("Edit comment"));
   return (
-    <ScrollView style={{ background: theme.screen }}>
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: title, subtitle: `#${params.number} · ${params.repository}` }}
       />
-      <ScrollViewContent
-        layout={{ paddingTop: 16, paddingBottom: 24, paddingLeft: 16, paddingRight: 16, gap: 12 }}
+      <ScrollPage
+        gap={12}
+        paddingTop={16}
+        paddingBottom={24}
+        paddingHorizontal={16}
+        background={theme.screen}
       >
-        <PullRequestCompletionSuggestions completions={completions} />
+        <PullRequestCompletionSuggestions key="completions" completions={completions} />
         <View
+          key="input"
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
@@ -168,17 +174,18 @@ export function PullRequestEditScreen() {
           )}
         </View>
         <PrimaryButton
+          key="save"
           label={busy ? m(msg("Saving…")) : m(msg("Save"))}
           enabled={allowed && !unchanged && !invalid && original !== null && !busy}
           onPress={save}
         />
         {readOnlyReason === null ? null : (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+          <Text key="readonly" fontSize={12} color={theme.secondary} numberOfLines={0}>
             {readOnlyReason}
           </Text>
         )}
-        <ErrorText message={error ?? loadError} />
-      </ScrollViewContent>
-    </ScrollView>
+        <ErrorText key="error" message={error ?? loadError} />
+      </ScrollPage>
+    </View>
   );
 }

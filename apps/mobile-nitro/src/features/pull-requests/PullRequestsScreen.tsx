@@ -373,6 +373,7 @@ export function PullRequestsScreen() {
             contentPadding={{
               left: insets.left,
               right: insets.right,
+              top: 0,
               bottom: 24,
             }}
             refreshControl={{ refreshing: list.refreshing, onRefresh: list.onRefresh }}

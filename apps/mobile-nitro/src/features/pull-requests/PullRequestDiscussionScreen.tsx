@@ -3,9 +3,9 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { createListDataSource, List, type ListRenderers, Text, View } from "react-nitro-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -13,7 +13,7 @@ import { commandError, formatQueryError, pullRequests } from "../../state/forge.
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
@@ -23,10 +23,19 @@ import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { CommentFooter } from "./PullRequestTimeline.tsx";
 import { Avatar, ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
 
+type DiscussionRows = {
+  block: { readonly node: ReactNode };
+};
+
+const discussionRenderers: ListRenderers<DiscussionRows> = {
+  block: ({ item }) => item.data.node,
+};
+
 /** apps/mobile's PullRequestDiscussionScreen: one review thread, its replies, and resolve. */
 export function PullRequestDiscussionScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const insets = useSafeArea("left", "right", "bottom");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestDiscussion"];
   const target = pullRequestTarget(params);
@@ -121,19 +130,24 @@ export function PullRequestDiscussionScreen() {
     ? m(msg("Unresolve", { $context: "review thread" }))
     : m(msg("Resolve", { $context: "review thread" }));
 
-  const page = (
-    <ScrollPage
-      gap={0}
-      paddingTop={20}
-      paddingBottom={canReply ? 96 : 24}
-      paddingHorizontal={20}
-      background={theme.screen}
-    >
-      {activity === null && loadError === null ? (
-        <ListMessage key="loading" icon="ellipsis" title={m(msg("Loading discussion"))} />
-      ) : null}
-      {thread ? (
-        <View key="header" layout={{ gap: 8, paddingBottom: 16 }}>
+  const [rows] = useState(() =>
+    createListDataSource<DiscussionRows>({
+      isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
+    }),
+  );
+
+  const blocks: Array<{ readonly key: string; readonly node: ReactNode }> = [];
+  if (activity === null && loadError === null) {
+    blocks.push({
+      key: "loading",
+      node: <ListMessage icon="ellipsis" title={m(msg("Loading discussion"))} />,
+    });
+  }
+  if (thread) {
+    blocks.push({
+      key: "header",
+      node: (
+        <View layout={{ gap: 8, paddingBottom: 16 }}>
           {thread.path === null ? null : (
             <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
               {`${thread.path}${thread.line ? `:${thread.line}` : ""}`}
@@ -156,13 +170,23 @@ export function PullRequestDiscussionScreen() {
             />
           )}
         </View>
-      ) : activity !== null ? (
-        <Text key="missing" fontSize={15} color={theme.foreground}>
+      ),
+    });
+  } else if (activity !== null) {
+    blocks.push({
+      key: "missing",
+      node: (
+        <Text fontSize={15} color={theme.foreground}>
           {m(msg("This discussion is no longer available."))}
         </Text>
-      ) : null}
-      {comments.map((comment) => (
-        <View key={comment.id} layout={{ gap: 12, paddingTop: 16 }}>
+      ),
+    });
+  }
+  for (const comment of comments) {
+    blocks.push({
+      key: comment.id,
+      node: (
+        <View layout={{ gap: 12, paddingTop: 16 }}>
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Avatar actor={comment.author} size={28} />
             <Text
@@ -187,16 +211,21 @@ export function PullRequestDiscussionScreen() {
           />
           <View layout={{ height: 1, marginTop: 4 }} style={{ background: theme.separator }} />
         </View>
-      ))}
-      {nextCursor ? (
-        <TextButton
-          key="more"
-          label={m(msg("Load more replies"))}
-          busy={busy}
-          onPress={() => void more()}
-        />
-      ) : null}
-      <View key="status" layout={{ paddingTop: 16, gap: 8 }}>
+      ),
+    });
+  }
+  if (nextCursor) {
+    blocks.push({
+      key: "more",
+      node: (
+        <TextButton label={m(msg("Load more replies"))} busy={busy} onPress={() => void more()} />
+      ),
+    });
+  }
+  blocks.push({
+    key: "status",
+    node: (
+      <View layout={{ paddingTop: 16, gap: 8 }}>
         <ErrorText message={error ?? loadError} />
         {notice === null ? null : (
           <Text fontSize={14} color={theme.secondary}>
@@ -204,7 +233,29 @@ export function PullRequestDiscussionScreen() {
           </Text>
         )}
       </View>
-    </ScrollPage>
+    ),
+  });
+
+  // The native List owns its rows outside React, so each render hands it the current blocks.
+  useEffect(() => {
+    rows.replaceData(blocks.map(({ key, node }) => ({ type: "block", key, data: { node } })));
+  });
+
+  const list = (
+    <List
+      dataSource={rows}
+      renderers={discussionRenderers}
+      estimatedItemSize={100}
+      contentPadding={{
+        left: insets.left + 20,
+        right: insets.right + 20,
+        top: 20,
+        // KeyboardInset covers the reply composer up to its top edge; leave apps/mobile's 16 pt gap.
+        bottom: canReply ? 16 : 24,
+      }}
+      layout={{ flex: 1 }}
+      style={{ background: theme.screen }}
+    />
   );
 
   return (
@@ -231,11 +282,15 @@ export function PullRequestDiscussionScreen() {
       {canReply ? (
         // Native keyboard avoidance: the composer (last child) rides the keyboard.
         <KeyboardInset layout={{ flex: 1 }}>
-          {page}
-          <CommentComposer placeholder={m(msg("Reply…"))} onSend={reply} />
+          {list}
+          <CommentComposer
+            placeholder={m(msg("Reply…"))}
+            bottomInset={insets.bottom}
+            onSend={reply}
+          />
         </KeyboardInset>
       ) : (
-        page
+        list
       )}
     </View>
   );

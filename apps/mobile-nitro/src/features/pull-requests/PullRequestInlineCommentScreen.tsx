@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
+import { Text, TextInput, View } from "react-nitro-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
@@ -11,6 +11,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, dismissKeyboard } from "../../ui/uikit.ts";
 import { TextButton } from "../forge/ForgeUI.tsx";
@@ -101,17 +102,22 @@ export function PullRequestInlineCommentScreen() {
   };
 
   return (
-    <ScrollView style={{ background: theme.screen }}>
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
           text: saved ? m(msg("Edit review comment")) : m(msg("Review comment")),
           subtitle: `#${params.number} · ${reviewPositionLabel(params.position, m)}`,
         }}
       />
-      <ScrollViewContent
-        layout={{ paddingTop: 16, paddingBottom: 24, paddingLeft: 16, paddingRight: 16, gap: 12 }}
+      <ScrollPage
+        gap={12}
+        paddingTop={16}
+        paddingBottom={24}
+        paddingHorizontal={16}
+        background={theme.screen}
       >
         <View
+          key="snippet"
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ padding: 16, gap: 8 }}
         >
@@ -122,8 +128,9 @@ export function PullRequestInlineCommentScreen() {
             {params.code}
           </Text>
         </View>
-        <PullRequestCompletionSuggestions completions={completions} />
+        <PullRequestCompletionSuggestions key="completions" completions={completions} />
         <View
+          key="input"
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
@@ -137,29 +144,32 @@ export function PullRequestInlineCommentScreen() {
             layout={{ height: undefined, minHeight: 128, maxHeight: 320 }}
           />
         </View>
-        <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+        <Text key="hint" fontSize={12} color={theme.secondary} numberOfLines={0}>
           {m(msg("Saved comments are private until you submit your review."))}
         </Text>
         <PrimaryButton
+          key="save"
           label={busy ? m(msg("Saving…")) : m(msg("Save draft"))}
           enabled={canSave}
           onPress={() => void save()}
         />
         {saved ? (
           <TextButton
+            key="delete"
             label={m(msg("Delete draft"))}
             color={theme.danger}
             onPress={() => void remove()}
           />
         ) : null}
         <ErrorText
+          key="error"
           message={
             stale
               ? m(msg("The branch changed. Return to the current diff and select the line again."))
               : (store.error ?? detailError)
           }
         />
-      </ScrollViewContent>
-    </ScrollView>
+      </ScrollPage>
+    </View>
   );
 }

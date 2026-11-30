@@ -13,7 +13,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { ScrollView, ScrollViewContent, Text, View } from "react-nitro-renderer";
+import { Text, View } from "react-nitro-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
@@ -21,6 +21,7 @@ import { pullRequests } from "../../../state/forge.ts";
 import { Icon } from "../../../ui/Icon.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
+import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
 import type { PullRequestDiffPage } from "../../review/pullRequestDiffPages.ts";
@@ -119,6 +120,7 @@ export function PullRequestGuideStopScreen() {
     <>
       {notice.kind === "ready" ? null : (
         <GuideNoticeCard
+          key="notice"
           notice={notice}
           compact
           canWrite={state.canWrite}
@@ -126,12 +128,19 @@ export function PullRequestGuideStopScreen() {
           onAction={() => (notice.kind === "unavailable" ? state.refresh() : void state.write())}
         />
       )}
-      <Text fontSize={24} fontWeight="semibold" color={theme.foreground} numberOfLines={0}>
+      <Text
+        key="title"
+        fontSize={24}
+        fontWeight="semibold"
+        color={theme.foreground}
+        numberOfLines={0}
+      >
         {stop.title}
       </Text>
-      {stop.summary.trim() === "" ? null : <ForgeMarkdown text={stop.summary} />}
+      {stop.summary.trim() === "" ? null : <ForgeMarkdown key="summary" text={stop.summary} />}
       {stop.attention ? (
         <View
+          key="attention"
           layout={{ padding: 16, gap: 12, borderWidth: 1 }}
           style={{ background: theme.groupedCard, cornerRadius: 12, borderColor: theme.border }}
         >
@@ -145,7 +154,7 @@ export function PullRequestGuideStopScreen() {
         </View>
       ) : null}
       {stale ? (
-        <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+        <Text key="stale" fontSize={14} color={theme.muted} numberOfLines={0}>
           {m(msg("Excerpts are hidden until the guide is rewritten for the current head."))}
         </Text>
       ) : (
@@ -179,9 +188,9 @@ export function PullRequestGuideStopScreen() {
           );
         })
       )}
-      <ErrorText message={diff.error} />
+      <ErrorText key="diff-error" message={diff.error} />
       {letterStopNotes(stop).lettered.length > 0 ? (
-        <View layout={{ gap: 16 }}>
+        <View key="notes" layout={{ gap: 16 }}>
           <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
             {m(msg("Notes on this stop"))}
           </Text>
@@ -214,7 +223,7 @@ export function PullRequestGuideStopScreen() {
         </View>
       ) : null}
       {stop.files.length > 0 ? (
-        <CardGroup>
+        <CardGroup key="files">
           {stop.files.map((file) => (
             <CardRow
               key={file.path}
@@ -227,7 +236,7 @@ export function PullRequestGuideStopScreen() {
         </CardGroup>
       ) : null}
       {stop.questions.length > 0 ? (
-        <View layout={{ gap: 12 }}>
+        <View key="questions" layout={{ gap: 12 }}>
           <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
             {m(msg("Questions to consider"))}
           </Text>
@@ -236,8 +245,13 @@ export function PullRequestGuideStopScreen() {
           ))}
         </View>
       ) : null}
-      <View layout={{ height: 1, marginTop: 8 }} style={{ background: theme.borderSubtle }} />
+      <View
+        key="divider"
+        layout={{ height: 1, marginTop: 8 }}
+        style={{ background: theme.borderSubtle }}
+      />
       <Pressable
+        key="next"
         onPress={next}
         layout={{ flexDirection: "row", alignItems: "center", gap: 16, paddingTop: 12 }}
       >
@@ -266,7 +280,7 @@ export function PullRequestGuideStopScreen() {
   );
 
   return (
-    <ScrollView style={{ background: theme.screen }}>
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
           text: m(
@@ -278,11 +292,15 @@ export function PullRequestGuideStopScreen() {
           subtitle: `#${params.number} · ${params.repository}`,
         }}
       />
-      <ScrollViewContent
-        layout={{ paddingTop: 16, paddingBottom: 32, paddingLeft: 16, paddingRight: 16, gap: 20 }}
+      <ScrollPage
+        gap={20}
+        paddingTop={16}
+        paddingBottom={32}
+        paddingHorizontal={16}
+        background={theme.screen}
       >
         {body}
-      </ScrollViewContent>
-    </ScrollView>
+      </ScrollPage>
+    </View>
   );
 }

@@ -7,7 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
+import { Text, TextInput, View } from "react-nitro-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -16,6 +16,7 @@ import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.t
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
@@ -152,7 +153,7 @@ export function PullRequestReviewScreen() {
           : m(msg("Submit review"))
       : m(msg("Post comment"));
   return (
-    <ScrollView style={{ background: theme.screen }}>
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
           text: reviewing ? m(msg("Submit review")) : m(msg("Add comment")),
@@ -163,11 +164,16 @@ export function PullRequestReviewScreen() {
           }`,
         }}
       />
-      <ScrollViewContent
-        layout={{ paddingTop: 16, paddingBottom: 24, paddingLeft: 16, paddingRight: 16, gap: 12 }}
+      <ScrollPage
+        gap={12}
+        paddingTop={16}
+        paddingBottom={24}
+        paddingHorizontal={16}
+        background={theme.screen}
       >
         {reviewing && offered.length > 1 ? (
           <SegmentedControl
+            key="verdict"
             compact
             options={offered.map((option) => ({ ...option, label: m(option.label) }))}
             selected={verdict?.value ?? "comment"}
@@ -176,11 +182,12 @@ export function PullRequestReviewScreen() {
             }}
           />
         ) : null}
-        <Text fontSize={12} color={theme.secondary} layout={{ paddingLeft: 16 }}>
+        <Text key="label" fontSize={12} color={theme.secondary} layout={{ paddingLeft: 16 }}>
           {reviewing ? m(msg("Summary")) : m(msg("Comment", { $context: "noun, field label" }))}
         </Text>
-        <PullRequestCompletionSuggestions completions={completions} />
+        <PullRequestCompletionSuggestions key="completions" completions={completions} />
         <View
+          key="input"
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
@@ -201,7 +208,7 @@ export function PullRequestReviewScreen() {
           />
         </View>
         {reviewing && lineComments.length > 0 ? (
-          <View layout={{ gap: 8 }}>
+          <View key="comments" layout={{ gap: 8 }}>
             <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
               {m(
                 msg(
@@ -249,8 +256,14 @@ export function PullRequestReviewScreen() {
             })}
           </View>
         ) : null}
-        <PrimaryButton label={label} enabled={canSubmit && !busy && pr !== null} onPress={submit} />
+        <PrimaryButton
+          key="submit"
+          label={label}
+          enabled={canSubmit && !busy && pr !== null}
+          onPress={submit}
+        />
         <ErrorText
+          key="error"
           message={
             error ??
             (reviewing && stale
@@ -269,7 +282,7 @@ export function PullRequestReviewScreen() {
                 : (loadError ?? store.error))
           }
         />
-      </ScrollViewContent>
-    </ScrollView>
+      </ScrollPage>
+    </View>
   );
 }
