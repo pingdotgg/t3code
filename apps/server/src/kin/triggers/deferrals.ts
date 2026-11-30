@@ -41,8 +41,7 @@ import { memoryDateMillis } from "../memory/frontMatter.ts";
 import { GithubLinkState, githubRef } from "./deferralGithub.ts";
 
 export const HEADS_UP_MS = 30 * 60_000;
-export const GRACE_MS = 30 * 60_000;
-export const LATE_NOTE_MS = 10 * 60_000;
+const LATE_NOTE_MS = 10 * 60_000;
 export type OnDue = KinDeferralCard["onDue"];
 export type DeferralPhase = "heads_up" | "due";
 
@@ -92,7 +91,7 @@ export const DeferralSnapshot = Schema.Struct({
   github: Schema.optional(Schema.NullOr(Schema.Array(GithubLinkState))),
   /** Kin did not fire it: a person had this record set aside. */
   skipped: Schema.optional(Schema.Struct({ record: Schema.String, at: Schema.Number })),
-  /** The re-armed due fire's instant while the run is in `grace`. */
+  /** Retained for decoding old snapshots; no new grace fires are armed. */
   graceEndsAt: Schema.optional(Schema.Number),
   /** The re-armed due fire's instant while a reminder is `snoozed`. */
   snoozedUntil: Schema.optional(Schema.Number),
@@ -187,7 +186,7 @@ export function snapshotChanges(
   return changes;
 }
 
-// Starts ask first until LEAD-11's stop switch exists (`KinDeferralStopSwitch`).
+// A due start always asks first.
 const then: Record<OnDue, string> = {
   start: "I'll ask you to start it then.",
   remind: "I'll remind you then.",

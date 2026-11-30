@@ -54,16 +54,12 @@ import {
 } from "./deferralOrigin.ts";
 import {
   DeferralSnapshot,
-  GRACE_MS,
   HEADS_UP_MS,
-  LATE_NOTE_MS,
-  KinDeferralStopSwitch,
   deferralRecordReferences,
   deferralTriggerId,
   deferralWidgetId,
   lateNote,
   ownerDateTime,
-  ownerTime,
   snapshotChanges,
   askCopy,
   decisionActions,
@@ -93,7 +89,7 @@ export class KinDeferralFlow extends Context.Service<
   KinDeferralFlow,
   {
     /**
-     * Consumes this org's pending deferral fires (recheck, heads-up, grace, start or ask),
+     * Consumes this org's pending deferral fires (including heads-up asks and due reminders),
      * then sweeps its pings so chases deliver once quiet hours end.
      */
     readonly drain: (orgId: KinOrgId) => Effect.Effect<void, KinDeferralFlowError>;
@@ -106,40 +102,27 @@ interface Run {
   readonly onDue: string;
   readonly snapshot: string;
 }
-type Step =
-  | { readonly kind: "drop" }
-  | { readonly kind: "heads_up"; readonly dueAt: number }
-  | { readonly kind: "due"; readonly dueAt: number; readonly grace: boolean };
-
-/** Which step a fire takes, from its run row. Disarmed, moved and handled runs drop it. */
-function classifyFire(
+/** The run's due time, if the fire still belongs to it. */
+function dueForFire(
   run: Run | undefined,
-  graceEndsAt: number | undefined,
   snoozedUntil: number | undefined,
   phase: "heads_up" | "due",
   fireAt: number,
   now: number,
-): Step {
-  if (run === undefined || run.state === "disarmed" || run.dueAt === null) return { kind: "drop" };
+): number | undefined {
+  if (run === undefined || run.dueAt === null) return undefined;
   const dueAt = run.dueAt;
   if (phase === "heads_up")
     return run.onDue === "start" &&
       run.state === "armed" &&
       fireAt === dueAt - HEADS_UP_MS &&
       now < dueAt
-      ? { kind: "heads_up", dueAt }
-      : { kind: "drop" };
-  if (fireAt === dueAt)
-    return run.state === "armed" || (run.onDue === "start" && run.state === "heads_up")
-      ? { kind: "due", dueAt, grace: false }
-      : { kind: "drop" };
+      ? dueAt
+      : undefined;
+  if (fireAt === dueAt) return run.state === "armed" ? dueAt : undefined;
   // A snoozed reminder re-arms its due trigger at the snooze's end.
-  if (run.onDue === "remind" && run.state === "snoozed" && fireAt === snoozedUntil)
-    return { kind: "due", dueAt, grace: false };
-  // A late due fire re-arms the due trigger at the end of its grace window.
-  return run.onDue === "start" && run.state === "grace" && fireAt === graceEndsAt
-    ? { kind: "due", dueAt, grace: true }
-    : { kind: "drop" };
+  if (run.onDue === "remind" && run.state === "snoozed" && fireAt === snoozedUntil) return dueAt;
+  return undefined;
 }
 
 const decodeCard = Schema.decodeUnknownEffect(KinDeferralCard);
@@ -158,6 +141,7 @@ const isPermanent = (error: unknown) => {
   return false;
 };
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+const START_LATE_MS = 30 * 60_000;
 const SWEEP_EVERY_MS = 60_000;
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = 15 * 60_000;
@@ -571,15 +555,8 @@ const make = Effect.gen(function* () {
     const fireAt = Date.parse(fire.dueAt);
     const run = yield* readRun(orgId, itemId).pipe(NodeSqliteClient.readOnly);
     const snapshot = run === undefined ? undefined : yield* decodeSnapshot(run.snapshot);
-    const step = classifyFire(
-      run,
-      snapshot?.graceEndsAt,
-      snapshot?.snoozedUntil,
-      phase,
-      fireAt,
-      now,
-    );
-    if (step.kind === "drop" || run === undefined || snapshot === undefined)
+    const dueAt = dueForFire(run, snapshot?.snoozedUntil, phase, fireAt, now);
+    if (dueAt === undefined || run === undefined || snapshot === undefined)
       return yield* inbox.markConsumed(orgId, [fire.fireId]).pipe(Effect.as(false));
 
     // Read-only or idempotent I/O; a replay repeats it.
@@ -595,8 +572,7 @@ const make = Effect.gen(function* () {
     if (skippedRecord === undefined && onDue === "start") {
       const github = yield* readGithubLinks(orgId, item?.links ?? snapshot.links);
       gates.push(...snapshotChanges(snapshot, item, github));
-      if (yield* (yield* KinDeferralStopSwitch).isStopped(orgId))
-        gates.push("Kin asks before every start for now");
+      gates.push("Kin asks before every start for now");
     }
     // A reminder is the lead's to write when a wake-up can run; budget is read outside the writer.
     const willRemind = skippedRecord === undefined && onDue === "remind";
@@ -640,7 +616,6 @@ const make = Effect.gen(function* () {
           current.snapshot !== run.snapshot
         )
           return false;
-        const dueAt = step.dueAt;
         const title = item?.title ?? itemId;
         if (
           yield* deferredSectionOff(orgId, title, item?.links).pipe(
@@ -707,22 +682,18 @@ const make = Effect.gen(function* () {
                 },
                 drawn: { fingerprint: deferralFingerprint(committed) },
               };
-        const card = (phase: KinDeferralCard["phase"], text: string, graceEndsAt?: number) => ({
+        const card = (phase: "asked" | "started", text: string) => ({
           itemId,
           title,
           dueAt: iso(dueAt),
           onDue: decodedOnDue,
           text,
           phase,
-          ...(graceEndsAt === undefined ? {} : { graceEndsAt: iso(graceEndsAt) }),
           actions: phase === "started" ? [] : decisionActions(startable),
           ...(lead === undefined ? {} : { agent: lead.name }),
         });
-        const setState = Effect.fn("KinDeferralFlow.setState")(function* (
-          state: string,
-          next: DeferralSnapshot = kept,
-        ) {
-          const json = yield* encodeSnapshot(next);
+        const setState = Effect.fn("KinDeferralFlow.setState")(function* (state: string) {
+          const json = yield* encodeSnapshot(kept);
           yield* sql`UPDATE kin_deferral_runs SET state = ${state}, snapshot_json = ${json},
               updated_at = ${now}
             WHERE org_id = ${orgId} AND item_id = ${itemId} AND due_at = ${dueAt}
@@ -741,49 +712,8 @@ const make = Effect.gen(function* () {
         if (onDue === "start") {
           if (lead === undefined) reasons.push("there is no active agent");
           else if (!startsAtLevel(lead.level)) reasons.push("starting work isn't open to me here");
-        }
-
-        if (step.kind === "heads_up") {
-          if (reasons.length > 0) yield* ask(reasons);
-          else {
-            yield* post(card("heads_up", `Starting ${title} at ${ownerTime(dueAt, now, clock)}.`));
-            yield* setState("heads_up");
-          }
-        } else if (onDue === "start") {
-          const anchor = step.grace ? fireAt : dueAt;
-          const late = now - anchor;
-          if (late > GRACE_MS) yield* ask([...reasons, "it's more than 30 minutes late"]);
-          else if (reasons.length > 0) yield* ask(reasons);
-          else if (!step.grace && (run.state === "armed" || late > LATE_NOTE_MS)) {
-            // No heads-up was shown, or it was shown too long ago: give the grace from now.
-            const graceEnd = now + GRACE_MS;
-            yield* post({
-              ...card(
-                "heads_up",
-                `Starting ${title} at ${ownerTime(graceEnd, now, clock)}.${lateNote(dueAt, now, clock)}`,
-                graceEnd,
-              ),
-              ...(now - dueAt > LATE_NOTE_MS ? { lateSince: iso(dueAt) } : {}),
-            });
-            yield* sql`UPDATE kin_triggers SET next_run_at = ${graceEnd},
-              updated_at = max(updated_at, ${now})
-              WHERE org_id = ${orgId} AND trigger_id = ${deferralTriggerId(itemId, "due")}
-                AND enabled = 1`;
-            yield* setState("grace", { ...kept, graceEndsAt: graceEnd });
-          } else {
-            const started = yield* start({
-              orgId,
-              itemId,
-              dueAt,
-              card: card("started", ""),
-              provenance: { _tag: "system" },
-              at: Date.parse(fire.firedAt),
-              now,
-              from: run.state,
-              item,
-            });
-            if (!started) return false;
-          }
+          if (now - dueAt > START_LATE_MS) reasons.push("it's more than 30 minutes late");
+          yield* ask(reasons);
         } else if (onDue === "ask") {
           // A promise to ask someone else: its lead asks them itself. Asking the asker is a card.
           const started =
@@ -869,7 +799,7 @@ const make = Effect.gen(function* () {
     clock: TextClock,
   ) {
     const rows = yield* sql<{ itemId: string }>`SELECT item_id AS "itemId" FROM kin_deferral_runs
-      WHERE org_id = ${orgId} AND state IN ('asked', 'heads_up', 'grace')
+      WHERE org_id = ${orgId} AND state = 'asked'
         AND json_extract(snapshot_json, '$.drawn') IS NULL ORDER BY item_id`;
     for (const row of rows) {
       const itemId = KinMemoryItemId.make(row.itemId);
@@ -879,8 +809,7 @@ const make = Effect.gen(function* () {
           const run = yield* readRun(orgId, itemId);
           if (run === undefined || run.dueAt === null) return;
           const snapshot = yield* decodeSnapshot(run.snapshot);
-          if (snapshot.drawn !== undefined || !["asked", "heads_up", "grace"].includes(run.state))
-            return;
+          if (snapshot.drawn !== undefined || run.state !== "asked") return;
           yield* redraw({
             orgId,
             itemId,
