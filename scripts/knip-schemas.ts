@@ -156,12 +156,12 @@ if (!NodeWorkerThreads.isMainThread) {
 // workers cost more than they save.
 const WORKERS = Math.min(3, NodeOS.availableParallelism());
 
-// Verdicts are keyed by repo-relative path and file content, so a small diff
-// type-checks only the files it touched, and worktrees can share one cache
-// through T3_KNIP_SCHEMA_CACHE. A verdict also records the hashes of the repo
-// files it depends on, so editing an imported schema or a tsconfig re-checks it.
+// A verdict holds while its file, the tsconfig chosen for it ("" for none) and
+// the hashes of its imports and tsconfig chain are unchanged, so a small diff
+// type-checks only what it touched. T3_KNIP_SCHEMA_CACHE shares one cache.
 interface Verdict {
   hash: string;
+  config: string;
   dependencies: Record<string, string>;
   schema: Record<string, boolean>;
 }
@@ -233,21 +233,23 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
     }
     return hash;
   };
-  const isFresh = (entry: Verdict | undefined, key: string, names: Set<string>) =>
-    entry?.hash === hashOf(key) &&
+  const isFresh = (entry: Verdict, key: string, config: string, names: Set<string>) =>
+    entry.hash === hashOf(key) &&
+    entry.config === config &&
     Object.entries(entry.dependencies).every(([file, hash]) => hashOf(file) === hash) &&
     [...names].every((name) => Object.hasOwn(entry.schema, name));
   const cached: Array<readonly [string, ReadonlyArray<string>]> = [];
-  const checked: Array<readonly [string, string, Set<string>]> = [];
+  const checked: Array<readonly [string, string, string, Set<string>]> = [];
   for (const [configPath, files] of projects) {
+    const config = configPath ? repoPath(options.cwd, configPath) : "";
     for (const [filePath, names] of files) {
       const key = repoPath(options.cwd, filePath);
       const entry = Object.hasOwn(verdicts.files, key) ? verdicts.files[key] : undefined;
-      if (entry && isFresh(entry, key, names)) {
+      if (entry && isFresh(entry, key, config, names)) {
         cached.push([filePath, [...names].filter((name) => entry.schema[name])]);
         files.delete(filePath);
       } else {
-        checked.push([filePath, key, names]);
+        checked.push([filePath, key, config, names]);
       }
     }
     if (files.size === 0) projects.delete(configPath);
@@ -290,12 +292,13 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
       .flat()
       .map(([filePath, schemas, dependencies]) => [filePath, { schemas, dependencies }]),
   );
-  for (const [filePath, key, names] of checked) {
+  for (const [filePath, key, config, names] of checked) {
     const result = found.get(filePath);
     // A file the program could not load gets no verdict and is checked again next run.
     if (!result) continue;
     verdicts.files[key] = {
       hash: hashOf(key),
+      config,
       dependencies: Object.fromEntries(result.dependencies.map((file) => [file, hashOf(file)])),
       schema: Object.fromEntries([...names].map((name) => [name, result.schemas.includes(name)])),
     };

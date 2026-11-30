@@ -10,11 +10,13 @@ const require = NodeModule.createRequire(import.meta.url);
 const cli = NodePath.join(NodePath.dirname(require.resolve("knip")), "cli.js");
 const preprocessor = NodePath.join(import.meta.dirname, "knip-schemas.ts");
 
-it("allows types and schemas through the real Knip CLI without hiding runtime or file findings", () => {
+function knipFixture() {
   // Keeping the disposable project here gives it the same Effect installation as the scripts.
   const cwd = NodeFS.mkdtempSync(NodePath.join(import.meta.dirname, ".knip-test-"));
-  const write = (file: string, content: string) =>
+  const write = (file: string, content: string) => {
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(cwd, file)), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(cwd, file), content);
+  };
   const run = (filtered: boolean) =>
     NodeChildProcess.spawnSync(
       NodeProcess.execPath,
@@ -34,6 +36,11 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
       // A shared verdict cache from the developer's shell must not leak into the fixture.
       { encoding: "utf8", env: { ...NodeProcess.env, T3_KNIP_SCHEMA_CACHE: undefined } },
     );
+  return { cwd, write, run };
+}
+
+it("allows types and schemas through the real Knip CLI without hiding runtime or file findings", () => {
+  const { cwd, write, run } = knipFixture();
   try {
     write(
       "package.json",
@@ -164,6 +171,43 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
     expect(
       issues.find((issue: { file: string }) => issue.file === "package.json").dependencies,
     ).toEqual([expect.objectContaining({ name: "unused-knip-fixture-dependency" })]);
+  } finally {
+    NodeFS.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("re-checks a cached verdict when a nearer tsconfig takes over its file", () => {
+  const { cwd, write, run } = knipFixture();
+  const unusedExports = () => {
+    const result = run(true);
+    const issues: Array<{ file: string; exports: Array<{ name: string }> }> = JSON.parse(
+      result.stdout,
+    ).issues;
+    return issues.flatMap((issue) => issue.exports.map(({ name }) => `${issue.file}:${name}`));
+  };
+  try {
+    write(
+      "package.json",
+      JSON.stringify({ private: true, type: "module", dependencies: { effect: "*" } }),
+    );
+    write(
+      "knip.json",
+      JSON.stringify({
+        entry: ["sub/entry.ts"],
+        project: ["**/*.ts"],
+        includeEntryExports: true,
+        include: ["exports"],
+      }),
+    );
+    const paths = (target: string) =>
+      JSON.stringify({ compilerOptions: { module: "NodeNext", paths: { alias: [target] } } });
+    write("tsconfig.json", paths("./schema.ts"));
+    write("schema.ts", `import * as S from "effect/Schema"; export type Shape = typeof S.String;`);
+    write("plain.ts", `export type Shape = { id: number };`);
+    write("sub/entry.ts", `export const Value = null as unknown as import("alias").Shape;`);
+    expect(unusedExports()).toEqual([]);
+    write("sub/tsconfig.json", paths("../plain.ts"));
+    expect(unusedExports()).toEqual(["sub/entry.ts:Value"]);
   } finally {
     NodeFS.rmSync(cwd, { recursive: true, force: true });
   }
