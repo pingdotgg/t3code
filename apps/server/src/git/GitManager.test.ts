@@ -1,6 +1,10 @@
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
-import { type PullRequestActionInput, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  type PullRequestActionInput,
+  type PullRequestDetail,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -22,6 +26,7 @@ import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Clock from "effect/Clock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
@@ -1847,6 +1852,78 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(
         yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/failed-probe" }),
       ).toBeNull();
+    }),
+  );
+
+  it.effect("reads a pull request again when this checkout pushed past its cached head", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["remote", "add", "team/fork", forkDir]);
+      // The service's cache: a read is held until the pull request is invalidated.
+      let hostHead = "";
+      let held: PullRequestDetail | undefined;
+      let hostReads = 0;
+      const { manager } = yield* makeManager({
+        pullRequests: {
+          detail: () =>
+            Effect.map(Clock.currentTimeMillis, (observedAt) => {
+              if (held === undefined) {
+                hostReads += 1;
+                held = {
+                  state: "open",
+                  headBranch: "feature",
+                  headSha: hostHead,
+                  observedAt,
+                } as unknown as PullRequestDetail;
+              }
+              return held;
+            }),
+          invalidate: () => Effect.sync(() => void (held = undefined)),
+        },
+      });
+      const readHead = TestClock.adjust("1 second").pipe(
+        Effect.andThen(
+          manager.pullRequestDetail({
+            cwd: repoDir,
+            reference: { projectId: ProjectId.make("project"), repository: "acme/app", number: 1 },
+          }),
+        ),
+        Effect.map((detail) => detail.headSha),
+      );
+      const head = runGit(repoDir, ["rev-parse", "HEAD"]).pipe(
+        Effect.map((result) => result.stdout.trim()),
+      );
+      const first = yield* head;
+      hostHead = first;
+      // A ref below the branch's name is not the branch.
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/heads/feature/below"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "next"]);
+      expect(yield* readHead).toBe(first);
+      expect(yield* readHead).toBe(first);
+
+      yield* runGit(repoDir, ["checkout", "-b", "feature", first]);
+      yield* runGit(repoDir, ["push", "team/fork", "feature"]);
+      expect(yield* readHead).toBe(first);
+      expect(hostReads).toBe(1);
+
+      // The agent pushes: the host and the tracking ref move, the cache does not.
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "pushed"]);
+      yield* runGit(repoDir, ["push", "team/fork", "feature"]);
+      hostHead = yield* head;
+      expect(yield* readHead).toBe(hostHead);
+      expect(yield* readHead).toBe(hostHead);
+      expect(hostReads).toBe(2);
+
+      // Someone else's push that this checkout has not fetched is newer than its view.
+      hostHead = "0123456789abcdef0123456789abcdef01234567";
+      held = undefined;
+      expect(yield* readHead).toBe(hostHead);
+      expect(yield* readHead).toBe(hostHead);
+      expect(hostReads).toBe(3);
     }),
   );
 

@@ -5268,7 +5268,7 @@
   "ea4beda46b22b8b0": "Bearbetade token",
   "212d974007cacf3f": "* om det debiterades till fullt API-pris",
   "45340a7dc1f89d51": "{count, plural, one {Över {sessions} session} other {Över {sessions} sessioner}}",
-  "2a57181a9d128463": "{share} av kostnaden · {tokens} token",
+  "1f72a25fddc7ab59": "{share} av kostnaden · {tokens} token",
   "d8a6a99fbdda0d3e": "{share} av token · {cost}",
   "19a3f4f2ba09e787": "Totalt",
   "fcc03ac164ca00af": "{tokens} per aktiv timme",
@@ -5297,7 +5297,7 @@
   "acdde9c11660b3e7": "{cost} premium",
   "52eb4ae22e3de46b": "Per modell",
   "0f806caee7d50d39": "{share} av token · inga kända priser",
-  "fa8c94215417c702": "inga kända priser · {tokens} token",
+  "dcd7939cdfa2b1d1": "inga kända priser · {tokens} token",
   "77798cfa0f392e89": "Utan pris",
   "ab4208cfa3aa2c7c": [
     "Räknas en gång för miljöer som delar en transkriptkatalog:",
