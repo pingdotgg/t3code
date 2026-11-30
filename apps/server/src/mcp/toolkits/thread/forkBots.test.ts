@@ -58,6 +58,7 @@ const bots = (listing: ForkBotsListResult) =>
   Layer.succeed(ForkBots.ForkBots, {
     list: Effect.succeed(listing),
     readBrief: () => Effect.undefined,
+    readCharter: Effect.undefined,
   });
 
 const withServer = (dispatched: Array<OrchestrationV2ServerCommand>) =>

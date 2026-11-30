@@ -260,4 +260,30 @@ it.layer(NodeServices.layer)("forkBotInstructions", (it) => {
       }).pipe(withBots(dir));
     }),
   );
+
+  it.effect(
+    "puts the fleet charter ahead of every brief, and never lists its folder as a bot",
+    () =>
+      Effect.gen(function* () {
+        const { dir, path } = yield* botsDirectory;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.makeDirectory(path.join(dir, "_fleet"));
+        yield* fs.writeFileString(
+          path.join(dir, "_fleet", "charter.md"),
+          "# Bot charter\n\nSearch before you ask.\n",
+        );
+        yield* Effect.gen(function* () {
+          const bots = yield* ForkBots.ForkBots;
+          assert.equal(
+            yield* ForkBots.forkBotInstructions(bots, "needs-you"),
+            '<bot id="needs-you">\nThis thread holds a standing bot. Every bot works under the fleet charter, from _fleet/charter.md:\n\n# Bot charter\n\nSearch before you ask.\n\nThis bot\'s brief, from needs-you.md:\n\nTriage the needs-you queue.\n</bot>',
+          );
+          assert.deepEqual(
+            (yield* bots.list).bots.map((bot) => bot.id),
+            ["broken", "empty", "needs-you", "plain"],
+          );
+          assert.isUndefined(yield* bots.readBrief("_fleet"));
+        }).pipe(withBots(dir));
+      }),
+  );
 });

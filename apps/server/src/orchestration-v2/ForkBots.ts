@@ -79,6 +79,8 @@ export interface ForkBotsShape {
   readonly list: Effect.Effect<ForkBotsListResult>;
   /** The bot file's body, or undefined when bots are off, the file is missing, or the body is empty. */
   readonly readBrief: (botId: string) => Effect.Effect<string | undefined>;
+  /** The fleet charter every bot works under, `_fleet/charter.md` in the bots folder, if present. */
+  readonly readCharter: Effect.Effect<string | undefined>;
 }
 
 /** Fork: bot briefs in the `forkBotsDirectory` folder, read fresh on every call. Off unless provided. */
@@ -86,6 +88,7 @@ export class ForkBots extends Context.Reference<ForkBotsShape>("t3/orchestration
   defaultValue: () => ({
     list: Effect.succeed({ directory: null, bots: [] }),
     readBrief: () => Effect.undefined,
+    readCharter: Effect.undefined,
   }),
 }) {}
 
@@ -178,7 +181,17 @@ const make = Effect.gen(function* () {
     return brief === "" ? undefined : brief;
   });
 
-  return ForkBots.of({ list, readBrief });
+  const readCharter: ForkBotsShape["readCharter"] = Effect.gen(function* () {
+    const dir = yield* directory;
+    if (dir === null) return undefined;
+    const contents = yield* fileSystem
+      .readFileString(path.join(dir, FORK_BOT_CHARTER_PATH))
+      .pipe(Effect.option);
+    const charter = contents._tag === "None" ? "" : parseBotFile(contents.value).brief;
+    return charter === "" ? undefined : charter;
+  });
+
+  return ForkBots.of({ list, readBrief, readCharter });
 });
 
 export const layer = Layer.effect(ForkBots, make);
@@ -201,6 +214,9 @@ export const forkBotToSet = Effect.fn("ForkBots.botToSet")(function* (input: {
   return input.botId;
 });
 
+// A folder, not a `.md` file at the top level, so it never lists as a bot.
+const FORK_BOT_CHARTER_PATH = "_fleet/charter.md";
+
 /** The `<bot>` block a bot thread's agent gets at session start, or undefined when it has no brief. */
 export const forkBotInstructions = Effect.fn("ForkBots.instructions")(function* (
   bots: ForkBotsShape,
@@ -209,7 +225,13 @@ export const forkBotInstructions = Effect.fn("ForkBots.instructions")(function* 
   if (!botId) return undefined;
   const brief = yield* bots.readBrief(botId);
   if (brief === undefined) return undefined;
-  return `<bot id="${botId}">\nThis thread holds a standing bot. Its brief, from ${botId}.md:\n\n${brief}\n</bot>`;
+  const charter = yield* bots.readCharter;
+  const header = "This thread holds a standing bot.";
+  const body =
+    charter === undefined
+      ? `${header} Its brief, from ${botId}.md:\n\n${brief}`
+      : `${header} Every bot works under the fleet charter, from ${FORK_BOT_CHARTER_PATH}:\n\n${charter}\n\nThis bot's brief, from ${botId}.md:\n\n${brief}`;
+  return `<bot id="${botId}">\n${body}\n</bot>`;
 });
 
 /** Codex `turn/start` entries for the bot block, split at line breaks to fit the per-entry cap. */

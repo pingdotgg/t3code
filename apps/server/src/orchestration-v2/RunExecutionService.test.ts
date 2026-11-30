@@ -1070,6 +1070,7 @@ it.effect("passes a bot thread's brief to the provider on each turn", () =>
             list: Effect.die("unused"),
             readBrief: (botId) =>
               Effect.succeed(botId === "needs-you" ? "Triage the queue." : undefined),
+            readCharter: Effect.undefined,
           }),
         ),
       ),
