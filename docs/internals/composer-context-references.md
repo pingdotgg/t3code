@@ -72,8 +72,8 @@ links, so a context link is never mistaken for a mention.
 Attachment bytes travel on the existing attachment channel; the envelope only carries metadata.
 Text without references or citations is returned unchanged.
 
-A Slack record carries only the conversation's identity, and the agent reads its messages live
-through the read-only Slack tool because Slack's API terms forbid storing message content.
+A Slack record carries only the conversation's identity. The agent reads its messages live through
+the read-only Slack tool.
 
 ## Legacy messages
 

@@ -14,17 +14,9 @@ If the CLI is installed under another name or path, enter it under **Settings �
 issues → Slack → CLI command**. It takes one executable name or path, with no arguments. The same
 section shows the connection state, and **Check again** tests it again after you fix something.
 
-When Slack is not connected, the Slack page and panel say why:
-
-- **Install the MCP gateway CLI on the server's machine, or set its command in Settings.** RuCode cannot find the
-  command.
-- **Run `mcp-gateway auth login` on the server's machine.** The CLI is installed but signed out.
-- **The gateway account has no Slack access.** The account you signed in with has no Slack workspace
-  behind it.
-- **Slack can't be reached right now.** Choose **Try again**.
-
-**Connect Slack** opens the settings section. **Reconnecting** means live updates are paused and
-resume on their own.
+When Slack is not connected, the Slack page and panel say what is missing: the CLI is not installed,
+you are signed out, or the account you signed in with has no Slack access. **Connect Slack** opens the
+settings section. If Slack can't be reached, choose **Try again**.
 
 ## The Slack page
 
@@ -75,15 +67,15 @@ Select a chip in a sent message to open the conversation in the panel.
 
 ## Mobile
 
-On mobile, a Slack chip in a message shows its label, and tapping it opens the conversation in Slack.
-There is no Slack page or inbox on mobile.
+On mobile, a Slack chip in a message shows its label, and tapping it opens the conversation in Slack
+when the chip carries a link. There is no Slack page or inbox on mobile.
 
 ## Limits
 
 - **Channels** lists only channels you have been active in recently, not every channel you belong to.
-- Search is shared with agents and RuCode keeps it to about 10 searches a minute and 500 a day. The
-  lists refresh at most every five minutes, and a list can say "Slack's search limit was reached, so
-  this list may be out of date" while it shows what RuCode last had.
+- Search is shared with agents and limited, and lists refresh only every few minutes. When the limit is
+  reached, a list says it may be out of date while it shows what RuCode last had. If Slack says it is
+  busy, wait for the time it shows and try again.
 - Slack does not always report unread counts for group messages, so some show none. A group message
   with no name shows as **Group message**.
 - Some rows say "Can't show this here". Slack does not let RuCode read that message, so the row offers
