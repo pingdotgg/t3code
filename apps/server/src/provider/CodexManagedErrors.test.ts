@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { classifyCodexManagedError } from "./CodexManagedErrors.ts";
+import { classifyCodexManagedError, isCodexRejectedHistoryFailure } from "./CodexManagedErrors.ts";
 it("maps streamed failures to safe actionable messages and reconnect decisions", () => {
   assert.deepEqual(
     classifyCodexManagedError({
@@ -107,4 +107,77 @@ it("reads sharing codes from structured errors and exact turn details", () => {
   ]) {
     assert.deepInclude(classifyCodexManagedError(value), { code, usageLimit: true });
   }
+});
+
+it("classifies param=input subscription_sharing_unsupported_capability and flags recoverable history", () => {
+  const realCodexError = {
+    message: JSON.stringify({
+      error: {
+        code: "subscription_sharing_unsupported_capability",
+        message:
+          "User subscription sharing currently supports only text, image, and file messages, item references, additional tools, compaction summaries, reasoning items, Web Search call items, developer function and custom tool call items, and programmatic tool calling items. Remove unsupported input items or use an API key instead.",
+        param: "input",
+        type: "invalid_request_error",
+      },
+    }),
+    codexErrorInfo: "other",
+    additionalDetails: null,
+  };
+  const classified = classifyCodexManagedError(realCodexError);
+  assert.isDefined(classified);
+  assert.equal(classified!.code, "subscription_sharing_unsupported_capability");
+  assert.include(classified!.message, "input item");
+  assert.include(classified!.message, "fresh session");
+  assert.notInclude(classified!.message, "Remove unsupported input items");
+
+  assert.isTrue(
+    isCodexRejectedHistoryFailure({
+      code: "invalid_encrypted_content",
+      message: "Encrypted content could not be verified",
+    }),
+  );
+  assert.isTrue(
+    isCodexRejectedHistoryFailure({
+      code: "subscription_sharing_unsupported_capability",
+      message: classified!.message,
+    }),
+  );
+  // Existing bricked threads persisted the legacy generic message before this fix.
+  assert.isTrue(
+    isCodexRejectedHistoryFailure({
+      code: "subscription_sharing_unsupported_capability",
+      message:
+        "Codex used a feature that ChatGPT sharing does not support. Use another provider for this request.",
+    }),
+  );
+  assert.isTrue(
+    isCodexRejectedHistoryFailure({
+      code: "other",
+      message: realCodexError.message,
+    }),
+  );
+  assert.isFalse(
+    isCodexRejectedHistoryFailure({
+      code: "subscription_sharing_unsupported_capability",
+      message:
+        "Codex sent a tool namespace that ChatGPT sharing does not support. Use another provider for this request.",
+    }),
+  );
+  assert.isFalse(
+    isCodexRejectedHistoryFailure({
+      code: "other",
+      message: JSON.stringify({
+        error: {
+          code: "subscription_sharing_unsupported_capability",
+          message: "tool 'namespace' is not supported",
+        },
+      }),
+    }),
+  );
+  assert.isFalse(
+    isCodexRejectedHistoryFailure({
+      code: "subscription_sharing_usage_limit_exceeded",
+      message: "Your ChatGPT usage limit was reached.",
+    }),
+  );
 });

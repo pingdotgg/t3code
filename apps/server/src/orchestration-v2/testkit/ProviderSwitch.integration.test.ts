@@ -1722,10 +1722,14 @@ describe("orchestration v2 provider switching", () => {
     "live",
     "legacy",
     "raw-error",
+    "sharing-input",
+    "sharing-raw-input",
+    "sharing-legacy",
+    "sharing-namespace",
     "other-error",
     "repaired-native",
     "background",
-  ] as const)("recovers invalid encrypted Codex history on the next prompt: %s", (scenario) =>
+  ] as const)("recovers rejected Codex history on the next prompt: %s", (scenario) =>
     Effect.scoped(
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("codex-rejected-history");
@@ -1735,11 +1739,39 @@ describe("orchestration v2 provider switching", () => {
         const rejectedNativeThreads = yield* Ref.make<ReadonlySet<string>>(new Set());
         const pendingBackgroundWork = yield* Ref.make(false);
         const code =
-          scenario === "raw-error"
+          scenario === "raw-error" || scenario === "sharing-raw-input"
             ? "other"
             : scenario === "other-error"
               ? "serverOverloaded"
-              : "invalid_encrypted_content";
+              : scenario === "sharing-input" ||
+                  scenario === "sharing-legacy" ||
+                  scenario === "sharing-namespace"
+                ? "subscription_sharing_unsupported_capability"
+                : "invalid_encrypted_content";
+        const message =
+          scenario === "raw-error"
+            ? JSON.stringify({
+                error: {
+                  code: "invalid_encrypted_content",
+                  message: "Encrypted content could not be verified",
+                },
+              })
+            : scenario === "sharing-raw-input"
+              ? JSON.stringify({
+                  error: {
+                    code: "subscription_sharing_unsupported_capability",
+                    param: "input",
+                    message:
+                      "User subscription sharing currently supports only text, image, and file messages. Remove unsupported input items or use an API key instead.",
+                  },
+                })
+              : scenario === "sharing-input"
+                ? "Codex sent an input item that ChatGPT sharing does not support. Send another message to continue in a fresh session with the visible conversation history, or use another provider."
+                : scenario === "sharing-legacy"
+                  ? "Codex used a feature that ChatGPT sharing does not support. Use another provider for this request."
+                  : scenario === "sharing-namespace"
+                    ? "Codex sent a tool namespace that ChatGPT sharing does not support. Use another provider for this request."
+                    : "Encrypted content could not be verified";
         const registry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
             instanceId: CODEX_MODEL_SELECTION.instanceId,
@@ -1755,15 +1787,7 @@ describe("orchestration v2 provider switching", () => {
             failedRunOrdinals: new Set([2]),
             failure: makeProviderFailure({
               code,
-              message:
-                scenario === "raw-error"
-                  ? JSON.stringify({
-                      error: {
-                        code: "invalid_encrypted_content",
-                        message: "Encrypted content could not be verified",
-                      },
-                    })
-                  : "Encrypted content could not be verified",
+              message,
               class: "provider_error",
             }),
             responseByRunOrdinal: { 1: "BASELINE_OK", 3: "RECOVERY_OK", 4: "FOLLOWUP_OK" },
@@ -1873,7 +1897,11 @@ describe("orchestration v2 provider switching", () => {
             assert.lengthOf(recovered.contextHandoffs, 0);
             return;
           }
-          if (scenario === "other-error" || scenario === "background") {
+          if (
+            scenario === "other-error" ||
+            scenario === "sharing-namespace" ||
+            scenario === "background"
+          ) {
             assert.equal(recovered.runs.at(-1)?.status, "failed");
             assert.equal(yield* Ref.get(generation), 1);
             assert.lengthOf(yield* Ref.get(capturedTurns), scenario === "background" ? 2 : 3);
