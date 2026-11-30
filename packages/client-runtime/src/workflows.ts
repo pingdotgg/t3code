@@ -1015,7 +1015,7 @@ export function workflowOneLine(text: string): string {
   let indented: string | undefined;
   const line =
     text
-      .split("\n")
+      .split(/\r\n?|\n/)
       .find((candidate) => {
         const quote = /^(?: {0,3}>[ \t]?)+/.exec(candidate)?.[0] ?? "";
         const quoteDepth = quote.replace(/[^>]/g, "").length;
@@ -1026,7 +1026,7 @@ export function workflowOneLine(text: string): string {
           if (
             quoteDepth === fenceQuoteDepth &&
             marker?.startsWith(fence) &&
-            /^[ \t]*\r?$/.test(rest ?? "")
+            /^[ \t]*$/.test(rest ?? "")
           ) {
             fence = null;
           }
@@ -1039,7 +1039,7 @@ export function workflowOneLine(text: string): string {
         }
         if (
           /^\s*$/.test(content) ||
-          /^ {0,3}#{1,6}(?:[ \t]|\r?$)/.test(content) ||
+          /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
           /^[ \t]*\|/.test(candidate)
         )
           return false;
@@ -1057,7 +1057,12 @@ export function workflowOneLine(text: string): string {
     .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`);
   const plain = stripMarkdownLinks(stripped)
     .replace(/(?<![\p{L}\p{M}\p{N}_/])(__|_)(\S(?:.*?\S)?)\1(?![\p{L}\p{M}\p{N}_/])/gu, "$2")
-    .replace(/(\*\*|\*)(\S(?:.*?\S)?)\1/g, "$2")
+    // A glob star is not an emphasis delimiter: none opens beside a path separator or as `*.ext`,
+    // and none closes after a separator, so `src/**/*.ts` and `*.ts,*.tsx` stay as written.
+    .replace(
+      /(?<![/\\*])(?!\*\.[\p{L}\p{N}_{*])(\*{1,3})(?![*/])(\S(?:.*?\S)??)(?<![/\\*])\1(?!\*)/gu,
+      "$2",
+    )
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
   const end = plain.search(/[.!?](\s|$)/);
   return end === -1 ? plain : plain.slice(0, end + 1);

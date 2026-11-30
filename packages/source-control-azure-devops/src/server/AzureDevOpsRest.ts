@@ -41,6 +41,8 @@ const decodeAccessToken = Schema.decodeEffect(AccessTokenJson);
 interface HeldToken {
   readonly token: string;
   readonly renewAt: number;
+  readonly generation: number;
+  readonly accountGeneration: number;
 }
 
 /**
@@ -77,12 +79,12 @@ const make = Effect.gen(function* () {
   const credentials = yield* AzureDevOpsCredentials.AzureDevOpsCredentials;
   const tokenLock = yield* Semaphore.make(1);
   let held: HeldToken | null = null;
+  let bearerGeneration = 0;
   let tokenRetryAt = 0;
-  // Per organization, the credential it refused: a saved token, or null for the az login. A
-  // corrected token is tried at once; the one refused waits out the window.
+  // Per organization, remember which saved PAT or bearer generation was refused.
   const refusals = new Map<
     string,
-    { readonly until: number; readonly by: Redacted.Redacted<string> | null }
+    { readonly until: number; readonly by: Redacted.Redacted<string> | number }
   >();
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
@@ -104,7 +106,7 @@ const make = Effect.gen(function* () {
         held = null;
         tokenRetryAt = 0;
         for (const [organization, refusal] of refusals) {
-          if (refusal.by === null) refusals.delete(organization);
+          if (typeof refusal.by === "number") refusals.delete(organization);
         }
       }
       profileVersion = version;
@@ -137,21 +139,30 @@ const make = Effect.gen(function* () {
   const token = Effect.fn("AzureDevOpsRest.token")(function* (cwd: string) {
     return yield* tokenLock.withPermit(
       Effect.gen(function* () {
+        yield* followAccount;
         const now = yield* Clock.currentTimeMillis;
-        if (held !== null && now < held.renewAt) return Option.some(held.token);
-        if (now < tokenRetryAt) return Option.none<string>();
+        if (held !== null && now < held.renewAt) return Option.some(held);
+        if (now < tokenRetryAt) return Option.none<HeldToken>();
         const issued = yield* issueToken(cwd);
         if (Option.isNone(issued)) {
           held = null;
           tokenRetryAt = now + TOKEN_RETRY_MS;
-          return Option.none<string>();
+          return Option.none<HeldToken>();
         }
         const expiresAt =
           issued.value.expires_on === undefined
             ? now + 30 * 60_000
             : issued.value.expires_on * 1000;
-        held = { token: issued.value.accessToken, renewAt: expiresAt - TOKEN_RENEW_MARGIN_MS };
-        return Option.some(held.token);
+        const value = issued.value.accessToken;
+        // az may return the same cached bearer when asked to renew it.
+        const generation = held?.token === value ? held.generation : ++bearerGeneration;
+        held = {
+          token: value,
+          renewAt: expiresAt - TOKEN_RENEW_MARGIN_MS,
+          generation,
+          accountGeneration,
+        };
+        return Option.some(held);
       }),
     );
   });
@@ -171,28 +182,31 @@ const make = Effect.gen(function* () {
       }
       const saved = yield* credentials.savedToken(url.href).pipe(Effect.option);
       if (Option.isNone(saved)) return Option.none();
-      const credential = Option.getOrNull(saved.value);
-      const generation =
-        credential === null
-          ? yield* tokenLock.withPermit(Effect.map(followAccount, () => accountGeneration))
-          : null;
+      const access = Option.isSome(saved.value)
+        ? Option.some({ kind: "pat", token: saved.value.value } as const)
+        : yield* token(input.cwd).pipe(
+            Effect.map(Option.map((bearer) => ({ kind: "bearer", bearer }) as const)),
+          );
+      if (access._tag === "None") return Option.none();
+      const credential = access.value;
+      const refusedBy = credential.kind === "pat" ? credential.token : credential.bearer.generation;
       const refusal = refusals.get(organization);
       if (refusal !== undefined) {
         const same =
-          refusal.by === null || credential === null
-            ? refusal.by === credential
-            : Redacted.value(refusal.by) === Redacted.value(credential);
+          typeof refusal.by === "number" || typeof refusedBy === "number"
+            ? refusal.by === refusedBy
+            : Redacted.value(refusal.by) === Redacted.value(refusedBy);
         if (same) return Option.none();
         refusals.delete(organization);
       }
-      const authorize = Option.isSome(saved.value)
-        ? Option.some(HttpClientRequest.basicAuth("", Redacted.value(saved.value.value)))
-        : Option.map(yield* token(input.cwd), (bearer) => HttpClientRequest.bearerToken(bearer));
-      if (Option.isNone(authorize)) return Option.none();
+      const authorize =
+        credential.kind === "pat"
+          ? HttpClientRequest.basicAuth("", Redacted.value(credential.token))
+          : HttpClientRequest.bearerToken(credential.bearer.token);
 
       url.searchParams.set("api-version", input.apiVersion ?? REST_API_VERSION);
       const request = HttpClientRequest.get(url.toString()).pipe(
-        authorize.value,
+        authorize,
         HttpClientRequest.acceptJson,
       );
       const result = yield* httpClient.execute(request).pipe(
@@ -202,8 +216,12 @@ const make = Effect.gen(function* () {
           if (response.status === 401 || (response.status < 300 && !json)) {
             return Clock.currentTimeMillis.pipe(
               Effect.map((at) => {
-                if (generation === null || generation === accountGeneration) {
-                  refusals.set(organization, { until: at + ORGANIZATION_RETRY_MS, by: credential });
+                if (
+                  credential.kind === "pat" ||
+                  (credential.bearer.accountGeneration === accountGeneration &&
+                    credential.bearer.generation === held?.generation)
+                ) {
+                  refusals.set(organization, { until: at + ORGANIZATION_RETRY_MS, by: refusedBy });
                 }
                 return Option.none<string>();
               }),
@@ -227,9 +245,9 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => Option.none<string>()),
       );
       // An account can change while the request or its body is in flight, without another read.
-      if (generation === null) return result;
+      if (credential.kind === "pat") return result;
       yield* tokenLock.withPermit(followAccount);
-      return generation === accountGeneration ? result : Option.none();
+      return credential.bearer.accountGeneration === accountGeneration ? result : Option.none();
     },
   );
 

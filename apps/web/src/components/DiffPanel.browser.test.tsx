@@ -534,8 +534,9 @@ it.each([
     .toHaveAttribute("aria-expanded", "true");
 });
 
-it("opens a file from a tool call's diff by the path its agent recorded", async () => {
+it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
   using context = setup("origin/orphan");
+  state.diffFilesCollapsed = true;
   // A local thread in a project that is the repository's apps/web folder.
   state.thread = { ...state.thread!, worktreePath: null };
   state.project = { workspaceRoot: "/repo/apps/web", repositoryIdentity: { rootPath: "/repo" } };
@@ -561,10 +562,48 @@ it("opens a file from a tool call's diff by the path its agent recorded", async 
       </div>
     </RegistryContext.Provider>,
   );
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
   await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
   await vi.waitFor(() =>
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
     ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
   );
+});
+
+it("filters base-ref dropdown rows against the search query", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
+  const searchInput = page.getByPlaceholder("Search refs...");
+  const automaticOption = page.getByRole("option", { name: "Automatic", exact: true });
+  const mainOption = page.getByRole("option", { name: "main", exact: true });
+  const remoteOption = page.getByRole("option", { name: /origin\/orphan/ });
+
+  await expect.element(automaticOption).toBeVisible();
+  await expect.element(mainOption).toBeVisible();
+  await expect.element(remoteOption).toBeVisible();
+
+  await userEvent.fill(searchInput, "zzz-no-match");
+  await expect.element(page.getByText("No matching refs.", { exact: true })).toBeVisible();
+  await expect.element(automaticOption).not.toBeInTheDocument();
+  await expect.element(mainOption).not.toBeInTheDocument();
+  await expect.element(remoteOption).not.toBeInTheDocument();
+
+  await userEvent.fill(searchInput, "main");
+  await expect.element(mainOption).toBeVisible();
+  await expect.element(automaticOption).not.toBeInTheDocument();
+  await expect.element(remoteOption).not.toBeInTheDocument();
+
+  await userEvent.clear(searchInput);
+  await expect.element(automaticOption).toBeVisible();
+  await expect.element(mainOption).toBeVisible();
+  await expect.element(remoteOption).toBeVisible();
 });

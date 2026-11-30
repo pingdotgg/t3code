@@ -14,6 +14,7 @@ import * as NodePath from "node:path";
 import {
   NonNegativeInt,
   TrimmedNonEmptyString,
+  trimAsciiWhitespace,
   type SourceControlRepositoryVisibility,
   type VcsError,
   type VcsProcessExitFailureKind,
@@ -356,7 +357,7 @@ const RawAzureDevOpsProjectSchema = Schema.Struct({
 });
 
 function normalizeDefaultBranch(value: string | null | undefined): string | null {
-  const trimmed = value?.trim().replace(/^refs\/heads\//, "") ?? "";
+  const trimmed = trimAsciiWhitespace(value ?? "").replace(/^refs\/heads\//, "");
   return trimmed.length > 0 ? trimmed : null;
 }
 
@@ -461,7 +462,7 @@ const isAzCandidate = (url: string): boolean => {
   const scheme = /^([a-z][a-z0-9+.-]*):/.exec(lower)?.[1] ?? "";
   const rest = scheme.length === 0 ? lower : lower.slice(scheme.length + 1);
   const authority = rest.startsWith("//") ? (/^\/\/([^/?#]*)/.exec(rest)?.[1] ?? "") : null;
-  if (authority === "github.com") return false;
+  if (URL.parse(lower)?.hostname === "github.com") return false;
   const path =
     (authority === null ? rest : rest.slice(authority.length + 2)).split(/[?#]/)[0] ?? "";
   return path.includes("/_git/") || path.includes("/_ssh/") || scheme === "ssh";
@@ -474,7 +475,7 @@ function scopeFromRemoteUrl(remote: string) {
       remote.includes("://") ? remote : scp ? `ssh://${scp[1]}/${scp[2]}` : remote,
     );
     const legacy = url.hostname.endsWith(".visualstudio.com");
-    const parts = url.pathname.replace(/\/$/u, "").slice(1).split("/").map(decodeURIComponent);
+    const parts = url.pathname.slice(1).replace(/\/+$/u, "").split("/").map(decodeURIComponent);
     let organization: string | undefined;
     if (
       url.protocol === "ssh:" &&

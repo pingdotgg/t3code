@@ -120,6 +120,31 @@ it.effect("leaves an organization that refuses the token to az, and only that on
   }).pipe(Effect.provide(layer));
 });
 
+it.effect.each(["new", "old"])("rechecks a refusal after renewal with the %s bearer", (renewed) => {
+  let issued = 0;
+  const { execute, layer, read, run } = setup({
+    issue: () =>
+      Effect.sync(() => (++issued === 1 ? tokenJson("old", 3600) : tokenJson(renewed, 7200))),
+    respond: (request) =>
+      request.url.includes("/acme/") && request.headers.authorization === "Bearer old"
+        ? new Response(null, { status: 401 })
+        : ok({ value: [] }),
+  });
+  return Effect.gen(function* () {
+    yield* TestClock.adjust("3299 seconds");
+    assert.isTrue(Option.isNone(yield* read(ACME)));
+    assert.isTrue(Option.isNone(yield* read(ACME)));
+    expect(execute).toHaveBeenCalledTimes(1);
+
+    // Renew in another organization while Acme's refusal is still in its retry window.
+    yield* TestClock.adjust("1 second");
+    assert.isTrue(Option.isSome(yield* read(GLOBEX)));
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(Option.isSome(yield* read(ACME))).toBe(renewed === "new");
+    expect(execute).toHaveBeenCalledTimes(renewed === "new" ? 3 : 2);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("takes a sign-in page in place of JSON as a refusal", () => {
   const { execute, layer, read } = setup({
     respond: () =>
