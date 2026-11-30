@@ -20161,6 +20161,49 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("bounds a model change the live CLI never answers before a message turn starts", () =>
+    Effect.gen(function* () {
+      const setModelStarted = yield* Deferred.make<void>();
+      const harness = yield* makeWakeHarnessWithOptions({
+        setModel: () =>
+          Deferred.succeed(setModelStarted, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      const now = yield* DateTime.now;
+      const turn = (ordinal: number, model: string) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-claude-unanswered-model-switch:${ordinal}`),
+          text: `Request ${ordinal}`,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          modelSelection: { instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID, model },
+        });
+      yield* harness.runtime.startTurn(turn(1, "claude-opus-5-5"));
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      const secondTurn = yield* harness.runtime
+        .startTurn(turn(2, "claude-sonnet-4-6"))
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(setModelStarted);
+      yield* TestClock.adjust("1 minute");
+
+      // Fails or starts the turn: either way the thread is no longer wedged.
+      yield* Fiber.await(secondTurn);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("does not count the echo of a live model switch as background work", () =>
     Effect.gen(function* () {
       const idleUserFrame = (uuid: string, content: string, isReplay: boolean) =>
