@@ -1,7 +1,7 @@
 import type { KinCacheDailyResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { kinCacheDayLine, previousKinDay } from "./kinCacheDaily.ts";
+import { kinCacheDayBreakdown, kinCacheDayLine, previousKinDay } from "./kinCacheDaily.ts";
 
 const tokens = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
 const upkeep = { count: 0, failedOrWithoutUsage: 0, tokens, budgetUnits: 0, costUsd: 0 };
@@ -132,6 +132,82 @@ describe("kinCacheDayLine", () => {
   ])("$name", ({ day, figure, text }) => {
     // Parts join with a no-break space before the dot, so a wrap never starts a line with it.
     expect(kinCacheDayLine(day, figure).text).toBe(text.replaceAll(" · ", "\u00a0· "));
+  });
+});
+
+type Wake = NonNullable<KinCacheDailyResult["byWake"]>[number];
+const wake = (kind: string, patch: Partial<Wake> = {}): Wake => ({
+  kind,
+  turns: 4,
+  carried: 3,
+  fresh: 1,
+  postedNothing: 0,
+  tokens: { input: 100, cacheRead: 900, cacheWrite: 0, output: 50 },
+  costUsd: 0.2,
+  ...patch,
+});
+const road = (kind: "helpers" | "dream", threads: number, costUsd: number | null) => ({
+  kind,
+  threads,
+  tokens: { input: 300, cacheRead: 600, cacheWrite: 100, output: 20 },
+  costUsd,
+});
+
+describe("kinCacheDayBreakdown", () => {
+  it("lists each kind by cost, most expensive first, then the helpers and the nightly pass", () => {
+    const day = figure({
+      byWake: [
+        wake("chat.message", { turns: 18, costUsd: 1.62, postedNothing: 2 }),
+        wake("pulse.check_in", { turns: 0, costUsd: 0 }),
+        wake("github.review", { turns: 3, costUsd: 2.1 }),
+        wake("pulse.outside", { turns: 1, costUsd: 0.0004, postedNothing: 1 }),
+        wake("deferral.due", {
+          turns: 2,
+          costUsd: null,
+          tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+        }),
+      ],
+      otherRoads: [road("helpers", 3, 0.95), road("dream", 0, 0), road("dream", 1, 1.4)],
+    });
+    expect(kinCacheDayBreakdown(day).map((row) => row.text)).toEqual(
+      [
+        "GitHub reviews: 3 turns · about $2.10 · 90% of input read from cache",
+        "Chat messages: 18 turns · about $1.62 · 90% of input read from cache · 2 posted nothing",
+        "Mail arrivals: 1 turn · under $0.001 · 90% of input read from cache · 1 posted nothing",
+        "Reminders and follow-ups: 2 turns · cost not available · cache share not available",
+        "Nightly memory pass: 1 run · about $1.40 · 60% of input read from cache",
+        "Coding helpers: 3 runs · about $0.95 · 60% of input read from cache",
+      ].map((text) => text.replaceAll(" · ", "\u00a0· ")),
+    );
+  });
+
+  it("an unknown kind reads as other work, folded into one row and unpriced if any part is", () => {
+    const rows = kinCacheDayBreakdown(
+      figure({
+        byWake: [
+          wake("unknown", { turns: 1, costUsd: 0.1 }),
+          wake("calendar.moved", { turns: 2, costUsd: 0.3, postedNothing: 2 }),
+          wake("github", { turns: 1, costUsd: 0.05 }),
+          wake("tomorrow", { turns: 1, costUsd: null }),
+        ],
+      }),
+    );
+    expect(rows.map((row) => row.text)).toEqual(
+      [
+        "Other GitHub events: 1 turn · about $0.05 · 90% of input read from cache",
+        "Other work: 4 turns · cost not available · 90% of input read from cache · 2 posted nothing",
+      ].map((text) => text.replaceAll(" · ", "\u00a0· ")),
+    );
+  });
+
+  it("a server without the split, or a day with nothing in it, adds nothing and keeps the line", () => {
+    const quiet = figure({
+      byWake: [wake("chat.message", { turns: 0 })],
+      otherRoads: [road("helpers", 0, 0), road("dream", 0, 0)],
+    });
+    expect(kinCacheDayBreakdown(figure())).toEqual([]);
+    expect(kinCacheDayBreakdown(quiet)).toEqual([]);
+    expect(kinCacheDayLine("today", quiet)).toEqual(kinCacheDayLine("today", figure()));
   });
 });
 

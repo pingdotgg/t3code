@@ -18,7 +18,9 @@ Select a model under **Breakdown** to see its trend, cache hit rate, and cost pe
 On a Kin host, the owner also sees two lines at the top of **Usage**: the share of Kin's agent input
 read from the model's cache, the estimated cost per turn, how many turns started fresh and why, and
 what keeping the cache warm cost. Yesterday is the complete day in the owner's time zone; today is
-still filling.
+still filling. Open **By kind of work** under a day to see what each kind of work cost, such as
+chat messages, check-ins, mail and GitHub events, the coding helpers, and the nightly memory pass,
+most expensive first.
 
 Totals depend on the history available on each server. Grok turns without a saved completed-turn
 record are missing from the totals.
