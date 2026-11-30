@@ -10,7 +10,7 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 
-import { mergeIssueListPage } from "./state/issues.ts";
+import { issueEntryKey, mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
 
@@ -96,16 +96,48 @@ export async function rereadIssuePage(
   load: (cursors: IssueListCursors) => Promise<IssueListResult | { readonly failure: string }>,
 ): Promise<HeldIssuePage> {
   let next = freshIssuePage(page.rereading, page.list);
+  const failedDepth: Record<string, number> = {};
   for (;;) {
     const asked = Object.fromEntries(
       Object.entries(next.nextCursors).filter(
-        ([key]) => (next.depth[key] ?? 0) < (page.depth[key] ?? 0),
+        ([key]) => !(key in failedDepth) && (next.depth[key] ?? 0) < (page.depth[key] ?? 0),
       ),
     );
-    if (Object.keys(asked).length === 0) return next;
-    next = continueIssuePage(next, await load(asked), asked);
-    if (next.moreFailure !== null) return next;
+    if (Object.keys(asked).length === 0) break;
+    const result = await load(asked);
+    const moreErrors = next.moreErrors;
+    next = continueIssuePage(next, result, asked);
+    if ("failure" in result) {
+      for (const key of Object.keys(asked)) failedDepth[key] = page.depth[key]!;
+      break;
+    }
+    if (result.errors.length > 0) {
+      // A failed scope returns its input cursor. Other scopes can still advance.
+      const failed = Object.keys(asked).filter((key) => result.nextCursors[key] === asked[key]);
+      for (const key of failed) failedDepth[key] = page.depth[key]!;
+      next = {
+        ...next,
+        moreErrors: [...moreErrors, { asked: failed, errors: result.errors }],
+      };
+    }
   }
+  if (next.moreFailure === null && next.moreErrors.length === 0) return next;
+
+  const refreshedKeys = new Set([...page.answer.entries, ...next.entries].map(issueEntryKey));
+  const failedProjects = new Set(
+    next.moreErrors.flatMap(({ errors }) => errors.map((e) => e.projectId)),
+  );
+  const retained = page.entries.filter(
+    (entry) =>
+      !refreshedKeys.has(issueEntryKey(entry)) &&
+      (next.moreFailure !== null || failedProjects.has(entry.projectId)),
+  );
+  return {
+    ...next,
+    entries: mergeIssueListPage(next.entries, retained),
+    depth: { ...next.depth, ...failedDepth },
+    moreFailed: true,
+  };
 }
 
 /**
