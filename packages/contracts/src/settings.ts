@@ -2149,8 +2149,10 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
-    // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    // Saving a script or a file manager command is choosing a command for the host to run.
+    ...(carriesProjectScripts(patch) || (patch.fileManagerCommand ?? "") !== ""
+      ? [AuthOrchestrationOperateScope]
+      : []),
   ];
 }
 

@@ -61,8 +61,6 @@ interface EditorLaunch {
   readonly args: ReadonlyArray<string>;
   readonly detached?: boolean;
   readonly waitForExit?: boolean;
-  /** Ask the session's FileManager1 service to select the target before launching this. */
-  readonly revealOverDbus?: boolean;
 }
 
 interface FileManagerSetting {
@@ -672,8 +670,6 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
         env,
       )),
       target,
-      // A detected app defers to the session's FileManager1 service; a chosen one is final.
-      revealOverDbus: platform === "linux" && fileManager.choice.source !== "setting",
     };
   }
 
@@ -940,7 +936,8 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
     const platform = yield* HostProcess.Platform;
     if (
       platform === "linux" &&
-      (launch.command === "xdg-open" || launch.revealOverDbus === true) &&
+      // FileManager1 may belong to any installed app, so only the xdg default defers to it.
+      launch.command === "xdg-open" &&
       (yield* tryRevealLinuxItem(launch.target))
     ) {
       return;

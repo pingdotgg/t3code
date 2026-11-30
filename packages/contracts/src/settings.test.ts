@@ -17,6 +17,7 @@ import {
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -511,6 +512,21 @@ describe("requiredScopesForProjectMutation", () => {
         scripts: [],
       }),
     ).toEqual(["orchestration:operate", "settings:write"]);
+  });
+});
+
+describe("requiredScopesForServerSettingsPatch", () => {
+  it("needs operate authority to choose a file manager command, not to clear it", () => {
+    expect(requiredScopesForServerSettingsPatch({ fileManagerCommand: "flea" })).toEqual([
+      "settings:write",
+      "orchestration:operate",
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ fileManagerCommand: "" })).toEqual([
+      "settings:write",
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ fileManagerRunsInTerminal: true })).toEqual([
+      "settings:write",
+    ]);
   });
 });
 

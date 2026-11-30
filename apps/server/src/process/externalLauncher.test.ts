@@ -1807,7 +1807,7 @@ it.effect.skipIf(windowsHost)(
         path.join(home, ".config", "hypr", "bindings.conf"),
         "$fileManager = uwsm app -- flea\nbind = SUPER, F, exec, $fileManager\n",
       );
-      yield* stubCommands(binDir, ["xdg-open", "xdg-mime", "foot", "flea"]);
+      yield* stubCommands(binDir, ["xdg-open", "xdg-mime", "gdbus", "foot", "flea"]);
       const folder = "/home/t3/Synced Folder/Проект ü";
       const spawned: ChildProcess.StandardCommand[] = [];
       const result = yield* openWithFileManager(
@@ -1826,6 +1826,28 @@ it.effect.skipIf(windowsHost)(
       const launches = spawned.filter((command) => command.command !== "xdg-mime");
       assert.deepEqual(
         launches.map((command) => [command.command, ...command.args]),
+        [["flea", folder]],
+      );
+
+      // FileManager1 may be another app's, so revealing in flea opens the parent in flea.
+      const file = `${folder}/out file.pdf`;
+      const revealed: ChildProcess.StandardCommand[] = [];
+      yield* openWithFileManager(
+        layerTest({
+          platform: "linux",
+          env: { PATH: binDir, HOME: home, WAYLAND_DISPLAY: "wayland-1" },
+          existingPaths: [file],
+          onSpawn: (command) => revealed.push(command),
+          spawnResult: (command) =>
+            command.command === "xdg-mime" ? { stdout: "foot.desktop\n" } : undefined,
+        }),
+        file,
+        true,
+      );
+      assert.deepEqual(
+        revealed
+          .filter((command) => command.command !== "xdg-mime")
+          .map((command) => [command.command, ...command.args]),
         [["flea", folder]],
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

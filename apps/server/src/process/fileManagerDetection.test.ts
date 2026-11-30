@@ -91,6 +91,36 @@ it.effect("reads the file manager Omarchy's Lua binds launch after an unbind", (
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("unbinds keys spelled through a modifier variable", () =>
+  Effect.gen(function* () {
+    const config = yield* hyprlandIn({
+      ".config/hypr/hyprland.conf": [
+        "$mainMod = SUPER",
+        "bindd = $mainMod SHIFT, F, File manager, exec, nautilus",
+        "unbind = SUPER SHIFT, F",
+        "bindd = SUPER SHIFT, F, File manager, exec, flea",
+      ].join("\n"),
+    });
+    assert.ok(config);
+    assert.deepEqual(hyprlandFileManager(config)?.argv, ["flea"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("ignores commented-out Lua binds and unbinds", () =>
+  Effect.gen(function* () {
+    const config = yield* hyprlandIn({
+      ".config/hypr/bindings.lua": [
+        `-- o.bind("SUPER + SHIFT + F", "File manager", { launch = "thunar" })`,
+        `--[[ o.bind("SUPER + SHIFT + F", "File manager", { launch = "dolphin" }) ]]`,
+        `o.bind("SUPER + SHIFT + F", "File manager", { launch = "uwsm-app -- flea --gui" }) -- mine`,
+        `-- hl.unbind("SUPER + SHIFT + F")`,
+      ].join("\n"),
+    });
+    assert.ok(config);
+    assert.deepEqual(hyprlandFileManager(config)?.argv, ["flea", "--gui"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("never takes a bare terminal from a file manager bind", () =>
   Effect.gen(function* () {
     const config = yield* hyprlandIn({

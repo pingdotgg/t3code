@@ -276,16 +276,17 @@ export const readHyprlandConfig = Effect.fn("fileManagerDetection.readHyprlandCo
   const visited = new Set<string>();
   let found = false;
 
+  // `$mainMod, E` and `SUPER, E` name the same keys once variables resolve.
   const addBind = (keys: string, description: string | undefined, rawCommand: string) => {
     binds.push({
-      keys: normalizeKeys(keys),
+      keys: normalizeKeys(substituteVariables(keys, variables)),
       description,
       rawCommand,
       command: substituteVariables(rawCommand, variables),
     });
   };
   const unbind = (keys: string) => {
-    const normalized = normalizeKeys(keys);
+    const normalized = normalizeKeys(substituteVariables(keys, variables));
     for (let index = binds.length - 1; index >= 0; index -= 1) {
       if (binds[index]!.keys === normalized) binds.splice(index, 1);
     }
@@ -364,7 +365,7 @@ export const readHyprlandConfig = Effect.fn("fileManagerDetection.readHyprlandCo
     const content = yield* read(path.join(configDir, entry));
     if (content === undefined) continue;
     found = true;
-    for (const match of content.matchAll(luaCall)) {
+    for (const match of stripLuaComments(content).matchAll(luaCall)) {
       const [, call, , keys = "", , description, , command] = match;
       if (call === "unbind") unbind(keys);
       else if (command !== undefined) addBind(keys, description, command);
@@ -373,6 +374,33 @@ export const readHyprlandConfig = Effect.fn("fileManagerDetection.readHyprlandCo
 
   return found ? { binds, variables } : undefined;
 });
+
+/** Drops `--` and `--[[ ]]` comments, leaving quoted strings such as `"uwsm-app -- x"` intact. */
+function stripLuaComments(source: string): string {
+  let output = "";
+  let quote: "'" | '"' | null = null;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]!;
+    if (quote !== null) {
+      output += char;
+      if (char === "\\") output += source[(index += 1)] ?? "";
+      else if (char === quote || char === "\n") quote = null;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      output += char;
+    } else if (source.startsWith("--", index)) {
+      const block = /^--\[(=*)\[/.exec(source.slice(index, index + 64));
+      const end = block ? source.indexOf(`]${block[1]}]`, index) : source.indexOf("\n", index);
+      if (end < 0) break;
+      index = block ? end + block[1]!.length + 1 : end - 1;
+    } else {
+      output += char;
+    }
+  }
+  return output;
+}
 
 const FILE_MANAGER_DESCRIPTION = /\bfile\s*manager\b/i;
 
