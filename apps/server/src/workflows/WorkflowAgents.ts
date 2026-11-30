@@ -71,6 +71,11 @@ export const launchOnContinue = new WorkflowAgentError({
 export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
 
+export interface InterruptOptions {
+  /** A durable cancellation stop is retried by the worker. */
+  readonly singleAttempt?: boolean;
+}
+
 /** Where agent steps run. The server implements it with threads; tests stand in for it. */
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
@@ -106,14 +111,17 @@ export class WorkflowAgents extends Context.Service<
       options?: { readonly quiet?: Duration.Duration | undefined },
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
     /**
-     * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
-     * to stop: the turn had already ended.
+     * Interrupt the requested turn, or the thread's current turn if no ID is given.
+     * Returns `ended` when there is nothing to stop.
      */
-    readonly interrupt: (thread: {
-      readonly threadId: string;
-      readonly environment?: string | undefined;
-      /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
-      readonly turnId?: string | undefined;
-    }) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
+    readonly interrupt: (
+      thread: {
+        readonly threadId: string;
+        readonly environment?: string | undefined;
+        /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
+        readonly turnId?: string | undefined;
+      },
+      options?: InterruptOptions,
+    ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
   }
 >()("t3/workflows/WorkflowAgents") {}

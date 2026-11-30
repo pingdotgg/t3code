@@ -192,11 +192,19 @@ export const stopPendingTurn = (
   interrupt: WorkflowAgents["Service"]["interrupt"],
   turn: WorkflowStore.PendingTurnStop,
 ) =>
-  interrupt({
-    threadId: turn.thread_id,
-    ...(turn.environment_id === null ? {} : { environment: turn.environment_id }),
-    turnId: turn.turn_id,
-  }).pipe(Effect.timeout("10 seconds"), Effect.andThen(store.turnStopped(turn)), Effect.ignore);
+  store
+    .tryTurnStop(
+      turn,
+      interrupt(
+        {
+          threadId: turn.thread_id,
+          ...(turn.environment_id === null ? {} : { environment: turn.environment_id }),
+          turnId: turn.turn_id,
+        },
+        { singleAttempt: true },
+      ).pipe(Effect.timeout("10 seconds")),
+    )
+    .pipe(Effect.ignore);
 
 const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   name: string,

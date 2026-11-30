@@ -369,7 +369,11 @@ export class WorkflowStore extends Context.Service<
       turnId: string,
     ) => Effect.Effect<PendingTurnStop | undefined>;
     readonly pendingTurnStops: Effect.Effect<ReadonlyArray<PendingTurnStop>>;
-    readonly turnStopped: (turn: PendingTurnStop) => Effect.Effect<void>;
+    /** Owns a pending stop through the attempt and removes it only on success. */
+    readonly tryTurnStop: <A, E>(
+      turn: PendingTurnStop,
+      attempt: Effect.Effect<A, E>,
+    ) => Effect.Effect<void, E>;
     readonly waitAt: (address: SignalAddress) => Effect.Effect<WaitRow | undefined>;
     /** Every open wait on `key`, in one workflow or in all of them. */
     readonly waitsOn: (
@@ -500,6 +504,7 @@ export interface PlaceRow {
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.unbounded<string>();
+  const stoppingTurns = new Set<string>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
@@ -1293,12 +1298,32 @@ export const make = Effect.gen(function* () {
       },
     ),
     pendingTurnStops: sql<PendingTurnStop>`SELECT * FROM workflow_turn_stops`.pipe(Effect.orDie),
-    turnStopped: Effect.fn("WorkflowStore.turnStopped")(function* (turn) {
-      yield* sql`
-        DELETE FROM workflow_turn_stops
-        WHERE run_id = ${turn.run_id} AND step_name = ${turn.step_name} AND turn_id = ${turn.turn_id}
-      `.pipe(Effect.orDie);
-    }),
+    tryTurnStop: (turn, attempt) => {
+      const key = JSON.stringify([turn.run_id, turn.step_name, turn.turn_id]);
+      const match = sql`run_id = ${turn.run_id} AND step_name = ${turn.step_name} AND turn_id = ${turn.turn_id}`;
+      return Effect.acquireUseRelease(
+        Effect.sync(() => {
+          if (stoppingTurns.has(key)) return false;
+          stoppingTurns.add(key);
+          return true;
+        }),
+        (claimed) =>
+          Effect.gen(function* () {
+            if (!claimed) return;
+            // A worker batch may still hold a row that another attempt already removed.
+            const rows = yield* sql`SELECT 1 FROM workflow_turn_stops WHERE ${match}`.pipe(
+              Effect.orDie,
+            );
+            if (rows.length === 0) return;
+            yield* attempt;
+            yield* sql`DELETE FROM workflow_turn_stops WHERE ${match}`.pipe(Effect.orDie);
+          }),
+        (claimed) =>
+          Effect.sync(() => {
+            if (claimed) stoppingTurns.delete(key);
+          }),
+      );
+    },
     waitAt: Effect.fn("WorkflowStore.waitAt")(function* (address) {
       const rows = yield* (
         "runId" in address

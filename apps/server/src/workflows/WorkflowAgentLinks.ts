@@ -25,6 +25,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import {
   type AgentResult,
   type AgentTurn,
+  type InterruptOptions,
   isProjectPath,
   launchOnContinue,
   WorkflowAgentError,
@@ -332,12 +333,26 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const interrupt = (threadId: string, environment: string, runId?: string) =>
-    callOnce(environment, "t3_thread_interrupt", OrchestratorMcpThreadInterruptResult, {
-      threadId,
-      ...(runId === undefined ? {} : { runId }),
-      reason: "Its workflow run was cancelled",
-    }).pipe(
+  const interrupt = (
+    threadId: string,
+    environment: string,
+    runId?: string,
+    options?: InterruptOptions,
+  ) => {
+    const attempt = callOnce(
+      environment,
+      "t3_thread_interrupt",
+      OrchestratorMcpThreadInterruptResult,
+      {
+        threadId,
+        ...(runId === undefined ? {} : { runId }),
+        reason: "Its workflow run was cancelled",
+      },
+    );
+    const stopping = options?.singleAttempt
+      ? attempt
+      : attempt.pipe(Effect.retry({ ...retried, while: (error) => !isFinal(error) }));
+    return stopping.pipe(
       Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",
       ),
@@ -347,6 +362,7 @@ export const make = Effect.gen(function* () {
           : Effect.fail(agentError(environment, "t3_thread_interrupt", error)),
       ),
     );
+  };
 
   return { start, result, interrupt };
 });
