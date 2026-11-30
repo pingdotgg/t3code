@@ -1393,6 +1393,15 @@ export class FakeGitHub {
             .map((comment) => this.commentJson(comment)),
         );
       }
+      if (method === "GET" && rest === "actions/permissions") {
+        const entry = this.world.repos.find(
+          (one) => one.full_name.toLowerCase() === repo.toLowerCase(),
+        );
+        if (entry === undefined) return missing;
+        if (entry.admin === false || this.permissionOf(repo, actor) !== "admin")
+          return { status: 403, headers: {}, body: { message: "Requires repository admin" } };
+        return ok({ enabled: true, allowed_actions: "all" });
+      }
       if (method === "GET" && (found = /^commits\/([^/]+)\/check-runs$/.exec(rest))) {
         const failing = this.world.checks[`${repo.toLowerCase()}@${found[1]}`] ?? [];
         const etag = `"c${failing.length}-${found[1]}"`;

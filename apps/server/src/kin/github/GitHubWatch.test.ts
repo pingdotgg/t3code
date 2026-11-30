@@ -441,6 +441,38 @@ describe("KinGitHubWatch", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("an owner-chat review carries the checks line and posts at that exact head", () => {
+    const { github, layer } = setup();
+    return Effect.gen(function* () {
+      yield* start(github);
+      const number = github.openItem({
+        repo: REPO,
+        pull: true,
+        author: "zoya",
+        association: "MEMBER",
+        title: "Check dispatch totals",
+      });
+      const head = github.world.items[0]!.head_sha;
+      github.setChecks({ repo: REPO, number, failing: ["dispatch"] });
+      const posted = yield* GitHubWatch.ownerGitHubReview(
+        { orgId, agentId: "tech" },
+        { repo: REPO, number, body: "One nit." },
+      );
+      assert.strictEqual(posted?.status, "posted");
+      assert.include(github.world.reviews[0], {
+        commit_id: head,
+        body: signed(
+          `One nit.\n\nChecks at ${head.slice(0, 7)}: 0 passed, 1 failed (dispatch).`,
+          "Tech lead",
+        ),
+      });
+      assert.deepStrictEqual(
+        github.world.calls.filter((call) => call.includes("/check-runs")),
+        [`GET repos/${REPO}/commits/${head}/check-runs`],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("uses the connected login for both the GitHub actor and thread author", () => {
     const { github, layer } = setup();
     return Effect.gen(function* () {
