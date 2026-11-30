@@ -740,6 +740,10 @@ const noiseCommand = Command.make(
       Effect.gen(function* () {
         const a = yield* readMetrics(NodePath.join(dir, "a.json"));
         const b = yield* readMetrics(NodePath.join(dir, "b.json"));
+        if (a.meta.platform !== b.meta.platform)
+          return yield* new MetricsError({
+            message: `${dir}: both calibration files must record the same platform`,
+          });
         const settings = workloadDifferences(a, b, [...WORKLOAD_KEYS, ...PROBE_KEYS]).differ;
         if (a.meta.commit !== b.meta.commit || settings.length > 0)
           return yield* new MetricsError({
