@@ -113,6 +113,11 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
     );
   });
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
+const backgroundRetrySchedule = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+);
 const UNLOAD_THREAD_ATTEMPT_TIMEOUT_MS = 3 * 1000;
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
@@ -1534,11 +1539,7 @@ export const layerWithOptions = (
         });
         return attempt.pipe(
           Effect.retry({
-            schedule: Schedule.exponential("1 second").pipe(
-              Schedule.modifyDelay(({ duration }) =>
-                Effect.succeed(Duration.min(duration, Duration.seconds(30))),
-              ),
-            ),
+            schedule: backgroundRetrySchedule,
           }),
           Effect.delay("1 second"),
           FiberSet.run(releaseRecordRetries),
@@ -4006,11 +4007,7 @@ export const layerWithOptions = (
                       Effect.catch(() =>
                         cleanup.pipe(
                           Effect.retry({
-                            schedule: Schedule.exponential("1 second").pipe(
-                              Schedule.modifyDelay(({ duration }) =>
-                                Effect.succeed(Duration.min(duration, Duration.seconds(30))),
-                              ),
-                            ),
+                            schedule: backgroundRetrySchedule,
                           }),
                           Effect.delay("1 second"),
                           Effect.ignore,
