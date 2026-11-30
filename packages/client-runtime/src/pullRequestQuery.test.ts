@@ -38,6 +38,15 @@ describe("reading qualifiers out of a typed query", () => {
       checks: "failing",
     });
     expect(parsePullRequestQuery("-draft:true").filters).toEqual({ draft: "hide" });
+    expect(
+      ["is:pr is:open is:draft", "-IS:DRAFT", "draft:false is:draft"].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual([
+      { text: "", filters: { draft: "only" } },
+      { text: "", filters: { draft: "hide" } },
+      { text: "", filters: { draft: "only" } },
+    ]);
   });
 
   it("leaves an unknown value and a stray colon as text, and reads an unknown key as a label", () => {
