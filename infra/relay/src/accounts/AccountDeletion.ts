@@ -315,21 +315,25 @@ const make = Effect.gen(function* () {
     const giveUpBefore = DateTime.formatIso(
       DateTime.subtractDuration(yield* DateTime.now, NOTICE_GIVE_UP),
     );
-    const notices = yield* db
-      .select({
-        userId: relayAccountDeletions.userId,
-        completedAt: relayAccountDeletions.completedAt,
-        notifyEmail: relayAccountDeletions.notifyEmail,
-      })
-      .from(relayAccountDeletions)
-      .where(
-        and(
-          isNotNull(relayAccountDeletions.completedAt),
-          isNotNull(relayAccountDeletions.notifyEmail),
-        ),
-      )
-      .limit(PENDING_BATCH_SIZE)
-      .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+    const notices = yield* (
+      db
+        .select({
+          userId: relayAccountDeletions.userId,
+          completedAt: relayAccountDeletions.completedAt,
+          notifyEmail: relayAccountDeletions.notifyEmail,
+        })
+        .from(relayAccountDeletions)
+        .where(
+          and(
+            isNotNull(relayAccountDeletions.completedAt),
+            isNotNull(relayAccountDeletions.notifyEmail),
+          ),
+        )
+        // Oldest first: failing notices ahead of a newer one give up before it does.
+        .orderBy(relayAccountDeletions.completedAt)
+        .limit(PENDING_BATCH_SIZE)
+        .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })))
+    );
     let noticesSent = 0;
     for (const notice of notices) {
       if (notice.notifyEmail === null || notice.completedAt === null) continue;

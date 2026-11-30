@@ -252,16 +252,20 @@ describe("AccountDeletion", () => {
       { userId: "user_fresh", requestedAt: "2026-11-24T11:59:00.000Z", attempts: 0 },
       { userId: "user_broken", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 2 },
     ];
+    // processPending selects the pending deletions, then the notices to send.
+    const selected = [pending, []];
     const fakeDb = {
-      select: () => ({
-        from: () => ({
-          where: () =>
-            Object.assign(Effect.succeed([]), {
-              orderBy: () => ({ limit: () => Effect.succeed(pending) }),
-              limit: () => Effect.succeed([]),
-            }),
-        }),
-      }),
+      select: () => {
+        const rows = selected.shift() ?? [];
+        return {
+          from: () => ({
+            where: () =>
+              Object.assign(Effect.succeed([]), {
+                orderBy: () => ({ limit: () => Effect.succeed(rows) }),
+              }),
+          }),
+        };
+      },
       update: (table: Table) => ({
         set: (values: Record<string, unknown>) => ({
           where: (condition: SQL | undefined) =>
@@ -312,16 +316,20 @@ describe("AccountDeletion", () => {
         notifyEmail: "bounce-old@example.com",
       },
     ];
+    // processPending selects the pending deletions, then the notices to send.
+    const selected = [[], notices];
     const fakeDb = {
-      select: () => ({
-        from: () => ({
-          where: () =>
-            Object.assign(Effect.succeed([]), {
-              orderBy: () => ({ limit: () => Effect.succeed([]) }),
-              limit: () => Effect.succeed(notices),
-            }),
-        }),
-      }),
+      select: () => {
+        const rows = selected.shift() ?? [];
+        return {
+          from: () => ({
+            where: () =>
+              Object.assign(Effect.succeed([]), {
+                orderBy: () => ({ limit: () => Effect.succeed(rows) }),
+              }),
+          }),
+        };
+      },
       update: () => ({
         set: (values: Record<string, unknown>) => ({
           where: (condition: SQL | undefined) =>
