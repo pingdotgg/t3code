@@ -24,7 +24,6 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { DurableDeferred, WorkflowEngine } from "effect/workflow";
@@ -80,11 +79,6 @@ import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability"
 const SWEEP_EVERY = Duration.seconds(15);
 const LOOK_EVERY = Duration.minutes(1);
 const LOOK_AT_MOST = 100;
-const OpenedCursor = Schema.fromJsonString(
-  Schema.Struct({ at: Schema.String, urls: Schema.Array(Schema.String) }),
-);
-const decodeOpenedCursor = Schema.decodeUnknownOption(OpenedCursor);
-const encodeOpenedCursor = Schema.encodeSync(OpenedCursor);
 const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
@@ -461,8 +455,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const turnedDown = new Set<string>();
   const millisOf = (at: string) =>
     Option.match(DateTime.make(at), { onNone: () => undefined, onSome: DateTime.toEpochMillis });
-  // A slow tracker response must not overwrite progress from a later sweep.
-  const openedPoll = yield* Semaphore.make(1);
   /**
    * Start a run for each issue or pull request opened since the trigger last looked. The first
    * look only notes the time, so a workflow never starts on everything that was already there.
@@ -499,9 +491,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 limit: LOOK_AT_MOST,
                 query: trigger.query,
               });
-        const cursor = Option.getOrElse(decodeOpenedCursor(since), () => ({ at: since, urls: [] }));
-        let sinceMillis = millisOf(cursor.at) ?? at;
-        const startedAtCursor = new Set(cursor.urls);
+        const sinceMillis = millisOf(since) ?? at;
         yield* found.pipe(
           Effect.flatMap(
             Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
@@ -522,13 +512,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               for (const { entry, created } of fresh) {
                 // The key is the address, so an issue seen twice is still one run. One the
                 // workflow turns down is passed over, so it does not hold back the ones after it.
-                // Items started at the mark are remembered, since their runs may be pruned.
-                if (startedAtCursor.has(entry.url)) continue;
                 const key = `trigger:${id}:${entry.url}`;
-                if (
-                  !turnedDown.has(key) &&
-                  (yield* store.runByKey(definition.name, key)) === undefined
-                ) {
+                if (!turnedDown.has(key) && !(yield* store.openedRunSeen(definition.name, key))) {
                   yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
@@ -554,18 +539,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                if (created > sinceMillis) {
-                  sinceMillis = created;
-                  startedAtCursor.clear();
-                }
-                if (!turnedDown.has(key)) startedAtCursor.add(entry.url);
-                yield* store.triggerSet(
-                  id,
-                  encodeOpenedCursor({
-                    at: DateTime.formatIso(DateTime.makeUnsafe(created)),
-                    urls: [...startedAtCursor],
-                  }),
-                );
+                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
               }
             }),
           ),
@@ -575,7 +549,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         );
       }
     }
-  }).pipe(openedPoll.withPermits(1), Effect.withSpan("Workflows.fireOpened"));
+  }).pipe(Effect.withSpan("Workflows.fireOpened"));
 
   const noChecksSince = new Map<string, number>();
   /** End each wait on a pull request that has got where the wait wanted it. */
