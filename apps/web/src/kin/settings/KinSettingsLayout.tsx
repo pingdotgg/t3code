@@ -25,7 +25,8 @@ export function KinSettingsPage(props: {
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-4 py-6 sm:px-6">
       {props.top}
       {props.purpose === undefined && props.action === undefined ? null : (
-        <div className="flex min-h-8 items-start justify-between gap-4">
+        // On a narrow screen the action goes under the purpose, so it never squeezes the sentence.
+        <div className="flex min-h-8 flex-col items-start gap-3 sm:flex-row sm:justify-between sm:gap-4">
           <p className="text-pretty pt-1 text-sm text-muted-foreground">{props.purpose}</p>
           {props.action === undefined ? null : <div className="shrink-0">{props.action}</div>}
         </div>
