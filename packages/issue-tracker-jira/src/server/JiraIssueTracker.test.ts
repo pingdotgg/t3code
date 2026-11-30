@@ -158,6 +158,56 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect.each([100, 80])("lists all projects with a page size of %i", (pageSize) =>
+    Effect.gen(function* () {
+      const projects = Array.from({ length: 531 }, (_, index) => ({
+        key: `PROJ${index + 1}`,
+        name: `Project ${String(index + 1).padStart(3, "0")}`,
+      }));
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/myself": () => JULIUS,
+        "GET /rest/api/3/project/search": ({ query }) => {
+          const startAt = Number(query.get("startAt"));
+          return {
+            startAt,
+            maxResults: pageSize,
+            isLast: startAt + pageSize >= projects.length,
+            values: projects.slice(startAt, startAt + pageSize),
+          };
+        },
+      });
+      const api = yield* tracker;
+      const probe = yield* api.probeCredential(STORED);
+      expect(probe.scopes).toEqual(projects);
+      expect(
+        requests
+          .filter((request) => request.path === "/rest/api/3/project/search")
+          .map((request) => Number(request.query.get("startAt"))),
+      ).toEqual(
+        Array.from(
+          { length: Math.ceil(projects.length / pageSize) },
+          (_, index) => index * pageSize,
+        ),
+      );
+    }),
+  );
+
+  it.effect("stops when Jira repeats a project page", () =>
+    Effect.gen(function* () {
+      const projects = Array.from({ length: 100 }, (_, index) => ({
+        key: `PROJ${index + 1}`,
+        name: `Project ${index + 1}`,
+      }));
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/myself": () => JULIUS,
+        "GET /rest/api/3/project/search": () => ({ values: projects }),
+      });
+      const api = yield* tracker;
+      const refused = yield* api.probeCredential(STORED).pipe(Effect.flip);
+      expect(refused.detail).toBe("Jira did not advance to the next project page.");
+    }),
+  );
+
   it.effect("lists a project's issues with every filter in the query", () =>
     Effect.gen(function* () {
       const { tracker } = fakeJira({
