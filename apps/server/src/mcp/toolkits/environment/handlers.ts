@@ -1,6 +1,7 @@
 import {
   type McpServerConfig,
   type McpServerName,
+  type McpServerProjectOverride,
   type McpServerVariable,
   OrchestratorMcpFailure,
   type ProjectId,
@@ -8,9 +9,11 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -39,8 +42,10 @@ export function preferences(settings: ServerSettings) {
     },
   };
 }
-/** The environment's MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
-function mcpServersView(settings: ServerSettings) {
+type McpServerEntry = McpServerConfig | McpServerProjectOverride;
+
+/** MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
+function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
   const values = (variables: ReadonlyArray<McpServerVariable>) =>
     Object.fromEntries(
       variables.map((variable) => [
@@ -50,16 +55,18 @@ function mcpServersView(settings: ServerSettings) {
     );
   return {
     servers: Object.fromEntries(
-      Object.entries(settings.mcpServers).map(([name, { enabled, transport }]) => [
+      Object.entries(servers).map(([name, { enabled, transport }]) => [
         name,
-        transport.type === "stdio"
-          ? {
-              enabled,
-              command: transport.command,
-              args: transport.args,
-              env: values(transport.env),
-            }
-          : { enabled, url: transport.url, headers: values(transport.headers) },
+        transport === undefined
+          ? { enabled }
+          : transport.type === "stdio"
+            ? {
+                enabled,
+                command: transport.command,
+                args: transport.args,
+                env: values(transport.env),
+              }
+            : { enabled, url: transport.url, headers: values(transport.headers) },
       ]),
     ),
   };
@@ -82,7 +89,7 @@ const invalid = (message: string) =>
 
 const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
   server: McpServerInput,
-  existing: McpServerConfig | undefined,
+  existing: McpServerEntry | undefined,
   projectId: ProjectId | undefined,
 ) {
   if ((server.command === undefined) === (server.url === undefined)) {
@@ -98,16 +105,13 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     (server.command === undefined ? server.headers : server.env) ?? {},
   );
   // Keys are stored per transport (env or header), so one survives only on the same transport.
+  const transport = existing?.transport;
   const sameTransport =
-    existing !== undefined &&
-    (server.command !== undefined) === (existing.transport.type === "stdio");
+    transport !== undefined && (server.command !== undefined) === (transport.type === "stdio");
   const stored = new Set(
-    (!sameTransport
-      ? []
-      : existing.transport.type === "stdio"
-        ? existing.transport.env
-        : existing.transport.headers
-    ).flatMap((variable) => (variable.sensitive && variable.value !== "" ? [variable.name] : [])),
+    (!sameTransport ? [] : transport.type === "stdio" ? transport.env : transport.headers).flatMap(
+      (variable) => (variable.sensitive && variable.value !== "" ? [variable.name] : []),
+    ),
   );
   // Checked before any secretRef is used: each one is good for a single save.
   for (const [name, value] of entries) {
@@ -148,6 +152,35 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
             env: variables,
           },
   } satisfies McpServerConfig;
+});
+
+/** A project's entry: its own server, or with only `enabled`, a switch on the environment's. */
+const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(function* (
+  server: McpServerInput,
+  existing: McpServerProjectOverride | undefined,
+  inherited: McpServerConfig | undefined,
+  projectId: ProjectId | undefined,
+) {
+  if (server.command !== undefined || server.url !== undefined) {
+    return yield* mcpServerConfig(server, existing, projectId);
+  }
+  if (server.args !== undefined || server.env !== undefined || server.headers !== undefined) {
+    return yield* invalid(
+      "Give `command` or `url`, or only `enabled` to switch the environment's.",
+    );
+  }
+  if (inherited === undefined) {
+    return yield* invalid("The environment has no server by that name to switch.");
+  }
+  return { enabled: server.enabled ?? true } satisfies McpServerProjectOverride;
+});
+
+const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* (
+  projectId: ProjectId,
+) {
+  const projects = yield* Project.ProjectService;
+  const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(project)) return yield* invalid("The project was not found.");
 });
 
 const GB = 1e9;
@@ -220,13 +253,16 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         : executor.withLock(scope.thread.threadId, update);
     }),
   ),
-  t3_mcp_servers_read: McpToolAccess.reads(() =>
+  t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {
       const { settings } = yield* access;
-      return mcpServersView(yield* settings.getSettings.pipe(Effect.mapError(unavailable)));
+      const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      if (projectId === undefined) return mcpServersView(current.mcpServers);
+      yield* requireProject(projectId);
+      return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
     }),
   ),
-  t3_mcp_server_update: McpToolAccess.writesEnvironment(({ name, server }, check) =>
+  t3_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -234,6 +270,22 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const { caller } = yield* check;
         const { settings } = yield* access;
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        if (projectId !== undefined) {
+          yield* requireProject(projectId);
+          const entry =
+            server === null
+              ? null
+              : yield* projectServerEntry(
+                  server,
+                  current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
+                  current.mcpServers[name],
+                  caller?.projectId,
+                );
+          const saved = yield* settings
+            .updateProjectMcpServer(projectId, name, entry)
+            .pipe(Effect.mapError(unavailable));
+          return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+        }
         const config =
           server === null
             ? null
@@ -241,9 +293,10 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const patch: { readonly [key in McpServerName]: McpServerConfig | null } = {
           [name]: config,
         };
-        return mcpServersView(
-          yield* settings.updateSettings({ mcpServers: patch }).pipe(Effect.mapError(unavailable)),
-        );
+        const saved = yield* settings
+          .updateSettings({ mcpServers: patch })
+          .pipe(Effect.mapError(unavailable));
+        return mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined
         ? update
