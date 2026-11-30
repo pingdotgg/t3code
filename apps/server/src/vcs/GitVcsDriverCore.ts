@@ -3291,6 +3291,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const head = headRef === null ? undefined : byName.get(headRef);
       const headOid = detachedOid ?? head?.commit ?? null;
       if (head?.symref || (headRef && !head && (yield* readRefOid(headRef)))) return null;
+      // An unborn branch has no ref, so for-each-ref cannot see the upstream that
+      // `branch.<name>.remote` still names. The full read reports that upstream.
+      if (headRef && !head && expectedUpstream !== undefined) return null;
 
       const readDefault = Effect.fnUntraced(function* (remote: string) {
         const row = byName.get(`refs/remotes/${remote}/HEAD`);
@@ -6043,16 +6046,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     refName: string,
   ) {
-    const result = yield* executeGit(
+    const result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.resolveBranchName.resolveRef",
       cwd,
       ["rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", refName],
       { allowNonZeroExit: true },
     );
     if (result.exitCode !== 0) {
-      const remoteName = yield* resolvePrimaryRemoteName(cwd).pipe(
-        Effect.orElseSucceed(() => null),
-      );
+      // Outside a repository there are no remotes; HEAD/@ and full refs cannot resolve via
+      // `refs/remotes/<remote>/<refName>` (and `refs/remotes/<remote>/HEAD` is a symref).
+      if (
+        isNonRepositoryGitStderr(result.stderr) ||
+        refName === "HEAD" ||
+        refName === "@" ||
+        refName.startsWith("refs/")
+      ) {
+        return null;
+      }
+      const remoteName = yield* findPrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
       return remoteName && (yield* remoteBranchExists({ cwd, remoteName, refName }))
         ? { baseRef: `refs/remotes/${remoteName}/${refName}`, branchName: refName }
         : null;
