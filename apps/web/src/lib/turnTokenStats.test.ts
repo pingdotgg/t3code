@@ -3,8 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildTurnTokenStatsById,
+  compactDuration,
+  compactTokens,
   computeTurnTokenStats,
   formatTurnTokenStats,
+  turnTokenStatsRows,
 } from "./turnTokenStats";
 
 type Turn = Parameters<typeof computeTurnTokenStats>[0];
@@ -37,8 +40,10 @@ describe("turnTokenStats", () => {
     expect(stats?.reasoningTokens).toBe(50);
     expect(stats?.durationMs).toBe(5000);
     expect(stats?.tps).toBe(50);
-    expect(formatTurnTokenStats(stats!)).toContain("50.0 tok/s");
-    expect(formatTurnTokenStats(stats!)).toContain("complete");
+    expect(formatTurnTokenStats(stats!)).toBe("250 out · 50.0 tok/s · 5.0s");
+    expect(turnTokenStatsRows(stats!).find((row) => row.label === "Report")?.value).toBe(
+      "complete",
+    );
   });
 
   it("keeps a partial status and only the reported counters", () => {
@@ -55,7 +60,8 @@ describe("turnTokenStats", () => {
     expect(stats?.usageStatus).toBe("partial");
     expect(stats?.inputTokens).toBeNull();
     expect(stats?.tps).toBe(18);
-    expect(formatTurnTokenStats(stats!)).toContain("partial");
+    expect(formatTurnTokenStats(stats!)).toBe("90 out · 18.0 tok/s · 5.0s");
+    expect(turnTokenStatsRows(stats!).find((row) => row.label === "Report")?.value).toBe("partial");
   });
 
   it("reports unavailable turns without a tps", () => {
@@ -69,7 +75,7 @@ describe("turnTokenStats", () => {
       }),
     );
     expect(stats?.tps).toBeNull();
-    expect(formatTurnTokenStats(stats!)).toBe("usage unavailable");
+    expect(formatTurnTokenStats(stats!)).toBe("no usage");
   });
 
   it("returns null when the provider reported no usage at all", () => {
@@ -122,7 +128,9 @@ describe("turnTokenStats", () => {
       }),
     );
     expect(stats?.hasSubagents).toBe(true);
-    expect(formatTurnTokenStats(stats!)).toContain("sub 400/80");
+    expect(turnTokenStatsRows(stats!).find((row) => row.label === "Subagents")?.value).toBe(
+      "400 / 80",
+    );
   });
 
   it("accepts decoded DateTime.Utc timestamps (epochMilliseconds)", () => {
@@ -150,5 +158,49 @@ describe("turnTokenStats", () => {
     expect(map.size).toBe(1);
     expect(map.get("t1")?.outputTokens).toBe(250);
     expect(map.has("t2")).toBe(false);
+  });
+});
+
+describe("compact formatting", () => {
+  it("abbreviates the large counts from the screenshot", () => {
+    expect(compactTokens(12_466_599)).toBe("12.5M");
+    expect(compactTokens(12_388_352)).toBe("12.4M");
+    expect(compactTokens(28_769)).toBe("28.8k");
+    expect(compactTokens(19_544)).toBe("19.5k");
+    expect(compactTokens(999)).toBe("999");
+    expect(compactTokens(null)).toBe("—");
+  });
+
+  it("formats long durations as minutes and hours", () => {
+    expect(compactDuration(5_000)).toBe("5.0s");
+    expect(compactDuration(678_500)).toBe("11m 19s");
+    expect(compactDuration(3_723_000)).toBe("1h 2m");
+    expect(compactDuration(null)).toBe("—");
+  });
+
+  it("keeps full precision in the tooltip rows", () => {
+    const rows = turnTokenStatsRows(computeTurnTokenStats(turn())!);
+    expect(rows.find((row) => row.label === "Input")?.value).toBe("1,000");
+    expect(rows.find((row) => row.label === "Cached input")?.value).toBe("300");
+    expect(rows.find((row) => row.label === "Throughput")?.value).toBe("50.0 tok/s");
+  });
+
+  it("renders the screenshot-sized turn as a short badge", () => {
+    const stats = computeTurnTokenStats(
+      turn({
+        startedAt: "2026-11-30T10:00:00.000Z",
+        completedAt: "2026-11-30T10:11:18.500Z",
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 12_466_599,
+          outputTokens: 28_769,
+          cachedInputTokens: 12_388_352,
+          reasoningTokens: 19_544,
+        } as const,
+      }),
+    );
+    expect(formatTurnTokenStats(stats!)).toBe("28.8k out · 42.4 tok/s · 11m 19s");
   });
 });

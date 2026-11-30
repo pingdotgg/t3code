@@ -95,22 +95,72 @@ export function buildTurnTokenStatsById(
 }
 
 const group = (value: number | null): string =>
-  value === null ? "?" : value.toLocaleString("en-US");
+  value === null ? "—" : value.toLocaleString("en-US");
 
-/** Compact, locale-independent technical label (no translation keys needed). */
-export function formatTurnTokenStats(stats: TurnTokenStats): string {
-  if (stats.usageStatus === "unavailable") return "usage unavailable";
-  const parts: string[] = [];
-  if (stats.inputTokens !== null) parts.push(`${group(stats.inputTokens)} in`);
-  if (stats.outputTokens !== null) parts.push(`${group(stats.outputTokens)} out`);
-  if (stats.cachedInputTokens) parts.push(`${group(stats.cachedInputTokens)} cached`);
-  if (stats.cacheCreationTokens) parts.push(`${group(stats.cacheCreationTokens)} cache-write`);
-  if (stats.reasoningTokens) parts.push(`${group(stats.reasoningTokens)} reasoning`);
-  if (stats.otherInputTokens || stats.otherOutputTokens) {
-    parts.push(`sub ${group(stats.otherInputTokens)}/${group(stats.otherOutputTokens)}`);
+/** Abbreviated count for the inline badge: 12466599 -> "12.5M". */
+export function compactTokens(value: number | null): string {
+  if (value === null) return "—";
+  if (value < 1000) return String(Math.round(value));
+  if (value < 999_500) {
+    const k = value / 1000;
+    return `${k < 100 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}k`;
   }
+  const m = value / 1_000_000;
+  return `${m < 100 ? m.toFixed(1).replace(/\.0$/, "") : Math.round(m)}M`;
+}
+
+/** Human-readable turn duration: 678500 -> "11m 19s". */
+export function compactDuration(durationMs: number | null): string {
+  if (durationMs === null) return "—";
+  const seconds = durationMs / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  if (minutes < 60) return rest > 0 ? `${minutes}m ${rest}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}
+
+/** Inline badge text: only the three numbers worth glancing at. */
+export function formatTurnTokenStats(stats: TurnTokenStats): string {
+  if (stats.usageStatus === "unavailable" || stats.outputTokens === null) return "no usage";
+  const parts = [`${compactTokens(stats.outputTokens)} out`];
   if (stats.tps !== null) parts.push(`${stats.tps.toFixed(1)} tok/s`);
-  if (stats.durationMs !== null) parts.push(`${(stats.durationMs / 1000).toFixed(1)}s`);
-  parts.push(stats.usageStatus);
+  if (stats.durationMs !== null) parts.push(compactDuration(stats.durationMs));
   return parts.join(" · ");
+}
+
+export interface TurnTokenStatRow {
+  readonly label: string;
+  readonly value: string;
+}
+
+/** Full-precision breakdown for the hover tooltip. */
+export function turnTokenStatsRows(stats: TurnTokenStats): readonly TurnTokenStatRow[] {
+  const rows: TurnTokenStatRow[] = [];
+  const push = (label: string, value: number | null, skipZero = false) => {
+    if (value !== null && !(skipZero && value === 0)) {
+      rows.push({ label, value: group(value) });
+    }
+  };
+  push("Input", stats.inputTokens);
+  push("Output", stats.outputTokens);
+  push("Cached input", stats.cachedInputTokens, true);
+  push("Cache write", stats.cacheCreationTokens, true);
+  push("Reasoning", stats.reasoningTokens, true);
+  if (stats.otherInputTokens || stats.otherOutputTokens) {
+    rows.push({
+      label: "Subagents",
+      value: `${group(stats.otherInputTokens)} / ${group(stats.otherOutputTokens)}`,
+    });
+  }
+  if (stats.durationMs !== null) {
+    rows.push({ label: "Duration", value: compactDuration(stats.durationMs) });
+  }
+  if (stats.tps !== null) {
+    rows.push({ label: "Throughput", value: `${stats.tps.toFixed(1)} tok/s` });
+  }
+  if (stats.model) rows.push({ label: "Model", value: stats.model });
+  rows.push({ label: "Report", value: stats.usageStatus });
+  return rows;
 }
