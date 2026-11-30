@@ -4063,8 +4063,9 @@ export default function ChatView(props: ChatViewProps) {
                                 onRestoreEditingQueuedAttachment={
                                   queuedRunEdit.restoreEditingAttachment
                                 }
+                                // Offline, the cancel could not be confirmed, so the edit stays put.
                                 canMoveEditingQueuedMessageToStash={
-                                  queuedRunEdit.canMoveEditToStash
+                                  queuedRunEdit.canMoveEditToStash && !activeEnvironmentUnavailable
                                 }
                                 onMoveEditingQueuedMessageToStash={queuedRunEdit.removeEditedRun}
                               />
