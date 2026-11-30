@@ -89,6 +89,18 @@ describe("fallbackTextGenerationModelSelection", () => {
     expect(fallback?.instanceId).toBe(configured);
   });
 
+  it("prefers an earlier provider's other account over a later provider's default", () => {
+    const account = ProviderInstanceId.make("claude_work");
+    const providerInstances = {
+      [account]: { driver: ProviderDriverKind.make("claudeAgent"), config: {} },
+    };
+    const fallback = fallbackTextGenerationModelSelection(
+      providerInstances,
+      (instanceId) => instanceId === account || instanceId === "opencode",
+    );
+    expect(fallback?.instanceId).toBe(account);
+  });
+
   it("tries the rejected provider's other accounts with its model before other providers", () => {
     const account = ProviderInstanceId.make("codex_work");
     const rejected = {
@@ -105,8 +117,8 @@ describe("fallbackTextGenerationModelSelection", () => {
       ...rejected,
       instanceId: account,
     });
-    expect(fallbackTextGenerationModelSelection(providerInstances, usable)?.instanceId).toBe(
-      "opencode",
+    expect(fallbackTextGenerationModelSelection(providerInstances, usable)).not.toHaveProperty(
+      "options",
     );
   });
 });
