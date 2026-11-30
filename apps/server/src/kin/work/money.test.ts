@@ -7648,14 +7648,14 @@ describe("money answers", () => {
             in: "₹20,000.00",
             out: "₹5,000.00",
           },
-          estimate: {
-            now: "₹5,15,000.00",
-            label: "An estimate, not a bank figure.",
-            assumes:
-              "Every payment and paid expense recorded since 2026-11-08 moved through the account above, and the company has no other INR account.",
-          },
         });
-        assert.deepStrictEqual(dollars?.estimate?.now, "$2,000.00");
+        // A statement 4 days old is the balance, with no estimate; one 42 days old has one.
+        assert.deepStrictEqual(dollars?.estimate, {
+          now: "$2,000.00",
+          label: "An estimate, not a bank figure.",
+          assumes:
+            "Every payment and paid expense recorded since 2026-10-01 moved through the account above, and the company has no other USD account.",
+        });
         // Confirmed bank lines, totals off or not, set how far Kin sees each account; undone,
         // scanned and unconfirmed reads don't. The company sees as far as its earliest account.
         const { bank } = yield* cashPosition(orgId, now);
@@ -7714,6 +7714,170 @@ describe("money answers", () => {
           ["INR", null, undefined],
         );
       }).pipe(Effect.provide(layer)),
+  );
+
+  /** A bank alert mail's printed balance for an HDFC Bank account, sent at `sentAt`. */
+  const bankAlert = (id: string, account: string, minor: number, sentAt: number) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_bank_alerts (org_id, alert_id, connection_id, thread_id, sent_at,
+          outcome, bank, account, currency, balance_minor, seen_at)
+        VALUES (${orgId}, ${id}, 'inbox', ${id}, ${sentAt}, 'recorded', 'HDFC Bank', ${account},
+          'INR', ${minor}, ${sentAt})`;
+    });
+  const named = (cash: Effect.Success<ReturnType<typeof OwnerMoneyAnswers.cash>>, name: string) =>
+    (cash.figures ?? []).filter((one) => one.name === name);
+  const hdfc = (to: string, closing: number) =>
+    statement(`st_${to}`, {
+      bank: "HDFC Bank",
+      account: "4821",
+      currency: "INR",
+      from: "2026-10-01",
+      to,
+      closing,
+    });
+
+  it.effect(
+    "a bank alert newer than the last statement is the balance and no estimate is given",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        const now = yield* Clock.currentTimeMillis;
+        yield* hdfc("2026-11-02", 200_000_00);
+        yield* bankAlert("newest", "4821", 240_000_00, now - 3_600_000);
+        yield* ensureBankList(orgId, now);
+        const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+        const label = "HDFC Bank Account ••4821";
+        assert.deepStrictEqual(named(cash, "cash.balance"), [
+          {
+            name: "cash.balance",
+            label,
+            values: [inr(240_000)],
+            asOf: DateTime.formatIso(DateTime.makeUnsafe(now - 3_600_000)),
+            basis: "bank",
+            source: "bank alert",
+            parts: [{ label, values: [inr(240_000)] }],
+            behind: { _tag: "list", list: "bank_transactions" },
+          },
+        ]);
+        assert.deepStrictEqual(named(cash, "cash.estimate"), []);
+        // The old fields keep today's statement total and estimate for old phones.
+        assert.deepStrictEqual(cash.byCurrency[0]?.total, inr(200_000));
+        assert.deepStrictEqual(cash.byCurrency[0]?.estimate, inr(200_000));
+        // The agent quotes the alert's balance and no estimate.
+        const answer = cashAnswer(yield* cashPosition(orgId, now));
+        if (!answer.known) return assert.fail(answer.note);
+        assert.deepInclude(answer.byCurrency[0], { totalOfTheseAccounts: "₹2,40,000.00" });
+        assert.notProperty(answer.byCurrency[0], "estimate");
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("an estimate appears only when the newest bank figure is over a week old", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* defined(1, { template: "invoices" });
+      yield* defined(3, { template: "expenses" });
+      const records = yield* KinRecords.KinRecords;
+      const { row: invoice } = yield* records.create(orgId, system, {
+        list: "invoices",
+        title: "Invented retainer",
+        owner,
+        amount: inr(50_000),
+        originKey: "inv",
+      });
+      yield* records.pay(orgId, system, invoice.key, {
+        amount: inr(20_000),
+        paidOn: "2026-11-06",
+        originKey: "pay",
+      });
+      const { row: hosting } = yield* records.create(orgId, system, {
+        list: "expenses",
+        title: "Invented hosting",
+        owner,
+        state: "done",
+        amount: inr(5_000),
+        dateAt: on("2026-11-07"),
+        originKey: "hosting",
+      });
+      // A statement 3 days old: the balance alone, nothing moved since, no estimate.
+      yield* hdfc("2026-11-09", 100_000_00);
+      const fresh = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(
+        named(fresh, "cash.balance").map((one) => [one.values, one.source]),
+        [[[inr(100_000)], "statement"]],
+      );
+      assert.deepStrictEqual(named(fresh, "cash.moved_since"), []);
+      assert.deepStrictEqual(named(fresh, "cash.estimate"), []);
+
+      // A statement 8 days old with money recorded since: balance plus in less out, an estimate.
+      yield* sql`DELETE FROM kin_bank_statements`;
+      yield* hdfc("2026-11-04", 100_000_00);
+      const week = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      const label = "HDFC Bank Account ••4821";
+      assert.deepInclude(named(week, "cash.moved_since")[0], {
+        values: [inr(15_000)],
+        basis: "recorded",
+        parts: [
+          { label: "Money in", values: [inr(20_000)] },
+          { label: "Money out", values: [inr(-5_000)] },
+        ],
+        behind: { _tag: "entries", keys: [hosting.key, invoice.key], more: 0 },
+      });
+      assert.deepInclude(named(week, "cash.estimate")[0], {
+        values: [inr(115_000)],
+        basis: "estimate",
+        tone: "look",
+        parts: [
+          { label, values: [inr(100_000)] },
+          { label: "Money in", values: [inr(20_000)] },
+          { label: "Money out", values: [inr(-5_000)] },
+        ],
+      });
+      // The balance itself is never moved.
+      assert.deepStrictEqual(named(week, "cash.balance")[0]?.values, [inr(100_000)]);
+
+      // An alert 2 days ago is the balance: no estimate on top of it.
+      yield* bankAlert("two-days", "4821", 112_000_00, on("2026-11-10"));
+      const alerted = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(
+        named(alerted, "cash.balance").map((one) => [one.values, one.source]),
+        [[[inr(112_000)], "bank alert"]],
+      );
+      assert.deepStrictEqual(named(alerted, "cash.estimate"), []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("the old estimate field is still filled", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* defined(1, { template: "invoices" });
+      const records = yield* KinRecords.KinRecords;
+      const { row: invoice } = yield* records.create(orgId, system, {
+        list: "invoices",
+        title: "Invented retainer",
+        owner,
+        amount: inr(50_000),
+        originKey: "inv",
+      });
+      yield* records.pay(orgId, system, invoice.key, {
+        amount: inr(20_000),
+        paidOn: "2026-11-10",
+        originKey: "pay",
+      });
+      // One account, its balance 3 days old: every balance from one day, as before.
+      yield* hdfc("2026-11-09", 100_000_00);
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepInclude(cash.byCurrency[0], {
+        total: inr(100_000),
+        sameDay: true,
+        receivedSince: inr(20_000),
+        estimate: inr(120_000),
+      });
+      // The new figures say what moved since, and give no estimate on a fresh statement.
+      assert.deepStrictEqual(named(cash, "cash.moved_since")[0]?.values, [inr(20_000)]);
+      assert.deepStrictEqual(named(cash, "cash.estimate"), []);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect(

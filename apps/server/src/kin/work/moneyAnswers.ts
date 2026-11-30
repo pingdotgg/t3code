@@ -1,4 +1,4 @@
-import type { KinMoney, KinOrgId } from "@t3tools/contracts";
+import { formatKinWhen, type KinMoney, type KinOrgId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -13,6 +13,7 @@ import {
   countedPayment,
   endOfDay,
   invoiceDue,
+  iso,
   moneyDay,
   ownerZone,
   repeatOf,
@@ -90,8 +91,8 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
   untilDay: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const received = yield* sql<{ minor: number; currency: string; day: string }>`
-    SELECT p.amount_minor AS minor, p.currency, p.paid_on AS day
+  const received = yield* sql<{ key: string; minor: number; currency: string; day: string }>`
+    SELECT r.key, p.amount_minor AS minor, p.currency, p.paid_on AS day
     FROM kin_record_payments p
     JOIN kin_records r ON r.org_id = p.org_id AND r.record_id = p.record_id
     WHERE p.org_id = ${orgId} AND ${countedPayment(sql)} AND p.withheld = 0
@@ -99,8 +100,14 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
       AND p.paid_on <= ${untilDay}
     ORDER BY p.paid_on, p.payment_id`;
   // A partner's expense leaves the company's accounts on the day it is paid back, if ever.
-  const spent = yield* sql<{ minor: number; currency: string; at: number; repaid: string | null }>`
-    SELECT r.amount_minor AS minor, r.currency, ${moneyDay(sql)} AS at,
+  const spent = yield* sql<{
+    key: string;
+    minor: number;
+    currency: string;
+    at: number;
+    repaid: string | null;
+  }>`
+    SELECT r.key, r.amount_minor AS minor, r.currency, ${moneyDay(sql)} AS at,
       ${partnerRepaidDay(sql)} AS repaid
     FROM kin_records r
     WHERE r.org_id = ${orgId} AND r.register_id = 'expenses' AND r.state = 'done'
@@ -108,9 +115,15 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
       AND (${moneyDay(sql)} >= ${startOfDay(sinceDay, zone)} OR ${repaidDay(sql)} >= ${sinceDay})
     ORDER BY at, r.key`;
   return {
-    received: received.map((one) => ({ minor: one.minor, currency: one.currency, day: one.day })),
+    received: received.map((one) => ({
+      key: one.key,
+      minor: one.minor,
+      currency: one.currency,
+      day: one.day,
+    })),
     spent: spent
       .map((one) => ({
+        key: one.key,
         minor: one.minor,
         currency: one.currency,
         day: one.repaid ?? dayIn(one.at, zone),
@@ -254,7 +267,28 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
 
   const held = accounts.filter((one) => one.kind === "account");
   const currencies = [...new Set(held.map((one) => one.currency))].toSorted();
-  const earliest = held.map((one) => one.on).toSorted()[0];
+  // An alert on its own counts as its own account, unless it could be one a statement has.
+  const couldBe = (alert: AlertBalance) =>
+    held.some(
+      (one) =>
+        one.currency === alert.currency &&
+        (one.digits === null || one.digits === alert.account) &&
+        (one.bank === null || one.bank.toLowerCase() === alert.bank.toLowerCase()),
+    );
+  const alertOnly = alerts.alone.filter((one) => !couldBe(one));
+  const partOf = (one: (typeof held)[number]): BankPart =>
+    one.alert === undefined
+      ? {
+          label: one.label,
+          minor: BigInt(one.minor),
+          at: endOfDay(one.on, zone),
+          from: "statement",
+        }
+      : alertPart(one.label, one.alert);
+  const earliest = [
+    ...held.map((one) => one.on),
+    ...alertOnly.map((one) => dayIn(one.sentAt, zone)),
+  ].toSorted()[0];
   const recorded =
     earliest === undefined
       ? { received: [], spent: [] }
@@ -280,6 +314,58 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
       spentSince: spent,
     };
   });
+  const everyAlert = [...alerts.beside.values(), ...alerts.alone];
+  const bankFigures = [...new Set([...currencies, ...alertOnly.map((one) => one.currency)])]
+    .toSorted()
+    .flatMap((currency): ReadonlyArray<BankFigures> => {
+      const these = held.filter((one) => one.currency === currency);
+      if (these.some((one) => one.cannotTellApart)) return [];
+      const parts = [
+        ...these.map(partOf),
+        ...alertOnly
+          .filter((one) => one.currency === currency)
+          .map((one) => alertPart(alertLabel(one), one)),
+      ];
+      const oldest = Math.min(...parts.map((one) => one.at));
+      const newest = Math.max(...parts.map((one) => one.at));
+      const day = dayIn(oldest, zone);
+      const after = (entry: { readonly day: string; readonly currency: string }) =>
+        entry.currency === currency && entry.day > day;
+      const inSince = recorded.received.filter(after);
+      const outSince = recorded.spent.filter(after);
+      const received = inSince.reduce((sum, e) => sum + BigInt(e.minor), 0n);
+      const spent = outSince.reduce((sum, e) => sum + BigInt(e.minor), 0n);
+      const minor = parts.reduce((sum, one) => sum + one.minor, 0n);
+      const froms = new Set(parts.map((one) => one.from));
+      // Only on statements over a week old, all of one day, with no bank alert since.
+      const estimated =
+        !froms.has("bank alert") &&
+        daysBetween(dayIn(newest, zone), today) > STALE_DAYS &&
+        dayIn(oldest, zone) === dayIn(newest, zone) &&
+        !everyAlert.some(
+          (one) => one.currency === currency && dayIn(one.sentAt, zone) > dayIn(newest, zone),
+        );
+      return [
+        {
+          currency,
+          balance: {
+            minor,
+            at: oldest,
+            parts,
+            source: froms.size === 1 ? [...froms][0]! : "bank",
+          },
+          moved: {
+            day,
+            received,
+            spent,
+            entries: [...inSince, ...outSince].toSorted((a, b) =>
+              a.day === b.day ? (a.key < b.key ? 1 : -1) : a.day < b.day ? 1 : -1,
+            ),
+          },
+          estimate: estimated ? minor + received - spent : null,
+        },
+      ];
+    });
   return {
     asOf: now,
     today,
@@ -291,9 +377,45 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
     bank: yield* bankKnown(orgId, now),
     /** Bank alert balances of accounts no confirmed statement has. */
     alertAccounts: alerts.alone,
+    /** Per currency whose accounts can be told apart: what the bank said last, and since. */
+    bankFigures,
   };
 });
 export type CashPosition = Effect.Success<ReturnType<typeof cashPosition>>;
+
+/** One account's newest bank figure: an alert from after its statement's day, else its closing. */
+type BankPart = {
+  readonly label: string;
+  readonly minor: bigint;
+  /** When the bank said it: an alert's sending, the end of a statement's day. */
+  readonly at: number;
+  readonly from: "bank alert" | "statement";
+};
+const alertPart = (label: string, alert: AlertBalance): BankPart => ({
+  label,
+  minor: BigInt(alert.balanceMinor),
+  at: alert.sentAt,
+  from: "bank alert",
+});
+type BankFigures = {
+  readonly currency: string;
+  /** Every account's newest bank figure, summed; as old as the oldest of them. */
+  readonly balance: {
+    readonly minor: bigint;
+    readonly at: number;
+    readonly parts: ReadonlyArray<BankPart>;
+    readonly source: "bank alert" | "statement" | "bank";
+  };
+  /** Recorded after the balance's day, newest first: never part of the balance. */
+  readonly moved: {
+    readonly day: string;
+    readonly received: bigint;
+    readonly spent: bigint;
+    readonly entries: ReadonlyArray<{ readonly key: string }>;
+  };
+  /** Balance plus moved, only when the balance is a week-old statement figure. */
+  readonly estimate: bigint | null;
+};
 
 /** A currency's balance now if every recorded movement since went through its accounts. */
 export const cashEstimate = (one: CashPosition["byCurrency"][number]) =>
@@ -304,7 +426,7 @@ const alertLabel = (one: AlertBalance) => `${one.bank} ••${one.account}`;
 const alertLine = (one: AlertBalance, zone: string) => ({
   availableBalance: formatMinor(BigInt(one.balanceMinor), one.currency),
   at: timeIn(one.sentAt, zone),
-  source: `The available balance printed in the newest ${one.bank} alert mail, read by code. It is the bank's figure at that moment, not a confirmed statement; totals below are from statements.`,
+  source: `The available balance printed in the newest ${one.bank} alert mail, read by code. It is the bank's figure at that moment, not a confirmed statement.`,
 });
 
 const notRecordLine = (one: Read) => ({
@@ -363,36 +485,113 @@ export const cashAnswer = (cash: CashPosition) => {
     ...notOfRecord,
     ...fromAlerts,
     byCurrency: cash.byCurrency.map((one) => {
-      const estimate = cashEstimate(one);
+      const figures = cash.bankFigures.find((each) => each.currency === one.currency);
+      const accounts = figures?.balance.parts.length ?? one.accounts;
       return {
         currency: one.currency,
-        accounts: one.accounts,
-        ...(one.total === null
+        accounts,
+        ...(figures === undefined
           ? {
               totalWithheld: `Kin can't tell apart balances that may be one account's, so ${one.currency} has no total. A statement that opens on another's closing balance links them.`,
             }
-          : { totalOfTheseAccounts: formatMinor(one.total, one.currency) }),
+          : { totalOfTheseAccounts: formatMinor(figures.balance.minor, one.currency) }),
         recordedSince: {
-          since: one.since,
+          since: figures?.moved.day ?? one.since,
           account: "not known" as const,
-          in: formatMinor(one.receivedSince, one.currency),
-          out: formatMinor(one.spentSince, one.currency),
+          in: formatMinor(figures?.moved.received ?? one.receivedSince, one.currency),
+          out: formatMinor(figures?.moved.spent ?? one.spentSince, one.currency),
         },
-        ...(estimate === null
+        ...(figures === undefined || figures.estimate === null
           ? {}
           : {
               estimate: {
-                now: formatMinor(estimate, one.currency),
+                now: formatMinor(figures.estimate, one.currency),
                 label: "An estimate, not a bank figure.",
-                assumes: `Every payment and paid expense recorded since ${one.since} moved through ${one.accounts === 1 ? "the account" : "the accounts"} above, and the company has no other ${one.currency} account.`,
+                assumes: `Every payment and paid expense recorded since ${figures.moved.day} moved through ${accounts === 1 ? "the account" : "the accounts"} above, and the company has no other ${one.currency} account.`,
               },
             }),
       };
     }),
     basis:
-      "closingBalance is the bank's own figure on that day, from a statement the owner confirmed. A read not confirmed, undone, or whose totals don't check out is never a balance. Kin's payments and expenses carry no account, so recordedSince is per currency and estimate only adds them up under the assumption it states. These are the accounts Kin has statements for, not necessarily all the company's.",
+      "closingBalance is the bank's own figure on that day, from a statement the owner confirmed; a bankAlert after it is that account's balance instead, and totalOfTheseAccounts adds each account's newest, with accounts known only from alerts. A read not confirmed, undone, or whose totals don't check out is never a balance. Kin's payments and expenses carry no account, so recordedSince is per currency, after the oldest of those balances' days, and estimate, given only when that balance is a statement's over a week old with no alert since, adds them up under the assumption it states. These are the accounts Kin has statements or alerts for, not necessarily all the company's.",
   };
 };
+
+const FIGURE_KEYS = 20;
+/** What a figure is made of: its first entries' keys and how many more. */
+const entriesBehind = (keys: ReadonlyArray<string>) => {
+  const distinct = [...new Set(keys)];
+  return {
+    _tag: "entries" as const,
+    keys: distinct.slice(0, FIGURE_KEYS),
+    more: Math.max(distinct.length - FIGURE_KEYS, 0),
+  };
+};
+/** `2 Oct`: a day in the company's own words. */
+const shortDay = (day: string, locale: string) =>
+  formatKinWhen(Date.parse(`${day}T12:00:00Z`), "date", { zone: "UTC", locale });
+
+/**
+ * The cash read's named figures per currency: the bank's balance, what Kin recorded since it,
+ * and an estimate of the two only when that balance is a statement's over a week old.
+ */
+export const bankFiguresShown = (
+  cash: CashPosition,
+  bankList: string | undefined,
+  locale: string,
+) =>
+  cash.bankFigures.flatMap(({ currency, balance, moved, estimate }) => {
+    const values = (minor: bigint) => [{ minor: Number(minor), currency }];
+    const label =
+      balance.parts.length === 1
+        ? balance.parts[0]!.label
+        : `${balance.parts.length} ${currency} accounts`;
+    const since = shortDay(moved.day, locale);
+    const movedParts = [
+      { label: "Money in", values: values(moved.received) },
+      { label: "Money out", values: values(-moved.spent) },
+    ];
+    return [
+      {
+        name: "cash.balance",
+        label,
+        values: values(balance.minor),
+        asOf: iso(balance.at),
+        basis: "bank" as const,
+        source: balance.source,
+        parts: balance.parts.map((one) => ({ label: one.label, values: values(one.minor) })),
+        ...(bankList === undefined ? {} : { behind: { _tag: "list" as const, list: bankList } }),
+      },
+      ...(moved.entries.length === 0
+        ? []
+        : [
+            {
+              name: "cash.moved_since",
+              label: `Recorded in Kin since ${since}`,
+              values: values(moved.received - moved.spent),
+              asOf: iso(cash.asOf),
+              basis: "recorded" as const,
+              source: "recorded in Kin",
+              parts: movedParts,
+              behind: entriesBehind(moved.entries.map((one) => one.key)),
+            },
+          ]),
+      ...(estimate === null
+        ? []
+        : [
+            {
+              name: "cash.estimate",
+              label: "Estimated now",
+              values: values(estimate),
+              asOf: iso(cash.asOf),
+              basis: "estimate" as const,
+              line: `The bank balance plus what Kin recorded since ${since}`,
+              parts: [{ label, values: values(balance.minor) }, ...movedParts],
+              tone: "look" as const,
+            },
+          ]),
+    ];
+  });
 
 type Expected = {
   readonly key: string;
