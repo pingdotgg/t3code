@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as Scheduler from "effect/Scheduler";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
@@ -27,6 +28,7 @@ import {
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -1183,8 +1185,10 @@ describe("environment shell cold start", () => {
       readonly serverResumes: boolean;
       readonly holdLoads?: boolean | "uninterruptible";
     },
+    firstStream?: Stream.Stream<OrchestrationV2ShellStreamItem>,
   ) {
     yield* TestClock.setTime(NOW);
+    const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
     const subscriptions = yield* Queue.unbounded<{
       readonly input: unknown;
       readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
@@ -1206,12 +1210,17 @@ describe("environment shell cold start", () => {
         : early?.holdLoads === true
           ? Queue.take(releases)
           : Effect.void;
+    let subscribed = false;
     const client = {
       [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
             yield* Queue.offer(subscriptions, { input, events });
+            if (firstStream !== undefined && !subscribed) {
+              subscribed = true;
+              return firstStream;
+            }
             return Stream.fromQueue(events);
           }),
         ),
@@ -1273,6 +1282,9 @@ describe("environment shell cold start", () => {
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.provideService(Persistence.EnvironmentCacheStore, cache),
       Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
+      Effect.provideService(ConnectionWakeups.ConnectionWakeups, {
+        changes: Stream.fromQueue(wakeups),
+      }),
     );
     const nextConnection = Effect.suspend(() =>
       SubscriptionRef.set(
@@ -1283,6 +1295,7 @@ describe("environment shell cold start", () => {
     return {
       shellState,
       subscriptions,
+      wakeups,
       saved,
       httpLoads,
       loadOptions,
@@ -1588,6 +1601,58 @@ describe("environment shell cold start", () => {
       yield* Queue.offer(first.events, { kind: "synchronized" });
       yield* h.liveAt(HTTP_SEQUENCE);
     }),
+  );
+
+  it.effect("waits for the replacement shell stream to finish catching up after a wakeup", () =>
+    Effect.provideService(
+      Scheduler.MaxOpsBeforeYield,
+      5,
+    )(
+      Effect.gen(function* () {
+        const firstReplaySent = yield* Deferred.make<void>();
+        const row = (index: number, title: string) => ({
+          kind: "thread.updated" as const,
+          sequence: CACHED_SEQUENCE + index,
+          location: "active" as const,
+          thread: { ...v2ThreadShell, title },
+        });
+        const replay = Array.from({ length: 40 }, (_, index) => row(index + 1, `Rename ${index}`));
+        const firstStream = Stream.concat(
+          Stream.fromArray<OrchestrationV2ShellStreamItem>([
+            ...replay,
+            { kind: "synchronized" },
+          ]).pipe(Stream.rechunk(1)),
+          Stream.fromEffect(Deferred.succeed(firstReplaySent, undefined)).pipe(Stream.drain),
+        ).pipe(Stream.concat(Stream.never));
+
+        const h = yield* makeColdStart(RECENT_ORIGIN, undefined, firstStream);
+        yield* Queue.take(h.subscriptions);
+        yield* Deferred.await(firstReplaySent);
+        yield* Queue.offer(h.wakeups, "application-active");
+        const replacement = yield* Queue.take(h.subscriptions);
+        const { afterSequence } = replacement.input as { afterSequence: number };
+        expect(afterSequence).toBeLessThan(CACHED_SEQUENCE + replay.length);
+        yield* Queue.offerAll(replacement.events, [
+          ...replay.filter((item) => item.sequence > afterSequence),
+          row(41, "Still catching up"),
+        ]);
+
+        const state = Option.getOrThrow(
+          yield* SubscriptionRef.changes(h.shellState).pipe(
+            Stream.filter((state) =>
+              Option.exists(state.snapshot, (snapshot) =>
+                snapshot.threads.some((thread) => thread.title === "Still catching up"),
+              ),
+            ),
+            Stream.runHead,
+          ),
+        );
+        expect(state.status).toBe("synchronizing");
+        yield* Queue.offer(replacement.events, { kind: "synchronized" });
+        const live = yield* h.liveAt(CACHED_SEQUENCE + 41);
+        expect(live.snapshot).toEqual(state.snapshot);
+      }),
+    ),
   );
 
   it.effect("keeps syncing row status after a shell stream defect", () =>
