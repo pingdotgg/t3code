@@ -13,19 +13,23 @@ const ref = (name: string, remoteName?: string) =>
   }) as VcsRef;
 
 describe("base ref choices", () => {
-  it("keeps a local branch and a remote ref with the same name apart", () => {
-    const choices = buildBaseRefChoices([ref("origin/topic")], [ref("origin/topic", "origin")]);
-    expect(choices.map((choice) => baseRefChoiceValue(choice, null))).toEqual([
+  it("qualifies a local branch only when a remote ref has the same name", () => {
+    const remotes = [ref("origin/topic", "origin")];
+    const remoteNames = new Set(remotes.map((remote) => remote.name));
+    const choices = buildBaseRefChoices([ref("origin/topic"), ref("feature/x")], remotes);
+    expect(choices.map((choice) => baseRefChoiceValue(choice, null, remoteNames))).toEqual([
       "refs/heads/origin/topic",
+      "feature/x",
       "origin/topic",
     ]);
   });
 
   it.each([
-    ["refs/heads/origin/HEAD", "refs/heads/origin/HEAD"],
-    ["refs/remotes/origin/HEAD", "origin/HEAD"],
-    [undefined, "origin/HEAD"],
-  ])("selects the row the server resolved %s to", (resolvedBaseRef, item) => {
-    expect(selectedBaseRefItem("origin/HEAD", resolvedBaseRef)).toBe(item);
+    ["origin/HEAD", "refs/heads/origin/HEAD", "refs/heads/origin/HEAD"],
+    ["origin/HEAD", "refs/remotes/origin/HEAD", "origin/HEAD"],
+    ["origin/HEAD", undefined, "origin/HEAD"],
+    ["feature/x", "refs/heads/feature/x", "feature/x"],
+  ])("selects the row for %s resolved to %s", (selected, resolvedBaseRef, item) => {
+    expect(selectedBaseRefItem(selected, resolvedBaseRef, new Set(["origin/HEAD"]))).toBe(item);
   });
 });

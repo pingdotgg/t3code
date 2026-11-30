@@ -7,33 +7,39 @@ export interface BaseRefChoice {
   readonly remote: VcsRef | null;
 }
 
-export function comparisonBranchRef(name: string | undefined, kind: "local" | "remote") {
-  if (name === undefined) return undefined;
-  if (kind === "local") {
-    // The server resolves slash-containing short names as remote refs first.
-    return name.includes("/") ? `refs/heads/${name}` : name;
-  }
+export function localComparisonRef(name: string, remoteRefNames: ReadonlySet<string>) {
+  // The server resolves a short name that matches a remote-tracking ref as the remote ref.
+  return remoteRefNames.has(name) ? `refs/heads/${name}` : name;
+}
+
+export function remoteComparisonRef(name: string) {
   return name.includes("/") && !name.startsWith("refs/") ? name : `refs/remotes/${name}`;
 }
 
 export function selectedBaseRefItem(
   selectedBaseRef: string | null,
   resolvedBaseRef: string | undefined,
+  remoteRefNames: ReadonlySet<string>,
 ): string | null {
   if (resolvedBaseRef?.startsWith("refs/heads/")) {
-    return comparisonBranchRef(resolvedBaseRef.slice("refs/heads/".length), "local") ?? null;
+    return localComparisonRef(resolvedBaseRef.slice("refs/heads/".length), remoteRefNames);
   }
   if (resolvedBaseRef?.startsWith("refs/remotes/")) {
-    return comparisonBranchRef(resolvedBaseRef.slice("refs/remotes/".length), "remote") ?? null;
+    return remoteComparisonRef(resolvedBaseRef.slice("refs/remotes/".length));
   }
   return selectedBaseRef;
 }
 
-export function baseRefChoiceValue(choice: BaseRefChoice, selectedItem: string | null): string {
-  const remoteRef = comparisonBranchRef(choice.remote?.name, "remote");
-  return selectedItem === remoteRef
-    ? remoteRef
-    : (comparisonBranchRef(choice.local?.name, "local") ?? remoteRef ?? choice.id);
+export function baseRefChoiceValue(
+  choice: BaseRefChoice,
+  selectedItem: string | null,
+  remoteRefNames: ReadonlySet<string>,
+): string {
+  const remoteRef = choice.remote ? remoteComparisonRef(choice.remote.name) : undefined;
+  if (remoteRef !== undefined && selectedItem === remoteRef) return remoteRef;
+  return choice.local
+    ? localComparisonRef(choice.local.name, remoteRefNames)
+    : (remoteRef ?? choice.id);
 }
 
 function remoteBranchName(ref: VcsRef): string | null {

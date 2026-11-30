@@ -120,8 +120,9 @@ import { vcsEnvironment } from "../state/vcs";
 import {
   baseRefChoiceValue,
   buildBaseRefChoices,
-  comparisonBranchRef,
   filterBaseRefChoices,
+  localComparisonRef,
+  remoteComparisonRef,
   selectedBaseRefItem,
 } from "../lib/baseRefChoices";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
@@ -704,9 +705,11 @@ export default function DiffPanel({
         })
       : null,
   );
+  const remoteRefs = remoteBranchRefs.data?.refs ?? [];
+  const remoteRefNames = new Set(remoteRefs.map((ref) => ref.name));
   const baseRefChoices = buildBaseRefChoices(
     localBranchRefs.data?.refs.filter((ref) => ref.name !== comparisonHeadRef) ?? [],
-    remoteBranchRefs.data?.refs ?? [],
+    remoteRefs,
   );
   const matchingBaseRefChoices = filterBaseRefChoices(baseRefChoices, baseRefQuery);
   const baseRefItem = selectedBaseRefItem(
@@ -714,9 +717,10 @@ export default function DiffPanel({
     selectedBaseRef !== null && selectedGitSource?.baseRef === selectedBaseRef
       ? selectedGitSource.resolvedBaseRef
       : undefined,
+    remoteRefNames,
   );
   const valueForBaseRefChoice = (choice: (typeof baseRefChoices)[number]) =>
-    baseRefChoiceValue(choice, baseRefItem);
+    baseRefChoiceValue(choice, baseRefItem, remoteRefNames);
   const baseRefChoiceByItem = new Map(
     baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
   );
@@ -1412,7 +1416,9 @@ export default function DiffPanel({
                     const choice = baseRefChoiceByItem.get(item);
                     if (!choice) return null;
                     const hasBoth = choice.local !== null && choice.remote !== null;
-                    const remoteRef = comparisonBranchRef(choice.remote?.name, "remote");
+                    const remoteRef = choice.remote
+                      ? remoteComparisonRef(choice.remote.name)
+                      : undefined;
                     const useRemote = remoteRef === item;
                     return (
                       <ComboboxItem
@@ -1437,7 +1443,8 @@ export default function DiffPanel({
                                 onCheckedChange={(checked) => {
                                   const nextRef = checked
                                     ? remoteRef
-                                    : comparisonBranchRef(choice.local?.name, "local");
+                                    : choice.local &&
+                                      localComparisonRef(choice.local.name, remoteRefNames);
                                   if (nextRef) selectBranchBaseRef(nextRef);
                                 }}
                               />
