@@ -1,5 +1,3 @@
-import * as NodeFS from "node:fs";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
@@ -62,6 +60,20 @@ function searchError(result: ProcessRunner.ProcessRunOutput) {
     return yield* Effect.flip(gateway.call("slack_search", { query: "deploy" }));
   });
 }
+
+const readGatewayFixture = Effect.fn("SlackGatewayCliTest.readGatewayFixture")(function* (
+  name: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const fixturePath = yield* path.fromFileUrl(
+    new URL(
+      `../../../../packages/shared/src/commandViews/fixtures/mcp-gateway-${name}.json`,
+      import.meta.url,
+    ),
+  );
+  return yield* fs.readFileString(fixturePath);
+}, Effect.provide(NodeServices.layer));
 
 describe("SlackGatewayCli", () => {
   it.effect.each([
@@ -231,7 +243,9 @@ describe("SlackGatewayCli", () => {
         ],
       },
       expected: {
-        members: [{ id: "UEXAMPLE1", name: "ada", is_bot: false, profile: { display_name: "Ada" } }],
+        members: [
+          { id: "UEXAMPLE1", name: "ada", is_bot: false, profile: { display_name: "Ada" } },
+        ],
       },
     },
     {
@@ -314,13 +328,7 @@ describe("SlackGatewayCli", () => {
 
   it.effect("decodes the Slack search gateway fixture", () =>
     Effect.gen(function* () {
-      const stdout = NodeFS.readFileSync(
-        new URL(
-          "../../../../packages/shared/src/commandViews/fixtures/mcp-gateway-slack-search.json",
-          import.meta.url,
-        ),
-        "utf8",
-      );
+      const stdout = yield* readGatewayFixture("slack-search");
       const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
       const decoded = yield* gateway.call("slack_search", { query: "example" });
       expect(decoded.response_metadata).toStrictEqual({ next_cursor: "example-cursor" });
@@ -338,13 +346,7 @@ describe("SlackGatewayCli", () => {
 
   it.effect("decodes the Slack channel history gateway fixture with resolved names", () =>
     Effect.gen(function* () {
-      const stdout = NodeFS.readFileSync(
-        new URL(
-          "../../../../packages/shared/src/commandViews/fixtures/mcp-gateway-slack-channel-history.json",
-          import.meta.url,
-        ),
-        "utf8",
-      );
+      const stdout = yield* readGatewayFixture("slack-channel-history");
       const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
       const decoded = yield* gateway.call("slack_get_channel_history", {
         channel_id: "CEXAMPLE1",
@@ -383,7 +385,10 @@ describe("SlackGatewayCli", () => {
   );
 
   it.effect.each([
-    ['<untrusted source="slack:users.profile.get">Example Person 1</untrusted>', "Example Person 1"],
+    [
+      '<untrusted source="slack:users.profile.get">Example Person 1</untrusted>',
+      "Example Person 1",
+    ],
     [
       "Start <untrusted>first</untrusted> and <untrusted>second</untrusted> end",
       "Start first and second end",
@@ -407,9 +412,11 @@ describe("SlackGatewayCli", () => {
     Effect.gen(function* () {
       const stdout = JSON.stringify({ ok: true, profile: { display_name: displayName } });
       const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
-      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual({
-        profile: { display_name: expected },
-      });
+      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual(
+        {
+          profile: { display_name: expected },
+        },
+      );
     }),
   );
 
@@ -418,9 +425,11 @@ describe("SlackGatewayCli", () => {
       const stdout =
         '{"ok":true,"profile":{"<untrusted>display_name</untrusted>":"Example Person 1"}}';
       const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
-      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual({
-        profile: {},
-      });
+      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual(
+        {
+          profile: {},
+        },
+      );
     }),
   );
 
@@ -429,9 +438,11 @@ describe("SlackGatewayCli", () => {
       const extra = `${'{"nested":['.repeat(10_000)}"<untrusted>Example</untrusted>"${"]}".repeat(10_000)}`;
       const stdout = `{"ok":true,"profile":{"display_name":"<untrusted>Example Person 1</untrusted>"},"extra":${extra}}`;
       const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
-      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual({
-        profile: { display_name: "Example Person 1" },
-      });
+      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual(
+        {
+          profile: { display_name: "Example Person 1" },
+        },
+      );
     }),
   );
 
