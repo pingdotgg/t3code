@@ -114,8 +114,8 @@ function Alert({
         {action.length > 0 && (
           <div
             className={cn(
-              "ml-auto flex shrink-0 items-center",
-              controlAlignment === "first-line" ? "h-lh self-start" : "self-center",
+              "ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end",
+              controlAlignment === "first-line" && "-my-1 min-h-lh sm:-my-0.5",
             )}
           >
             {action}
@@ -141,7 +141,13 @@ function AlertDescription({ className, ...props }: React.ComponentProps<"div">) 
 }
 
 function AlertAction({ className, ...props }: React.ComponentProps<"div">) {
-  return <div className={cn("flex gap-1", className)} data-slot="alert-action" {...props} />;
+  return (
+    <div
+      className={cn("flex flex-wrap justify-end gap-1", className)}
+      data-slot="alert-action"
+      {...props}
+    />
+  );
 }
 
 AlertTitle.displayName = "AlertTitle";

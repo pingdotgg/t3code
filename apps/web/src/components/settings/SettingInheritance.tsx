@@ -370,7 +370,7 @@ export function SettingInheritance({
                       render={
                         <Button
                           variant="ghost"
-                          size="sm-multiline"
+                          size="sm"
                           className="w-full justify-start text-left"
                         />
                       }

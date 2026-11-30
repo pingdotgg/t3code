@@ -2031,7 +2031,7 @@ function CheckoutGitActionsControl({
             <Button
               className="w-full max-w-full sm:w-auto"
               variant="outline"
-              size="sm-multiline"
+              size="sm"
               onClick={() => continuePendingDefaultBranchAction(false)}
               disabled={!canWriteSourceControl}
             >
@@ -2039,7 +2039,7 @@ function CheckoutGitActionsControl({
             </Button>
             <Button
               className="w-full max-w-full sm:w-auto"
-              size="sm-multiline"
+              size="sm"
               onClick={() => continuePendingDefaultBranchAction(true)}
               disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
             >

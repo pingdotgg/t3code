@@ -27,7 +27,10 @@ function ToggleGroup({
       className={cn(
         "flex w-fit *:focus-visible:z-10 dark:*:[[data-slot=separator]:has(+[data-slot=toggle]:hover)]:before:bg-input/64 dark:*:[[data-slot=separator]:has(+[data-slot=toggle][data-pressed])]:before:bg-input dark:*:[[data-slot=toggle]:hover+[data-slot=separator]]:before:bg-input/64 dark:*:[[data-slot=toggle][data-pressed]+[data-slot=separator]]:before:bg-input",
         orientation === "horizontal"
-          ? "*:pointer-coarse:after:min-w-auto"
+          ? cn(
+              "*:pointer-coarse:after:min-w-auto",
+              (variant === "segmented" || variant === "default") && "flex-wrap",
+            )
           : "*:pointer-coarse:after:min-h-auto",
         variant === "segmented"
           ? "gap-0.5 rounded-lg bg-input/40 p-0.5"
