@@ -2075,6 +2075,11 @@ it.effect.each(preparationEndings)(
         if (workLocally) {
           assert.isNull(retried.thread.worktreePath);
           assert.equal(retried.runs[0]?.workspacePreparation?.type, "root");
+          // The local preparation leaves the failed setup's snapshot as it ended.
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const setup = yield* tracker.get(launched.threadId);
+          assert.equal(setup?.phase, "failed");
+          assert.equal(setup?.stages.find((stage) => stage.id === "agent")?.status, "pending");
         } else {
           assert.isNotNull(retried.thread.worktreePath);
         }

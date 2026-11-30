@@ -73,6 +73,14 @@ describe("mobile worktree setup handoff", () => {
           followUpSent: true,
         }),
       ).toBeNull();
+      expect(
+        resolveVisibleWorktreeSetup({
+          live: held,
+          recorded: null,
+          runs: [{ startedAt: DateTime.makeUnsafe(running.startedAt) }],
+          followUpSent: false,
+        }),
+      ).toBeNull();
     },
   );
 
