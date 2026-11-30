@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as HostPlacement from "../peer/HostPlacement.ts";
@@ -158,7 +159,9 @@ const make = Effect.gen(function* () {
       );
       return Option.some<RunActivity>({
         closed: thread.archived || thread.settled,
-        running: thread.activeRunId !== null,
+        running:
+          thread.activeRunId !== null ||
+          backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
         lastActivityAtMs: moments.length === 0 ? null : Math.max(...moments),
       });
     }

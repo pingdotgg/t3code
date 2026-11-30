@@ -619,6 +619,7 @@ interface ChatState {
   readonly settled: boolean;
   readonly running: boolean;
   readonly lastActivityMs: number;
+  readonly delegating?: boolean;
 }
 
 it.effect("a recurring new-chat task waits for its previous chat instead of stacking another", () =>
@@ -677,6 +678,8 @@ it.effect("a recurring new-chat task waits for its previous chat instead of stac
                 latestRunRequestedAt: lastActivity,
                 latestRunStartedAt: lastActivity,
                 latestRunCompletedAt: chat.running ? null : lastActivity,
+                pendingBackgroundTasks:
+                  chat.delegating === true ? [{ taskId: "task:child", kind: "subagent" }] : [],
               } as never;
             }),
           ),
@@ -745,7 +748,21 @@ it.effect("a recurring new-chat task waits for its previous chat instead of stac
       yield* pollAt("2026-07-01T12:20:00.000Z");
       yield* pollAt("2026-07-01T14:29:00.000Z");
       expect((yield* Ref.get(launched)).length).toBe(2);
+      // A quiet root whose delegated child still works is still running.
+      yield* setChat("thread:run-2", {
+        settled: false,
+        running: false,
+        lastActivityMs: Date.parse("2026-07-01T11:30:00.000Z"),
+        delegating: true,
+      });
       yield* pollAt("2026-07-01T14:39:00.000Z");
+      expect((yield* Ref.get(launched)).length).toBe(2);
+      yield* setChat("thread:run-2", {
+        settled: false,
+        running: false,
+        lastActivityMs: Date.parse("2026-07-01T11:30:00.000Z"),
+      });
+      yield* pollAt("2026-07-01T14:49:00.000Z");
       expect(yield* Ref.get(launched)).toEqual(["thread:run-1", "thread:run-2", "thread:run-3"]);
 
       // Run now is an explicit request, so it starts even while the last chat works.

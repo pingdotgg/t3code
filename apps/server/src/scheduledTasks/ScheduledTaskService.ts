@@ -75,6 +75,7 @@ import {
 } from "./ScheduledCloudFire.ts";
 import { ScheduledTaskPlacement, type RunActivity } from "./ScheduledTaskPlacement.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 import {
   redactHeaders,
@@ -988,7 +989,9 @@ export const layer = Layer.effect(
       ].flatMap((moment) => (moment == null ? [] : [DateTime.toEpochMillis(moment)]));
       return Option.some<RunActivity>({
         closed: shell.archivedAt !== null || shell.settledOverride === "settled",
-        running: shell.activeRunId !== null,
+        running:
+          shell.activeRunId !== null ||
+          backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []),
         lastActivityAtMs: moments.length === 0 ? null : Math.max(...moments),
       });
     });
