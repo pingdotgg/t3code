@@ -1,5 +1,6 @@
 import type * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
+import { resolveDelegatedChildActivity } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -483,6 +484,78 @@ export function useThreadRelationshipShells(
   ref: ScopedThreadRef,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
+}
+
+type RemoteLineageStatus =
+  | "preparing"
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting"
+  | "approval"
+  | "input"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+const remoteLineageStatusesAtom = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous = new Map<NodeId, RemoteLineageStatus>();
+  return Atom.make((get) => {
+    const next = new Map<NodeId, RemoteLineageStatus>();
+    const projection = get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
+    const seen = new Set<string>();
+    // Follow-ups share a child thread. Only its newest task represents live work.
+    for (const task of projection?.subagents.toReversed() ?? []) {
+      const child = task.remoteChild;
+      if (child === undefined) continue;
+      const childKey = threadKey(child);
+      if (seen.has(childKey)) continue;
+      seen.add(childKey);
+      const shell = get(environmentThreadShells.quietThreadShellAtom(child));
+      if (shell === null || shell.connectionPhase !== "connected") continue;
+      const activity = resolveDelegatedChildActivity(shell.source);
+      const status = shell.source.activityRunStatus ?? shell.source.status;
+      if (shell.hasPendingApprovals || shell.pendingSubagentRequest === "approval") {
+        next.set(task.id, "approval");
+      } else if (shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input") {
+        next.set(task.id, "input");
+      } else if (activity === "waiting") {
+        next.set(task.id, "waiting");
+      } else if (activity !== null) {
+        next.set(
+          task.id,
+          status === "preparing" || status === "queued" || status === "starting"
+            ? status
+            : "running",
+        );
+      } else if (
+        task.completedAt !== null &&
+        child.runId !== undefined &&
+        shell.source.latestRunId !== child.runId &&
+        (status === "completed" ||
+          status === "failed" ||
+          status === "cancelled" ||
+          status === "interrupted")
+      ) {
+        next.set(task.id, status);
+      }
+    }
+    if (
+      previous.size === next.size &&
+      [...next].every(([id, status]) => previous.get(id) === status)
+    ) {
+      return previous;
+    }
+    previous = next;
+    return next;
+  });
+});
+
+/** Live activity for remote children whose shells are streamed to this client. */
+export function useRemoteLineageStatuses(ref: ScopedThreadRef) {
+  return useAtomValue(remoteLineageStatusesAtom(threadKey(ref)));
 }
 
 interface SubagentChild {

@@ -24,6 +24,10 @@ export function threadRelationshipStatusLabel(
     case "pending":
     case "queued":
       return resolve(msg("Queued", { $context: "agent status" }));
+    case "approval":
+      return resolve(msg("Approval", { $context: "thread status: needs approval" }));
+    case "input":
+      return resolve(msg("Input", { $context: "thread status: needs user input" }));
     case "waiting":
     case "blocked":
       return resolve(msg("Waiting", { $context: "agent status" }));

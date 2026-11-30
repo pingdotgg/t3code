@@ -16,6 +16,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   resolveThreadConnectionStatus,
+  resolveThreadActivityStatus,
   resolveThreadProviderStack,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -309,6 +310,7 @@ export function resolveThreadListV2Status(
     | "blockedOnThreadWait"
     | "connectionPhase"
     | "pendingBackgroundTasks"
+    | "remoteActivityStatus"
   >,
 ): ThreadListV2Status {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
@@ -323,18 +325,11 @@ export function resolveThreadListV2Status(
   }
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
-    return "waiting";
-  }
-  if (
-    thread.runtime !== null &&
-    ["preparing", "queued", "starting", "running", "waiting"].includes(thread.runtime.status)
-  ) {
-    return "working";
-  }
-  if (thread.runtime?.status === "idle") {
-    return "waiting";
-  }
+  const activity =
+    resolveThreadActivityStatus(thread.runtime, thread.blockedOnThreadWait) ??
+    thread.remoteActivityStatus;
+  if (activity === "preparing") return "working";
+  if (activity !== undefined && activity !== null) return activity;
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
