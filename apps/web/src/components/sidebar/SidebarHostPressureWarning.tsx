@@ -18,7 +18,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { APP_BASE_NAME } from "~/branding";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { memo } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -30,6 +30,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -64,27 +65,45 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   if (strained.length === 0) return null;
   // One notice however many machines are strained, so the sidebar never fills with warnings.
   const pillTitle =
-    only === null
-      ? machinesTitle(gt, strained)
-      : kindTitle(gt, only.kinds[0]!, configs.size > 1 ? only.label : null);
+    only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
   // The click time, not the minute tick, so an hour is a full hour.
   const hide = (choice: HostPressureHide) =>
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
+  const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <Popover>
-      <PopoverTrigger
-        render={
+      <div className="group/host-pressure relative mx-(--sidebar-row-content-inset) shrink-0">
+        <SharedTooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <Button
+                  variant="warning-outline"
+                  size="xs"
+                  data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
+                  className="w-full justify-start"
+                />
+              }
+            />
+          }
+          label={pillTitle}
+          align="start"
+        >
+          <TriangleAlertIcon />
+          <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
+        </SharedTooltipTrigger>
+        {/* Same default as mobile's swipe; the popover still offers every duration. */}
+        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
           <Button
-            variant="warning-outline"
-            size="xs"
-            data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
-            className="w-full shrink-0 justify-start"
-          />
-        }
-      >
-        <TriangleAlertIcon />
-        <span className="min-w-0 truncate">{pillTitle}</span>
-      </PopoverTrigger>
+            variant="ghost-warning"
+            size="icon-tiny"
+            aria-label={gt("Dismiss notice")}
+            onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+          >
+            <XIcon className="size-3" />
+          </Button>
+        </span>
+      </div>
       <PopoverPopup side="top" align="start" padding="compact">
         {only === null ? (
           <MachinesDetails strained={strained} />
@@ -93,7 +112,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <KindExplanations
               kinds={only.kinds}
               pressure={only.pressure}
-              machineName={configs.size > 1 ? only.label : null}
+              machineName={only.label}
             />
             <AgentList environmentId={only.environmentId} pressure={only.pressure} />
           </>
@@ -102,7 +121,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           <span className="text-muted-foreground">
             <T>Dismiss notice</T>
           </span>
-          {canHideHostPressureUntilClear(strained) ? (
+          {canHideUntilClear ? (
             <InlineButton onClick={() => hide("untilClear")}>
               <T>Until it clears</T>
             </InlineButton>
@@ -121,6 +140,8 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
 
 /** Overload covers both CPU and storage stalls, which share one title. */
 const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
+const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
+  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
 
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
@@ -181,7 +202,9 @@ function KindExplanations(props: {
   const gt = useGT();
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
-      <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+      {startsTitleGroup(props.kinds, index) ? (
+        <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+      ) : null}
       <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
         {kindExplanation(gt, kind, props.pressure)}
       </p>
@@ -203,7 +226,7 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
           <p className="truncate text-xs font-medium">{entry.label}</p>
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
-              {entry.kinds.map((kind) => kindTitle(gt, kind, null)).join(" · ")}
+              {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].join(" · ")}
             </p>
           ) : null}
           <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />

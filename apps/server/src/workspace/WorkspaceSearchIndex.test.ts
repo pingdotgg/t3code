@@ -607,9 +607,9 @@ it.live("answers content searches with git grep while a slow content index build
 );
 
 // Git stops at 100 lines per file, so lines that only contain the word must not use them up.
-it.live(
-  "finds a whole word past many longer words in one file while the content index builds",
-  () =>
+it.live.each(["needle", "wörld"])(
+  "finds the whole word %s past many longer words in one file while the content index builds",
+  (word) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -618,7 +618,7 @@ it.live(
       yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
       yield* fileSystem.writeFileString(
         path.join(cwd, "a.ts"),
-        `${Array.from({ length: 150 }, (_, index) => `const needleSuffix${index} = 1;`).join("\n")}\nneedle();\n`,
+        `${Array.from({ length: 150 }, (_, index) => `const ${word}Suffix${index} = 1;`).join("\n")}\n${word}();\n`,
       );
       const grep = vi.fn();
       vi.spyOn(FileFinder, "create").mockReturnValueOnce({
@@ -637,7 +637,7 @@ it.live(
 
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
       const result = yield* searchIndex.searchContents({
-        query: "needle",
+        query: word,
         limit: 10,
         caseSensitive: false,
         wholeWord: true,
@@ -648,8 +648,8 @@ it.live(
         {
           path: "a.ts",
           lineNumber: 151,
-          lineContent: "needle();",
-          matchRanges: [{ start: 0, end: 6 }],
+          lineContent: `${word}();`,
+          matchRanges: [{ start: 0, end: word.length }],
         },
       ]);
       expect(grep).not.toHaveBeenCalled();
@@ -1045,6 +1045,20 @@ it.live.each([
   // Plain search folds ASCII case only: `ſ` is not an `s`, and the Kelvin sign is not a `k`.
   { query: "s", caseSensitive: false, expected: ["fold.txt:2:0-1"] },
   { query: "k", caseSensitive: false, expected: ["fold.txt:4:0-1"] },
+  // fff stops at 100 lines per file, so the 150 lines of a longer word must not use them up.
+  {
+    query: "wörld",
+    caseSensitive: true,
+    expected: ["unicode.txt:151:0-5", "unicode.txt:152:7-12", "unicode.txt:156:1-6"],
+  },
+  // Only the ASCII letters fold, as in plain search: `WÖRLD` is not found.
+  {
+    query: "WÖRLD",
+    caseSensitive: false,
+    expected: ["unicode.txt:151:0-5", "unicode.txt:152:0-5,7-12", "unicode.txt:156:1-6"],
+  },
+  // `²` is a word character here but not for a Rust `\b`, and a byte that is not UTF-8 ends a word.
+  { query: "²", caseSensitive: true, expected: ["unicode.txt:155:0-1"] },
 ])("matches whole words in a real workspace for $query", ({ query, caseSensitive, expected }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1056,6 +1070,15 @@ it.live.each([
     );
     yield* fileSystem.writeFileString(path.join(cwd, "notes.md"), "needle *.ts\n");
     yield* fileSystem.writeFileString(path.join(cwd, "fold.txt"), "\u017f\ns\n\u212a\nk\n");
+    yield* fileSystem.writeFile(
+      path.join(cwd, "unicode.txt"),
+      Buffer.concat([
+        Buffer.from(`${"wörldé\n".repeat(150)}wörld\nWöRLD “wörld”\nWÖRLD\nwörld²\n²`),
+        Buffer.of(0xff, 0x0a, 0xff),
+        Buffer.from("wörld"),
+        Buffer.of(0xe2, 0x82, 0x0a),
+      ]),
+    );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const result = yield* searchIndex.searchContents({

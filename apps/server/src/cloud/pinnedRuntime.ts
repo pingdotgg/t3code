@@ -19,6 +19,8 @@ import {
   cliArchivePlatformKey,
   cliArchiveTarCommand,
   cliReleaseAssetUrl,
+  cliReleaseChannelOf,
+  cliReleaseIndexPageUrl,
   type CliArchivePlatformKey,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
@@ -119,6 +121,7 @@ interface PinnedRuntimeInstallInput {
   readonly arch: string;
   readonly httpClient: HttpClient.HttpClient;
   readonly releaseBaseUrl?: string | undefined;
+  readonly githubToken?: string | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
@@ -150,6 +153,79 @@ const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8A
   return bytes;
 };
 
+const GITHUB_API_ORIGIN = "https://api.github.com";
+const GITHUB_RELEASE_INDEX_MAX_PAGES = 10;
+
+const GithubReleaseIndex = Schema.Array(
+  Schema.Struct({
+    tag_name: Schema.String,
+    assets: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          url: Schema.String,
+        }),
+      ),
+    ),
+  }),
+);
+const decodeGithubReleaseIndex = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(GithubReleaseIndex),
+);
+
+const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_github_release_assets")(
+  function* (httpClient: HttpClient.HttpClient, version: string, githubToken: string) {
+    const tag = `v${version}`;
+    for (let page = 1; page <= GITHUB_RELEASE_INDEX_MAX_PAGES; page += 1) {
+      const url = cliReleaseIndexPageUrl(page);
+      const request = HttpClientRequest.get(url).pipe(
+        HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+        HttpClientRequest.setHeader("Authorization", `Bearer ${githubToken}`),
+      );
+      const body = yield* httpClient.execute(request).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.text),
+        Effect.timeout(PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT),
+        Effect.retry({ ...DOWNLOAD_RETRY, while: isTransientDownloadFailure }),
+        Effect.mapError(
+          (cause) =>
+            new PinnedRuntimeInstallError({
+              step:
+                cause._tag === "TimeoutError"
+                  ? "listing t3 releases (timed out)"
+                  : "listing t3 releases",
+              httpStatus:
+                HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+                  ? cause.reason.response.status
+                  : undefined,
+              downloadHost: URL.parse(
+                HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
+              )?.host,
+              cause,
+            }),
+        ),
+      );
+      const releases = yield* decodeGithubReleaseIndex(body).pipe(
+        Effect.mapError(
+          (cause) =>
+            new PinnedRuntimeInstallError({
+              step: "decoding the t3 release index",
+              cause,
+            }),
+        ),
+      );
+      const release = releases.find((candidate) => candidate.tag_name === tag);
+      if (release !== undefined) {
+        return new Map((release.assets ?? []).map((asset) => [asset.name, asset.url] as const));
+      }
+      if (releases.length === 0) break;
+    }
+    return yield* new PinnedRuntimeInstallError({
+      step: `finding t3@${version} in GitHub releases`,
+    });
+  },
+);
+
 const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(function* (
   httpClient: HttpClient.HttpClient,
   url: string,
@@ -158,6 +234,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   // Only a digest-checked asset resumes; anything else restarts at byte 0 on each retry.
   resume: boolean,
   onProgress?: (progress: PinnedRuntimeProgress) => void,
+  headers?: Readonly<Record<string, string>>,
 ) {
   // Bytes from earlier attempts outlive the retry so a stalled download resumes with Range.
   let chunks: Array<Uint8Array> = [];
@@ -173,13 +250,14 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
     }
     // A resume keeps every hop since its held bytes started.
     if (received === 0) hops.length = 0;
-    return withAuditHops(httpClient, hops).execute(
-      received > 0
-        ? HttpClientRequest.get(url).pipe(
-            HttpClientRequest.setHeader("range", `bytes=${received}-`),
-          )
-        : HttpClientRequest.get(url),
-    );
+    let request = HttpClientRequest.get(url);
+    if (headers !== undefined) {
+      request = HttpClientRequest.setHeaders(request, headers);
+    }
+    if (received > 0) {
+      request = HttpClientRequest.setHeader(request, "range", `bytes=${received}-`);
+    }
+    return withAuditHops(httpClient, hops).execute(request);
   }).pipe(
     // A resume answered 416 has nothing after the held bytes to send; the archive
     // checksum decides whether they are the whole file.
@@ -273,6 +351,31 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   );
 });
 
+/** Where a release asset downloads from: the API's asset URL once a token listed the release's assets. */
+const releaseAssetSource = Effect.fn("cloud.pinned_runtime.release_asset_source")(function* (
+  input: PinnedRuntimeInstallInput,
+  fileName: string,
+  releaseAssets: ReadonlyMap<string, string> | undefined,
+) {
+  if (releaseAssets === undefined) {
+    return {
+      url: cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
+      headers: undefined,
+    };
+  }
+  const assetUrl = releaseAssets.get(fileName);
+  if (assetUrl === undefined) {
+    return yield* new PinnedRuntimeInstallError({
+      step: `finding ${fileName} in the t3 release assets`,
+    });
+  }
+  const headers: Record<string, string> = { Accept: "application/octet-stream" };
+  if (input.githubToken !== undefined && URL.parse(assetUrl)?.origin === GITHUB_API_ORIGIN) {
+    headers["Authorization"] = `Bearer ${input.githubToken}`;
+  }
+  return { url: assetUrl, headers };
+});
+
 const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
@@ -282,16 +385,15 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
       step: `selecting a t3 release archive for ${input.platform}-${input.arch}`,
     });
   }
-  const httpClient = input.httpClient;
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
-  const { fileName, expected } = yield* publishedArchive(input, platformKey);
-  const archiveUrl = cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl);
+  const { fileName, expected, releaseAssets } = yield* publishedArchive(input, platformKey);
+  const archive = yield* releaseAssetSource(input, fileName, releaseAssets);
   const archiveHops: DownloadAuditHop[] = [];
   let archiveBytes = 0;
   const archiveResult = yield* Effect.gen(function* () {
     const result = yield* fetchReleaseAsset(
-      httpClient,
-      archiveUrl,
+      input.httpClient,
+      archive.url,
       "downloading the t3 release archive",
       archiveHops,
       true,
@@ -299,6 +401,7 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
         if (progress.stage === "download") archiveBytes = progress.received;
         input.onProgress?.(progress);
       },
+      archive.headers,
     );
     input.onProgress?.({ stage: "verify" });
     const digest = yield* Effect.tryPromise({
@@ -315,7 +418,7 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
       auditDownload(
         { stateDir: input.stateDir },
         {
-          url: archiveUrl,
+          url: archive.url,
           kind: "runtime",
           hops: archiveHops,
           status: result.status,
@@ -332,7 +435,7 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
         auditDownload(
           { stateDir: input.stateDir },
           {
-            url: archiveUrl,
+            url: archive.url,
             kind: "runtime",
             hops: archiveHops,
             bytes: archiveBytes,
@@ -390,53 +493,75 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
   platformKey: CliArchivePlatformKey,
 ) {
   const fileName = cliArchiveFileName(input.version, platformKey);
-  const checksumsUrl = cliReleaseAssetUrl(
-    input.version,
-    CLI_RELEASE_CHECKSUMS_FILE,
-    input.releaseBaseUrl,
-  );
-  const checksumsHops: DownloadAuditHop[] = [];
-  const checksums = yield* Effect.gen(function* () {
-    const result = yield* fetchReleaseAsset(
-      input.httpClient,
-      checksumsUrl,
-      "downloading the t3 release checksums",
-      checksumsHops,
-      false,
-    );
-    const checksums = parseChecksums(new TextDecoder().decode(result.bytes));
-    yield* Effect.promise(() =>
-      auditDownload(
-        { stateDir: input.stateDir },
-        {
-          url: checksumsUrl,
-          kind: "runtime",
-          hops: checksumsHops,
-          status: result.status,
-          bytes: result.bytes.byteLength,
-          contentType: result.contentType,
-          body: result.bytes,
-        },
-      ),
-    );
-    return checksums;
-  }).pipe(
-    Effect.tapCause((cause) =>
-      Effect.promise(() =>
+  const fetchChecksums = Effect.fn("cloud.pinned_runtime.fetch_checksums")(function* (
+    assets: ReadonlyMap<string, string> | undefined,
+  ) {
+    const source = yield* releaseAssetSource(input, CLI_RELEASE_CHECKSUMS_FILE, assets);
+    const hops: DownloadAuditHop[] = [];
+    return yield* Effect.gen(function* () {
+      const result = yield* fetchReleaseAsset(
+        input.httpClient,
+        source.url,
+        "downloading the t3 release checksums",
+        hops,
+        false,
+        undefined,
+        source.headers,
+      );
+      yield* Effect.promise(() =>
         auditDownload(
           { stateDir: input.stateDir },
-          { url: checksumsUrl, kind: "runtime", hops: checksumsHops, error: Cause.pretty(cause) },
+          {
+            url: source.url,
+            kind: "runtime",
+            hops,
+            status: result.status,
+            bytes: result.bytes.byteLength,
+            contentType: result.contentType,
+            body: result.bytes,
+          },
+        ),
+      );
+      return result.bytes;
+    }).pipe(
+      Effect.tapCause((cause) =>
+        Effect.promise(() =>
+          auditDownload(
+            { stateDir: input.stateDir },
+            { url: source.url, kind: "runtime", hops, error: Cause.pretty(cause) },
+          ),
         ),
       ),
-    ),
-  );
+    );
+  });
+  const canUseGithubApi = input.releaseBaseUrl === undefined && input.githubToken !== undefined;
+  let releaseAssets: ReadonlyMap<string, string> | undefined;
+  const fetchChecksumsFromApi = Effect.gen(function* () {
+    releaseAssets = yield* resolveGithubReleaseAssets(
+      input.httpClient,
+      input.version,
+      input.githubToken!,
+    );
+    return yield* fetchChecksums(releaseAssets);
+  });
+  // Preview releases stay GitHub drafts, so their public download URLs always 404.
+  const checksumsBytes =
+    canUseGithubApi && cliReleaseChannelOf(input.version) === "preview"
+      ? yield* fetchChecksumsFromApi
+      : yield* fetchChecksums(undefined).pipe(
+          Effect.catchIf(
+            (error) => canUseGithubApi && isUnpublishedRelease(error),
+            () => fetchChecksumsFromApi,
+          ),
+        );
+  const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
   const expected = checksums.get(fileName);
   if (expected === undefined) {
     return yield* new PinnedRuntimeInstallError({
       step: `finding ${fileName} in the t3 release checksums`,
     });
   }
-  return { fileName, expected };
+  return { fileName, expected, releaseAssets };
 });
 
 const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);

@@ -45,7 +45,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const messageText =
-    text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
+      ? gt("(empty response)")
+      : text;
   const { onOpenSideChat } = ctx;
   const sideChatMarks = useSideChatMarks(
     onOpenSideChat === undefined ? null : ctx.threadRef,
