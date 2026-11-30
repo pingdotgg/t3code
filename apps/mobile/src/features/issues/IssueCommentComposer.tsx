@@ -108,20 +108,20 @@ export function IssueCommentComposer(props: {
     props.blocked === null && !locked && (props.richText ? !richEmpty : draft.trim().length > 0);
 
   const sending = useRef(false);
-  const flushAndSubmit = async () => {
-    await editorRef.current?.flushPendingInput();
-    const submitted = props.richText ? richDraft.current : latestDraft.current;
+  const flushAndSubmit = async (html?: string) => {
+    if (html === undefined) await editorRef.current?.flushPendingInput();
+    const submitted = html ?? latestDraft.current;
     if (submitted.trim().length === 0) return;
     const sent = await props.onSubmit(submitted, props.audiences ? audience : undefined);
     if (sent) setAudience("internal");
     if (sent && props.richText && richDraft.current === submitted) richEditor.current?.clear();
     if (sent && !props.richText && latestDraft.current === submitted) changeDraft("");
   };
-  const send = () => {
-    if (!canSend || sending.current) return Promise.resolve();
+  const send = (html?: string) => {
+    if (props.blocked !== null || locked || sending.current) return Promise.resolve();
     sending.current = true;
     // `finally` on the promise: the React Compiler does not compile a `try` without a `catch`.
-    return flushAndSubmit().finally(() => {
+    return flushAndSubmit(html).finally(() => {
       sending.current = false;
     });
   };
@@ -132,7 +132,10 @@ export function IssueCommentComposer(props: {
       icon="arrow.up"
       variant="primary"
       disabled={!canSend}
-      onPress={() => void send()}
+      onPress={() => {
+        if (props.richText) richEditor.current?.submit();
+        else void send();
+      }}
     />
   );
   const editor = props.richText ? (
@@ -142,12 +145,14 @@ export function IssueCommentComposer(props: {
       placeholder={gt("Leave a comment")}
       disabled={props.posting}
       editorRef={richEditor}
-      onChange={(html, empty) => {
-        richDraft.current = html;
-        setRichEmpty(empty);
+      onChange={(change) => {
+        richDraft.current = change?.html ?? "";
+        setRichEmpty(change?.empty ?? true);
       }}
       onFocusChange={props.onFocusChange}
-      onSubmit={() => void send()}
+      onSubmit={({ html, empty }) => {
+        if (!empty) void send(html);
+      }}
     />
   ) : (
     <ComposerEditor

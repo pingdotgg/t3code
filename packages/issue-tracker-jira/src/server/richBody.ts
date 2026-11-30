@@ -1,6 +1,6 @@
 import type { IssueRichBlock } from "@t3tools/contracts";
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
-import { attr, blocks, children, isNode, type AdfNode } from "./adf.ts";
+import { attr, blocks, children, isNode, quoteMarkdown, type AdfNode } from "./adf.ts";
 
 type ChildNode = DefaultTreeAdapterTypes.ChildNode;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -121,12 +121,19 @@ export function richBody(
       }
       case "mediaSingle":
       case "mediaGroup":
-      case "panel":
-      case "blockquote":
       case "layoutSection":
       case "layoutColumn": {
         const result = render(children(node));
         return result.some((part) => part.kind !== "markdown") ? result : undefined;
+      }
+      case "panel":
+      case "blockquote": {
+        const result = render(children(node));
+        return result.some((part) => part.kind !== "markdown")
+          ? result.map((part) =>
+              part.kind === "markdown" ? { ...part, text: quoteMarkdown(part.text) } : part,
+            )
+          : undefined;
       }
       case "paragraph": {
         const content = children(node);

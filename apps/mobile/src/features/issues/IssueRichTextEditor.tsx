@@ -3,25 +3,41 @@ import {
   issueEditorExpand,
   sanitizeIssueEditorHtml,
 } from "@t3tools/client-runtime/issue-editor";
+import { ISSUE_BODY_MAX_LENGTH } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
 
+import { AppText as Text } from "../../components/ui/AppText";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+
+interface IssueRichTextDraft {
+  readonly html: string;
+  readonly empty: boolean;
+  readonly changed: boolean;
+}
 
 export interface IssueRichTextEditorHandle {
   clear: () => void;
   insert: (text: string) => void;
+  submit: () => void;
 }
 
 const literal = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
 const EDITOR_SCRIPT = String.raw`
   const field = document.getElementById("editor");
+  field.innerHTML = configuration.html;
+  const initialHtml = field.innerHTML;
   const send = (event) => window.ReactNativeWebView.postMessage(JSON.stringify(event));
-  const report = () => send({
-    kind: "change", html: field.innerHTML, empty: !field.textContent.trim(),
-  });
+  const report = (kind = "change") => {
+    const html = field.innerHTML;
+    const changed = html !== initialHtml;
+    if (kind === "submit" && !changed) return;
+    send(html.length > configuration.maxLength
+      ? { kind: "tooLong" }
+      : { kind, html, empty: !field.textContent.trim(), changed });
+  };
   let selection = null;
   const formats = [];
   const updateFormats = () => {
@@ -36,16 +52,37 @@ const EDITOR_SCRIPT = String.raw`
       updateFormats();
     }
   });
-  const apply = (command, value) => {
+  const spaceTranscript = (text, selection) => {
+    if (!selection.rangeCount || !selection.isCollapsed || !field.contains(selection.anchorNode)) return text;
+    const range = selection.getRangeAt(0);
+    const node = range.startContainer;
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const block = element.closest("div,p,li,blockquote,pre,th,td,summary,h1,h2,h3,h4,h5,h6");
+    const container = block && field.contains(block) ? block : field;
+    const before = range.cloneRange();
+    const after = range.cloneRange();
+    before.setStart(container, 0);
+    after.setEnd(container, container.childNodes.length);
+    const left = before.toString();
+    const right = after.toString();
+    const leading = /^[\p{Script=Latin}\p{N}]/u.test(text)
+      && /[\p{Script=Latin}\p{N}.!?,:;)\]}'"]$/u.test(left)
+      && (!right || /^\s/u.test(right));
+    const trailing = /[\p{Script=Latin}\p{N}]$/u.test(text)
+      && /^[\p{Script=Latin}\p{N}([{'"]/u.test(right)
+      && (!left || /\s$/u.test(left));
+    return (leading ? " " : "") + text + (trailing ? " " : "");
+  };
+  const apply = (command, value, dictated = false) => {
     if (!field.isContentEditable) return;
     const restoreSelection = document.activeElement !== field;
     field.focus();
+    const current = document.getSelection();
     if (restoreSelection && selection && field.contains(selection.commonAncestorContainer)) {
-      const current = document.getSelection();
       current.removeAllRanges();
       current.addRange(selection);
     }
-    document.execCommand(command, false, value);
+    document.execCommand(command, false, dictated ? spaceTranscript(value, current) : value);
     updateFormats();
     report();
   };
@@ -55,7 +92,8 @@ const EDITOR_SCRIPT = String.raw`
       field.setAttribute("aria-disabled", String(disabled));
       document.querySelectorAll("button").forEach((button) => button.disabled = disabled);
     },
-    insert: (text) => apply("insertText", text),
+    insert: (text) => apply("insertText", text, true),
+    submit: () => { if (field.isContentEditable) report("submit"); },
     clear: () => {
       field.replaceChildren();
       selection = null;
@@ -68,7 +106,6 @@ const EDITOR_SCRIPT = String.raw`
       document.documentElement.style.setProperty("--card", colors.card);
     },
   };
-  field.innerHTML = configuration.html;
   field.setAttribute("aria-label", configuration.label);
   field.dataset.placeholder = configuration.placeholder;
   const toolbar = document.getElementById("toolbar");
@@ -85,7 +122,7 @@ const EDITOR_SCRIPT = String.raw`
     }
     toolbar.append(button);
   });
-  field.addEventListener("input", report);
+  field.addEventListener("input", () => report());
   field.addEventListener("focus", () => send({ kind: "focus", focused: true }));
   field.addEventListener("blur", () => send({ kind: "focus", focused: false }));
   field.addEventListener("paste", (event) => {
@@ -101,12 +138,13 @@ const EDITOR_SCRIPT = String.raw`
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
       event.preventDefault();
-      if (!event.repeat) send({ kind: "submit" });
+      if (!event.repeat) t3IssueEditor.submit();
     }
   });
   t3IssueEditor.setDisabled(configuration.disabled);
   t3IssueEditor.setColors(configuration.colors);
   if (configuration.autofocus) field.focus();
+  if (field.innerHTML.length > configuration.maxLength) report();
   new ResizeObserver(() => send({ kind: "height", height: document.body.offsetHeight }))
     .observe(document.body);
 `;
@@ -154,9 +192,9 @@ export function IssueRichTextEditor({
   readonly disabled: boolean;
   readonly autofocus?: boolean;
   readonly editorRef?: Ref<IssueRichTextEditorHandle>;
-  readonly onChange: (html: string, empty: boolean) => void;
+  readonly onChange: (draft: IssueRichTextDraft | null) => void;
   readonly onFocusChange?: (focused: boolean) => void;
-  readonly onSubmit: () => void;
+  readonly onSubmit: (draft: IssueRichTextDraft) => void;
 }) {
   const gt = useGT();
   const { themeVariables } = useAppearancePreferences();
@@ -168,11 +206,13 @@ export function IssueRichTextEditor({
   };
   const webView = useRef<WebView<object>>(null);
   const [height, setHeight] = useState(96);
+  const [tooLong, setTooLong] = useState(false);
   const [source] = useState(() => {
     const configuration = {
       html: sanitizeIssueEditorHtml(initialHtml),
       label,
       placeholder,
+      maxLength: ISSUE_BODY_MAX_LENGTH,
       disabled,
       autofocus,
       colors,
@@ -214,45 +254,60 @@ export function IssueRichTextEditor({
     clear: () => webView.current?.injectJavaScript("window.t3IssueEditor?.clear(); true;"),
     insert: (text) =>
       webView.current?.injectJavaScript(`window.t3IssueEditor?.insert(${literal(text)}); true;`),
+    submit: () => webView.current?.injectJavaScript("window.t3IssueEditor?.submit(); true;"),
   }));
 
   return (
-    <View style={{ height }}>
-      <WebView
-        ref={webView}
-        source={source}
-        originWhitelist={["*"]}
-        onShouldStartLoadWithRequest={({ url }) => url === "about:blank"}
-        onLoad={() => webView.current?.injectJavaScript(updateColors + updateDisabled)}
-        onMessage={({ nativeEvent }) => {
-          const message: unknown = JSON.parse(nativeEvent.data);
-          if (typeof message !== "object" || message === null || !("kind" in message)) return;
-          if (
-            message.kind === "height" &&
-            "height" in message &&
-            typeof message.height === "number"
-          ) {
-            setHeight(Math.min(450, Math.max(92, Math.ceil(message.height))));
-          } else if (
-            message.kind === "change" &&
-            "html" in message &&
-            typeof message.html === "string"
-          ) {
-            if (message.html.length <= 65_536)
-              onChange(message.html, "empty" in message && message.empty === true);
-          } else if (message.kind === "focus" && "focused" in message) {
-            onFocusChange?.(message.focused === true);
-          } else if (message.kind === "submit") {
-            onSubmit();
-          }
-        }}
-        keyboardDisplayRequiresUserAction={!autofocus}
-        setSupportMultipleWindows={false}
-        scrollEnabled={false}
-        contentInsetAdjustmentBehavior="never"
-        automaticallyAdjustContentInsets={false}
-        style={{ flex: 1, backgroundColor: "transparent" }}
-      />
+    <View>
+      <View style={{ height }}>
+        <WebView
+          ref={webView}
+          source={source}
+          originWhitelist={["*"]}
+          onShouldStartLoadWithRequest={({ url }) => url === "about:blank"}
+          onLoad={() => webView.current?.injectJavaScript(updateColors + updateDisabled)}
+          onMessage={({ nativeEvent }) => {
+            const message: unknown = JSON.parse(nativeEvent.data);
+            if (typeof message !== "object" || message === null || !("kind" in message)) return;
+            if (
+              message.kind === "height" &&
+              "height" in message &&
+              typeof message.height === "number"
+            ) {
+              setHeight(Math.min(450, Math.max(92, Math.ceil(message.height))));
+            } else if (
+              (message.kind === "change" || message.kind === "submit") &&
+              "html" in message &&
+              typeof message.html === "string"
+            ) {
+              const draft = {
+                html: message.html,
+                empty: "empty" in message && message.empty === true,
+                changed: "changed" in message && message.changed === true,
+              };
+              setTooLong(false);
+              onChange(draft);
+              if (message.kind === "submit") onSubmit(draft);
+            } else if (message.kind === "tooLong") {
+              setTooLong(true);
+              onChange(null);
+            } else if (message.kind === "focus" && "focused" in message) {
+              onFocusChange?.(message.focused === true);
+            }
+          }}
+          keyboardDisplayRequiresUserAction={!autofocus}
+          setSupportMultipleWindows={false}
+          scrollEnabled={false}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
+          style={{ flex: 1, backgroundColor: "transparent" }}
+        />
+      </View>
+      {tooLong ? (
+        <Text accessibilityRole="alert" className="px-2 pt-1 text-sm text-danger-foreground">
+          {gt("This text is too long. Shorten it to continue.")}
+        </Text>
+      ) : null}
     </View>
   );
 }

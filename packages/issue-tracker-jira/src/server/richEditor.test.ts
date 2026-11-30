@@ -106,4 +106,24 @@ describe("Jira visual editing", () => {
       ],
     });
   });
+
+  it("retains expand summaries in positions where Jira cannot store an expand", () => {
+    const paragraph = (text: string) => ({
+      type: "paragraph",
+      content: [{ type: "text", text }],
+    });
+    const details =
+      "<details><summary>Important instructions</summary><p>Read this first</p></details>";
+    const document = editorDocument(
+      `<ul><li><p>List item</p>${details}</li></ul><details><summary>Outer</summary>${details}</details>`,
+    );
+    const expandedText = [paragraph("Important instructions"), paragraph("Read this first")];
+    expect(document?.content).toEqual([
+      {
+        type: "bulletList",
+        content: [{ type: "listItem", content: [paragraph("List item"), ...expandedText] }],
+      },
+      { type: "expand", attrs: { title: "Outer" }, content: expandedText },
+    ]);
+  });
 });

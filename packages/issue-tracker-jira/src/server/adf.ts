@@ -112,6 +112,8 @@ const indent = (text: string, prefix: string) =>
     .map((line) => (line.length === 0 ? prefix.trimEnd() : prefix + line))
     .join("\n");
 
+export const quoteMarkdown = (text: string) => indent(text, "> ");
+
 function list(node: AdfNode, marker: (index: number) => string): string {
   return children(node)
     .map((item, index) => {
@@ -180,7 +182,7 @@ function block(node: AdfNode): string {
     }
     case "blockquote":
     case "panel":
-      return indent(blocks(children(node)), "> ");
+      return quoteMarkdown(blocks(children(node)));
     case "rule":
       return "---";
     case "expand":

@@ -331,22 +331,17 @@ function readBlocks(
       }
       case "details": {
         const title = elements(content).find((child) => child.tagName === "summary");
-        const body = withParagraph(
-          readBlocks(
-            content.filter((child) => child !== title),
-            "expand",
-            metadata,
-          ),
-        );
-        if (position === "root" || position === "cell") {
-          push({
-            type: position === "cell" ? "nestedExpand" : "expand",
-            attrs: { title: title ? textOf(title) : "" },
-            content: body,
-          });
-        } else {
-          blocks.push(...body);
+        const body = content.filter((child) => child !== title);
+        if (position === "expand" || position === "nested") {
+          if (title && textOf(title)) blocks.push(paragraph(title.childNodes));
+          blocks.push(...readBlocks(body, position, metadata));
+          break;
         }
+        push({
+          type: position === "cell" ? "nestedExpand" : "expand",
+          attrs: { title: title ? textOf(title) : "" },
+          content: withParagraph(readBlocks(body, "expand", metadata)),
+        });
         break;
       }
     }
