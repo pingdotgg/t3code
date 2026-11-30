@@ -485,6 +485,13 @@ const make = Effect.gen(function* () {
     const subject = mcpApproval
       ? `${AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX}${mcpApproval}`
       : (input?.subject ?? "one-time-token");
+    if (Number.isNaN(expiresAt.epochMilliseconds)) {
+      return yield* new PairingCredentialIssueError({
+        pairingLinkId: id,
+        subject,
+        cause: new RangeError("The TTL puts the expiry date out of range."),
+      });
+    }
     yield* pairingLinks
       .create({
         id,
