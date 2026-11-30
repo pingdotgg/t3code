@@ -792,6 +792,11 @@ const make = Effect.gen(function* () {
                   : answers
                     ? "Reply"
                     : "Update";
+    const [trouble] =
+      row.author_kind === "system"
+        ? yield* sql<{ cause: string }>`SELECT cause FROM kin_troubles
+            WHERE org_id = ${orgId} AND trouble_id = ${messageId}`
+        : [];
     const candidates = people
       .filter(
         (person) =>
@@ -845,17 +850,11 @@ const make = Effect.gen(function* () {
               : { ...told, delivery: "quiet" }
             : hold === "off" && !fromPerson && !answers
               ? { ...told, delivery: "quiet" }
-              : fromPerson || answers || ownerTimed || own !== undefined
+              : fromPerson || answers || ownerTimed || own !== undefined || trouble !== undefined
                 ? { ...told, delivery: "ring" }
                 : { ...told, delivery: "ring", capped: { spent: "badge" } },
       );
     }
-    // Kin's notice of a trouble, or of the reader's work, is its own topic; the rest, the chat's.
-    const [trouble] =
-      row.author_kind === "system"
-        ? yield* sql<{ cause: string }>`SELECT cause FROM kin_troubles
-            WHERE org_id = ${orgId} AND trouble_id = ${messageId}`
-        : [];
     const told = recipients.find((recipient) => recipient.subject !== undefined)?.subject;
     const topic =
       trouble !== undefined

@@ -109,6 +109,8 @@ export interface KinHostTroubleCardView {
   /** The error's own short line, folded away, for whoever helps. */
   readonly detail: string | null;
   readonly actions: ReadonlyArray<KinTroubleActionView>;
+  /** The connection it names, for Open connection to open that connection's own page. */
+  readonly connectionId: string | null;
   /** The first agent it stopped, for Open agent. */
   readonly agentId: KinAgentId | null;
   /** Its AI account, for Sign in again to open that account's settings. */
@@ -122,12 +124,15 @@ export interface KinHostTroubleCardView {
 const decodeTrouble = Schema.decodeUnknownOption(KinHostTroubleCard);
 
 const actionsOf = (
-  actions: ReadonlyArray<KinTroubleAction>,
+  words: ReturnType<typeof kinTroubleWords>,
   detail: string | undefined,
 ): ReadonlyArray<KinTroubleActionView> =>
-  actions
+  words.actions
     .filter((action) => action !== "copy_details" || detail !== undefined)
-    .map((action) => ({ action, label: KIN_TROUBLE_ACTION_LABELS[action] }));
+    .map((action) => ({
+      action,
+      label: words.actionLabels?.[action] ?? KIN_TROUBLE_ACTION_LABELS[action],
+    }));
 
 /** The trouble card's live part; the message above it says what is wrong. */
 export function kinHostTroubleCardView(
@@ -148,7 +153,8 @@ export function kinHostTroubleCardView(
     what: words.what,
     line,
     detail: closed ? null : (card.detail ?? null),
-    actions: closed ? [] : actionsOf(words.actions, card.detail),
+    actions: closed ? [] : actionsOf(words, card.detail),
+    connectionId: card.connection?.connectionId ?? null,
     agentId: card.agents[0]?.agentId ?? null,
     instanceId: card.agents.find((agent) => agent.instanceId !== undefined)?.instanceId ?? null,
     signInElsewhere:
