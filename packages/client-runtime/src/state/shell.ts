@@ -449,10 +449,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     // Read under the lock: items buffered across a request change, even on the same session,
     // must not land on the rows the next request loaded.
     const subscription = yield* Ref.get(activeSubscription);
-    yield* applyLocked(
-      entries.flatMap(([input, item]) => (input === subscription?.input ? [item] : [])),
-      subscription?.identity ?? null,
-    );
+    if (subscription === null) return;
+    const items = entries.flatMap(([input, item]) => (input === subscription.input ? [item] : []));
+    if (items.length === 0) return;
+    yield* applyLocked(items, subscription.identity);
   }, snapshotWriteLock.withPermit);
 
   const stateScope = yield* Effect.scope;
