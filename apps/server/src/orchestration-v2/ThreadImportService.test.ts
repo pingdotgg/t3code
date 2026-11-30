@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  threadMoveMessageId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -83,7 +84,7 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
             getThreadRecords: (threadId) =>
               Effect.succeed({
                 runs: [
-                  { id: RunId.make("run:continued"), userMessageId: `${threadId}:continue` },
+                  { id: RunId.make("run:continued"), userMessageId: threadMoveMessageId(threadId) },
                   { id: RunId.make("run:later"), userMessageId: "message:later" },
                 ],
               } as never),
