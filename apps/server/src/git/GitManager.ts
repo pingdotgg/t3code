@@ -3732,7 +3732,7 @@ export const make = Effect.gen(function* () {
   });
 
   const remoteBranchLeftCommit: GitManager["Service"]["remoteBranchLeftCommit"] = Effect.fn(
-    "remoteBranchLeftCommit",
+    "GitManager.remoteBranchLeftCommit",
   )(
     function* ({ cwd, branch, commit }) {
       if (!/^[0-9a-f]{7,64}$/i.test(commit)) return false;
