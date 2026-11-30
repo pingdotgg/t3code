@@ -189,6 +189,10 @@ describe("environment voice input", () => {
 describe("resolveTranscriptCommit", () => {
   it.each([
     ["Hello", "world", "Hello world"],
+    ["café", "noir", "café noir"],
+    ["𝟚", "teams", "𝟚 teams"],
+    ["Hello", "世界", "Hello世界"],
+    ["Hello", "𝟚", "Hello 𝟚"],
     ["你好", "世界", "你好世界"],
   ])(
     "preserves script boundaries with an autodetected language: %s + %s",
@@ -200,6 +204,14 @@ describe("resolveTranscriptCommit", () => {
       });
     },
   );
+
+  it("puts a space before a Unicode Latin word to the right of the caret in auto mode", () => {
+    const captured = draft({ text: "Équipe", selection: { start: 0, end: 0 } });
+    expect(resolveTranscriptCommit(captured, captured, "Bonjour", "auto")).toMatchObject({
+      kind: "commit",
+      text: "Bonjour Équipe",
+    });
+  });
 
   it.each([
     ["Korean", "코드를", 3, "검토해 주세요", "ko_KR", "코드를 검토해 주세요"],

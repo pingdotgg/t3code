@@ -1,6 +1,6 @@
 import type { IssueRichBlock } from "@t3tools/contracts";
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
-import { attr, blocks, children, isNode, type AdfNode } from "./adf.ts";
+import { attr, blocks, children, isNode, orderedListStart, type AdfNode } from "./adf.ts";
 
 type ChildNode = DefaultTreeAdapterTypes.ChildNode;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -125,13 +125,7 @@ export function richBody(
         if (!items.some((item) => item.some((part) => part.kind !== "markdown"))) {
           return undefined;
         }
-        const order = Number(node.attrs?.["order"]);
-        const start =
-          node.type === "orderedList"
-            ? Number.isSafeInteger(order) && order > 0
-              ? order
-              : 1
-            : null;
+        const start = node.type === "orderedList" ? (orderedListStart(node) ?? 1) : null;
         return [{ kind: "list", start, items }];
       }
       case "mediaSingle":

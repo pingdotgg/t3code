@@ -27,6 +27,11 @@ export function isNode(value: unknown): value is AdfNode {
 export const children = (node: AdfNode): ReadonlyArray<AdfNode> =>
   Array.isArray(node.content) ? node.content.filter(isNode) : [];
 
+export function orderedListStart(node: AdfNode): number | undefined {
+  const order = node.attrs?.["order"];
+  return typeof order === "number" && Number.isSafeInteger(order) && order >= 0 ? order : undefined;
+}
+
 export const attr = (node: AdfNode, key: string): string | null => {
   const value = node.attrs?.[key];
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -125,7 +130,7 @@ function list(node: AdfNode, marker: (index: number) => string): string {
           if (next === undefined) return text;
           const loose =
             next.type === "paragraph" ||
-            (next.type === "orderedList" && (Number(next.attrs?.["order"]) || 1) !== 1);
+            (next.type === "orderedList" && (orderedListStart(next) ?? 1) !== 1);
           return `${text}${loose ? "\n\n" : "\n"}`;
         })
         .join("");
@@ -164,7 +169,7 @@ function block(node: AdfNode): string {
     case "bulletList":
       return list(node, () => "- ");
     case "orderedList": {
-      const start = Number(node.attrs?.["order"]) || 1;
+      const start = orderedListStart(node) ?? 1;
       return list(node, (index) => `${start + index}. `);
     }
     case "taskList":

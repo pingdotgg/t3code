@@ -186,7 +186,7 @@ describe("JiraIssueTracker", () => {
                 paragraph("Second quoted paragraph"),
                 {
                   type: "orderedList",
-                  attrs: { order: 4 },
+                  attrs: { order: 0 },
                   content: [
                     {
                       type: "listItem",
@@ -275,7 +275,7 @@ describe("JiraIssueTracker", () => {
               { kind: "markdown", text: "First quoted paragraph\n\nSecond quoted paragraph" },
               {
                 kind: "list",
-                start: 4,
+                start: 0,
                 items: [
                   [
                     { kind: "markdown", text: "Check this first" },
@@ -687,11 +687,15 @@ describe("JiraIssueTracker", () => {
       const body = `<p>${"&amp;".repeat(text.length)}</p>`;
       const html = { ...ref, body, bodyFormat: "html" };
       expect(isIssueComment(html)).toBe(true);
-      expect(isIssueUpdate(html)).toBe(true);
+      const htmlUpdate = { ...html, bodyRevision: "a".repeat(64) };
+      expect(isIssueUpdate(htmlUpdate)).toBe(true);
+      expect(isIssueUpdate(html)).toBe(false);
+      expect(isIssueUpdate({ ...ref, title: "New title" })).toBe(true);
+      expect(isIssueUpdate({ ...ref, body: "Plain Markdown" })).toBe(true);
       expect(isIssueComment({ ...ref, body })).toBe(false);
-      expect(isIssueUpdate({ ...html, body: "x".repeat(ISSUE_HTML_BODY_MAX_LENGTH + 1) })).toBe(
-        false,
-      );
+      expect(
+        isIssueUpdate({ ...htmlUpdate, body: "x".repeat(ISSUE_HTML_BODY_MAX_LENGTH + 1) }),
+      ).toBe(false);
       const { tracker, requests } = fakeJira({
         "GET /rest/api/3/issue/ENG-7": () => issue("ENG-7"),
         "POST /rest/api/3/issue/ENG-7/comment": () => undefined,

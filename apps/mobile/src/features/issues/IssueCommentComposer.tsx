@@ -123,7 +123,7 @@ export function IssueCommentComposer(props: {
     if (pending === null) return;
     const sent = await props.onSubmit(pending.body, props.audiences ? pending.audience : undefined);
     finishIssueCommentPost(registry, draftAtom, pending, sent);
-    if (sent) richEditor.current?.clear();
+    if (sent && props.richText) richEditor.current?.clearIfUnchanged(pending.body);
   };
   const send = (html?: string) => {
     if (props.blocked !== null || locked || sending.current) return Promise.resolve();

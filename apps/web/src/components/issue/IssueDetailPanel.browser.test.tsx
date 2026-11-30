@@ -373,31 +373,56 @@ describe("IssueDetailPanel", () => {
     expect(summary?.hasAttribute("contenteditable")).toBe(false);
   });
 
-  it("spaces dictation at the saved Jira caret and preserves its formatting", async () => {
-    await using _screen = await render(
+  it("freezes the Jira draft during dictation and commits at the saved caret", async () => {
+    const actual = await vi.importActual<typeof import("~/speech/useEnvironmentSpeechInput")>(
+      "~/speech/useEnvironmentSpeechInput",
+    );
+    const speechHook = vi.mocked(useEnvironmentSpeechInput);
+    const view = () => (
       <IssueDetailPanel
         environmentId={"env-1" as never}
         reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-14" }}
       />,
     );
-    const field = page.getByRole("textbox", { name: "Add a comment" });
-    await field.click();
-    await page.getByRole("button", { name: "Bold" }).click();
-    await userEvent.keyboard("Hello");
-    await act(async () => {
-      const audience = await page.getByRole("button", { name: "Internal note" }).element();
-      if (audience instanceof HTMLElement) audience.focus();
-    });
+    let recording = false;
+    await speechHook.withImplementation(
+      (input) => ({ ...actual.useEnvironmentSpeechInput(input), freezesEditor: recording }),
+      async () => {
+        await using screen = await render(view());
+        const field = page.getByRole("textbox", { name: "Add a comment" });
+        await field.click();
+        await page.getByRole("button", { name: "Bold" }).click();
+        await userEvent.keyboard("Hello");
+        await act(async () => {
+          const audience = await page.getByRole("button", { name: "Internal note" }).element();
+          if (audience instanceof HTMLElement) audience.focus();
+        });
 
-    const speech = vi
-      .mocked(useEnvironmentSpeechInput)
-      .mock.calls.findLast(([input]) => input.ownerKey.startsWith('["issue-comment"'))?.[0];
-    expect(speech).toBeDefined();
-    await act(() => speech!.commitDraft("world", { start: 5, end: 5 }));
-    expect((await field.element()).querySelector("b, strong")?.textContent).toBe("Hello world");
+        recording = true;
+        await screen.rerender(view());
+        await expect.element(field).toHaveAttribute("contenteditable", "false");
+        await expect.element(page.getByRole("button", { name: "Bold" })).toBeDisabled();
+        await act(async () => {
+          const editor = await field.element();
+          const selection = editor.ownerDocument.getSelection();
+          selection?.collapse(editor, 0);
+          editor.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        });
 
-    await userEvent.fill(field, "你好");
-    await act(() => speech!.commitDraft("世界", { start: 2, end: 2 }));
-    await expect.element(field).toHaveTextContent("你好世界");
+        const speech = speechHook.mock.calls.findLast(([input]) =>
+          input.ownerKey.startsWith('["issue-comment"'),
+        )?.[0];
+        expect(speech).toBeDefined();
+        await act(() => speech!.commitDraft("world", { start: 5, end: 5 }));
+        expect((await field.element()).querySelector("b, strong")?.textContent).toBe("Hello world");
+        await expect.element(field).toHaveAttribute("contenteditable", "false");
+
+        recording = false;
+        await screen.rerender(view());
+        await userEvent.fill(field, "你好");
+        await act(() => speech!.commitDraft("世界", { start: 2, end: 2 }));
+        await expect.element(field).toHaveTextContent("你好世界");
+      },
+    );
   });
 });

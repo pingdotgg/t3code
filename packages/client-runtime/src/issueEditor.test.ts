@@ -12,3 +12,11 @@ it("opens Jira editor HTML without loading arbitrary elements, attributes, or li
     '<p>Safe</p><a>Unsafe link</a><details open=""><summary>Summary</summary><p>Content</p></details>',
   );
 });
+
+it("keeps valid Jira list starts through HTML sanitization", () => {
+  expect(
+    sanitizeIssueEditorHtml(
+      '<ol start="0"></ol><ol start="1000000"></ol><ol start="9007199254740992"></ol>',
+    ),
+  ).toBe('<ol start="0"></ol><ol start="1000000"></ol><ol></ol>');
+});

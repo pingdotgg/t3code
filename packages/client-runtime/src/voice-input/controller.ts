@@ -144,9 +144,9 @@ export function spaceVoiceTranscript(
   if (WORD_SPACELESS_LANGUAGES.has(language)) return replacement;
   const auto = language === "auto";
   const leftEdge = auto
-    ? /(?:[\p{Script=Latin}0-9]\p{M}*|[.!?,:;)\]}'"])$/u
+    ? /(?:[\p{Script=Latin}\p{N}]\p{M}*|[.!?,:;)\]}'"])$/u
     : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$/u;
-  const rightEdge = auto ? /^[\p{Script=Latin}0-9([{'"]/u : /^[\p{L}\p{M}\p{N}([{'"]/u;
+  const rightEdge = auto ? /^[\p{Script=Latin}\p{N}([{'"]/u : /^[\p{L}\p{M}\p{N}([{'"]/u;
   const leftNeedsBoundary =
     (!auto || /^[\p{Script=Latin}\p{N}]/u.test(replacement)) &&
     leftEdge.test(left) &&

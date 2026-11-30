@@ -19,7 +19,7 @@ interface IssueRichTextDraft {
 }
 
 export interface IssueRichTextEditorHandle {
-  clear: () => void;
+  clearIfUnchanged: (html: string) => void;
   insert: (text: string) => void;
   submit: () => void;
 }
@@ -104,7 +104,8 @@ const EDITOR_SCRIPT = String.raw`
     },
     insert: (text) => apply("insertText", text, true),
     submit: () => { if (field.isContentEditable) report("submit"); },
-    clear: () => {
+    clearIfUnchanged: (submittedHtml) => {
+      if (field.innerHTML !== submittedHtml) return;
       field.replaceChildren();
       selection = null;
       report();
@@ -274,7 +275,10 @@ export function IssueRichTextEditor({
   }, [updateSettings]);
 
   useImperativeHandle(editorRef, () => ({
-    clear: () => webView.current?.injectJavaScript("window.t3IssueEditor?.clear(); true;"),
+    clearIfUnchanged: (html) =>
+      webView.current?.injectJavaScript(
+        `window.t3IssueEditor?.clearIfUnchanged(${literal(html)}); true;`,
+      ),
     insert: (text) =>
       webView.current?.injectJavaScript(`window.t3IssueEditor?.insert(${literal(text)}); true;`),
     submit: () => webView.current?.injectJavaScript("window.t3IssueEditor?.submit(); true;"),

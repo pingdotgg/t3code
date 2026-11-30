@@ -43,9 +43,12 @@ function allowedAttribute(tag: string, name: string, value: string): boolean {
   if (tag === "div" && name === "contenteditable") return value === "false";
   if (tag === "details" && name === "open") return true;
   if (tag === "pre" && name === "data-language") return true;
+  if (tag === "ol" && name === "start") {
+    return /^\d+$/u.test(value) && Number.isSafeInteger(Number(value));
+  }
   return (
-    ((tag === "ol" && name === "start") ||
-      ((tag === "td" || tag === "th") && (name === "colspan" || name === "rowspan"))) &&
+    (tag === "td" || tag === "th") &&
+    (name === "colspan" || name === "rowspan") &&
     /^\d{1,6}$/u.test(value)
   );
 }

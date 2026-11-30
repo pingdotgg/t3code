@@ -509,7 +509,16 @@ export const IssueUpdateInput = Schema.Struct({
   bodyRevision: Schema.optional(Schema.String.check(Schema.isPattern(/^[\da-f]{64}$/u))),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
-}).check(withinBodyLimit);
+}).check(
+  withinBodyLimit,
+  Schema.makeFilter(
+    (input) =>
+      input.bodyFormat !== "html" ||
+      input.body === undefined ||
+      input.bodyRevision !== undefined ||
+      "An HTML description update requires the editor's revision.",
+  ),
+);
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 
 /** Moves the issue to one of the states the tracker declared in `capabilities.states`. */

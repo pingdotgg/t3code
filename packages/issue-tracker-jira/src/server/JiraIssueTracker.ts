@@ -551,6 +551,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         let revision;
         if (input.body !== undefined) {
           if (input.bodyFormat === "html") {
+            if (input.bodyRevision === undefined) {
+              return yield* JiraApi.fail(
+                "update",
+                "failed",
+                "An HTML description update requires the editor's revision.",
+              );
+            }
             const current = yield* jira.getDescription(key);
             revision = editorRevision(current);
             if (revision !== input.bodyRevision) return yield* descriptionChanged();
