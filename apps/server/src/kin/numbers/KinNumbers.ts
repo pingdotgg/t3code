@@ -29,7 +29,7 @@ import { accessOf } from "../people/KinAccess.ts";
 import { sectionOnFor } from "../shell/KinShell.ts";
 import { sectionOfList, type SectionId } from "../shell/sections.ts";
 import { homeCurrency } from "../work/companyProfile.ts";
-import { KinRecords, requestHashOf } from "../work/KinRecords.ts";
+import { requestHashOf } from "../work/KinRecords.ts";
 import { ownerLevelProgressOf, ownerLevelReceivedByCurrency } from "../work/goals.ts";
 import { parseFields, fieldText } from "../work/lists.ts";
 import { addUp, dayIn, monthOf } from "../work/money.ts";

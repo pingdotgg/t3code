@@ -24,7 +24,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as RpcAuthorization from "../../auth/RpcAuthorization.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as Chat from "../chat/layer.ts";
-import { KinChatHub } from "../chat/KinChatHub.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
 import * as Repository from "../chat/KinChatRepository.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";

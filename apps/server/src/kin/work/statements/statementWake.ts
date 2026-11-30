@@ -24,7 +24,7 @@ import { KinFloor } from "../../floor/KinFloor.ts";
 import { ownerOnlyChat } from "../../lead/Audience.ts";
 import { wakeEvent } from "../../lead/ChatWake.ts";
 import { KinEventQueue } from "../../lead/KinEventQueue.ts";
-import { mayActForAgentOwner } from "../../people/KinAccess.ts";
+import { mayActForAgentOwner, ownsAgent } from "../../people/KinAccess.ts";
 import { formatMoney } from "../money.ts";
 import { factsOf, type Settled } from "./statementReading.ts";
 
@@ -121,7 +121,7 @@ export const tellLead = Effect.fn("KinStatements.tellLead")(function* (input: {
     WHERE s.org_id = ${input.orgId} AND s.statement_id = ${input.statementId}`;
   if (owner === undefined) return yield* invalid("The statement is gone.");
   const personId = input.personId ?? owner.personId;
-  const anotherOwner = personId !== owner.personId;
+  const anotherOwner = !ownsAgent({ ownerPersonId: owner.personId }, personId);
   if (anotherOwner && !(yield* mayActForAgentOwner(input.orgId, personId, owner.personId)))
     return yield* invalid("That person can't answer this statement for this agent.");
   const memberIn = (chatId: string) =>

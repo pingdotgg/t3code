@@ -5,7 +5,6 @@ import {
   KinAgentId,
   KinChatId,
   KinChoiceCardState,
-  KinEventId,
   KinMemberId,
   KinMessageId,
   KinOrgId,
