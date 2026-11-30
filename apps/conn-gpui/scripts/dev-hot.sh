@@ -128,6 +128,9 @@ if [[ "$SIGN_IDENTITY" != "-" ]]; then
   )
 fi
 
+# Keep the out-of-process declarative browser panel binary current alongside conn-app.
+(cd "$ROOT/../.." && cargo build -p conn-browser-panel-spike)
+
 cd "$ROOT"
 exec "$DX_BIN" serve \
   --platform macos \

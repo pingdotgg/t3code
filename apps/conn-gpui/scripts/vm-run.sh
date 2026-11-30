@@ -26,6 +26,7 @@ fi
 
 THEME="${1:-t3-code-light}"
 stop
+(cd "$ROOT/../.." && cargo build -p conn-browser-panel-spike 2>&1 | tail -1)
 (cd "$ROOT" && cargo build -p conn-app --features automation 2>&1 | tail -1)
 "$ROOT/scripts/bundle-app.sh" debug >/dev/null
 rm -f "$DEV/automation-port"

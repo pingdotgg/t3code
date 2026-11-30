@@ -17,6 +17,7 @@ if [[ ! -s "$DEV/bearer" ]]; then
   "$BIN_SERVER" auth session issue --state-dir "$DEV/state" --token-only --label conn-gpui \
     > "$DEV/bearer"
 fi
+(cd "$ROOT/../.." && cargo build -p conn-browser-panel-spike)
 (cd "$ROOT" && cargo build -p conn-app --features automation ${CARGO_FLAGS:-})
 # A bundled .app activates like a normal app (clicks and keys reach it); a bare binary does not.
 BUNDLE_ARGS=(debug)

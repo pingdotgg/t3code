@@ -90,6 +90,10 @@ jobs:
           key: conn-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.workspace)) }}
           restore-keys: conn-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-
 
+      - name: Bundle script ships conn-browser-panel
+        if: matrix.workspace == 'apps/conn-gpui'
+        run: scripts/test-bundle-app.sh
+
       - name: Format
         run: cargo fmt --all -- --check
 

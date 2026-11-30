@@ -586,15 +586,16 @@ impl RightPanel {
         let active_tab = (self.tab == RightPanelTab::Browser)
             .then_some(self.active_browser)
             .flatten();
-        let pending_for_active = active_tab.and_then(|id| {
-            self.pending_browser_urls
-                .iter()
-                .position(|(tab, ..)| *tab == id)
-                .map(|idx| {
-                    let (_, url, source) = self.pending_browser_urls.remove(idx);
-                    (url, source)
-                })
-        });
+        let pending_all: Vec<_> = std::mem::take(&mut self.pending_browser_urls);
+        let mut pending_for_active = None;
+        let mut pending_others = Vec::new();
+        for (tab, url, source) in pending_all {
+            if Some(tab) == active_tab {
+                pending_for_active = Some((url, source));
+            } else {
+                pending_others.push((tab, url, source));
+            }
+        }
         let pending_url = pending_for_active.or_else(|| {
             self.pending_declarative_url
                 .take()
@@ -612,6 +613,9 @@ impl RightPanel {
                 p.sync_annotations(records, watching, ready, cx);
             }
             p.set_context(owner_key.clone(), thread_id, project_id, workspace_root, cx);
+            for (tab, url, source) in pending_others {
+                p.queue_tab_url(tab, url, source, cx);
+            }
             if let Some(id) = active_tab {
                 p.select_tab(id, &owner_key, Some(window), cx);
             }
@@ -635,12 +639,25 @@ impl RightPanel {
     pub(crate) fn browser_handle(
         &self,
         id: BrowserTabId,
+        cx: &App,
     ) -> Option<gpui_kit::WeakEntity<BrowserPanel>> {
+        if declarative_browser::is_enabled() {
+            return self
+                .declarative_browser
+                .as_ref()
+                .and_then(|panel| panel.read(cx).browser_handle_for_test(id));
+        }
         self.browser(id).map(|b| b.downgrade())
     }
 
     #[cfg(test)]
     pub(crate) fn browser_target(&self, id: BrowserTabId, cx: &App) -> Option<String> {
+        if declarative_browser::is_enabled() {
+            return self
+                .declarative_browser
+                .as_ref()
+                .and_then(|panel| panel.read(cx).browser_target_for_test(id, cx));
+        }
         self.browser(id).map(|b| b.read(cx).target_url().to_owned())
     }
 
@@ -923,6 +940,26 @@ impl RightPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<BrowserPanel> {
+        if declarative_browser::is_enabled() {
+            let owner_key = self.declarative_owner_key();
+            let pending = self
+                .pending_browser_urls
+                .iter()
+                .position(|(tab, ..)| *tab == id)
+                .map(|idx| {
+                    let (_, url, source) = self.pending_browser_urls.remove(idx);
+                    (url, source)
+                });
+            let panel = self.ensure_declarative_browser(window, cx);
+            if let Some(browser) = panel.update(cx, |p, cx| {
+                if let Some((url, source)) = pending {
+                    p.queue_tab_url(id, url, source, cx);
+                }
+                p.materialize_tab(id, &owner_key, None, window, cx)
+            }) {
+                return browser;
+            }
+        }
         // Every browser fills the same panel area, so a live one's bounds fit the new page.
         let bounds = self
             .browsers
@@ -1888,9 +1925,13 @@ impl RightPanel {
         if declarative_browser::is_enabled() {
             if let Some(panel) = &self.declarative_browser {
                 let annotations = self.annotations.clone();
-                if let Some((records, watching, ready)) = annotations {
-                    panel.update(cx, |p, cx| p.sync_annotations(records, watching, ready, cx));
-                }
+                panel.update(cx, |p, cx| {
+                    if let Some((records, watching, ready)) = annotations {
+                        p.sync_annotations(records, watching, ready, cx);
+                    } else {
+                        p.refresh_active_surface_context(cx);
+                    }
+                });
             }
             return;
         }
@@ -2062,7 +2103,20 @@ impl RightPanel {
             && let Some(panel) = &self.declarative_browser
         {
             let owner_key = self.declarative_owner_key();
-            panel.update(cx, |p, cx| p.select_tab(id, &owner_key, None, cx));
+            let pending = self
+                .pending_browser_urls
+                .iter()
+                .position(|(tab, ..)| *tab == id)
+                .map(|idx| {
+                    let (_, url, source) = self.pending_browser_urls.remove(idx);
+                    (url, source)
+                });
+            panel.update(cx, |p, cx| {
+                if let Some((url, source)) = pending {
+                    p.queue_tab_url(id, url, source, cx);
+                }
+                p.select_tab(id, &owner_key, None, cx);
+            });
         }
         self.sync_surface_visibility(cx);
         cx.notify();

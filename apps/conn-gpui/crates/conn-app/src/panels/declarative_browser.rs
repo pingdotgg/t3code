@@ -1,6 +1,9 @@
-//! Opt-in out-of-process declarative native Browser panel host.
+//! Out-of-process declarative native Browser panel host (default).
 //!
-//! Activated only when `CONN_DECLARATIVE_BROWSER=1` (or `CONN_DECLARATIVE_BROWSER_BIN` is set).
+//! Enabled by default; set `CONN_DECLARATIVE_BROWSER=0` (or `false`) to fall back to the legacy
+//! in-process [`BrowserPanel`] toolbar. Set `CONN_DECLARATIVE_BROWSER_BIN` to point at a custom
+//! `conn-browser-panel` binary. When no `conn-browser-panel` binary is found, the app logs once
+//! and uses the in-process [`BrowserPanel`] instead.
 //! Spawns the standalone GPUI-free `conn-browser-panel` binary via [`conn_process::OwnedChild`],
 //! reconciles its declarative [`UiNode`] tree directly into native GPUI elements (`conn-ui`
 //! tokens, `a11y_button`, superheroicons, native `InputState`), and mounts a real host-owned
@@ -59,6 +62,8 @@ const ENV_ENABLE: &str = "CONN_DECLARATIVE_BROWSER";
 const ENV_BIN: &str = "CONN_DECLARATIVE_BROWSER_BIN";
 const BINARY_NAME: &str = "conn-browser-panel";
 const DEFAULT_OWNER_KEY: &str = "default";
+/// Hidden browser surfaces kept alive alongside the shown one, matching `RightPanel`'s cap.
+const MAX_PARKED_SURFACES: usize = 6;
 const DEFAULT_HIDDEN_BOUNDS: WebRect = WebRect {
     x: 0.0,
     y: 0.0,
@@ -133,17 +138,69 @@ pub(crate) fn set_test_enabled(enabled: Option<bool>) -> TestDeclarativeBrowserG
     }
 }
 
-/// Returns `true` when the opt-in declarative browser panel is enabled via environment.
+/// Returns `true` when the declarative browser panel is enabled (default `true`).
+///
+/// Set `CONN_DECLARATIVE_BROWSER=0` or `CONN_DECLARATIVE_BROWSER=false` to opt out back to the
+/// legacy in-process [`BrowserPanel`] toolbar. Setting `CONN_DECLARATIVE_BROWSER_BIN` always
+/// enables the declarative browser.
+///
+/// When the `conn-browser-panel` binary cannot be found ([`resolve_binary_path`] returns `None`),
+/// this returns `false` so every browser tab uses the legacy in-process [`BrowserPanel`] instead of
+/// an error page. The lookup runs once per process and logs one line when it falls back.
 #[must_use]
 pub(crate) fn is_enabled() -> bool {
     #[cfg(test)]
     if let Some(overridden) = TEST_ENABLED_OVERRIDE.with(|slot| *slot.borrow()) {
         return overridden;
     }
-    is_enabled_from_values(
+    let requested = is_enabled_from_values(
         std::env::var_os(ENV_ENABLE).as_deref(),
         std::env::var_os(ENV_BIN).as_deref(),
-    )
+    );
+    requested && declarative_binary_available()
+}
+
+/// Whether the declarative browser runs, given the env request and the resolved child binary.
+/// A missing binary selects the in-process [`BrowserPanel`].
+fn uses_declarative_browser(requested: bool, binary: Option<&Path>) -> bool {
+    requested && binary.is_some()
+}
+
+fn declarative_binary_available() -> bool {
+    #[cfg(test)]
+    {
+        // Tests that pin the binary (`Some(None)` = missing) exercise the fallback; others keep
+        // the built-in declarative tree that `spawn_child` renders without a child process.
+        TEST_BINARY_OVERRIDE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_none_or(|binary| uses_declarative_browser(true, binary.as_deref()))
+        })
+    }
+    #[cfg(not(test))]
+    {
+        static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *AVAILABLE.get_or_init(|| {
+            let binary = resolve_binary_path();
+            let available = uses_declarative_browser(true, binary.as_deref());
+            if !available {
+                log::warn!(
+                    "declarative browser binary `{BINARY_NAME}` not found; falling back to the in-process browser panel"
+                );
+            }
+            available
+        })
+    }
+}
+
+#[cfg(test)]
+fn set_test_binary(binary: Option<Option<PathBuf>>) -> TestDeclarativeBrowserGuard {
+    let previous_enabled = TEST_ENABLED_OVERRIDE.with(|slot| slot.borrow_mut().take());
+    let previous_binary = TEST_BINARY_OVERRIDE.with(|slot| slot.replace(binary));
+    TestDeclarativeBrowserGuard {
+        previous_enabled,
+        previous_binary,
+    }
 }
 
 fn is_enabled_from_values(flag: Option<&std::ffi::OsStr>, bin: Option<&std::ffi::OsStr>) -> bool {
@@ -151,11 +208,11 @@ fn is_enabled_from_values(flag: Option<&std::ffi::OsStr>, bin: Option<&std::ffi:
         return true;
     }
     let Some(raw) = flag else {
-        return false;
+        return true;
     };
     let text = raw.to_string_lossy();
     let trimmed = text.trim();
-    !trimmed.is_empty() && trimmed != "0" && !trimmed.eq_ignore_ascii_case("false")
+    trimmed.is_empty() || (trimmed != "0" && !trimmed.eq_ignore_ascii_case("false"))
 }
 
 /// Resolves the `conn-browser-panel` binary path:
@@ -166,31 +223,39 @@ fn is_enabled_from_values(flag: Option<&std::ffi::OsStr>, bin: Option<&std::ffi:
 #[must_use]
 pub(crate) fn resolve_binary_path() -> Option<PathBuf> {
     #[cfg(test)]
-    if let Some(overridden) = TEST_BINARY_OVERRIDE.with(|slot| slot.borrow().clone()) {
-        return overridden;
-    }
-    if let Some(explicit) = std::env::var_os(ENV_BIN).filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(explicit));
-    }
-
-    let mut search_roots = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
     {
-        let sibling = dir.join(BINARY_NAME);
-        if sibling.is_file() {
-            return Some(sibling);
+        if let Some(overridden) = TEST_BINARY_OVERRIDE.with(|slot| slot.borrow().clone()) {
+            return overridden;
         }
-        search_roots.push(dir.to_path_buf());
+        // Deterministic GPUI `TestAppContext` tests forbid off-thread Tokio wakes, so never
+        // auto-discover and spawn an external `conn-browser-panel` binary under `cfg(test)`.
+        None
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        search_roots.push(cwd);
-    }
-    if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
-        search_roots.push(PathBuf::from(manifest_dir));
-    }
+    #[cfg(not(test))]
+    {
+        if let Some(explicit) = std::env::var_os(ENV_BIN).filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(explicit));
+        }
 
-    resolve_binary_in_roots(&search_roots)
+        let mut search_roots = Vec::new();
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let sibling = dir.join(BINARY_NAME);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+            search_roots.push(dir.to_path_buf());
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            search_roots.push(cwd);
+        }
+        if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
+            search_roots.push(PathBuf::from(manifest_dir));
+        }
+
+        resolve_binary_in_roots(&search_roots)
+    }
 }
 
 fn resolve_binary_in_roots(roots: &[PathBuf]) -> Option<PathBuf> {
@@ -230,6 +295,7 @@ const fn icon_asset(icon: IconName) -> &'static str {
         IconName::Plus => "superhero/add.svg",
         IconName::X => "superhero/close.svg",
         IconName::Code => "superhero/code.svg",
+        IconName::ComputerDesktop => "superhero/desktop.svg",
         IconName::ExternalLink => "superhero/external-link.svg",
         IconName::Globe => "superhero/globe.svg",
         IconName::DeviceMobile => "superhero/phone.svg",
@@ -310,6 +376,10 @@ pub(crate) struct DeclarativeBrowserPanel {
     open_menu_id: Option<String>,
     inputs: HashMap<String, ManagedInput>,
     surfaces: HashMap<String, SurfaceEntry>,
+    /// Live surfaces ordered least-recently-shown to most-recently-shown for bounded eviction.
+    surfaces_by_use: Vec<String>,
+    /// Saved titles of parked surfaces evicted by [`MAX_PARKED_SURFACES`].
+    parked_titles: HashMap<String, String>,
     active_surface_id: Option<String>,
     pending_initial_url: Option<String>,
     preview_handles: Option<Arc<Handles>>,
@@ -378,6 +448,8 @@ impl DeclarativeBrowserPanel {
             open_menu_id: None,
             inputs: HashMap::new(),
             surfaces: HashMap::new(),
+            surfaces_by_use: Vec::new(),
+            parked_titles: HashMap::new(),
             active_surface_id: None,
             pending_initial_url: None,
             preview_handles: None,
@@ -474,8 +546,17 @@ impl DeclarativeBrowserPanel {
         cx.notify();
     }
 
-    fn refresh_active_surface_context(&self, cx: &mut Context<'_, Self>) {
-        let Some(browser) = self.active_browser() else {
+    pub(crate) fn refresh_active_surface_context(&self, cx: &mut Context<'_, Self>) {
+        if !self.visible {
+            return;
+        }
+        let Some(surface_id) = self.active_surface_id.as_deref() else {
+            return;
+        };
+        if !surface_belongs_to_owner(surface_id, &self.owner_key) {
+            return;
+        }
+        let Some(browser) = self.surfaces.get(surface_id).map(|entry| &entry.browser) else {
             return;
         };
         let (project, root) = (self.project_id.clone(), self.workspace_root.clone());
@@ -687,6 +768,7 @@ impl DeclarativeBrowserPanel {
         });
 
         let initial_chrome = browser.read(cx).chrome_snapshot();
+        self.parked_titles.remove(surface_id);
         self.surfaces.insert(
             surface_id.to_owned(),
             SurfaceEntry {
@@ -697,7 +779,56 @@ impl DeclarativeBrowserPanel {
                 _subscriptions: subscriptions,
             },
         );
+        self.touch_surface_use(surface_id);
         browser
+    }
+
+    fn touch_surface_use(&mut self, surface_id: &str) {
+        self.surfaces_by_use.retain(|sid| sid != surface_id);
+        self.surfaces_by_use.push(surface_id.to_owned());
+    }
+
+    /// Evicts the least recently shown hidden surfaces beyond [`MAX_PARKED_SURFACES`], saving
+    /// each tab's address and title so it reloads cleanly if selected again.
+    fn evict_parked_surfaces(&mut self, cx: &App) {
+        let shown = self
+            .visible
+            .then_some(self.active_surface_id.as_deref())
+            .flatten();
+        let parked = self
+            .surfaces_by_use
+            .iter()
+            .filter(|sid| Some(sid.as_str()) != shown)
+            .count();
+        let over = parked.saturating_sub(MAX_PARKED_SURFACES);
+        if over == 0 {
+            return;
+        }
+        let evicted: Vec<String> = self
+            .surfaces_by_use
+            .iter()
+            .filter(|sid| Some(sid.as_str()) != shown)
+            .take(over)
+            .cloned()
+            .collect();
+        for sid in evicted {
+            self.surfaces_by_use.retain(|s| s != &sid);
+            let Some(entry) = self.surfaces.remove(&sid) else {
+                continue;
+            };
+            let page = entry.browser.read(cx);
+            let (url, title) = (page.page_url(), page.tab_title());
+            drop(entry);
+            self.pending_surface_urls
+                .insert(sid.clone(), (url.clone(), Navigation::Restore));
+            self.parked_titles.insert(sid.clone(), title);
+            for (&tab_id, bound_sid) in &self.tab_surfaces {
+                if bound_sid == &sid {
+                    self.pending_tab_urls
+                        .insert(tab_id, (url.clone(), Navigation::Restore));
+                }
+            }
+        }
     }
 
     fn apply_navigation(
@@ -760,6 +891,10 @@ impl DeclarativeBrowserPanel {
             self.sync_surface_state_if_changed(&surface_id, cx);
         }
 
+        if created {
+            self.evict_parked_surfaces(cx);
+        }
+
         surface_id
     }
 
@@ -794,10 +929,13 @@ impl DeclarativeBrowserPanel {
         {
             self.active_surface_id = Some(surface_id.clone());
             self.open_menu_id = None;
+            if self.surfaces.contains_key(&surface_id) {
+                self.touch_surface_use(&surface_id);
+            }
             self.sync_surface_visibility(cx);
-            self.refresh_active_surface_context(cx);
             if self.surfaces.contains_key(&surface_id) {
                 self.send_surface_state(&surface_id, cx);
+                self.evict_parked_surfaces(cx);
             }
             self.send_to_child(PanelInbound::UiEvent {
                 id: format!("tab.select:{surface_id}"),
@@ -974,6 +1112,9 @@ impl DeclarativeBrowserPanel {
         let still_bound = self.tab_surfaces.values().any(|sid| sid == &surface_id);
         if !still_bound {
             self.surfaces.remove(&surface_id);
+            self.surfaces_by_use.retain(|sid| sid != &surface_id);
+            self.parked_titles.remove(&surface_id);
+            self.pending_surface_urls.remove(&surface_id);
             if self.active_surface_id.as_deref() == Some(surface_id.as_str()) {
                 self.active_surface_id = None;
                 self.open_menu_id = None;
@@ -984,6 +1125,20 @@ impl DeclarativeBrowserPanel {
             });
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn browser_handle_for_test(
+        &self,
+        tab_id: BrowserTabId,
+    ) -> Option<gpui_kit::WeakEntity<BrowserPanel>> {
+        self.browser_for_tab(tab_id).map(|b| b.downgrade())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn browser_target_for_test(&self, tab_id: BrowserTabId, cx: &App) -> Option<String> {
+        self.browser_for_tab(tab_id)
+            .map(|b| b.read(cx).target_url().to_owned())
     }
 
     fn browser_for_tab(&self, tab_id: BrowserTabId) -> Option<&Entity<BrowserPanel>> {
@@ -1013,6 +1168,11 @@ impl DeclarativeBrowserPanel {
     pub(crate) fn tab_title(&self, tab_id: BrowserTabId, cx: &App) -> Option<String> {
         if let Some(browser) = self.browser_for_tab(tab_id) {
             return Some(browser.read(cx).tab_title());
+        }
+        if let Some(sid) = self.tab_surfaces.get(&tab_id)
+            && let Some(title) = self.parked_titles.get(sid)
+        {
+            return Some(title.clone());
         }
         self.pending_tab_urls
             .get(&tab_id)
@@ -1206,6 +1366,14 @@ impl DeclarativeBrowserPanel {
 
     fn spawn_child(&mut self, cx: &mut Context<'_, Self>) {
         let Some(binary_path) = self.binary_override.clone().or_else(resolve_binary_path) else {
+            // Under `cfg(test)` with no explicit binary override, deterministic GPUI tests skip
+            // spawning an external Tokio child and render the built-in default declarative tree.
+            #[cfg(test)]
+            if self.binary_override.is_none()
+                && TEST_BINARY_OVERRIDE.with(|slot| slot.borrow().is_none())
+            {
+                return;
+            }
             self.child_error = Some(
                 "Could not find `conn-browser-panel`. Build it with `cargo build -p conn-browser-panel-spike` or set `CONN_DECLARATIVE_BROWSER_BIN`.".to_owned(),
             );
@@ -1604,18 +1772,31 @@ impl DeclarativeBrowserPanel {
             false
         };
         self.reconcile_surface_handle(surface_id, cx);
-        if created
-            && let Some((url, source)) = self.pending_surface_urls.remove(surface_id)
-            && let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone())
-        {
-            Self::apply_navigation(&browser, url, source, cx);
+        if created {
+            let bound_tab = self
+                .tab_surfaces
+                .iter()
+                .find(|(_, sid)| sid.as_str() == surface_id)
+                .map(|(&tab_id, _)| tab_id);
+            let pending = bound_tab
+                .and_then(|tab_id| self.pending_tab_urls.remove(&tab_id))
+                .or_else(|| self.pending_surface_urls.remove(surface_id));
+            if let Some((url, source)) = pending
+                && let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone())
+            {
+                Self::apply_navigation(&browser, url, source, cx);
+            }
         }
+        self.touch_surface_use(surface_id);
         if self.active_surface_id.as_deref() != Some(surface_id) {
             self.active_surface_id = Some(surface_id.to_owned());
             self.sync_surface_visibility(cx);
             self.refresh_active_surface_context(cx);
         } else if created {
             self.sync_surface_visibility(cx);
+        }
+        if created {
+            self.evict_parked_surfaces(cx);
         }
     }
 
@@ -2153,10 +2334,145 @@ impl DeclarativeBrowserPanel {
             .child(browser)
             .into_any_element()
     }
+    /// Builds the default 3-pill declarative toolbar tree for `surface_id` while the child is
+    /// starting up (or in deterministic `cfg(test)` runs without an external child process).
+    fn default_toolbar_tree(&self, surface_id: &str, cx: &App) -> UiNode {
+        let (url_draft, loading, can_go_back, can_go_forward, scheme, has_openable_url) = self
+            .surfaces
+            .get(surface_id)
+            .and_then(
+                |entry| match entry.browser.read(cx).nav_state_for_declarative(surface_id) {
+                    PanelInbound::BrowserState {
+                        url,
+                        loading,
+                        can_go_back,
+                        can_go_forward,
+                        appearance,
+                        ..
+                    } => {
+                        let blank = is_blank_page(&url);
+                        Some((
+                            if blank { String::new() } else { url },
+                            loading,
+                            can_go_back,
+                            can_go_forward,
+                            appearance.unwrap_or(ColorScheme::System),
+                            !blank,
+                        ))
+                    }
+                    _ => None,
+                },
+            )
+            .unwrap_or_default();
+
+        let (appearance_icon, appearance_tooltip) = match scheme {
+            ColorScheme::System => (
+                IconName::ComputerDesktop,
+                "Appearance: System (click for Dark)",
+            ),
+            ColorScheme::Dark => (IconName::Moon, "Appearance: Dark (click for Light)"),
+            ColorScheme::Light => (IconName::Sun, "Appearance: Light (click for System)"),
+        };
+
+        UiNode::Column {
+            gap: 0.0,
+            children: vec![
+                UiNode::Row {
+                    gap: 8.0,
+                    padding_x: 8.0,
+                    padding_y: 7.5,
+                    border_bottom: true,
+                    children: vec![
+                        UiNode::PillGroup {
+                            accent_when_annotating: false,
+                            children: vec![
+                                UiNode::IconButton {
+                                    id: "nav.back".to_owned(),
+                                    icon: IconName::ArrowLeft,
+                                    tooltip: Some("Back".to_owned()),
+                                    active: false,
+                                    disabled: !can_go_back,
+                                    spinning: false,
+                                },
+                                UiNode::IconButton {
+                                    id: "nav.forward".to_owned(),
+                                    icon: IconName::ArrowRight,
+                                    tooltip: Some("Forward".to_owned()),
+                                    active: false,
+                                    disabled: !can_go_forward,
+                                    spinning: false,
+                                },
+                                UiNode::IconButton {
+                                    id: "nav.reload".to_owned(),
+                                    icon: IconName::Refresh,
+                                    tooltip: Some(
+                                        if loading { "Stop loading" } else { "Reload" }.to_owned(),
+                                    ),
+                                    active: false,
+                                    disabled: false,
+                                    spinning: loading,
+                                },
+                            ],
+                        },
+                        UiNode::TextInput {
+                            id: "url.input".to_owned(),
+                            value: url_draft,
+                            placeholder: "Search or enter URL".to_owned(),
+                            submit_id: Some("url.submit".to_owned()),
+                            trailing_slot: Some(HostSlotKind::VaultButton),
+                        },
+                        UiNode::PillGroup {
+                            accent_when_annotating: true,
+                            children: vec![
+                                UiNode::IconButton {
+                                    id: "appearance.toggle".to_owned(),
+                                    icon: appearance_icon,
+                                    tooltip: Some(appearance_tooltip.to_owned()),
+                                    active: scheme != ColorScheme::System,
+                                    disabled: false,
+                                    spinning: false,
+                                },
+                                UiNode::HostSlot {
+                                    kind: HostSlotKind::Annotations,
+                                },
+                                UiNode::MenuButton {
+                                    id: "browser.more".to_owned(),
+                                    icon: IconName::MoreVertical,
+                                    tooltip: Some("More".to_owned()),
+                                    items: vec![
+                                        MenuItem {
+                                            id: "nav.devtools".to_owned(),
+                                            label: "Open DevTools".to_owned(),
+                                            icon: Some(IconName::Code),
+                                            disabled: false,
+                                        },
+                                        MenuItem {
+                                            id: "nav.external".to_owned(),
+                                            label: "Open in system browser".to_owned(),
+                                            icon: Some(IconName::ExternalLink),
+                                            disabled: !has_openable_url,
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                    ],
+                },
+                UiNode::BrowserSlot {
+                    surface_id: surface_id.to_owned(),
+                },
+            ],
+        }
+    }
 }
 
 impl Render for DeclarativeBrowserPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(surface_id) = self.active_surface_id.clone()
+            && !self.surfaces.contains_key(&surface_id)
+        {
+            self.ensure_surface(&surface_id, window, cx);
+        }
         let body = if let Some(tree) = self.tree.clone() {
             // Ensure the active BrowserPanel surface exists before rendering the toolbar row so
             // inline HostSlots (Annotations + Vault) immediately bind to it on the first frame.
@@ -2180,6 +2496,9 @@ impl Render for DeclarativeBrowserPanel {
                     cx.listener(|this, _, _, cx| this.restart_child(cx)),
                 ))
                 .into_any_element()
+        } else if let Some(surface_id) = self.active_surface_id.clone() {
+            let tree = self.default_toolbar_tree(&surface_id, cx);
+            self.render_node(&tree, true, window, cx)
         } else {
             chrome::empty_state(&self.tokens, "Starting declarative browser panel…")
                 .into_any_element()
@@ -2325,26 +2644,56 @@ mod tests {
     }
 
     #[test]
-    fn env_gate_defaults_off_and_honors_flag_or_bin() {
+    fn missing_binary_selects_in_process_browser() {
         assert!(
-            !is_enabled_from_values(None, None),
-            "unset env keeps default BrowserPanel"
+            !uses_declarative_browser(true, None),
+            "a missing conn-browser-panel binary falls back to the in-process BrowserPanel"
+        );
+        assert!(
+            uses_declarative_browser(true, Some(Path::new("/tmp/conn-browser-panel"))),
+            "a resolved binary keeps the declarative browser"
+        );
+        assert!(
+            !uses_declarative_browser(false, Some(Path::new("/tmp/conn-browser-panel"))),
+            "CONN_DECLARATIVE_BROWSER=0 still opts out with a binary present"
+        );
+
+        let _guard = set_test_binary(Some(None));
+        assert!(
+            !is_enabled(),
+            "is_enabled routes to the in-process BrowserPanel when the binary is missing"
+        );
+    }
+
+    #[test]
+    fn env_gate_defaults_on_and_honors_opt_out_or_bin() {
+        assert!(
+            is_enabled_from_values(None, None),
+            "unset env defaults to DeclarativeBrowserPanel"
+        );
+        assert!(
+            is_enabled_from_values(Some(OsStr::new("")), None),
+            "empty env defaults to DeclarativeBrowserPanel"
         );
         assert!(
             !is_enabled_from_values(Some(OsStr::new("0")), None),
-            "0 disables spike"
+            "0 opts out to legacy BrowserPanel"
         );
         assert!(
             !is_enabled_from_values(Some(OsStr::new("false")), None),
-            "false disables spike"
+            "false opts out to legacy BrowserPanel"
+        );
+        assert!(
+            !is_enabled_from_values(Some(OsStr::new("FALSE")), None),
+            "case-insensitive false opts out to legacy BrowserPanel"
         );
         assert!(
             is_enabled_from_values(Some(OsStr::new("1")), None),
-            "CONN_DECLARATIVE_BROWSER=1 enables spike"
+            "CONN_DECLARATIVE_BROWSER=1 enables declarative browser"
         );
         assert!(
             is_enabled_from_values(None, Some(OsStr::new("/tmp/conn-browser-panel"))),
-            "CONN_DECLARATIVE_BROWSER_BIN enables spike"
+            "CONN_DECLARATIVE_BROWSER_BIN enables declarative browser"
         );
     }
 
@@ -2358,6 +2707,7 @@ mod tests {
             IconName::Plus,
             IconName::X,
             IconName::Code,
+            IconName::ComputerDesktop,
             IconName::ExternalLink,
             IconName::Globe,
             IconName::DeviceMobile,

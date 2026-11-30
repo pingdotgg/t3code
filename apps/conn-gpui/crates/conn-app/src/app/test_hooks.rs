@@ -161,7 +161,7 @@ impl ConnApp {
         id: conn_state::BrowserTabId,
         cx: &App,
     ) -> Option<gpui_kit::WeakEntity<crate::panels::BrowserPanelHandle>> {
-        self.right_panel.read(cx).browser_handle(id)
+        self.right_panel.read(cx).browser_handle(id, cx)
     }
 
     /// The address browser tab `id` loads, once its browser exists.

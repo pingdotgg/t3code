@@ -122,6 +122,7 @@ pub enum IconName {
     Plus,
     X,
     Code,
+    ComputerDesktop,
     ExternalLink,
     Globe,
     DeviceMobile,

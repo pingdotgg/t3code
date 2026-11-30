@@ -43,6 +43,38 @@ done
 if [[ -n "$HELPER_BIN" ]]; then
   cp "$HELPER_BIN" "$APP/Contents/MacOS/conn-database-helper"
 fi
+# The declarative browser is the default, so every bundle ships its out-of-process child.
+# `conn-browser-panel-spike` lives in the repo-root workspace and builds into its target dir.
+REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
+BROWSER_PANEL_BUILD=(cargo build -p conn-browser-panel-spike)
+if [[ "$PROFILE" == "release" ]]; then
+  BROWSER_PANEL_BUILD+=(--release)
+fi
+(cd "$REPO_ROOT" && "${BROWSER_PANEL_BUILD[@]}") || {
+  echo "failed to build conn-browser-panel ($PROFILE): ${BROWSER_PANEL_BUILD[*]}" >&2
+  exit 1
+}
+BROWSER_PANEL_CANDIDATES=()
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+  BROWSER_PANEL_CANDIDATES+=("$CARGO_TARGET_DIR/$PROFILE/conn-browser-panel")
+fi
+BROWSER_PANEL_CANDIDATES+=(
+  "$REPO_ROOT/target/$PROFILE/conn-browser-panel"
+  "$ROOT/target/$PROFILE/conn-browser-panel"
+)
+BROWSER_PANEL_BIN=""
+for candidate in "${BROWSER_PANEL_CANDIDATES[@]}"; do
+  if [[ -x "$candidate" ]]; then
+    BROWSER_PANEL_BIN="$candidate"
+    break
+  fi
+done
+if [[ -z "$BROWSER_PANEL_BIN" ]]; then
+  echo "missing conn-browser-panel ($PROFILE) after building it; looked in:" >&2
+  printf '  %s\n' "${BROWSER_PANEL_CANDIDATES[@]}" >&2
+  exit 1
+fi
+cp "$BROWSER_PANEL_BIN" "$APP/Contents/MacOS/conn-browser-panel"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,6 +123,9 @@ IDENTITY="$(pick_signing_identity)"
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP/Contents/MacOS/conn-app"
 if [[ -x "$APP/Contents/MacOS/conn-database-helper" ]]; then
   codesign --force --sign "$IDENTITY" --identifier "${BUNDLE_ID}.database-helper" --timestamp=none "$APP/Contents/MacOS/conn-database-helper"
+fi
+if [[ -x "$APP/Contents/MacOS/conn-browser-panel" ]]; then
+  codesign --force --sign "$IDENTITY" --identifier "${BUNDLE_ID}.browser-panel" --timestamp=none "$APP/Contents/MacOS/conn-browser-panel"
 fi
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
 

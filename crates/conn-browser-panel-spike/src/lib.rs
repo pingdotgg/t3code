@@ -397,7 +397,10 @@ impl BrowserPanelApp {
         };
 
         let (appearance_icon, appearance_tooltip) = match active.appearance {
-            ColorScheme::System => (IconName::Globe, "Appearance: System (click for Dark)"),
+            ColorScheme::System => (
+                IconName::ComputerDesktop,
+                "Appearance: System (click for Dark)",
+            ),
             ColorScheme::Dark => (IconName::Moon, "Appearance: Dark (click for Light)"),
             ColorScheme::Light => (IconName::Sun, "Appearance: Light (click for System)"),
         };
@@ -754,6 +757,17 @@ mod tests {
             actions.len(),
             3,
             "right pill must hold theme toggle, Annotations HostSlot, and overflow MenuButton"
+        );
+        assert!(
+            matches!(
+                &actions[0],
+                UiNode::IconButton {
+                    id,
+                    icon: IconName::ComputerDesktop,
+                    ..
+                } if id == "appearance.toggle"
+            ),
+            "system appearance toggle must use the computer-desktop icon"
         );
         assert!(
             matches!(
