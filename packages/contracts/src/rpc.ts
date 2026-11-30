@@ -91,6 +91,7 @@ import {
   WsSubscribeThreadSubThreadsRpc,
   WsThreadSubThreadsMarkReadRpc,
 } from "./fork/threadSubThreads.ts";
+import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -2745,6 +2746,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeDeviceStateRpc,
   WsSubscribeThreadSubThreadsRpc,
   WsThreadSubThreadsMarkReadRpc,
+  WsAnytaskGetBoardRpc,
+  WsAnytaskReadTaskRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,

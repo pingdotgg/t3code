@@ -108,6 +108,7 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  ANYTASK_WS_METHODS,
   THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
@@ -215,6 +216,7 @@ import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as SubThreads from "./fork/subThreads/SubThreads.ts";
+import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import * as NewThreadDisplayMode from "./fork/displayModeWrap/NewThreadDisplayMode.ts";
 import { shownWindow } from "./fork/shownHistory/ShownHistory.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -1533,6 +1535,7 @@ export const layerWsRpc = (
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
       const subThreads = yield* SubThreads.SubThreads;
+      const anytaskBoard = yield* AnytaskBoard.orUnavailable;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
@@ -3544,6 +3547,8 @@ export const layerWsRpc = (
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
         [THREAD_SUB_THREADS_WS_METHODS.subscribe]: (input) => subThreads.changes(input.threadId),
         [THREAD_SUB_THREADS_WS_METHODS.markRead]: (input) => subThreads.markRead(input),
+        [ANYTASK_WS_METHODS.getBoard]: () => anytaskBoard.getBoard,
+        [ANYTASK_WS_METHODS.readTask]: (input) => anytaskBoard.readTask(input.id),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
           Stream.callback<DiscoveredLocalServerList>((queue) =>
