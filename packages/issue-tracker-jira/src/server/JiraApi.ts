@@ -23,6 +23,7 @@ export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
 const PAGE = 100;
 const LABEL_SUGGESTION_LIMIT = 50;
+const DEFAULT_LABEL_SUGGESTION_LIMIT = 15;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
 
@@ -546,7 +547,10 @@ export const make = Effect.gen(function* () {
     ).pipe(
       Effect.map(({ results }) => ({
         names: results.map((result) => result.value),
-        truncated: results.length >= LABEL_SUGGESTION_LIMIT,
+        // Jira can ignore maxResults and return up to its default of 15.
+        truncated:
+          results.length === DEFAULT_LABEL_SUGGESTION_LIMIT ||
+          results.length >= LABEL_SUGGESTION_LIMIT,
       })),
     );
 

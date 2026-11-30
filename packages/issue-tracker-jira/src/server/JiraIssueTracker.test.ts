@@ -404,6 +404,11 @@ describe("JiraIssueTracker", () => {
 
   it.effect("finds and applies a Jira label beyond the loaded catalogue", () =>
     Effect.gen(function* () {
+      const suggestionCounts = new Map([
+        ["label", 50],
+        ["fallback", 15],
+        ["complete", 16],
+      ]);
       const { tracker, requests } = fakeJira({
         "GET /rest/api/3/label": ({ query }) => ({
           values: Array.from(
@@ -415,10 +420,14 @@ describe("JiraIssueTracker", () => {
         "GET /rest/api/3/jql/autocompletedata/suggestions": ({ query }) => {
           expect(query.get("fieldName")).toBe("labels");
           expect(query.get("maxResults")).toBe("50");
-          if (query.get("fieldValue") === "label") {
-            return { results: Array.from({ length: 50 }, (_, i) => ({ value: `label-${i}` })) };
+          const fieldValue = query.get("fieldValue") ?? "";
+          const count = suggestionCounts.get(fieldValue);
+          if (count !== undefined) {
+            return {
+              results: Array.from({ length: count }, (_, i) => ({ value: `${fieldValue}-${i}` })),
+            };
           }
-          expect(query.get("fieldValue")).toBe("cs-");
+          expect(fieldValue).toBe("cs-");
           return { results: [{ value: "cs-billing", displayName: "<b>cs-</b>billing" }] };
         },
         "PUT /rest/api/3/issue/ENG-7": () => null,
@@ -443,6 +452,12 @@ describe("JiraIssueTracker", () => {
       expect(requests.at(-1)?.body).toEqual({ fields: { labels: ["cs-billing"] } });
       expect(yield* api.listCandidates!({ ...target, labelQuery: "label" })).toMatchObject({
         truncated: true,
+      });
+      expect(yield* api.listCandidates!({ ...target, labelQuery: "fallback" })).toMatchObject({
+        truncated: true,
+      });
+      expect(yield* api.listCandidates!({ ...target, labelQuery: "complete" })).toMatchObject({
+        truncated: false,
       });
     }),
   );
