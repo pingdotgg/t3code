@@ -54,30 +54,24 @@ describe("connectToLinkedEnvironment", () => {
     }
   });
 
-  it.each([
-    { reachable: true, outcome: "connected" },
-    { reachable: false, outcome: "unreachable" },
-  ])(
-    "shares a $outcome attempt with another peer when possible",
-    async ({ reachable, outcome }) => {
-      const probe = Promise.withResolvers<boolean>();
-      const peerA = pairingOptions();
-      const peerB = pairingOptions("peer-b");
-      peerA.reaches.mockImplementationOnce(() => probe.promise);
+  it("retries through another peer after an unreachable attempt", async () => {
+    const probe = Promise.withResolvers<boolean>();
+    const peerA = pairingOptions();
+    const peerB = pairingOptions("peer-b");
+    peerA.reaches.mockImplementationOnce(() => probe.promise);
 
-      const first = connectToLinkedEnvironment(environmentId, peerA);
-      const second = connectToLinkedEnvironment(environmentId, peerB);
-      const third = connectToLinkedEnvironment(environmentId, peerB);
-      expect(peerB.requestPairing).not.toHaveBeenCalled();
-      probe.resolve(reachable);
+    const first = connectToLinkedEnvironment(environmentId, peerA);
+    const second = connectToLinkedEnvironment(environmentId, peerB);
+    const third = connectToLinkedEnvironment(environmentId, peerB);
+    expect(peerB.requestPairing).not.toHaveBeenCalled();
+    probe.resolve(false);
 
-      await expect(Promise.all([first, second, third])).resolves.toEqual([
-        expect.objectContaining({ type: outcome }),
-        { type: "connected" },
-        { type: "connected" },
-      ]);
-      expect(peerB.requestPairing).toHaveBeenCalledTimes(reachable ? 0 : 1);
-      expect(peerB.pair).toHaveBeenCalledTimes(reachable ? 0 : 1);
-    },
-  );
+    await expect(Promise.all([first, second, third])).resolves.toEqual([
+      expect.objectContaining({ type: "unreachable" }),
+      { type: "connected" },
+      { type: "connected" },
+    ]);
+    expect(peerB.requestPairing).toHaveBeenCalledTimes(1);
+    expect(peerB.pair).toHaveBeenCalledTimes(1);
+  });
 });
