@@ -113,6 +113,16 @@ describe("add project shared logic", () => {
     ).toBe("https://alice:example@bitbucket.org/workspace/repo");
   });
 
+  it("clones a TanStack Source repository from a page URL with either owner spelling", () => {
+    for (const owner of ["@TanStack", "%40TanStack"]) {
+      for (const page of ["tree/main", "blob/main/README.md"]) {
+        expect(normalizePastedCloneUrl(`https://source.tanstack.com/${owner}/router/${page}`)).toBe(
+          "https://source.tanstack.com/@TanStack/router",
+        );
+      }
+    }
+  });
+
   it("uses HTTPS for repositories selected through a provider", () => {
     expect(
       getDefaultCloneUrl({

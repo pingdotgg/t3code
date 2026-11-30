@@ -8,6 +8,8 @@ import { ProjectReadFileError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { isBrowserPreviewFile } from "~/browser/openFileInPreview";
+import { isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
   filePreviewReadErrorMessage,
@@ -91,6 +93,16 @@ describe("isMarkdownPreviewFile", () => {
     expect(isMarkdownPreviewFile("docs/guide.MARKDOWN")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mdown")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mkd")).toBe(true);
+  });
+});
+
+describe("browser document file detection", () => {
+  it("treats hash and question marks in workspace paths as filename characters", () => {
+    expect(isPdfPreviewFile("spec.pdf#notes.txt")).toBe(false);
+    expect(isPdfPreviewFile("Q#4/report.pdf")).toBe(true);
+    expect(isPdfPreviewFile("why?.pdf")).toBe(true);
+    expect(isBrowserPreviewFile("page.html#notes.txt")).toBe(false);
+    expect(isBrowserPreviewFile("Q#4/index.html")).toBe(true);
   });
 });
 
@@ -182,10 +194,38 @@ describe("document preview contents", () => {
       String.raw`{\rtf1\ansi\trowd\cellx3000\pard\intbl\itap2 Inner A\nestcell\pard\intbl\itap2 Inner B\nestcell{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}\pard\intbl\itap1\cell\row}`,
       "Inner A\tInner B\t",
     ],
+    ["a Unicode alternative", String.raw`{\rtf1\ansi {\upr{caf?}{\*\ud caf\u233?}}}`, "café"],
+    [
+      "a Unicode alternative without its hidden destinations",
+      String.raw`{\rtf1\ansi A{\upr{?}{\*\ud{\u945?}}}{\*\ud B}{\*\unknown{\upr{C}{\*\ud D}}}E}`,
+      "AαE",
+    ],
+    [
+      "an ANSI alternative without a Unicode alternative",
+      String.raw`{\rtf1\ansi Price: {\upr{fallback}{\*\unknown alternate}} confirmed.{\upr{ once}}}`,
+      "Price: fallback confirmed. once",
+    ],
+    [
+      "an ANSI alternative whose binary data resembles a Unicode alternative",
+      String.raw`{\rtf1\ansi Price: {\upr{fallback{\*\pict\bin10 }}{\*\ud x}}} confirmed.}`,
+      "Price: fallback confirmed.",
+    ],
+    [
+      "a Unicode alternative after deeply nested ANSI groups and binary data",
+      String.raw`{\rtf1\ansi {\upr{\{{{{caf}}}{\*\pict\bin3 }}{}?\}}{\*\ud {{{caf}}}\u233?}}}`,
+      "café",
+    ],
   ])("keeps the text of %s", (_name, source, expected) => {
     const result = openRtf(bytes(source));
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html.replaceAll(/<[^>]*>/g, "")).toBe(expected);
+  });
+
+  it("limits nesting through chained Unicode alternatives", () => {
+    const chain = String.raw`\upr{}{\*\ud `.repeat(200);
+    expect(() => openRtf(bytes(String.raw`{\rtf1 ${chain}${"}".repeat(200)}}`))).toThrow(
+      expect.objectContaining({ code: "rtf-too-deep" }),
+    );
   });
 
   it("shows RTF footnotes after the page text", () => {

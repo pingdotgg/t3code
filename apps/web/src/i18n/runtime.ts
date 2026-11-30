@@ -66,7 +66,11 @@ function activateLocale(locale: string): void {
 
 function applyLanguageSetting(): void {
   // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
-  requestedLocale = resolveWebLocaleSelection(getClientSettings().language, navigator.languages);
+  requestedLocale = resolveWebLocaleSelection(
+    getClientSettings().language,
+    navigator.languages,
+    window.desktopBridge?.getPreferredSystemLanguages(),
+  );
   void whenLocaleReady();
 }
 
