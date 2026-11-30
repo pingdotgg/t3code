@@ -134,6 +134,7 @@ import Migration0120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
 import Migration0121 from "./Migrations/121_UsageArchive.ts";
 import Migration0122 from "./Migrations/122_UsageSubscriptionPayments.ts";
 import Migration0123 from "./Migrations/123_UsageLimitHistory.ts";
+import Migration0124 from "./Migrations/124_AgentFeedbackErrorCode.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -260,6 +261,7 @@ const migrationEntries = [
   [121, "UsageArchive", Migration0121],
   [122, "UsageSubscriptionPayments", Migration0122],
   [123, "UsageLimitHistory", Migration0123],
+  [124, "AgentFeedbackErrorCode", Migration0124],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

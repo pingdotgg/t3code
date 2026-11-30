@@ -30,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
@@ -603,12 +604,51 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           })),
         ],
       });
-      yield* orchestrator.dispatch({
-        type: "notification.delivery.accept",
-        commandId: CommandId.make("accept-first"),
-        threadId,
-        messageId,
+      // The dispatch also offers the next wake after its commit; only the acceptance's own reads count.
+      const acceptReads: string[] = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (time, exit) => {
+            end(time, exit);
+            const query = span.attributes.get("db.query.text");
+            let parent = Option.getOrUndefined(span.parent);
+            while (
+              parent?._tag === "Span" &&
+              parent.name !== "orchestrationV2.notificationAccepted"
+            ) {
+              parent = Option.getOrUndefined(parent.parent);
+            }
+            if (typeof query === "string" && parent !== undefined) acceptReads.push(query);
+          };
+          return span;
+        },
       });
+      yield* orchestrator
+        .dispatch({
+          type: "notification.delivery.accept",
+          commandId: CommandId.make("accept-first"),
+          threadId,
+          messageId,
+        })
+        .pipe(Effect.withTracer(tracer));
+      const projectionReads = acceptReads.filter((query) =>
+        query.includes("FROM orchestration_v2_projection_"),
+      );
+      assert.isNotEmpty(projectionReads);
+      for (const query of projectionReads) {
+        assert.notMatch(
+          query,
+          /FROM orchestration_v2_projection_(nodes|turn_items|run_attempts)\b/,
+        );
+        if (query.includes("FROM orchestration_v2_projection_messages")) {
+          assert.isTrue(query.includes("message_id IN") || query.includes("COUNT(*)"), query);
+        }
+        if (/SELECT payload_json\s+FROM orchestration_v2_projection_runs\b/.test(query)) {
+          assert.include(query, "run_id IN");
+        }
+      }
       const accepted = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(
         accepted.subagents.find((row) => row.id === taskId)?.completionDelivery?.state,
