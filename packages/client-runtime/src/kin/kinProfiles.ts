@@ -156,7 +156,10 @@ export function kinHoursLine(hours: KinWorkHours | null): string | null {
 
 /** A Team row's or chat profile's second line: their roles, or nothing. */
 export function kinRoleLine(tags: ReadonlyArray<string>): string {
-  return tags.join(", ");
+  // Tags are stored as typed; an all-lowercase one reads as a label ("Design"), "iOS" stays.
+  return tags
+    .map((tag) => (tag === tag.toLowerCase() ? tag.charAt(0).toUpperCase() + tag.slice(1) : tag))
+    .join(", ");
 }
 
 /** Anyone edits their own profile; the owner edits anyone's. The host checks the same. */

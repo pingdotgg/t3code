@@ -89,7 +89,7 @@ describe("kinTeamView", () => {
       ]),
     ).toEqual([
       ["Olu", "You", null],
-      ["Mira", "design", "Away"],
+      ["Mira", "Design", "Away"],
       ["Anouk", "", "Invited"],
       ["Ines", "", "No access"],
       ["Tomas", "", "Invited"],
