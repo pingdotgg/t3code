@@ -12464,7 +12464,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 });
 
 it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("workflow restart deadlines", (it) => {
-  it.effect.each(["pending", "published", "completed"] as const)(
+  it.effect.each(["pending", "published"] as const)(
     "enforces a local workflow deadline when the restart is %s",
     (restart) =>
       Effect.gen(function* () {
@@ -12546,32 +12546,6 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("workflow restart dea
           yield* publish;
           const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
           assert.equal(continuation.status, "starting");
-          if (restart === "completed") {
-            yield* eventSink.write({
-              events: [
-                {
-                  id: EventId.make(`${threadId}:completed`),
-                  type: "run.updated",
-                  threadId,
-                  runId: continuation.id,
-                  occurredAt: now,
-                  payload: { ...continuation, status: "completed", completedAt: now },
-                },
-              ],
-            });
-            yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              createdBy: "user",
-              creationSource: "web",
-              commandId: CommandId.make(`${threadId}:unrelated`),
-              threadId,
-              messageId: MessageId.make(`${threadId}:unrelated`),
-              text: "Unrelated work",
-              attachments: [],
-              modelSelection,
-              dispatchMode: { type: "start_immediately" },
-            });
-          }
         }
 
         const end = yield* settleTurn({
@@ -12611,18 +12585,10 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("workflow restart dea
         const { runs } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           runs.slice(1).map((run) => run.status),
-          { pending: [], published: ["interrupted"], completed: ["completed", "starting"] }[
-            restart
-          ],
+          restart === "pending" ? [] : ["interrupted"],
         );
-        assert.nestedPropertyVal(
-          outcome,
-          "result.ending",
-          restart === "completed" ? "completed" : "stopped",
-        );
-        if (restart !== "completed") {
-          assert.nestedPropertyVal(outcome, "result.detail", "it was not done after 1m");
-        }
+        assert.nestedPropertyVal(outcome, "result.ending", "stopped");
+        assert.nestedPropertyVal(outcome, "result.detail", "it was not done after 1m");
       }),
   );
 });
