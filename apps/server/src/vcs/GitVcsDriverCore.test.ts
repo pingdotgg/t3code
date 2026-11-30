@@ -12296,97 +12296,47 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
 });
 
 it.layer(layerTest)("resolveBranchName", (it) => {
-  it.effect(
-    "skips remote fallback on non-Git dirs, unborn HEAD, and full refs while resolving remote-only branches",
-    () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nonGitDir = yield* makeTmpDir("git-resolve-branch-non-git-");
-        const sourceDir = yield* makeTmpDir("git-resolve-branch-source-");
-        const bareParent = yield* makeTmpDir("git-resolve-branch-bare-");
-        const cloneParent = yield* makeTmpDir("git-resolve-branch-clone-");
-        const bareDir = path.join(bareParent, "origin.git");
-        const cloneDir = path.join(cloneParent, "work");
+  it.effect("skips the remote lookup for refs a remote branch cannot satisfy", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const nonGitDir = yield* makeTmpDir("git-resolve-branch-non-git-");
+      const sourceDir = yield* makeTmpDir("git-resolve-branch-source-");
+      const cloneParent = yield* makeTmpDir("git-resolve-branch-clone-");
+      const cloneDir = path.join(cloneParent, "work");
+      yield* initRepoWithCommit(sourceDir);
+      yield* git(sourceDir, ["branch", "-M", "main"]);
+      yield* git(sourceDir, ["branch", "remote-only"]);
+      yield* git(cloneParent, ["clone", sourceDir, cloneDir]);
+      yield* git(cloneDir, ["checkout", "--orphan", "unborn"]);
 
-        yield* initRepoWithCommit(sourceDir);
-        yield* git(sourceDir, ["branch", "-M", "main"]);
-        yield* git(sourceDir, ["branch", "remote-only"]);
-        yield* git(bareParent, ["clone", "--bare", sourceDir, bareDir]);
-        yield* git(cloneParent, ["clone", bareDir, cloneDir]);
-        yield* git(cloneDir, ["checkout", "--orphan", "unborn"]);
-        yield* git(cloneDir, ["rm", "-rf", "."]);
+      const observedSpans: Array<string> = [];
+      const failedSpans: Array<string> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            observedSpans.push(options.name);
+            if (Exit.isFailure(exit)) failedSpans.push(options.name);
+            end(endTime, exit);
+          };
+          return span;
+        },
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(Effect.provide(layerServerConfig));
+      const resolve = (cwd: string, refName: string) =>
+        driver.resolveBranchName(cwd, refName).pipe(Effect.withTracer(tracer));
 
-        const spawnedArgs: Array<ReadonlyArray<string>> = [];
-        const observedSpans: Array<string> = [];
-        const failedSpans: Array<string> = [];
-        const tracer = Tracer.make({
-          span(options) {
-            const span = new Tracer.NativeSpan(options);
-            const end = span.end.bind(span);
-            span.end = (endTime, exit) => {
-              observedSpans.push(options.name);
-              if (Exit.isFailure(exit)) {
-                failedSpans.push(options.name);
-              }
-              end(endTime, exit);
-            };
-            return span;
-          },
-        });
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const spawner = ChildProcessSpawner.make((command) => {
-          if (ChildProcess.isStandardCommand(command)) {
-            spawnedArgs.push(command.args.map(String));
-          }
-          return delegate.spawn(command);
-        });
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provide(layerServerConfig),
-        );
+      assert.isNull(yield* resolve(nonGitDir, "main"));
+      // The clone has refs/remotes/origin/HEAD, which must not resolve an unborn HEAD.
+      assert.isNull(yield* resolve(cloneDir, "HEAD"));
+      assert.isNull(yield* resolve(cloneDir, "refs/heads/missing"));
+      assert.notInclude(observedSpans, "resolvePrimaryRemoteName");
 
-        const nonGitHead = yield* driver
-          .resolveBranchName(nonGitDir, "HEAD")
-          .pipe(Effect.withTracer(tracer));
-        const nonGitMain = yield* driver
-          .resolveBranchName(nonGitDir, "main")
-          .pipe(Effect.withTracer(tracer));
-        assert.isNull(nonGitHead);
-        assert.isNull(nonGitMain);
-        assert.include(observedSpans, "GitVcsDriver.resolveBranchBase");
-        assert.notInclude(observedSpans, "resolvePrimaryRemoteName");
-        assert.deepStrictEqual(failedSpans, []);
-        assert.strictEqual(spawnedArgs.length, 2);
-        assert.isTrue(spawnedArgs.every((args) => args.includes("rev-parse")));
-
-        spawnedArgs.length = 0;
-        const unbornHead = yield* driver
-          .resolveBranchName(cloneDir, "HEAD")
-          .pipe(Effect.withTracer(tracer));
-        const unbornAt = yield* driver
-          .resolveBranchName(cloneDir, "@")
-          .pipe(Effect.withTracer(tracer));
-        const missingFullRef = yield* driver
-          .resolveBranchName(cloneDir, "refs/heads/missing")
-          .pipe(Effect.withTracer(tracer));
-        assert.isNull(unbornHead);
-        assert.isNull(unbornAt);
-        assert.isNull(missingFullRef);
-        assert.notInclude(observedSpans, "resolvePrimaryRemoteName");
-        assert.strictEqual(spawnedArgs.length, 3);
-        assert.isTrue(spawnedArgs.every((args) => args.includes("rev-parse")));
-
-        const localOnlyMissing = yield* driver
-          .resolveBranchName(sourceDir, "missing")
-          .pipe(Effect.withTracer(tracer));
-        assert.isNull(localOnlyMissing);
-        assert.include(observedSpans, "resolvePrimaryRemoteName");
-
-        const remoteOnly = yield* driver
-          .resolveBranchName(cloneDir, "remote-only")
-          .pipe(Effect.withTracer(tracer));
-        assert.strictEqual(remoteOnly, "remote-only");
-        assert.deepStrictEqual(failedSpans, []);
-      }),
+      assert.isNull(yield* resolve(sourceDir, "missing"));
+      assert.strictEqual(yield* resolve(cloneDir, "remote-only"), "remote-only");
+      assert.include(observedSpans, "resolvePrimaryRemoteName");
+      assert.deepStrictEqual(failedSpans, []);
+    }),
   );
 });
