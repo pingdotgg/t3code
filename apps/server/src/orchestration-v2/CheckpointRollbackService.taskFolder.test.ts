@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -66,6 +67,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  worktreeIndexRefreshes: number;
 }
 
 const layerFor = (state: State, options: Options) => {
@@ -89,7 +91,25 @@ const layerFor = (state: State, options: Options) => {
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-rewind-" })),
     Layer.provide(layerNode),
   );
+  const indexRefreshRecorder = Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      return ChildProcessSpawner.make((command) =>
+        Effect.suspend(() => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("--force-write-index")
+          ) {
+            state.worktreeIndexRefreshes++;
+          }
+          return spawner.spawn(command);
+        }),
+      );
+    }),
+  ).pipe(Layer.provide(layerNode));
   const layerGit = GitVcsDriver.layer.pipe(
+    Layer.provide(indexRefreshRecorder),
     Layer.provideMerge(layerConfig),
     Layer.provideMerge(layerNode),
   );
@@ -477,6 +497,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    worktreeIndexRefreshes: () => state.worktreeIndexRefreshes,
     recorded,
     records,
     apply,
@@ -489,7 +510,13 @@ const withThread = <A, E>(
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const state: State = {
+    workspaceRoot: "/unset",
+    trackedFolders: [],
+    thread: null,
+    committed: [],
+    worktreeIndexRefreshes: 0,
+  };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
     Effect.provide(layerFor(state, options)),
@@ -738,9 +765,12 @@ it.live.each([{ projectIsRepository: true }, { projectIsRepository: false }])(
         });
         assert.deepEqual(removal.kept, []);
         assert.isFalse(yield* fileSystem.exists(taskFolder.root));
+        const refreshesBeforeRewind = thread.worktreeIndexRefreshes();
+        assert.isAbove(refreshesBeforeRewind, 0);
 
         yield* thread.rewind(1);
 
+        assert.equal(thread.worktreeIndexRefreshes(), refreshesBeforeRewind);
         assert.deepEqual(
           yield* Effect.all([
             read(path.join(folders.shop, "AGENTS.md")),
