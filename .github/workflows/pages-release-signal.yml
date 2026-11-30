@@ -1,0 +1,14 @@
+name: SimplyCode website release signal
+
+on:
+  release:
+    types: [published, edited]
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Refresh the website from the default branch."

@@ -2,22 +2,20 @@ name: SimplyCode website
 
 on:
   pull_request:
-    paths: ["site/**", "assets/brand/simplycode-logo.png", ".github/workflows/pages.yml"]
+    paths: ["site/**", "assets/brand/simplycode-logo.png", ".github/workflows/pages*.yml"]
   push:
     branches: [main]
-    paths: ["site/**", "assets/brand/simplycode-logo.png", ".github/workflows/pages.yml"]
-  release:
-    types: [published, edited]
+    paths: ["site/**", "assets/brand/simplycode-logo.png", ".github/workflows/pages*.yml"]
   # Releases created with GITHUB_TOKEN do not emit another workflow's release event.
+  # A release event uses a tag ref; workflow_run uses the default branch.
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, SimplyCode website release signal]
     types: [completed]
   schedule:
     - cron: "23 6 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: pages-${{ github.event.pull_request.number || 'production' }}
@@ -28,15 +26,18 @@ jobs:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # Release events point at a tag that may predate the website entirely.
           ref: ${{ github.event_name == 'pull_request' && github.sha || github.event.repository.default_branch }}
+          # Eager credential cleanup fails on the vendored gitlinks; this job only has read access.
+          persist-credentials: true
           sparse-checkout: |
             site
             assets/brand
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
       - name: Test release selection and missing-platform states
@@ -45,12 +46,12 @@ jobs:
         run: node site/build.mjs --refresh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: site/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -61,7 +62,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Publish website
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

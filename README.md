@@ -39,18 +39,25 @@ Download desktop installers and checksums from [GitHub Releases](https://github.
 
 <!-- release-checksums:start -->
 
-### v0.1.1
+### v0.1.12
 
-| File                        | SHA-256                                                            |
-| --------------------------- | ------------------------------------------------------------------ |
-| `SimplyCode-0.1.1-x64.exe`  | `08dd80e16c1b9f406a30df40cad5956e422d9db4f78d00fc753f29c931a3b938` |
-| `t3-0.1.1-win32-x64.zip`    | `ff15c4ec9bec7cf3aea4c7a32f7a313bdf03e0bb8934d9682352b4a0384251ec` |
-| `t3-0.1.1-linux-x64.tar.gz` | `b8d8f213ceeb39d82e990ee581405ce14d7cb4b6090e994b6e38940e99e8856b` |
+| File                          | SHA-256                                                            |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `SimplyCode-0.1.12-x64.exe`   | `c7a3c567bd210880cbd45308b28cb717a72941dd2669f58e3c7b245efa8457f2` |
+| `SimplyCode-0.1.12-arm64.dmg` | `27e5129167731f41335d71faa86ea8ea5f0170a5f02a1097fafa347c61528a14` |
+| `t3-0.1.12-linux-x64.tar.gz`  | `b97bfc4c41d403943c2225f5ae474689ef6bc9fae550a8977215cf9f45999bfe` |
+| `t3-0.1.12-win32-x64.zip`     | `44d247697bd039d97bdc96730132a91c98e4a965de8da1c695ce68b5119c0832` |
 
 Windows PowerShell:
 
 ```powershell
-Get-FileHash .\SimplyCode-0.1.1-x64.exe -Algorithm SHA256
+Get-FileHash .\SimplyCode-0.1.12-x64.exe -Algorithm SHA256
+```
+
+macOS:
+
+```bash
+grep 'SimplyCode-0.1.12-arm64.dmg' SHA256SUMS | shasum -a 256 -c -
 ```
 
 Linux:

@@ -1,9 +1,13 @@
 {
-  "tag_name": "v0.1.1",
+  "tag_name": "v0.1.12",
   "assets": [
     {
-      "name": "SimplyCode-0.1.1-x64.exe",
-      "browser_download_url": "https://github.com/kodji7202-code/simplycode/releases/download/v0.1.1/SimplyCode-0.1.1-x64.exe"
+      "name": "SimplyCode-0.1.12-x64.exe",
+      "browser_download_url": "https://github.com/kodji7202-code/simplycode/releases/download/v0.1.12/SimplyCode-0.1.12-x64.exe"
+    },
+    {
+      "name": "SimplyCode-0.1.12-arm64.dmg",
+      "browser_download_url": "https://github.com/kodji7202-code/simplycode/releases/download/v0.1.12/SimplyCode-0.1.12-arm64.dmg"
     }
   ]
 }

@@ -32,13 +32,17 @@ NodeTest.test("the verified release snapshot never fabricates macOS assets", asy
     await NodeFSP.readFile(new URL("./release.json", import.meta.url), "utf8"),
   );
   const selected = selectDownloads(snapshot);
+  const downloadBase = `https://github.com/${repository}/releases/download/${snapshot.tag_name}`;
   NodeAssert.equal(
     selected.windows,
-    "https://github.com/kodji7202-code/simplycode/releases/download/v0.1.1/SimplyCode-0.1.1-x64.exe",
+    `${downloadBase}/SimplyCode-${snapshot.tag_name.slice(1)}-x64.exe`,
   );
-  NodeAssert.equal(selected["mac-arm64"], undefined);
+  NodeAssert.equal(
+    selected["mac-arm64"],
+    `${downloadBase}/SimplyCode-${snapshot.tag_name.slice(1)}-arm64.dmg`,
+  );
   NodeAssert.equal(selected["mac-x64"], undefined);
-  NodeAssert.equal(macCopy(selected).status, "NOT IN THIS RELEASE YET");
+  NodeAssert.equal(macCopy(selected).status, "PREVIEW AVAILABLE");
 });
 
 NodeTest.test("a single Mac architecture does not enable the other one", () => {
@@ -74,7 +78,10 @@ NodeTest.test(
     const links = [...html.matchAll(/data-release href="([^"]+)"/g)].map((match) => match[1]);
     NodeAssert.equal(links.length, 3);
     NodeAssert.deepEqual(links, Array(3).fill(releasePageUrl(snapshot)));
-    NodeAssert.match(html, /releases\/download\/v0\.1\.1\/SimplyCode-0\.1\.1-x64\.exe/);
+    const selected = selectDownloads(snapshot);
+    NodeAssert.ok(html.includes(`data-download="windows" href="${selected.windows}"`));
+    NodeAssert.ok(html.includes(`data-download="mac-arm64" href="${selected["mac-arm64"]}"`));
+    NodeAssert.ok(html.includes('data-download="mac-x64" aria-disabled="true"'));
     NodeAssert.doesNotMatch(
       html,
       /href="https:\/\/github\.com\/kodji7202-code\/simplycode\/releases\/latest"/,
