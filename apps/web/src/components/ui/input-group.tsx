@@ -23,7 +23,7 @@ const inputGroupVariants = cva(
           "surface-well has-[input:focus-visible,textarea:focus-visible]:surface-focus has-[input[aria-invalid=true],textarea[aria-invalid=true]]:surface-invalid has-[input:focus-visible,textarea:focus-visible]:has-[input[aria-invalid=true],textarea[aria-invalid=true]]:surface-invalid-focus",
         // A field floating over content (thread find): the popover surface.
         popover:
-          "surface-popover rounded-card has-[input:focus-visible,textarea:focus-visible]:outline-2 has-[input:focus-visible,textarea:focus-visible]:outline-ring",
+          "surface-popover rounded-card **:[input]:ps-[calc(var(--radius-card)-1px)] has-[input:focus-visible,textarea:focus-visible]:outline-2 has-[input:focus-visible,textarea:focus-visible]:outline-ring",
         // A search field on chrome among ghost icon buttons: chrome-less at rest,
         // the ghost button's hover fill, and the field focus stroke.
         ghost:
