@@ -958,7 +958,7 @@ function WorkflowTimeline({
   readonly loose: ReadonlyArray<WorkflowQuestion>;
   /** The run is paused, and not at a step that failed. */
   readonly paused: boolean;
-  /** The selectable closing row, when the run has a distinct result or did not complete. */
+  /** The closing row label, when the end pane is selectable. */
   readonly end: string | null;
   /** What it ended with, in a few words. */
   /** The question a step waits on a person for, answered right under it. */
