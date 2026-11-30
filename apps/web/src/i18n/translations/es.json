@@ -3240,10 +3240,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ]
+      "c": [" ", "en el ordenador que abrió esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3255,10 +3252,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ]
+      "c": [" ", "· quien lo ejecute obtiene este acceso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -13301,6 +13295,6 @@
   "0b99ac3d71fb5d12": "Algunas tareas antiguas solo se cuentan desde su primera ejecución",
   "128b9a2c28c302c6": "Incluye {count, plural, one {{count} hilo} other {{count} hilos}}",
   "8820d2390363bab6": "Coste por modelo",
-  "bb59b87267c87343": "Usage for this thread can't be read",
-  "60917972b9408c6e": "{count, plural, one {# thread's usage can't be read} other {# threads' usage can't be read}}"
+  "bb59b87267c87343": "No se puede leer el uso de este hilo",
+  "60917972b9408c6e": "{count, plural, one {No se puede leer el uso de # hilo} other {No se puede leer el uso de # hilos}}"
 }

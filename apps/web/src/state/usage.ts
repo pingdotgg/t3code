@@ -5,6 +5,7 @@ import {
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
   type ScopedThreadRef,
+  type ThreadId,
   type UsageBucket,
   type UsageAccessRequest,
   type UsageSummary,
@@ -16,6 +17,7 @@ import {
   makeTurnEndRefresh,
   refreshUsage,
   resolveThreadCost,
+  threadCostActivityMs,
   threadUsageSummaryInput,
   type ThreadCost,
   usageSummaryInput,
@@ -24,7 +26,6 @@ import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
-import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useState } from "react";
@@ -34,7 +35,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
-import { environmentThreadDetails } from "./threads";
+import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { m } from "../i18n/messages";
 
 export interface EnvironmentUsageStatus {
@@ -279,6 +280,7 @@ const threadCostAtom = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   const { environmentId, threadId } = ref;
   const shouldRefresh = makeTurnEndRefresh();
+  let activeThreadIds: ReadonlyArray<ThreadId> = [];
   // Stays on screen while a changed query, such as a new day's, is still being read.
   let answered: ThreadCost | null = null;
   return Atom.make((get): ThreadCost | null => {
@@ -301,28 +303,25 @@ const threadCostAtom = Atom.family((key: string) => {
       input: usageSummaryInput(input, get(serverEnvironment.usageModelFilterAtom(environmentId))),
     });
     const result = get(query);
-    const lastTurnEndMs = Math.max(
-      projection.providerTurns.reduce(
-        (latest, turn) =>
-          turn.completedAt === null
-            ? latest
-            : Math.max(latest, DateTime.toEpochMillis(turn.completedAt)),
-        0,
-      ),
-      projection.subagents.reduce(
-        (latest, subagent) =>
-          subagent.origin === "app_owned" && subagent.completedAt !== null
-            ? Math.max(latest, DateTime.toEpochMillis(subagent.completedAt))
-            : latest,
-        0,
-      ),
+    const summary = AsyncResult.getOrElse(result, () => null);
+    if (AsyncResult.isSuccess(result) && summary !== null) {
+      activeThreadIds = summary.threadScope?.activeThreadIds ?? [];
+    }
+    const activeRuns = activeThreadIds.map(
+      (activeThreadId) =>
+        get(
+          environmentThreadShells.quietThreadShellAtom({
+            environmentId,
+            threadId: activeThreadId,
+          }),
+        )?.latestRun ?? null,
     );
+    const lastTurnEndMs = threadCostActivityMs(projection, activeRuns);
     if (shouldRefresh(lastTurnEndMs, result.waiting)) get.refresh(query);
     if (AsyncResult.isFailure(result) && !AsyncResult.isInterrupted(result)) {
       answered = { status: "unavailable", reason: "readFailed" };
       return answered;
     }
-    const summary = AsyncResult.getOrElse(result, () => null);
     if (summary === null) return answered;
     const merged = mergeUsage([{ environmentId, label: "", summary }], USAGE_CONTRACT_VERSION);
     answered =

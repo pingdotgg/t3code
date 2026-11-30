@@ -26,6 +26,7 @@ import {
   refreshUsageLimits,
   resolveThreadCost,
   resetCreditFailureText,
+  threadCostActivityMs,
   threadUsageSummaryInput,
 } from "./usage.ts";
 
@@ -415,6 +416,20 @@ describe("resolveThreadCost", () => {
     });
   });
 
+  it("reports unread threads as a coverage gap", () => {
+    expect(resolveThreadCost(usageFor([bucket()]), { ...scope, unreadThreads: 1 })).toMatchObject({
+      status: "partial",
+      gaps: ["unreadThreads"],
+    });
+  });
+
+  it("reports unread threads as unavailable when no usage was read", () => {
+    expect(resolveThreadCost(usageFor([]), { ...scope, unreadThreads: 1 })).toEqual({
+      status: "unavailable",
+      reason: "unreadable",
+    });
+  });
+
   it("reports a partial unpriced share", () => {
     const usage = usageFor([
       bucket(),
@@ -425,5 +440,31 @@ describe("resolveThreadCost", () => {
       gaps: ["unpriced"],
       unpricedShare: 0.5,
     });
+  });
+});
+
+describe("threadCostActivityMs", () => {
+  const projection = {
+    providerTurns: [],
+    subagents: [],
+  } as const;
+
+  it("uses completed timestamps from active thread runs", () => {
+    const startedAt = "2026-09-05T12:00:00.000Z";
+    const completedAt = "2026-09-05T12:01:00.000Z";
+    expect(threadCostActivityMs(projection, [{ startedAt, completedAt: null }])).toBe(
+      Date.parse(startedAt),
+    );
+    const completedActivityMs = threadCostActivityMs(projection, [{ startedAt, completedAt }]);
+    expect(completedActivityMs).toBe(Date.parse(completedAt));
+    expect(threadCostActivityMs(projection, [{ startedAt, completedAt }])).toBe(
+      completedActivityMs,
+    );
+  });
+
+  it("ignores missing or invalid active run timestamps", () => {
+    expect(threadCostActivityMs(projection, [null, { startedAt: null, completedAt: "bad" }])).toBe(
+      0,
+    );
   });
 });

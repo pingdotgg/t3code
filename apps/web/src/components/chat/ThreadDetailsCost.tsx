@@ -19,6 +19,7 @@ const UNAVAILABLE_COPY: Record<ThreadCostUnavailableReason, string> = {
   noAccess: msg("Your session can't read usage"),
   unsupportedServer: msg("Update this server to see thread cost"),
   readFailed: msg("Couldn't read usage"),
+  unreadable: msg("Usage for this thread can't be read"),
   noUsage: msg("No usage recorded for this thread yet"),
   unpriced: msg("No known price for these models"),
 };
@@ -99,7 +100,13 @@ function CostContent({
             showPerModel ? (
               <>
                 {includeThreadCount ? <ThreadCount count={cost.scope.threads} /> : null}
-                {partial ? <GapReasons gaps={gaps} share={cost.unpricedShare} /> : null}
+                {partial ? (
+                  <GapReasons
+                    gaps={gaps}
+                    share={cost.unpricedShare}
+                    unreadThreads={cost.scope.unreadThreads}
+                  />
+                ) : null}
               </>
             ) : (
               <TotalCostTooltip
@@ -108,13 +115,18 @@ function CostContent({
                 partial={partial}
                 gaps={gaps}
                 unpricedShare={cost.unpricedShare}
+                unreadThreads={cost.scope.unreadThreads}
               />
             )
           }
         />
       ) : null}
       {showPerModel && !showTotalCost && partial ? (
-        <PartialFooter gaps={gaps} share={cost.unpricedShare} />
+        <PartialFooter
+          gaps={gaps}
+          share={cost.unpricedShare}
+          unreadThreads={cost.scope.unreadThreads}
+        />
       ) : null}
     </div>
   );
@@ -192,12 +204,14 @@ function TotalCostTooltip({
   partial,
   gaps,
   unpricedShare,
+  unreadThreads,
 }: {
   readonly usage: MergedUsage;
   readonly includeThreadCount: number | null;
   readonly partial: boolean;
   readonly gaps: ReadonlyArray<ThreadCostGap>;
   readonly unpricedShare: number;
+  readonly unreadThreads: number;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -229,7 +243,9 @@ function TotalCostTooltip({
         </span>
       ) : null}
       {includeThreadCount !== null ? <ThreadCount count={includeThreadCount} /> : null}
-      {partial ? <GapReasons gaps={gaps} share={unpricedShare} /> : null}
+      {partial ? (
+        <GapReasons gaps={gaps} share={unpricedShare} unreadThreads={unreadThreads} />
+      ) : null}
     </>
   );
 }
@@ -262,9 +278,11 @@ function ModelCostRow({ model }: { readonly model: ModelTotals }) {
 function PartialFooter({
   gaps,
   share,
+  unreadThreads,
 }: {
   readonly gaps: ReadonlyArray<ThreadCostGap>;
   readonly share: number;
+  readonly unreadThreads: number;
 }) {
   const gt = useGT();
   return (
@@ -278,7 +296,7 @@ function PartialFooter({
           }
         />
         <TooltipPopup side="left" sideOffset={16}>
-          <GapReasons gaps={gaps} share={share} />
+          <GapReasons gaps={gaps} share={share} unreadThreads={unreadThreads} />
         </TooltipPopup>
       </Tooltip>
     </div>
@@ -288,9 +306,11 @@ function PartialFooter({
 function GapReasons({
   gaps,
   share,
+  unreadThreads,
 }: {
   readonly gaps: ReadonlyArray<ThreadCostGap>;
   readonly share: number;
+  readonly unreadThreads: number;
 }) {
   const gt = useGT();
   return (
@@ -301,7 +321,14 @@ function GapReasons({
             ? gt("Tasks run in linked environments are not included")
             : gap === "inferredTasks"
               ? gt("Some older tasks are counted from their first run only")
-              : gt("Excludes {share} unpriced records", { share: formatPercent(share) })}
+              : gap === "unreadThreads"
+                ? gt(
+                    "{count, plural, one {# thread's usage can't be read} other {# threads' usage can't be read}}",
+                    {
+                      count: unreadThreads,
+                    },
+                  )
+                : gt("Excludes {share} unpriced records", { share: formatPercent(share) })}
         </span>
       ))}
     </>

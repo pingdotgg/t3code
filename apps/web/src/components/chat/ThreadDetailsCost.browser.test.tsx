@@ -43,11 +43,11 @@ const partial: ThreadCost = {
     ...usage,
     models: [...usage.models, model("model-unpriced", 0, 1)],
   },
-  scope: { threads: 2, remoteTasks: 1, inferredTasks: 0, activeThreadIds: [], unreadThreads: 0 },
-  gaps: ["remoteTasks", "unpriced"],
+  scope: { threads: 2, remoteTasks: 1, inferredTasks: 0, activeThreadIds: [], unreadThreads: 2 },
+  gaps: ["remoteTasks", "unreadThreads", "unpriced"],
   unpricedShare: 0.2,
 };
-const unavailable: ThreadCost = { status: "unavailable", reason: "noAccess" };
+const unavailable: ThreadCost = { status: "unavailable", reason: "unreadable" };
 const visibility = [
   { name: "none", showTotal: false, showPerModel: false },
   { name: "total only", showTotal: true, showPerModel: false },
@@ -84,7 +84,7 @@ it.each(states)("shows the $name state for each cost visibility combination", as
       expect(section?.textContent?.match(/Unavailable/g)).toHaveLength(1);
       const row = screen.getByLabelText("Cost: Unavailable");
       await userEvent.hover(row);
-      await expect.element(page.getByText("Your session can't read usage")).toBeVisible();
+      await expect.element(page.getByText("Usage for this thread can't be read")).toBeVisible();
       continue;
     }
 
@@ -106,6 +106,7 @@ it.each(states)("shows the $name state for each cost visibility combination", as
         await expect
           .element(page.getByText("Tasks run in linked environments are not included"))
           .toBeVisible();
+        await expect.element(page.getByText("2 threads' usage can't be read")).toBeVisible();
       }
     }
     if (option.showPerModel) {
@@ -132,6 +133,7 @@ it.each(states)("shows the $name state for each cost visibility combination", as
       await expect
         .element(page.getByText("Tasks run in linked environments are not included"))
         .toBeVisible();
+      await expect.element(page.getByText("2 threads' usage can't be read")).toBeVisible();
       await expect.element(page.getByText("Excludes 20.0% unpriced records")).toBeVisible();
     }
   }
