@@ -72,13 +72,13 @@ export interface EnvironmentShellState {
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }
 
-export interface ShellCommandDispatch {
+interface ShellCommandDispatch {
   readonly session: RpcSession;
   readonly history: EnvironmentShellState["commandHistory"];
 }
 
-export interface ShellCommandReceipt<A = { readonly sequence: number }> {
-  readonly value: A;
+export interface ShellCommandReceipt {
+  readonly value: { readonly sequence: number };
   readonly dispatched: ShellCommandDispatch | undefined;
 }
 
