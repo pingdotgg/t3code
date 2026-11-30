@@ -303,6 +303,7 @@ describe("decodePipelineStageChecksJson", () => {
   function stagesJson(
     stages: ReadonlyArray<Record<string, unknown> | null> | null,
     hasNextPage = false,
+    projectId?: string,
   ): string {
     return JSON.stringify({
       data: {
@@ -313,6 +314,7 @@ describe("decodePipelineStageChecksJson", () => {
                 ? null
                 : {
                     path: "/fork/web/-/pipelines/9",
+                    ...(projectId === undefined ? {} : { project: { id: projectId } }),
                     stages: { nodes: stages, pageInfo: { hasNextPage } },
                   },
           },
@@ -381,6 +383,42 @@ describe("decodePipelineStageChecksJson", () => {
       ["deploy / release", "neutral", "https://gitlab.example.com/acme/web/-/jobs/7"],
     ]);
     expect(checks?.[0]?.description).toBe("passed");
+  });
+
+  it("only identifies native builds with a known pipeline project", () => {
+    const stages = [
+      {
+        name: "test",
+        status: "failed",
+        jobs: {
+          nodes: [
+            { id: "gid://gitlab/Ci::Build/1", name: "unit", status: "FAILED", retried: true },
+            { id: "gid://gitlab/Ci::Build/2", name: "unit", status: "FAILED" },
+            { id: "gid://gitlab/Ci::Bridge/3", name: "trigger", status: "FAILED" },
+            { id: "gid://gitlab/GenericCommitStatus/4", name: "external", status: "FAILED" },
+            { name: "unknown", status: "FAILED", webPath: "/fork/web/-/jobs/5" },
+          ],
+        },
+      },
+    ];
+    const decode = (projectId?: string) =>
+      expectSuccess(
+        decodePipelineStageChecksJson(stagesJson(stages, false, projectId), "https://gitlab.com"),
+      );
+
+    expect(
+      decode("gid://gitlab/Project/42")?.map(({ name, nativeId }) => [name, nativeId]),
+    ).toEqual([
+      ["test / unit", "42/2"],
+      ["test / trigger", undefined],
+      ["test / external", undefined],
+      ["test / unknown", undefined],
+    ]);
+    for (const projectId of [undefined, "gid://gitlab/Project/invalid"]) {
+      const checks = decode(projectId);
+      expect(checks).toHaveLength(4);
+      expect(checks?.every((check) => !("nativeId" in check))).toBe(true);
+    }
   });
 
   it.each([
@@ -1197,7 +1235,11 @@ describe("decodeMergeRequestGraphqlListJson", () => {
                     targetBranch: "main",
                     conflicts: true,
                     mergeStatusEnum: "CHECKING",
-                    author: { username: "bilal", name: "Bilal", avatarUrl: null },
+                    author: {
+                      username: "bilal",
+                      name: "Bilal",
+                      avatarUrl: "/uploads/-/system/user/avatar/42/avatar.png?v=1",
+                    },
                     labels: { nodes: [{ title: "bug", color: "#E24329", description: null }] },
                     approved: false,
                     approvedBy: { nodes: [] },
@@ -1223,6 +1265,11 @@ describe("decodeMergeRequestGraphqlListJson", () => {
     expect(page.items).toEqual([
       expect.objectContaining({
         number: 7,
+        author: {
+          login: "bilal",
+          name: "Bilal",
+          avatarUrl: "https://gitlab.com/uploads/-/system/user/avatar/42/avatar.png?v=1",
+        },
         state: "open",
         isDraft: true,
         mergeability: "conflicting",
@@ -1235,6 +1282,46 @@ describe("decodeMergeRequestGraphqlListJson", () => {
     ]);
     expect(page).toMatchObject({ rawCount: 2, hasNextPage: true, endCursor: "eyJpZCI6IjcifQ" });
   });
+
+  it.each(["", " "])(
+    "keeps a blank GraphQL avatarUrl as null, not the merge request page",
+    (avatarUrl) => {
+      const page = expectSuccess(
+        decodeMergeRequestGraphqlListJson(
+          JSON.stringify({
+            data: {
+              metadata: { enterprise: false },
+              project: {
+                mergeRequests: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [
+                    {
+                      iid: "7",
+                      title: "Add the merge requests page",
+                      webUrl: "https://gitlab.com/acme/web/-/merge_requests/7",
+                      state: "opened",
+                      createdAt: "2026-07-01T00:00:00Z",
+                      updatedAt: "2026-07-02T00:00:00Z",
+                      sourceBranch: "feat/page",
+                      targetBranch: "main",
+                      author: { username: "bilal", name: "Bilal", avatarUrl },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        ),
+      );
+
+      expect(page.items[0]?.author).toEqual({
+        login: "bilal",
+        name: "Bilal",
+        avatarUrl: null,
+      });
+    },
+  );
+
   it("fails on a project the reader cannot see, rather than reading it as empty", () => {
     expect(
       Result.isFailure(
