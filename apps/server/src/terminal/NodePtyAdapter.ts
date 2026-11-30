@@ -139,19 +139,29 @@ const waitForWindowsPid = (
   });
 
 // The private agent cancels pending connections before a child exists; public kill waits for first output.
+// Its kill leaves both ConPTY pipes open, and nothing listens for errors on them before readiness.
 const killStartingWindowsPty = (process: import("node-pty").IPty) =>
   Effect.try({
     try: () => {
+      const agent = "_agent" in process ? process._agent : undefined;
       if (
-        "_agent" in process &&
-        typeof process._agent === "object" &&
-        process._agent !== null &&
-        "kill" in process._agent &&
-        typeof process._agent.kill === "function"
+        typeof agent !== "object" ||
+        agent === null ||
+        !("kill" in agent) ||
+        typeof agent.kill !== "function"
       ) {
-        process._agent.kill();
-      } else {
         process.kill();
+        return;
+      }
+      try {
+        agent.kill();
+      } finally {
+        for (const socket of [
+          "_socket" in process ? process._socket : undefined,
+          "inSocket" in agent ? agent.inSocket : undefined,
+        ]) {
+          if (socket instanceof NodeNet.Socket) socket.destroy();
+        }
       }
     },
     catch: (cause) => new NodePtyCancelError({ terminalPid: process.pid, cause }),
@@ -368,6 +378,19 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
       });
       if (platform === "win32") {
         yield* waitForWindowsPid(ptyProcess.nativeProcess, ptyProcess.process, input.shell).pipe(
+          // Terminal startup runs uninterruptibly under its thread lock; a stalled pipe must not hold it.
+          Effect.interruptible,
+          Effect.timeoutOrElse({
+            duration: "5 seconds",
+            orElse: () =>
+              Effect.fail(
+                new PtyAdapter.PtySpawnError({
+                  adapter: "node-pty",
+                  shell: input.shell,
+                  cause: new Error("Windows PTY timed out waiting for its PID."),
+                }),
+              ),
+          }),
           Effect.onError(() =>
             Effect.sync(() => ptyProcess.process.disposeExitSubscription()).pipe(
               Effect.andThen(killStartingWindowsPty(ptyProcess.nativeProcess)),

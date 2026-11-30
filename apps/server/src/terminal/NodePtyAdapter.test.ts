@@ -128,6 +128,8 @@ it.effect.each(["exit", "close", "error", "invalid-pid"] as const)(
       assert.equal(nativeProcess._socket.listenerCount("close"), 0);
       assert.equal(nativeProcess.events.listenerCount("exit"), 0);
       assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
+      assert.isTrue(nativeProcess._socket.destroyed);
+      assert.isTrue(nativeProcess._agent.inSocket.destroyed);
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -171,6 +173,8 @@ it.effect("cancels the Windows connection without waiting for output", () =>
     yield* Fiber.interrupt(fiber);
     assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
     assert.equal(nativeProcess.kill.mock.calls.length, 0);
+    assert.isTrue(nativeProcess._socket.destroyed);
+    assert.isTrue(nativeProcess._agent.inSocket.destroyed);
     assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
     assert.equal(nativeProcess.events.listenerCount("exit"), 0);
   }).pipe(Effect.provide(layerTest)),
@@ -187,6 +191,7 @@ it.effect("reports an incompatible Windows readiness API instead of hanging", ()
     assert.instanceOf(error.cause, Error);
     assert.equal(error.cause.message, "Windows PTY readiness socket is unavailable.");
     assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
+    assert.isTrue(nativeProcess._agent.inSocket.destroyed);
   }).pipe(Effect.provide(layerTest)),
 );
 
