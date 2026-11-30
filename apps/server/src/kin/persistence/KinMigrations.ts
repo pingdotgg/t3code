@@ -168,8 +168,8 @@ import CarryClocks from "./migrations/K244_CarryClocks.ts";
 import CacheParts from "./migrations/K245_CacheParts.ts";
 import SessionSeen from "./migrations/K246_SessionSeen.ts";
 import ClientBuilds from "./migrations/K247_ClientBuilds.ts";
-import ReferenceRates from "./migrations/K250_ReferenceRates.ts";
-import ClientBuildLevel from "./migrations/K251_ClientBuildLevel.ts";
+import ReferenceRates from "./migrations/K248_ReferenceRates.ts";
+import ClientBuildLevel from "./migrations/K249_ClientBuildLevel.ts";
 
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
@@ -419,8 +419,8 @@ const migrations = {
   "245_CacheParts": CacheParts,
   "246_SessionSeen": SessionSeen,
   "247_ClientBuilds": ClientBuilds,
-  "250_ReferenceRates": ReferenceRates,
-  "251_ClientBuildLevel": ClientBuildLevel,
+  "248_ReferenceRates": ReferenceRates,
+  "249_ClientBuildLevel": ClientBuildLevel,
 };
 const loader = Migrator.fromRecord(migrations);
 
