@@ -397,7 +397,92 @@ bytes. The combined saving is 169,888 bytes if both tables are initialized.
 Initial allocation counts stayed at 4,818 and 2,567. Reallocations rose from
 551 to 837 for RPC and from 334 to 487 for MCP. The probe used the system
 allocator and counted retained bytes as allocated minus deallocated bytes.
-Measure startup and which tables the workload initializes before adopting this.
+The deeper full-workload DHAT trace confirmed that both tables were live at
+global peak and at exit. RPC limit stacks retained 326,398 bytes and MCP
+input stacks retained 213,847 bytes at both points. The isolated reduction
+would be 2.03% of this run's 8,361,067-byte global peak. A whole-server
+trial tests whether that saving survives other concurrent allocations.
+
+In the simultaneous 50-frame DHAT comparison, both ten-turn workloads
+exited successfully. Rule-parser stacks held 529,893 bytes at the control
+peak and 360,879 at the candidate peak (169,014 fewer). Whole-server peak
+fell from 8,899,568 to 8,789,246 bytes (1.24%) and exit heap fell from
+5,498,745 to 5,420,814 (1.42%). Allocation calls rose from 1,493,075 to
+1,495,033 (0.13%) and allocated bytes rose from 367,805,415 to 372,615,274
+(1.31%). The standalone run had a higher peak, 8,882,971 versus 8,583,802,
+and a lower exit heap, 5,389,189 versus 5,518,006.
+
+The production change was reverted. Both observed exit-heap savings
+(1.42% and 2.33%) came with 439 extra initialization reallocations in the
+isolated probe. Whole-server peak moved in opposite directions, and the
+stripped musl binary stayed at 33,720,672 bytes. The measured peak benefit
+did not justify keeping the change.
+
+### Remaining exact method matches
+
+After the tokenizer consolidation, the production-source scan found 15
+cross-file groups with identical method bodies under its token comparison.
+Counting every repeated definition beyond the first gives 171 physical
+lines, 0.045% of the candidate's 380,191 lines. This is an upper bound for
+those groups before imports, adapters or differing type requirements.
+The largest remaining groups were trimmed-string helpers (35 lines),
+currency-symbol predicates (29), and HTTP bearer extraction (16). The scan
+excludes generated functions, tests, short bodies and nonidentical
+implementations. It does not estimate the cost of structurally similar
+code with different behavior.
+
+### Proposal requiring a provider interface change
+
+The public Rust provider session returns a Tokio receiver of owned
+`ProviderEvent` values. Each event occupies 1,616 bytes in the GNU release.
+With the production Codex channel capacity of 256, an empty channel retained
+52,256 bytes. An isolated channel of boxed events retained 800 bytes. It
+would allocate separately for each queued event. At the restored control's
+global heap peak, five initial event blocks held 258,720 bytes. With five
+empty channels the probe predicts a saving of 257,280 bytes, about 3.0%
+of that run's peak. Queue occupancy and the cost per event determine the
+actual gain. Changing the public receiver item type affects the engine and
+provider adapters. Leave that interface change for a separate decision.
+
+Using the same capacity, the probe queued identical background-work events
+and measured retained allocations before receiving any. Per-channel savings
+fell from 51,456 bytes empty to 38,528 at eight events and 25,600 at 16.
+At 32 events boxing cost 256 extra bytes. At 33 it saved 49,584 bytes
+because the inline channel needed a second Tokio block. At the capacity
+of 256, boxing cost 2,048 extra bytes and one allocation per event.
+
+### Cumulative measurements through the shared tokenizer
+
+These single-run observations compare the original source with the candidate
+from PR #529. Beast shared CPU, page cache and swap with other jobs. The
+paired comparisons on the individual PRs control for some of that variation.
+
+| Metric | Original | Through #529 |
+| --- | ---: | ---: |
+| Clean musl build (s) | 277.47 | 439.16 |
+| Stripped executable (bytes) | 36,669,720 | 33,720,672 |
+| Median process start (ms) | 89.03 | 49.67 |
+| Startup RSS / Pss_Anon (KiB) | 25,432 / 4,468 | 22,698 / 4,674 |
+| After load RSS / Pss_Anon (MiB) | 34.0 / 10.8 | 30.4 / 10.9 |
+| After 120 s idle RSS / Pss_Anon (MiB) | 34.1 / 10.9 | 14.1 / 3.3 |
+| GNU DHAT peak (bytes) | 8,906,248 | 9,095,627 |
+| Allocations | 1,610,525 | 1,474,461 |
+| Allocated bytes | 392,587,423 | 364,915,416 |
+| Physical Rust lines | 380,242 | 380,191 |
+
+| Operation (120 each) | Original p50 / p99 (ms) | Through #529 p50 / p99 (ms) |
+| --- | ---: | ---: |
+| terminal.write | 0.167 / 4.100 | 0.219 / 1.930 |
+| server.reportClientActivity | 0.137 / 2.186 | 0.170 / 2.014 |
+| orchestration.dispatchCommand | 1.781 / 21.960 | 2.363 / 12.011 |
+| review.getDiffPreview | 17.444 / 68.577 | 22.068 / 67.948 |
+| vcs.listRefs | 13.702 / 67.818 | 14.878 / 55.700 |
+| Visit delivered to both streams | 43.836 / 63.873 | 43.999 / 54.958 |
+
+
+Four crates account for the 51-line net reduction. Claude and Codex each
+fell by 49 lines, shared provider support grew by 53, and conn-vcs fell
+by six. The other 16 crates retained their baseline line counts.
 
 ### Parity audit observations
 
