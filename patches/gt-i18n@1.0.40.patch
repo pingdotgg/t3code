@@ -1,5 +1,5 @@
 diff --git a/dist/versionId-BDwkPmu8.mjs b/dist/versionId-BDwkPmu8.mjs
-index 48cc2687aec4b8ba06db2295bec60e95dfaf624f..714172248fd680ae708de7524fd89e1a674bd649 100644
+index 48cc2687aec4b8ba06db2295bec60e95dfaf624f..d146df4d71b342fcd65257890182645b61564b44 100644
 --- a/dist/versionId-BDwkPmu8.mjs
 +++ b/dist/versionId-BDwkPmu8.mjs
 @@ -398,8 +398,11 @@ function formatMessage$1(encodedMsg, variables, locales, dataFormat) {
@@ -18,14 +18,14 @@ index 48cc2687aec4b8ba06db2295bec60e95dfaf624f..714172248fd680ae708de7524fd89e1a
  /**
  * Hash a message string
  */
-+// T3 patch: msg() hashes its template on every render; the hash ignores variable values.
++// Cache string templates only. Joining structured JSX would collapse different nodes to the same key.
 +const messageHashCache = new Map();
  function hashMessage(message, options) {
  	const metadataOptions = options;
  	if (metadataOptions.$_hash != null) return metadataOptions.$_hash;
 -	return hashSource({
-+	const cacheKey = [message, metadataOptions.$context ?? "", metadataOptions.$maxChars ?? "", metadataOptions.$requiresReview === true, options.$format ?? ""].join("\0");
-+	const cachedHash = messageHashCache.get(cacheKey);
++	const cacheKey = typeof message === "string" ? [message, metadataOptions.$context ?? "", metadataOptions.$maxChars ?? "", metadataOptions.$requiresReview === true, options.$format ?? ""].join("\0") : undefined;
++	const cachedHash = cacheKey === undefined ? undefined : messageHashCache.get(cacheKey);
 +	if (cachedHash !== void 0) return cachedHash;
 +	const hash = hashSource({
  		source: options.$format === "ICU" ? indexVars(message) : message,
@@ -34,13 +34,13 @@ index 48cc2687aec4b8ba06db2295bec60e95dfaf624f..714172248fd680ae708de7524fd89e1a
  		...metadataOptions.$requiresReview === true && { requiresReview: true },
  		dataFormat: options.$format
  	});
-+	messageHashCache.set(cacheKey, hash);
++	if (cacheKey !== undefined) messageHashCache.set(cacheKey, hash);
 +	return hash;
  }
  //#endregion
  //#region src/helpers/versionId.ts
 diff --git a/dist/versionId-WIgaTRdx.cjs b/dist/versionId-WIgaTRdx.cjs
-index 6626b2916861acaf5c2094f88e730feaebacd188..3c7cbcbf375bf1c729af2932e9aa50f28586a2e2 100644
+index 6626b2916861acaf5c2094f88e730feaebacd188..7387da8e956627dff4d5de0999280e6e2ac5c9c3 100644
 --- a/dist/versionId-WIgaTRdx.cjs
 +++ b/dist/versionId-WIgaTRdx.cjs
 @@ -398,8 +398,11 @@ function formatMessage(encodedMsg, variables, locales, dataFormat) {
@@ -59,14 +59,14 @@ index 6626b2916861acaf5c2094f88e730feaebacd188..3c7cbcbf375bf1c729af2932e9aa50f2
  /**
  * Hash a message string
  */
-+// T3 patch: msg() hashes its template on every render; the hash ignores variable values.
++// Cache string templates only. Joining structured JSX would collapse different nodes to the same key.
 +const messageHashCache = new Map();
  function hashMessage(message, options) {
  	const metadataOptions = options;
  	if (metadataOptions.$_hash != null) return metadataOptions.$_hash;
 -	return (0, generaltranslation_id.hashSource)({
-+	const cacheKey = [message, metadataOptions.$context ?? "", metadataOptions.$maxChars ?? "", metadataOptions.$requiresReview === true, options.$format ?? ""].join("\0");
-+	const cachedHash = messageHashCache.get(cacheKey);
++	const cacheKey = typeof message === "string" ? [message, metadataOptions.$context ?? "", metadataOptions.$maxChars ?? "", metadataOptions.$requiresReview === true, options.$format ?? ""].join("\0") : undefined;
++	const cachedHash = cacheKey === undefined ? undefined : messageHashCache.get(cacheKey);
 +	if (cachedHash !== void 0) return cachedHash;
 +	const hash = (0, generaltranslation_id.hashSource)({
  		source: options.$format === "ICU" ? (0, generaltranslation_internal.indexVars)(message) : message,
@@ -75,7 +75,7 @@ index 6626b2916861acaf5c2094f88e730feaebacd188..3c7cbcbf375bf1c729af2932e9aa50f2
  		...metadataOptions.$requiresReview === true && { requiresReview: true },
  		dataFormat: options.$format
  	});
-+	messageHashCache.set(cacheKey, hash);
++	if (cacheKey !== undefined) messageHashCache.set(cacheKey, hash);
 +	return hash;
  }
  //#endregion
