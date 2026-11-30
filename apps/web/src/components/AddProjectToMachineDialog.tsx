@@ -65,6 +65,7 @@ import { Toggle, ToggleGroup } from "./ui/toggle-group";
 interface AddProjectToMachineRequest {
   readonly projectRef: ScopedProjectRef;
   readonly targetEnvironmentId: EnvironmentId | null;
+  readonly onReady?: (target: ScopedProjectRef) => void;
 }
 
 const useRequest = create<{ request: AddProjectToMachineRequest | null; session: number }>(() => ({
@@ -105,7 +106,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const handleNewThread = useNewThreadHandler();
   const { draftId: routeDraftId } = useParams({ strict: false });
   const { environments } = useEnvironments();
-  const targets = useAddProjectTargets(project, useLogicalProjectEnvironments(project, false));
+  const logicalEnvironments = useLogicalProjectEnvironments(project, false);
+  const availableTargets = useAddProjectTargets(project, logicalEnvironments);
+  const targets = request.onReady
+    ? availableTargets.filter((target) => target.environmentId === request.targetEnvironmentId)
+    : availableTargets;
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
   const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
@@ -230,24 +235,30 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       scopeProjectRef(target.environmentId, requestedId),
     );
     try {
-      const projectId = await addProjectToMachine({
-        source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
-        subdirectory: projectSubdirectory(
-          project.repositoryIdentity?.rootPath,
-          project.workspaceRoot,
-        ),
-        target: { environmentId: target.environmentId, label: target.label },
-        projectId: requestedId,
-        title: project.title,
-        remoteUrl,
-        destinationPath: destinationPath.trim(),
-        files: [...selectedFiles.keys()],
-      });
+      const projectId = await addProjectToMachine(
+        {
+          source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
+          subdirectory: projectSubdirectory(
+            project.repositoryIdentity?.rootPath,
+            project.workspaceRoot,
+          ),
+          target: { environmentId: target.environmentId, label: target.label },
+          projectId: requestedId,
+          title: project.title,
+          remoteUrl,
+          destinationPath: destinationPath.trim(),
+          files: [...selectedFiles.keys()],
+        },
+        request.onReady ? { waitUntilReady: true } : undefined,
+      );
       if (useRequest.getState().request === request) {
         const targetRef = scopeProjectRef(target.environmentId, projectId);
-        silenceProjectCloneToasts(targetRef);
         close();
-        openClonedProject(targetRef);
+        if (request.onReady) request.onReady(targetRef);
+        else {
+          silenceProjectCloneToasts(targetRef);
+          openClonedProject(targetRef);
+        }
       }
     } catch (cause) {
       setError(thrownErrorMessage(cause, m) ?? gt("Could not start the clone."));
