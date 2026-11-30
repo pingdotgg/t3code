@@ -13322,6 +13322,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : limitedCompaction !== null
                 ? "failed"
                 : terminalStatusFromResult(message, failureHint);
+            // A successful native turn shows recovery as soon as its result arrives, even
+            // while a steer is pending. Local acknowledgements and failures leave it intact.
+            if (
+              !continuation &&
+              status === "completed" &&
+              terminalFailure === null &&
+              message.subtype === "success" &&
+              !(message.num_turns === 0 && message.local_command != null)
+            ) {
+              liveQuery.lastSuccessfulRootResult = message;
+            }
             // Claude answers a steer it has not read yet as the next native turn, which echoes
             // the steer. A result without echoes cannot prove that turn will come.
             if (
@@ -13344,10 +13355,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 });
               }
               return;
-            }
-            if (!continuation) {
-              liveQuery.lastSuccessfulRootResult =
-                status === "completed" && terminalFailure === null ? message : undefined;
             }
             yield* finalizeActiveTurn({
               context,
