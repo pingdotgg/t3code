@@ -1197,6 +1197,10 @@ export const KinPartyRow = Schema.Struct({
   contact: Schema.optional(KinTrimmedText),
   /** Issued invoices' balances the reader sees, by currency; absent when they owe nothing. */
   owed: Schema.optional(KinMoneyTotals),
+  /** The part of `owed` past due, as Money's summary counts overdue. Absent when none is. */
+  owedOverdue: Schema.optional(KinMoneyTotals),
+  /** Days the longest-overdue of those invoices is past due. Absent when none is. */
+  oldestOverdueDays: Schema.optional(NonNegativeInt),
   /** The soonest open entry we owe them. */
   next: Schema.NullOr(
     Schema.Struct({
