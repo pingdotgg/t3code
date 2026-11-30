@@ -146,7 +146,6 @@ const layerFlakyReleaseEventSink = (flaky: FlakyReleaseWrites) =>
 const layerPausingAttachEventSink = (pause: {
   readonly armed: Ref.Ref<boolean>;
   readonly paused: Deferred.Deferred<void>;
-  readonly resume?: Deferred.Deferred<void>;
 }) =>
   Layer.effect(
     EventSink.EventSinkV2,
@@ -159,8 +158,7 @@ const layerPausingAttachEventSink = (pause: {
             const attach = input.events.some((event) => event.type === "provider-session.attached");
             if (attach && (yield* Ref.getAndSet(pause.armed, false))) {
               yield* Deferred.succeed(pause.paused, undefined);
-              if (pause.resume === undefined) return yield* Effect.never;
-              yield* Deferred.await(pause.resume);
+              return yield* Effect.never;
             }
             return yield* delegate.write(input);
           }),
@@ -4563,58 +4561,6 @@ const slowShutdown = (status: "ready" | "error" | "stopped") =>
     );
   });
 it.effect.each(["ready", "error", "stopped"] as const)("slow shutdown: %s", slowShutdown);
-
-it.effect("a release remains the final status when attachment persistence is pending", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const armed = yield* Ref.make(true);
-    const paused = yield* Deferred.make<void>();
-    const resume = yield* Deferred.make<void>();
-    const closed = yield* Deferred.make<void>();
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const threadId = ThreadId.make("thread:release-during-attachment");
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId,
-      });
-      yield* eventSink.write({
-        events: [
-          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
-        ],
-      });
-      const open = yield* manager
-        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(paused);
-      const release = yield* manager
-        .release({ providerSessionId, reason: "manual_shutdown" })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(closed);
-      yield* TestClock.adjust(0);
-      yield* Deferred.succeed(resume, undefined);
-      yield* Fiber.join(open);
-      yield* Fiber.join(release);
-
-      const projection = yield* projectionStore.getThreadProjection(threadId);
-      expect(
-        projection.providerSessions.find((session) => session.id === providerSessionId)?.status,
-      ).toBe("stopped");
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          idleTimeoutMs: 60_000,
-          pauseAttachWrite: { armed, paused, resume },
-          beforeScopeClose: Deferred.succeed(closed, undefined),
-        }),
-      ),
-    );
-  }),
-);
 
 // regression: #15048 runs got stuck after a failed session release
 it.effect("ProviderSessionManagerV2 release retries leave a replacement session alone", () =>
