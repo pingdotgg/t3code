@@ -7,6 +7,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
 import { BOT_DESIGN_GUIDE } from "../../../bots/BotDesignGuide.ts";
@@ -16,6 +17,7 @@ import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
 import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
+import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -52,42 +54,61 @@ const mapStoreError = (error: BotStore.BotStoreError): OrchestratorMcpFailure =>
 const MAX_LINEAGE_DEPTH = 16;
 
 const resolveThreadOriginFromLineage = Effect.fn("botsMcp.resolveThreadOriginFromLineage")(
-  function* (store: BotStore.BotStore["Service"], threadId: ThreadId | undefined) {
+  function* (
+    store: BotStore.BotStore["Service"],
+    orchestratorOpt: Option.Option<Orchestrator.OrchestratorV2["Service"]>,
+    threadId: ThreadId | undefined,
+  ) {
     if (threadId === undefined) {
       return { origin: "human_thread" as BotMutationOrigin, threadLink: null };
     }
-    const directLink = yield* store.getThreadLink(threadId);
-    let current = directLink;
+    let inheritedLink = yield* store.getThreadLink(threadId);
+    let currentThreadId: ThreadId | null = threadId;
+    let currentLink = inheritedLink;
     let origin: BotMutationOrigin = "human_thread";
     const visited = new Set<ThreadId>([threadId]);
-    let reachedRoot = current === null;
-    for (let step = 0; step < MAX_LINEAGE_DEPTH && current !== null; step += 1) {
-      if (current.kind === "routine") {
-        origin = "routine_run";
+    let reachedRoot = false;
+
+    for (let step = 0; step < MAX_LINEAGE_DEPTH && currentThreadId !== null; step += 1) {
+      if (currentLink !== null) {
+        if (inheritedLink === null) {
+          inheritedLink = currentLink;
+        }
+        if (currentLink.kind === "routine") {
+          origin = "routine_run";
+          reachedRoot = true;
+          break;
+        }
+        if (currentLink.kind === "handoff") {
+          origin = "bot_handoff";
+        }
+      }
+
+      let nextParentId: ThreadId | null = currentLink?.parentThreadId ?? null;
+      if (nextParentId === null && Option.isSome(orchestratorOpt)) {
+        const lookupId: ThreadId = currentThreadId;
+        const shell = yield* orchestratorOpt.value
+          .getThreadShell(lookupId)
+          .pipe(Effect.orElseSucceed(() => null));
+        nextParentId = shell?.lineage.parentThreadId ?? null;
+      }
+
+      if (nextParentId === null) {
         reachedRoot = true;
         break;
       }
-      if (current.kind === "handoff") {
-        origin = "bot_handoff";
-      }
-      if (current.parentThreadId === null) {
-        reachedRoot = true;
+      if (visited.has(nextParentId)) {
         break;
       }
-      if (visited.has(current.parentThreadId)) {
-        break;
-      }
-      visited.add(current.parentThreadId);
-      current = yield* store.getThreadLink(current.parentThreadId);
-      if (current === null) {
-        reachedRoot = true;
-        break;
-      }
+      visited.add(nextParentId);
+      currentThreadId = nextParentId;
+      currentLink = yield* store.getThreadLink(nextParentId);
     }
+
     if (!reachedRoot && origin === "human_thread") {
       origin = "bot_handoff";
     }
-    return { origin, threadLink: directLink };
+    return { origin, threadLink: inheritedLink };
   },
   Effect.mapError(mapStoreError),
 );
@@ -99,8 +120,10 @@ const resolveBotCallerContext = Effect.gen(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const loaded = yield* loadCaller();
   const store = yield* BotStore.BotStore;
+  const orchestratorOpt = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   const { origin, threadLink } = yield* resolveThreadOriginFromLineage(
     store,
+    orchestratorOpt,
     scope.thread?.threadId,
   );
   const runtimeMode = clampRuntimeMode(loaded.limits.runtimeMode, scope.runtimeModeCeiling);

@@ -78,7 +78,7 @@ describe("MncodeMigrations", () => {
           ],
         );
 
-        // 7. Verify all 7 performance indexes from Mncode003_PerfIndexes were created.
+        // 7. Verify all performance indexes from Mncode003_PerfIndexes and Mncode004_BotPerfIndexes were created.
         const perfIndexes = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
           WHERE type = 'index' AND name LIKE 'mncode_%'
@@ -87,6 +87,10 @@ describe("MncodeMigrations", () => {
         assert.deepEqual(
           perfIndexes.map((row) => row.name),
           [
+            "mncode_bot_handoffs_working_idx",
+            "mncode_bot_inbox_latest_run_idx",
+            "mncode_bot_inbox_pending_idx",
+            "mncode_bot_thread_links_bot_idx",
             "mncode_scheduled_tasks_thread_idx",
             "mncode_workflow_mail_expires_idx",
             "mncode_workflow_signals_kept_idx",
@@ -121,6 +125,7 @@ describe("MncodeMigrations", () => {
         [
           [2, "Bots"],
           [3, "PerfIndexes"],
+          [4, "BotPerfIndexes"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -132,6 +137,7 @@ describe("MncodeMigrations", () => {
           [1, "AgentControlPlane"],
           [2, "Bots"],
           [3, "PerfIndexes"],
+          [4, "BotPerfIndexes"],
         ],
       );
       const botsTable =

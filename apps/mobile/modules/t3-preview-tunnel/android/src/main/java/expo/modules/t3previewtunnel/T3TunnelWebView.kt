@@ -153,18 +153,16 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
     // `*` loads everything directly, and the implicit-rule removal after it takes loopback back
     // out of that bypass, the same split the desktop app makes with `*,<-loopback>`.
     // Older WebViews reject `socks5://`; their `socks://` is SOCKS4, which the listener speaks too.
-    for (scheme in listOf("socks5", "socks")) {
+    return listOf("socks5", "socks").any { scheme ->
       val config = ProxyConfig.Builder()
         .addProxyRule("$scheme://127.0.0.1:${listener.port}")
         .addBypassRule("*")
         .removeImplicitRules()
         .build()
-      val set = runCatching {
+      runCatching {
         ProxyController.getInstance().setProxyOverride(config, { it.run() }, onSet)
-      }
-      if (set.isSuccess) return true
+      }.isSuccess
     }
-    return false
   }
 
   override fun onDetachedFromWindow() {

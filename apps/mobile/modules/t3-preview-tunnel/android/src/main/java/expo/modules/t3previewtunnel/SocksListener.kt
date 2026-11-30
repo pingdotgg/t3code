@@ -43,16 +43,21 @@ internal enum class TunnelFailure(val cause: String) {
 
 private val client = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
 
+private val namedLoopbackHosts = setOf("localhost", "::1", "[::1]")
+
 // The webview names the host as typed, so IP literals can also arrive as domain names. Only the
 // canonical literals it sends count: a name such as dead.be must never start a DNS lookup.
 internal fun isLoopbackName(name: String): Boolean {
   val host = name.lowercase().removeSuffix(".")
-  if (host == "localhost" || host.endsWith(".localhost") || host == "::1" || host == "[::1]") {
+  if (host in namedLoopbackHosts || host.endsWith(".localhost")) {
     return true
   }
   val octets = host.split('.')
-  return octets.size == 4 && octets[0] == "127" &&
-    octets.all { octet -> octet.length in 1..3 && octet.all { it in '0'..'9' } && octet.toInt() <= 255 }
+  return octets.size == 4 &&
+    octets[0] == "127" &&
+    octets.all { octet ->
+      octet.length in 1..3 && octet.all { it in '0'..'9' } && octet.toInt() <= 255
+    }
 }
 
 /**

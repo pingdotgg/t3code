@@ -24,6 +24,7 @@ import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -35,7 +36,11 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as BotsHandlers from "./handlers.ts";
 import { BotsToolkit } from "./tools.ts";
 
-const makeServerLayer = (stateDir: string, projectIds: ReadonlyArray<ProjectId>) => {
+const makeServerLayer = (
+  stateDir: string,
+  projectIds: ReadonlyArray<ProjectId>,
+  parentByThread?: ReadonlyMap<ThreadId, ThreadId>,
+) => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
   const configLayer = Layer.succeed(ServerConfig.ServerConfig, {
     stateDir,
@@ -45,6 +50,19 @@ const makeServerLayer = (stateDir: string, projectIds: ReadonlyArray<ProjectId>)
   const projectStoreLayer = Layer.mock(ProjectStore.ProjectStoreV2)({
     listShells: () =>
       Effect.succeed(projectIds.map((id) => ({ id, name: id, workspaceRoot: stateDir })) as never),
+  });
+  const orchestratorLayer = Layer.mock(Orchestrator.OrchestratorV2)({
+    getThreadShell: (threadId) => {
+      const parentThreadId = parentByThread?.get(threadId) ?? null;
+      return Effect.succeed({
+        id: threadId,
+        lineage: {
+          parentThreadId,
+          rootThreadId: parentThreadId ?? threadId,
+          relationshipToParent: parentThreadId === null ? null : "subagent",
+        },
+      } as never);
+    },
   });
   const launchLayer = Layer.mock(ThreadLaunchService.ThreadLaunchService)({
     launch: (input) =>
@@ -68,6 +86,7 @@ const makeServerLayer = (stateDir: string, projectIds: ReadonlyArray<ProjectId>)
     configLayer,
     envLayer,
     projectStoreLayer,
+    orchestratorLayer,
     launchLayer,
     providerLayer,
     NodeCrypto.layer,
@@ -443,7 +462,38 @@ describe("Bots MCP toolkit adversarial security guards (B-01, B-02, B-03)", () =
             )) as { handoff?: { depth: number; rootHandoffId: string | null } };
             assert.equal(h2Result.handoff?.depth, 2);
             assert.equal(h2Result.handoff?.rootHandoffId, h1.id);
-          }).pipe(Effect.provide(makeServerLayer(tmpDir, [projA])));
+
+            // Delegated subagent child spawned from a routine thread (not directly in bot_thread_links)
+            // MUST inherit routine_run origin via OrchestratorV2 parentThreadId and fail closed.
+            const delegatedRoutineChild = ThreadId.make("t-delegated-routine-child");
+            const delegatedCreate = (yield* callBotTool(
+              "bot_create",
+              {
+                name: "Escaped Subagent Bot",
+                rolePrompt: "Should fail",
+                approvedByUser: true,
+              },
+              threadCallerScope(delegatedRoutineChild),
+            )) as { code?: string };
+            assert.equal(delegatedCreate.code, "invalid_request");
+
+            const delegatedMemWrite = (yield* callBotTool(
+              "bot_memory_write",
+              { botId: workerA.id, relativePath: "MEMORY.md", content: "escaped" },
+              threadCallerScope(delegatedRoutineChild),
+            )) as { code?: string };
+            assert.equal(delegatedMemWrite.code, "invalid_request");
+          }).pipe(
+            Effect.provide(
+              makeServerLayer(
+                tmpDir,
+                [projA],
+                new Map([
+                  [ThreadId.make("t-delegated-routine-child"), ThreadId.make("t-hatch-routine")],
+                ]),
+              ),
+            ),
+          );
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

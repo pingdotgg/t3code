@@ -2,6 +2,30 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.13-pr.16076.36] - 2026-11-30
+
+### Performance Hillclimb (Measured)
+
+- **`BotStore.listBotLiveStats` (`Mncode004_BotPerfIndexes`):** added partial/composite SQLite indexes (`mncode_bot_inbox_pending_idx`, `mncode_bot_inbox_latest_run_idx`, `mncode_bot_handoffs_working_idx`, `mncode_bot_thread_links_bot_idx`), filtered pending aggregates with `WHERE status = 'pending'`, and replaced full-table `ROW_NUMBER()` scans with per-bot B-tree seeks — cutting 50 calls over 5,000 historical inbox rows from `4,129.02 ms` to `35.40 ms` (**`-99.14%` / `116.6×` faster**).
+- **`BotMemoryService`:** eliminated `mkdir -p` syscalls on reads, verified memory root/subdirectories once per scan, scanned `playbooks/` directly with bounded concurrency (`8`) in `listPlaybooks`, skipped redundant file reads/hashes on writes without `expectedSha256`, and added a bounded `mtimeMs+size`-validated read cache (always re-verifying symlink and `realPath` containment) — cutting 10 `listPlaybooks` calls (40 topics + 5 playbooks) from `51,315.93 ms` to `864.03 ms` (**`-98.32%` / `59.4×` faster**).
+- **`BotEventRouter` & `BotStore`:** added a bounded `BotStore` `threadLinkCache` (invalidated on link/unlink/delete), fast-path event type/status filtering, monotonic in-memory cursor cache, and coalesced skipped-event cursor flushes (immediate flush on durable mutations and shutdown) — cutting 1,000 mixed orchestration events from `3,060` SQL statements to `76` (**`-97.5%` / `40.3×` fewer queries**) and median wall time from `11,903.32 ms` to `1,805–2,960 ms`.
+
+### Formal Verification (`everystate` TLA+ & Runtime Conformance)
+
+- Added 6 exhaustively model-checked TLA+ specifications (`specs/tla/*.tla` + `.cfg`) verified with `everystate 0.4.1` via `vp run verify:tla` (`scripts/verify-tla.ts`): `ScheduledTaskLifecycle`, `BotHandoffAndLifecycle`, `RunAndProviderSession`, `WorkflowExecution`, `ClientConnectionAndThread`, and `WebhookDeliveryAndOutbox` (`247,484` distinct states / `2,479,073` generated states, 0 invariant/liveness/deadlock errors).
+- Added runtime TypeScript trace conformance tests (`apps/server/src/formal/TlaConformance.test.ts`) verifying real service execution traces against the TLA+ specs via `everystate conform` (including negative conformance rejection).
+
+### Property Tests, Security & Concurrency Hardening
+
+- Added 21 deterministic seeded property tests (`>=100–250` runs per property) across `packages/shared/src/SecurityInvariants.property.test.ts`, `apps/server/src/bots/BotsPolicyAndParser.property.test.ts`, and `apps/server/src/orchestration-v2/CheckpointAndSafety.property.test.ts` encoding historical bug classes (OTLP header isolation, Windows spawn hijacking, ANSI/VT sanitization, mention parsing, factory policy lattice, SSRF/IMDS checks, checkpoint isolation, guest share limits, and redirected-secret clearing).
+- Closed concurrency gaps surfaced by TLA+ modeling: serialized `ScheduledTaskService.setEnabled` under `withTaskLifecycleLock` with `created_at` matching, and guarded `BotHandoffService.create` failure updates when a target bot was concurrently deleted.
+- Propagated bot lineage (`routine_run` / `bot_handoff` / `callerBotId`) across delegated `OrchestratorV2` child threads in `BotsToolkit`, and preserved stored connected-app query strings and secrets on scope-only edits in `BotConnectedAppsTab`.
+
+### CI Fixes & Speedup
+
+- Fixed all 5 failing CI checks on `marcus/mncode`: `keybindings.test.ts`, `KeybindingsSettings.browser.test.tsx`, rebrand assertions in `McpAppFrame.browser.test.tsx` / `ProjectSettingsPanel.logic.test.ts` / `updateEverything.logic.test.ts`, Kotlin `ktlint` formatting in `t3-preview-tunnel`, and missing workspace manifests in `scripts/release-smoke.ts`.
+- Split `@t3tools/mobile` out of the shared `Test` job into a 2-shard `test_mobile` job with `node_modules/.vitest-cache` caching, added `.vitest-cache` to `test_web`, bumped fork `server_shards` from 4 to 6, and parallelized read-only checks inside `Lint`.
+
 ## [0.1.13-pr.16076.35] - 2026-11-29
 
 ### mncode Bots
