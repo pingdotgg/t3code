@@ -342,12 +342,25 @@ describe("ExpandedImageDialog", () => {
       },
       { once: true },
     );
+    let capturedPointerId: number | undefined;
+    svg.addEventListener(
+      "gotpointercapture",
+      (event) => {
+        if (event.target === svg) capturedPointerId = event.pointerId;
+      },
+      { once: true },
+    );
     const strokeCount = () => svg.querySelectorAll(":scope > path").length;
     await mouse("mousePressed", box.left + 10);
     try {
       await expect.element(next).toBeDisabled();
+      if (!moves) {
+        // The next native move activates capture. Keep it out of the one-point stroke.
+        svg.addEventListener("pointermove", (event) => event.stopPropagation(), { once: true });
+      }
+      await mouse("mouseMoved", box.left + 40);
+      expect(capturedPointerId).toBe(pointerId);
       if (moves) {
-        await mouse("mouseMoved", box.left + 40);
         const path = svg.querySelector("g path");
         if (!path) throw new Error("Expected a stroke in progress");
         // A descendant can lose capture when it transfers to the drawing surface.
