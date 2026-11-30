@@ -2,6 +2,7 @@ import { EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -405,7 +406,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
 );
 
 it.effect.each(["thread_not_found", "run_not_found", "orchestration_error"] as const)(
-  "a linked stop makes one request when the peer answers %s",
+  "a queued linked stop makes one request when the peer answers %s",
   (code) =>
     Effect.gen(function* () {
       const there = peer({
@@ -416,7 +417,7 @@ it.effect.each(["thread_not_found", "run_not_found", "orchestration_error"] as c
       });
       const result = yield* Effect.provide(
         Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-          links.interrupt("thread-1", "env-b", "turn-1"),
+          links.interrupt("thread-1", "env-b", "turn-1", { singleAttempt: true }),
         ),
         there.layer,
       ).pipe(Effect.result, Effect.raceFirst(Effect.forever(TestClock.adjust("2 seconds"))));
@@ -427,6 +428,28 @@ it.effect.each(["thread_not_found", "run_not_found", "orchestration_error"] as c
         assert.equal(result._tag === "Success" ? result.success : result.failure.reason, "ended");
       }
     }),
+);
+
+it.effect("ordinary linked stops wait for a temporarily unreachable peer", () =>
+  Effect.gen(function* () {
+    const there = peer({
+      t3_thread_interrupt: [
+        new OrchestratorMcpFailure({ code: "orchestration_error", message: "offline" }),
+        { threadId: "thread-1", runId: "turn-1", status: "interrupt_requested" },
+      ],
+    });
+    const stopping = yield* Effect.forkChild(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.interrupt("thread-1", "env-b", "turn-1"),
+      ).pipe(Effect.provide(there.layer), Effect.result),
+    );
+    yield* TestClock.adjust("1 second");
+    assert.lengthOf(there.calls, 1);
+    yield* TestClock.adjust("1 second");
+    const result = yield* Fiber.join(stopping);
+    assert.equal(result._tag === "Success" ? result.success : result.failure.reason, "stopped");
+    assert.lengthOf(there.calls, 2);
+  }),
 );
 
 it.effect("a turn that ended without its result is waited past until a later turn gives it", () =>

@@ -547,6 +547,51 @@ it.effect.each(["before", "after"] as const)(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("cancellation and background recovery send a single stop for an open turn", () =>
+  Effect.gen(function* () {
+    const firstStop = yield* Deferred.make<void>();
+    const finishStop = yield* Deferred.make<void>();
+    let stops = 0;
+    const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
+      start: () => Effect.succeed({ threadId: "thread", environment: "linked", turnId: "turn" }),
+      result: () => Effect.never,
+      interrupt: () =>
+        Effect.gen(function* () {
+          stops++;
+          yield* Deferred.succeed(firstStop, undefined);
+          yield* Deferred.await(finishStop);
+          return "stopped" as const;
+        }),
+    });
+    yield* fileSystem.writeFileString(
+      at("helper.ts"),
+      `T3.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
+  Effect.asVoid(T3.agent("work", { brief: "Do it.", project: "p" })),
+);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const runId = yield* Effect.gen(function* () {
+        const { runId } = yield* workflows.start("helper", {}, { idempotencyKey: "stop" });
+        yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+        return runId;
+      }).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+
+      // Start the foreground stop shortly before the next 15-second worker pass.
+      yield* TestClock.adjust("23 seconds");
+      const cancel = yield* Effect.forkChild(workflows.cancel(runId));
+      yield* Deferred.await(firstStop);
+      yield* TestClock.adjust("8 seconds");
+      const duringStop = stops;
+      yield* Deferred.succeed(finishStop, undefined);
+      yield* Fiber.join(cancel);
+      yield* TestClock.adjust("15 seconds");
+      assert.deepStrictEqual([duringStop, stops], [1, 1]);
+    }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a reload does not wait for an agent that is still at work, and its step ends with the turn",
   () =>
