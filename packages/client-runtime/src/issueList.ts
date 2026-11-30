@@ -170,9 +170,9 @@ export async function rereadIssuePage(
     string,
     { target: number; rows: Array<HeldIssueSlice["rows"][number]> }
   >();
+  const target = (key: string) => page.fallback.get(key)?.target ?? page.depth[key] ?? 0;
   for (const key of new Set([...Object.keys(next.nextCursors), ...failedScopes])) {
-    const target = page.fallback.get(key)?.target ?? page.depth[key] ?? 0;
-    if (target > 0) fallback.set(key, { target, rows: [] });
+    if (target(key) > 0) fallback.set(key, { target: target(key), rows: [] });
   }
   const oldDepth = new Map<string, number>();
   for (const { rows } of page.fallback.values()) {
@@ -188,10 +188,7 @@ export async function rereadIssuePage(
       failedScopes.has(key) ||
       (!(key in next.nextCursors) && !answered.has(key) && legacyFailures.has(entry.projectId));
     const scope =
-      fallback.get(key) ??
-      (failedFirstPage
-        ? { target: page.fallback.get(key)?.target ?? page.depth[key] ?? 0, rows: [] }
-        : undefined);
+      fallback.get(key) ?? (failedFirstPage ? { target: target(key), rows: [] } : undefined);
     if (!scope) continue;
     scope.rows.push({ entry, depth: oldDepth.get(issueEntryKey(entry)) ?? 0 });
     fallback.set(key, scope);
