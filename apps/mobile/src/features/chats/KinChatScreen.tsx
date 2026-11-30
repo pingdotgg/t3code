@@ -180,7 +180,10 @@ import {
   kinRetiredEmptyChat,
   kinRetiredGroupLine,
 } from "@t3tools/client-runtime/kin/kinAgentRetire";
-import { kinChatReadOnlyLine } from "@t3tools/client-runtime/kin/kinLeadPresentation";
+import {
+  KIN_NOTICES_ONLY_LINE,
+  kinChatReadOnlyLine,
+} from "@t3tools/client-runtime/kin/kinLeadPresentation";
 import { useKinAgentRetire } from "./state/useKinAgentRetire";
 import { useKinHostAt } from "./state/useKinHost";
 import { useKinReconnect } from "./state/useKinReconnect";
@@ -505,11 +508,13 @@ function KinLiveChat(props: {
         readOnly={
           !screen.readOnly
             ? null
-            : kinChatReadOnlyLine(
-                pairWith === null
-                  ? { kind: "agent", name: screen.agentName }
-                  : { kind: "person", name: pairProfile?.displayName ?? null },
-              )
+            : screen.noticesOnly
+              ? KIN_NOTICES_ONLY_LINE
+              : kinChatReadOnlyLine(
+                  pairWith === null
+                    ? { kind: "agent", name: screen.agentName }
+                    : { kind: "person", name: pairProfile?.displayName ?? null },
+                )
         }
         onRetry={retry}
         canInterrupt={canInterrupt}
@@ -1583,6 +1588,12 @@ function KinChatFeed(props: {
           <KinSystemLine
             row={item}
             onLinkPress={onLinkPress}
+            onOpenAgents={() =>
+              navigation.navigate("KinAgents", {
+                environmentId: props.environmentId,
+                orgId: props.orgId,
+              })
+            }
             onRetry={retry === null || pending.length > 0 ? null : () => sendSample(retry)}
             onOpen={(open) => {
               const target = { environmentId: props.environmentId, orgId: props.orgId };

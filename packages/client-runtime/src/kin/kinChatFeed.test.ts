@@ -689,6 +689,18 @@ describe("rows", () => {
     expect(systemRows([asked, notice(6, "kin-retrying:w1"), agentMessage(7)])).toMatchObject([
       { key: "kin-retrying:w1", retry: null },
     ]);
+    // The no-agent notice leads with its heading and offers the way to Agents.
+    const noAgent = {
+      ...notice(6, "kin-no-lead:o1:since:1"),
+      body: "No agent is running\n\nNobody is watching for you right now.",
+    };
+    expect(systemRows([noAgent])).toMatchObject([
+      {
+        title: "No agent is running",
+        text: "Nobody is watching for you right now.",
+        openAgents: true,
+      },
+    ]);
     // An unexpected withheld reply reads as one short line beside Retry.
     const withheld = {
       ...notice(6, "kin-no-reply:w1"),

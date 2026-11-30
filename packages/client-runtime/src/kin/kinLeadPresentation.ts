@@ -318,6 +318,14 @@ export function kinChatReadOnly(
   );
 }
 
+/** The chat the host opens for its own notices when the owner has no agent to post them in. */
+export const kinNoticesOnlyChat = (chat: Pick<KinChatSummary, "chatId"> | undefined) =>
+  chat?.chatId.startsWith("kin-notices:") === true;
+
+/** Where the composer was in Kin's notices chat: nobody there reads a reply. */
+export const KIN_NOTICES_ONLY_LINE =
+  "Kin posts notices here. To ask for something, message an agent.";
+
 /** The one line where the composer was, in a chat the viewer can only read: with an agent or a person. */
 export function kinChatReadOnlyLine(other: {
   readonly kind: "agent" | "person";

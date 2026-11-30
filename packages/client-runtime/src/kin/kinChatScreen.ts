@@ -31,7 +31,7 @@ import { kinFollowsEnd, type KinFeedFollow } from "./kinFeedFollow.ts";
 import { kinMentionCandidates } from "./kinGroups.ts";
 import { emptyKinChat, type KinChatState } from "./kinInboxModel.ts";
 import { kinIntroVisible } from "./kinIntro.ts";
-import { kinChatReadOnly } from "./kinLeadPresentation.ts";
+import { kinChatReadOnly, kinNoticesOnlyChat } from "./kinLeadPresentation.ts";
 import { kinHeldAskCards } from "./kinLive.ts";
 import { splitKinOutbox, type KinOutboxEntry } from "./kinOutbox.ts";
 import { kinPeopleChatWith } from "./kinPeopleChat.ts";
@@ -149,7 +149,8 @@ export function kinChatScreen(input: {
             restorable:
               lead !== null && lead.retired !== undefined && input.canRestore ? lead : null,
           },
-    readOnly: kinChatReadOnly(summary, viewer.personId),
+    readOnly: kinChatReadOnly(summary, viewer.personId) || kinNoticesOnlyChat(summary),
+    noticesOnly: kinNoticesOnlyChat(summary),
     pairWith,
     agentName: summary === undefined ? null : kinDirectAgentName(summary, viewer.agentNames),
     title:

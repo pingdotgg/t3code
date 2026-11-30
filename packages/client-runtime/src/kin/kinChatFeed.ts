@@ -253,8 +253,12 @@ export type KinFeedRow =
       readonly type: "system";
       readonly key: string;
       readonly message: KinMessage;
+      /** A notice's heading, when the host gave it one as its own first paragraph. */
+      readonly title: string | null;
       /** What the line reads; a no-reply notice drops its "send it again" ask. */
       readonly text: string;
+      /** The notice that no agent is running offers the way to Agents. */
+      readonly openAgents: boolean;
       /** The viewer's message to send again when the lead didn't answer it; null offers nothing. */
       readonly retry: string | null;
       /** The task or project a hand-off notice is about, to open from the line; null for none. */
@@ -377,6 +381,15 @@ const kinNoticeOpen = (message: Pick<KinMessage, "messageId" | "body">) => {
     label: project ? "Open project" : "Open task",
   } satisfies KinNoticeOpen;
 };
+
+// A host notice may lead with a heading paragraph ("No agent is running\n\nNobody is …").
+const NOTICE_HEADING = /^([^\n.:!?]{1,60})\n\n([\s\S]+)$/;
+const noticeHeading = (body: string) => {
+  const found = NOTICE_HEADING.exec(body);
+  return found === null ? { title: null, text: body } : { title: found[1]!, text: found[2]! };
+};
+// `hostBackup.ts` posts it while no agent is awake.
+const NO_AGENT_NOTICE = "kin-no-lead:";
 
 // The host's notices for a reply that never came (KinReplyBridge); their ids carry the wake-up.
 const RETRY_NOTICES = ["kin-no-reply:", "kin-partway:", "kin-retrying:", "kin-failed:"];
@@ -916,7 +929,8 @@ export function buildKinFeedRows(
         key: message.messageId,
         message,
         // The client offers Retry, so the host's "send it again" ask is dropped.
-        text: notice ? noticeText(message.body) : message.body,
+        ...noticeHeading(notice ? noticeText(message.body) : message.body),
+        openAgents: message.messageId.startsWith(NO_AGENT_NOTICE),
         retry,
         open: kinNoticeOpen(message),
         discussionId: message.discussionId ?? null,

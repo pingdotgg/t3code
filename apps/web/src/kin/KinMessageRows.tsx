@@ -586,7 +586,11 @@ function KinWithdrawnRow(props: {
 
 /** A line from Kin itself, such as a reply that failed: muted, centred, never a bubble. */
 export function KinSystemRow(props: {
+  /** A notice's heading: the line then reads as a small card, its heading first. */
+  readonly title?: string | null;
   readonly body: string;
+  /** Opens Settings on Agents, for the notice that no agent is running; null offers nothing. */
+  readonly onOpenAgents?: (() => void) | null;
   /** Sends the owner's unanswered message again; null shows the line alone. */
   readonly onRetry: (() => void) | null;
   /** The task or project the notice names, opened in Tasks; null for none. */
@@ -606,6 +610,24 @@ export function KinSystemRow(props: {
   const open = props.open ?? null;
   const discussion = props.discussion ?? null;
   const linked = kinNoteMarkdown(props.body);
+  const title = props.title ?? null;
+  const onOpenAgents = props.onOpenAgents ?? null;
+  if (title !== null)
+    return (
+      <div className="mx-auto w-full max-w-3xl px-8 py-2">
+        <div className="flex flex-col items-start gap-3 rounded-lg border border-border bg-card p-4">
+          <div className="flex flex-col gap-1">
+            <p className="text-sm font-medium text-foreground">{title}</p>
+            <p className="text-sm text-muted-foreground">{props.body}</p>
+          </div>
+          {onOpenAgents === null ? null : (
+            <Button size="sm" onClick={onOpenAgents}>
+              Open agents
+            </Button>
+          )}
+        </div>
+      </div>
+    );
   return (
     <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2 px-8 py-1">
       {linked === null ? (
