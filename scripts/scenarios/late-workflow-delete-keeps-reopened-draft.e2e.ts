@@ -104,7 +104,10 @@ test(
     await browser.mouse.down();
     await browser.mouse.up();
     await browser.keyboard.press("End");
-    await browser.evaluate((text) => navigator.clipboard.writeText(text), draft);
+    await browser.evaluate(async (text) => {
+      await navigator.clipboard.writeText(text);
+      return null;
+    }, draft);
     await browser.keyboard.press("ControlOrMeta+v");
     await expect.poll(async () => (await readEditor())?.text).toContain(draft);
     await expect(screen.getByText("Unsaved changes", { exact: true })).toBeVisible();
