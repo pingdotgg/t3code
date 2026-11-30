@@ -355,7 +355,7 @@ describe("reference rates", () => {
       });
       const tool = KinWorkToolkit.tools.money_summary.description ?? "";
       assert.notInclude(tool, "the owner's rates");
-      assert.include(tool, "a reference rate of that date");
+      assert.include(tool, "its rates says whose rates and of what day");
       // A budget's and a goal's estimate name each source with its days; payment days stay apart.
       const about = {
         total: { minor: 12_313_00, currency: "INR" },
