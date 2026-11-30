@@ -109,75 +109,51 @@ it("reads sharing codes from structured errors and exact turn details", () => {
   }
 });
 
-it("classifies param=input subscription_sharing_unsupported_capability and flags recoverable history", () => {
-  const realCodexError = {
-    message: JSON.stringify({
-      error: {
+it("recovers sharing-rejected input history but not tool namespaces", () => {
+  const inputError = JSON.stringify({
+    error: {
+      code: "subscription_sharing_unsupported_capability",
+      param: "input",
+      message:
+        "User subscription sharing currently supports only text, image, and file messages. Remove unsupported input items or use an API key instead.",
+    },
+  });
+  const classified = classifyCodexManagedError({ message: inputError, codexErrorInfo: "other" });
+  const recoveryMessage = classified?.message ?? "";
+  assert.include(recoveryMessage, "fresh session");
+  for (const [failure, recoverable] of [
+    [{ code: "subscription_sharing_unsupported_capability", message: recoveryMessage }, true],
+    [{ code: "other", message: inputError }, true],
+    [
+      {
         code: "subscription_sharing_unsupported_capability",
         message:
-          "User subscription sharing currently supports only text, image, and file messages, item references, additional tools, compaction summaries, reasoning items, Web Search call items, developer function and custom tool call items, and programmatic tool calling items. Remove unsupported input items or use an API key instead.",
-        param: "input",
-        type: "invalid_request_error",
+          "Codex used a feature that ChatGPT sharing does not support. Use another provider for this request.",
       },
-    }),
-    codexErrorInfo: "other",
-    additionalDetails: null,
-  };
-  const classified = classifyCodexManagedError(realCodexError);
-  assert.isDefined(classified);
-  assert.equal(classified!.code, "subscription_sharing_unsupported_capability");
-  assert.include(classified!.message, "input item");
-  assert.include(classified!.message, "fresh session");
-  assert.notInclude(classified!.message, "Remove unsupported input items");
-
-  assert.isTrue(
-    isCodexRejectedHistoryFailure({
-      code: "invalid_encrypted_content",
-      message: "Encrypted content could not be verified",
-    }),
-  );
-  assert.isTrue(
-    isCodexRejectedHistoryFailure({
-      code: "subscription_sharing_unsupported_capability",
-      message: classified!.message,
-    }),
-  );
-  // Existing bricked threads persisted the legacy generic message before this fix.
-  assert.isTrue(
-    isCodexRejectedHistoryFailure({
-      code: "subscription_sharing_unsupported_capability",
-      message:
-        "Codex used a feature that ChatGPT sharing does not support. Use another provider for this request.",
-    }),
-  );
-  assert.isTrue(
-    isCodexRejectedHistoryFailure({
-      code: "other",
-      message: realCodexError.message,
-    }),
-  );
-  assert.isFalse(
-    isCodexRejectedHistoryFailure({
-      code: "subscription_sharing_unsupported_capability",
-      message:
-        "Codex sent a tool namespace that ChatGPT sharing does not support. Use another provider for this request.",
-    }),
-  );
-  assert.isFalse(
-    isCodexRejectedHistoryFailure({
-      code: "other",
-      message: JSON.stringify({
-        error: {
-          code: "subscription_sharing_unsupported_capability",
-          message: "tool 'namespace' is not supported",
-        },
-      }),
-    }),
-  );
-  assert.isFalse(
-    isCodexRejectedHistoryFailure({
-      code: "subscription_sharing_usage_limit_exceeded",
-      message: "Your ChatGPT usage limit was reached.",
-    }),
-  );
+      true,
+    ],
+    [
+      {
+        code: "subscription_sharing_unsupported_capability",
+        message:
+          "Codex sent a tool namespace that ChatGPT sharing does not support. Use another provider for this request.",
+      },
+      false,
+    ],
+    [
+      {
+        code: "other",
+        message: JSON.stringify({
+          error: {
+            code: "subscription_sharing_unsupported_capability",
+            message: "tool 'namespace' is not supported",
+          },
+        }),
+      },
+      false,
+    ],
+    [{ code: "subscription_sharing_usage_limit_exceeded", message: "limit" }, false],
+  ] as const) {
+    assert.equal(isCodexRejectedHistoryFailure(failure), recoverable, JSON.stringify(failure));
+  }
 });

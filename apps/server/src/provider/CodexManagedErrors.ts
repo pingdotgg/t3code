@@ -126,12 +126,7 @@ export function classifyCodexManagedError(value: unknown) {
         message:
           "Codex sent a tool namespace that ChatGPT sharing does not support. Use another provider for this request.",
       };
-    if (
-      param === "input" ||
-      text.includes("additional_tools") ||
-      text.includes("unsupported input item") ||
-      text.includes("input item")
-    )
+    if (param === "input" || text.includes("additional_tools") || text.includes("input item"))
       return {
         ...failure,
         message:
@@ -145,11 +140,8 @@ const isToolNamespaceFailure = (message: string | null | undefined) =>
   typeof message === "string" &&
   (message.includes("tool namespace") || message.includes("tool 'namespace'"));
 
-/**
- * Failures caused by persisted native rollout history (stale encrypted reasoning or
- * input items rejected by ChatGPT subscription sharing) that clear when T3 starts a
- * fresh native session with a clean visible-history handoff.
- */
+// A fresh native session with a visible-history handoff clears these. Persisted failures from
+// before input items were told apart carry only the generic unsupported-capability message.
 export function isCodexRejectedHistoryFailure(failure: {
   readonly code?: string | null;
   readonly message?: string | null;
