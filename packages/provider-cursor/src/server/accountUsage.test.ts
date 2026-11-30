@@ -194,10 +194,12 @@ describe("Cursor account history", () => {
       const shared = event("shared");
       const accountOnly = event("account-only");
       const teamOnly = event("team-only");
-      const noConversation = event("");
+      const noConversation = { ...event(""), chargedCents: 0 };
+      const accountHeadless = { ...noConversation, isHeadless: true };
+      const teamHeadless = { ...accountHeadless, chargedCents: 25 };
       const eventsByTeam = new Map([
-        [undefined, [shared, shared, accountOnly, noConversation]],
-        [7, [shared, teamOnly, noConversation]],
+        [undefined, [shared, shared, accountOnly, noConversation, accountHeadless]],
+        [7, [shared, teamOnly, noConversation, teamHeadless]],
         [8, [teamOnly]],
       ]);
       const result = yield* readAccountUsage(
@@ -218,9 +220,9 @@ describe("Cursor account history", () => {
       assert.isNull(result.error);
       assert.deepStrictEqual(
         result.records.map((row) => row.sessionId),
-        ["shared", "account-only", "", "shared", "team-only", "", "team-only"],
+        ["shared", "account-only", "", "shared", "team-only", "", "", "team-only"],
       );
-      assert.strictEqual(new Set(result.records.map((row) => row.dedupeKey)).size, 7);
+      assert.strictEqual(new Set(result.records.map((row) => row.dedupeKey)).size, 8);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -565,7 +567,8 @@ describe("readCursorAccountUsage", () => {
         let inFlight = 0;
         let mostInFlight = 0;
         const client = dashboard(
-          async ({ page }) => {
+          async ({ page, init }) => {
+            const { teamId } = JSON.parse(String(init.body));
             inFlight++;
             mostInFlight = Math.max(mostInFlight, inFlight);
             for (let turn = page; turn < 9; turn++) await Promise.resolve();
@@ -575,6 +578,7 @@ describe("readCursorAccountUsage", () => {
               usageEventsDisplay: Array.from({ length: page === 9 ? 1 : 1000 }, (_, index) => ({
                 timestamp: String(1780000000000 + (page - 1) * 1000 + index),
                 model: "gpt-5",
+                conversationId: teamId === undefined ? "account" : "team",
                 tokenUsage: { inputTokens: 1 },
               })),
             });

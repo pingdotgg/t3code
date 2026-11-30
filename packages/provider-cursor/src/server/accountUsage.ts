@@ -77,11 +77,13 @@ const billedEventIdentity = (...fields: readonly unknown[]) => JSON.stringify(fi
 function mergeAccountAndTeamRecords(
   accountRecords: readonly UsageRecord[],
   teamRecords: readonly UsageRecord[],
+  eventsWithoutConversation: WeakMap<UsageRecord, string>,
 ): readonly UsageRecord[] {
   if (teamRecords.length === 0) return accountRecords;
   if (accountRecords.length === 0) return teamRecords;
 
   const identity = (record: UsageRecord) =>
+    eventsWithoutConversation.get(record) ??
     billedEventIdentity(
       record.timestampMs,
       record.model,
@@ -89,15 +91,13 @@ function mergeAccountAndTeamRecords(
       record.totals,
       record.reportedCostUsd,
     );
-  // Unfiltered account history repeats team events; without a conversation ID a match is too weak to drop.
+  // Without a conversation ID, require an exact raw event match before dropping an account row.
   const remainingTeamCopies = new Map<string, number>();
   for (const record of teamRecords) {
-    if (record.sessionId === "") continue;
     const key = identity(record);
     remainingTeamCopies.set(key, (remainingTeamCopies.get(key) ?? 0) + 1);
   }
   const accountOnly = accountRecords.filter((record) => {
-    if (record.sessionId === "") return true;
     const key = identity(record);
     const remaining = remainingTeamCopies.get(key) ?? 0;
     if (remaining === 0) return true;
@@ -217,6 +217,7 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
       const { accessToken, teamIds, userId } = session;
       accountKey = session.accountKey;
       const pageSlots = yield* Semaphore.make(6);
+      const eventsWithoutConversation = new WeakMap<UsageRecord, string>();
       // Omitting teamId returns personal history; team history also needs the current user filter.
       const readScope = Effect.fn("CursorAccountUsage.readScope")(function* (teamId?: number) {
         const pageRequest = HttpClientRequest.post(
@@ -386,7 +387,7 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
                 reportedCostUsd,
               ),
             );
-            normalized.push({
+            const record = {
               provider: "cursor",
               timestampMs,
               model: event.model,
@@ -396,7 +397,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
               reportedCostUsd,
               speed: "standard",
               dedupeKey: key,
-            });
+            } satisfies UsageRecord;
+            if (sessionId === "" && teamIds.length > 0) {
+              eventsWithoutConversation.set(record, canonicalJson(event));
+            }
+            normalized.push(record);
           }
           pages.push({ start, end: normalized.length, overlap });
           if (events.length < pageSize) break;
@@ -446,7 +451,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
       const [accountRecords = [], ...teams] = results.map((result) => result.records);
       return {
         accountKey,
-        records: mergeAccountAndTeamRecords(accountRecords, teams.flat()),
+        records: mergeAccountAndTeamRecords(
+          accountRecords,
+          teams.flat(),
+          eventsWithoutConversation,
+        ),
         missing: false,
         error: null,
       } satisfies CursorAccountUsageReadResult;
