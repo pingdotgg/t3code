@@ -74,14 +74,13 @@ class TextKey extends Data.Class<{
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
-  emptyResponseLabel: string | undefined;
 }> {}
 
 function textKey(
   item: OrchestrationV2TurnItem,
   cwd: string | undefined,
-  input: OrchestrationV2SearchThreadInput,
-  emptyText: boolean,
+  skills: TextKey["skills"],
+  theme: TextKey["theme"],
 ) {
   return new TextKey({
     text:
@@ -95,10 +94,8 @@ function textKey(
     streaming: item.type === "assistant_message" && item.streaming,
     hasContext: item.type === "user_message" && item.context !== undefined,
     cwd,
-    skills: input.skills ?? [],
-    theme: input.theme,
-    emptyResponseLabel:
-      item.type === "assistant_message" && emptyText ? input.emptyResponseLabel : undefined,
+    skills,
+    theme,
   });
 }
 
@@ -115,7 +112,6 @@ function parseText(key: TextKey): readonly string[] {
         key.cwd,
         key.skills,
         key.theme,
-        key.emptyResponseLabel,
       ) ?? []);
 }
 
@@ -217,7 +213,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: Schema.optional(Schema.String),
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
-        emptyResponseLabel: OrchestrationV2SearchThreadInput.fields.emptyResponseLabel,
       }),
     ),
   );
@@ -320,7 +315,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme, emptyResponseLabel } = input;
+      const { threadId, theme } = input;
       const active = yield* sql<{ cwd: string | null }>`
       SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
@@ -328,14 +323,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     `;
       if (!active[0]) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
       const cwd = active[0].cwd ?? undefined;
-      const renderContext = {
+      const cacheKey = yield* encodeCacheKey({
         threadId,
         cwd,
+        query: input.query,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
-        ...(emptyResponseLabel === undefined ? {} : { emptyResponseLabel }),
-      };
-      const cacheKey = yield* encodeCacheKey({ ...renderContext, query: input.query });
+      });
       const cached = scans.get(cacheKey);
       if (cached && cached.sequence === (yield* readRevision(cached.sourceThreadIds))) {
         const selected = selectMatch(cached.documents, input);
@@ -343,7 +337,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         scans.set(cacheKey, cached);
         return { result: resultForSelection(selected, cached.documents, cached.sequence) };
       }
-      const documentKey = yield* encodeCacheKey(renderContext);
+      const documentKey = yield* encodeCacheKey({
+        threadId,
+        cwd,
+        skills: input.skills ?? [],
+        ...(theme === undefined ? {} : { theme }),
+      });
       const rendered = renderedSnapshot.current;
       if (
         rendered?.key === documentKey &&
@@ -458,7 +457,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input, row.emptyText);
+            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&

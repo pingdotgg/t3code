@@ -224,7 +224,6 @@ export function searchableMessageSegments(
   cwd?: string,
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
-  emptyResponseLabel = "(empty response)",
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
@@ -234,7 +233,7 @@ export function searchableMessageSegments(
   }
   if (message.role !== "assistant") return null;
   const text =
-    !message.streaming && message.text.trim().length === 0 ? emptyResponseLabel : message.text;
+    !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
   return markdownThreadFindText(text, {
     cwd,
     skills,
