@@ -8,7 +8,11 @@ import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
-import { resolveBranchTriggerLabel, sanitizeNewRefName } from "./BranchToolbar.logic";
+import {
+  resolveBranchTriggerLabel,
+  sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
+} from "./BranchToolbar.logic";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
 import { ComboboxTrigger } from "./ui/combobox";
@@ -70,6 +74,15 @@ export function WorktreeBaseBranchPicker({
   );
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
   const items = [...branchByName.keys()];
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredItems = items.filter((itemValue) =>
+    shouldIncludeBranchPickerItem({
+      itemValue,
+      normalizedQuery,
+      createBranchItemValue: null,
+      checkoutPullRequestItemValue: null,
+    }),
+  );
   const hasNextPage = branches.data?.nextCursor != null;
   const statusText =
     branches.error ??
@@ -96,7 +109,7 @@ export function WorktreeBaseBranchPicker({
   return (
     <BranchPicker
       items={items}
-      filteredItems={items}
+      filteredItems={filteredItems}
       value={value || null}
       query={query}
       onQueryChange={setQuery}
