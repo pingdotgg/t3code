@@ -19,6 +19,7 @@ import {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -26,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
@@ -951,6 +953,68 @@ describe("source control tools", () => {
       expect(commentsOnly.conversation?.truncated).toBe(false);
       const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
       expect(threadsOnly.conversation?.truncated).toBe(true);
+    }),
+  );
+
+  it.effect("reads the host again when the checkout pushed past the cached head", () =>
+    Effect.gen(function* () {
+      // The service's cache: a read is held until the PR is invalidated.
+      let hostHead = "abc123";
+      let held: PullRequestDetail | undefined;
+      let hostReads = 0;
+      let pushed: ReadonlyArray<string> = ["abc123"];
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          detail: () =>
+            Effect.map(Clock.currentTimeMillis, (observedAt) => {
+              if (held === undefined) {
+                hostReads += 1;
+                held = { ...detail, headSha: hostHead, observedAt };
+              }
+              return held;
+            }),
+          activity: () => Effect.succeed(activity),
+          invalidate: () => Effect.sync(() => void (held = undefined)),
+        },
+        git: {
+          remoteTrackingCommits: ({ cwd, branch }) =>
+            Effect.sync(() => {
+              expect({ cwd, branch }).toEqual({ cwd: "/workspace/worktree", branch: "tools" });
+              return pushed;
+            }),
+        },
+      });
+      const readHead = TestClock.adjust("1 second").pipe(
+        Effect.andThen(harness.call("pull_request_read", {})),
+        Effect.map((result) => result.headSha),
+      );
+      expect(yield* readHead).toBe("abc123");
+      expect(yield* readHead).toBe("abc123");
+      expect(hostReads).toBe(1);
+
+      // The agent pushes: the host and the tracking ref move, the cache does not.
+      hostHead = "def456";
+      pushed = ["def456"];
+      expect(yield* readHead).toBe("def456");
+      expect(yield* readHead).toBe("def456");
+      expect(hostReads).toBe(2);
+
+      // A push from elsewhere that this checkout never fetched leaves no local trace.
+      hostHead = "fed789";
+      expect(yield* readHead).toBe("def456");
+      pushed = [];
+      expect(yield* readHead).toBe("def456");
+      expect(hostReads).toBe(2);
+
+      // The host can lag a push, so a read that still differs is asked again next time,
+      // but a read that just came from the host is not repeated.
+      pushed = ["0a0a0a"];
+      expect(yield* readHead).toBe("fed789");
+      expect(hostReads).toBe(3);
+      held = undefined;
+      expect(yield* readHead).toBe("fed789");
+      expect(hostReads).toBe(4);
     }),
   );
 

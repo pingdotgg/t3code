@@ -203,6 +203,11 @@ export class GitManager extends Context.Service<
       readonly branch: string;
       readonly url: string;
     }) => Effect.Effect<boolean>;
+    /** Where this checkout last saw `branch` on its remotes: what its own push left there. */
+    readonly remoteTrackingCommits: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+    }) => Effect.Effect<ReadonlyArray<string>>;
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
@@ -3722,6 +3727,28 @@ export const make = Effect.gen(function* () {
     return checkedOutUrl === url;
   });
 
+  const remoteTrackingCommits: GitManager["Service"]["remoteTrackingCommits"] = Effect.fn(
+    "remoteTrackingCommits",
+  )(
+    function* ({ cwd, branch }) {
+      const remoteNames = yield* readLookupRemotes(cwd, "GitManager.remoteTrackingCommits.remotes");
+      if (remoteNames.length === 0) return [];
+      const refs = new Set(remoteNames.map((name) => `refs/remotes/${name}/${branch}`));
+      const listed = yield* gitCore.execute({
+        operation: "GitManager.remoteTrackingCommits",
+        cwd,
+        args: ["for-each-ref", "--format=%(refname)%00%(objectname)", ...refs],
+        timeoutMs: 5_000,
+      });
+      // for-each-ref also lists refs below a pattern, such as origin/feature/x for feature.
+      return listed.stdout
+        .split("\n")
+        .map((line) => trimAsciiWhitespace(line).split("\u0000"))
+        .flatMap(([ref, oid]) => (ref !== undefined && oid && refs.has(ref) ? [oid] : []));
+    },
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+
   const invalidateLocalStatus: GitManager["Service"]["invalidateLocalStatus"] = Effect.fn(
     "invalidateLocalStatus",
   )(function* (cwd) {
@@ -4476,6 +4503,7 @@ export const make = Effect.gen(function* () {
     status,
     branchPullRequest,
     checkedOutPullRequest,
+    remoteTrackingCommits,
     invalidateLocalStatus,
     invalidateRemoteStatus,
     invalidateStatus,

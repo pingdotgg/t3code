@@ -1850,6 +1850,37 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("reports where each remote was last seen holding a branch", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["remote", "add", "team/fork", forkDir]);
+      const { manager } = yield* makeManager();
+      const tracked = manager.remoteTrackingCommits({ cwd: repoDir, branch: "feature" });
+      const head = runGit(repoDir, ["rev-parse", "HEAD"]).pipe(
+        Effect.map((result) => result.stdout.trim()),
+      );
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/heads/feature/below"]);
+      expect(yield* tracked).toEqual([]);
+
+      yield* runGit(repoDir, ["checkout", "-b", "feature"]);
+      yield* runGit(repoDir, ["push", "team/fork", "feature"]);
+      const first = yield* head;
+      expect(yield* tracked).toEqual([first]);
+
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "next"]);
+      expect(yield* tracked).toEqual([first]);
+      yield* runGit(repoDir, ["push", "team/fork", "feature"]);
+      expect(yield* tracked).toEqual([yield* head]);
+      expect(yield* manager.remoteTrackingCommits({ cwd: "/nowhere", branch: "feature" })).toEqual(
+        [],
+      );
+    }),
+  );
+
   it.effect("finds a fork PR when the remote name contains a slash", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

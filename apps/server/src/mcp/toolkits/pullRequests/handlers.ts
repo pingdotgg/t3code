@@ -17,6 +17,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -673,13 +674,15 @@ const make = Effect.gen(function* () {
 
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
     ref: PullRequestRef,
+    cwd: string,
     sections: ReadonlyArray<PullRequestReadSection>,
     includeResolved: boolean,
     cursor: ReadCursor | undefined,
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    const [detail, activity, diff] = yield* Effect.all(
+    const startedAt = yield* Clock.currentTimeMillis;
+    const read = Effect.all(
       [
         // Agents pin merges to this headSha, so it must not come from a stale snapshot.
         pullRequests.detail({ ...ref, allowStale: false }),
@@ -692,6 +695,21 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     ).pipe(Effect.mapError(forgeFailure));
+    let [detail, activity, diff] = yield* read;
+    // The agent's own `git push` clears no cache, but it moves the checkout's remote-tracking
+    // ref. A cached head that ref has left is from before the push, so the host is asked again.
+    if (
+      detail.state === "open" &&
+      detail.headSha !== undefined &&
+      detail.observedAt !== undefined &&
+      detail.observedAt < startedAt
+    ) {
+      const pushed = yield* git.remoteTrackingCommits({ cwd, branch: detail.headBranch });
+      if (pushed.length > 0 && !pushed.includes(detail.headSha)) {
+        yield* pullRequests.invalidate({ reference: ref });
+        [detail, activity, diff] = yield* read;
+      }
+    }
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =
@@ -1074,7 +1092,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { target, ref } = yield* locate(input);
+        const { thread, project, target, ref } = yield* locate(input);
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1091,7 +1109,13 @@ const make = Effect.gen(function* () {
             : input.includeResolved === true;
         return {
           ...identityOf(target),
-          ...(yield* readSections(ref, sections, includeResolved, cursor)),
+          ...(yield* readSections(
+            ref,
+            thread.worktreePath ?? project.workspaceRoot,
+            sections,
+            includeResolved,
+            cursor,
+          )),
         };
       }),
     ),
