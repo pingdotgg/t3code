@@ -1970,14 +1970,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           limit: 65536,
         });
         let pageOutput = data.output;
-        if (jumpedToTail && pageOutput.startsWith("\uFFFD")) {
+        if (jumpedToTail) {
           // Independent UTF-8 decoding expands each stray continuation byte into a
           // three-byte replacement character. A split at the page end can add up to two bytes.
           const endExpansion = data.cursor < data.size && pageOutput.endsWith("\uFFFD") ? 2 : 0;
           const extraBytes = Buffer.byteLength(pageOutput) - (data.cursor - cursor) - endExpansion;
-          const splitBytes = Math.min(3, Math.floor(extraBytes / 2));
           const leadingReplacements = pageOutput.match(/^\uFFFD{1,3}/u)?.[0].length ?? 0;
-          pageOutput = pageOutput.slice(Math.max(0, Math.min(splitBytes, leadingReplacements)));
+          pageOutput = pageOutput.slice(
+            Math.max(0, Math.min(Math.floor(extraBytes / 2), leadingReplacements)),
+          );
         }
         jumpedToTail = false;
         output += pageOutput;
