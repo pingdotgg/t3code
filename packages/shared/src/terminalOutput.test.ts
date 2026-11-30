@@ -103,6 +103,18 @@ describe("appendTerminalOutput", () => {
     ).toEqual([{ text: "R", style: { color: "rgb(12,34,56)" } }]);
   });
 
+  it.each([
+    ["A\u001b\u0000", "[31mB\u001b[0mC"],
+    ["A\u001b[3\u0000", "1mB\u001b[0mC"],
+    ["A\u001b(\u0000", "B\u001b[31mB\u001b[0mC"],
+    [`A\u001b(${"\u0000".repeat(63)}`, "B\u001b[31mB\u001b[0mC"],
+    [`A\u001b[3${"\u0000".repeat(63)}`, "1mB\u001b[0mC"],
+  ])("ignores NUL padding inside a split escape: %j", (first, second) => {
+    const expected = feed(["A\u001b[31mB\u001b[0mC"]).text;
+    expect(feed([first, second]).text).toBe(expected);
+    expect(feed([first + second]).text).toBe(expected);
+  });
+
   it.each(["\u001b[3", "\u001b]0;title"])(
     "keeps output after CAN or SUB cancels %j, wherever the chunk splits",
     (sequence) => {
@@ -193,6 +205,34 @@ describe("appendTerminalOutput", () => {
     expect(feed([input]).text).toBe("ab");
     expect(feed(["a\u001b]0;", "t".repeat(100), "\u0007b"]).text).toBe("ab");
     expect(feed([`a\u001b]0;${"t".repeat(80)}`, "\u001b", "\\b"]).text).toBe("ab");
+  });
+
+  it("keeps a DCS payload hidden past a BEL until ST, wherever the chunk splits", () => {
+    const dcs = "\u001bPqA\u0007BBB\u001b\\OK";
+    for (let cut = 0; cut <= dcs.length; cut += 1) {
+      const state = feed([dcs.slice(0, cut)]);
+      expect(appendTerminalOutput(state, dcs.slice(cut)).text).toBe("OK");
+      expect(feed([terminalOutputResumeText(state), dcs.slice(cut)]).text).toBe("OK");
+    }
+  });
+
+  it.each([
+    ["\u001b]8;;https://example.test\u009cvisible\u001b]8;;\u009c", "visible"],
+    ["\u009b31mRED\u009b0m", "\u001b[0;31mRED\u001b[0m"],
+    [
+      "\u001bPq\u009cOK\u009dhidden\u0007\u0090\u009c\u009e\u009c\u009f\u009c\u0098\u009cdone",
+      "OKdone",
+    ],
+    [`\u001b]0;${"a".repeat(100)}8;left\u009cright\u0007visible`, "rightvisible"],
+  ])("treats C1 introducers and ST like their ESC forms at every split: %j", (input, expected) => {
+    expect(normalizeTerminalOutput(input).text).toBe(expected);
+    for (let cut = 0; cut <= input.length; cut += 1) {
+      const state = feed([input.slice(0, cut)]);
+      const done = appendTerminalOutput(state, input.slice(cut));
+      expect(done.text).toBe(expected);
+      expect(done.pending).toBe("");
+      expect(feed([terminalOutputResumeText(state), input.slice(cut)]).text).toBe(expected);
+    }
   });
 
   it("drops an escape sequence that never terminates and resumes after it", () => {
@@ -467,6 +507,29 @@ describe("terminalOutputResumeText with a saved cursor or trimmed output", () =>
 });
 
 describe("terminalOutputTail", () => {
+  it("drops a detached emoji skin tone at the start of a command tail", () => {
+    const output = normalizeTerminalOutput("before👍🏽done", 6);
+    expect(terminalOutputPlainText(output.text)).toBe("done");
+  });
+
+  it("drops a detached skin tone from serialized output and keeps its active style", () => {
+    const tail = terminalOutputTail("before👍\u001b[0;31m🏽done\u001b[0m", 10);
+    expect(tail).toEqual({ text: "\u001b[0;31mdone\u001b[0m", truncated: true });
+  });
+
+  it.each([
+    ["tone: 🏽", 2, 2, "🏽"],
+    ["\u001b[31m🖐️\u001b[0m🏽X", 3, 3, "X"],
+    ["✌️🏽X", 4, 4, "X"],
+    ["✌️🏽X", 3, 3, "X"],
+    ["✌\u001b[0;31m️\u001b[0m🏽X", 3, 8, "X"],
+    ["xx\u001b[0;31m🇺\u001b[0m🇸🇫🇷", 6, 6, "🇫🇷"],
+    ["xx🇺🇸🇫🇷", 4, 4, "🇫🇷"],
+  ] as const)("keeps complete glyphs in %j", (text, live, saved, expected) => {
+    expect(terminalOutputPlainText(normalizeTerminalOutput(text, live).text)).toBe(expected);
+    expect(terminalOutputPlainText(terminalOutputTail(text, saved).text)).toBe(expected);
+  });
+
   it("never begins on a lone low surrogate", () => {
     const text = `${"a".repeat(10)}😀${"b".repeat(4)}`;
     const tail = terminalOutputTail(text, 5);
