@@ -18,6 +18,7 @@ test(
       project,
       title: "Current work",
       messages: ["Keep this conversation open"],
+      model: "default",
     });
     const origin = app.baseUrl ?? "";
     const server = startSecondServer(origin);
@@ -58,6 +59,7 @@ test(
         project: linkedProject,
         title: linkedTitle,
         messages: [linkedPrompt],
+        model: "default",
       });
       const via = await runPromise(environmentId(origin));
       const linked = await runPromise(environmentId(host));
@@ -128,6 +130,12 @@ test(
 
         await app.screenshot("after-pairing-finishes");
         await expect(browser).toHaveURL(originalUrl);
+
+        // Restore the saved tab again with the destination already connected.
+        await t3.open(parent);
+        await expect
+          .poll(() => browser.evaluate(() => location.pathname), { timeout: 10_000 })
+          .toBe(`/${linked}/${encodeURIComponent(remoteThread.threadId)}`);
       } finally {
         release.resolve();
         await browser.unroute(tokenUrl);

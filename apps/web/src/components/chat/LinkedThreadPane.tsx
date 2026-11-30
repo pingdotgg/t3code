@@ -1,17 +1,21 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironment } from "../../state/environments";
 import {
   linkedThreadItemSource,
   useConnectLinkedEnvironment,
   useLinkedThreadView,
 } from "../../state/linkedThreadView";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -274,5 +278,24 @@ export function LinkedThreadPane(props: {
   /** Whether the tab is showing. */
   readonly visible: boolean;
 }) {
-  return <LinkedThread panelRef={props.panelRef} surface={props.surface} visible={props.visible} />;
+  const { panelRef, surface, visible } = props;
+  const navigate = useNavigate();
+  const connected = useEnvironment(surface.environmentId)?.connection.phase === "connected";
+  const openConnectedThread = useEffectEvent(() => {
+    const panel = useRightPanelStore.getState();
+    // A pairing result or a user action may already have closed or switched the tab.
+    if (selectThreadRightPanelState(panel.byThreadKey, panelRef).activeSurfaceId !== surface.id)
+      return;
+    panel.closeSurface(panelRef, surface.id);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(surface.environmentId, surface.threadId)),
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- connection state can change outside this tab, so open the active thread on its own environment
+  useEffect(() => {
+    if (visible && connected) openConnectedThread();
+  }, [visible, connected]);
+  if (visible && connected) return null;
+  return <LinkedThread panelRef={panelRef} surface={surface} visible={visible} />;
 }
