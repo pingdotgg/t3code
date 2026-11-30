@@ -62,7 +62,9 @@ const kinComputerView = (status: KinHostStatus): typeof OwnerComputerResult.Type
       openedAt: card.openedAt,
       what: words.what,
       doing: words.doing,
-      personCanTap: words.actions.map((action) => KIN_TROUBLE_ACTION_LABELS[action]),
+      personCanTap: words.actions.map(
+        (action) => words.actionLabels?.[action] ?? KIN_TROUBLE_ACTION_LABELS[action],
+      ),
     };
   }),
   space:
