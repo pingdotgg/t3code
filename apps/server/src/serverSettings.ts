@@ -687,7 +687,10 @@ function fallbackTextGenerationProvider(
       resolveProviderInstanceEnabled(
         settings.providerInstances[instanceId] ?? { driver, config: {} },
       ),
-    { defaultModelSelection: settings.defaultModelSelection },
+    {
+      defaultModelSelection: settings.defaultModelSelection,
+      rejected: settings.textGenerationModelSelection,
+    },
   );
   return fallback === null ? settings : { ...settings, textGenerationModelSelection: fallback };
 }

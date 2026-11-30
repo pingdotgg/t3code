@@ -88,6 +88,27 @@ describe("fallbackTextGenerationModelSelection", () => {
     );
     expect(fallback?.instanceId).toBe(configured);
   });
+
+  it("tries the rejected provider's other accounts with its model before other providers", () => {
+    const account = ProviderInstanceId.make("codex_work");
+    const rejected = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6-luna",
+      options: [{ id: "reasoningEffort", value: "low" }],
+    };
+    const providerInstances = {
+      [account]: { driver: ProviderDriverKind.make("codex"), config: {} },
+    };
+    const usable = (instanceId: ProviderInstanceId) =>
+      instanceId === account || instanceId === "opencode";
+    expect(fallbackTextGenerationModelSelection(providerInstances, usable, { rejected })).toEqual({
+      ...rejected,
+      instanceId: account,
+    });
+    expect(fallbackTextGenerationModelSelection(providerInstances, usable)?.instanceId).toBe(
+      "opencode",
+    );
+  });
 });
 
 describe("serverSettings helpers", () => {

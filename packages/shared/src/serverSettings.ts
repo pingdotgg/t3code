@@ -76,9 +76,14 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
 export function fallbackTextGenerationModelSelection(
   providerInstances: ServerSettings["providerInstances"],
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
-  options?: { readonly defaultModelSelection?: ModelSelection | null },
+  options?: {
+    readonly defaultModelSelection?: ModelSelection | null;
+    /** The selection that cannot run; its provider's other accounts keep its model first. */
+    readonly rejected?: ModelSelection;
+  },
 ): ModelSelection | null {
   const threadDefault = options?.defaultModelSelection;
+  const rejected = options?.rejected;
   // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
     const config = providerInstances[instanceId]?.config as { customModels?: unknown } | undefined;
@@ -100,6 +105,15 @@ export function fallbackTextGenerationModelSelection(
         : [],
     ),
   ];
+  if (rejected !== undefined) {
+    const rejectedDriver =
+      providerInstances[rejected.instanceId]?.driver ??
+      ProviderDriverKind.make(rejected.instanceId);
+    for (const [instanceId, driver] of candidates) {
+      if (driver !== rejectedDriver || instanceId === rejected.instanceId) continue;
+      if (isEnabled(instanceId, driver, rejected.model)) return { ...rejected, instanceId };
+    }
+  }
   for (const [instanceId, driver] of candidates) {
     for (const selection of selectionsFor(instanceId, driver)) {
       if (isEnabled(instanceId, driver, selection.model)) return selection;
