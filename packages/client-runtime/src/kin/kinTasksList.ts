@@ -47,7 +47,7 @@ import {
 /** What the phone's Tasks says, in the drawing's words. */
 export const KIN_TASKS = {
   groups: {
-    needsYou: "Needs you",
+    needsYou: "Waiting on you",
     waiting: "Waiting on others",
     rest: "Rest of the team",
   } satisfies Record<KinWorkMoveGroup, string>,
@@ -332,6 +332,10 @@ export type KinTaskStep =
   | { readonly kind: "told"; readonly line: string };
 
 const QUESTION_BUTTONS = 3;
+
+/** The open task's row leaves its card to the task beside it: one set of answer buttons, not two. */
+export const kinTaskRowStep = <T extends KinTaskStep>(step: T | null, open: boolean): T | null =>
+  open && step !== null && (step.kind === "send" || step.kind === "question") ? null : step;
 
 /**
  * What a row's step did stands for the card it answered (`widgetId`): once the list reads a newer

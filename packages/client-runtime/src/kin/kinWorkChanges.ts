@@ -244,6 +244,15 @@ export const kinWorkListNotice = (
     : null;
 };
 
+/** A list notice names its task by title, never by its code; unknown here, it says just what happened. */
+export const kinWorkNoticeLine = (
+  notice: Pick<KinWorkNotice, "key" | "text">,
+  records: ReadonlyArray<Pick<KinRecord, "key" | "title">>,
+) => {
+  const title = records.find((record) => record.key === notice.key)?.title;
+  return title === undefined ? notice.text : `${title}: ${notice.text}`;
+};
+
 /** What a task's own screen says about it: nothing once a later change, such as Give to, is held. */
 export const kinWorkItemNotice = (
   state: KinWorkChangesState,

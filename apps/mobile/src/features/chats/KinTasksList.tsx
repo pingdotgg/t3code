@@ -51,6 +51,7 @@ import {
   KIN_WORK_COPY,
   kinWorkApplied,
   kinWorkListNotice,
+  kinWorkNoticeLine,
   type KinWorkAction,
 } from "@t3tools/client-runtime/kin/kinWorkChanges";
 import {
@@ -459,7 +460,7 @@ export function KinTasksList(
               {notice === null || notice.undo !== null ? null : (
                 <View className="px-4">
                   <Notice
-                    message={`${notice.key}: ${notice.text}`}
+                    message={kinWorkNoticeLine(notice, records)}
                     tone={notice.kind === "failed" ? "danger" : "default"}
                     onDismiss={changes.dismiss}
                   />
@@ -672,7 +673,7 @@ export function KinTasksList(
       {notice === null || notice.undo === null ? null : (
         <KinTasksUndoToast
           key={`${notice.key}:${notice.text}`}
-          text={notice.text}
+          text={kinWorkNoticeLine(notice, records)}
           bottom={(tab?.bottomClearance ?? 0) + 12}
           onUndo={() =>
             void changes.undo(
