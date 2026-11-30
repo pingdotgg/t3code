@@ -208,6 +208,11 @@ describe("extractTerminalLinks", () => {
       "/app/src/Program.cs:12:5",
     ],
     [
+      "src/Program.cs(12,5): error CS1002: ; expected",
+      "src/Program.cs(12,5)",
+      "src/Program.cs:12:5",
+    ],
+    [
       String.raw`C:\app\UnitTest1.cs(12): error VSTEST1: Assert.True() Failure`,
       String.raw`C:\app\UnitTest1.cs(12)`,
       String.raw`C:\app\UnitTest1.cs:12`,
@@ -448,7 +453,7 @@ describe("resolvePathLinkTarget", () => {
     ["/tmp/report:[42,7]", "/tmp/report:[42,7]"],
     ["/tmp/notes:line 29", "/tmp/notes:line"],
     ["/tmp/ok.py(3)f()", "/tmp/ok.py(3)f()"],
-    ["src/Program.cs(3,10): error CS1002: x", "/repo/src/Program.cs"],
+    ["src/Program.cs(3,10): error CS1002: x", "/repo/src/Program.cs(3,10)"],
   ])("preserves existing path targets in %s", (line, target) => {
     const [link] = extractTerminalLinks(line);
     expect(resolveTerminalLinkTarget(link?.text ?? "", "/repo")).toBe(target);
