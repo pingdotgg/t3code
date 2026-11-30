@@ -149,6 +149,7 @@ export function ElectronBrowserHost() {
             tabId={snapshot.tabId}
             runtimeTabId={runtimeTabId}
             initialUrl={url}
+            pageTitle={snapshot.navStatus._tag === "Idle" ? null : snapshot.navStatus.title}
             viewport={snapshot.viewport ?? FILL_PREVIEW_VIEWPORT}
             pictureInPicture={pictureInPicture}
             profileId={snapshot.profileId}
