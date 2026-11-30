@@ -289,6 +289,39 @@ describe("wordsHast", () => {
     expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
   });
 
+  it("links absolute paths with spaces, keeping positions in the message", () => {
+    const markdown = [
+      "[Sheet.pdf](/home/user/Synced Folder/Sheet.pdf) and [a](C:\\My Drive\\x\\a.html)",
+      "",
+      "★ Insight ─────",
+      "[b](~/線性 代數/b.md) [run](/usr/bin/node server.js)",
+      "─────",
+      "",
+      "- [ ] task",
+    ].join("\n");
+    const tree = wordsHast(markdown, { ...ASSISTANT, insights: true });
+    const links: Array<readonly [string | undefined, string]> = [];
+    const visit = (node: Root | Element) => {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        if (child.tagName === "a" || child.tagName === "li") {
+          links.push([
+            child.tagName === "a" ? decodeURIComponent(String(child.properties.href)) : undefined,
+            markdown.slice(child.position!.start.offset, child.position!.end.offset),
+          ]);
+        }
+        visit(child);
+      }
+    };
+    visit(tree);
+    expect(links).toEqual([
+      ["/home/user/Synced Folder/Sheet.pdf", "[Sheet.pdf](/home/user/Synced Folder/Sheet.pdf)"],
+      ["file:///C:/My Drive/x/a.html", "[a](C:\\My Drive\\x\\a.html)"],
+      ["~/線性 代數/b.md", "[b](~/線性 代數/b.md)"],
+      [undefined, "- [ ] task"],
+    ]);
+  });
+
   it("renders insight blocks as remarkAssistantInsights did", () => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       expect(

@@ -904,12 +904,59 @@ function blankCodeBlocks(text: string): string {
   return blanked + text.slice(copied);
 }
 
+const SPACED_DESTINATION_ROOT_PATTERN = /^(?:\/|~\/|[A-Za-z]:[\\/])/;
+
+/**
+ * A bare destination CommonMark ends at a space, read up to its `)` when that whole text is
+ * clearly an absolute file path (`/home/user/Synced Folder/a.pdf`), optionally with a quoted
+ * title. The scan stops at a line end or the next `](`, so scans from successive links never
+ * overlap and the whole pass stays linear.
+ */
+function spacedPathDestination(markdown: string, start: number) {
+  let hrefStart = start + 1;
+  while (markdown[hrefStart] === " " || markdown[hrefStart] === "\t") hrefStart++;
+  if (!SPACED_DESTINATION_ROOT_PATTERN.test(markdown.slice(hrefStart, hrefStart + 3))) return null;
+  const delimiter = /[()\n]|\]\(/g;
+  delimiter.lastIndex = hrefStart;
+  let depth = 0;
+  let close = -1;
+  for (let match = delimiter.exec(markdown); match; match = delimiter.exec(markdown)) {
+    if (match[0] === "(") {
+      if (depth === MAX_BARE_DESTINATION_PAREN_DEPTH) return null;
+      depth += 1;
+    } else if (match[0] === ")" && depth > 0) {
+      depth -= 1;
+    } else {
+      if (match[0] === ")") close = match.index;
+      break;
+    }
+  }
+  if (close === -1) return null;
+  let path = markdown.slice(hrefStart, close).trimEnd();
+  const quote = path.at(-1);
+  if (quote === '"' || quote === "'") {
+    const opening = path.lastIndexOf(quote, path.length - 2);
+    if (opening <= 0 || !/[ \t]/.test(path[opening - 1]!)) return null;
+    path = path.slice(0, opening).trimEnd();
+  }
+  if (!path.includes(" ") || !isSpacedAbsoluteFilePath(path)) return null;
+  return { hrefStart, hrefEnd: hrefStart + path.length, end: close + 1 };
+}
+
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
-export function extractMarkdownLinkHrefs(text: string): string[] {
+function scanMarkdownLinkDestinations(
+  text: string,
+  visit: (destination: { hrefStart: number; hrefEnd: number; spaced: boolean }) => void,
+) {
   const markdown = blankCodeBlocks(normalizeLoneCarriageReturns(text));
-  const hrefs: string[] = [];
-  const scanDestination = markdownLinkDestinationScanner(markdown);
+  const bareDestination = markdownLinkDestinationScanner(markdown);
+  const scanDestination = (start: number) => {
+    const destination = bareDestination(start);
+    if (destination) return { ...destination, spaced: false };
+    const spaced = spacedPathDestination(markdown, start);
+    return spaced && { ...spaced, spaced: true };
+  };
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
   const closersByLength = new Map<number, { ends: number[]; next: number }>();
@@ -942,11 +989,42 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
       // A link cannot contain a link, but it can contain an image.
       if (!image) openers.length = 0;
       bracket.lastIndex = destination.end;
-      const href = trimAscii(markdown.slice(destination.hrefStart, destination.hrefEnd));
-      if (href) hrefs.push(href);
+      visit(destination);
     }
   }
+}
+
+export function extractMarkdownLinkHrefs(text: string): string[] {
+  const hrefs: string[] = [];
+  scanMarkdownLinkDestinations(text, ({ hrefStart, hrefEnd }) => {
+    const href = trimAscii(text.slice(hrefStart, hrefEnd));
+    if (href) hrefs.push(href);
+  });
   return hrefs;
+}
+
+/**
+ * Wraps bare link and image destinations that are absolute paths with spaces in `<…>`, so
+ * parsers link them as written. `inserted` holds the offsets of the added characters in the
+ * returned Markdown, for mapping source positions back.
+ */
+export function markdownWithSpacedPathDestinations(text: string): {
+  markdown: string;
+  inserted: number[];
+} {
+  const inserted: number[] = [];
+  if (!text.includes("](")) return { markdown: text, inserted };
+  const parts: string[] = [];
+  let copied = 0;
+  scanMarkdownLinkDestinations(text, ({ hrefStart, hrefEnd, spaced }) => {
+    if (!spaced) return;
+    parts.push(text.slice(copied, hrefStart), "<", text.slice(hrefStart, hrefEnd), ">");
+    inserted.push(hrefStart + inserted.length, hrefEnd + inserted.length + 1);
+    copied = hrefEnd;
+  });
+  if (inserted.length === 0) return { markdown: text, inserted };
+  parts.push(text.slice(copied));
+  return { markdown: parts.join(""), inserted };
 }
 
 export function resolveMarkdownFileLinkTarget(

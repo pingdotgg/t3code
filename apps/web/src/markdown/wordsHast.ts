@@ -14,7 +14,10 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  markdownWithSpacedPathDestinations,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -1262,8 +1265,9 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       ? { skipHtml: true }
       : { escapeHtml: options.escapeHtml }),
   };
-  const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
+  const spaced = markdownWithSpacedPathDestinations(text);
+  const insights = options.insights ? insightSource(spaced.markdown, renderOptions) : null;
+  const source = insights?.source ?? spaced.markdown;
   const tree = insights?.tree ?? parse(source, renderOptions);
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
@@ -1290,7 +1294,14 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
   if (walk.math.size > 0) restoreMath(hast, walk.math);
-  if (insights) restorePositions(hast, insights.toOriginal);
+  if (insights || spaced.inserted.length > 0) {
+    restorePositions(hast, (offset) => {
+      const unwrapped = insights ? insights.toOriginal(offset) : offset;
+      let before = 0;
+      while (before < spaced.inserted.length && spaced.inserted[before]! < unwrapped) before++;
+      return unwrapped - before;
+    });
+  }
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
   if (extensions.inert) makeInert(hast);
   if (extensions.preview) return flattenPreview(hast, extensions.preview);

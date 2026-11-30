@@ -433,6 +433,24 @@ describe("Windows paths in native Markdown", () => {
   });
 });
 
+it("links absolute paths with spaces in native Markdown", async () => {
+  const posix = "/home/user/Synced Folder/Project/Sheet.pdf";
+  const windows = String.raw`C:\My Drive\.t3\a.html`;
+  const native = await parseMarkdown(
+    markdownForNativeRendering(
+      `[Sheet.pdf](${posix}) [a](${windows}) [run](/usr/bin/node server.js)`,
+      ENRICHED_INLINE_FILE_LINK_REGEX,
+    ),
+  );
+  const urls: string[] = [];
+  const collect = (node: { attributes?: { url?: string }; children?: unknown[] }) => {
+    if (node.attributes?.url) urls.push(node.attributes.url);
+    node.children?.forEach((child) => collect(child as typeof node));
+  };
+  collect(native);
+  expect(urls).toEqual([posix, windows]);
+});
+
 it("keeps backslashes in drive paths in mobile Markdown prose", () => {
   const path = String.raw`Saved to C:\Users\me\.t3\_build\shot.png and C:/work\.config.`;
 

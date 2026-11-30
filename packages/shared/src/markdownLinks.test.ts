@@ -4,6 +4,7 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  markdownWithSpacedPathDestinations,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -264,6 +265,66 @@ describe("extractInlineCodeSpans", () => {
   });
 });
 
+// Agents write absolute paths with spaces as bare destinations, which CommonMark ends at the space.
+const SPACED_PATH_LINKS: ReadonlyArray<readonly [string, ReadonlyArray<string>, string]> = [
+  [
+    "[Sheet.pdf](/home/user/Synced Folder/Project/Sheet.pdf)",
+    ["/home/user/Synced Folder/Project/Sheet.pdf"],
+    "[Sheet.pdf](</home/user/Synced Folder/Project/Sheet.pdf>)",
+  ],
+  [
+    String.raw`[a](C:\My Drive\x\a.html) and [b](C:/My Drive/b.md:12)`,
+    [String.raw`C:\My Drive\x\a.html`, "C:/My Drive/b.md:12"],
+    String.raw`[a](<C:\My Drive\x\a.html>) and [b](<C:/My Drive/b.md:12>)`,
+  ],
+  [
+    "[考試](~/線性 代數/考試 一.pdf)",
+    ["~/線性 代數/考試 一.pdf"],
+    "[考試](<~/線性 代數/考試 一.pdf>)",
+  ],
+  [
+    '![plot](/Users/me/My Plots/plot (1).png "Plot") [dir](/Users/me/My Plots/)',
+    ["/Users/me/My Plots/plot (1).png", "/Users/me/My Plots/"],
+    '![plot](</Users/me/My Plots/plot (1).png> "Plot") [dir](</Users/me/My Plots/>)',
+  ],
+  ["[run](/usr/bin/node server.js)", [], "[run](/usr/bin/node server.js)"],
+  ["[a](/home/user/My Folder/a.pdf -v)", [], "[a](/home/user/My Folder/a.pdf -v)"],
+  [
+    "[a](https://x.dev/a b.pdf) [b](docs/My Folder/b.md)",
+    [],
+    "[a](https://x.dev/a b.pdf) [b](docs/My Folder/b.md)",
+  ],
+  ['[a](/x/a.pdf "t") [b](/x/b.pdf)', ["/x/a.pdf", "/x/b.pdf"], '[a](/x/a.pdf "t") [b](/x/b.pdf)'],
+  [
+    "[a](</home/user/My Folder/a.pdf>)",
+    ["/home/user/My Folder/a.pdf"],
+    "[a](</home/user/My Folder/a.pdf>)",
+  ],
+  [
+    "`[a](/home/user/My Folder/a.pdf)`\n\n```\n[b](/home/user/My Folder/b.pdf)\n```",
+    [],
+    "`[a](/home/user/My Folder/a.pdf)`\n\n```\n[b](/home/user/My Folder/b.pdf)\n```",
+  ],
+  ["[a](/home/user/My\nFolder/a.pdf)", [], "[a](/home/user/My\nFolder/a.pdf)"],
+];
+
+describe("markdownWithSpacedPathDestinations", () => {
+  it.each(SPACED_PATH_LINKS)("wraps spaced absolute paths in %j", (markdown, _hrefs, rewritten) => {
+    expect(markdownWithSpacedPathDestinations(markdown).markdown).toBe(rewritten);
+  });
+
+  it("records the offsets of the characters it inserts", () => {
+    expect(markdownWithSpacedPathDestinations("x [a](/Users/me/A B/a.pdf) y").inserted).toEqual([
+      6, 26,
+    ]);
+  });
+
+  it("stays linear on unclosed destinations", () => {
+    const markdown = "[a](/home/user/My Folder ".repeat(20_000);
+    expect(markdownWithSpacedPathDestinations(markdown).markdown).toBe(markdown);
+  });
+});
+
 describe("extractMarkdownLinkHrefs", () => {
   it.each([
     ["[".repeat(32_000), []],
@@ -396,6 +457,10 @@ describe("extractMarkdownLinkHrefs", () => {
     ],
     ["[x](./a\0b.ts)", ["./a\0b.ts"]],
   ])("ends bare destinations only at ASCII whitespace in %j", (markdown, hrefs) => {
+    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+  });
+
+  it.each(SPACED_PATH_LINKS)("reads spaced absolute path destinations in %j", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
 });
