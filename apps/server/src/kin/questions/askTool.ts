@@ -54,6 +54,7 @@ type Target = KinPersonId | { readonly level: "owner" };
 export const refuseAsk = (message: string) =>
   new KinChatError({ reason: "invalid_state", message });
 const denied = (message: string) => new KinChatError({ reason: "not_allowed", message });
+const plain = (words: string) => words.trim().replace(/\.$/, "").toLowerCase();
 const MONEY = "Money goes through money_propose.";
 const missingAsk = () => refuseAsk("No open ask of yours matches; use an id from Waiting.");
 const isChatError = Schema.is(KinChatError);
@@ -250,7 +251,14 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
         to: (yield* personLabel(lead, legacy.personId)) ?? "Unknown person",
         where: "Their chat with you",
         buttons: [],
-        note: (closed.changed ? closed.note : undefined) ?? "Closed " + closed.questionId + ".",
+        note:
+          (closed.changed ? closed.note : undefined) ??
+          (closed.changed &&
+          answer !== undefined &&
+          closed.answer !== null &&
+          plain(closed.answer) !== plain(answer)
+            ? "Closed " + closed.questionId + ": their own message is the answer, not your wording."
+            : "Closed " + closed.questionId + "."),
       };
     }
   }

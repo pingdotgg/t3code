@@ -4942,6 +4942,11 @@ it.effect(
         yield* wakeOn("chief", "dev", devChat, "Keep the van for Friday.");
         const friday = yield* close(shoot.questionId, "Friday");
         assert.isTrue(friday.ok, JSON.stringify(friday.value));
+        // The agent hears its own wording was not what was kept.
+        assert.strictEqual(
+          friday.value.note,
+          `Closed ${shoot.questionId}: their own message is the answer, not your wording.`,
+        );
         assert.strictEqual(
           (yield* questionRow(sql, shoot.questionId)).answer,
           "Friday works for me.",

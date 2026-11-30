@@ -1296,6 +1296,7 @@ export const closeQuestion = Effect.fn("KinQuestions.close")(function* (
     questionId: row.questionId,
     state: input.outcome,
     changed: true,
+    answer,
     ...(note === undefined ? {} : { note }),
   } as const;
 });
