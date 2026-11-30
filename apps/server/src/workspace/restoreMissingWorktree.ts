@@ -197,10 +197,15 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
+    const findProject = () =>
+      projects.getById(thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
-      return yield* taskFolders
+      const { recreated } = yield* taskFolders
         .restore({
           taskFolder,
           branch,
@@ -232,14 +237,15 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
               : new WorktreeRecreateError({ worktreePath, branch, cause }),
           ),
         );
+      if (!recreated) return;
+      const project = yield* findProject();
+      if (project === undefined) return;
+      return { project, worktreePath };
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
     if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
-    const project = yield* projects.getById(thread.projectId).pipe(
-      Effect.map(Option.getOrUndefined),
-      Effect.orElseSucceed(() => undefined),
-    );
+    const project = yield* findProject();
     if (project === undefined) return;
     yield* Effect.logWarning("recreating missing worktree", {
       threadId: thread.id,

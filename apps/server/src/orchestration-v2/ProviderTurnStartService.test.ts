@@ -62,6 +62,12 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import {
+  layerTaskFoldersWithGit,
+  taskFoldersTestProjectId,
+  type TaskFoldersTestState,
+} from "../workspace/TaskFolders.testkit.ts";
 import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.testkit.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -487,6 +493,7 @@ function makeLocalCommandHarness(input: {
   readonly worktreesDir?: string;
   readonly workspaceRoot?: string;
   readonly gitWorkflow?: GitWorkflow.GitWorkflowService["Service"];
+  readonly taskFolders?: TaskFolders.TaskFolders["Service"];
   readonly fileSystem?: FileSystem.FileSystem;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly recreatedBeforeDispatch?: boolean;
@@ -1390,7 +1397,9 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         layerWorktreeLocation(input.worktreesDir),
-        layerNoTaskFolders,
+        input.taskFolders === undefined
+          ? layerNoTaskFolders
+          : Layer.succeed(TaskFolders.TaskFolders, input.taskFolders),
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
           : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
@@ -2213,6 +2222,67 @@ effectIt.effect("runs setup for a worktree a send recreated before dispatch", ()
     expect(runSetup).toHaveBeenCalledWith(expect.objectContaining({ worktreePath }));
     expect(harness.open).toHaveBeenCalledTimes(1);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+effectIt.live(
+  "runs setup when restoring a removed multi-repo task folder and skips it when healthy",
+  () => {
+    const state: TaskFoldersTestState = {
+      workspaceRoot: "/unset",
+      trackedFolders: [],
+      thread: null,
+    };
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-task-restore-setup-" });
+      const workspaceRoot = path.join(root, "multi");
+      const api = path.join(workspaceRoot, "api");
+      yield* fileSystem.makeDirectory(api, { recursive: true });
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.taskFolderSetup", cwd, args });
+      yield* git(api, ["init", "-b", "main"]);
+      yield* git(api, ["config", "user.name", "Test"]);
+      yield* git(api, ["config", "user.email", "test@example.invalid"]);
+      yield* git(api, ["commit", "--allow-empty", "-m", "init"]);
+      state.workspaceRoot = workspaceRoot;
+      state.trackedFolders = [{ path: api, name: "api", discovered: true }];
+      const plan = yield* taskFolders.plan({ projectId: taskFoldersTestProjectId });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "feature/restore",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const runTurn = () => {
+        const runSetup = vi.fn(() => Effect.succeed({ status: "no-script" as const }));
+        const harness = makeLocalCommandHarness({
+          text: "Continue",
+          workspaceRoot,
+          worktreePath: taskFolder.projectPath,
+          fileSystem,
+          gitWorkflow,
+          taskFolders,
+          failReadsAfterRunning: true,
+          runSetup,
+        });
+        return harness.start.pipe(Effect.as(runSetup));
+      };
+      expect(yield* runTurn()).not.toHaveBeenCalled();
+      yield* fileSystem.remove(taskFolder.root, { recursive: true });
+      expect(yield* runTurn()).toHaveBeenCalledWith(
+        expect.objectContaining({ worktreePath: taskFolder.projectPath }),
+      );
+      expect(yield* fileSystem.exists(path.join(taskFolder.projectPath, "api", ".git"))).toBe(true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerTaskFoldersWithGit(state).pipe(Layer.provideMerge(layerRealGit))),
+    );
+  },
 );
 
 effectIt.effect(

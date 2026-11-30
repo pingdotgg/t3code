@@ -202,7 +202,10 @@ export class TaskFolders extends Context.Service<
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
+    }) => Effect.Effect<
+      { readonly recreated: boolean },
+      TaskFolderError | TaskFolderCheckoutBlockedError | E
+    >;
     /** The project's layout commands as its `t3.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -1698,9 +1701,8 @@ const make = Effect.gen(function* () {
       [taskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
       exists,
     );
-    const layout = present.includes(false)
-      ? yield* layoutCommand(taskFolder, "create", projectCommands)
-      : null;
+    let recreated = present.includes(false);
+    const layout = recreated ? yield* layoutCommand(taskFolder, "create", projectCommands) : null;
     if (layout !== null && "refusal" in layout) {
       yield* Effect.logInfo("Restoring plain checkouts in place of the project's worktree layout", {
         root: taskFolder.root,
@@ -1734,6 +1736,7 @@ const make = Effect.gen(function* () {
         .makeDirectory(path.dirname(checkout.worktreePath), { recursive: true })
         .pipe(Effect.mapError(restoreFailed));
       yield* recreate(checkout);
+      recreated = true;
     });
     if (taskFolder.projectIsWorktree) {
       yield* recreateMissing({
@@ -1757,6 +1760,7 @@ const make = Effect.gen(function* () {
     )) {
       yield* recreateMissing(repository);
     }
+    return { recreated };
   });
 
   const layoutCommands: TaskFolders["Service"]["layoutCommands"] = Effect.fn(

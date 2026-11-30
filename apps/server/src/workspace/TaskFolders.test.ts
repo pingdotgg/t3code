@@ -748,12 +748,13 @@ it.live.each([{ linked: false }, { linked: true }])(
         const taskFolders = yield* TaskFolders.TaskFolders;
         yield* fileSystem.remove(taskFolder.root, { recursive: true });
         yield* run(mono, "worktree", "prune");
-        yield* taskFolders.restore({
+        const restored = yield* taskFolders.restore({
           taskFolder,
           branch: "feature",
           projectCommands: "permitted",
           recreate: () => Effect.die("the layout command rebuilds the folder"),
         });
+        assert.isTrue(restored.recreated);
         assert.isTrue(yield* fileSystem.exists(prepared));
 
         yield* taskFolders.remove({
