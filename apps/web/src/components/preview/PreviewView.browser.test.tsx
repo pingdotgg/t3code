@@ -291,53 +291,76 @@ describe("PreviewView", () => {
     },
   );
 
-  it.each([
-    {
-      kind: "screenshot",
-      capture: "Capture screenshot",
-      saved: "Screenshot saved",
-      path: "/artifacts/shot.png",
-      mimeType: "image/png",
-    },
-    {
-      kind: "recording",
-      capture: "Stop recording",
-      saved: "Recording saved",
-      path: "/artifacts/clip.webm",
-      mimeType: "video/webm",
-    },
-  ])("stages a saved $kind in its chat from Attach to chat", async (capture) => {
-    setup();
-    if (capture.kind === "recording") {
+  const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
+    const artifact =
+      kind === "screenshot"
+        ? { id: "shot", path: "/artifacts/shot.png", mimeType: "image/png", sizeBytes }
+        : { id: "clip", path: "/artifacts/clip.webm", mimeType: "video/webm", sizeBytes };
+    if (kind === "recording") {
       mocks.recordingRuntimeTabId = TEST_RUNTIME_TAB_ID;
-      mocks.stopBrowserRecording.mockResolvedValue({
-        path: capture.path,
-        mimeType: capture.mimeType,
-      });
+      mocks.stopBrowserRecording.mockResolvedValue(artifact);
     } else {
-      mocks.captureScreenshot.mockResolvedValue({ path: capture.path, mimeType: capture.mimeType });
+      mocks.captureScreenshot.mockResolvedValue(artifact);
     }
-    const attachFilesToThread = vi.fn((_threadRef: unknown, _files: File[]) => true);
-    const composerRef = { current: { attachFilesToThread } as unknown as ChatComposerHandle };
-    await using _screen = await render(
-      <ComposerHandleContext value={composerRef}>
+    return artifact;
+  };
+
+  const renderWithComposer = (handle: Partial<ChatComposerHandle>) =>
+    render(
+      <ComposerHandleContext value={{ current: handle as ChatComposerHandle }}>
         <ToastProvider timeout={0}>{view()}</ToastProvider>
       </ComposerHandleContext>,
     );
+
+  it.each([
+    { kind: "screenshot", capture: "Capture screenshot", saved: "Screenshot saved" },
+    { kind: "recording", capture: "Stop recording", saved: "Recording saved" },
+  ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
+    setup();
+    const artifact = savedCapture(capture.kind);
+    const attachFilesToThread = vi.fn((_threadRef: unknown, _files: File[]) => true);
+    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
     await userEvent.click(page.getByRole("button", { name: capture.capture }));
     await expect.element(page.getByText(capture.saved)).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
 
     await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
-    expect(mocks.readArtifact).toHaveBeenCalledWith(capture.path);
+    expect(attachmentLimitFor).toHaveBeenCalledWith(TEST_THREAD_REF, {
+      name: artifact.path.slice(11),
+      type: artifact.mimeType,
+    });
+    expect(mocks.readArtifact).toHaveBeenCalledWith(artifact.id, 1024);
     const [threadRef, [file]] = attachFilesToThread.mock.calls[0]!;
     expect(threadRef).toBe(TEST_THREAD_REF);
-    expect(file).toMatchObject({ name: capture.path.slice(11), type: capture.mimeType, size: 3 });
+    expect(file).toMatchObject({ name: artifact.path.slice(11), type: artifact.mimeType, size: 3 });
 
-    attachFilesToThread.mockReturnValue(false);
+    attachmentLimitFor.mockReturnValue(null as never);
     await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+    await expect
+      .element(page.getByText("Open the chat this capture came from and try again."))
+      .toBeVisible();
+    expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a recording over the chat's file limit without reading it", async () => {
+    setup();
+    savedCapture("recording", 2 * 1024 * 1024);
+    const attachFilesToThread = vi.fn(() => true);
+    await using _screen = await renderWithComposer({
+      attachFilesToThread,
+      attachmentLimitFor: () => ({ maxBytes: 1024 * 1024 }),
+    });
+    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+
     await expect.element(page.getByText("Unable to add to chat")).toBeVisible();
+    await expect.element(page.getByText(/clip\.webm.*1 MB/)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Reveal in Finder" })).toBeEnabled();
+    expect(mocks.readArtifact).not.toHaveBeenCalled();
+    expect(attachFilesToThread).not.toHaveBeenCalled();
   });
 
   it("floats in one click while the panel shows a tab that was floated before", async () => {

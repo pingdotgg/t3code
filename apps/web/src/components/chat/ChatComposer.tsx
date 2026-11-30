@@ -53,6 +53,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
@@ -139,6 +140,7 @@ import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
+  classifyComposerAttachmentFile,
   composerOtherFilesForPresentation,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
@@ -339,6 +341,11 @@ export interface ChatComposerHandle {
   addDroppedFiles: (files: File[]) => void;
   /** Stages files only when this composer belongs to `threadRef`; returns whether it does. */
   attachFilesToThread: (threadRef: ScopedThreadRef, files: File[]) => boolean;
+  /** The largest such file `threadRef`'s composer stages, or why it can't; null for another thread. */
+  attachmentLimitFor: (
+    threadRef: ScopedThreadRef,
+    file: Pick<File, "name" | "type">,
+  ) => { readonly maxBytes: number } | { readonly error: string } | null;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
@@ -3450,6 +3457,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
 
+  const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
+    threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
+
   useImperativeHandle(
     composerRef,
     () => ({
@@ -3465,13 +3475,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       attachFilesToThread: (threadRef, files) => {
-        if (threadRef.environmentId !== environmentId || threadRef.threadId !== activeThreadId) {
-          return false;
-        }
+        if (!composerBelongsToThread(threadRef)) return false;
         void addComposerAttachments(files).then((inserted) => {
           if (!inserted) focusComposer();
         });
         return true;
+      },
+      attachmentLimitFor: (threadRef, file) => {
+        if (!composerBelongsToThread(threadRef)) return null;
+        // Images are compressed during intake, so only the app ceiling applies before reading.
+        if (classifyComposerAttachmentFile(file) !== "file") {
+          return { maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES };
+        }
+        return fileStagingLimit === null
+          ? { error: gt("This server does not support file attachments.") }
+          : { maxBytes: fileStagingLimit };
       },
       addDroppedFolders: addComposerFoldersStable,
       hasPendingAttachments: () =>
@@ -3696,6 +3714,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeThread,
       activeThreadId,
       addComposerAttachments,
+      fileStagingLimit,
+      gt,
       addComposerFoldersStable,
       canInsertComposerText,
       foldPastedText,

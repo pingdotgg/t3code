@@ -210,16 +210,18 @@ const layerBrowserSession = Layer.succeed(
   }),
 );
 
-const layerEnvironment = Layer.succeed(
-  DesktopEnvironment.DesktopEnvironment,
-  DesktopEnvironment.DesktopEnvironment.of({
-    browserArtifactsDir: "/tmp/t3/dev/browser-artifacts",
-    dirname: "/tmp/t3/desktop",
-    path: {
-      join: (...parts: ReadonlyArray<string>) => parts.join("/"),
-    },
-  } as DesktopEnvironment.DesktopEnvironment["Service"]),
-);
+const environmentLayer = (browserArtifactsDir = "/tmp/t3/dev/browser-artifacts") =>
+  Layer.succeed(
+    DesktopEnvironment.DesktopEnvironment,
+    DesktopEnvironment.DesktopEnvironment.of({
+      browserArtifactsDir,
+      dirname: "/tmp/t3/desktop",
+      path: {
+        join: (...parts: ReadonlyArray<string>) => parts.join("/"),
+      },
+    } as DesktopEnvironment.DesktopEnvironment["Service"]),
+  );
+const layerEnvironment = environmentLayer();
 
 const layerFileSystem = FileSystem.layerNoop({
   makeDirectory: (path) =>
@@ -232,7 +234,8 @@ const layerFileSystem = FileSystem.layerNoop({
     }),
 });
 
-const managerLayer = (platform: NodeJS.Platform = "darwin") =>
+// A real artifact directory, when given, swaps the stubbed file system for the real one.
+const managerLayer = (platform: NodeJS.Platform = "darwin", artifactDirectory?: string) =>
   PreviewManager.layer.pipe(
     Layer.provideMerge(
       Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
@@ -250,8 +253,10 @@ const managerLayer = (platform: NodeJS.Platform = "darwin") =>
         attachGuest: () => () => {},
       }),
     ),
-    Layer.provideMerge(layerEnvironment),
-    Layer.provideMerge(layerFileSystem),
+    Layer.provideMerge(
+      artifactDirectory === undefined ? layerEnvironment : environmentLayer(artifactDirectory),
+    ),
+    Layer.provideMerge(artifactDirectory === undefined ? layerFileSystem : NodeServices.layer),
     Layer.provideMerge(Path.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
@@ -3815,6 +3820,112 @@ describe("PreviewManager", () => {
           height: expectedCrop.height,
         });
       }),
+    );
+  });
+
+  describe("readArtifact", () => {
+    const withArtifactManager = <A, E>(
+      use: (
+        manager: PreviewManager.PreviewManager["Service"],
+        dir: string,
+        fs: FileSystem.FileSystem,
+      ) => Effect.Effect<A, E, Scope.Scope>,
+    ) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-artifacts-test-" });
+        return yield* Effect.gen(function* () {
+          const manager = yield* PreviewManager.PreviewManager;
+          return yield* use(manager, dir, fs);
+        }).pipe(Effect.provide(managerLayer("darwin", `${dir}/artifacts`)));
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+    const failureOf = <A, E>(effect: Effect.Effect<A, E>) =>
+      Effect.exit(effect).pipe(
+        Effect.map((exit) => {
+          expect(Exit.isFailure(exit)).toBe(true);
+          return Exit.isFailure(exit)
+            ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+            : undefined;
+        }),
+      );
+
+    effectIt.effect("reads saved screenshots and recordings back by id, repeatedly", () =>
+      withArtifactManager((manager) =>
+        Effect.gen(function* () {
+          const recording = yield* manager.saveRecording(
+            "tab_recording",
+            "video/webm",
+            new Uint8Array([1, 2, 3]),
+          );
+          const still = yield* setupStill(manager);
+          const screenshot = yield* still.capture;
+
+          expect(yield* manager.readArtifact(recording.id, 1024)).toEqual(
+            new Uint8Array([1, 2, 3]),
+          );
+          expect(yield* manager.readArtifact(recording.id, 1024)).toEqual(
+            new Uint8Array([1, 2, 3]),
+          );
+          expect(Buffer.from(yield* manager.readArtifact(screenshot.id, 1024)).toString()).toBe(
+            "fresh-png",
+          );
+          expect(yield* failureOf(manager.readArtifact(recording.path, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect("refuses a saved capture replaced by a symlink or another file", () =>
+      withArtifactManager((manager, dir, fs) =>
+        Effect.gen(function* () {
+          const outside = `${dir}/outside`;
+          yield* fs.makeDirectory(outside);
+          yield* fs.writeFileString(`${dir}/secret.txt`, "secret");
+          const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
+          yield* fs.remove(linked.path);
+          yield* fs.symlink(`${dir}/secret.txt`, linked.path);
+          expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toBeDefined();
+
+          const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
+          const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
+          yield* fs.writeFileString(`${outside}/${name}`, "secret");
+          yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
+          yield* fs.symlink(outside, `${dir}/artifacts`);
+          expect(yield* failureOf(manager.readArtifact(moved.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect(
+      "rejects captures over the requested limit or the app ceiling before reading",
+      () =>
+        withArtifactManager((manager, _dir, fs) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array(10),
+            );
+            expect(yield* failureOf(manager.readArtifact(recording.id, 5))).toMatchObject({
+              _tag: "PreviewArtifactTooLargeError",
+              sizeBytes: 10,
+              maxBytes: 5,
+            });
+            expect(yield* manager.readArtifact(recording.id, 10)).toHaveLength(10);
+
+            yield* fs.truncate(recording.path, 50 * 1024 * 1024 + 1);
+            expect(
+              yield* failureOf(manager.readArtifact(recording.id, Number.MAX_SAFE_INTEGER)),
+            ).toMatchObject({
+              _tag: "PreviewArtifactTooLargeError",
+              maxBytes: 50 * 1024 * 1024,
+            });
+          }),
+        ),
     );
   });
 

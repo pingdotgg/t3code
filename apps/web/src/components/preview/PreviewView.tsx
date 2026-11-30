@@ -3,7 +3,11 @@ import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopPreviewAnnotationVoiceConfig } from "@t3tools/contracts";
+import type {
+  DesktopPreviewAnnotationVoiceConfig,
+  DesktopPreviewRecordingArtifact,
+  DesktopPreviewScreenshotArtifact,
+} from "@t3tools/contracts";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   isAtomCommandInterrupted,
@@ -109,8 +113,14 @@ import {
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+
+type SavedCaptureArtifact = Pick<
+  DesktopPreviewScreenshotArtifact | DesktopPreviewRecordingArtifact,
+  "id" | "path" | "mimeType" | "sizeBytes"
+>;
 
 interface Props {
   threadRef: ScopedThreadRef;
@@ -569,27 +579,34 @@ export function PreviewView({
     });
   };
 
+  /** Resolves with why the capture could not be staged, or null once the composer has it. */
   const attachArtifactToChat = async (
     bridge: NonNullable<typeof previewBridge>,
     captureThreadRef: ScopedThreadRef,
-    artifact: { readonly path: string; readonly mimeType: string },
-  ) => {
-    const bytes = await bridge.readArtifact(artifact.path);
+    artifact: SavedCaptureArtifact,
+  ): Promise<string | null> => {
+    const wrongChat = gt("Open the chat this capture came from and try again.");
     const name = artifact.path.split(/[\\/]/).pop() || "capture";
-    const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
-    if (composerRef?.current?.attachFilesToThread(captureThreadRef, [file])) return;
-    toastManager.add({
-      type: "error",
-      title: gt("Unable to add to chat"),
-      description: gt("Open the chat this capture came from and try again."),
+    const limit = composerRef?.current?.attachmentLimitFor(captureThreadRef, {
+      name,
+      type: artifact.mimeType,
     });
+    if (!limit) return wrongChat;
+    if ("error" in limit) return limit.error;
+    // Checked before reading so an oversized recording never crosses IPC.
+    if (artifact.sizeBytes > limit.maxBytes) {
+      return fileAttachmentTooLargeMessage(name, limit.maxBytes, m);
+    }
+    const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
+    const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
+    return composerRef?.current?.attachFilesToThread(captureThreadRef, [file]) ? null : wrongChat;
   };
 
   const showSavedCaptureToast = (
     bridge: NonNullable<typeof previewBridge>,
     captureThreadRef: ScopedThreadRef,
     kind: "screenshot" | "recording",
-    artifact: { readonly path: string; readonly mimeType: string },
+    artifact: SavedCaptureArtifact,
   ) => {
     const savedTitle = kind === "screenshot" ? gt("Screenshot saved") : gt("Recording saved");
     let attaching = false;
@@ -652,9 +669,10 @@ export function PreviewView({
       attaching = true;
       updateCaptureToast();
       void attachArtifactToChat(bridge, captureThreadRef, artifact).then(
-        () => {
+        (failure) => {
           attaching = false;
-          updateCaptureToast();
+          if (failure === null) updateCaptureToast();
+          else updateCaptureToast("error", gt("Unable to add to chat"), failure);
         },
         (error) => {
           attaching = false;
