@@ -763,6 +763,11 @@ it.effect("a question with no safe default is raised once, then waits for its an
       // Its day passes with nothing taken and no turn started.
       assert.strictEqual(yield* settle(orgId, TUE_1930), 0);
       assert.lengthOf(yield* dueEvents(sql, orgId), 0);
+      const between = yield* chats.send(owner, {
+        chatId: chatOf("finance"),
+        body: "Hold it for now.",
+        clientMessageId: "between-cards",
+      });
       // Wednesday 10:30 IST: raised once as a fresh card; the first closes as replaced.
       const morning = Date.UTC(2026, 10, 18, 5);
       assert.strictEqual(yield* settle(orgId, morning), 1);
@@ -770,6 +775,27 @@ it.effect("a question with no safe default is raised once, then waits for its an
       const row = yield* questionRow(sql, questionId);
       assert.strictEqual(row.state, "open");
       assert.isNotNull(row.raiseWidget);
+      // Her words answer the card open now: written before it was raised, they don't, even in a
+      // turn they woke after; written after it, they do.
+      const current = (yield* Questions.readQuestion(KinOrgId.make(orgId), questionId))!;
+      assert.isString(current.widgetId);
+      assert.notStrictEqual(current.widgetId, current.raiseWidgetId);
+      const finance = KinAgentId.make("finance");
+      const early = yield* wake("finance", between);
+      assert.isFalse(
+        yield* Questions.wokenByTheirWords(KinOrgId.make(orgId), finance, early, current),
+      );
+      const late = yield* wake(
+        "finance",
+        yield* chats.send(owner, {
+          chatId: chatOf("finance"),
+          body: "Hold it.",
+          clientMessageId: "after-raise",
+        }),
+      );
+      assert.isTrue(
+        yield* Questions.wokenByTheirWords(KinOrgId.make(orgId), finance, late, current),
+      );
       const open = yield* repo.listOpenWaiting({ orgId, personId: owner.personId });
       assert.deepStrictEqual(
         open.map((item) => [item.widgetId, item.question, item.ask?.default]),

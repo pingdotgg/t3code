@@ -1011,16 +1011,21 @@ const theirWords = Effect.fn("KinQuestions.theirWords")(function* (
   orgId: KinOrgId,
   agentId: KinAgentId,
   wakeupId: string,
-  row: Pick<QuestionRow, "questionId" | "widgetId" | "chatId" | "personId" | "askedAt">,
+  row: Pick<
+    QuestionRow,
+    "questionId" | "widgetId" | "raiseWidgetId" | "chatId" | "personId" | "askedAt"
+  >,
   after?: number,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  // The card open now: a raised card replaced the first, so words before it answer neither.
+  const open = row.raiseWidgetId ?? row.widgetId;
   const [card] =
-    row.widgetId === null
+    open === null
       ? []
       : yield* sql<{ seq: number }>`SELECT m.seq FROM kin_widgets w
           JOIN kin_messages m ON m.org_id = w.org_id AND m.message_id = w.message_id
-          WHERE w.org_id = ${orgId} AND w.widget_id = ${row.widgetId}
+          WHERE w.org_id = ${orgId} AND w.widget_id = ${open}
             AND m.chat_id = ${row.chatId}`;
   // Each Undo of an answer taken from words is its tap's message in this chat (`markRan`).
   const [undone] = yield* sql<{ seq: number | null }>`SELECT MAX(t.seq) AS seq
@@ -1073,13 +1078,15 @@ const dismissedRepeat = Effect.fn("KinQuestions.dismissedRepeat")(function* (
   const rows = yield* sql<{
     questionId: string;
     widgetId: string | null;
+    raiseWidgetId: string | null;
     chatId: KinChatId;
     agentId: KinAgentId;
     askedAt: number;
     closedAt: number;
     intent: string;
     about: string;
-  }>`SELECT question_id AS "questionId", widget_id AS "widgetId", chat_id AS "chatId",
+  }>`SELECT question_id AS "questionId", widget_id AS "widgetId",
+      raise_widget_id AS "raiseWidgetId", chat_id AS "chatId",
       agent_id AS "agentId", asked_at AS "askedAt", closed_at AS "closedAt", intent, about
     FROM kin_questions WHERE org_id = ${input.orgId} AND person_id = ${input.personId}
       AND state = 'dismissed' AND closed_at BETWEEN ${input.now - DISMISSAL_WINDOW_MS} AND ${input.now}
