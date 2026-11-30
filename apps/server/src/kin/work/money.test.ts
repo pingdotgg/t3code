@@ -3876,13 +3876,21 @@ describe("the owner's taps", () => {
         });
         assert.strictEqual(yield* state(), "done");
         const reopen = yield* afterOwner(yield* turn(6, "Put INV-1 back to issued"));
+        const refusal =
+          "Nothing was changed: INV-1 is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.";
         const reopened = yield* Effect.flip(
           LeadWork.update(scope, { sourceEventId: reopen, key: "INV-1", state: "waiting" }),
         );
-        assert.strictEqual(
-          reopened.message,
-          "Nothing was changed: INV-1 is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.",
+        assert.strictEqual(reopened.message, refusal);
+        const drafted = yield* Effect.flip(
+          LeadWork.update(scope, {
+            sourceEventId: reopen,
+            key: "INV-1",
+            amount: "110,000",
+            state: "open",
+          }),
         );
+        assert.strictEqual(drafted.message, refusal);
         assert.strictEqual(yield* state(), "done");
         // The owner's own void stands; the agent can't bring it back either.
         const row = yield* records.get(orgId, "INV-1");
@@ -3915,7 +3923,7 @@ describe("the owner's taps", () => {
         );
         assert.strictEqual(
           refused.message,
-          "Nothing was kept: an agent doesn't keep a suggested expense. The owner or a co-owner keeps it in Money → Bills added → Keep.",
+          "Nothing was changed: an agent doesn't keep a suggested expense. The owner or a co-owner keeps it in Money → Bills added → Keep.",
         );
         const records = yield* KinRecords.KinRecords;
         assert.strictEqual((yield* records.get(orgId, key))?.confirmed, 0);

@@ -2843,8 +2843,7 @@ const make = Effect.gen(function* () {
               message: `${row.key} has ${received} received, so its amount can't be less. ${byOwner ? "Take a payment back first" : "Void a payment with payment_record first"}, then change the amount.`,
             });
         }
-        // Paid or owed follows the balance whenever the amount moves; a state saying otherwise is
-        // refused, while Draft and Void stay the caller's to set.
+        // An explicit Paid or owed state cannot contradict the new balance.
         const balanced = amountChanged && row.paid > 0;
         const owed = balanced ? patch.amount!.minor - row.paid : 0;
         const owing = owedState(def);
@@ -2860,7 +2859,7 @@ const make = Effect.gen(function* () {
                 : `${row.key} would be fully paid at this amount, so it can't be ${stateLabel(def, patch.state ?? "waiting")}. Leave the state out.`,
           });
         const settled =
-          balanced && patch.state === undefined && row.state !== "dropped"
+          balanced && row.state !== "dropped"
             ? owed === 0
               ? def.states.includes("done")
                 ? "done"
@@ -2920,17 +2919,16 @@ const make = Effect.gen(function* () {
             reason: "not_allowed",
             message: settles ? KIN_OWN_REFUSAL.payment : KIN_OWN_REFUSAL.number,
           });
-        // In an agent's turn money is marked received only by the owner's tap on a payment card:
-        // no Paid with money still owed, and no void, restore or reopen with payments that count.
+        // With active payments, an agent can reopen Paid only to the state its amount edit implies.
+        const overridesPaid =
+          row.state === "done" && patch.state !== undefined && patch.state !== settled;
+        const voidingOrRestoring = wanted === "dropped" || row.state === "dropped";
         if (
           writer.actor._tag === "agent" &&
           row.takesPayments === 1 &&
           !isSuggestion(row) &&
           wanted !== row.state &&
-          (wanted === "dropped" ||
-            row.state === "dropped" ||
-            wanted === "done" ||
-            row.state === "done")
+          (voidingOrRestoring || wanted === "done" || overridesPaid)
         ) {
           const total = patch.amount ?? amount;
           const owedNow = total === null ? 0 : total.minor - row.paid;
@@ -2949,9 +2947,8 @@ const make = Effect.gen(function* () {
                 stateLabel(def, "done"),
               ),
             });
-          const voidingOrRestoring = wanted === "dropped" || row.state === "dropped";
           if (
-            (voidingOrRestoring || row.state === "done") &&
+            (voidingOrRestoring || overridesPaid) &&
             (yield* sql`SELECT 1 FROM kin_record_payments WHERE org_id = ${orgId}
               AND record_id = ${row.recordId} AND voided_at IS NULL LIMIT 1`).length > 0
           )
@@ -2994,7 +2991,7 @@ const make = Effect.gen(function* () {
           (yield* mayKeep(orgId, writer));
         if (agentExpense && patch.confirmed === true && isSuggestion(row) && !keeping)
           return yield* invalid(
-            "Nothing was kept: an agent doesn't keep a suggested expense. The owner or a co-owner keeps it in Money → Bills added → Keep.",
+            "Nothing was changed: an agent doesn't keep a suggested expense. The owner or a co-owner keeps it in Money → Bills added → Keep.",
           );
         const unkeeping =
           patch.confirmed === false &&
