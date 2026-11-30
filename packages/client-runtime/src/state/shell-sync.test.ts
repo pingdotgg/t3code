@@ -1887,9 +1887,10 @@ describe("environment shell cold start", () => {
               descriptor: FAMILY_DESCRIPTOR,
             }),
           );
+          const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
           const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
             target: TARGET,
-            state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+            state: supervisorState,
             session: yield* SubscriptionRef.make(Option.none<RpcSession.RpcSession>()),
             openingSession,
             prepared,
@@ -1923,7 +1924,15 @@ describe("environment shell cold start", () => {
             Effect.provideService(Persistence.EnvironmentCacheStore, cache),
             Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
           );
-          return { subscriptions, saved, shellState, releaseLoad, openingSession, client };
+          return {
+            subscriptions,
+            saved,
+            shellState,
+            releaseLoad,
+            openingSession,
+            supervisorState,
+            client,
+          };
         });
 
         // 1. Wrong environmentId on opening session must not publish or cache rows.
@@ -2053,6 +2062,21 @@ describe("environment shell cold start", () => {
           ),
           Stream.runHead,
         );
+        // Late `synchronizing` and `ready` state updates for the already-synchronized session
+        // must not demote `live` back to `synchronizing`.
+        yield* SubscriptionRef.set(cancelled.supervisorState, {
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "connecting" as const,
+          stage: "synchronizing" as const,
+        });
+        yield* TestClock.adjust("1 millis");
+        expect((yield* SubscriptionRef.get(cancelled.shellState)).status).toBe("live");
+        yield* SubscriptionRef.set(cancelled.supervisorState, {
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "connected" as const,
+        });
+        yield* TestClock.adjust("1 millis");
+        expect((yield* SubscriptionRef.get(cancelled.shellState)).status).toBe("live");
       }),
   );
 });

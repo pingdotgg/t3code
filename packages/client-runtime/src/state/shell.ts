@@ -980,7 +980,22 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     Stream.runForEach((connectionState) => {
       switch (connectionProjectionPhase(connectionState)) {
         case "synchronizing":
-          return setSynchronizing;
+          return Effect.gen(function* () {
+            const [waiting, current, active] = yield* Effect.all([
+              Ref.get(awaitingCompletion),
+              SubscriptionRef.get(state),
+              Ref.get(activeSubscription),
+            ]);
+            if (
+              !waiting &&
+              active !== null &&
+              current.status === "live" &&
+              current.commandHistory?.synchronizedSession === active.session
+            ) {
+              return;
+            }
+            yield* setSynchronizing;
+          });
         case "disconnected":
           return setDisconnected;
         case "ready":
