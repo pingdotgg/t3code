@@ -20,7 +20,7 @@ export interface EnvironmentIssueEntry extends IssueListEntry {
 
 interface HeldIssueSlice {
   readonly target: number;
-  readonly rows: ReadonlyArray<{ readonly entry: IssueListEntry; readonly depth: number }>;
+  readonly rows: ReadonlyArray<IssueListEntry>;
 }
 
 /** Rows from every environment that answered, with any continuation pages laid over them. */
@@ -30,7 +30,6 @@ export interface HeldIssuePage {
   readonly answer: IssueListResult;
   readonly entries: ReadonlyArray<IssueListEntry>;
   readonly readEntries: ReadonlyArray<IssueListEntry>;
-  readonly entryDepth: ReadonlyMap<string, number>;
   /** Rows from older slices, removed as their scope is read to the previous depth. */
   readonly fallback: ReadonlyMap<string, HeldIssueSlice>;
   readonly errors: ReadonlyArray<IssueListProjectError>;
@@ -62,7 +61,6 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
     answer,
     entries: answer.entries,
     readEntries: answer.entries,
-    entryDepth: new Map(),
     fallback: new Map(),
     errors: answer.errors,
     moreErrors: [],
@@ -104,16 +102,34 @@ export function holdIssuePages(
   return next;
 }
 
-function entryCursorKey(entry: IssueListEntry): string {
-  return entry.cursorKey ?? `${entry.host.toLowerCase()} ${entry.scope.toLowerCase()}`;
+function entryCursorKeys(
+  entry: IssueListEntry,
+  known: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  if (entry.cursorKey !== undefined) return [entry.cursorKey];
+  const prefix = `${entry.host.toLowerCase()} `;
+  const scope = entry.scope.toLowerCase();
+  const matches = known.filter((key) => {
+    const normalized = key.toLowerCase();
+    if (!normalized.startsWith(prefix)) return false;
+    const binding = normalized.slice(prefix.length);
+    return binding === scope || binding.slice(binding.indexOf("/") + 1) === scope;
+  });
+  return matches.length > 0 ? matches : [`${prefix}${scope}`];
 }
 
 function entriesWithFallback(page: HeldIssuePage): HeldIssuePage {
   if (page.fallback.size === 0) return { ...page, entries: page.readEntries };
   const readKeys = new Set(page.readEntries.map(issueEntryKey));
-  const retained = [...page.fallback.values()].flatMap(({ rows }) =>
-    rows.flatMap(({ entry }) => (readKeys.has(issueEntryKey(entry)) ? [] : [entry])),
-  );
+  const retained = [];
+  for (const { rows } of page.fallback.values()) {
+    for (const entry of rows) {
+      const key = issueEntryKey(entry);
+      if (readKeys.has(key)) continue;
+      readKeys.add(key);
+      retained.push(entry);
+    }
+  }
   return { ...page, entries: mergeIssueListPage(page.readEntries, retained) };
 }
 
@@ -161,37 +177,41 @@ export async function rereadIssuePage(
   load: ReadIssuePage,
 ): Promise<HeldIssuePage> {
   const next = freshIssuePage(page.rereading, page.list);
-  const answered = new Set(next.entries.map(entryCursorKey));
   const failedScopes = new Set(next.errors.flatMap((error) => error.cursorKey ?? []));
   const legacyFailures = new Set(
     next.errors.filter((error) => error.cursorKey === undefined).map((error) => error.projectId),
   );
-  const fallback = new Map<
-    string,
-    { target: number; rows: Array<HeldIssueSlice["rows"][number]> }
-  >();
+  const knownKeys = [
+    ...new Set([
+      ...Object.keys(page.depth),
+      ...Object.keys(page.nextCursors),
+      ...page.fallback.keys(),
+      ...Object.keys(next.nextCursors),
+      ...failedScopes,
+    ]),
+  ];
+  const answered = new Set(
+    next.entries.flatMap((entry) => {
+      const keys = entryCursorKeys(entry, knownKeys);
+      return keys.length === 1 ? keys : [];
+    }),
+  );
+  const fallback = new Map<string, { target: number; rows: IssueListEntry[] }>();
   const target = (key: string) => page.fallback.get(key)?.target ?? page.depth[key] ?? 0;
   for (const key of new Set([...Object.keys(next.nextCursors), ...failedScopes])) {
     if (target(key) > 0) fallback.set(key, { target: target(key), rows: [] });
   }
-  const oldDepth = new Map<string, number>();
-  for (const { rows } of page.fallback.values()) {
-    for (const { entry, depth } of rows) oldDepth.set(issueEntryKey(entry), depth);
-  }
-  for (const entry of page.readEntries) {
-    const key = issueEntryKey(entry);
-    oldDepth.set(key, page.entryDepth.get(key) ?? 0);
-  }
   for (const entry of page.entries) {
-    const key = entryCursorKey(entry);
-    const failedFirstPage =
-      failedScopes.has(key) ||
-      (!(key in next.nextCursors) && !answered.has(key) && legacyFailures.has(entry.projectId));
-    const scope =
-      fallback.get(key) ?? (failedFirstPage ? { target: target(key), rows: [] } : undefined);
-    if (!scope) continue;
-    scope.rows.push({ entry, depth: oldDepth.get(issueEntryKey(entry)) ?? 0 });
-    fallback.set(key, scope);
+    for (const key of entryCursorKeys(entry, knownKeys)) {
+      const failedFirstPage =
+        failedScopes.has(key) ||
+        (!(key in next.nextCursors) && !answered.has(key) && legacyFailures.has(entry.projectId));
+      const scope =
+        fallback.get(key) ?? (failedFirstPage ? { target: target(key), rows: [] } : undefined);
+      if (!scope) continue;
+      scope.rows.push(entry);
+      fallback.set(key, scope);
+    }
   }
   return loadIssuePage(
     entriesWithFallback({ ...next, fallback }),
@@ -201,11 +221,11 @@ export async function rereadIssuePage(
 }
 
 /**
- * Starts one reread per newer first page an environment shows. Only the reread of the first page
- * it shows last is committed, so an older one that answers later cannot overwrite it.
+ * Remembers the first page shown, then rereads loaded scopes when a newer first page arrives.
+ * Only the latest answer for each environment can commit.
  */
 export function createIssuePageRereader() {
-  const latest = new Map<EnvironmentId, IssueListResult>();
+  const latest = new Map<EnvironmentId, { list: string; answer: IssueListResult }>();
   return (
     held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
     load: (
@@ -214,16 +234,25 @@ export function createIssuePageRereader() {
     ) => Promise<IssueListResult | { readonly failure: string }>,
     commit: (environmentId: EnvironmentId, page: HeldIssuePage) => void,
   ) => {
+    for (const environmentId of latest.keys()) {
+      if (!held.has(environmentId)) latest.delete(environmentId);
+    }
     for (const [environmentId, page] of held) {
-      const rereading = page.rereading;
-      if (rereading === null) latest.delete(environmentId);
-      if (rereading === null || latest.get(environmentId) === rereading) continue;
-      latest.set(environmentId, rereading);
-      void rereadIssuePage({ ...page, rereading }, (cursors) => load(environmentId, cursors)).then(
-        (next) => {
-          if (latest.get(environmentId) === rereading) commit(environmentId, next);
-        },
-      );
+      const { list, rereading } = page;
+      const answer = rereading ?? page.answer;
+      const previous = latest.get(environmentId);
+      if (previous?.answer === answer && previous.list === list) continue;
+      const current = { list, answer };
+      latest.set(environmentId, current);
+      if (rereading === null) {
+        commit(environmentId, page);
+      } else {
+        void rereadIssuePage({ ...page, rereading }, (cursors) =>
+          load(environmentId, cursors),
+        ).then((next) => {
+          if (latest.get(environmentId) === current) commit(environmentId, next);
+        });
+      }
     }
   };
 }
@@ -277,21 +306,11 @@ export function continueIssuePage(
     if (!held) continue;
     if (reached >= held.target || !(key in next.nextCursors)) {
       fallback.delete(key);
-    } else {
-      fallback.set(key, {
-        ...held,
-        rows: held.rows.filter((row) => row.depth > reached),
-      });
     }
-  }
-  const entryDepth = new Map(page.entryDepth);
-  for (const entry of next.entries) {
-    entryDepth.set(issueEntryKey(entry), depth[entryCursorKey(entry)] ?? 0);
   }
   return entriesWithFallback({
     ...page,
     readEntries: mergeIssueListPage(page.readEntries, next.entries),
-    entryDepth,
     fallback,
     errors: [...page.answer.errors, ...moreErrors.flatMap((more) => more.errors)],
     moreErrors,

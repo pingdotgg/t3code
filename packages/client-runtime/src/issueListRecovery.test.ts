@@ -1,7 +1,14 @@
 import type { EnvironmentId, IssueListEntry, IssueListResult } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { continueIssuePage, holdIssuePages, loadIssuePage, rereadIssuePage } from "./issueList.ts";
+import {
+  continueIssuePage,
+  createIssuePageRereader,
+  holdIssuePages,
+  loadIssuePage,
+  rereadIssuePage,
+  type HeldIssuePage,
+} from "./issueList.ts";
 
 const environment = "env" as EnvironmentId;
 const api = "github.com acme/api";
@@ -90,17 +97,70 @@ it("keeps a displaced first-page row through a failed reread and removes it on r
   expect(retried.errors).toEqual([teamError]);
 });
 
-it("a late request failure keeps only unread slices and retry finishes the old depth", async () => {
+it("a late request failure keeps rows that could have moved within that scope", async () => {
   const page = continueIssuePage(loaded(), result({ entries: [apiThird] }));
   const refreshed = result({ entries: [apiFirst, teamFirst], nextCursors: cursors });
   const reread = await rereadIssuePage({ ...page, rereading: refreshed }, async (asked) =>
     asked[api] === "a2" ? result({ nextCursors: { [api]: "a3" } }) : { failure: "offline" },
   );
-  expect(reread.entries.map(({ key }) => key)).toEqual(["api-first", "team-first", "api-third"]);
+  expect(reread.entries.map(({ key }) => key)).toEqual([
+    "api-first",
+    "team-first",
+    "api-second",
+    "api-third",
+  ]);
   const retried = await loadIssuePage(reread, reread.nextCursors, async () =>
-    result({ nextCursors: { [api]: "a4" } }),
+    result({ entries: [apiSecond], nextCursors: { [api]: "a4" } }),
   );
-  expect(retried.entries.map(({ key }) => key)).toEqual(["api-first", "team-first"]);
+  expect(retried.entries.map(({ key }) => key)).toEqual(["api-first", "team-first", "api-second"]);
   expect(retried.nextCursors).toEqual({ [api]: "a4" });
   expect(retried.moreFailure).toBeNull();
+});
+
+it.each([false, true])(
+  "reuses legacy account-scoped rows (ambiguous account: %s)",
+  async (ambiguous) => {
+    const { cursorKey: _firstKey, ...first } = teamFirst;
+    const { cursorKey: _secondKey, ...second } = teamSecond;
+    const { cursorKey: _errorKey, ...error } = teamError;
+    const nextCursors = ambiguous
+      ? { [team]: "b2", "linear.app another/eng": "c2" }
+      : { [team]: "b2" };
+    const failedCursor = ambiguous ? { "linear.app another/eng": "c2" } : { [team]: "b2" };
+    const firstPage = result({ entries: [first], nextCursors });
+    const previous = continueIssuePage(
+      holdIssuePages([[environment, firstPage]], new Map()).get(environment)!,
+      result({ entries: [second] }),
+    );
+    const failed = await rereadIssuePage(
+      { ...previous, rereading: result({ entries: [first], nextCursors }) },
+      async () => result({ errors: [error], nextCursors: failedCursor }),
+    );
+    expect(failed.entries.map(({ key }) => key)).toEqual(["team-first", "team-second"]);
+    const recovered = await loadIssuePage(failed, failed.nextCursors, async () => result());
+    expect(recovered.entries.map(({ key }) => key)).toEqual(["team-first"]);
+  },
+);
+
+it("remembers a one-page list before any continuation and keeps it on a failed refresh", async () => {
+  const reread = createIssuePageRereader();
+  const pages = new Map<EnvironmentId, HeldIssuePage>();
+  let resolveRefresh!: (page: HeldIssuePage) => void;
+  const refreshed = new Promise<HeldIssuePage>((resolve) => {
+    resolveRefresh = resolve;
+  });
+  const load = async () => {
+    throw new Error("There is no continuation cursor");
+  };
+  const commit = (id: EnvironmentId, page: HeldIssuePage) => {
+    pages.set(id, page);
+    if (page.errors.length > 0) resolveRefresh(page);
+  };
+  const first = result({ entries: [apiFirst] });
+  reread(holdIssuePages([[environment, first]], pages), load, commit);
+  expect(pages.get(environment)?.entries).toEqual([apiFirst]);
+  const failed = result({ errors: [apiError] });
+  reread(holdIssuePages([[environment, failed]], pages), load, commit);
+  expect((await refreshed).entries).toEqual([apiFirst]);
+  expect(pages.get(environment)?.errors).toEqual([apiError]);
 });

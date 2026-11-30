@@ -260,7 +260,7 @@ export function IssuesPage() {
     };
   };
   const [rereadPages] = useState(createIssuePageRereader);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Remember the first page shown and reread loaded pages when the server sends a newer first page.
   useEffect(() => {
     rereadPages(held, readPage, (environmentId, next) =>
       setPages((current) => new Map(current).set(environmentId, next)),
@@ -277,7 +277,7 @@ export function IssuesPage() {
     const next = await loadIssuePage(page, cursors, (asked) => readPage(environmentId, asked));
     setLoadingMore(null);
     setPages((current) =>
-      current.get(environmentId) === pages.get(environmentId)
+      current.get(environmentId) === pages.get(environmentId) || current.get(environmentId) === page
         ? new Map(current).set(environmentId, next)
         : current,
     );
