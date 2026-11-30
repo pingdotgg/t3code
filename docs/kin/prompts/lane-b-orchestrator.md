@@ -1,6 +1,6 @@
-# Lane B orchestrator: startup prompt
+# Lane B orchestrator: historical startup prompt
 
-For Suraj (`Surajsm60720`). First do the one-time setup below, then paste the prompt into a new Claude Code session (Claude Opus 5.5) opened in the checkout.
+This records the original Lane B kickoff. Do not reuse it as a current brief: it includes the phone-signed approvals work, which was later retired.
 
 ## One-time setup
 

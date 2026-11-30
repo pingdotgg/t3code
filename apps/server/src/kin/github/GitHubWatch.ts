@@ -1,9 +1,11 @@
 import {
   githubWakeHasShell,
+  KinAgentId,
   KinChatError,
   type KinChatId,
   KinEvent,
   KinEventId,
+  KinMessageId,
   KinOrgId,
   type KinGithubTrigger,
   type KinPersonId,
@@ -22,17 +24,20 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../../config.ts";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
+import { KinChatHub } from "../chat/KinChatHub.ts";
+import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { pullRequestAbout } from "../questions/rules.ts";
 import { KinGitHubLogin } from "../connections/GitHubLogin.ts";
 import { KinServer } from "../KinServer.ts";
+import { turnChat } from "../lead/Audience.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { ENGINEERING_DOMAIN, liveLead } from "../lead/orgLeads.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { githubClosed } from "../work/githubEntries.ts";
 import { agentPostKeys, agentPostLines, signed } from "./agentMark.ts";
 import { headKey, receiptOf } from "./boundReview.ts";
-import { UNFINISHED } from "./askedFor.ts";
+import { postedLine, UNFINISHED } from "./askedFor.ts";
 import { AGENT_POSTS_FILE, GH_APP_FOLDER } from "./ghSign.ts";
 import {
   type DecideContext,
@@ -59,6 +64,14 @@ import {
 } from "./githubWatchStore.ts";
 import { gitHubApp } from "./KinGitHubApp.ts";
 import { KinGitHubHook } from "./appHook.ts";
+import {
+  CHECKS_OFFER,
+  checkAuthorLinked,
+  checksAt,
+  checksFollowUp,
+  checksLine,
+  claimChecksOffer,
+} from "./headChecks.ts";
 import { HOUR_MS, MINUTE_MS } from "../durations.ts";
 
 /**
@@ -300,6 +313,9 @@ const decodeMemberships = Schema.decodeUnknownOption(
 );
 const decodeIssue = Schema.decodeUnknownOption(Issue);
 const decodePull = Schema.decodeUnknownOption(Pull);
+const decodeReviewPull = Schema.decodeUnknownOption(
+  Schema.Struct({ ...Pull.fields, user: Schema.optional(Schema.NullOr(Login)) }),
+);
 const decodeOpenIssues = Schema.decodeUnknownOption(Schema.Array(Issue));
 const decodeIssueSearch = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -324,7 +340,13 @@ const decodeOpenPulls = Schema.decodeUnknownOption(
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeEvent = Schema.decodeUnknownEffect(KinEvent);
 
-const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
+export const FAILED = new Set([
+  "failure",
+  "timed_out",
+  "cancelled",
+  "action_required",
+  "startup_failure",
+]);
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 const parsed = (text: string) => {
   const at = Date.parse(text);
@@ -2178,13 +2200,14 @@ export const sendIssueComment = Effect.fn("KinGitHubWatch.sendIssueComment")(
 export const postedResult = (
   sent: Extract<Sent, { _tag: "posted" }>,
   review?: "asked" | "kins" | "outside",
+  checks?: string,
 ) => {
   const asOwner = sent.asOwner ? " as the owner: Kin's GitHub App can't write there" : "";
   return {
     status: "posted" as const,
     url: sent.url,
     next:
-      review === "asked"
+      (review === "asked"
         ? `Posted on the PR${asOwner}. Tell the person who asked, in one or two sentences, what it found, with the link.`
         : review === "kins"
           ? `Posted on the PR${asOwner}. If nothing in it blocks, end with kin_skip; if it blocks, send the owner the one sentence your instructions shape, with the link.`
@@ -2192,7 +2215,10 @@ export const postedResult = (
             ? "Posted on the PR as a comment. Kin tells the owner itself if it blocks; write nothing more."
             : sent.asOwner
               ? "Posted on the PR as the owner: Kin's GitHub App can't write there. Tell the owner in one line with the link, and that it went out as them."
-              : "Posted on the PR. Tell the owner in one line with the link.",
+              : "Posted on the PR. Tell the owner in one line with the link.") +
+      (checks === undefined || review === "outside" || review === "kins"
+        ? ""
+        : ` Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`),
   };
 };
 
@@ -2201,13 +2227,103 @@ export const postedResult = (
  * then told, never a card. Undefined while GitHub isn't connected.
  */
 export const ownerGitHubReview = Effect.fn("KinGitHubWatch.ownerGitHubReview")(function* (
-  lead: { readonly orgId: KinOrgId; readonly agentId: string },
+  lead: { readonly orgId: KinOrgId; readonly agentId: string; readonly wakeupId?: string },
   input: Parameters<typeof sendReview>[1],
   commitId?: string,
 ) {
-  const sent = yield* sendReview(lead, input, commitId);
+  const api = yield* KinGitHubApi;
+  const account = yield* api.connected();
+  if (account === null) return undefined;
+  if (input.body === undefined)
+    return yield* new KinChatError({ reason: "invalid_state", message: "A review needs a body." });
+  const ours = yield* companyRepo(lead.orgId, input.repo);
+  if (ours === undefined)
+    return yield* new KinChatError({
+      reason: "not_allowed",
+      message:
+        "That repo isn't the company's. Ask the owner in chat before posting there, then post with gh in a turn the owner started.",
+    });
+  const repo = ours.repo;
+  const get = (path: string) => api.call({ path });
+  const answer = yield* get(`repos/${repo}/pulls/${input.number}`);
+  const pull =
+    answer.status === 200 && !answer.truncated
+      ? Option.getOrUndefined(decodeReviewPull(answer.body))
+      : undefined;
+  const head = commitId ?? pull?.head.sha;
+  if (!head)
+    return yield* new KinChatError({
+      reason: "unavailable",
+      message: "Kin couldn't read the pull request's head. Nothing was posted.",
+    });
+  const author = pull?.user?.login;
+  const inside =
+    pull?.head.sha === head &&
+    pull.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
+    author !== undefined &&
+    (yield* checkAuthorLinked(lead.orgId, author)) &&
+    (author.toLowerCase() === account.login.toLowerCase() ||
+      (yield* writesTo(get, repo, author)) === true);
+  const checks = yield* checksAt(lead.orgId, repo, head);
+  const line = checksLine(checks, head, inside);
+  const mayOffer = yield* checksFollowUp({ ...lead, repo, headSha: head, checks });
+  const sent = yield* sendReview(lead, { ...input, repo, body: `${input.body}\n\n${line}` }, head);
   if (sent === undefined) return undefined;
-  if (sent._tag === "posted") return postedResult(sent);
+  if (sent._tag === "posted") {
+    const wakeupId = lead.wakeupId;
+    if (wakeupId !== undefined) {
+      const { orgId, agentId } = lead;
+      const reviewedHead = head;
+      yield* Effect.gen(function* () {
+        const chat = yield* turnChat({ orgId, agentId: KinAgentId.make(agentId), wakeupId });
+        if (chat?.asked !== true) return;
+        const chats = yield* Effect.serviceOption(KinChatRepository);
+        if (Option.isNone(chats)) return;
+        const hub = yield* Effect.serviceOption(KinChatHub);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const [ownerChat] = yield* sql<{ chatId: KinChatId }>`SELECT c.chat_id AS "chatId"
+            FROM kin_leads l JOIN kin_chats c ON c.org_id = l.org_id AND c.chat_id = l.owner_chat_id
+            JOIN kin_agents a ON a.org_id = l.org_id AND a.agent_id = l.agent_id
+            WHERE l.org_id = ${orgId} AND l.agent_id = ${agentId} AND c.chat_id = ${chat.chatId}
+              AND c.kind = 'direct' AND c.archived_at IS NULL
+              AND EXISTS (SELECT 1 FROM kin_chat_members m WHERE m.org_id = c.org_id
+                AND m.chat_id = c.chat_id AND m.principal_kind = 'person'
+                AND m.person_id = a.owner_person_id AND m.left_at IS NULL)`;
+            if (ownerChat === undefined) return;
+            const offer = mayOffer && (yield* claimChecksOffer(orgId, repo));
+            const message = yield* chats.value.insertMessage({
+              orgId,
+              chatId: ownerChat.chatId,
+              audience: "chat",
+              messageId: KinMessageId.make(`kin-review-owner:${sent.url}`),
+              author: { _tag: "system" },
+              kind: "system",
+              body: `${postedLine(`${repo}#${input.number}`, reviewedHead, sent.url)}\n\n${line}${offer ? `\n\n${CHECKS_OFFER}` : ""}`,
+              intent: null,
+              mentions: [],
+              replyTo: null,
+              widgetId: null,
+              floorRunId: null,
+              status: "posted",
+              sentBy: null,
+              clientMessageId: null,
+              createdAt: DateTime.formatIso(yield* DateTime.now),
+              editedAt: null,
+            });
+            if (Option.isSome(hub))
+              yield* sql.afterCommit(hub.value.publish({ type: "message.posted", orgId, message }));
+          }),
+        );
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Kin couldn't tell the owner about the review", { error: error._tag }),
+        ),
+      );
+    }
+    return postedResult(sent, undefined, line);
+  }
   return yield* new KinChatError({
     reason: sent._tag === "refused" ? sent.reason : "unavailable",
     message: sent.message,

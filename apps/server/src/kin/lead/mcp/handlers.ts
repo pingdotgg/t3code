@@ -330,7 +330,8 @@ export const handlers = McpToolAccess.toLayer(KinLeadToolkit, {
       if (row === undefined || (row.agentId !== lead.agentId && asked !== row.personId))
         return yield* new KinChatError({
           reason: "not_found",
-          message: "No such open question. Your seat lists the open ones.",
+          message:
+            "No such open question of yours; your seat lists them. A card that asks someone and isn't your question has its own Dismiss for them; a Confirm card has its own Cancel.",
         });
       const services = Option.getOrThrow((yield* KinServer).services);
       const closed = yield* (yield* SqlClient.SqlClient).withTransaction(
@@ -437,7 +438,11 @@ export const handlers = McpToolAccess.toLayer(KinLeadToolkit, {
         const { orgId, wakeupId } = yield* resolveLead(yield* McpInvocationContext).pipe(
           Effect.mapError(() => notRunning),
         );
-        return yield* bridge.value.skip({ ...input, orgId, wakeupId: KinWakeupId.make(wakeupId) });
+        return yield* bridge.value.skip({
+          ...(input.note === undefined ? {} : { note: input.note.slice(0, 280) }),
+          orgId,
+          wakeupId: KinWakeupId.make(wakeupId),
+        });
       },
       Effect.mapError(
         (error) => new KinChatError({ reason: "invalid_state", message: error.message }),

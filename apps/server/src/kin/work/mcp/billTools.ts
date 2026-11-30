@@ -68,7 +68,7 @@ export const KinBillToolkit = turnEventToolkit(
   Tool.make("bill_set", {
     ...shared,
     description:
-      "Set fields on bills not yet kept, only with what the person's own message in this turn says, such as a date for one bill or a category for several. Kin shows each value as theirs on the card they tap to keep. Never a figure you read off a picture, and never from anyone else's words. For paidBy, use who they said paid or is to be repaid, here or in their upload for this batch. Use me for its author. The owner's keep records what the company owes back.",
+      "Set fields on bills not yet kept, only with what the person's own message in this turn says, such as a date for one bill or a category for several. Kin shows each value as theirs on the card they tap to keep. Never a figure you read off a picture, and never from anyone else's words. For paidBy, use who they said paid or is to be repaid, here or in their upload for this batch. Use me for its author. The owner's keep records what the company owes back. Never offer \"reply yes\" for values you suggested: a yes isn't their values. Say they can type the values themselves or use Fix and keep on the bill in Money › Bills added.",
     parameters: Bills.SetInput,
     success: Bills.ReadResult,
   }).annotate(McpSchema.EnabledWhen, enabled),

@@ -110,8 +110,7 @@ const make = Effect.gen(function* () {
           ),
         );
 
-  // T3 revokes sessions in SessionStore; reading its table keeps auth free of Kin hooks,
-  // as ApproverKeys does. Runs before every send. Expired sessions stay: a live socket outlives
+  // Reading SessionStore before every send keeps auth free of Kin hooks. Expired sessions stay: a live socket outlives
   // the session it registered under. A repaired proof key keeps its pushes; the phone
   // re-registers on connect anyway (mobile spec).
   const revoked = revokedBySession(sql, {

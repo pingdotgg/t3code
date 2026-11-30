@@ -2,7 +2,6 @@ import { keyRequestSql } from "../chat/keySent.ts";
 import {
   KinAgentId,
   KinChatError,
-  KinNumberDecimal,
   KinNumberValueInput,
   KinPersonId,
   isKinCurrency,
@@ -30,7 +29,7 @@ import { accessOf } from "../people/KinAccess.ts";
 import { sectionOnFor } from "../shell/KinShell.ts";
 import { sectionOfList, type SectionId } from "../shell/sections.ts";
 import { homeCurrency } from "../work/companyProfile.ts";
-import { KinRecords, requestHashOf } from "../work/KinRecords.ts";
+import { requestHashOf } from "../work/KinRecords.ts";
 import { ownerLevelProgressOf, ownerLevelReceivedByCurrency } from "../work/goals.ts";
 import { parseFields, fieldText } from "../work/lists.ts";
 import { addUp, dayIn, monthOf } from "../work/money.ts";
@@ -587,42 +586,6 @@ export const record = Effect.fn("KinNumbers.record")(
   },
   Effect.catchTags({ SqlError: unavailable, PersistenceSqlError: unavailable }),
 );
-
-const isDecimal = Schema.is(KinNumberDecimal);
-
-/**
- * The owner or a co-owner sets or clears a watched number's limits: a decimal sets one, null
- * clears it, absent leaves it. The number as it then reads.
- */
-export const setLimit = Effect.fn("KinNumbers.setLimit")(function* (
-  person: PersonIdentity,
-  key: string,
-  limits: { readonly above?: string | null; readonly below?: string | null },
-) {
-  const role = yield* accessOf(person.orgId, person.personId);
-  if (role === undefined) return yield* missing;
-  if (!kinOwnerLevel(role))
-    return yield* denied("Only the owner or a co-owner sets a number's limits.");
-  if ([limits.above, limits.below].some((limit) => typeof limit === "string" && !isDecimal(limit)))
-    return yield* invalid("A limit is a plain decimal, such as 1000 or 2.5.");
-  yield* definition({ orgId: person.orgId }, key);
-  yield* (yield* KinRecords).update(
-    person.orgId,
-    {
-      actor: { _tag: "person", personId: person.personId },
-      via: "owner",
-      askedBy: person.personId,
-    },
-    key,
-    {
-      fields: {
-        ...(limits.above === undefined ? {} : { above: limits.above }),
-        ...(limits.below === undefined ? {} : { below: limits.below }),
-      },
-    },
-  );
-  return (yield* list(person, [key])).numbers[0];
-});
 
 export const visibleValueRevision = Effect.fn("KinNumbers.visibleValueRevision")(function* (
   person: PersonIdentity,

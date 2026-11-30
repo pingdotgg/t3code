@@ -73,6 +73,8 @@ export const KinHostTroubleCard = Schema.Struct({
     Schema.Struct({
       connectionId: KinTrimmedText.check(Schema.isMaxLength(200)),
       name: KinTrimmedText.check(Schema.isMaxLength(200)),
+      since: Schema.optionalKey(IsoDateTime),
+      more: Schema.optionalKey(NonNegativeInt),
     }),
   ),
   /** Backups only: whether this computer has a nightly backup set up, so Back up now can run. */
@@ -148,7 +150,7 @@ export function kinTroubleWords(
   ].filter((line) => line !== null);
   if (more.length === 0) return words;
   return {
-    what: words.what,
+    ...words,
     doing: [card.count === 0 && stranded > 0 ? null : words.doing, ...more]
       .filter((line) => line !== null)
       .join(" "),
@@ -167,6 +169,7 @@ interface TroubleWords {
   readonly what: string;
   readonly doing: string | null;
   readonly actions: ReadonlyArray<KinTroubleAction>;
+  readonly actionLabels?: Readonly<Partial<Record<KinTroubleAction, string>>>;
 }
 
 function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleWords {
@@ -226,12 +229,26 @@ function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleW
         doing: card.count === 0 ? null : "Kin keeps trying by itself.",
         actions: ["retry"],
       };
-    case "connection":
+    case "connection": {
+      const connection = card.connection;
+      if (card.agents.length === 0 && connection?.since !== undefined) {
+        const { name, since, more = 0 } = connection;
+        return {
+          what:
+            more === 0
+              ? `${name} stopped being read at ${at(since)}. New mail there isn't reaching Kin; signing it in again usually fixes it.`
+              : `${name} and ${more} other mailbox${more === 1 ? "" : "es"} stopped being read at ${at(since)}. New mail there isn't reaching Kin; signing them in again usually fixes it.`,
+          doing: null,
+          actions: ["open_connection"],
+          actionLabels: { open_connection: KIN_TROUBLE_ACTION_LABELS.sign_in },
+        };
+      }
       return {
         what: `${card.connection?.name ?? "A connection"} needs signing in again, and ${who} needed it.`,
         doing: null,
         actions: ["open_connection"],
       };
+    }
     case "restart":
       return {
         what: `Kin restarted while ${who} was working.`,

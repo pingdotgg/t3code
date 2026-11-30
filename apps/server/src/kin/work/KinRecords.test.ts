@@ -781,10 +781,17 @@ it.effect("record_update changes only named fields, logs each change, and both o
         },
       ],
     })).records[0]!;
-    yield* LeadWork.update(scopeOf(lead), {
-      sourceEventId: "ask-event",
-      key: bill.key,
-      confirmed: true,
+    const refused = yield* Effect.flip(
+      LeadWork.update(scopeOf(lead), {
+        sourceEventId: "ask-event",
+        key: bill.key,
+        confirmed: true,
+      }),
+    );
+    assert.include(refused, {
+      reason: "invalid_state",
+      message:
+        "Nothing was changed: an agent doesn't keep a suggested expense. The owner or a co-owner keeps it in Money → Bills added → Keep.",
     });
     assert.strictEqual((yield* records.get(orgId, bill.key))?.confirmed, 0);
     yield* records.update(orgId, { actor: owner, via: "owner" }, bill.key, { confirmed: true });

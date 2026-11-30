@@ -492,28 +492,26 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
     Effect.gen(function* () {
       const kin = yield* ambermill;
       const { owner, orgId } = kin;
-      yield* kin.turn("finance", kin.chatOf("finance"), "Draft the Acme Hosting bill.");
+      yield* kin.turn("finance", kin.chatOf("finance"), "Draft the Office rent bill.");
       yield* kin.sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
         created_at, definition_json)
       VALUES (${orgId}, 'expenses', 'Expenses', 'EXP', 0, 0, ${JSON.stringify(presetDefinition("expenses", "INR"))})`;
-      const { row: bill } = yield* kin.records.create(
-        orgId,
-        {
-          actor: { _tag: "system" },
-          via: "import",
-        },
-        {
-          list: "expenses",
-          title: "Acme Hosting",
-          state: "open",
-          owner: { _tag: "person", personId: owner.personId },
-          amount: { minor: 450_00, currency: "INR" },
-          dueAt: MON + DAY_MS,
-          fields: { vendor: "Acme Hosting" },
-          originKey: "hosting",
-          confirmed: false,
-        },
-      );
+      const suggestion = yield* callAs("finance", "record_create", {
+        records: [
+          {
+            list: "expenses",
+            title: "Office rent",
+            amount: "INR 450",
+            suggested: true,
+            state: "open",
+            due: "2026-11-17",
+            fields: { vendor: "Office rent" },
+          },
+        ],
+      });
+      assert.isTrue(suggestion.ok, JSON.stringify(suggestion.value));
+      const bill = (yield* kin.records.get(orgId, "EXP-1"))!;
+      assert.strictEqual(bill.confirmed, 0);
       const ownerWrites = {
         actor: { _tag: "person" as const, personId: owner.personId },
         via: "owner" as const,
@@ -527,6 +525,27 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
             { label: "Not now", kind: "no" },
           ],
         });
+      const bank = yield* ensureBankList(orgId, MON);
+      const { row: debit } = yield* kin.records.create(
+        orgId,
+        {
+          actor: { _tag: "system" },
+          via: "import",
+        },
+        {
+          list: bank.id,
+          title: "Office rent",
+          state: "open",
+          owner: { _tag: "person", personId: owner.personId },
+          amount: { minor: 450_00, currency: "INR" },
+          dateAt: MON - DAY_MS,
+          fields: { direction: "debit" },
+          originKey: "hosting-debit",
+        },
+      );
+      const explain = () => callAs("finance", "record_update", { key: debit.key, state: "done" });
+      const beforeExplaining = yield* explain();
+      assert.isFalse(beforeExplaining.ok);
       const offered = yield* askBill("record_bill", bill.key);
       assert.isTrue(offered.ok, JSON.stringify(offered.value));
       const refuseTeammate = Effect.fn("test.refuseTeammate")(function* (widgetId: string) {
@@ -567,24 +586,6 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
         confirmed: 1,
         rev: edited.rev + 1,
       });
-      const bank = yield* ensureBankList(orgId, MON);
-      const { row: debit } = yield* kin.records.create(
-        orgId,
-        {
-          actor: { _tag: "system" },
-          via: "import",
-        },
-        {
-          list: bank.id,
-          title: "Acme Hosting",
-          state: "open",
-          owner: { _tag: "person", personId: owner.personId },
-          amount: { minor: 450_00, currency: "INR" },
-          dateAt: MON - DAY_MS,
-          fields: { direction: "debit" },
-          originKey: "hosting-debit",
-        },
-      );
       const offerPaid = yield* askBill("mark_bill_paid", debit.key);
       assert.isTrue(offerPaid.ok, JSON.stringify(offerPaid.value));
       yield* refuseTeammate(String(offerPaid.value.widgetId));
@@ -626,7 +627,8 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       assert.deepStrictEqual(
         yield* kin.sql<{ recordId: string; relation: string; target: string }>`SELECT
           record_id AS "recordId", relation, target FROM kin_record_links
-          WHERE org_id = ${orgId} AND record_id IN ${kin.sql.in([bill.recordId, debit.recordId])}
+          WHERE org_id = ${orgId} AND kind = 'record'
+            AND record_id IN ${kin.sql.in([bill.recordId, debit.recordId])}
           ORDER BY relation, record_id, target`,
         [
           { recordId: bill.recordId, relation: "evidence", target: debit.recordId },
@@ -637,15 +639,21 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
         card(yield* kin.widget(freshPaid.value.widgetId)).outcome?.title,
         "Marked paid",
       );
+      const explained = yield* explain();
+      assert.isTrue(explained.ok, JSON.stringify(explained.value));
+      assert.strictEqual(
+        beforeExplaining.value.message,
+        `${debit.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then offer kin_ask with record_bill on it and mark_bill_paid on ${debit.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
+      );
       yield* kin.records.update(orgId, ownerWrites, debit.key, { state: "open" });
       yield* kin.records.create(orgId, ownerWrites, {
         list: "expenses",
-        title: "Acme Hosting renewal",
+        title: "Office rent renewal",
         state: "open",
         owner: { _tag: "person", personId: owner.personId },
         amount: { minor: 450_00, currency: "INR" },
         dueAt: MON + DAY_MS,
-        fields: { vendor: "Acme Hosting" },
+        fields: { vendor: "Office rent" },
         originKey: "hosting-renewal",
       });
       const reopened = yield* askBill("mark_bill_paid", debit.key);
@@ -1710,7 +1718,7 @@ it.effect("take the default runs the default's own action; a list is made as pro
 );
 
 // list_define's own card: an owner's or a co-owner's "Create it" makes the list in the tap, with no
-// turn to wake; one ask proposing the list again keeps one proposal and one card.
+// turn to wake; an identical retry keeps one proposal and one card.
 it.effect("a tap on a list proposal's own card makes the list once, for an owner or co-owner", () =>
   Effect.andThen(
     TestClock.setTime(MON),
@@ -1749,8 +1757,7 @@ it.effect("a tap on a list proposal's own card makes the list once, for an owner
         const turn = yield* kin.turn("finance", chatId, `Track ${name} for me`, who);
         const first = yield* define(turn, name, "Note");
         assert.strictEqual(first.value.status, "proposed", JSON.stringify(first.value));
-        // The same list proposed again in that turn, worded differently, is the first proposal.
-        const again = yield* define(turn, name, "Comment");
+        const again = yield* define(turn, name, "Note");
         assert.strictEqual(again.value.proposal, first.value.proposal);
         const stored = yield* proposals(chatId);
         assert.lengthOf(stored, 1);
@@ -1831,8 +1838,7 @@ it.effect("a tap on a team list proposal opens it at Confirm, for an owner or co
         const turn = yield* kin.turn("finance", chatId, `Track ${name} for me`, who);
         const first = yield* define(turn, name, "Note");
         assert.strictEqual(first.value.status, "proposed", JSON.stringify(first.value));
-        // The same list proposed again in that turn, worded differently, is the first proposal.
-        const again = yield* define(turn, name, "Comment");
+        const again = yield* define(turn, name, "Note");
         assert.strictEqual(again.value.proposal, first.value.proposal);
         const stored = yield* proposals(chatId);
         assert.lengthOf(stored, 1);

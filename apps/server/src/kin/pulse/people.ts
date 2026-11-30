@@ -71,6 +71,9 @@ export const viewerIn = Effect.fn("KinPulsePeople.viewer")(function* (
   return { person, viewer };
 });
 
+// Numbers have no screen: their facts still wake the number's keeper and reach agents' reads.
+const NO_SCREEN = ["number_off", "number_stale"];
+
 /**
  * Screens show the consequence, which already says the measure; agents' reads keep it. A sense
  * newer than the client goes only to one that says it reads it.
@@ -79,9 +82,10 @@ export const screenFacts = <F extends KinPulseFact>(
   facts: ReadonlyArray<F>,
   acceptSenses: ReadonlyArray<string> | undefined,
 ) => {
-  const unread = new Set<string>(
-    KIN_PULSE_LATER_SENSES.filter((sense) => !(acceptSenses ?? []).includes(sense)),
-  );
+  const unread = new Set<string>([
+    ...NO_SCREEN,
+    ...KIN_PULSE_LATER_SENSES.filter((sense) => !(acceptSenses ?? []).includes(sense)),
+  ]);
   return facts
     .filter((fact) => !unread.has(fact.sense))
     .map(({ measure: _measure, ...fact }) => fact);

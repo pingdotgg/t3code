@@ -4,7 +4,7 @@ import {
   KinChatId,
   KinMemberId,
   KinMessageId,
-  KinPersonId,
+  type KinPersonId,
   type KinOrgId,
   KinWidgetId,
   KIN_TEXT_LOCALE,
@@ -18,11 +18,13 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { KinChatHub } from "../../chat/KinChatHub.ts";
+import { KinChatService } from "../../chat/KinChatService.ts";
 import { KinChatRepository } from "../../chat/KinChatRepository.ts";
 import { KinFloor } from "../../floor/KinFloor.ts";
 import { ownerOnlyChat } from "../../lead/Audience.ts";
 import { wakeEvent } from "../../lead/ChatWake.ts";
 import { KinEventQueue } from "../../lead/KinEventQueue.ts";
+import { mayActForAgentOwner, ownsAgent } from "../../people/KinAccess.ts";
 import { formatMoney } from "../money.ts";
 import { factsOf, type Settled } from "./statementReading.ts";
 
@@ -92,6 +94,7 @@ export const tellLead = Effect.fn("KinStatements.tellLead")(function* (input: {
   readonly statementId: string;
   readonly widgetId: string | null;
   readonly tap: StatementTap;
+  readonly personId?: KinPersonId;
   readonly outcome: string;
 }) {
   const repo = yield* KinChatRepository;
@@ -106,8 +109,8 @@ export const tellLead = Effect.fn("KinStatements.tellLead")(function* (input: {
     return yield* invalid("The statement's card is gone.");
   const card = found === undefined ? undefined : Option.getOrUndefined(found);
   const [owner] = yield* sql<{
-    personId: string;
-    agentId: string;
+    personId: KinPersonId;
+    agentId: KinAgentId;
     account: string | null;
     reviewJson: string | null;
     pagesJson: string | null;
@@ -117,20 +120,38 @@ export const tellLead = Effect.fn("KinStatements.tellLead")(function* (input: {
     JOIN kin_agents a ON a.org_id = s.org_id AND a.agent_id = s.agent_id
     WHERE s.org_id = ${input.orgId} AND s.statement_id = ${input.statementId}`;
   if (owner === undefined) return yield* invalid("The statement is gone.");
+  const personId = input.personId ?? owner.personId;
+  const anotherOwner = !ownsAgent({ ownerPersonId: owner.personId }, personId);
+  if (anotherOwner && !(yield* mayActForAgentOwner(input.orgId, personId, owner.personId)))
+    return yield* invalid("That person can't answer this statement for this agent.");
   const memberIn = (chatId: string) =>
     sql<{ memberId: string }>`SELECT member_id AS "memberId" FROM kin_chat_members
       WHERE org_id = ${input.orgId} AND chat_id = ${chatId} AND principal_kind = 'person'
-        AND person_id = ${owner.personId} AND left_at IS NULL ORDER BY member_id`;
+        AND person_id = ${personId} AND left_at IS NULL ORDER BY member_id`;
   const shared =
     card !== undefined &&
     !(yield* ownerOnlyChat(
       { orgId: input.orgId, agentId: KinAgentId.make(owner.agentId) },
       card.chatId,
     ));
-  const [own] = yield* sql<{ chatId: string }>`SELECT owner_chat_id AS "chatId" FROM kin_leads
-    WHERE org_id = ${input.orgId} AND agent_id = ${owner.agentId}`;
-  const onCard = card !== undefined && !shared;
-  const target = onCard ? card.chatId : own?.chatId;
+  const onCard = card !== undefined && !shared && !anotherOwner;
+  let target = onCard ? card.chatId : undefined;
+  if (anotherOwner) {
+    const service = yield* Effect.serviceOption(KinChatService);
+    const noPrivateChat = invalid("This agent has no private chat with you.");
+    if (Option.isNone(service)) return yield* noPrivateChat;
+    const direct = yield* service.value.createDirect(
+      { _tag: "person", orgId: input.orgId, personId },
+      { orgId: input.orgId, agentId: owner.agentId },
+    );
+    if (!(yield* ownerOnlyChat({ orgId: input.orgId, agentId: owner.agentId }, direct.chatId)))
+      return yield* noPrivateChat;
+    target = direct.chatId;
+  } else if (target === undefined) {
+    const [own] = yield* sql<{ chatId: KinChatId }>`SELECT owner_chat_id AS "chatId" FROM kin_leads
+      WHERE org_id = ${input.orgId} AND agent_id = ${owner.agentId}`;
+    target = own?.chatId;
+  }
   if (target === undefined || (shared && target === card?.chatId))
     return yield* invalid(
       "The statement's chat is shared now, and its agent has no chat with you alone.",
@@ -156,7 +177,7 @@ export const tellLead = Effect.fn("KinStatements.tellLead")(function* (input: {
     messageId: KinMessageId.make(`kin-statement-tap:${input.statementId}:${input.tap}:${now}`),
     author: {
       _tag: "human",
-      personId: KinPersonId.make(owner.personId),
+      personId,
       memberId: KinMemberId.make(member.memberId),
     },
     kind: "widget_action",

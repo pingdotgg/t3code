@@ -40,9 +40,12 @@ import * as NodeOS from "node:os";
 import packageJson from "../../../package.json" with { type: "json" };
 import { ServerConfig } from "../../config.ts";
 import * as ProcessRunner from "../../processRunner.ts";
-import { ownerPrivateChat } from "../chat/executionNotices.ts";
+import { ownerPrivateChat } from "../chat/ownerPrivateChat.ts";
 import { KinChatHub } from "../chat/KinChatHub.ts";
 import * as Repository from "../chat/KinChatRepository.ts";
+import { KinChatService } from "../chat/KinChatService.ts";
+import { chatShared } from "../chat/sharing.ts";
+import { DAY_MS } from "../durations.ts";
 import * as HostBackup from "../hostBackup.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "../lead/orgLeads.ts";
@@ -89,6 +92,28 @@ const encodeDevRecord = Schema.encodeSync(
     }),
   ),
 );
+
+const mailboxDetail = Schema.fromJsonString(
+  Schema.Struct({
+    connection: KinHostTroubleCard.fields.connection,
+    silent: Schema.optionalKey(Schema.Literal(true)),
+  }),
+);
+const mailboxPrefix = '{"connection":';
+const mailboxPattern = `${mailboxPrefix}%`;
+const decodeMailboxDetail = Schema.decodeUnknownOption(mailboxDetail);
+const encodeMailboxDetail = Schema.encodeSync(mailboxDetail);
+
+type StoppedMailbox = {
+  readonly connectionId: string;
+  readonly name: string;
+  readonly since: number;
+};
+
+type MailboxReport = {
+  readonly orgId: KinOrgId;
+  readonly connections: ReadonlyArray<StoppedMailbox>;
+};
 
 const MB = 1024 ** 2;
 
@@ -193,6 +218,9 @@ export class KinHostCare extends Context.Service<
      * True when the owner has been told of it in a chat only they read.
      */
     readonly failed: (input: TroubleInput) => Effect.Effect<boolean>;
+    // The live layer implements mailbox notices; turn-only stand-ins need not.
+    readonly mailboxStopped?: (input: MailboxReport) => Effect.Effect<void>;
+    readonly mailboxesRead?: (input: { readonly orgId: KinOrgId }) => Effect.Effect<void>;
     /** A turn of `agentId` ran: the notices it proves cleared close, and their held turns run. */
     readonly succeeded: (orgId: KinOrgId, agentId: KinAgentId) => Effect.Effect<void>;
     /** Whether a notice for `cause` is open in the org. */
@@ -254,6 +282,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const repo = yield* Repository.KinChatRepository;
   const hub = yield* Effect.serviceOption(KinChatHub);
+  const chat = yield* Effect.serviceOption(KinChatService);
   const queue = yield* KinEventQueue.KinEventQueue;
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
@@ -528,6 +557,10 @@ const make = Effect.gen(function* () {
       trouble.cause === "space"
         ? usingText(usage, Option.getOrUndefined(yield* readSpace()))
         : undefined;
+    const mailbox = trouble.cause === "connection" && trouble.detail?.startsWith(mailboxPrefix);
+    const connection = mailbox
+      ? Option.getOrUndefined(decodeMailboxDetail(trouble.detail))?.connection
+      : undefined;
     return {
       cause: trouble.cause,
       agents: agents.slice(0, 50).map((agent) => ({
@@ -543,7 +576,11 @@ const make = Effect.gen(function* () {
         ? {}
         : { backupConfigured: trouble.backupConfigured === 1 }),
       ...(trouble.lastGoodAt === null ? {} : { lastGoodAt: trouble.lastGoodAt }),
-      ...(trouble.detail === null ? {} : { detail: trouble.detail }),
+      ...(connection !== undefined
+        ? { connection }
+        : mailbox || trouble.detail === null
+          ? {}
+          : { detail: trouble.detail }),
       ...((counts?.expiring ?? 0) > 0 && trouble.closedAt === null
         ? { expiring: counts!.expiring! }
         : {}),
@@ -586,10 +623,20 @@ const make = Effect.gen(function* () {
   const noticeHeld = (orgId: KinOrgId, personId: KinPersonId) =>
     personHoldNow(orgId, personId).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
-  /** Where the owner is told: a chat only they read, else nowhere (Settings still shows it). */
-  const noticeChat = Effect.fn("KinHostCare.noticeChat")(function* (orgId: KinOrgId) {
+  const noticeChat = Effect.fn("KinHostCare.noticeChat")(function* (
+    orgId: KinOrgId,
+    cause: KinTroubleCause,
+  ) {
     const lead = yield* noticeOwner(orgId);
-    return lead === undefined ? undefined : yield* ownerPrivateChat(sql, orgId, lead.ownerPersonId);
+    if (lead === undefined) return;
+    const existing = yield* ownerPrivateChat(sql, orgId, lead.ownerPersonId);
+    if (existing !== undefined || cause !== "connection" || Option.isNone(chat)) return existing;
+    const direct = yield* chat.value.createDirect(
+      { _tag: "person", orgId, personId: lead.ownerPersonId },
+      { orgId, agentId: lead.agentId },
+    );
+    // createDirect may reuse an existing chat; do not post into it if it is shared.
+    if (direct.archivedAt === null && !(yield* chatShared(sql, direct))) return direct.chatId;
   });
 
   const insertNotice = Effect.fn("KinHostCare.insertNotice")(function* (
@@ -695,7 +742,7 @@ const make = Effect.gen(function* () {
             AND author_kind = 'system' AND status = 'posted' AND widget_id IS NULL
           ORDER BY message_id`;
         if (bare === undefined && body === undefined) return;
-        const chatId = bare?.chatId ?? (yield* noticeChat(orgId));
+        const chatId = bare?.chatId ?? (yield* noticeChat(orgId, trouble.cause));
         if (chatId === undefined) return;
         if (bare === undefined && body !== undefined)
           yield* insertNotice(orgId, chatId, messageId, body, now);
@@ -905,6 +952,79 @@ const make = Effect.gen(function* () {
     );
     if (closed) yield* projectQuietly(orgId, troubleId, false);
   });
+
+  const mailboxStopped = Effect.fn("KinHostCare.mailboxStopped")(
+    function* ({ orgId, connections }: MailboxReport) {
+      const first = connections[0];
+      if (first === undefined) return;
+      const now = yield* Clock.currentTimeMillis;
+      yield* troubleLock.withPermits(1)(
+        Effect.gen(function* () {
+          const recorded = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const [open] = yield* sql<Trouble>`SELECT ${troubleColumns} FROM kin_troubles
+                WHERE org_id = ${orgId} AND cause = 'connection' AND closed_at IS NULL`;
+              const [recent] =
+                open === undefined
+                  ? yield* sql<Trouble>`SELECT ${troubleColumns} FROM kin_troubles
+                      WHERE org_id = ${orgId} AND cause = 'connection' AND detail LIKE ${mailboxPattern}
+                        AND (closed_at > ${now - DAY_MS} OR told_at > ${now - DAY_MS})
+                      ORDER BY closed_at DESC, trouble_id DESC LIMIT 1`
+                  : [];
+              const previous = open ?? recent;
+              const known = Option.getOrUndefined(decodeMailboxDetail(previous?.detail));
+              if (open !== undefined && known?.connection === undefined) return;
+
+              const troubleId = previous?.troubleId ?? (yield* openOrGet(orgId, "connection", now));
+              const silent = recent !== undefined || known?.silent === true;
+              const detail = encodeMailboxDetail({
+                connection: {
+                  connectionId: first.connectionId,
+                  // Keep the JSON inside K207's 600-character detail budget.
+                  name:
+                    first.name
+                      .replace(/\p{Cc}/gu, " ")
+                      .slice(0, 200)
+                      .trim() || "Mailbox",
+                  since: iso(first.since),
+                  more: connections.length - 1,
+                },
+                ...(silent ? { silent: true } : {}),
+              });
+              yield* sql`UPDATE kin_troubles SET detail = ${detail}, closed_at = NULL
+                WHERE org_id = ${orgId} AND trouble_id = ${troubleId}
+                  AND (closed_at IS NOT NULL OR detail IS NOT ${detail})`;
+              if (silent || previous?.toldAt != null) return { troubleId, announce: false };
+              const [posted] = yield* sql`SELECT 1 FROM kin_troubles
+                WHERE org_id = ${orgId} AND cause = 'connection' AND told_at > ${now - DAY_MS} LIMIT 1`;
+              return { troubleId, announce: posted === undefined };
+            }),
+          );
+          if (recorded !== undefined)
+            yield* projectQuietly(orgId, recorded.troubleId, recorded.announce);
+        }),
+      );
+    },
+    Effect.catchCause((cause) => Effect.logWarning("Kin mailbox trouble not recorded", { cause })),
+  );
+
+  const mailboxesRead = Effect.fn("KinHostCare.mailboxesRead")(
+    function* ({ orgId }: { readonly orgId: KinOrgId }) {
+      yield* troubleLock.withPermits(1)(
+        Effect.gen(function* () {
+          const [closed] = yield* sql<{ troubleId: string }>`UPDATE kin_troubles
+            SET closed_at = ${yield* Clock.currentTimeMillis}
+            WHERE org_id = ${orgId} AND cause = 'connection' AND closed_at IS NULL
+              AND detail LIKE ${mailboxPattern}
+              AND NOT EXISTS (SELECT 1 FROM kin_trouble_agents a
+                WHERE a.org_id = kin_troubles.org_id AND a.trouble_id = kin_troubles.trouble_id)
+            RETURNING trouble_id AS "troubleId"`;
+          if (closed !== undefined) yield* projectQuietly(orgId, closed.troubleId, false);
+        }),
+      );
+    },
+    Effect.catchCause((cause) => Effect.logWarning("Kin mailbox trouble not closed", { cause })),
+  );
 
   const succeeded = Effect.fn("KinHostCare.succeeded")(
     function* (orgId: KinOrgId, agentId: KinAgentId) {
@@ -1182,6 +1302,8 @@ const make = Effect.gen(function* () {
     storageRecovered,
     devFullDisk,
     failed,
+    mailboxStopped,
+    mailboxesRead,
     succeeded,
     troubleOpen,
     causeFor,

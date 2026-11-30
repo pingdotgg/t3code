@@ -86,13 +86,12 @@ const runOnHost = Effect.fn("kin.lead.runOnHost")(
     const logLevel = yield* GlobalFlag.LogLevel;
     const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
     const provision = yield* Effect.promise(() => import("../lead/KinLeadProvision.ts"));
-    const retiredActions = yield* Effect.promise(() => import("../approvals/retiredActions.ts"));
     const isRefusal = Schema.is(provision.KinLeadProvisionError);
     const changes = cliChanges();
     const result = yield* run(provision).pipe(
       Effect.tapError((error) => (isRefusal(error) ? Console.error(error.message) : Effect.void)),
       Effect.provide(
-        Layer.merge(provision.layer, retiredActions.hostLayer).pipe(
+        provision.layer.pipe(
           Layer.provideMerge(provision.settingsLayer),
           Layer.provideMerge(EnvironmentAuth.layerRuntime),
           Layer.provide(ServerConfig.layer(config)),
@@ -183,7 +182,7 @@ const createCommand = Command.make("create", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create an agent with a direct chat to its owner, where it posts and starts work; merges still need the owner's signed approval. An org can have many; a re-run with the same name and domain reports the existing agent.",
+    "Create an agent with a direct chat to its owner, where it posts and starts work. An org can have many; a re-run with the same name and domain reports the existing agent.",
   ),
   Command.withHandler((flags) =>
     runOnHost(flags, (provision) =>
@@ -233,7 +232,7 @@ const retireCommand = Command.make("retire", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Retire an agent. Nothing is deleted and `kin lead restore` brings it back; its turns, tasks, timers and approval requests stop now.",
+    "Retire an agent. Nothing is deleted and `kin lead restore` brings it back; its turns, tasks and timers stop now.",
   ),
   Command.withHandler((flags) =>
     runOnHost(flags, (provision) =>

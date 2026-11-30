@@ -46,7 +46,6 @@ import * as KinWatches from "../watches/KinWatches.ts";
 import * as WatchReads from "../watches/readRpcs.ts";
 import { KIN_OWNER_LEVEL } from "../work/teamView.ts";
 import * as KinLevels from "./KinLevels.ts";
-import * as RetiredActions from "../approvals/retiredActions.ts";
 import * as Provision from "./KinLeadProvision.ts";
 import { ownerLevelAgentPage, ownerLevelSetCharacter } from "./agentPage.ts";
 import { seedCharacters } from "./characters.ts";
@@ -54,11 +53,10 @@ import { seedPlaybooks } from "../work/playbookSeeds.ts";
 import * as KinRecords from "../work/KinRecords.ts";
 import { KinLevelGate } from "./LevelGate.ts";
 import * as KinEventQueue from "./KinEventQueue.ts";
-import { RETIRED_ACTION_REASON } from "./Retirement.ts";
 
 const decodeTroubleCard = Schema.decodeUnknownSync(Schema.fromJsonString(KinHostTroubleCard));
 
-const layer = Layer.merge(Provision.layer, RetiredActions.hostLayer).pipe(
+const layer = Provision.layer.pipe(
   Layer.provideMerge(Sqlite.layerMemory),
   Layer.provideMerge(
     ServerSettings.layerTest({
@@ -803,18 +801,6 @@ describe("KinLeadProvision", () => {
           );
         yield* native("sch-on", 1);
         yield* native("sch-off", 0);
-        // Approval requests it raised (one waiting, one approved and not yet run) and one of Ada's.
-        const action = (id: string, agentId: KinAgentId, state: string) =>
-          sql`INSERT INTO kin_pending_actions (action_id, org_id, idempotency_key, kind, target_json,
-              resolved_json, target_digest, nonce, revision, reason, requested_by_agent_id,
-              requested_by_thread_id, provenance_json, required_approvers_json, state, created_at,
-              updated_at, expires_at)
-            VALUES (${id}, ${orgId}, ${id}, 'register_approver_key', '{}', '{"_tag":"none"}', 'digest',
-              'nonce', 0, 'Invented', ${agentId}, 'thread', '{}', '[]', ${state}, 0, 0, ${due})`;
-        yield* action("act-wait", growth.agentId, "awaiting_approval");
-        yield* action("act-ok", growth.agentId, "approved");
-        yield* action("act-ada", ada.agentId, "awaiting_approval");
-
         const state = Effect.gen(function* () {
           return {
             wakeups: yield* sql`SELECT wakeup_id, status, aborted_at IS NOT NULL AS aborted
@@ -824,8 +810,6 @@ describe("KinLeadProvision", () => {
               ORDER BY trigger_id`,
             schedules:
               yield* sql`SELECT task_id, pending_enabled FROM kin_schedules ORDER BY task_id`,
-            actions: yield* sql`SELECT action_id, state, state_reason FROM kin_pending_actions
-              ORDER BY action_id`,
           };
         });
         yield* TestClock.adjust("1 minute");
@@ -834,11 +818,6 @@ describe("KinLeadProvision", () => {
           { event_id: "e-claimed", state: "expired" },
           { event_id: "e-done", state: "done" },
           { event_id: "e-queued", state: "expired" },
-        ];
-        const closedActions = [
-          { action_id: "act-ada", state: "awaiting_approval", state_reason: null },
-          { action_id: "act-ok", state: "voided", state_reason: RETIRED_ACTION_REASON },
-          { action_id: "act-wait", state: "cancelled", state_reason: RETIRED_ACTION_REASON },
         ];
         assert.deepStrictEqual(yield* state, {
           wakeups: [{ wakeup_id: "w-run", status: "running", aborted: 1 }],
@@ -852,7 +831,6 @@ describe("KinLeadProvision", () => {
             { task_id: "sch-off", pending_enabled: null },
             { task_id: "sch-on", pending_enabled: 0 },
           ],
-          actions: closedActions,
         });
 
         // A time zone change meanwhile clears a disabled timer's next run; restore puts it back.
@@ -863,7 +841,7 @@ describe("KinLeadProvision", () => {
         yield* Provision.restoreOnHost(growth.agentId);
         assert.deepStrictEqual(yield* state, {
           wakeups: [{ wakeup_id: "w-run", status: "running", aborted: 1 }],
-          // Expired events and closed requests stay so.
+          // Expired events stay so.
           events: expiredEvents,
           triggers: [
             { trigger_id: "deferral:ada-call:due", enabled: 1, next_run_at: due },
@@ -875,7 +853,6 @@ describe("KinLeadProvision", () => {
             { task_id: "sch-off", pending_enabled: null },
             { task_id: "sch-on", pending_enabled: 1 },
           ],
-          actions: closedActions,
         });
         assert.deepStrictEqual(yield* sql`SELECT COUNT(*) AS n FROM kin_retirement_holds`, [
           { n: 0 },
@@ -895,7 +872,6 @@ describe("KinLeadProvision", () => {
           { task_id: "sch-off", pending_enabled: null },
           { task_id: "sch-on", pending_enabled: 0 },
         ]);
-        assert.deepStrictEqual(held.actions, closedActions);
         assert.deepStrictEqual(
           yield* sql`SELECT kind, target_id FROM kin_retirement_holds ORDER BY kind, target_id`,
           [

@@ -28,10 +28,14 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
 import { KinIdentity, type PersonIdentity } from "../chat/KinIdentity.ts";
@@ -68,6 +72,9 @@ import { KIN_OWN_REFUSAL } from "../people/KinAccess.ts";
 import * as LeadMoney from "./leadMoney.ts";
 import { approvalDedupeKey, approvalEventId } from "../questions/approval.ts";
 import * as LeadWork from "./leadWork.ts";
+import * as RecordReads from "./recordReads.ts";
+import { handlers as workHandlers } from "./mcp/handlers.ts";
+import { KinWorkToolkit } from "./mcp/tools.ts";
 import { typedFields } from "./leadFields.ts";
 import { aboutTotal, addUp, dayIn, financialYearOf, formatMinor, parseAmount } from "./money.ts";
 import { aboutInHome, type RecordedRate } from "./recordedRate.ts";
@@ -84,7 +91,7 @@ import {
 import { KIN_OWNER_LEVEL, viewerOfPeople } from "./teamView.ts";
 import * as OwnerMoney from "./ownerMoney.ts";
 import { weeklyFigures } from "../pulse/weekly.ts";
-import { checkFields, listDef, presetList, proposalFor } from "./registers.ts";
+import { checkFields, defineProposed, listDef, presetList, proposalFor } from "./registers.ts";
 import { ensureBankList } from "./statements/bankList.ts";
 import { waitLine } from "./statements/passwordBudget.ts";
 import * as OwnerMoneyAnswers from "./ownerMoneyAnswers.ts";
@@ -93,7 +100,7 @@ import * as LeadDocuments from "../gendocs/leadDocuments.ts";
 import * as Quotes from "../gendocs/quotes.ts";
 import { endOfDay } from "./recordRows.ts";
 import { moneyOf } from "./projectSpine.ts";
-import { agentPaid, agentTook } from "./agentPayment.testkit.ts";
+import { agentPaid, agentPaymentTap, agentTook } from "./agentPayment.testkit.ts";
 import { SHARED_REFUSAL } from "../lead/Audience.ts";
 import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
 import { withFixtureClock } from "../fixtureClock.testkit.ts";
@@ -145,6 +152,7 @@ const cutJpeg = new Uint8Array([
   0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11,
   0x00, 0x3f, 0x00, 0xd2, 0xcf, 0x20, 0x8a, 0x28,
 ]);
+const decodeCreateInput = Schema.decodeEffect(LeadWork.CreateInput);
 const system = { actor: { _tag: "system" as const }, via: "import" as const };
 
 const scope: McpInvocationScope = {
@@ -1700,6 +1708,85 @@ describe("goals through the tools", () => {
 });
 
 describe("a list proposed again", () => {
+  it.effect("a newer list proposal closes the older card", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const sourceEventId = yield* turn(1, "Track invented dispatches");
+      const elsewhere = yield* LeadMoney.define(scope, {
+        sourceEventId,
+        name: "Dispatches",
+        fields: [{ label: "Pier", type: "text" }],
+      });
+      yield* sql`UPDATE kin_list_proposals SET chat_id = 'other-chat'
+        WHERE org_id = ${orgId} AND proposal_id = ${elsewhere.proposal!}`;
+      const first = yield* LeadMoney.define(scope, {
+        sourceEventId,
+        name: "Dispatches",
+        fields: [{ label: "Dock", type: "text" }],
+      });
+      const newer = yield* LeadMoney.define(scope, {
+        sourceEventId,
+        name: "Dispatches",
+        fields: [{ label: "Bay", type: "text" }],
+      });
+      assert.notStrictEqual(newer.proposal, first.proposal);
+      const oldWidget = cardOf(`kin-list:${first.proposal!}`);
+      const closed = yield* sql<{ closedAt: string | null; text: string }>`SELECT
+        closed_at AS "closedAt", json_extract(state_json, '$.outcome.text') AS text
+        FROM kin_widgets WHERE org_id = ${orgId} AND widget_id = ${oldWidget}`;
+      assert.isNotNull(closed[0]!.closedAt);
+      assert.strictEqual(closed[0]!.text, "Replaced by a newer card.");
+      const [otherChat] = yield* sql<{ closedAt: string | null }>`SELECT closed_at AS "closedAt"
+        FROM kin_widgets WHERE org_id = ${orgId}
+          AND widget_id = ${cardOf(`kin-list:${elsewhere.proposal!}`)}`;
+      assert.isNull(otherChat!.closedAt);
+      const [old] = yield* sql<{ definition: string }>`SELECT definition_json AS definition
+        FROM kin_list_proposals WHERE org_id = ${orgId} AND proposal_id = ${first.proposal!}`;
+      assert.strictEqual(
+        yield* defineProposed({
+          orgId,
+          agentId: lead,
+          proposalId: first.proposal!,
+          definition: old!.definition,
+          now: NOW,
+          by: ownerId,
+        }),
+        "Replaced by a newer card.",
+      );
+      const yes = yield* turn(2, "Yes, use the older proposal");
+      const stale = yield* LeadMoney.define(scope, {
+        sourceEventId: yes,
+        proposal: first.proposal!,
+      }).pipe(Effect.flip);
+      assert.include(stale, { message: "Replaced by a newer card." });
+      assert.isUndefined(yield* listDef(orgId, first.list!));
+      assert.strictEqual(
+        (yield* LeadMoney.define(scope, {
+          sourceEventId: yes,
+          proposal: newer.proposal!,
+        })).status,
+        "defined",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.unwrap(
+          Effect.map(SqlClient.SqlClient, (sql) =>
+            Layer.mock(KinChatService)({
+              closeReplaced: ({ orgId, widgetId, outcome }) =>
+                sql`UPDATE kin_widgets SET closed_at = ${at},
+              state_json = json_set(state_json, '$.outcome', json(${JSON.stringify(outcome)}))
+              WHERE org_id = ${orgId} AND widget_id = ${widgetId}`.pipe(
+                  Effect.asVoid,
+                  Effect.orDie,
+                ),
+            }),
+          ),
+        ).pipe(Layer.provideMerge(layer)),
+      ),
+    ),
+  );
+
   it.effect(
     "after a co-owner's yes is the same proposal and card; after a no it is a new one",
     () =>
@@ -2525,9 +2612,14 @@ describe("invoices", () => {
       const toTake = yield* LeadMoney.payment(scope, takeBack);
       if (!("status" in toTake) || toTake.status !== "proposed")
         return assert.fail("expected a card");
-      assert.deepInclude(yield* LeadMoney.payment(scope, takeBack), {
-        proposal: toTake.proposal,
-      });
+      assert.deepInclude(
+        yield* LeadMoney.payment(scope, { ...takeBack, amount: "40k", paidOn: "2026-11-05" }),
+        {
+          proposal: toTake.proposal,
+          shown: toTake.shown,
+          next: toTake.next,
+        },
+      );
       assert.strictEqual((yield* records.get(orgId, "INV-1"))!.paid, 10_000_000);
       const [takeCard] = yield* sqlPaid<{ state: string }>`SELECT w.state_json AS state
         FROM kin_widgets w JOIN kin_receipt_proposals p ON p.widget_id = w.widget_id
@@ -2706,6 +2798,25 @@ describe("invoices", () => {
         ],
         [10_000_000, [{ minor: 1_800_000, currency: "INR" }]],
       );
+      const movedMonth = yield* LeadMoney.payment(scope, {
+        sourceEventId: overpaid,
+        key: "INV-2",
+        void: settled.paymentId!,
+        paidOn: "2026-10-09",
+      });
+      if (!("status" in movedMonth) || movedMonth.status !== "proposed")
+        return assert.fail("expected a card");
+      yield* agentPaymentTap(orgId, ownerId, movedMonth.proposal);
+      const shiftedMoney = yield* OwnerMoney.money(people, { orgId });
+      assert.deepStrictEqual(
+        [
+          minor(shiftedMoney.received.thisMonth),
+          minor(shiftedMoney.received.lastMonth),
+          shiftedMoney.tdsDeducted?.thisMonth,
+        ],
+        [minor(unsettled.received.thisMonth), 10_000_000, settledMoney.tdsDeducted?.thisMonth],
+      );
+
       // More than is owed records neither part.
       yield* LeadWork.create(scope, {
         sourceEventId: overpaid,
@@ -3433,6 +3544,280 @@ describe("the owner's taps", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  const correctionFixture = Effect.fn("Test.correctionFixture")(function* (paidOn = "2026-11-05") {
+    yield* seed;
+    yield* defined(1, { template: "invoices" });
+    const sourceEventId = yield* turn(3, "Invoice Juniper Cold Chain and Tidewater Freight");
+    yield* LeadWork.create(scope, {
+      sourceEventId,
+      records: ["Juniper Cold Chain", "Tidewater Freight"].map((title) => ({
+        list: "clients",
+        title,
+      })),
+    });
+    yield* LeadWork.create(scope, {
+      sourceEventId,
+      records: ["Original", "Target", "Other client", "Draft"].map((title, i) => ({
+        list: "invoices",
+        title,
+        client: i === 2 ? "Tidewater Freight" : "Juniper Cold Chain",
+        amount: i === 0 ? "100k" : "90k",
+        date: i === 3 ? "2026-10-02" : "2026-10-01",
+      })),
+    });
+    yield* issueAll("INV-1", "INV-2", "INV-3");
+    const first = yield* agentPaid(scope, orgId, ownerId, {
+      sourceEventId,
+      key: "INV-1",
+      amount: "90k",
+      withheld: "10k",
+      received: "USD 1000",
+      paidOn,
+      note: "Invented wire",
+    });
+    const paymentId = first.paymentId ?? assert.fail("expected a cash payment");
+    const records = yield* KinRecords.KinRecords;
+    const read = Effect.fn("Test.correctionInvoice")(function* (key = "INV-1") {
+      return yield* records.detail((yield* records.get(orgId, key))!);
+    });
+    const call = (patch: Partial<Parameters<typeof LeadMoney.payment>[1]>) =>
+      LeadMoney.payment(scope, { sourceEventId, key: "INV-1", void: paymentId, ...patch });
+    const draw = (patch: Parameters<typeof call>[0]) =>
+      call(patch).pipe(
+        Effect.map((one) =>
+          "status" in one && one.status === "proposed" ? one : assert.fail("expected a card"),
+        ),
+      );
+    return { first: { ...first, paymentId }, read, call, draw, records };
+  });
+
+  it.effect("correct a recorded amount and day on one owner card", () =>
+    Effect.gen(function* () {
+      const { first, draw, read } = yield* correctionFixture();
+      const before = yield* read();
+      const number = before.fields?.number;
+      const again = { amount: "80k", paidOn: "2026-10-27" };
+      const drawn = yield* draw(again);
+      assert.deepStrictEqual(yield* draw(again), drawn);
+      assert.deepStrictEqual(yield* read(), before);
+      const sql = yield* SqlClient.SqlClient;
+      const cards = yield* sql<{ state: string }>`SELECT w.state_json AS state
+        FROM kin_widgets w JOIN kin_receipt_proposals p ON p.widget_id = w.widget_id
+        WHERE p.proposal_id = ${drawn.proposal}`;
+      assert.lengthOf(cards, 1);
+      const state = JSON.parse(cards[0]!.state);
+      assert.strictEqual(state.question, "Correct this payment from Juniper Cold Chain?");
+      assert.deepStrictEqual(
+        state.options.map((one: { label: string }) => one.label),
+        ["Confirm", "Cancel"],
+      );
+      assert.deepStrictEqual(drawn.shown, [
+        `Recorded: ₹90,000.00 on Thu, 5 Nov 2026, on ${number}.`,
+        "Correct to: ₹80,000.00 on Tue, 27 Oct 2026.",
+        "This fixes what was recorded. If money was sent back to Juniper Cold Chain, that is a refund, not this.",
+        "The tax withheld on it stays as it is.",
+        "October's and November's money received change with it.",
+      ]);
+      assert.strictEqual(
+        drawn.next,
+        "Nothing is changed yet. Kin put the correction to the owner on one card. Say in one short line that it is there to check and confirm; the payment stays as it is until then.",
+      );
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
+        VALUES ('zoya', ${orgId}, 'zoya', 'Zoya', ${at})`;
+      const tap = (personId: string) => agentPaymentTap(orgId, personId, drawn.proposal);
+      assert.include(yield* Effect.flip(tap("zoya")), {
+        reason: "not_allowed",
+        message: "Only the owner or a co-owner confirms money received.",
+      });
+      assert.deepStrictEqual(yield* read(), before);
+      const tapped = yield* tap(ownerId);
+      if (tapped?._tag !== "corrected") return assert.fail("expected a correction");
+      assert.deepStrictEqual(tapped.outcome, {
+        title: "Corrected",
+        text: `Corrected: ₹80,000.00 on Tue, 27 Oct 2026, on ${number}.`,
+      });
+      const after = yield* read();
+      assert.lengthOf(after.payments!, 3);
+      assert.isNotNull(after.payments!.find((one) => one.paymentId === first.paymentId)!.voidedAt);
+      assert.deepInclude(
+        after.payments!.find((one) => one.paymentId === tapped.paymentId),
+        {
+          corrects: first.paymentId,
+          amount: { minor: 8_000_000, currency: "INR" },
+          received: { minor: 100_000, currency: "USD" },
+          rate: "0.012500",
+          paidOn: "2026-10-27",
+          note: "Invented wire",
+          voidedAt: null,
+        },
+      );
+      assert.deepStrictEqual(
+        after.payments!.find((one) => one.paymentId === first.tdsPaymentId),
+        before.payments!.find((one) => one.paymentId === first.tdsPaymentId),
+      );
+      assert.include(yield* Effect.flip(tap(ownerId)), { reason: "widget_changed" });
+      assert.deepStrictEqual(yield* read(), after);
+      const tds = yield* draw({
+        void: first.tdsPaymentId ?? assert.fail("expected tax withheld"),
+        withheld: "5k",
+      });
+      assert.strictEqual(tds.shown[1], "Correct to: ₹5,000.00.");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each([
+    {
+      paidOn: "2026-10-05",
+      patch: { amount: "80k" },
+      expected: ["October's money received changes with it."],
+    },
+    {
+      paidOn: "2026-09-05",
+      patch: { paidOn: "2026-10-05" },
+      expected: ["September's and October's money received change with it."],
+    },
+    { paidOn: "2026-11-05", patch: { paidOn: "2026-11-06" }, expected: [] },
+  ] as const)(
+    "names the changed months for a correction from $paidOn",
+    ({ paidOn, patch, expected }) =>
+      Effect.gen(function* () {
+        const { draw } = yield* correctionFixture(paidOn);
+        const drawn = yield* draw(patch);
+        assert.deepStrictEqual(
+          drawn.shown.filter((line) => line.includes("money received change")),
+          [...expected],
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("move a correction to an issued invoice for the same client", () =>
+    Effect.gen(function* () {
+      const { first, draw, read } = yield* correctionFixture();
+      const from = yield* read();
+      const to = yield* read("INV-2");
+      const drawn = yield* draw({ key: to.key, note: "Corrected invoice" });
+      assert.deepStrictEqual(drawn.shown, [
+        `Recorded: ₹90,000.00 on Thu, 5 Nov 2026, on ${from.fields?.number}.`,
+        `Correct to: ${to.fields?.number}.`,
+        `${from.fields?.number} will show ₹90,000.00 owed again; ${to.fields?.number} will be settled.`,
+        "The tax withheld on it stays as it is.",
+      ]);
+      const tapped = yield* agentPaymentTap(orgId, ownerId, drawn.proposal);
+      assert.strictEqual(
+        tapped?.outcome.text,
+        `Corrected: ₹90,000.00 on Thu, 5 Nov 2026, on ${to.fields?.number}.`,
+      );
+      const afterFrom = yield* read();
+      const afterTo = yield* read("INV-2");
+      assert.deepStrictEqual([afterFrom.state, afterTo.state], ["waiting", "done"]);
+      assert.deepInclude(afterTo.payments?.[0], {
+        corrects: first.paymentId,
+        note: "Corrected invoice",
+        rate: "0.011111",
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "refuse a correction to another client's invoice, a draft or beyond the target balance",
+    () =>
+      Effect.gen(function* () {
+        const { call, read } = yield* correctionFixture();
+        const before = yield* read();
+        const other = yield* Effect.flip(call({ key: "INV-3" }));
+        assert.strictEqual(
+          other.message,
+          "Nothing was changed: INV-3 is another client's invoice. A payment moves only between one client's invoices.",
+        );
+        assert.include(yield* Effect.flip(call({ key: "INV-4" })), { reason: "invalid_state" });
+        for (const patch of [{ note: "New note" }, { received: "USD 900" }])
+          assert.strictEqual(
+            (yield* Effect.flip(call(patch))).message,
+            "Nothing was changed: change the amount, payment day or invoice to correct it. To take it back, use void alone.",
+          );
+        assert.strictEqual(
+          (yield* Effect.flip(call({ withheld: "5k" }))).message,
+          "Nothing was changed: this is a cash payment. Change amount, not withheld.",
+        );
+        assert.strictEqual(
+          (yield* Effect.flip(call({ key: "INV-2", amount: "90,000.01" }))).message,
+          "That is more than the ₹90,000.00 still owed on INV-2.",
+        );
+        assert.deepStrictEqual(yield* read(), before);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("refuse a correction of a payment from a bank credit, split or whole", () =>
+    Effect.gen(function* () {
+      const { first, call, records } = yield* correctionFixture();
+      const bank = yield* ensureBankList(orgId, NOW);
+      const { row } = yield* records.create(orgId, system, {
+        list: bank.id,
+        originKey: "bank:split",
+        title: "Juniper Cold Chain bank split",
+        owner: { _tag: "person", personId: ownerId },
+        amount: { minor: 9_000_000, currency: "INR" },
+        fields: { direction: "credit" },
+      });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_record_payments SET origin_key = ${`bank-credit:${row.recordId}:split:0`}
+        WHERE org_id = ${orgId} AND payment_id = ${first.paymentId}`;
+      const message = `That payment is one of several from ${row.key}; undo them together from ${row.key}.`;
+      for (const patch of [{}, { amount: "80k" }, { key: "INV-2" }])
+        assert.include(yield* Effect.flip(call(patch)), { reason: "invalid_state", message });
+      yield* sql`UPDATE kin_record_payments SET origin_key = ${`bank-credit:${row.recordId}:w1`}
+        WHERE org_id = ${orgId} AND payment_id = ${first.paymentId}`;
+      const whole =
+        "Nothing was changed: this payment came from a bank credit. Take it back with void alone; the credit is then open to record against the right invoice.";
+      for (const patch of [{ amount: "80k" }, { key: "INV-2" }])
+        assert.include(yield* Effect.flip(call(patch)), {
+          reason: "invalid_state",
+          message: whole,
+        });
+      assert.include(yield* call({}), { status: "proposed" });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("refuse a correction if a target balance moved and let the owner cancel", () =>
+    Effect.gen(function* () {
+      const { draw, read, records } = yield* correctionFixture();
+      const before = yield* read();
+      const drawn = yield* draw({ key: "INV-2" });
+      yield* records.pay(orgId, system, "INV-2", {
+        amount: { minor: 100, currency: "INR" },
+        paidOn: "2026-11-05",
+        originKey: "invented-other-wire",
+      });
+      const changed = yield* read("INV-2");
+      assert.include(yield* Effect.flip(agentPaymentTap(orgId, ownerId, drawn.proposal)), {
+        reason: "conflict",
+      });
+      assert.deepStrictEqual(
+        (yield* agentPaymentTap(orgId, ownerId, drawn.proposal, false))?.outcome,
+        { title: "Not corrected", text: "You said no, so the payment stays as it was." },
+      );
+      assert.deepStrictEqual(yield* read(), before);
+      assert.deepStrictEqual(yield* read("INV-2"), changed);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("roll back the take-back when the correction cannot record its replacement", () =>
+    Effect.gen(function* () {
+      const { draw, read } = yield* correctionFixture();
+      const before = yield* read();
+      const drawn = yield* draw({ amount: "80k" });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER refuse_replacement BEFORE INSERT ON kin_record_payments
+        BEGIN SELECT RAISE(ABORT, 'refused'); END`;
+      yield* Effect.flip(agentPaymentTap(orgId, ownerId, drawn.proposal));
+      assert.deepStrictEqual(yield* read(), before);
+      const [proposal] = yield* sql<{ state: string }>`SELECT state FROM kin_receipt_proposals
+        WHERE org_id = ${orgId} AND proposal_id = ${drawn.proposal}`;
+      assert.strictEqual(proposal?.state, "open");
+      assert.include(drawn.shown, "Correct to: ₹80,000.00.");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("put the same payment to the owner again only once they say it is another", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -3867,15 +4252,66 @@ describe("the owner's taps", () => {
             "Nothing was changed: INV-1 has payments recorded on it, so the owner voids or restores it on the invoice in Money.",
           );
         assert.strictEqual(yield* state(), "waiting");
+        yield* OwnerMoney.recordPayment(people, {
+          orgId,
+          key: "INV-1",
+          amount: { minor: 6_000_000, currency: "INR" },
+          paidOn: "2026-11-06",
+          clientRequestId: "p2",
+        });
+        assert.strictEqual(yield* state(), "done");
+        const reopen = yield* afterOwner(yield* turn(6, "Put INV-1 back to issued"));
+        const refusal =
+          "Nothing was changed: INV-1 is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.";
+        const reopened = yield* Effect.flip(
+          LeadWork.update(scope, { sourceEventId: reopen, key: "INV-1", state: "waiting" }),
+        );
+        assert.strictEqual(reopened.message, refusal);
+        const drafted = yield* Effect.flip(
+          LeadWork.update(scope, {
+            sourceEventId: reopen,
+            key: "INV-1",
+            amount: "110,000",
+            state: "open",
+          }),
+        );
+        assert.strictEqual(drafted.message, refusal);
+        assert.strictEqual(yield* state(), "done");
         // The owner's own void stands; the agent can't bring it back either.
         const row = yield* records.get(orgId, "INV-1");
         yield* OwnerWork.update(people, { orgId, key: "INV-1", rev: row!.rev, state: "dropped" });
-        const back = yield* afterOwner(yield* turn(5, "Unvoid INV-1"));
+        const back = yield* afterOwner(yield* turn(7, "Unvoid INV-1"));
         const restored = yield* Effect.flip(
           LeadDocuments.issue(scope, { sourceEventId: back, entry: "INV-1", unvoid: true }),
         );
         assert.match(restored.message, /^Nothing was changed: INV-1 has payments recorded on it/);
         assert.strictEqual(yield* state(), "dropped");
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "refuse an agent's keep of its own suggested expense, naming where the owner keeps it",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* defined(1, { template: "expenses" });
+        const sourceEventId = yield* turn(3, "Note the estimated travel expense");
+        const made = yield* LeadWork.create(scope, {
+          sourceEventId,
+          records: [
+            { list: "expenses", title: "Invented train fare", amount: "700", suggested: true },
+          ],
+        });
+        const key = made.records[0]!.key;
+        const refused = yield* Effect.flip(
+          LeadWork.update(scope, { sourceEventId, key, confirmed: true }),
+        );
+        assert.strictEqual(
+          refused.message,
+          "Nothing was changed: an agent doesn't keep a suggested expense. The owner or a co-owner keeps it in Money → Bills added → Keep.",
+        );
+        const records = yield* KinRecords.KinRecords;
+        assert.strictEqual((yield* records.get(orgId, key))?.confirmed, 0);
       }).pipe(Effect.provide(layer)),
   );
 
@@ -3990,21 +4426,22 @@ describe("the owner's taps", () => {
         }),
       );
       assert.include(refused.message, "On hand takes a number, such as 12 or 3.5.");
-      yield* LeadWork.create(scope, {
+      const input = {
         sourceEventId: asked,
         records: [
           {
             list: "stock",
             title: "Blue mugs",
-            fields: { onHand: "3", reorderPoint: "10", active: "yes" },
+            fields: { onHand: 1.5, reorderPoint: "10", active: "yes" },
           },
         ],
-      });
+      };
+      yield* LeadWork.create(scope, yield* decodeCreateInput(input));
       const [row] = (yield* LeadWork.query(scope, { list: "stock" })).records;
-      assert.deepStrictEqual(row?.fields, { onHand: 3, reorderPoint: 10, active: true });
+      assert.deepStrictEqual(row?.fields, { onHand: 1.5, reorderPoint: 10, active: true });
       const records = yield* KinRecords.KinRecords;
       const stored = yield* records.get(orgId, row!.key);
-      assert.include(stored!.fieldsJson, '"onHand":"3"');
+      assert.include(stored!.fieldsJson, '"onHand":"1.5"');
       const ownerEdit = OwnerWork.update(people, {
         orgId,
         key: row!.key,
@@ -5487,6 +5924,28 @@ describe("the company profile", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "reading invoices in a company with none answers empty with the note and creates nothing",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* turn(1, "Show invoices");
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO kin_company_profile (org_id, profile_json, rev, updated_at,
+          updated_by_kind, updated_by_id)
+        VALUES (${orgId}, ${yield* newCompanyProfileJson}, 1, 0, 'person', ${ownerId})`;
+        for (const list of ["invoices", "quotes"]) {
+          const result = yield* RecordReads.query(scope, { list });
+          assert.include(result, {
+            total: 0,
+            note: `No ${list} yet: the list is made with the first one.`,
+          });
+          assert.deepStrictEqual(result.records, []);
+          assert.isUndefined(yield* listDef(orgId, list));
+        }
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("records no money for a company created now until its country is chosen", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -5728,6 +6187,117 @@ describe("the company profile", () => {
       yield* OwnerMoney.setCompanyProfile(people, { orgId, rev: yield* rev(), country: null });
       assert.isFalse(yield* countryNeeded(orgId));
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "an owner's invoice create with no country posts the country card once; a teammate's does not",
+    () =>
+      runCountryCards(({ orgId, rhea, cards, sql }) =>
+        Effect.gen(function* () {
+          const agentId = KinAgentId.make("chief");
+          const threadId = ThreadId.make("chief-thread");
+          const thread = { ...scope.thread!, threadId };
+          const toolkit = yield* KinWorkToolkit;
+          const chats = yield* KinChatService;
+          const identity = yield* KinIdentity;
+          yield* sql`INSERT INTO kin_company_profile
+            (org_id, profile_json, rev, updated_at, updated_by_kind, updated_by_id)
+          VALUES (${orgId}, ${yield* newCompanyProfileJson}, 1, 0, 'person', ${rhea.personId})
+          ON CONFLICT(org_id) DO UPDATE SET profile_json = excluded.profile_json`;
+          assert.isTrue(yield* countryNeeded(orgId));
+          const zoya = { _tag: "person" as const, orgId, personId: KinPersonId.make("zoya") };
+          for (const [index, person] of [zoya, rhea].entries()) {
+            const { chatId } = yield* chats.createDirect(person, { orgId, agentId });
+            const [member] = yield* sql<{ id: string }>`SELECT member_id AS id FROM kin_chat_members
+            WHERE org_id = ${orgId} AND chat_id = ${chatId} AND person_id = ${person.personId}`;
+            const wakeupId = `invoice-wake-${index}`;
+            const eventId = `invoice-event-${index}`;
+            const messageId = `invoice-ask-${index}`;
+            yield* sql`UPDATE kin_wakeups SET status = 'completed'
+            WHERE org_id = ${orgId} AND status = 'running'`;
+            yield* sql`UPDATE kin_chats SET last_seq = last_seq + 1
+            WHERE org_id = ${orgId} AND chat_id = ${chatId}`;
+            yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind,
+              author_person_id, author_member_id, author_role, kind, body, mentions_json, status, created_at)
+            SELECT ${messageId}, ${orgId}, ${chatId}, last_seq, 'human', ${person.personId},
+              ${member!.id}, 'member', 'text', 'Invoice Juniper Cold Chain 75.', '[]', 'posted', ${at}
+            FROM kin_chats WHERE org_id = ${orgId} AND chat_id = ${chatId}`;
+            yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, thread_id, model,
+              started_at, status, event_ids, audience)
+            VALUES (${wakeupId}, ${orgId}, ${agentId}, ${threadId}, 'test', 0, 'running',
+              ${JSON.stringify([eventId])}, ${index === 0 ? "shared" : "owner_only"})`;
+            const event = {
+              _tag: "chat.message",
+              orgId,
+              agentId,
+              eventId,
+              receivedAt: at,
+              dedupeKey: null,
+              provenance: { _tag: "human", personId: person.personId, memberId: member!.id },
+              chatId,
+              messageId,
+            };
+            yield* sql`INSERT INTO kin_events (event_id, org_id, agent_id, tag, priority, json,
+              received_at, queued_at, state, wakeup_id)
+            VALUES (${eventId}, ${orgId}, ${agentId}, 'chat.message', 'P0',
+              ${JSON.stringify(event)}, 0, 0, 'claimed', ${wakeupId})`;
+            const call = toolkit
+              .handle("record_create", {
+                sourceEventId: eventId,
+                records: [{ list: "invoices", title: "Invented training", amount: "75" }],
+              })
+              .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+            for (const _ of [1, 2]) {
+              const made = yield* call.pipe(
+                Effect.provideService(McpInvocationContext, { ...scope, thread }),
+                Effect.provideService(KinIdentity, {
+                  ...identity,
+                  resolveAgent: () =>
+                    Effect.succeed({
+                      _tag: "agent",
+                      orgId,
+                      agentId,
+                      threadId,
+                      ownerPersonId: rhea.personId,
+                    }),
+                }),
+                Effect.provide(
+                  Layer.mock(ThreadManagementService)({
+                    getThreadShell: () =>
+                      Effect.succeed({
+                        deletedAt: null,
+                        archivedAt: null,
+                        activeRunId: "fixture",
+                        providerInstanceId: thread.providerInstanceId,
+                        runtimeMode: "full-access",
+                        interactionMode: "default",
+                      } as never),
+                  }),
+                ),
+              );
+              if (index === 1) {
+                assert.deepStrictEqual(made.encodedResult, {
+                  _tag: "KinChatError",
+                  reason: "invalid_state",
+                  message: countryFirstMessage("Rhea", { answeringChooser: true }),
+                });
+                assert.isTrue(made.isFailure);
+              }
+            }
+            assert.deepStrictEqual(
+              (yield* cards).map((card) => card.who),
+              index === 0 ? [] : [rhea.personId],
+            );
+          }
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              HandlersLayer.layer(workHandlers),
+              ServerConfig.layerTest(process.cwd(), { prefix: "kin-country-mcp-" }),
+            ).pipe(Layer.provideMerge(NodeServices.layer)),
+          ),
+        ),
+      ),
   );
 
   it.effect("asks only the owners of an older company without a country, once", () =>

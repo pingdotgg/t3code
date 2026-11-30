@@ -21,6 +21,7 @@ import { type MailArrival, receivedAmong } from "../connections/MailProvider.ts"
 import { normalizeAddress } from "../connections/MailSignals.ts";
 import { MAIL_PRESETS } from "../connections/mailProviders.ts";
 import { DAY_MS, MINUTE_MS } from "../durations.ts";
+import { KinHostCare } from "../host/KinHostCare.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { mailLine } from "../pulse/outside.ts";
 import { sectionOnFor } from "../shell/KinShell.ts";
@@ -117,7 +118,6 @@ const make = Effect.gen(function* () {
       orgId,
       connectionId: input.connectionId,
       mail: arrival,
-      knownBillers: input.rows.billers,
       moneyOn: input.moneyOn,
       now,
     };
@@ -383,6 +383,9 @@ const runtimeLayer = Layer.effectDiscard(
     const repo = yield* Effect.serviceOption(KinChatRepository);
     const hub = yield* Effect.serviceOption(KinChatHub);
     const records = yield* Effect.serviceOption(KinRecords);
+    const care = Option.getOrUndefined(yield* Effect.serviceOption(KinHostCare));
+    const mailboxStopped = care?.mailboxStopped;
+    const mailboxesRead = care?.mailboxesRead;
     const drain =
       Option.isSome(store) && Option.isSome(repo) && Option.isSome(hub) && Option.isSome(records)
         ? (orgId: KinOrgId, now: number, moneyOn: boolean) =>
@@ -395,7 +398,10 @@ const runtimeLayer = Layer.effectDiscard(
               Effect.provideService(KinRecords, records.value),
             )
         : () => Effect.logDebug("Kin bill mail reader services are unavailable");
-    const due = new Map<string, { readonly at: number; readonly failures: number }>();
+    const due = new Map<
+      string,
+      { readonly at: number; readonly failures: number; readonly stoppedSince?: number }
+    >();
     let moneyWasOff = new Set<KinOrgId>();
     let pruned = Number.NEGATIVE_INFINITY;
     yield* ticks.register(
@@ -414,14 +420,17 @@ const runtimeLayer = Layer.effectDiscard(
         );
         // Scheduler maintenance: every org's live mail connections; each read is org-scoped.
         // A person's own mailbox is theirs alone (`turnMailbox.ts`): never read for the company.
-        const rows = yield* sql<{ orgId: string; connectionId: string }>`SELECT org_id AS "orgId",
-            connection_id AS "connectionId" FROM kin_connections
-          WHERE preset IN ${sql.in(MAIL_PRESETS)} AND removed_at IS NULL AND paused_at IS NULL
-            AND state = 'active' AND person_id IS NULL
+        const watched = sql`preset IN ${sql.in(MAIL_PRESETS)} AND removed_at IS NULL
+          AND paused_at IS NULL AND person_id IS NULL`;
+        const rows = yield* sql<{ orgId: KinOrgId; connectionId: string; since: number }>`SELECT
+            org_id AS "orgId", connection_id AS "connectionId", COALESCE(last_ok_at, created_at) AS since
+          FROM kin_connections WHERE ${watched} AND state = 'active'
           ORDER BY org_id, created_at, connection_id`.pipe(NodeSqliteClient.readOnly);
         const companies = new Map<KinOrgId, { moneyOn: boolean; billWorkDue: boolean } | null>();
-        for (const { orgId, connectionId } of rows) {
-          const company = KinOrgId.make(orgId);
+        const active = new Set<string>();
+        for (const { orgId: company, connectionId, since } of rows) {
+          const key = `${company}\0${connectionId}`;
+          active.add(key);
           let scan = companies.get(company);
           if (scan === undefined) {
             scan = yield* sectionOnFor(company, "money").pipe(
@@ -432,7 +441,7 @@ const runtimeLayer = Layer.effectDiscard(
               })),
               Effect.catch((cause) =>
                 Effect.logWarning("Kin couldn't read a company's Money setting", {
-                  orgId,
+                  orgId: company,
                   cause,
                 }).pipe(Effect.as(null)),
               ),
@@ -440,11 +449,24 @@ const runtimeLayer = Layer.effectDiscard(
             companies.set(company, scan);
           }
           if (scan === null) continue;
-          const key = `${orgId}\0${connectionId}`;
           const next = due.get(key);
           if (next !== undefined && now < next.at) continue;
           const exit = yield* Effect.exit(feed.read(company, connectionId, scan.moneyOn));
           if (Exit.isSuccess(exit)) {
+            if (!exit.value.off)
+              // Five minutes limits writes, not when a mailbox is considered stopped.
+              yield* sql`UPDATE kin_connections SET last_ok_at = ${now}
+                WHERE org_id = ${company} AND connection_id = ${connectionId}
+                  AND ${watched} AND state = 'active'
+                  AND (last_ok_at IS NULL OR last_ok_at < ${now - 5 * MINUTE_MS})`.pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Kin couldn't record a mailbox's good read", {
+                    orgId: company,
+                    connectionId,
+                    cause,
+                  }),
+                ),
+              );
             scan.billWorkDue = true;
             due.set(key, {
               at: now + (exit.value.more ? 0 : FEED_EVERY_MS),
@@ -453,17 +475,60 @@ const runtimeLayer = Layer.effectDiscard(
             continue;
           }
           const failures = (next?.failures ?? 0) + 1;
+          const stoppedSince =
+            next?.stoppedSince ?? (now - since >= BACK_OFF_MAX_MS ? since : undefined);
           due.set(key, {
             at: now + Math.min(BACK_OFF_MAX_MS, FEED_EVERY_MS * 2 ** failures),
             failures,
+            ...(stoppedSince === undefined ? {} : { stoppedSince }),
           });
           yield* Effect.logWarning("Kin couldn't read a mailbox's new mail", {
-            orgId,
+            orgId: company,
             connectionId,
             failures,
             cause: exit.cause,
           });
         }
+        if (mailboxStopped !== undefined && mailboxesRead !== undefined) {
+          // Recheck eligibility after I/O: a read can lose sign-in, or the owner can pause it.
+          const health = yield* sql<{
+            orgId: KinOrgId;
+            connectionId: string | null;
+            name: string;
+            state: string;
+            since: number;
+          }>`SELECT org_id AS "orgId", connection_id AS "connectionId", label AS name, state,
+                updated_at AS since, created_at
+              FROM kin_connections WHERE ${watched} AND state IN ('active', 'needs_sign_in')
+            UNION ALL
+            SELECT org_id, NULL, '', '', 0, 0 FROM kin_troubles
+              WHERE cause = 'connection' AND closed_at IS NULL
+            ORDER BY "orgId", created_at, "connectionId"`.pipe(NodeSqliteClient.readOnly);
+          const stopped = new Map<
+            KinOrgId,
+            Array<{ connectionId: string; name: string; since: number }>
+          >();
+          for (const { orgId, connectionId, name, state, since } of health) {
+            if (connectionId === null) {
+              if (!stopped.has(orgId)) stopped.set(orgId, []);
+              continue;
+            }
+            const key = `${orgId}\0${connectionId}`;
+            const signedOut = state === "needs_sign_in";
+            if (signedOut) active.delete(key);
+            const stoppedSince = signedOut ? since : due.get(key)?.stoppedSince;
+            if (stoppedSince === undefined) continue;
+            const mailbox = { connectionId, name, since: stoppedSince };
+            const mailboxes = stopped.get(orgId);
+            if (mailboxes === undefined) stopped.set(orgId, [mailbox]);
+            else mailboxes.push(mailbox);
+          }
+          for (const [orgId, connections] of stopped) {
+            if (connections.length > 0) yield* mailboxStopped({ orgId, connections });
+            else if (companies.get(orgId) !== null) yield* mailboxesRead({ orgId });
+          }
+        }
+        for (const key of due.keys()) if (!active.has(key)) due.delete(key);
         const moneyOff = new Set<KinOrgId>();
         for (const [company, scan] of companies) {
           if (scan === null) {

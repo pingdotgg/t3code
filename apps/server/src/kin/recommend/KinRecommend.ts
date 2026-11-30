@@ -287,7 +287,7 @@ const rowOf = Effect.fn("KinRecommend.rowOf")(function* (ctx: RuleContext, row: 
               askAgain,
             );
     case "stale":
-      return shown(`Nothing changed on ${decided}: it no longer applied when you tapped.`);
+      return shown(`Nothing changed on ${decided}: it no longer applied when answered.`);
     case "done":
       return row.change === undefined
         ? shown(`Done ${decided}.`)
@@ -304,7 +304,7 @@ const doneNow = Effect.fn("KinRecommend.doneNow")(function* (
 ) {
   switch (change.kind) {
     case "bank_sender":
-      return shown(`Done ${decided}: you approved ${change.address}.`);
+      return shown(`Done ${decided}: ${change.address} was approved.`);
     case "lead_access": {
       const { personName: person, agentName: agent } = change;
       // Who can message an agent is changed in one place, its page; the row only points there.

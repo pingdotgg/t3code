@@ -20,8 +20,8 @@ export interface KinCanvasInsets {
   readonly left: number;
 }
 
-export const KIN_CANVAS_MIN_SCALE = 0.08;
-export const KIN_CANVAS_MAX_SCALE = 2.5;
+const KIN_CANVAS_MIN_SCALE = 0.08;
+const KIN_CANVAS_MAX_SCALE = 2.5;
 const NO_INSETS: KinCanvasInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** A card's width in canvas units, which the closest zooms measure against the screen. */

@@ -1,6 +1,5 @@
 import { assert, it } from "@effect/vitest";
 import {
-  KinActionId,
   KinAgentId,
   KinChatId,
   KinMemberId,
@@ -15,12 +14,9 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ApproverKeys } from "../approvals/ApproverKeys.ts";
-import { KinPendingActions, type ActionRef } from "../approvals/PendingActions.ts";
 import { KinChatHub, type KinChatHubEvent } from "../chat/KinChatHub.ts";
 import * as Dispatch from "./KinPushDispatch.ts";
 import { KinPushSender, type KinPushNotification } from "./KinPushSender.ts";
@@ -96,19 +92,14 @@ const presence = (on: boolean, wakeupId: string | null = null): KinChatHubEvent 
 const dispatching = Effect.gen(function* () {
   const events = yield* Queue.unbounded<KinChatHubEvent>();
   const asked = yield* Queue.unbounded<KinPushNotification>();
-  const keyChanges = yield* PubSub.unbounded<void>();
-  const actionChanges = yield* PubSub.unbounded<ActionRef>();
   const settled = yield* Queue.unbounded<KinPushSettled>();
   const layer = Dispatch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(KinChatHub)({ subscribeAll: Effect.succeed(Stream.fromQueue(events)) }),
-        Layer.mock(ApproverKeys)({ changes: PubSub.subscribe(keyChanges) }),
-        Layer.mock(KinPendingActions)({ changes: PubSub.subscribe(actionChanges) }),
         Layer.mock(KinPushSender)({
           status: "ready",
           statusFor: () => "ready",
-          flushKeyPushes: Effect.succeed(0),
           settle: (_, what) => Queue.offer(settled, what).pipe(Effect.asVoid),
           notify: (notification) =>
             Queue.offer(asked, notification).pipe(
@@ -122,7 +113,7 @@ const dispatching = Effect.gen(function* () {
       ),
     ),
   );
-  return { events, asked, settled, actionChanges, layer };
+  return { events, asked, settled, layer };
 });
 
 it.effect("a turn's card is sent when its turn ends, though its line went on to the next", () =>
@@ -221,7 +212,7 @@ it.effect("a trouble card rings once, by its message: its count going up rings n
 
 it.effect("each commit that settles something asks to withdraw just what it settled", () =>
   Effect.gen(function* () {
-    const { events, settled, actionChanges, layer } = yield* dispatching;
+    const { events, settled, layer } = yield* dispatching;
     yield* Effect.gen(function* () {
       const member = {
         orgId,
@@ -247,14 +238,11 @@ it.effect("each commit that settles something asks to withdraw just what it sett
         yield* Queue.offer(events, event);
       const got = [];
       for (let index = 0; index < 4; index++) got.push(yield* Queue.take(settled));
-      yield* PubSub.publish(actionChanges, { orgId, actionId: KinActionId.make("act-1") });
-      got.push(yield* Queue.take(settled));
       assert.deepStrictEqual(got, [
         { topics: ["w:choice:msg_card"], messageIds: [KinMessageId.make("msg_card")] },
         { chatId, topics: ["c:chat_dm"] },
         { chatId, topics: ["c:chat_dm"], personId: owner },
         { messageIds: [KinMessageId.make("msg_gone")], topics: ["c:chat_dm"] },
-        { topics: ["a:act-1"] },
       ]);
     }).pipe(Effect.provide(layer));
   }),

@@ -1,5 +1,4 @@
 import type {
-  KinActionId,
   KinAgentId,
   KinChatId,
   KinMessageId,
@@ -10,27 +9,16 @@ import type {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
-import { ApproverKeys } from "../approvals/ApproverKeys.ts";
-import { KinPendingActions } from "../approvals/PendingActions.ts";
 import { KinChatHub, type KinChatHubEvent } from "../chat/KinChatHub.ts";
 import { KinPushSender } from "./KinPushSender.ts";
-import { approvalTopic, cardTopic, chatTopic, taskTopic } from "./KinPushTopics.ts";
+import { cardTopic, chatTopic, taskTopic } from "./KinPushTopics.ts";
 
 const phaseOf = (widget: KinWidget) =>
   typeof widget.state === "object" && widget.state !== null && "phase" in widget.state
     ? String(widget.state.phase)
     : "";
-const actionOf = (widget: KinWidget) =>
-  typeof widget.state === "object" &&
-  widget.state !== null &&
-  "actionId" in widget.state &&
-  typeof widget.state.actionId === "string"
-    ? (widget.state.actionId as KinActionId)
-    : null;
-
 /**
  * Turns committed chat events into pushes. Every post path publishes to the hub, so this is
  * the one place that decides when to ask; the sender decides who hears it and how loudly.
@@ -102,6 +90,7 @@ const make = Effect.gen(function* () {
   });
 
   const onWidget = Effect.fn("KinPushDispatch.onWidget")(function* (widget: KinWidget) {
+    if (widget.type === "approval") return;
     const previous = announced.get(widget.widgetId);
     const turn = turns.get(turnKey(widget.orgId, widget.chatId));
     // Closed, answered, or no longer waiting on someone: what its push told them may be settled.
@@ -112,12 +101,8 @@ const make = Effect.gen(function* () {
         (person) => !new Set<string>(widget.awaiting).has(person),
       )
     ) {
-      const actionId = actionOf(widget);
       yield* sender.settle(widget.orgId, {
-        topics: [
-          cardTopic(widget.widgetId),
-          ...(actionId === null ? [] : [approvalTopic(actionId)]),
-        ],
+        topics: [cardTopic(widget.widgetId)],
         messageIds: [widget.messageId],
       });
     }
@@ -133,41 +118,17 @@ const make = Effect.gen(function* () {
       previous.phase !== phase ||
       widget.awaiting.some((person) => !previous.awaiting.has(person));
     if (!fresh) return;
-    if (widget.type !== "approval") {
-      if (turn !== undefined && turn.said.includes(widget.messageId)) {
-        if (!turn.cards.has(widget.widgetId))
-          yield* Effect.logInfo("Kin push holds a card for its turn's end", {
-            orgId: widget.orgId,
-            widgetId: widget.widgetId,
-          });
-        turn.cards.set(widget.widgetId, widget);
-        return;
-      }
-      yield* sender.notify({ _tag: "widget", orgId: widget.orgId, widgetId: widget.widgetId });
+    if (turn !== undefined && turn.said.includes(widget.messageId)) {
+      if (!turn.cards.has(widget.widgetId))
+        yield* Effect.logInfo("Kin push holds a card for its turn's end", {
+          orgId: widget.orgId,
+          widgetId: widget.widgetId,
+        });
+      turn.cards.set(widget.widgetId, widget);
       return;
     }
-    // An approval rings once, when its card first waits; the action's own push says the rest.
-    const actionId = actionOf(widget);
-    if (actionId !== null && previous === undefined)
-      yield* sender.notify({ _tag: "approval", orgId: widget.orgId, actionId });
+    yield* sender.notify({ _tag: "widget", orgId: widget.orgId, widgetId: widget.widgetId });
   });
-
-  // Subscribed before the first pass, so a change committed during it is sent after it.
-  const keyChanges = yield* (yield* ApproverKeys).changes;
-  yield* sender.flushKeyPushes.pipe(
-    Effect.andThen(
-      Effect.forever(PubSub.take(keyChanges).pipe(Effect.andThen(sender.flushKeyPushes))),
-    ),
-    Effect.forkScoped,
-  );
-
-  // An approval decided, withdrawn or run out, whether or not a card shows it.
-  const actionChanges = yield* (yield* KinPendingActions).changes;
-  yield* Effect.forever(
-    PubSub.take(actionChanges).pipe(
-      Effect.flatMap((ref) => sender.settle(ref.orgId, { topics: [approvalTopic(ref.actionId)] })),
-    ),
-  ).pipe(Effect.forkScoped);
 
   const onMessage = (event: Extract<KinChatHubEvent, { type: "message.posted" }>) => {
     const { message } = event;

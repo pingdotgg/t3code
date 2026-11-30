@@ -225,13 +225,7 @@ type GrantVector = {
 
 describe("APPR-6 grant vectors", () => {
   const vectors: { readonly now: number; readonly cases: ReadonlyArray<GrantVector> } = JSON.parse(
-    NodeFS.readFileSync(
-      new URL(
-        "../../../apps/mobile/modules/kin-approval-key/fixtures/grant-vectors.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
+    NodeFS.readFileSync(new URL("./kinGrant.vectors.json", import.meta.url), "utf8"),
   );
   const zeroSignature = Buffer.alloc(64).toString("base64url");
   // Where the server's decoder rightly differs from the device's parser.

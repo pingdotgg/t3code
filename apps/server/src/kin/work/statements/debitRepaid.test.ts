@@ -1563,7 +1563,7 @@ it.layer(layer)((it) => {
     }),
   );
 
-  it.effect("only the owner ties or unties; a co-owner's Confirm or Undo changes nothing", () =>
+  it.effect("a co-owner can tie and untie a repayment; a member cannot do either", () =>
     Effect.gen(function* () {
       const org = KinOrgId.make("tidewater-tie-owner-only");
       const kin = yield* company(org);
@@ -1572,13 +1572,17 @@ it.layer(layer)((it) => {
         VALUES (${`${org}-meera`}, ${org}, 'meera', 'Meera Iyer', '2026-09-01', 'co_owner')`;
       yield* kin.expense("EXP-4", 1_200, "2026-10-01", handMark(org));
       const review = yield* arjunReview(org, "st-owner", [["2026-11-21", 120_000]]);
-      for (const who of [`${org}-meera`, `${org}-zoya`])
-        assert.deepInclude(yield* Effect.flip(review.applyAs(who)), { reason: "not_allowed" });
+      assert.deepInclude(yield* Effect.flip(review.applyAs(`${org}-zoya`)), {
+        reason: "not_allowed",
+      });
       assert.deepStrictEqual(yield* fieldsOf(org, "EXP-4"), handMark(org));
-      yield* review.apply;
-      for (const who of [`${org}-meera`, `${org}-zoya`])
-        assert.deepInclude(yield* Effect.flip(review.undoAs(who)), { reason: "not_allowed" });
+      yield* review.applyAs(`${org}-meera`);
+      assert.deepInclude(yield* Effect.flip(review.undoAs(`${org}-zoya`)), {
+        reason: "not_allowed",
+      });
       assert.include(yield* fieldsOf(org, "EXP-4"), { repaidOn: "2026-11-21" });
+      yield* review.undoAs(`${org}-meera`);
+      assert.deepStrictEqual(yield* fieldsOf(org, "EXP-4"), handMark(org));
     }),
   );
 

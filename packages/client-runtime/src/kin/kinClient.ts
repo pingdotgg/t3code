@@ -1,10 +1,8 @@
 import {
   KIN_PULSE_LATER_SENSES,
-  KIN_APPROVAL_WS_METHODS,
   KIN_CHAT_WS_METHODS,
   KIN_PEOPLE_WS_METHODS,
   type EnvironmentId,
-  type KinApprovalsOrgInput,
   type KinBillsListInput,
   type KinChatHistoryInput,
   type KinChatId,
@@ -29,9 +27,6 @@ import {
   type KinCacheDailyInput,
   type KinOrgGetInput,
   type KinGoalsInput,
-  type KinNumbersDefinitionsInput,
-  type KinNumbersListInput,
-  type KinNumbersValuesInput,
   type KinBriefsInput,
   type KinCheckInsInput,
   type KinPulseListInput,
@@ -187,12 +182,6 @@ export function makeKinClient<R, ER>(
     tag: KIN_CHAT_WS_METHODS.chatHistory,
   });
 
-  const approverKeysRead = createKinRpcCommand(runtime, {
-    label: "kin:approver-keys:read",
-    tag: KIN_APPROVAL_WS_METHODS.listKeys,
-  });
-  const readApproverKeys = kinGuardedRead(approverKeysRead);
-
   const leadsRead = createKinRpcCommand(runtime, {
     label: "kin:leads:read",
     tag: "kin.leads.list",
@@ -347,19 +336,6 @@ export function makeKinClient<R, ER>(
     tag: "kin.goals.list",
   });
   const readGoals = kinGuardedRead(goalsRead);
-  const numbersRead = createKinRpcCommand(runtime, {
-    label: "kin:numbers:read",
-    tag: "kin.numbers.list",
-  });
-  const readNumbers = kinGuardedRead(numbersRead);
-  const readNumberValues = kinGuardedRead(
-    createKinRpcCommand(runtime, { label: "kin:numbers:values:read", tag: "kin.numbers.values" }),
-  );
-  const numberDefinitionsRead = createKinRpcCommand(runtime, {
-    label: "kin:numbers:definitions:read",
-    tag: "kin.numbers.definitions",
-  });
-  const readNumberDefinitions = kinGuardedRead(numberDefinitionsRead);
   const checkInsRead = createKinRpcCommand(runtime, {
     label: "kin:checkIns:read",
     tag: "kin.checkIns.list",
@@ -676,21 +652,6 @@ export function makeKinClient<R, ER>(
       refreshTrigger: createKinDirectoryTrigger(runtime),
     }),
     leads,
-    /** The org's keys that can approve, and recent changes; a phone finds its own by thumbprint. */
-    approverKeys: createEnvironmentQueryAtomFamily(runtime, {
-      label: "kin:approver-keys",
-      execute: Effect.fn("KinClient.approverKeys")(function* (input: KinApprovalsOrgInput) {
-        return yield* readApproverKeys(input);
-      }),
-      staleTimeMs: 10_000,
-      // Not kept across sessions: a reconnect reads it again once, by itself.
-    }),
-    approverKeysRead,
-    approverKeyRevoke: createKinRpcCommand(runtime, {
-      label: "kin:approver-key:revoke",
-      tag: KIN_APPROVAL_WS_METHODS.revokeKey,
-      concurrency: { mode: "singleFlight", key: ({ input }) => input.thumbprint },
-    }),
     leadCreate: createKinRpcCommand(runtime, {
       label: "kin:lead:create",
       tag: "kin.lead.create",
@@ -1461,59 +1422,6 @@ export function makeKinClient<R, ER>(
       }),
       staleTimeMs: 30_000,
       refreshTrigger: kinWorkRefreshOn("any", kinRefreshOn("pulse")),
-    }),
-    /**
-     * Watched numbers with their latest values. Values move `numbers`; a number's set-up is a goals
-     * entry, so Work's changes to it move it too; a section switched off hides computed ones.
-     */
-    numbers: createKinQueryAtomFamily(runtime, {
-      label: "kin:numbers",
-      execute: Effect.fn("KinClient.numbers")(function* (input: KinNumbersListInput) {
-        return yield* readNumbers(input);
-      }),
-      staleTimeMs: 30_000,
-      refreshTrigger: (target: {
-        readonly environmentId: EnvironmentId;
-        readonly input: KinNumbersListInput;
-      }) => {
-        const work = kinWorkRefreshOn(["goals"])(target);
-        const values = kinRefreshOn("numbers")(target);
-        const shell = kinRefreshOn("shell")(target);
-        return Atom.make((get) => `${get(work)}|${get(values)}|${get(shell)}`);
-      },
-    }),
-    /** Its `permissionAtom` is whether this viewer may read Numbers at all. */
-    numbersRead,
-    /** One number's recorded values between two days, for its page. */
-    numberValues: createKinQueryAtomFamily(runtime, {
-      label: "kin:numbers:values",
-      execute: Effect.fn("KinClient.numberValues")(function* (input: KinNumbersValuesInput) {
-        return yield* readNumberValues(input);
-      }),
-      staleTimeMs: 30_000,
-      refreshTrigger: kinRefreshOn("numbers"),
-    }),
-    /** How each number is set up, archived ones too: the owner level's form and Restore. */
-    numberDefinitions: createKinQueryAtomFamily(runtime, {
-      label: "kin:numbers:definitions",
-      execute: Effect.fn("KinClient.numberDefinitions")(function* (
-        input: KinNumbersDefinitionsInput,
-      ) {
-        return yield* readNumberDefinitions(input);
-      }),
-      staleTimeMs: 30_000,
-      refreshTrigger: kinWorkRefreshOn(["goals"]),
-    }),
-    numberRecord: createKinRpcCommand(runtime, {
-      label: "kin:numbers:record",
-      tag: "kin.numbers.record",
-      concurrency: { mode: "singleFlight", key: ({ input }) => input.clientRequestId },
-    }),
-    /** Its `permissionAtom` is whether this viewer may watch, change and archive numbers. */
-    numberSave: createKinRpcCommand(runtime, {
-      label: "kin:numbers:save",
-      tag: "kin.numbers.save",
-      concurrency: { mode: "singleFlight", key: ({ input }) => input.key ?? input.clientRequestId },
     }),
     goalSave: createKinRpcCommand(runtime, {
       label: "kin:goals:save",

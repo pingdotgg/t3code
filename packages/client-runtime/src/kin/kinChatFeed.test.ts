@@ -1053,6 +1053,12 @@ describe("streaming replies", () => {
       text.messageId,
     ]);
     expect(draw([text]).map((row) => row.key)).toEqual([text.messageId]);
+    // The phone opens what a reply names from its menu: the receipt still follows the card.
+    expect(
+      messageRows([question, doc, text], viewer, new Set(), undefined, [], false, false, true).at(
+        -1,
+      ),
+    ).toMatchObject({ type: "footer", key: footer });
   });
 
   it("collects a reply group's buttons once after the last bubble or card", () => {
@@ -1116,6 +1122,19 @@ describe("streaming replies", () => {
         { type: "message", message: later },
       ]);
       expect(draw([first]).map((row) => row.type)).toEqual(["message"]);
+      // Where the buttons live in each message's menu, nothing stands under the group.
+      expect(
+        messageRows(
+          [first, second, third],
+          viewer,
+          new Set(),
+          undefined,
+          [],
+          false,
+          false,
+          true,
+        ).map((row) => row.type),
+      ).toEqual(["message", "message", "message"]);
     }
 
     // Two bubbles plus a doc card: one combined footer row after the doc card.

@@ -5609,6 +5609,7 @@ it.each([
     postedResult(
       { _tag: "posted", url: "https://github.com/tidewater/portal/pull/7", asOwner: false },
       "kins",
+      "Checks at abc1234: 2 passed, 1 failed (unit).",
     ).next,
   ],
   ["a GitHub review trigger", githubTriggerText("tidewater/portal", reviewTrigger)],
@@ -5620,6 +5621,7 @@ it.each([
 ])("%s that may end quietly is told to end with kin_skip", (_seat, text) => {
   expect(text).toContain("kin_skip");
   expect(text).not.toContain("NO_REPLY");
+  expect(text).not.toContain("Say it as written");
 });
 
 it("the instructions tell no agent to write a marker word", () => {

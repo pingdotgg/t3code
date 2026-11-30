@@ -1,3 +1,5 @@
+import type { KinMailRuleClass } from "@t3tools/contracts";
+
 import type { MailArrival, MailAutomation } from "../connections/MailProvider.ts";
 import { automationOf } from "../connections/MailSignals.ts";
 import { looksLikeSignInMail, senderVerdictForAddress } from "../connections/MailText.ts";
@@ -15,7 +17,6 @@ const ARRIVAL_CLASSES = [
   "failed_checks",
   "names_money",
   "client",
-  "known_biller",
   "automated_notice",
   "automated_file",
   "automated",
@@ -23,7 +24,8 @@ const ARRIVAL_CLASSES = [
   "unknown_person",
   "other",
 ] as const;
-export type ArrivalClass = (typeof ARRIVAL_CLASSES)[number];
+type ClassifiedClass = (typeof ARRIVAL_CLASSES)[number];
+export type ArrivalClass = ClassifiedClass | typeof KinMailRuleClass.Type;
 
 export type ArrivalHeaders = Pick<
   MailArrival,
@@ -63,8 +65,6 @@ export type ArrivalRows = {
     readonly number: string | null;
     readonly unique: boolean;
   }>;
-  /** Senders a bill came from that Kin filed before. */
-  readonly billers: ReadonlySet<string>;
 };
 
 /** Who looks: Finance, the Chief of staff, or the agent whose mail it answers. */
@@ -76,7 +76,7 @@ type ArrivalLook = {
 };
 
 type Classified = {
-  readonly class: ArrivalClass;
+  readonly class: ClassifiedClass;
   readonly reason: string;
   readonly look?: ArrivalLook;
 };
@@ -121,7 +121,6 @@ const contactLine = (contact: ArrivalContact) =>
   `contact ${contact.key} ${contact.title}${contact.clientKey === null ? "" : ` of client ${contact.clientKey} ${contact.clientTitle ?? ""}`.trimEnd()}`;
 const UNKNOWN_LINE = "a sender Kin doesn't know yet: maybe a new enquiry";
 const REPLY_LINE = "a reply to mail Kin sent in this thread";
-const BILLER_LINE = "a sender whose bill Kin filed before";
 const NOTICE_SUBJECT_REASON = "automated mail whose subject says “";
 
 export const checkInMailMark = (arrival: {
@@ -135,8 +134,6 @@ export const checkInMailMark = (arrival: {
       return arrival.reason ?? undefined;
     case "unknown_person":
       return UNKNOWN_LINE;
-    case "known_biller":
-      return BILLER_LINE;
     case "automated_notice":
       return arrival.reason?.startsWith(NOTICE_SUBJECT_REASON) ? arrival.reason : undefined;
     case "reply_to_us":
@@ -146,6 +143,7 @@ export const checkInMailMark = (arrival: {
     case "automated":
     case "automated_file":
     case "copied":
+    case "known_biller":
     case "other":
       return undefined;
   }
@@ -197,12 +195,6 @@ export const classify = (mail: ArrivalHeaders, rows: ArrivalRows): Classified =>
       look: { by: "chief", matched, ...client },
     };
   }
-  if (from !== "" && rows.billers.has(from))
-    return {
-      class: "known_biller",
-      reason: "a sender whose bill was filed before",
-      look: { by: "finance", matched: BILLER_LINE },
-    };
   const automation = automationOf(mail, from);
   if (automation !== undefined) {
     const notice = NOTICE_SUBJECT.exec(mail.subject);

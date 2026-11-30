@@ -216,6 +216,7 @@ export interface SaveInput {
   readonly scheduleId: KinMemoryItemId;
   /** True changes an existing schedule in place: same native task, same card. */
   readonly existing: boolean;
+  readonly startPaused?: boolean | undefined;
   readonly chatId: KinChatId;
   /** 'shared': set for the chat it was asked in, so it runs there (`sharedChatOf`). */
   readonly audience?: "shared" | undefined;
@@ -315,7 +316,10 @@ const make = Effect.gen(function* () {
       title: input.title,
       prompt: input.prompt,
       // A change keeps a pause set in the Scheduled tasks screen.
-      enabled: existing === undefined || input.resume === true ? true : existing.enabled === 1,
+      enabled:
+        existing === undefined
+          ? !input.startPaused
+          : input.resume === true || existing.enabled === 1,
       schedule: {
         type: "fixed_time",
         timeOfDay: input.around === true ? windowStart(input.every.at) : input.every.at,

@@ -64,13 +64,7 @@ import * as KinPersistence from "../persistence/KinPersistence.ts";
 import { readProfile } from "../work/companyProfile.ts";
 import { presetDefinition } from "../work/registers.ts";
 import * as ConnectionSecrets from "./ConnectionSecrets.ts";
-import {
-  ALWAYS_ASK,
-  ASKED,
-  KinConnections,
-  OFFERED,
-  SHARED_CONNECTIONS,
-} from "./ConnectionsService.ts";
+import { ALWAYS_ASK, ASKED, KinConnections, SHARED_CONNECTIONS } from "./ConnectionsService.ts";
 import { closeSubject } from "../open/closeSubject.ts";
 import * as Connections from "./ConnectionsService.ts";
 import { guarded } from "./EgressGuard.ts";
@@ -816,6 +810,7 @@ describe("KinConnections", () => {
             arguments: { flag: "beta" },
           });
           assert.strictEqual(asked.note, ASKED);
+          assert.include(asked.note, "their tap on Confirm sends it, and Cancel drops it.");
           assert.strictEqual(calls(), before);
           assert.strictEqual(cards.length, 1);
           assert.strictEqual(cards[0]!.send?.action, "call");
@@ -1804,58 +1799,63 @@ describe("KinConnections", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("lists connections and tools for the lead, and offers a card for the rest", () =>
-    withFake(BASE, () =>
-      Effect.gen(function* () {
-        const connections = yield* KinConnections;
-        const id = (yield* addPosthog).connection.connectionId;
-        yield* markRead(id, ["query"]);
-        const listed = yield* connections.tools(scope, {});
-        assert.deepStrictEqual(
-          listed.connections?.map((entry) => [entry.label, entry.readTools]),
-          [["PostHog", 1]],
-        );
-        assert.include(listed.canConnect ?? [], "github");
-        assert.isFalse(yield* outsideRead(turn));
-        const tools = yield* connections.tools(scope, { connection: "PostHog" });
-        assert.include(tools.quoted ?? "", "query: Run a read-only query.");
-        assert.notInclude(tools.quoted ?? "", "delete_flag");
-        assert.isTrue(yield* outsideRead(turn));
-        const one = yield* connections.tools(scope, { connection: id, tool: "query" });
-        assert.include(one.quoted ?? "", '"inputSchema"');
-        assert.strictEqual((yield* connections.offer(scope, { service: "github" })).note, OFFERED);
-        assert.include(
-          (yield* connections.offer(scope, { service: "posthog" })).note,
-          "already connected",
-        );
-        const unknown = yield* connections.offer(scope, { service: "myspace" }).pipe(Effect.flip);
-        assert.instanceOf(unknown, KinChatError);
-        // The owner's own mailbox is connected in his own turn: never offered. A co-owner's own is
-        // theirs alone: neither counted nor named here.
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
-        for (const [person, preset] of [
-          [ownerId, "google"],
-          [mateId, "microsoft"],
-        ] as const)
-          yield* sql`INSERT INTO kin_connections (org_id, connection_id, preset, label, kind, url,
+  it.effect(
+    "lists connections and tools, and the offer names the owner's place and promises no card",
+    () =>
+      withFake(BASE, () =>
+        Effect.gen(function* () {
+          const connections = yield* KinConnections;
+          const id = (yield* addPosthog).connection.connectionId;
+          yield* markRead(id, ["query"]);
+          const listed = yield* connections.tools(scope, {});
+          assert.deepStrictEqual(
+            listed.connections?.map((entry) => [entry.label, entry.readTools]),
+            [["PostHog", 1]],
+          );
+          assert.include(listed.canConnect ?? [], "github");
+          assert.isFalse(yield* outsideRead(turn));
+          const tools = yield* connections.tools(scope, { connection: "PostHog" });
+          assert.include(tools.quoted ?? "", "query: Run a read-only query.");
+          assert.notInclude(tools.quoted ?? "", "delete_flag");
+          assert.isTrue(yield* outsideRead(turn));
+          const one = yield* connections.tools(scope, { connection: id, tool: "query" });
+          assert.include(one.quoted ?? "", '"inputSchema"');
+          assert.strictEqual(
+            (yield* connections.offer(scope, { service: "github" })).note,
+            "Connecting it is the owner's tap: Settings › Connections › GitHub › Connect. Tell them that in one line, once; nothing is connected until they do.",
+          );
+          assert.include(
+            (yield* connections.offer(scope, { service: "posthog" })).note,
+            "already connected",
+          );
+          const unknown = yield* connections.offer(scope, { service: "myspace" }).pipe(Effect.flip);
+          assert.instanceOf(unknown, KinChatError);
+          // The owner's own mailbox is connected in his own turn: never offered. A co-owner's own is
+          // theirs alone: neither counted nor named here.
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
+          for (const [person, preset] of [
+            [ownerId, "google"],
+            [mateId, "microsoft"],
+          ] as const)
+            yield* sql`INSERT INTO kin_connections (org_id, connection_id, preset, label, kind, url,
               url_host, auth, reach, state, created_at, updated_at, person_id)
             VALUES (${orgId}, ${`own-${preset}`}, ${preset}, ${preset}, 'builtin',
               'https://invented.example', 'invented.example', 'oauth', 'open', 'active', 0, 0,
               ${person})`;
-        const canConnect = (yield* connections.tools(scope, {})).canConnect ?? [];
-        assert.notInclude(canConnect, "google");
-        assert.include(canConnect, "microsoft");
-        assert.strictEqual(
-          (yield* connections.offer(scope, { service: "google" })).note,
-          "Google is already connected, as Owner's own mailbox: it is read in a turn that is theirs alone, in their own chat with an agent. Nothing to connect.",
-        );
-        assert.strictEqual(
-          (yield* connections.offer(scope, { service: "microsoft" })).note,
-          OFFERED,
-        );
-      }),
-    ),
+          const canConnect = (yield* connections.tools(scope, {})).canConnect ?? [];
+          assert.notInclude(canConnect, "google");
+          assert.include(canConnect, "microsoft");
+          assert.strictEqual(
+            (yield* connections.offer(scope, { service: "google" })).note,
+            "Google is already connected, as Owner's own mailbox: it is read in a turn that is theirs alone, in their own chat with an agent. Nothing to connect.",
+          );
+          assert.strictEqual(
+            (yield* connections.offer(scope, { service: "microsoft" })).note,
+            "Connecting it is the owner's tap: in Settings › Connections they add Microsoft. Tell them that in one line, once; nothing is connected until they do.",
+          );
+        }),
+      ),
   );
 });
 
@@ -3156,6 +3156,10 @@ describe("KinConnections sending", () => {
             );
           const asked = yield* sendCall("mail_send", { ...mail, body: "Attached." });
           assert.strictEqual(asked.note, Connections.DRAFTED);
+          assert.include(
+            asked.note,
+            "the owner or a co-owner taps Confirm there; Cancel drops it.",
+          );
           assert.lengthOf(vendor.vendor.sent, 0);
           const searched = vendor.vendor.googleRequests.length;
           const found = yield* connections.call(scope, {

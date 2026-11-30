@@ -25,8 +25,13 @@ it("a chat-only grant reaches Kin's methods and nothing else", () => {
       (method) => RPC_REQUIRED_SCOPES[method as keyof typeof RPC_REQUIRED_SCOPES] === "kin:chat",
     ),
   ).toEqual(
-    // Only the host CLI's write notice needs the owner's own session.
-    methods.filter((method) => method.startsWith("kin.") && method !== "kin.refreshes.announce"),
+    // The host CLI's write notice needs the owner's own session; cache history needs the Usage grant.
+    methods.filter(
+      (method) =>
+        method.startsWith("kin.") &&
+        method !== "kin.refreshes.announce" &&
+        method !== "kin.host.cacheDaily",
+    ),
   );
   // Kin schedules live in T3's scheduled tasks: a teammate's session reaches none of them.
   const scheduledTasks = Object.entries(RPC_REQUIRED_SCOPES).filter(([method]) =>

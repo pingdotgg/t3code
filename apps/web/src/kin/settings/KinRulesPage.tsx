@@ -39,7 +39,7 @@ import type { KinSettingsTarget } from "./kinSettingsTarget";
 /** Lines the editor shows before it scrolls: a long rulebook scrolls inside, the page stays put. */
 const EDITOR_ROWS = 18;
 
-/** The standing rules every agent follows: the owner's alone, to read and to change. */
+/** The standing rules every agent follows: the owner and co-owners read and change them. */
 export function KinRulesPage(props: KinSettingsTarget) {
   const gate = useKinGate(
     kinClient.memorySaveRules.permissionStateAtom(props.environmentId),

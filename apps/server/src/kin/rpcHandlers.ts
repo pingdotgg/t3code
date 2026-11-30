@@ -22,18 +22,17 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import type { UsageService } from "../usage/UsageService.ts";
-import { makeKinApprovalHandlers } from "./approvals/rpcHandlers.ts";
 import { KinIdentity } from "./chat/KinIdentity.ts";
 import { makeKinChatHandlers } from "./chat/rpcHandlers.ts";
 import { makeKinConnectionHandlers } from "./connections/rpcHandlers.ts";
 import { makeKinSocialHandlers } from "./social/rpcHandlers.ts";
 import { makeKinPicturesHandlers } from "./pictures/rpcHandlers.ts";
-import { makeKinLevelHandlers } from "./levels/rpcHandlers.ts";
 import { makeKinMemoryHandlers } from "./memory/rpcHandlers.ts";
 import { KinServer, type Services } from "./KinServer.ts";
 import { accessOf } from "./people/KinAccess.ts";
 import { makeKinPushHandlers } from "./push/rpcHandlers.ts";
 import { KIN_READ_RPCS, readOnlyStream } from "./readRpcs.ts";
+import { makeKinRetiredApprovalHandlers } from "./retiredApprovals.ts";
 import { BankAlertReader } from "./work/statements/BankAlertReader.ts";
 import { makeKinBillSenderHandlers } from "./work/billMail/rpcHandlers.ts";
 import { makeKinBankSenderHandlers } from "./work/statements/bankSenderRpcHandlers.ts";
@@ -143,8 +142,7 @@ export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
     ...(yield* makeKinNumbersHandlers(session)),
     ...(yield* makeKinTasksKeyHandlers(session)),
     ...(yield* makeKinChatHandlers(session)),
-    ...(yield* makeKinApprovalHandlers(session, services)),
-    ...(yield* makeKinLevelHandlers(session)),
+    ...(yield* makeKinRetiredApprovalHandlers(session, services)),
     ...(yield* makeKinMemoryHandlers(session)),
     ...(yield* makeKinWorkHandlers(session)),
     ...(yield* makeKinPushHandlers(session)),

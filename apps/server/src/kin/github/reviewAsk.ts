@@ -45,7 +45,15 @@ import {
   writesTo,
 } from "./GitHubWatch.ts";
 import { decideTriggers } from "./githubTriggers.ts";
-import { isMemoryRepo, repoList } from "./githubWatchStore.ts";
+import {
+  CHECKS_OFFER,
+  checkAuthorLinked,
+  checksAt,
+  checksFollowUp,
+  checksLine,
+  claimChecksOffer,
+} from "./headChecks.ts";
+import { companyRepo, isMemoryRepo, repoList } from "./githubWatchStore.ts";
 import { gitHubApp } from "./KinGitHubApp.ts";
 
 /**
@@ -320,18 +328,23 @@ export const askReview = Effect.fn("KinGitHubReviewAsk.ask")(function* (
     head: string,
   ) {
     const key = headKey(repo, number, head);
-    const [row] = yield* sql<{ outcome: string; at: number }>`SELECT outcome, at
-      FROM kin_github_handled WHERE org_id = ${orgId} AND trigger_key = ${key}`;
+    const [row] = yield* sql<{ outcome: string; at: number; url: string | null }>`
+      SELECT outcome, at, review_url AS url FROM kin_github_handled
+      WHERE org_id = ${orgId} AND trigger_key = ${key}`;
     if (row === undefined || reclaimable(row, now)) return undefined;
     if (row.outcome === "capped") return PULL_REFUSAL.capped;
     // The watch's first look at a PR holds its head under the PR's own first-review key.
     const ran = row.outcome === FIRST_REVIEW_HEAD ? `review:${repo.toLowerCase()}#${number}` : key;
-    const [event] = yield* sql<{ state: string }>`SELECT state FROM kin_events
+    const [event] = yield* sql<{ state: string; checks: string | null; offer: number | null }>`
+      SELECT state, json_extract(json, '$._reviewChecks.line') AS checks,
+        json_extract(json, '$._reviewChecks.offer') AS offer FROM kin_events
       WHERE org_id = ${orgId} AND tag = 'github' AND json_extract(json, '$.trigger.key') = ${ran}
       ORDER BY queued_at DESC, rowid DESC LIMIT 1`;
-    return event?.state === "queued" || event?.state === "claimed"
-      ? PULL_REFUSAL.underWay
-      : PULL_REFUSAL.already(head);
+    if (event?.state === "queued" || event?.state === "claimed") return PULL_REFUSAL.underWay;
+    const already = PULL_REFUSAL.already(head);
+    if (receiptOf(row.url)._tag !== "posted" || event?.checks == null) return already;
+    const offer = event.offer === 1 && (yield* claimChecksOffer(orgId, repo));
+    return `${already}\n\n${event.checks}${offer ? `\n\n${CHECKS_OFFER}` : ""}`;
   });
   const pulls: Array<(typeof AskResult.Type)["pulls"][number]> = [];
   let queued = 0;
@@ -589,6 +602,8 @@ export const postReview = Effect.fn("KinGitHubReviewAsk.post")(function* (
     return yield* refuse(
       receipt._tag === "posted" ? POST_REFUSAL.again(ref) : POST_REFUSAL.unsure(ref),
     );
+  if (bound.head === undefined || bound.head === "")
+    return yield* refuse("Kin couldn't read the pull request's head. Nothing was posted.");
   const claimed = yield* sql`UPDATE kin_github_handled SET review_url = ${POSTING}
     WHERE org_id = ${lead.orgId} AND trigger_key = ${bound.key} AND review_url IS NULL
     RETURNING trigger_key`;
@@ -617,9 +632,30 @@ export const postReview = Effect.fn("KinGitHubReviewAsk.post")(function* (
   );
   // Nothing left this server before a failure here: the head is given back. An outsider's pull
   // request gets a comment only; whether it blocks is kept above, for the owner.
+  const ours = yield* companyRepo(lead.orgId, bound.repo).pipe(Effect.tapError(() => giveBack));
+  const checks =
+    ours === undefined || input.body === undefined
+      ? undefined
+      : yield* checksAt(lead.orgId, ours.repo, bound.head);
+  const [event] = yield* sql<{ author: string | null }>`
+    SELECT json_extract(json, '$.trigger.author') AS author FROM kin_events
+    WHERE org_id = ${lead.orgId} AND event_id = ${bound.eventId}
+      AND json_extract(json, '$.trigger.inside') = 1
+      AND json_extract(json, '$.trigger.pull.fork') = 0
+  `.pipe(Effect.orElseSucceed(() => []));
+  const inside = event?.author != null && (yield* checkAuthorLinked(lead.orgId, event.author));
+  const line = checks === undefined ? undefined : checksLine(checks, bound.head, inside);
+  const offer =
+    ours !== undefined &&
+    checks !== undefined &&
+    (yield* checksFollowUp({ ...lead, repo: ours.repo, headSha: bound.head, checks }));
   const sent = yield* sendReview(
     lead,
-    bound.outside ? { ...input, event: "COMMENT" } : input,
+    {
+      ...input,
+      ...(line === undefined ? {} : { body: `${input.body}\n\n${line}` }),
+      ...(bound.outside ? { event: "COMMENT" } : {}),
+    },
     bound.head,
   ).pipe(Effect.tapError(() => giveBack));
   if (sent === undefined) {
@@ -628,9 +664,18 @@ export const postReview = Effect.fn("KinGitHubReviewAsk.post")(function* (
   }
   switch (sent._tag) {
     case "posted":
-      yield* sql`UPDATE kin_github_handled SET review_url = ${sent.url}
-        WHERE org_id = ${lead.orgId} AND trigger_key = ${bound.key}`;
-      return postedResult(sent, bound.asked ? "asked" : bound.outside ? "outside" : "kins");
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE kin_github_handled SET review_url = ${sent.url}
+          WHERE org_id = ${lead.orgId} AND trigger_key = ${bound.key}`;
+          if (line !== undefined)
+            yield* sql`UPDATE kin_events
+            SET json = json_set(json, '$._reviewChecks', json_object('line', ${line}, 'offer',
+              ${offer ? 1 : 0} AND json_extract(json, '$.trigger.inside') = 1))
+            WHERE org_id = ${lead.orgId} AND event_id = ${bound.eventId}`;
+        }),
+      );
+      return postedResult(sent, bound.asked ? "asked" : bound.outside ? "outside" : "kins", line);
     case "refused":
       yield* giveBack;
       return yield* new KinChatError({ reason: sent.reason, message: sent.message });

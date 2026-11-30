@@ -221,10 +221,10 @@ export const SHARED_CONNECTIONS =
 export const ALWAYS_ASK =
   "This tool sends something out of the company: it can be Off or Ask me, never Read.";
 export const ASKED =
-  "Nothing was sent. The owner sees a card with exactly this; their tap on Confirm sends it. Tell them in one short line to check the card. A typed yes doesn't send it.";
+  "Nothing was sent. The owner sees a card with exactly this; their tap on Confirm sends it, and Cancel drops it. Tell them in one short line to check the card. A typed yes doesn't send it.";
 /** A call that became a Confirm card because the turn had read outside text. */
 export const DRAFTED =
-  "Nothing was sent: this exact action waits on a Confirm card, marked as drafted after outside text, and runs only if the owner or a co-owner taps Confirm there. Tell them once in one short line that it is waiting, and don't ask for it again in words.";
+  "Nothing was sent: this exact action waits on a Confirm card, marked as drafted after outside text, and runs only if the owner or a co-owner taps Confirm there; Cancel drops it. Tell them once in one short line that it is waiting, and don't ask for it again in words.";
 /** Added to a new card's result when it replaced older cards for the same mail. */
 export const REPLACED = (cards: number) =>
   cards === 1
@@ -247,13 +247,17 @@ export const ASK_CLOSED = {
   edited: (name: string) =>
     `This exact action was sent as ${name} edited it on its card before confirming: what went is quoted below, not your draft. Nothing was sent again.`,
 } as const;
+// The frozen eval transcripts keep the earlier answer.
 export const OFFERED = "The owner will see a card to connect it.";
+// Web and the phone name their add buttons differently; GitHub has its own Connect on both.
+const offered = (label: string) =>
+  `Connecting it is the owner's tap: ${label === "GitHub" ? "Settings › Connections › GitHub › Connect" : `in Settings › Connections they add ${label}`}. Tell them that in one line, once; nothing is connected until they do.`;
 /** A shared turn's refusal when the one person it is for has no mailbox of their own connected. */
 export const NO_OWN_MAILBOX =
   "No mailbox of theirs is connected, so nothing can be read or sent from one here. They can connect their own in Settings › Connections › Your mailboxes; until then, write the mail as a doc under the client with draft kind mail.";
 /** A card from a person's own mailbox: theirs alone to Confirm. */
 export const ASKED_OWN =
-  "Nothing was sent. They see a card with exactly this, from their own mailbox; their tap on Confirm sends it. Tell them in one short line to check the card. A typed yes doesn't send it.";
+  "Nothing was sent. They see a card with exactly this, from their own mailbox; their tap on Confirm sends it, and Cancel drops it. Tell them in one short line to check the card. A typed yes doesn't send it.";
 export const OWN_CONFIRM_ONLY =
   "Only the person whose mailbox this is confirms what Kin sends from it, so nothing was sent.";
 /** Why a card from a person's own mailbox closed when the mailbox went. */
@@ -5702,7 +5706,7 @@ const make = Effect.gen(function* () {
         if (account !== null && account.problem === null)
           return { note: `GitHub is already connected as ${account.login}.` };
         yield* record(turn, { ...entry, status: "offered" });
-        return { note: OFFERED };
+        return { note: offered("GitHub") };
       }
       const service = SERVICES.find(
         (entry) => entry.service === wanted || entry.label.toLowerCase() === wanted,
@@ -5739,7 +5743,7 @@ const make = Effect.gen(function* () {
           note: `${service.label} is already connected, as ${own.name}'s own mailbox: it is read in a turn that is theirs alone, in their own chat with an agent. Nothing to connect.`,
         };
       yield* record(turn, { ...entry, status: "offered" });
-      return { note: OFFERED };
+      return { note: offered(service.label) };
     }),
   );
 

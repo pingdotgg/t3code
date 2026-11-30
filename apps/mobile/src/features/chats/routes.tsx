@@ -3,11 +3,10 @@ import { KIN_RULES_COPY } from "@t3tools/client-runtime/kin/kinRules";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 
 import { pageRoute, sheetRoute } from "../layout/route-options";
-import { KinApprovalsScreen } from "./approvals/KinApprovalsScreen";
 import { KinAgentsScreen } from "./KinAgentsScreen";
 import { KinAppearanceScreen } from "./KinAppearanceScreen";
 import { KinChatScreen } from "./KinChatScreen";
-import { KinChatsScreen } from "./KinChatsScreen";
+import { KinChatsScreen, KinCompanyChatsScreen } from "./KinChatsScreen";
 import { KinClientScreen } from "./KinClientScreen";
 import { KinBankSenderAddScreen } from "./KinBankSenders";
 import { KinBillSenderAddScreen } from "./KinBillSenders";
@@ -20,7 +19,6 @@ import { KinDealScreen } from "./KinDealScreen";
 import { KinDealsConcernScreen } from "./KinDealsConcernScreen";
 import { KinDealStagesScreen } from "./KinDealsSettings";
 import { KinSectionsScreen } from "./KinSectionsScreen";
-import { KinNumberFormScreen, KinNumberScreen, KinNumbersScreen } from "./KinNumbersScreens";
 import { KinImportScreen } from "./KinImportScreen";
 import {
   KinConnectionAddScreen,
@@ -84,7 +82,11 @@ import { KinWorkScreen } from "./KinWorkScreen";
 export const KIN_SCREENS = {
   KinChats: createNativeStackScreen({
     screen: KinChatsScreen,
-    linking: "kin",
+    // Numbers left the app: its old links, a number's too, open Chats.
+    linking: {
+      path: "kin",
+      alias: ["kin/:environmentId/:orgId/numbers", "kin/:environmentId/:orgId/numbers/:number"],
+    },
     options: pageRoute({ title: "Kin" }),
   }),
   // A Settings page: the name puts it in the Settings tab, beside the list on wide layouts.
@@ -339,20 +341,6 @@ export const KIN_SCREENS = {
     linking: "kin/:environmentId/:orgId/search",
     options: sheetRoute({ detent: "full", android: "fullScreen" }),
   }),
-  KinNumbers: createNativeStackScreen({
-    screen: KinNumbersScreen,
-    linking: "kin/:environmentId/:orgId/numbers",
-    options: pageRoute({ title: "Numbers" }),
-  }),
-  KinNumber: createNativeStackScreen({
-    screen: KinNumberScreen,
-    linking: "kin/:environmentId/:orgId/numbers/:number",
-    options: pageRoute({ title: "Number" }),
-  }),
-  KinNumberForm: createNativeStackScreen({
-    screen: KinNumberFormScreen,
-    options: sheetRoute({ detent: "full", android: "fullScreen" }),
-  }),
   KinGoalForm: createNativeStackScreen({
     screen: KinGoalFormScreen,
     options: sheetRoute({ detent: "full", android: "fullScreen" }),
@@ -466,9 +454,9 @@ export const KIN_SCREENS = {
     screen: KinGroupFormScreen,
     options: sheetRoute({ detent: "full", android: "fullScreen" }),
   }),
-  KinApprovals: createNativeStackScreen({
-    screen: KinApprovalsScreen,
-    linking: "kin/:environmentId/:orgId/approvals",
-    options: pageRoute({ title: "Approvals" }),
+  KinCompanyChats: createNativeStackScreen({
+    screen: KinCompanyChatsScreen,
+    linking: "kin/:environmentId/:orgId/chats",
+    options: pageRoute({ title: "Chats" }),
   }),
 };

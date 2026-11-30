@@ -17,4 +17,4 @@ With Kin on, `SessionHooks` ([sessionHooks.ts](../../apps/server/src/kin/auth/se
 - **The host CLI's revoke ends only the session.** T3 Code revokes a key-bound session's key with it; on a Kin host a revoke with no caller, or from the `cli` session, signs out that session and leaves the device's key trusted (`revokesSessionOnly`).
 - **A revoked key stays blocked.** An individual revoke that ended an active session, or "sign out other devices", blocks that proof key: a fresh exchange with it, a cloud re-mint included, is refused (`checkExchange`) until the owner re-pairs it with `t3 auth pairing create --repair-proof-key`.
 
-The full rules, races and the approver keys they reach are in [the approvals spec, section 4](./specs/approvals.md#4-approver-keys-what-t3-has-and-what-kin-adds).
+These rules apply to session proof keys. The separate keys used for [phone-signed approvals](./specs/approvals.md) were retired.

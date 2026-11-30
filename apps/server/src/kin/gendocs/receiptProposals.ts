@@ -10,6 +10,7 @@ import {
   type KinOrgId,
   KinPersonId,
   formatKinWhen,
+  kinWhenFormat,
   KIN_TEXT_LOCALE,
 } from "@t3tools/contracts";
 import { stableStringify } from "@t3tools/shared/relaySigning";
@@ -28,12 +29,24 @@ import { rateMoney } from "../work/statements/invoiceCredits.ts";
 import { endOfDay, issuedNumber, ownerZone } from "../work/recordRows.ts";
 import { recordReceipt, standing } from "./receipts.ts";
 
+const Received = Schema.Struct({
+  key: Schema.String,
+  amount: Schema.optionalKey(KinMoney),
+  withheld: Schema.optionalKey(KinMoney),
+  paidOn: KinDay,
+  /** Cash that came in another currency; `amount` is what it settles, in the invoice's. */
+  receivedAs: Schema.optionalKey(KinMoney),
+  note: Schema.optionalKey(Schema.String),
+  /** The owner said it is a second payment of the same amount on the same day. */
+  another: Schema.optionalKey(Schema.Literal(true)),
+});
+const TakeBack = Schema.Struct({ key: Schema.String, paymentId: Schema.String });
+
 /**
  * An agent's receipt that would record money received waits here, as asked, with the figures its
  * card showed. The owner's tap on Confirm records it, in the tap's own transaction, only while
  * those figures still stand; changed arguments are a new proposal and a new card.
  */
-
 export const ReceiptRequest = Schema.Struct({
   paymentId: Schema.optionalKey(Schema.String),
   key: Schema.optionalKey(Schema.String),
@@ -46,22 +59,11 @@ export const ReceiptRequest = Schema.Struct({
   ),
   against: Schema.optionalKey(Schema.String),
   /** An agent's payment_record: this payment on the invoice `key`, recorded by the tap alone. */
-  received: Schema.optionalKey(
-    Schema.Struct({
-      key: Schema.String,
-      amount: Schema.optionalKey(KinMoney),
-      withheld: Schema.optionalKey(KinMoney),
-      paidOn: KinDay,
-      /** Cash that came in another currency; `amount` is what it settles, in the invoice's. */
-      receivedAs: Schema.optionalKey(KinMoney),
-      note: Schema.optionalKey(Schema.String),
-      /** The owner said it is a second payment of the same amount on the same day. */
-      another: Schema.optionalKey(Schema.Literal(true)),
-    }),
-  ),
+  received: Schema.optionalKey(Received),
   noBankEvidence: Schema.optionalKey(Schema.Literal(true)),
   /** An agent's payment_record void: the payment `paymentId` on `key` taken back by the tap. */
-  takeBack: Schema.optionalKey(Schema.Struct({ key: Schema.String, paymentId: Schema.String })),
+  takeBack: Schema.optionalKey(TakeBack),
+  correct: Schema.optionalKey(Schema.Struct({ from: TakeBack, to: Received })),
   towards: Schema.optionalKey(Schema.String),
   mode: Schema.optionalKey(Schema.String),
   reference: Schema.optionalKey(Schema.String),
@@ -128,7 +130,8 @@ export const snapshotOf = Effect.fn("KinReceipts.snapshot")(function* (
   const zone = yield* ownerZone(orgId);
   const entry = request.key === undefined ? undefined : yield* records.get(orgId, request.key);
   const received = request.received;
-  const takeBack = request.takeBack;
+  const correct = request.correct;
+  const takeBack = correct?.from ?? request.takeBack;
   const invoiceKey = request.against ?? received?.key ?? takeBack?.key;
   const against = invoiceKey === undefined ? undefined : yield* records.get(orgId, invoiceKey);
   // A payment is from the invoice's client; an entry's from its own.
@@ -170,6 +173,20 @@ export const snapshotOf = Effect.fn("KinReceipts.snapshot")(function* (
       ? billedParty(against, undefined)?.name
       : undefined;
   const sql = yield* SqlClient.SqlClient;
+  const target =
+    correct === undefined || correct.to.key === invoiceKey
+      ? undefined
+      : yield* records.get(orgId, correct.to.key);
+  const [sibling] =
+    correct === undefined
+      ? []
+      : yield* sql<{ paymentId: string }>`SELECT tds.payment_id AS "paymentId"
+        FROM kin_record_payments cash JOIN kin_record_payments tds ON tds.org_id = cash.org_id
+          AND tds.record_id = cash.record_id
+          AND tds.origin_key = substr(cash.origin_key, 1, length(cash.origin_key) - 4) || 'tds'
+        WHERE cash.org_id = ${orgId} AND cash.payment_id = ${correct.from.paymentId}
+          AND cash.origin_key LIKE 'receipt-proposal:%:cash'
+          AND tds.withheld = 1 AND tds.voided_at IS NULL`;
   const advance = request.advance;
   // Kin can't tell two advances apart: the same sum from the same client on the same day already
   // on the books is shown, and one recorded after the card was drawn makes its Confirm refuse.
@@ -227,6 +244,25 @@ export const snapshotOf = Effect.fn("KinReceipts.snapshot")(function* (
             // Tax withheld on it settles it but isn't money received: said apart on newer cards.
             ...(named && against.withheld > 0 ? { tax: against.withheld } : {}),
           },
+    ...(correct === undefined
+      ? {}
+      : {
+          correction: {
+            target:
+              target === undefined
+                ? null
+                : {
+                    key: target.key,
+                    rev: target.rev,
+                    name: issuedNumber(parseFields(target.fieldsJson).number).number ?? target.key,
+                    owed:
+                      target.amountMinor === null || target.currency === null
+                        ? null
+                        : { minor: target.amountMinor - target.paid, currency: target.currency },
+                  },
+            tdsPaymentId: sibling?.paymentId ?? null,
+          },
+        }),
     recorded: sameAdvances,
     ...(taking === undefined ? {} : { taking: { ...taking } }),
     ...(billedTo === undefined ? {} : { billedTo }),
@@ -262,7 +298,7 @@ const NO_BANK_EVIDENCE =
   "No bank statement or alert shows this money yet. This rests on what Kin was told.";
 
 /** The card's lines: figures from the records, the agent's own words labelled as its note. */
-export const cardLines = (snapshot: Snapshot, request: ReceiptRequest) => {
+export const cardLines = (snapshot: Snapshot, request: ReceiptRequest, currentMonth: string) => {
   const note = [
     request.towards === undefined ? undefined : `towards ${request.towards}`,
     request.mode === undefined ? undefined : `by ${request.mode}`,
@@ -271,6 +307,8 @@ export const cardLines = (snapshot: Snapshot, request: ReceiptRequest) => {
   const against = snapshot.against;
   if (request.received !== undefined)
     return paymentLines(snapshot, request.received, request.noBankEvidence === true);
+  if (request.correct !== undefined)
+    return correctLines(snapshot, request.correct.to, currentMonth);
   if (request.takeBack !== undefined) return takeBackLines(snapshot, request.takeBack.key);
   return [
     `Client: ${payerOf(snapshot) ?? "none named"}`,
@@ -336,14 +374,7 @@ const paymentLines = (snapshot: Snapshot, received: Received, noBankEvidence: bo
   ];
 };
 
-type Taking = {
-  readonly minor: number;
-  readonly currency: string;
-  readonly paidOn: string;
-  readonly withheld: number;
-};
-const takingOf = (snapshot: Snapshot): Taking | undefined =>
-  "taking" in snapshot ? snapshot.taking : undefined;
+const takingOf = (snapshot: Snapshot) => ("taking" in snapshot ? snapshot.taking : undefined);
 
 /** The question on a card that takes a payment back. */
 export const takeBackQuestion = (snapshot: Snapshot, key: string) => {
@@ -377,6 +408,68 @@ const takeBackLines = (snapshot: Snapshot, key: string) => {
             : [
                 `Owed after: ${formatMoney({ minor: total.minor - against.paid + taking.minor, currency: total.currency })}`,
               ]),
+        ]),
+  ];
+};
+
+export const correctQuestion = (snapshot: Snapshot) =>
+  `Correct this payment from ${payerOf(snapshot) ?? "the invoice's client"}?`;
+
+const monthFormat = kinWhenFormat("longDay", { zone: "UTC", locale: KIN_TEXT_LOCALE });
+
+function monthLabel(month: string, withYear: boolean) {
+  const name =
+    monthFormat
+      .formatToParts(Date.parse(`${month}-01T12:00:00Z`))
+      .find(({ type }) => type === "month")?.value ?? month;
+  return withYear ? `${name} ${month.slice(0, 4)}` : name;
+}
+
+const correctLines = (snapshot: Snapshot, to: Received, currentMonth: string) => {
+  const taking = takingOf(snapshot);
+  const amount = to.amount ?? to.withheld;
+  const against = snapshot.against;
+  if (taking === undefined || amount === undefined || against === null) return [];
+  const total = against.total;
+  const oldName = against.name ?? against.key;
+  const correction = "correction" in snapshot ? snapshot.correction : undefined;
+  const target = correction?.target;
+  const oldMonth = taking.paidOn.slice(0, 7);
+  const newMonth = to.paidOn.slice(0, 7);
+  const changedAmount = amount.minor !== taking.minor || amount.currency !== taking.currency;
+  const months = [...new Set([oldMonth, newMonth])].sort();
+  const acrossYears = oldMonth.slice(0, 4) !== newMonth.slice(0, 4);
+  const changedMonths =
+    taking.withheld === 0 && (oldMonth !== newMonth || changedAmount) && months[0]! < currentMonth
+      ? months.map((month) => `${monthLabel(month, acrossYears)}'s`)
+      : [];
+  const targetOwed =
+    target?.owed == null ? undefined : { ...target.owed, minor: target.owed.minor - amount.minor };
+  const changed = [];
+  if (changedAmount) changed.push(formatMoney(amount));
+  if (to.paidOn !== taking.paidOn)
+    changed.push(`${changed.length === 0 ? "" : "on "}${dayText(to.paidOn)}`);
+  let revised = changed.join(" ");
+  if (target != null) revised += revised === "" ? target.name : `, on ${target.name}`;
+
+  return [
+    `Recorded: ${formatMoney(taking)} on ${dayText(taking.paidOn)}, on ${oldName}.`,
+    `Correct to: ${revised}.`,
+    ...(amount.currency === taking.currency && amount.minor < taking.minor && taking.withheld === 0
+      ? [
+          `This fixes what was recorded. If money was sent back to ${payerOf(snapshot) ?? "the client"}, that is a refund, not this.`,
+        ]
+      : []),
+    ...(target == null || targetOwed === undefined || total === null
+      ? []
+      : [
+          `${oldName} will show ${formatMoney({ ...total, minor: total.minor - against.paid + taking.minor })} owed again; ${target.name} ${targetOwed.minor === 0 ? "will be settled" : `${formatMoney(targetOwed)} owed`}.`,
+        ]),
+    ...(correction?.tdsPaymentId == null ? [] : ["The tax withheld on it stays as it is."]),
+    ...(changedMonths.length === 0
+      ? []
+      : [
+          `${changedMonths.join(" and ")} money received ${changedMonths.length === 1 ? "changes" : "change"} with it.`,
         ]),
   ];
 };
@@ -470,7 +563,11 @@ export const proposeReceipt = Effect.fn("KinReceipts.propose")(function* (input:
   const snapshot = stableStringify(input.snapshot);
   // A payment's ask in one turn is one card whatever its figures do; its first snapshot stands.
   const figures =
-    input.request.received === undefined && input.request.takeBack === undefined ? snapshot : "";
+    input.request.received === undefined &&
+    input.request.takeBack === undefined &&
+    input.request.correct === undefined
+      ? snapshot
+      : "";
   const proposalId = `rp_${NodeCrypto.createHash("sha256")
     .update(
       `${input.orgId.length}:${input.orgId}${input.agentId}:${input.wakeupId}:${stableStringify(identity)}:${figures}`,
@@ -542,9 +639,11 @@ export const answerReceiptCard = Effect.fn("KinReceipts.answerCard")(function* (
     return {
       _tag: "declined" as const,
       outcome:
-        request?.takeBack === undefined
-          ? { title: "Not recorded", text: "You said no, so nothing was recorded or numbered." }
-          : { title: "Not taken back", text: "You said no, so the payment stays recorded." },
+        request?.correct !== undefined
+          ? { title: "Not corrected", text: "You said no, so the payment stays as it was." }
+          : request?.takeBack !== undefined
+            ? { title: "Not taken back", text: "You said no, so the payment stays recorded." }
+            : { title: "Not recorded", text: "You said no, so nothing was recorded or numbered." },
     };
   }
   if (request === undefined)
@@ -555,7 +654,7 @@ export const answerReceiptCard = Effect.fn("KinReceipts.answerCard")(function* (
   const shell = yield* KinShell.get(input.orgId);
   const section = !KinShell.sectionOn(shell, "money")
     ? "money"
-    : (request.against ?? request.received ?? request.takeBack) !== undefined &&
+    : (request.against ?? request.received ?? request.takeBack ?? request.correct) !== undefined &&
         !KinShell.sectionOn(shell, "invoices")
       ? "invoices"
       : request.advance?.client !== undefined && !KinShell.sectionOn(shell, "clients")
@@ -581,29 +680,59 @@ export const answerReceiptCard = Effect.fn("KinReceipts.answerCard")(function* (
     yield* decide("made", null);
     return { _tag: "takenBack" as const, outcome: takenOutcome(shown, takeBack.key) };
   }
+  const pay = (received: Received, money: KinMoney, part: "cash" | "tds", origin: string = part) =>
+    Effect.flatMap(KinRecords, (records) =>
+      records.pay(input.orgId, writer, received.key, {
+        amount: money,
+        ...(part === "cash" && received.receivedAs !== undefined
+          ? {
+              received: received.receivedAs,
+              rate: kinImpliedRate(money, received.receivedAs),
+            }
+          : {}),
+        paidOn: received.paidOn,
+        ...(received.note === undefined ? {} : { note: received.note }),
+        ...(part === "tds" ? { withheld: true } : {}),
+        originKey: `receipt-proposal:${row.proposalId}:${origin}`,
+      }),
+    ).pipe(Effect.map((paid) => paid.paymentId));
+  const correct = request.correct;
+  if (correct !== undefined) {
+    const old = takingOf(shown);
+    const replacement = correct.to.amount ?? correct.to.withheld;
+    if (old === undefined || old.voided !== 0 || replacement === undefined)
+      return yield* new KinChatError({
+        reason: "invalid_state",
+        message: "This payment can no longer be corrected; nothing changed.",
+      });
+    yield* (yield* KinRecords).voidPayment(
+      input.orgId,
+      writer,
+      correct.from.key,
+      correct.from.paymentId,
+    );
+    const paymentId = yield* pay(
+      correct.to,
+      replacement,
+      old.withheld === 1 ? "tds" : "cash",
+      `correct:${correct.from.paymentId}`,
+    );
+    yield* decide("made", null);
+    return {
+      _tag: "corrected" as const,
+      paymentId,
+      outcome: {
+        title: "Corrected",
+        text: `Corrected: ${formatMoney(replacement)} on ${dayText(correct.to.paidOn)}, on ${("correction" in shown ? shown.correction.target?.name : undefined) ?? shown.against?.name ?? correct.to.key}.`,
+      },
+    };
+  }
   const received = request.received;
   if (received !== undefined) {
-    const records = yield* KinRecords;
-    const pay = (money: KinMoney | undefined, part: "cash" | "tds") =>
-      money === undefined
-        ? Effect.undefined
-        : records
-            .pay(input.orgId, writer, received.key, {
-              amount: money,
-              ...(part === "cash" && received.receivedAs !== undefined
-                ? {
-                    received: received.receivedAs,
-                    rate: kinImpliedRate(money, received.receivedAs),
-                  }
-                : {}),
-              paidOn: received.paidOn,
-              ...(received.note === undefined ? {} : { note: received.note }),
-              ...(part === "tds" ? { withheld: true } : {}),
-              originKey: `receipt-proposal:${row.proposalId}:${part}`,
-            })
-            .pipe(Effect.map((paid) => paid.paymentId));
-    const cash = yield* pay(received.amount, "cash");
-    const tds = yield* pay(received.withheld, "tds");
+    const cash =
+      received.amount === undefined ? undefined : yield* pay(received, received.amount, "cash");
+    const tds =
+      received.withheld === undefined ? undefined : yield* pay(received, received.withheld, "tds");
     yield* decide("made", null);
     return {
       _tag: "paid" as const,
@@ -662,6 +791,19 @@ export const proposalOutcome = Effect.fn("KinReceipts.outcome")(function* (input
     return yield* refused(
       "The owner confirmed taking this payment back on its card, so Kin took it back; there is no receipt to read.",
     );
+  if (asked?.correct !== undefined) {
+    if (row.state === "made")
+      return yield* refused(
+        "The owner confirmed the correction on its card, so Kin took back the old payment and recorded its replacement. Read the invoice for the replacement payment.",
+      );
+    return yield* refused(
+      row.state === "declined"
+        ? "The owner said no on the correction card, so the payment stays as it was."
+        : row.cardClosed === 1
+          ? "The correction card closed before the owner answered it, so the payment stays as it was."
+          : "The owner hasn't tapped Confirm on the correction card yet, so the payment stays as it was.",
+    );
+  }
   const received = asked?.received;
   if (row.state === "made" && received !== undefined && received.amount === undefined)
     return yield* refused(

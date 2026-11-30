@@ -31,7 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
-import { subscribeRefreshes } from "../chat/refreshes.ts";
+import { announceRefreshes, subscribeRefreshes } from "../chat/refreshes.ts";
 import { environment } from "../chat/TaskCard.testkit.ts";
 import { authorityLayer, startWakeupRun } from "../chat/WakeupAuthority.testkit.ts";
 import * as Kin from "../layer.ts";
@@ -553,7 +553,7 @@ it.effect(
 );
 
 it.effect(
-  "an open Recommendations list hears every change to a suggestion: drawn, answered, asked again, ran out, cleared; a co-owner hears none",
+  "an open Recommendations list hears every change to a suggestion: drawn, answered, asked again, ran out, cleared; a co-owner hears each move but a teammate does not",
   () =>
     run(({ ctx }) =>
       Effect.gen(function* () {
@@ -567,10 +567,15 @@ it.effect(
         ) {
           const before = yield* revision;
           yield* change;
-          assert.strictEqual(yield* revision, (before ?? 0) + 1);
+          const after = (before ?? 0) + 1;
+          assert.strictEqual(yield* revision, after);
+          assert.strictEqual(
+            (yield* heard({ ...owner, personId: ctx.devId })).recommendations,
+            after,
+          );
         });
         const askAgain = Effect.flatMap(latest, (row) =>
-          KinRecommend.askAgain(orgId, owner.personId, row.recId),
+          KinRecommend.askAgain(orgId, ctx.devId, row.recId),
         );
         yield* techWaits(ctx);
         yield* moves(tick(ctx));
@@ -583,13 +588,16 @@ it.effect(
         yield* moves(askAgain);
         yield* moves(tick(ctx));
         yield* moves(ctx.chats.clear(owner, { chatId: ctx.chiefChat }));
-        assert.notProperty(yield* heard({ ...owner, personId: ctx.devId }), "recommendations");
+        const announcement = { orgId, topics: ["recommendations" as const], records: false };
+        yield* moves(announceRefreshes([{ ...owner, personId: ctx.devId }], announcement));
+        assert.isTrue(yield* Effect.isFailure(announceRefreshes([ctx.meera], announcement)));
+        assert.notProperty(yield* heard(ctx.meera), "recommendations");
       }),
     ),
 );
 
 it.effect(
-  "only the owner sees or answers a suggestion: a co-owner and a teammate can neither read, tap nor ask again",
+  "a co-owner can read Recommendations but cannot tap in the owner's private chat; a teammate cannot read or ask again",
   () =>
     run(({ ctx }) =>
       Effect.gen(function* () {
@@ -601,7 +609,11 @@ it.effect(
         const [plan] = yield* ctx.sql<{ json: string }>`SELECT plan_json AS json
           FROM kin_card_plans WHERE org_id = ${orgId} AND widget_id = ${posted.widgetId}
             AND option_id = 'option-1'`;
-        for (const personId of [ctx.devId, ctx.meera.personId]) {
+        assert.deepStrictEqual(
+          yield* KinRecommend.list(orgId, ctx.devId),
+          yield* KinRecommend.list(orgId, owner.personId),
+        );
+        for (const personId of [ctx.meera.personId]) {
           const tapped = yield* Effect.flip(
             runRecommend(
               {
@@ -615,7 +627,7 @@ it.effect(
           );
           assert.deepInclude(tapped, {
             reason: "not_allowed",
-            message: "Only Rhea can answer this.",
+            message: "Only the owner or a co-owner can answer this.",
           });
           for (const call of [
             KinRecommend.list(orgId, personId),
@@ -623,15 +635,18 @@ it.effect(
           ])
             assert.deepInclude(yield* Effect.flip(call), { reason: "not_allowed" });
         }
-        // Meera isn't in Rhea's chat at all: Meera's tap on the card is refused before any plan runs.
+        // Role does not give the co-owner membership in Rhea's private chat.
         const refused = yield* Effect.flip(
-          ctx.chats.act(ctx.meera, {
-            widgetId: posted.widgetId,
-            revision: 1,
-            actionId: "choose",
-            value: "option-1",
-            clientActionId: "meera-tap",
-          }),
+          ctx.chats.act(
+            { ...owner, personId: ctx.devId },
+            {
+              widgetId: posted.widgetId,
+              revision: 1,
+              actionId: "choose",
+              value: "option-1",
+              clientActionId: "co-owner-tap",
+            },
+          ),
         );
         assert.strictEqual(refused._tag, "KinChatError");
         // Still open for Rhea, and nothing changed.
@@ -658,7 +673,7 @@ const reasonOf = (all: ReadonlyArray<Verdict>) =>
 const people = (ctx: Ctx, personId: KinPersonId = ctx.owner.personId) => [
   { _tag: "person" as const, orgId: ctx.orgId, personId },
 ];
-const coOwnerTaps = (ctx: Ctx, widgetId: KinWidgetId, option: "option-1" | "option-2") =>
+const memberTaps = (ctx: Ctx, widgetId: KinWidgetId, option: "option-1" | "option-2") =>
   Effect.gen(function* () {
     const [plan] = yield* ctx.sql<{ json: string }>`SELECT plan_json AS json
       FROM kin_card_plans WHERE org_id = ${ctx.orgId} AND widget_id = ${widgetId}
@@ -668,7 +683,7 @@ const coOwnerTaps = (ctx: Ctx, widgetId: KinWidgetId, option: "option-1" | "opti
         {
           orgId: ctx.orgId,
           widget: { widgetId },
-          personId: ctx.devId,
+          personId: ctx.meera.personId,
           now: yield* Clock.currentTimeMillis,
         },
         JSON.parse(plan!.json) as RecommendPlan,
@@ -827,8 +842,8 @@ it.effect(
           card!.state.options.map((option) => option.label),
           ["Raise to Twice the usual", "Not now"],
         );
-        // Only Rhea answers it: a co-owner's tap is refused and nothing changes.
-        assert.deepInclude(yield* coOwnerTaps(ctx, card!.widgetId, "option-1"), {
+        // A teammate's tap is refused and nothing changes.
+        assert.deepInclude(yield* memberTaps(ctx, card!.widgetId, "option-1"), {
           reason: "not_allowed",
         });
         assert.deepInclude(yield* limits(ctx), { leadUnits: USUAL });
@@ -1136,7 +1151,7 @@ it.effect(
           card!.state.options.map((option) => option.label),
           ["Resume Zoho Books", "Not now"],
         );
-        assert.deepInclude(yield* coOwnerTaps(ctx, card!.widgetId, "option-1"), {
+        assert.deepInclude(yield* memberTaps(ctx, card!.widgetId, "option-1"), {
           reason: "not_allowed",
         });
         assert.isNotNull(yield* zohoPausedAt(ctx));
@@ -1324,7 +1339,7 @@ it.effect(
           card!.state.options.map((option) => option.label),
           ["Resume Tech lead", "Not now"],
         );
-        assert.deepInclude(yield* coOwnerTaps(ctx, card!.widgetId, "option-1"), {
+        assert.deepInclude(yield* memberTaps(ctx, card!.widgetId, "option-1"), {
           reason: "not_allowed",
         });
         assert.isNotNull(yield* techPausedAt(ctx));
@@ -1560,7 +1575,7 @@ it.effect.each([
       assert.include(yield* tick(ctx), { _tag: "skipped", why: "card_open" });
       assert.lengthOf(yield* cards(ctx), 1);
       if ("yes" in variant) {
-        const error = yield* coOwnerTaps(ctx, posted.widgetId, "option-1");
+        const error = yield* memberTaps(ctx, posted.widgetId, "option-1");
         assert.include(error, { reason: "not_allowed" });
         assert.include((yield* BankSenders.list(ctx.orgId))[0], { state: "candidate" });
         yield* tap(ctx, posted.widgetId, "option-1");

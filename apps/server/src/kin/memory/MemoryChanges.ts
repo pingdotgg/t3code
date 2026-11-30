@@ -1,4 +1,5 @@
 import {
+  AuthKinChatScope,
   KIN_MEMORY_CHANGES_CARD,
   KinChatError,
   KinChatId,
@@ -50,7 +51,7 @@ import * as Hub from "../chat/KinChatHub.ts";
 import * as Repository from "../chat/KinChatRepository.ts";
 import { KinIdentity, type PersonIdentity } from "../chat/KinIdentity.ts";
 import { DREAM_LEFT_OUT_PREFIX } from "../dreaming/checkDream.ts";
-import { isOwnerHimself, ownerLevel } from "../people/KinAccess.ts";
+import { mayDo, ownerLevel } from "../people/KinAccess.ts";
 import { endedBy } from "./frontMatter.ts";
 import { CHAT_SOURCE, readableSources } from "./quoteAccess.ts";
 import type { MemoryItem } from "./MemoryCache.ts";
@@ -199,6 +200,10 @@ const refused = (reason: KinChatError["reason"], message: string) =>
   new KinChatError({ reason, message });
 const notFound = refused("not_found", "Kin record not found.");
 const notAllowed = refused("not_allowed", "Only the agent's owner can undo its memory changes.");
+const rulesNotAllowed = refused(
+  "not_allowed",
+  "Only the owner or a co-owner can see or change standing rules.",
+);
 const ownerOnly = refused("not_allowed", "Only the owner can see or change this.");
 const unavailable = refused("unavailable", "Kin memory is unavailable. Try again.");
 const stale = refused("conflict", "This changed again since, so it wasn't undone.");
@@ -285,37 +290,54 @@ const make = Effect.gen(function* () {
     );
   const forgottenOnes = (items: ReadonlyArray<MemoryItem>, now: number) =>
     items.filter(({ head }) => endedBy(head, now) && head.superseded_by === null);
-  const rulesOwner = Effect.fn("KinMemoryChanges.rulesOwner")(function* (
-    session: AuthenticatedSession,
-    orgId: KinOrgId,
-  ) {
-    if (
-      orgId !== owner.orgId ||
-      !(yield* identity.resolve(session)).some(
-        (person) => person.orgId === orgId && isOwnerHimself(owner, person.personId),
+  const rulesOwner = Effect.fn("KinMemoryChanges.rulesOwner")(
+    function* (session: AuthenticatedSession, orgId: KinOrgId) {
+      if (orgId !== owner.orgId) return yield* rulesNotAllowed;
+      const caller = (yield* identity.resolve(session)).find((person) => person.orgId === orgId);
+      if (
+        caller === undefined ||
+        !(yield* mayDo(orgId, caller.personId, "owner_level").pipe(
+          Effect.mapError(() => rulesNotAllowed),
+        ))
       )
-    )
-      return yield* ownerOnly;
-    const now = DateTime.formatIso(yield* DateTime.now);
-    // Only the pairing exchange records this provenance. Issued keys and agent MCP sessions do not.
-    const [person] = yield* sql<{ name: string; via: string; admitted: number }>`
+        return yield* rulesNotAllowed;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      // Only the pairing exchange records this provenance. Issued keys and agent MCP sessions do not.
+      const [person] = yield* sql<{ name: string; via: string; admitted: number }>`
       SELECT p.display_name AS name, paired.via,
         paired.via IN ('one-time-token', 'desktop-bootstrap') AS admitted
       FROM auth_sessions s
       JOIN kin_auth_paired_sessions paired ON paired.session_id = s.session_id
-      JOIN kin_people p ON p.org_id = ${orgId} AND p.person_id = ${owner.personId}
+      JOIN kin_people p ON p.org_id = ${orgId} AND p.person_id = ${caller.personId}
       WHERE s.session_id = ${session.sessionId} AND s.subject = ${session.subject}
         AND s.method = ${session.method} AND s.revoked_at IS NULL AND s.expires_at > ${now}
-        AND p.access = 'owner' AND p.removed_at IS NULL`.pipe(Effect.mapError(() => ownerOnly));
-    if (person?.admitted !== 1)
-      return yield* person?.via === "migration"
-        ? new KinMemoryRulesPairAgain({
+        AND p.removed_at IS NULL`.pipe(Effect.mapError(() => rulesNotAllowed));
+      if (person?.admitted !== 1) {
+        // A Kin link's session: only accepting a link records it, so an older one has no row.
+        if (session.scopes.includes(AuthKinChatScope))
+          return yield* new KinMemoryRulesPairAgain({
             message:
-              "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.",
-          })
-        : ownerOnly;
-    return person.name;
-  });
+              "This device was linked before Kin recorded how devices join, so it can't open standing rules. Link it again with a new link. The owner can send you one.",
+          });
+        return yield* person?.via === "migration"
+          ? new KinMemoryRulesPairAgain({
+              message:
+                "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.",
+            })
+          : rulesNotAllowed;
+      }
+      return person.name;
+    },
+    (check) =>
+      NodeSqliteClient.readOnly(
+        sql
+          .withTransaction(check)
+          .pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.catchTags({ SqlError: () => Effect.fail(rulesNotAllowed) }),
+          ),
+      ),
+  );
   const ownerOf = Effect.fn("KinMemoryChanges.ownerOf")(function* (
     people: ReadonlyArray<PersonIdentity>,
     orgId: KinOrgId,

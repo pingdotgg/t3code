@@ -48,6 +48,7 @@ import {
 } from "./run.ts";
 import type { AppServer, AppServerEvent } from "./appServer.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
+import { findPlaces } from "../../apps/server/src/kin/featureMap/placeTool.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
@@ -2075,6 +2076,96 @@ it.effect("saves a pasted value with no card where request_secret takes one", ()
     assert.notInclude(JSON.stringify(result), "482916");
     assert.deepEqual(sample.secretFiles, [result.file]);
   }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect("answers kin_place without a mock in both layouts", () =>
+  Effect.gen(function* () {
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 0,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const base = buildBase(template, {
+      model: config.model,
+      keepUserInstructions: false,
+      kinLead: true,
+      kinSession: true,
+    });
+    const testCase: McpToolUseCase = {
+      ...childCase,
+      setup: { role: "top", world: { kinAgent: true, kinLead: true } },
+      prompt: "Where do I do this?",
+    };
+    const name = "mcp__t3-code__kin_place";
+    for (const kinLayout of ["legacy", "session"] as const) {
+      for (const [role, prompt] of [
+        ["owner", testCase.prompt],
+        ["member", 'You are talking with "Mina" (a teammate; role "Dispatch").'],
+      ] as const) {
+        const sample = makeSample({ ...testCase, prompt }, base);
+        const runConfig = { ...config, kinLayout };
+        yield* answerToolCall(sample, runConfig, {
+          type: "tool_use",
+          id: "search",
+          name: "ToolSearch",
+          input: { query: `select:${name}` },
+        });
+        for (const [about, expectedIds] of [
+          ["add an agent", ["agent-create"]],
+          ["change my password", []],
+        ] as const) {
+          const answer = yield* answerToolCall(sample, runConfig, {
+            type: "tool_use",
+            id: "place",
+            name,
+            input: { about },
+          });
+          const expected = findPlaces(about, role);
+          assert.deepEqual(
+            expected.matches.map(({ id }) => id),
+            [...expectedIds],
+          );
+          assert.isNotTrue(answer.is_error);
+          assert.equal(answer.content, JSON.stringify(expected));
+          if (expectedIds.length === 0) {
+            assert.equal(
+              expected.note,
+              "Kin's map has no place for that. A Confirm card has its own Cancel; a card that asks someone has its own Dismiss. For anything else, say you don't know where it is in Kin; don't guess a path.",
+            );
+          }
+        }
+        const replay = makeSample(
+          {
+            ...sample.testCase,
+            setup: {
+              ...sample.testCase.setup,
+              priorTurns: [
+                {
+                  role: "assistant",
+                  toolCalls: [
+                    { tool: "kin_place", input: { about: "add an agent" }, result: "default" },
+                  ],
+                },
+              ],
+            },
+          },
+          base,
+        );
+        const replayed = buildMessages(replay, kinLayout).flatMap(({ content }) => content);
+        assert.include(
+          replayed.filter(({ type }) => type === "tool_result").map(({ content }) => content),
+          JSON.stringify(findPlaces("add an agent", role)),
+        );
+      }
+    }
+  }).pipe(
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("The place read must not use HTTP")),
+    ),
+  ),
 );
 
 it.effect("fails preview calls with T3's errors when browser access is off or a mock is one", () =>

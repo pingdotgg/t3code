@@ -1795,7 +1795,7 @@ const make = Effect.gen(function* () {
           const to = person === undefined ? "" : ` ${person.name}`;
           const set = {
             reminder: "a reminder",
-            // A due start asks first while LEAD-11's stop switch is unbuilt (`KinDeferralStopSwitch`).
+            // A due start always asks first; nothing starts deferred work without a person's tap.
             start: "a card asking to start, move or cancel it",
             ask_follow_up: `a follow-up to ask${to}`,
             due_card: "a card asking to start, move or cancel it",

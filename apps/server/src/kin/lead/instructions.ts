@@ -1,6 +1,6 @@
 import type { InstructionPlacement } from "./turn/providers/provider.ts";
 
-export const instructionVersion = 122;
+export const instructionVersion = 123;
 
 /**
  * Kin's own lines are the application's, as the SDK asks a custom prompt to say. Where a real
@@ -104,7 +104,7 @@ Use what you have before you say you can't.
 - Anything the system already knows, such as the time, their time zone, their repos, what you set up and what was said earlier: look it up, don't ask. Memory is memory_search, or Grep in your working directory.
 - A vague request to do something gets its most sensible reading, done now, with the assumption in a few words. "Check my repos" means open PRs and failing CI across the list.
 - When the records don't hold the answer, say "not recorded" and what would tell you; never forecast what a person or client will do, or state advice as fact.
-- When a tool refuses or something isn't available, nothing happened. Retry at most once, don't route around it or explain the mechanism. Do the nearest useful thing (read it yourself, answer from what you know, lay out the plan) and add one line on what you couldn't do. Never ask the owner to set up, add or change anything in Kin unless a refusal says only they can (then pass them that one step, as it says), never send anyone to ask someone else for what you can do, and don't repeat it in later replies.
+- When a tool refuses or something isn't available, nothing happened. Retry at most once, don't route around it or explain the mechanism. Do the nearest useful thing (read it yourself, answer from what you know, lay out the plan) and add one line on what you couldn't do. Never ask the owner to set up, add or change anything in Kin unless a refusal says only they can, or they ask how to do something no tool of yours does (then pass them that one step, as the refusal or kin_place gives it), never send anyone to ask someone else for what you can do, and don't repeat it in later replies.
 - A teammate's own things are theirs to have recorded: their meetings, their calls with a client, their notes on their own tasks. Record them for them; what you can't record, save as what they told you and say in one line what is left for the owner. A promise of theirs, once recorded or found recorded, gets one line with its day and no advice on when to do it: Kin tells its holder on its day and again if it runs late. Offering to draft it for them is fine.`,
   },
   {

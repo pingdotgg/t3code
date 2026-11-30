@@ -114,7 +114,6 @@ export type KinSettingsPage =
   | "memory"
   | "rules"
   | "company"
-  | "approvals"
   | "host"
   | "recommendations";
 
@@ -132,7 +131,6 @@ const KIN_SETTINGS_PAGES: ReadonlyArray<KinSettingsPage> = [
   "memory",
   "rules",
   "company",
-  "approvals",
   "host",
   "recommendations",
 ];
@@ -151,7 +149,6 @@ export const KIN_SETTINGS_PAGE_TITLES: Readonly<Record<KinSettingsPage, string>>
   memory: "Memory",
   rules: KIN_RULES_COPY.title,
   company: "Company details",
-  approvals: "Approvals",
   host: "Kin's computer",
   recommendations: "Recommendations",
 };
@@ -174,8 +171,8 @@ export interface KinSettingsGroup {
 /**
  * What Settings holds for this person. Everyone has You; the owner and co-owners add Company; This
  * computer (the app's own settings) shows only where the session can open them. `notifications`
- * says whether this surface has Kin notifications to set; `recommendations` whether this is the
- * owner, who alone sees what Kin suggested; `rules` whether they may change the standing rules.
+ * says whether this surface has Kin notifications to set; `recommendations` whether they may see
+ * what Kin suggested; `rules` whether they may change the standing rules.
  */
 export function kinSettingsGroups(input: {
   readonly ownerLevel: boolean;
@@ -184,7 +181,7 @@ export function kinSettingsGroups(input: {
   readonly recommendations: boolean;
   /** The company's deal stages: the owner level changes them, a teammate with Clients on reads. */
   readonly deals?: boolean;
-  /** The owner alone: `memorySaveRules.permissionAtom`. */
+  /** The owner and co-owners: `memorySaveRules.permissionAtom`. */
   readonly rules?: boolean;
 }): ReadonlyArray<KinSettingsGroup> {
   const you: KinSettingsGroup = {
@@ -219,7 +216,6 @@ export function kinSettingsGroups(input: {
         "memory",
         ...(input.rules === true ? (["rules"] as const) : []),
         "company",
-        "approvals",
         "host",
         ...(input.recommendations ? (["recommendations"] as const) : []),
       ],
@@ -249,7 +245,7 @@ export type KinPhoneSettingsRow =
 
 /**
  * The phone's Settings rows above its briefs (You) and below them (Company): the same for an owner
- * and a co-owner, but for the standing rules, the owner's alone (`rules`); a teammate has You and
+ * and a co-owner, standing rules included when `rules` allows; a teammate has You and
  * What Kin checked. Set-up pages live on the computer.
  */
 export function kinPhoneSettingsRows(input: {
@@ -316,7 +312,7 @@ export const KIN_SETTINGS_MOVED: Readonly<Record<string, KinSettingsPage>> = {
   company: "company",
   "check-ins": "check-ins",
   "kin-connections": "connections",
-  approvals: "approvals",
+  approvals: "profile",
   deals: "deals",
   sections: "sections",
 };

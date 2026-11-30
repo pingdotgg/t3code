@@ -999,6 +999,11 @@ it.effect(
       const refOf = (number: number) => `${APP}#${number}`;
       const posted = first!.trigger.number;
       const admitted = headOf(github, APP, posted);
+      github.setChecks({ repo: APP, number: posted, failing: ["dispatch"] });
+      github.world.commitStatuses = {
+        [`${APP}@${admitted}`]: [{ context: "deploy", state: "success" }],
+      };
+      const checks = `Checks at ${admitted.slice(0, 7)}: 1 passed, 1 failed (dispatch).`;
 
       // Posted: only this PR, at the head admitted though Dev pushed since, and only once.
       yield* runReview(first!.eventId);
@@ -1016,6 +1021,10 @@ it.effect(
       const done = yield* post(APP, posted);
       assert.isTrue(done.ok, JSON.stringify(done.value));
       assert.strictEqual(
+        done.value.next,
+        `Posted on the PR. Tell the person who asked, in one or two sentences, what it found, with the link. Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`,
+      );
+      assert.strictEqual(
         (yield* post(APP, posted)).value.message,
         POST_REFUSAL.again(refOf(posted)),
       );
@@ -1023,9 +1032,22 @@ it.effect(
         github.world.reviews.map((one) => [one.number, one.commit_id]),
         [[posted, admitted]],
       );
+      assert.strictEqual(
+        github.world.reviews[0]?.body,
+        signed(`One nit.\n\n${checks}`, "Tech lead"),
+      );
+      assert.deepStrictEqual(
+        github.world.calls
+          .filter((call) => /\/commits\/[^/]+\/(?:check-runs|status)$/.test(call))
+          .sort(),
+        [
+          `GET repos/${APP}/commits/${admitted}/check-runs`,
+          `GET repos/${APP}/commits/${admitted}/status`,
+        ],
+      );
       yield* end("completed");
       assert.deepStrictEqual(yield* told(devChat), [
-        postedLine(refOf(posted), admitted, String(done.value.url)),
+        `${postedLine(refOf(posted), admitted, String(done.value.url))}\n\n${checks}`,
       ]);
       // Nothing blocking: the owner's chat hears nothing of it.
       assert.deepStrictEqual(yield* told(ownerChat), []);
@@ -1052,7 +1074,7 @@ it.effect(
       yield* end("failed");
       assert.strictEqual(
         (yield* told(devChat)).at(-1),
-        postedLine(refOf(failed), headOf(github, APP, failed), String(went.value.url)),
+        `${postedLine(refOf(failed), headOf(github, APP, failed), String(went.value.url))}\n\nChecks at ${headOf(github, APP, failed).slice(0, 7)}: none ran on this change.`,
       );
       assert.deepStrictEqual(yield* told(ownerChat), [
         blocksLine({
@@ -1069,7 +1091,9 @@ it.effect(
         outcomes((yield* review({ repo: APP })).value),
         [1, 2, 3].map((number) => [
           refOf(number),
-          number === failed ? already(headOf(github, APP, failed)) : "queued",
+          number === failed
+            ? `${already(headOf(github, APP, failed))}\n\nChecks at ${headOf(github, APP, failed).slice(0, 7)}: none ran on this change.`
+            : "queued",
         ]),
       );
       assert.lengthOf(github.world.reviews, 2);
@@ -1178,6 +1202,123 @@ it.effect(
   },
 );
 
+it.effect.each([
+  { name: "a failed check read still posts and is told", unavailable: true },
+  { name: "an inside repository with no checks is offered checks once", unavailable: false },
+])("$name", ({ unavailable }) => {
+  const { github, layer } = harness();
+  return Effect.gen(function* () {
+    const { review, ask, end, runReview, directOf, githubEvents, told } = yield* ambermill(github);
+    const chat = yield* directOf("dev");
+    const offer =
+      "This repository has no checks set up, so no tests ran. I can open a pull request that adds them so they run on GitHub; say if you want it.";
+    for (const index of [1, 2]) {
+      const number = github.openItem({
+        repo: APP,
+        pull: true,
+        author: "dev-gh",
+        association: "MEMBER",
+        title: `Adjust dispatch ${index}`,
+      });
+      const head = headOf(github, APP, number);
+      github.world.failing = unavailable ? [`repos/${APP}/commits/${head}/check-runs`] : [];
+      const checks = `Checks at ${head.slice(0, 7)}: ${unavailable ? "Kin couldn't read them." : "none ran on this change."}`;
+      yield* ask("dev", chat, `Review PR ${index}`);
+      assert.deepStrictEqual(outcomes((yield* review({ repo: APP, number })).value), [
+        [`${APP}#${number}`, "queued"],
+      ]);
+      yield* end("completed");
+      yield* runReview((yield* githubEvents).at(-1)!.eventId);
+      const sent = yield* callAs("tech", "kin_github_review", {
+        repo: APP,
+        number,
+        body: "One nit.",
+      });
+      assert.isTrue(sent.ok, JSON.stringify(sent.value));
+      assert.strictEqual(
+        github.world.reviews.at(-1)?.body,
+        signed(`One nit.\n\n${checks}`, "Tech lead"),
+      );
+      yield* end("completed");
+      assert.strictEqual(
+        (yield* told(chat)).at(-1),
+        `${postedLine(`${APP}#${number}`, head, String(sent.value.url))}\n\n${checks}${!unavailable && index === 1 ? `\n\n${offer}` : ""}`,
+      );
+
+      yield* ask("dev", chat, `Did PR ${index} get a review?`);
+      assert.deepStrictEqual(outcomes((yield* review({ repo: APP, number })).value), [
+        [`${APP}#${number}`, `${already(head)}\n\n${checks}`],
+      ]);
+      yield* end("completed");
+    }
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect.each([
+  { name: "a linked author's fork", author: "dev-gh", fork: true },
+  { name: "an unlinked author's same-repo change", author: "external-writer", fork: false },
+])("$name keeps check names out of posts, receipts, events and repeat asks", ({ author, fork }) => {
+  const { github, layer } = harness();
+  return Effect.gen(function* () {
+    const { review, ask, end, runReview, directOf, githubEvents, told, sql, owner } =
+      yield* ambermill(github);
+    const number = github.openItem({
+      repo: APP,
+      pull: true,
+      author,
+      fork,
+      association: "MEMBER",
+      title: "Adjust dispatch",
+    });
+    const head = headOf(github, APP, number);
+    github.setChecks({
+      repo: APP,
+      number,
+      failing: ["invented outside workflow", "another outside check"],
+    });
+    const checks = `Checks at ${head.slice(0, 7)}: 0 passed, 2 failed.`;
+    const chat = yield* directOf("dev");
+
+    yield* ask("dev", chat, "Review dispatch");
+    assert.isTrue((yield* review({ repo: APP, number })).ok);
+    yield* end("completed");
+    const [event] = yield* githubEvents;
+    assert.isTrue(event!.trigger.inside);
+    yield* runReview(event!.eventId);
+    const post = callAs("tech", "kin_github_review", { repo: APP, number, body: "One nit." });
+    const sent = yield* post;
+    assert.isTrue(sent.ok, JSON.stringify(sent.value));
+    assert.strictEqual(
+      github.world.reviews.at(-1)?.body,
+      signed(`One nit.\n\n${checks}`, "Tech lead"),
+    );
+    yield* end("completed");
+    const [stored] = yield* sql`SELECT json_extract(json, '$._reviewChecks.line') AS line
+      FROM kin_events WHERE event_id = ${event!.eventId}`;
+    assert.deepStrictEqual(stored, { line: checks });
+    assert.deepStrictEqual(yield* told(chat), [
+      `${postedLine(`${APP}#${number}`, head, String(sent.value.url))}\n\n${checks}`,
+    ]);
+    yield* ask("dev", chat, "Was dispatch reviewed?");
+    assert.deepStrictEqual(outcomes((yield* review({ repo: APP, number })).value), [
+      [`${APP}#${number}`, `${already(head)}\n\n${checks}`],
+    ]);
+    yield* end("completed");
+
+    const ownerChat = yield* directOf(owner.personId);
+    yield* ask(owner.personId, ownerChat, "Review dispatch here directly");
+    const ownerPost = yield* post;
+    assert.isTrue(ownerPost.ok, JSON.stringify(ownerPost.value));
+    assert.strictEqual(
+      github.world.reviews.at(-1)?.body,
+      signed(`One nit.\n\n${checks}`, "Tech lead"),
+    );
+    assert.deepStrictEqual(yield* told(ownerChat), [
+      `${postedLine(`${APP}#${number}`, head, String(ownerPost.value.url))}\n\n${checks}`,
+    ]);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("a turn Kin woke by itself posts no review; the owner's own ask in his chat does", () => {
   const { github, layer } = harness();
   return Effect.gen(function* () {
@@ -1188,7 +1329,8 @@ it.effect("a turn Kin woke by itself posts no review; the owner's own ask in his
       association: "MEMBER",
       title: "Parse invoice dates",
     });
-    const { ask, end, runReview, directOf, owner, queue, sql, orgId } = yield* ambermill(github);
+    const { ask, end, runReview, directOf, owner, queue, sql, orgId, told } =
+      yield* ambermill(github);
     const post = callAs("tech", "kin_github_review", {
       repo: APP,
       number: 1,
@@ -1214,10 +1356,16 @@ it.effect("a turn Kin woke by itself posts no review; the owner's own ask in his
     assert.lengthOf(github.world.reviews, 0);
     yield* end("completed");
 
-    yield* ask(owner.personId, yield* directOf(owner.personId), "Post your review of #1");
+    const chat = yield* directOf(owner.personId);
+    yield* ask(owner.personId, chat, "Post your review of #1");
     const posted = yield* post;
     assert.isTrue(posted.ok, JSON.stringify(posted.value));
     assert.lengthOf(github.world.reviews, 1);
+    const head = headOf(github, APP, 1);
+    assert.deepStrictEqual(yield* told(chat), [
+      `${postedLine(`${APP}#1`, head, String(posted.value.url))}\n\nChecks at ${head.slice(0, 7)}: none ran on this change.\n\nThis repository has no checks set up, so no tests ran. I can open a pull request that adds them so they run on GitHub; say if you want it.`,
+    ]);
+    assert.notInclude(github.world.reviews[0]!.body, "I can open a pull request");
   }).pipe(Effect.provide(layer));
 });
 
@@ -1318,7 +1466,7 @@ it.effect(
         [
           [1, admitted],
           [1, head],
-          [2, undefined],
+          [2, headOf(github, APP, 2)],
         ],
       );
       assert.deepStrictEqual(yield* handled(again.trigger.key), [
@@ -1375,6 +1523,10 @@ it.effect(
       github.world.refusing = [];
       const done = yield* post(pulls[1]!, "REQUEST_CHANGES");
       assert.isTrue(done.ok, JSON.stringify(done.value));
+      assert.strictEqual(
+        done.value.next,
+        "Posted on the PR as a comment. Kin tells the owner itself if it blocks; write nothing more.",
+      );
       yield* end("completed");
       assert.deepStrictEqual(
         github.world.reviews.map((one) => [one.number, one.event, one.commit_id]),
@@ -1449,18 +1601,16 @@ it.effect(
         return String(done.value.url);
       });
 
+      // An outsider's pull request is never offered checks.
+      const settled = (number: number, url: string) =>
+        `${postedLine(`${APP}#${number}`, headOf(github, APP, number), url)}\n\nChecks at ${headOf(github, APP, number).slice(0, 7)}: none ran on this change.`;
       const cleanUrl = yield* run(clean!, "COMMENT");
-      assert.deepStrictEqual(yield* told(devChat), [
-        postedLine(`${APP}#${clean}`, headOf(github, APP, clean!), cleanUrl),
-      ]);
+      assert.deepStrictEqual(yield* told(devChat), [settled(clean!, cleanUrl)]);
       assert.deepStrictEqual(yield* told(ownerChat), []);
 
       const blockedUrl = yield* run(blocked!, "REQUEST_CHANGES");
       assert.strictEqual(github.world.reviews.at(-1)?.event, "COMMENT");
-      assert.strictEqual(
-        (yield* told(devChat)).at(-1),
-        postedLine(`${APP}#${blocked}`, headOf(github, APP, blocked!), blockedUrl),
-      );
+      assert.strictEqual((yield* told(devChat)).at(-1), settled(blocked!, blockedUrl));
       assert.deepStrictEqual(yield* told(ownerChat), [
         blocksLine({
           agent: "Tech lead",

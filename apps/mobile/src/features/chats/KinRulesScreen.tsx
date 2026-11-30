@@ -53,10 +53,10 @@ const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeOrgId = Schema.decodeUnknownOption(KinOrgId);
 
 type RulesResult = AsyncResult.AsyncResult<KinMemoryRules, unknown>;
-// Read only by the owner's session; anyone else asks the host nothing.
+// Read only by an owner or co-owner's session; anyone else asks the host nothing.
 const noRulesAtom: Atom.Atom<RulesResult> = Atom.make(AsyncResult.initial());
 
-/** Settings' way in, for the owner alone: absent for everyone else. */
+/** Settings' way in, for the owner and co-owners: absent for everyone else. */
 export function KinRulesSettingsRow(props: KinRulesTarget) {
   const navigation = useNavigation();
   const allowed = useAtomValue(kinClient.memorySaveRules.permissionAtom(props.environmentId));
@@ -71,7 +71,7 @@ export function KinRulesSettingsRow(props: KinRulesTarget) {
   );
 }
 
-/** The standing rules every agent follows: the owner's alone, to read and to change. */
+/** The standing rules every agent follows: the owner and co-owners read and change them. */
 export function KinRulesScreen({ route }: StaticScreenProps<KinRulesParams>) {
   const navigation = useNavigation();
   const environmentId = Option.getOrNull(decodeEnvironmentId(route.params.environmentId));

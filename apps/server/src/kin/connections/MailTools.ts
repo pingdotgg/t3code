@@ -321,7 +321,7 @@ const sendTools = (vendor: MailVendor) => {
     {
       name: MAIL_TOOL.send,
       title: "Send an email",
-      description: `Send a new plain-text email from this ${vendor.mailService} account. Pick the account, and from among its addresses, by what each is for. Nothing is sent until the owner taps Confirm on a card showing it in full.`,
+      description: `Send a new plain-text email from this ${vendor.mailService} account. Pick the account, and from among its addresses, by what each is for. Nothing is sent until the owner taps Confirm on a card showing it in full. So a draft someone asked not to send yet goes here too: it waits on that card, and Cancel drops it.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -342,7 +342,7 @@ const sendTools = (vendor: MailVendor) => {
     {
       name: MAIL_TOOL.reply,
       title: "Reply in a mail thread",
-      description: `Reply in ${words.aThread} of this account, to whoever wrote last. It goes from the address the mail was sent to, in the same ${words.sameThread}, quoting the last message. Nothing is sent until the owner taps Confirm on a card showing it in full.`,
+      description: `Reply in ${words.aThread} of this account, to whoever wrote last. It goes from the address the mail was sent to, in the same ${words.sameThread}, quoting the last message. Nothing is sent until the owner taps Confirm on a card showing it in full. So a draft someone asked not to send yet goes here too: it waits on that card, and Cancel drops it.`,
       inputSchema: {
         type: "object",
         properties: {

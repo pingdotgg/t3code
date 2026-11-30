@@ -79,6 +79,7 @@ const tableNames = [
   "kin_chat_members",
   "kin_chat_pins",
   "kin_chats",
+  "kin_client_builds",
   "kin_client_touches",
   "kin_company_profile",
   "kin_company_shell",
@@ -510,6 +511,7 @@ describe("Kin migrations", () => {
           ["kin_auth_session_keys", ["created_at", "repaired_at"]],
           ["kin_auth_key_repairs", ["created_at", "consumed_at"]],
           ["kin_auth_paired_sessions", ["created_at"]],
+          ["kin_client_builds", ["first_seen_at", "last_seen_at"]],
           ["kin_trigger_fires", ["fired_at"]],
           ["kin_dream_runs", ["material_from", "material_until", "started_at", "ended_at"]],
           ["kin_trigger_inbox", ["received_at", "consumed_at"]],
@@ -534,13 +536,18 @@ describe("Kin migrations", () => {
             assert.strictEqual(columns.find((column) => column.name === name)?.type, "INTEGER");
           }
         }
-        // The search index's FTS5 tables carry no org: each row is reached through kin_search_rows.
+        assert.deepStrictEqual(
+          yield* sql`SELECT name FROM pragma_index_info('kin_client_builds_seen')`,
+          [{ name: "last_seen_at" }],
+        );
+        // Host sessions carry no org. The FTS5 tables are reached through kin_search_rows.
         for (const { name } of before.filter(
           (row) =>
             ![
               "kin_auth_session_keys",
               "kin_auth_key_repairs",
               "kin_auth_paired_sessions",
+              "kin_client_builds",
               "kin_search",
             ].includes(row.name) && !row.name.startsWith("kin_search_"),
         )) {
@@ -2401,6 +2408,7 @@ describe("Kin migrations", () => {
           [244, "CarryClocks"],
           [245, "CacheParts"],
           [246, "SessionSeen"],
+          ...kinMigrationsFrom(247),
         ]);
         assert.deepStrictEqual(yield* sql`SELECT * FROM kin_bill_reads`, [
           {
@@ -2473,6 +2481,7 @@ describe("Kin migrations", () => {
           [244, "CarryClocks"],
           [245, "CacheParts"],
           [246, "SessionSeen"],
+          ...kinMigrationsFrom(247),
         ]);
         assert.deepStrictEqual(yield* ids, [
           { org: "org-ambermill", attachment: ambermill, preview: billPhotoPreviewId(ambermill) },
@@ -2501,6 +2510,7 @@ describe("Kin migrations", () => {
           [244, "CarryClocks"],
           [245, "CacheParts"],
           [246, "SessionSeen"],
+          ...kinMigrationsFrom(247),
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM kin_bill_reads ORDER BY org_id, sha256`,
@@ -2608,12 +2618,12 @@ describe("Kin migrations", () => {
         [244, "CarryClocks"],
         [245, "CacheParts"],
         [246, "SessionSeen"],
+        ...kinMigrationsFrom(247),
       ]);
       assert.deepStrictEqual(yield* sql`SELECT * FROM kin_bill_reads ORDER BY sha256`, [
         { ...before[0], preview_id: billPhotoPreviewId(photo) },
         { ...before[1], preview_id: null },
       ]);
-      assert.deepStrictEqual(kinMigrations.at(-1), [246, "SessionSeen"]);
       assert.deepStrictEqual(yield* runKinMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -3240,6 +3250,7 @@ describe("Kin migrations", () => {
           [244, "CarryClocks"],
           [245, "CacheParts"],
           [246, "SessionSeen"],
+          ...kinMigrationsFrom(247),
         ]);
         const requests = sql`SELECT last_request_at, last_request_kin_at, cache_part FROM kin_wakeups`;
         assert.deepStrictEqual(yield* requests, [
@@ -3259,6 +3270,7 @@ describe("Kin migrations", () => {
           [244, "CarryClocks"],
           [245, "CacheParts"],
           [246, "SessionSeen"],
+          ...kinMigrationsFrom(247),
         ]);
         assert.deepStrictEqual(yield* requests, [
           { last_request_at: 42, last_request_kin_at: 100, cache_part: null },

@@ -150,11 +150,15 @@ features:
     name: Long replies as pages, briefs, and names that open what they name
     tab: chats
     web: [chat, section:Needs you]
-    phone: [tab:chats, KinChat, section:Needs you]
+    phone: [tab:chats, KinChat, menu:Message actions]
     roles: { owner: both, co_owner: both, lead: both, member: both }
+    note: >-
+      Web draws buttons under a reply for what it names; on the phone they are the reply's
+      long-press menu, and its names stay links in the text.
     proof:
       - apps/server/src/kin/chat/messageLinks.test.ts
       - packages/client-runtime/src/kin/kinMessagePage.test.ts
+      - packages/client-runtime/src/kin/kinChatFeed.test.ts
 
   - id: waiting-on-you
     name: Waiting on you
@@ -279,29 +283,6 @@ features:
       - .agents/skills/verify-kin/scripts/teammate-reminder.sh
       - apps/server/src/kin/triggers/KinTriggerScheduler.test.ts
       - apps/server/src/kin/contract/scheduledTask.kin-contract.test.ts
-
-  - id: approvals
-    name: Approve what an agent wants to do
-    tab: chats
-    web: [home, section:Waiting on you, chat, card:Approval]
-    phone: [tab:chats, KinWaiting, card:Approval]
-    roles: { owner: both, co_owner: both, lead: none, member: none }
-    note: >-
-      Waiting on you lists each approval on both; the phone shows the card right there, the web
-      opens the chat it is in.
-    proof:
-      - apps/server/src/kin/approvals/PendingActions.test.ts
-      - apps/server/src/kin/approvals/ActionExecutor.test.ts
-      - apps/server/src/kin/chat/approvalCards.test.ts
-      - packages/client-runtime/src/kin/kinInboxModel.test.ts
-
-  - id: approval-phones
-    name: The phones that approve with Face ID
-    tab: settings
-    web: [settings, section:Approvals]
-    phone: [SettingsKin, KinThisPhone, KinApprovals]
-    roles: { owner: both, co_owner: both, lead: none, member: none }
-    proof: [packages/client-runtime/src/kin/kinApprovalPresentation.test.ts]
 
   - id: send-mail
     name: Send or reply to mail, confirmed on a card
@@ -436,6 +417,7 @@ features:
 
   - id: agent-create
     name: Create or edit an agent
+    synonyms: [Add an agent, Add a Dispatch agent]
     tab: chats
     web: [home, menu:New, dialog:New agent]
     phone: [SettingsKin, KinAgents, KinLeadForm]
@@ -463,15 +445,16 @@ features:
 
   - id: standing-rules
     name: Standing rules, the text every agent follows
+    synonyms: [Standing rules]
     tab: settings
     web: [settings, section:Standing rules]
     phone: [SettingsKin, KinRules]
-    roles: { owner: both, co_owner: none, lead: none, member: none }
+    roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
-      The owner's alone, from their own signed-in device; a co-owner sees neither the page nor its
-      way in. Also in the web command palette. A save names the revision the owner opened: when the
-      rules changed meanwhile the draft stays, the current rules show above it, and only the owner's
-      next Save replaces them. Emptying them asks first. Agents use saved rules from their next turn.
+      The owner and co-owners can open Standing rules from their own paired device. Co-owners with
+      an older link need to link their device again. Also in the web command palette. A save checks
+      the revision opened: if the rules changed, the draft stays and the current rules show above it
+      until the next Save. Emptying them asks first. Agents use saved rules from their next turn.
     proof:
       - packages/client-runtime/src/kin/kinRules.test.ts
       - apps/web/src/kin/settings/KinRulesPage.browser.test.tsx
@@ -717,8 +700,9 @@ features:
 
   - id: bills-add
     name: Add many bills at once, as photos or PDFs
+    synonyms: [Add bills]
     tab: money
-    web: [money, menu:Add, chat]
+    web: [money, menu:Add, button:Bills]
     phone: [tab:money, menu:Add, KinChat]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: Add › Bills opens the chat with the agent that reads bills (Finance, else the Chief of staff) with "Bills to add" in its box and the photo picker open; nothing goes until the person sends it. A photo or PDF shared into Kin from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Kin reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.
@@ -730,6 +714,7 @@ features:
 
   - id: bills-review
     name: Review bills added at once, keeping each or every one read cleanly
+    synonyms: [See bills, Review bills]
     tab: money
     web: [money, "?bills"]
     phone: [tab:money, KinList, KinBills]
@@ -758,7 +743,7 @@ features:
   - id: receipt-apply
     name: Set a receipt against an invoice
     tab: money
-    web: [money, section:Receipts, dialog:Set against]
+    web: [money, section:Receipts, dialog:Set against invoice]
     phone: [tab:money, section:Receipts, KinReceiptApply]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
@@ -784,38 +769,6 @@ features:
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     proof: [.agents/skills/verify-kin/scripts/owner-money-forms.sh]
-
-  - id: numbers
-    name: Numbers, each watched number's latest value with today's typed on its row
-    tab: chats
-    web: [numbers]
-    phone: [tab:chats, KinNumbers]
-    roles: { owner: both, co_owner: both, lead: both, member: both }
-    note: >-
-      A place of its own, off the phone dock: the sidebar after the work places, and a row on the
-      phone's Chats. Anyone below the owner level has it only while a number is shared with them
-      (Money on), and types only a typed number shared with them.
-    proof:
-      - packages/client-runtime/src/kin/kinNumbers.test.ts
-      - apps/web/src/kin/KinNumberTypeField.browser.test.tsx
-      - apps/server/src/kin/numbers/KinNumbers.test.ts
-
-  - id: number-page
-    name: A number's page, its line, limits and history, with Correct
-    tab: chats
-    web: [numbers, section:History]
-    phone: [tab:chats, KinNumbers, KinNumber]
-    roles: { owner: both, co_owner: both, lead: both, member: both }
-    proof: [packages/client-runtime/src/kin/kinNumbers.test.ts]
-
-  - id: number-watch
-    name: Watch a number, change, share, archive and restore it
-    tab: chats
-    web: [numbers, dialog:Watch a number]
-    phone: [tab:chats, KinNumbers, KinNumberForm]
-    form: true
-    roles: { owner: both, co_owner: both, lead: none, member: none }
-    proof: [apps/server/src/kin/numbers/KinNumbers.test.ts]
 
   - id: subscriptions
     name: Subscriptions
@@ -970,7 +923,7 @@ features:
   - id: deal-concern-deals
     name: The deals a concern was raised on
     tab: clients
-    web: [clients, button:Deals, section:What we hear, dialog:Deals that raised it]
+    web: [clients, button:Deals, section:What we hear]
     phone: [tab:clients, button:Deals, KinDealsConcern]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
@@ -1071,7 +1024,14 @@ features:
       - apps/server/src/kin/shell/KinShell.test.ts
 
   - id: sections-settings
-    name: Settings › Sections, switching Clients, Deals, Money, and Invoices and quotes, and renaming Clients
+    name: Switch off or remove sections such as Clients, Deals, Money, and Invoices and quotes; rename Clients
+    synonyms:
+      - Remove a section
+      - Remove the Sales section
+      - Remove the Archive section
+      - Rename a section
+      - Turn off a section
+      - Turn off the Money section
     tab: settings
     web: [settings, section:Sections]
     phone: [SettingsKin, KinSections]
@@ -1165,11 +1125,11 @@ features:
     name: See what is being worked on as a map, grouped by project, and read a card in place
     tab: docs
     web: [docs, "?view"]
-    phone: [tab:docs, button:Map]
-    roles: { owner: both, co_owner: both, lead: both, member: both }
+    roles: { owner: web, co_owner: web, lead: web, member: web }
     note: >-
       Read only, from the viewer's own Work and Docs reads: tasks in progress (or all open) and
-      docs, up to 300 tasks and 400 docs, saying where it stops.
+      docs, up to 300 tasks and 400 docs, saying where it stops. Not on the phone, whose Docs is
+      the list.
     proof: [packages/client-runtime/src/kin/kinCanvas.test.ts]
 
   - id: doc
@@ -1250,9 +1210,10 @@ features:
       - packages/client-runtime/src/kin/kinDocs.test.ts
 
   - id: list-settings
-    name: Define or change a list
+    name: List settings, set who can see a list
+    synonyms: [Change who can see a list]
     tab: docs
-    web: [docs, "?list", dialog:Edit list]
+    web: [docs, "?list", dialog:List settings, button:The team works on this list]
     phone: [tab:docs, KinList, KinListSettings]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
@@ -1279,7 +1240,8 @@ features:
     proof: [.agents/skills/verify-kin/scripts/checkin-new-agent.sh]
 
   - id: company
-    name: Company details, brand and templates
+    name: Company details, country, brand and templates
+    synonyms: [Set the country, Set the company country]
     tab: settings
     web: [settings, section:Company details]
     phone: [SettingsKin, KinCompany]
@@ -1297,6 +1259,14 @@ features:
       - packages/client-runtime/src/kin/kinMoney.test.ts
       - packages/client-runtime/src/kin/kinBrand.test.ts
       - packages/client-runtime/src/kin/kinTemplates.test.ts
+
+  - id: company-export
+    name: Download everything in the company's data
+    synonyms: [Export my data, Download everything, Back up our data, Download company data]
+    tab: settings
+    web: [settings, section:Company details, button:Download everything]
+    roles: { owner: web, co_owner: web, lead: none, member: none }
+    proof: [apps/server/src/kin/work/exportBundle.test.ts]
 
   - id: bank-alert-addresses
     name: Bank alert addresses
@@ -1355,6 +1325,7 @@ features:
 
   - id: daily-limit
     name: Time zone and the daily spending limit
+    synonyms: [Set the daily limit]
     tab: settings
     web: [settings, section:Company details, section:Daily limit]
     roles: { owner: web, co_owner: web, lead: none, member: none }
@@ -1396,21 +1367,22 @@ features:
     name: Recommendations, a setting Kin suggests changing
     tab: settings
     web: [settings, section:Recommendations]
-    roles: { owner: web, co_owner: none, lead: none, member: none }
+    roles: { owner: web, co_owner: web, lead: none, member: none }
     note: >-
       When the same hold-up keeps happening and a setting would end it, Kin puts one silent card in
       the owner's chat with Chief of staff (so it waits in Needs you); Do it makes the same change
       the setting's own control makes: a teammate's access to an agent, the daily limit one step up,
-      resuming a paused connection or agent, or counting a bank alert address's mail. Settings lists
-      each suggestion and what came of it; a done one opens where that setting lives, and a put-off
-      one can Ask again, except a bank alert address, whose No is undone by adding it again. The
-      list is on web only; on the phone the cards still come in Needs you.
+      resuming a paused connection or agent, or counting a bank alert address's mail. On web, the
+      owner and co-owners can see each suggestion and its outcome in Settings. A done one opens its
+      setting. A put-off one can be asked again, except a bank alert address, which must be added
+      again. The cards still come to the owner's Needs you on web and phone.
     proof:
       - apps/server/src/kin/recommend/KinRecommend.test.ts
       - apps/web/src/kin/KinRecommendations.browser.test.tsx
 
   - id: check-ins
-    name: Check-ins, an agent's regular round
+    name: Add, change or pause a check-in
+    synonyms: [Add a check-in, Pause a check-in, Pause the afternoon check-in, Change the check-in]
     tab: settings
     web: [settings, section:Check-ins, sheet:Add check-in]
     phone: [SettingsKin, section:Briefs, KinCheckInForm]
@@ -1420,7 +1392,7 @@ features:
       Settings is a modal, so on web the form opens as a dialog over it; on the phone, a sheet.
       On the phone the weekly brief sits in Briefs after the person's own briefs; its sheet is
       time, days, on or off and Run now. Adding one, its words and Remove are on the computer.
-      A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning
+      This includes the afternoon check-in. A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning
       check-in is the brief; one in quiet hours (22:00 to 07:00 unless set) waits for their end.
     proof:
       - apps/server/src/kin/pulse/checkIn.test.ts
@@ -1479,7 +1451,7 @@ features:
   - id: mail-rules
     name: Mail rules, a lead acting when mail like this arrives in a company mailbox
     tab: settings
-    web: [settings, section:Connections, section:Connection, section:Rules, section:Mail rule]
+    web: [settings, section:Connections, section:Mail and calendar, section:Rules]
     phone: [SettingsKin, KinMailRules, KinMailRule]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     tools: [mail_rule]
@@ -1495,9 +1467,10 @@ features:
       - apps/mobile/src/features/chats/connections/kinMailRuleText.test.ts
 
   - id: own-mailbox
-    name: Your mailbox, each person's own
+    name: Connect your own mailbox
+    synonyms: [Connect a mailbox, Add a mailbox]
     tab: settings
-    web: [settings, section:Connections, section:Your mailbox]
+    web: [settings, section:Connections, section:Your mailboxes]
     phone: [SettingsKin, KinMyMailbox]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
@@ -1547,25 +1520,35 @@ features:
   - id: social-link
     name: Send a connect link for an account
     tab: settings
-    web: [settings, section:Connections, section:Social accounts, dialog:A connect link]
+    web: [settings, section:Connections, section:Social accounts, button:Send a connect link]
     phone: [KinConnections, KinSocialLink]
-    form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
     proof: [apps/server/src/kin/social/Social.test.ts]
 
   - id: connection-add
-    name: Add a connection
+    name: Connect a company mailbox
+    synonyms: [Connect a mailbox, Add a mailbox]
     tab: settings
-    web: [settings, section:Connections, dialog:Add connection]
+    web: [settings, section:Connections, section:Mail and calendar, button:Add account]
     phone: [KinConnections, KinConnectionAdd]
-    form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
-    proof: [packages/client-runtime/src/kin/kinConnections.test.ts]
+    proof:
+      - apps/web/src/kin/KinConnections.browser.test.tsx
+      - packages/client-runtime/src/kin/kinConnections.test.ts
+
+  - id: connection-service-add
+    name: Connect an external service
+    synonyms: [Connect a service]
+    tab: settings
+    web: [settings, section:Connections, section:Other services, button:Add service]
+    roles: { owner: web, co_owner: web, lead: none, member: none }
+    note: Add a supported service or use a custom MCP endpoint.
+    proof: [apps/web/src/kin/KinConnections.browser.test.tsx]
 
   - id: connection-edit
     name: Rename a connection, change its key or note
     tab: settings
-    web: [settings, section:Connections, section:Connection, dialog:Rename]
+    web: [settings, section:Connections, dialog:Rename connection]
     phone: [KinConnections, KinConnection, KinConnectionEdit]
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
@@ -1585,6 +1568,15 @@ features:
       - packages/client-runtime/src/kin/kinGitHub.test.ts
       - apps/server/src/kin/github/KinGitHubApp.test.ts
       - apps/web/src/kin/KinGitHubConnect.browser.test.tsx
+
+  - id: github-review-settings
+    name: Turn on GitHub reviews for a repo
+    synonyms: [Turn on GitHub reviews, Enable GitHub reviews]
+    tab: settings
+    web: [settings, section:Connections, section:GitHub, section:Repos Kin watches]
+    roles: { owner: web, co_owner: web, lead: none, member: none }
+    note: Choose which connected repositories Kin watches for pull requests.
+    proof: [apps/web/src/kin/KinGitHubConnect.browser.test.tsx]
 
   - id: github-work
     name: The agent works on GitHub as Kin's GitHub App, or as the owner, through delegated tasks
@@ -1660,7 +1652,8 @@ features:
       - .agents/skills/verify-kin/scripts/github-delegated-task.sh
 
   - id: team
-    name: The team
+    name: See the team and remove a teammate
+    synonyms: [Remove a teammate, Take someone off the team]
     tab: settings
     web: [settings, section:Team]
     phone: [SettingsKin, KinTeam]
@@ -1671,7 +1664,8 @@ features:
       - packages/client-runtime/src/kin/kinTeam.test.ts
 
   - id: invite
-    name: Add a teammate
+    name: Add or invite a teammate
+    synonyms: [Add a teammate, Invite a teammate]
     tab: settings
     web: [settings, section:Team, dialog:Add teammate]
     phone: [SettingsKin, KinTeam, KinInvite]
@@ -1723,9 +1717,17 @@ features:
 
   - id: linked-devices
     name: Link and remove your own devices
+    synonyms:
+      - Pair my phone
+      - Link a device
+      - Add a device
+      - Remove a device
+      - Remove my phone
     tab: settings
-    web: [home, sheet:Profile, section:Your devices]
+    web: [settings, section:Profile, section:Your devices, dialog:Link a device]
     phone: [SettingsKin, KinThisPhone, KinDevices]
+    form: true
+    depth_reason: The phone shows the pairing link inside the Your devices page, not in a sheet.
     roles: { owner: none, co_owner: both, lead: both, member: both }
     note: >-
       The owner pairs devices through T3 Code's Sharing & access, so a link is a teammate's.
@@ -1734,6 +1736,15 @@ features:
     proof:
       - apps/server/src/kin/people/KinPeople.test.ts
       - packages/client-runtime/src/kin/kinDevices.test.ts
+
+  - id: owner-linked-devices
+    name: Link and remove the owner's own devices
+    synonyms: [Pair my phone, Link a device, Add a device, Remove a device, Remove my phone]
+    tab: settings
+    web: [settings, section:Sharing & access]
+    roles: { owner: web, co_owner: none, lead: none, member: none }
+    note: On the host computer, T3 Code creates pairing links and revokes paired sessions under Authorized clients.
+    proof: [apps/server/src/kin/people/KinPeople.test.ts]
 
   - id: this-phone
     name: The computers and teams this phone holds, and signing out of each
@@ -1770,11 +1781,11 @@ features:
     proof: [packages/client-runtime/src/kin/kinProfiles.test.ts]
 
   - id: profile
-    name: Your profile, name, time zone, hours and how to talk to you
+    name: Change your profile, name, time zone, hours and how to talk to you
+    synonyms: [Change my name]
     tab: settings
-    web: [home, sheet:Profile]
+    web: [settings, section:Profile]
     phone: [SettingsKin, KinProfile, KinProfileEdit]
-    form: true
     roles: { owner: both, co_owner: both, lead: both, member: both }
     tools: [away_set]
     note: >-
@@ -1818,6 +1829,7 @@ features:
 
   - id: coding-agent-keys
     name: Coding agent keys that act as you
+    synonyms: [Remove a coding agent key, Revoke a coding agent key]
     tab: settings
     web: [home, sheet:Profile, section:Coding agent keys]
     roles: { owner: web, co_owner: web, lead: web, member: web }
@@ -1896,6 +1908,7 @@ features:
 
   - id: teammate-coding-agent-keys
     name: See and remove a teammate's coding agent keys
+    synonyms: [Remove a teammate's coding agent key, Revoke a teammate's coding agent key]
     tab: settings
     web: [home, sheet:Profile, section:Coding agent keys]
     roles: { owner: web, co_owner: web, lead: none, member: none }
@@ -1922,14 +1935,26 @@ features:
     tab: chats
     roles: { owner: none, co_owner: none, lead: none, member: none }
     tools: [number_record, numbers_read, numbers_watch]
+    note: >-
+      No screen on web or phone: a number's keeper tells its person in chat when it goes outside a
+      limit, and Needs you never lists it. Old Numbers addresses open Kin's home on web and Chats
+      on the phone.
     proof:
       - apps/server/src/kin/numbers/KinNumbers.test.ts
 
 unlisted:
+  "tool:kin_place": Reads paths across this whole map, not one feature in it.
+  "phone:KinCompanyChats": Landing for a retired approval notification; opens Chats for that company.
+  "web:numbers": Old address; Numbers left the app, and it opens Kin's home.
+  "rpc:kin.numbers.list": Served; Numbers has no screen, and agents read numbers through their tools.
+  "rpc:kin.numbers.values": Served; Numbers has no screen, and agents read values through their tools.
+  "rpc:kin.numbers.definitions": Served; Numbers has no screen, and agents set numbers up through their tools.
+  "rpc:kin.numbers.record": Served; Numbers has no screen, and agents record values through their tools.
+  "rpc:kin.numbers.save": Served; Numbers has no screen, and agents watch numbers through their tools.
   "phone:KinBillsAdd": Where a photo or PDF shared into Kin lands; it opens the chat bills are added in at once.
   "web:team": Old address; opens the Settings modal on Team.
   "web:memory": Old address; opens the Settings modal on Memory.
-  "web:settings/approvals": The app's old address; opens Kin's Settings → Approvals.
+  # /settings/approvals is only a compatibility redirect to Kin Settings.
   "web:settings/company": The app's old address; opens Kin's Settings → Company details.
   "web:settings/check-ins": The app's old address; opens Kin's Settings → Check-ins.
   "web:settings/kin-connections": The app's old address; opens Kin's Settings → Connections.
@@ -1946,16 +1971,24 @@ unlisted:
   "rpc:kin.lead.access.list": Served; no client shows an agent's access grants yet.
   "rpc:kin.lead.access.grant": Served; no client grants an agent access yet.
   "rpc:kin.lead.access.revoke": Served; no client revokes an agent's access yet.
-  "rpc:kin.approvals.list": Deprecated; always answers unavailable, and no client ever called it (clients read approvals one at a time, kin.approvals.get). Kept until no supported build predates its deprecation.
+  "rpc:kin.approvals.list": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.get": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.challenge": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.submitGrant": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.reject": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.keyChallenge": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.registerKey": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.revokeKey": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.listKeys": Retired; returns empty keys and activity to an old phone during the same compatibility window.
   "rpc:kin.audit.list": Served; no client shows the audit log yet.
   "rpc:kin.audit.verify": Served; no client checks the audit log yet.
   "rpc:kin.levels.get": Served; no client shows levels yet.
   "rpc:kin.levels.lower": Served; no client changes levels yet.
-  "rpc:kin.levels.raise": Served; no client changes levels yet.
+  "rpc:kin.levels.raise": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
   "rpc:kin.docs.clearRecipeLabel": Served; no client clears a recipe's label yet.
   "rpc:kin.work.statementPasswords": Served; no client manages statement passwords yet.
   "rpc:kin.work.statementForgetAccount": Served; no client forgets a statement account yet.
   "rpc:kin.people.setOwnerName": Called by the kin-verify seed (scripts/kin-verify/seed.ts); no client calls it.
-  "rpc:kin.refreshes.announce": Called by the host CLI (apps/server/src/kin/cli/announce.ts) from the owner's session.
+  "rpc:kin.refreshes.announce": The host CLI uses the owner's session; a co-owner client may announce too.
   "rpc:kin.open.read": Served; clients follow kin.open.subscribe instead, and an agent's list_waiting reads the same list on the host.
   "rpc:kin.mailRules.create": Served; a rule is made only from its card in chat, by the tap, so no Settings form calls it.

@@ -194,6 +194,10 @@ export interface FakeWorld {
   }[];
   reactions: { on: string; content: string; by?: string }[];
   checks: Record<string, string[]>;
+  commitStatuses?: Record<
+    string,
+    { context: string; state: "success" | "failure" | "error" | "pending" }[]
+  >;
   notifications: { id: string; repo: string; number: number; reason: string; updated_at: number }[];
   events: { id: string; type: string; repo: string; number: number; created_at: number }[];
   modified: number;
@@ -1392,6 +1396,19 @@ export class FakeGitHub {
             )
             .map((comment) => this.commentJson(comment)),
         );
+      }
+      if (method === "GET" && rest === "actions/permissions") {
+        const entry = this.world.repos.find(
+          (one) => one.full_name.toLowerCase() === repo.toLowerCase(),
+        );
+        if (entry === undefined) return missing;
+        if (entry.admin === false || this.permissionOf(repo, actor) !== "admin")
+          return { status: 403, headers: {}, body: { message: "Requires repository admin" } };
+        return ok({ enabled: true, allowed_actions: "all" });
+      }
+      if (method === "GET" && (found = /^commits\/([^/]+)\/status$/.exec(rest))) {
+        const statuses = this.world.commitStatuses?.[`${repo.toLowerCase()}@${found[1]}`] ?? [];
+        return ok({ total_count: statuses.length, statuses });
       }
       if (method === "GET" && (found = /^commits\/([^/]+)\/check-runs$/.exec(rest))) {
         const failing = this.world.checks[`${repo.toLowerCase()}@${found[1]}`] ?? [];

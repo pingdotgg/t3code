@@ -22,6 +22,8 @@ const OWN_READS: Readonly<Record<string, number>> = {
   "gendocs/facts.ts": 2,
   // A receipt's payment; the receipts list a screen shows, void ones marked.
   "gendocs/receipts.ts": 2,
+  // The one payment named by ID for an owner card, including if it was already taken back.
+  "work/leadMoney.ts": 1,
   // A receipt already made for this advance, and the same payment already on one invoice: one
   // entry's own amounts matched, nothing summed.
   "gendocs/receiptProposals.ts": 2,

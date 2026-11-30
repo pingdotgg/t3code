@@ -29,6 +29,7 @@ export const FieldInputs = Schema.Record(
   Schema.NullOr(
     Schema.Union([
       Schema.String.check(Schema.isMaxLength(500)),
+      Schema.Finite,
       Schema.Array(Schema.String.check(Schema.isMaxLength(200))).check(Schema.isMaxLength(10)),
     ]),
   ),
@@ -88,12 +89,13 @@ export const typedFields = Effect.fn("KinWorkTools.typedFields")(function* (
   const out: Record<string, FieldValue | null> = {};
   for (const [key, raw] of Object.entries(input)) {
     const spec = def.fields.find((one) => one.key === key);
-    if (spec === undefined || raw === null) {
+    const value = typeof raw === "number" ? String(raw) : raw;
+    if (spec === undefined || value === null) {
       // Unknown keys are refused, with the list's fields, where the entry is written.
-      out[key] = raw === null ? null : typeof raw === "string" ? raw : [...raw];
+      out[key] = value === null ? null : typeof value === "string" ? value : [...value];
       continue;
     }
-    const text = typeof raw === "string" ? raw.trim() : raw.join(", ");
+    const text = typeof value === "string" ? value.trim() : value.join(", ");
     const wrong = invalid(`${spec.label} takes ${describe(spec)}.`);
     switch (spec.type) {
       case "text":
@@ -129,7 +131,7 @@ export const typedFields = Effect.fn("KinWorkTools.typedFields")(function* (
         break;
       }
       case "file": {
-        const names = typeof raw === "string" ? [raw] : raw;
+        const names = typeof value === "string" ? [value] : value;
         const files = yield* resolve.files();
         const ids = [];
         for (const name of names) {

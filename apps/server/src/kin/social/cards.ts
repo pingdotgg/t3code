@@ -306,7 +306,7 @@ const ownerTap = Effect.fn("KinSocialCards.ownerTap")(function* (
   )
     return yield* new KinChatError({
       reason: "not_allowed",
-      message: "Only the owner confirms posts.",
+      message: "Only the owner or a co-owner confirms posts.",
     });
 });
 

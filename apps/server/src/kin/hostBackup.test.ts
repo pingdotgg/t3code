@@ -1411,3 +1411,70 @@ it.effect("publishes the bare system line after the chat and scheduled startup p
     }
   }).pipe(Effect.scoped, Effect.provide(services.pipe(withFixtureClock(DAY_START - 4 * HOUR)))),
 );
+
+const stoppedMailbox = {
+  orgId,
+  connections: [{ connectionId: "dispatch", name: "Dispatch", since: DAY_START }],
+};
+
+it.effect("a mailbox trouble reopens within a day without posting again", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const care = yield* KinHostCare.KinHostCare;
+    yield* care.mailboxStopped?.(stoppedMailbox) ?? Effect.void;
+    assert.lengthOf(yield* notices, 1);
+    yield* care.mailboxesRead?.({ orgId }) ?? Effect.void;
+    assert.strictEqual((yield* cards)[0]?.open, false);
+    yield* TestClock.adjust("1 hour");
+    yield* care.mailboxStopped?.(stoppedMailbox) ?? Effect.void;
+    assert.lengthOf(yield* notices, 1);
+    assert.deepStrictEqual(
+      (yield* cards).map((card) => [card.open, card.agents]),
+      [[true, []]],
+    );
+  }).pipe(Effect.provide(daytimeServices)),
+);
+
+it.effect("a mailbox trouble after a day posts once", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const care = yield* KinHostCare.KinHostCare;
+    yield* care.mailboxStopped?.(stoppedMailbox) ?? Effect.void;
+    assert.lengthOf(yield* notices, 1);
+    yield* care.mailboxesRead?.({ orgId }) ?? Effect.void;
+    yield* TestClock.adjust("24 hours");
+    yield* care.mailboxStopped?.(stoppedMailbox) ?? Effect.void;
+    yield* care.mailboxStopped?.(stoppedMailbox) ?? Effect.void;
+    assert.lengthOf(yield* notices, 2);
+    assert.deepStrictEqual(
+      (yield* cards).map((card) => card.open),
+      [false, true],
+    );
+  }).pipe(Effect.provide(daytimeServices)),
+);
+
+it.effect("creates the owner's direct chat for the mailbox trouble when every chat is shared", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    const at = DateTime.formatIso(DateTime.makeUnsafe(DAY_START));
+    yield* sql`UPDATE kin_people SET access = 'owner' WHERE person_id = 'rhea'`;
+    yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+      VALUES ('zoya', ${orgId}, 'zoya', 'Zoya', ${at}, 'member')`;
+    yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, person_id, role, joined_at)
+      SELECT 'zoya-' || chat_id, org_id, chat_id, 'person', 'zoya', 'member', ${at} FROM kin_chats`;
+    const care = yield* KinHostCare.KinHostCare;
+    yield* care.mailboxStopped?.(stoppedMailbox) ?? Effect.void;
+    assert.deepStrictEqual(
+      yield* sql`SELECT c.direct_key AS target, m.author_kind AS author FROM kin_messages m
+        JOIN kin_chats c ON c.org_id = m.org_id AND c.chat_id = m.chat_id WHERE c.org_id = ${orgId}`,
+      [{ target: "rhea:chief", author: "system" }],
+    );
+    assert.deepStrictEqual(
+      yield* sql`SELECT m.person_id AS person FROM kin_chat_members m JOIN kin_chats c
+        ON c.org_id = m.org_id AND c.chat_id = m.chat_id WHERE c.org_id = ${orgId}
+        AND c.direct_key = 'rhea:chief' AND m.principal_kind = 'person'`,
+      [{ person: "rhea" }],
+    );
+  }).pipe(Effect.provide(daytimeServices)),
+);

@@ -40,6 +40,7 @@ import { KinIdentity } from "../chat/KinIdentity.ts";
 import { environment } from "../chat/TaskCard.testkit.ts";
 import { authorityLayer, startAgentWakeup } from "../chat/WakeupAuthority.testkit.ts";
 import * as Kin from "../layer.ts";
+import { MemoryWriter } from "../memory/MemoryWriter.ts";
 import * as ReplyBridge from "../reply/KinReplyBridge.ts";
 import { agentServices } from "../mcp/KinChatToolkit.ts";
 import { handlers as pulseHandlers, KinPulseToolkit } from "../pulse/mcp.ts";
@@ -96,59 +97,72 @@ const client = McpSchema.McpServerClient.of({
 });
 
 // The tools as a lead's thread reaches them, with Kin's own services behind them.
-const kinServices = Layer.unwrap(
-  Effect.gen(function* () {
-    const services = Option.getOrThrow((yield* Kin.KinServer).services);
-    return Layer.mergeAll(
-      Handoff.layer,
-      ReplyBridge.layer,
-      Team.layer,
-      Layer.mock(LeadMemory)({
-        defer: (_scope, input) =>
-          Effect.succeed({
-            itemId: KinMemoryItemId.make(`def-${input.what}`),
-            scheduled: "reminder" as const,
-          }),
-        // Says which event reached it, so a test sees what the tool gate filled in.
-        cancel: (_scope, input) =>
-          Effect.succeed({
-            itemId: input.itemId,
-            outcome: "stopped" as const,
-            title: input.sourceEventId,
-          }),
-      }),
-    ).pipe(Layer.provideMerge(Layer.succeedContext(services)));
-  }),
-);
-const layer = Layer.mergeAll(
-  McpHttpServer.toolkitRegistration(KinLeadToolkit, leadHandlers),
-  McpHttpServer.toolkitRegistration(KinPulseToolkit, pulseHandlers),
-  McpHttpServer.toolkitRegistration(KinWorkToolkit, workHandlers),
-  KinToolGate.layer,
-).pipe(
-  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provideMerge(kinServices),
-  Layer.provideMerge(
-    Layer.mock(ThreadManagement.ThreadManagementService)({
-      streamDomainEvents: Stream.empty,
-      getThreadShell: (id) => Effect.succeed({ ...liveThreadShell(id), providerInstanceId }),
-    }),
-  ),
-  Layer.provideMerge(
-    Kin.layer.pipe(
-      Layer.provide(kinSecretsTest),
-      Layer.provide(
-        Layer.mock(KinAttachmentStore)({
-          storePage: () => Effect.succeed("kin-chat-team-week-html"),
+const kinServices = (journal: string[]) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const services = Option.getOrThrow((yield* Kin.KinServer).services);
+      return Layer.mergeAll(
+        Handoff.layer,
+        ReplyBridge.layer.pipe(
+          Layer.provide(
+            Layer.mock(MemoryWriter)({
+              appendJournal: (_org, _wake, lines) =>
+                Effect.sync(() => {
+                  journal.push(...lines);
+                }),
+            }),
+          ),
+        ),
+        Team.layer,
+        Layer.mock(LeadMemory)({
+          defer: (_scope, input) =>
+            Effect.succeed({
+              itemId: KinMemoryItemId.make(`def-${input.what}`),
+              scheduled: "reminder" as const,
+            }),
+          // Says which event reached it, so a test sees what the tool gate filled in.
+          cancel: (_scope, input) =>
+            Effect.succeed({
+              itemId: input.itemId,
+              outcome: "stopped" as const,
+              title: input.sourceEventId,
+            }),
         }),
-      ),
-      Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
-      Layer.provideMerge(environment),
+      ).pipe(Layer.provideMerge(Layer.succeedContext(services)));
+    }),
+  );
+const makeLayer = (journal: string[] = []) =>
+  Layer.mergeAll(
+    McpHttpServer.toolkitRegistration(KinLeadToolkit, leadHandlers),
+    McpHttpServer.toolkitRegistration(KinPulseToolkit, pulseHandlers),
+    McpHttpServer.toolkitRegistration(KinWorkToolkit, workHandlers),
+    KinToolGate.layer,
+  ).pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(kinServices(journal)),
+    Layer.provideMerge(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        streamDomainEvents: Stream.empty,
+        getThreadShell: (id) => Effect.succeed({ ...liveThreadShell(id), providerInstanceId }),
+      }),
     ),
-  ),
-  Layer.provideMerge(authorityLayer),
-  Layer.provideMerge(kinSecretsTest),
-);
+    Layer.provideMerge(
+      Kin.layer.pipe(
+        Layer.provide(kinSecretsTest),
+        Layer.provide(
+          Layer.mock(KinAttachmentStore)({
+            storePage: () => Effect.succeed("kin-chat-team-week-html"),
+          }),
+        ),
+        Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
+        Layer.provideMerge(environment),
+      ),
+    ),
+    Layer.provideMerge(authorityLayer),
+    Layer.provideMerge(kinSecretsTest),
+  );
+
+const layer = makeLayer();
 
 /** A tool call exactly as the lead's provider sends it; its JSON answer, or its refusal. */
 const call = Effect.fn("test.call")(function* (name: string, args: Record<string, unknown>) {
@@ -168,18 +182,20 @@ const call = Effect.fn("test.call")(function* (name: string, args: Record<string
 
 it.effect.each(["kin_skip", "kin_send"] as const)(
   "%s validates input and only successful results close the turn",
-  (name) =>
-    Effect.gen(function* () {
+  (name) => {
+    const journal: string[] = [];
+    return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const identity = Context.get(Option.getOrThrow((yield* Kin.KinServer).services), KinIdentity);
       const words = "Tidewater Freight booked the loading slot.";
+      const note = "a".repeat(280) + "b".repeat(60);
       const callEnding = (valid: boolean, update = false) =>
         server
           .callTool({
             name,
             arguments:
               name === "kin_skip"
-                ? { note: "a".repeat(valid ? 280 : 281) }
+                ? { note: valid ? note : 1 }
                 : {
                     text: update ? "Checking the loading slot." : words,
                     level: update ? "update" : valid ? "quiet" : "later",
@@ -256,11 +272,12 @@ it.effect.each(["kin_skip", "kin_send"] as const)(
       const ended = yield* callEnding(true);
       assert.isFalse(ended.isError);
       assert.deepStrictEqual(ended._meta, { "claude/endTurn": true });
-      if (name === "kin_skip")
+      if (name === "kin_skip") {
         assert.deepStrictEqual(ended.content, [
           { type: "text", text: "Nothing sent; this turn is over." },
         ]);
-      else {
+        assert.deepStrictEqual(journal, [`Skipped: ${note.slice(0, 280)}`]);
+      } else {
         const [message] =
           yield* sql`SELECT message_id AS "messageId", body, silent FROM kin_messages
         WHERE org_id = ${orgId} AND chat_id = ${chat.chatId} AND source_wakeup_id = ${wakeupId} ORDER BY seq DESC`;
@@ -274,7 +291,8 @@ it.effect.each(["kin_skip", "kin_send"] as const)(
           },
         );
       }
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(makeLayer(journal)));
+  },
 );
 
 const rowsIn = (sql: SqlClient.SqlClient, orgId: KinOrgId, chatId: KinChatId) =>

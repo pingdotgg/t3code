@@ -143,6 +143,7 @@ import { billTurnText } from "../../apps/server/src/kin/work/billTurn.ts";
 import { addAnswer } from "../../apps/server/src/kin/work/leadBills.ts";
 import { PRESETS } from "../../apps/server/src/kin/work/registers.ts";
 import { KinWorkToolkit } from "../../apps/server/src/kin/work/mcp/tools.ts";
+import { KinPlaceToolkit } from "../../apps/server/src/kin/featureMap/placeTool.ts";
 import { KinDocsToolkit } from "../../apps/server/src/kin/work/mcp/docTools.ts";
 import { KinDocumentToolkit } from "../../apps/server/src/kin/gendocs/mcp.ts";
 import { KinPictureToolkit } from "../../apps/server/src/kin/pictures/mcp.ts";
@@ -304,6 +305,7 @@ export const KIN_TOOLKITS = [
   KinChatToolkit,
   KinLeadToolkit,
   KinWorkToolkit,
+  KinPlaceToolkit,
   KinStatementToolkit,
   KinBillToolkit,
   KinDocsToolkit,
@@ -339,6 +341,7 @@ const CHAT = names(KinChatToolkit);
 const LEAD = names(
   KinLeadToolkit,
   KinWorkToolkit,
+  KinPlaceToolkit,
   KinStatementToolkit,
   KinBillToolkit,
   KinDocsToolkit,
@@ -353,6 +356,7 @@ const ANY_KIN = names(
   KinChatToolkit,
   KinLeadToolkit,
   KinWorkToolkit,
+  KinPlaceToolkit,
   KinDocsToolkit,
   KinDocumentToolkit,
   KinPictureToolkit,

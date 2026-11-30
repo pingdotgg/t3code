@@ -18,7 +18,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleUserIcon,
-  FingerprintIcon,
   HardDriveIcon,
   LayoutListIcon,
   SlidersHorizontalIcon,
@@ -35,7 +34,6 @@ import {
 import { useState } from "react";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
-import { ApprovalsSettings } from "../components/settings/ApprovalsSettings";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -98,7 +96,6 @@ const PAGE_ICON: Record<KinSettingsPage, LucideIcon> = {
   memory: BrainIcon,
   rules: ScrollTextIcon,
   company: Building2Icon,
-  approvals: FingerprintIcon,
   host: HardDriveIcon,
   recommendations: SlidersHorizontalIcon,
 };
@@ -125,11 +122,11 @@ function useKinSettingsGroups(environmentId: EnvironmentId): ReadonlyArray<KinSe
   const seesClients = useKinSeesClients(environmentId);
   const dealsOn = useKinSectionOn(environmentId, "deals");
   const deals = seesClients && dealsOn;
-  // The owner alone, as the host gates `kin.recommendations.*`: a co-owner sees none of it.
+  // The owner and co-owners, as the host gates `kin.recommendations.*`.
   const recommendations = useAtomValue(
     kinClient.recommendationAskAgain.permissionAtom(environmentId),
   );
-  // The owner alone, as the host gates `kin.memory.saveRules`: a co-owner never sees the page.
+  // The owner and co-owners, as the host gates `kin.memory.saveRules`.
   const rules = useAtomValue(kinClient.memorySaveRules.permissionAtom(environmentId));
   return kinSettingsGroups({
     ownerLevel,
@@ -160,7 +157,7 @@ export function KinSettingsButton() {
 
 /**
  * An old address of a page that moved into Kin's Settings (the app's Company details, Check-ins,
- * Connections and Approvals): opens Settings on it once Kin's host is known.
+ * and Connections): opens Settings on it once Kin's host is known.
  */
 export function KinSettingsMoved(props: {
   readonly page: KinSettingsPage;
@@ -384,8 +381,6 @@ function KinSettingsPageBody(props: {
       return <KinRulesPage key={target.orgId} {...target} />;
     case "company":
       return <KinCompanyPage />;
-    case "approvals":
-      return <ApprovalsSettings />;
     case "host":
       return <KinHostPage {...target} />;
     case "recommendations":

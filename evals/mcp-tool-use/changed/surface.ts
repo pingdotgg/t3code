@@ -78,7 +78,7 @@ export const runnerHash = () =>
   );
 
 /** The runner this file's part list was checked against. */
-export const REVIEWED_RUNNER = "d7ebe15ac7fbef49";
+export const REVIEWED_RUNNER = "37415757426c7e64";
 
 export const CaseSurface = Schema.Struct({
   /** The case as run.json hashes it, and its first request as run.json hashes it. */
@@ -163,6 +163,10 @@ const CLASSIFY_SOURCE = sources(["apps/server/src/kin/reply/classify.ts"]);
 const BUBBLES_SOURCE = sources(["packages/contracts/src/kinPage.ts"]);
 const TURN_VOICE_SOURCE = sources(["apps/server/src/kin/reply/turnVoice.ts"]);
 const CALL_ARGUMENTS_SOURCE = sources(["apps/server/src/kin/connections/callArguments.ts"]);
+const PLACE_SOURCES = sources([
+  "apps/server/src/kin/featureMap/placeTool.ts",
+  "apps/server/src/kin/featureMap/places.ts",
+]);
 const QUOTED_MESSAGE = /BEGIN QUOTE: (?:owner|co-owner|member human|guest human) message/;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -206,6 +210,8 @@ export const laterParts = (testCase: McpToolUseCase, tools: ReadonlySet<string>)
   // A connection call's text arguments are read as Kin reads them; text with no object is refused.
   if (tools.has("kin_connection_call"))
     later["kin/connections/callArguments.ts"] = hash(CALL_ARGUMENTS_SOURCE + KIN_CALL_REFUSAL);
+  // kin_place runs the matcher over the generated map, whether or not the case has mocks.
+  if (tools.has("kin_place")) later["kin/featureMap/placeTool.ts"] = PLACE_SOURCES;
   if (tools.has("t3_theme_read")) later.THEME_GUIDE = hash(THEME_GUIDE);
   if (tools.has("request_secret")) later.SECRET_REQUEST_UNSAVED_NOTE = hashJson(unsavedSecretNote);
   if (tools.has("delegate_task") || tools.has("task_status"))

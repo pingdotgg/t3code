@@ -1,3 +1,4 @@
+import { kinReplyButtons } from "@t3tools/client-runtime/kin/kinReplyButtons";
 import type { KinCardGroupRow } from "@t3tools/client-runtime/kin/kinCardGroups";
 import {
   KIN_LAND_MARK_MS,
@@ -100,6 +101,7 @@ import { askForKinNotifications } from "./notifications/installKinNotifications"
 import { kinStackWithoutChat } from "./state/kinChatStack";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { KinMessageSheet } from "./components/KinMessageSheet";
+import { useKinOpenTarget } from "./components/KinMessagePage";
 import { KinTurnReceiptSheet } from "./components/KinTurnReceiptSheet";
 import { KinChatTitle } from "./components/KinChatTitle";
 import {
@@ -109,11 +111,7 @@ import {
   useKinStandIn,
 } from "./components/KinScreenState";
 import { KinIntro } from "./components/KinIntro";
-import {
-  KinPresenceLines,
-  useKinPresenceNow,
-  type KinStopState,
-} from "./components/KinPresenceLine";
+import { KinPresenceLines, useKinPresenceNow } from "./components/KinPresenceLine";
 import {
   KinDayLine,
   KinDraftBubble,
@@ -168,7 +166,9 @@ import {
   kinPresenceLine,
   kinPresenceNeedsClock,
   kinLatestReadableSeq,
+  type KinStopState,
 } from "@t3tools/client-runtime/kin/kinLive";
+import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
 import {
   kinAgentAvatar,
   type KinAvatarView,
@@ -1119,6 +1119,7 @@ function KinChatFeed(props: {
     retired: props.retired !== null,
     readOnly: props.readOnly !== null,
     newLine,
+    buttonsInMenu: true,
   });
   const { streamed, messages, widgets, pending, feedRows, rows, landIndex, openRow, earlierPage } =
     feed;
@@ -1147,6 +1148,9 @@ function KinChatFeed(props: {
   };
   // Per wake-up, so a new run starts with a fresh Stop and one agent's Stop never shows on another.
   const [stops, setStops] = useState<ReadonlyMap<string, KinStopState>>(new Map());
+  // This person's last send here, from the composer or a tapped prompt: the composer's Stop waits on it.
+  const [sentAt, setSentAt] = useState<number | null>(null);
+  const markSent = () => setSentAt(kinNowMs());
   const { stopLead } = props;
   const setStopState = (wakeupId: string, state: KinStopState) =>
     setStops((current) => new Map(current).set(wakeupId, state));
@@ -1466,6 +1470,7 @@ function KinChatFeed(props: {
   const sendSample = (body: string) => {
     if (sendingSample.current) return;
     sendingSample.current = true;
+    markSent();
     void kinOutbox
       .enqueue({
         environmentId: props.environmentId,
@@ -1565,8 +1570,6 @@ function KinChatFeed(props: {
           <KinReplyFooter
             standalone
             message={item.message}
-            buttons={item.buttons}
-            environmentId={props.environmentId}
             onOpenReceipt={() => setReceiptFor(item.message.messageId)}
           />
         );
@@ -1695,10 +1698,24 @@ function KinChatFeed(props: {
         connected={props.connected}
         bottomInset={composerInset}
         onSend={jumpToEnd}
+        onSending={markSent}
+        sentAt={sentAt}
         onFocusChange={onComposerFocus}
         editorRef={editorRef}
         ref={composerRef}
         mentionable={props.mentionable}
+        stop={
+          // Offline a Stop can't reach the host, and the working state may be stale.
+          onStop === null || !props.connected
+            ? null
+            : {
+                presence: props.presence,
+                mayStop: props.mayStop,
+                stops,
+                agentNames: props.viewer.agentNames,
+                onStop,
+              }
+        }
       />
     );
 
@@ -1924,10 +1941,8 @@ function KinChatFeed(props: {
               presence={props.presence}
               visible={focused && followsEnd}
               showName={!props.direct}
-              mayStop={props.mayStop}
               agentNames={props.viewer.agentNames}
               stops={stops}
-              onStop={onStop}
             />
           </View>
         }
@@ -2033,6 +2048,7 @@ function KinFeedMessageActions(props: {
 }) {
   const react = useAtomCommand(kinClient.react, "react");
   const { message, widget } = props;
+  const openTarget = useKinOpenTarget(props.environmentId, message.orgId);
   const chips = kinReactionChips(
     props.reactions,
     message.messageId,
@@ -2058,6 +2074,8 @@ function KinFeedMessageActions(props: {
               })
           : null
       }
+      opens={kinReplyButtons(message)}
+      onOpen={openTarget}
       onClose={props.onClose}
     />
   );

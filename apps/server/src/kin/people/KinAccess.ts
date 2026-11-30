@@ -1,7 +1,8 @@
 import {
   KinChatError,
   KinPersonAccess,
-  kinOwnerLevel,
+  kinAccessAllows,
+  type KinRpcAccess,
   type KinOrgId,
   type KinPersonId,
 } from "@t3tools/contracts";
@@ -40,11 +41,29 @@ export const accessOf = Effect.fn("KinAccess.accessOf")(
   Effect.mapError(toPersistenceSqlError("KinAccess.accessOf")),
 );
 
-export const ownerLevel = Effect.fn("KinAccess.ownerLevel")(function* (
+/** Role only: the caller must already be authenticated as this person. */
+export const mayDo = Effect.fn("KinAccess.mayDo")(function* (
   orgId: KinOrgId,
   personId: KinPersonId,
+  level: KinRpcAccess,
 ) {
-  return kinOwnerLevel(yield* accessOf(orgId, personId));
+  return kinAccessAllows(yield* accessOf(orgId, personId), level);
+});
+
+export const ownerLevel = Effect.fn("KinAccess.ownerLevel")(
+  (orgId: KinOrgId, personId: KinPersonId) => mayDo(orgId, personId, "owner_level"),
+);
+
+export const mayActForAgentOwner = Effect.fn("KinAccess.mayActForAgentOwner")(function* (
+  orgId: KinOrgId,
+  personId: KinPersonId,
+  agentOwner: KinPersonId | undefined,
+) {
+  return (
+    agentOwner !== undefined &&
+    (yield* mayDo(orgId, personId, "owner_level")) &&
+    (personId === agentOwner || (yield* mayDo(orgId, agentOwner, "owner_level")))
+  );
 });
 
 /**

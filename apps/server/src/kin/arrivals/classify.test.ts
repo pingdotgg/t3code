@@ -31,7 +31,6 @@ const rows: ArrivalRows = {
     { key: "INV-4", list: "invoices", number: "INV/26-27/004", unique: true },
     { key: "QUO-12", list: "quotes", number: "2026-17", unique: false },
   ],
-  billers: new Set(["billing@inkspot.example"]),
 };
 
 const mail = (from: string, more: Partial<ArrivalHeaders> = {}): ArrivalHeaders => ({
@@ -101,12 +100,6 @@ describe("classify", () => {
         }),
         "client",
         "chief",
-      ],
-      [
-        "g: a sender whose bill was filed before",
-        mail("billing@inkspot.example", { listUnsubscribe: true, subject: "Invoice overdue" }),
-        "known_biller",
-        "finance",
       ],
       [
         "f: a known contact even on automated overdue mail",

@@ -71,11 +71,6 @@ export const rowsFor = Effect.fn("KinArrivalStore.rows")(function* (
     FROM kin_records r WHERE r.org_id = ${orgId} AND r.register_id IN ('invoices', 'quotes')
       AND r.state IN ('open', 'waiting')
     ORDER BY r.key`;
-  const billers = yield* sql<{ from: string }>`SELECT DISTINCT a.from_address AS "from"
-    FROM kin_arrivals a, json_each(a.refs_json, '$.records') r
-    WHERE a.org_id = ${orgId} AND a.outcome = 'filed' AND a.from_address IS NOT NULL
-      AND json_extract(r.value, '$.list') = 'expenses'
-    ORDER BY a.from_address`;
   return {
     own: addresses,
     sentThreads: new Map(
@@ -89,7 +84,6 @@ export const rowsFor = Effect.fn("KinArrivalStore.rows")(function* (
       number: typeof row.number === "string" ? row.number : null,
       unique: row.shown === 1,
     })),
-    billers: new Set(billers.map((row) => row.from.toLowerCase())),
   } satisfies ArrivalRows;
 });
 

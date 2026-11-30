@@ -279,7 +279,6 @@ describe("kinSettingsGroups", () => {
       "deals",
       "memory",
       "company",
-      "approvals",
       "host",
     ]);
     // Kin's computer is the owner level's: a teammate never reaches it, even by its address.
@@ -351,6 +350,7 @@ describe("kinSettingsGroups", () => {
     expect(kinSettingsPageOf("recommendations", groups("coOwner"))).toBe("profile");
     expect(kinSettingsPageOf("team", groups("lead"))).toBe("profile");
     expect(kinSettingsPageOf("appearance", groups("member"))).toBe("appearance");
+    expect(kinSettingsPageOf("approvals", groups("owner"))).toBe("profile");
     expect(kinSettingsPageOf("nonsense", groups("owner"))).toBe("profile");
     expect(kinSettingsPageOf(undefined, groups("owner"))).toBe("profile");
   });

@@ -23,7 +23,7 @@ const openAfterUnlock = { opensAppToForeground: true, isAuthenticationRequired: 
 
 /** The buttons each `aps.category` shows. `kin.message` has none: a tap opens the chat. */
 export const KIN_NOTIFICATION_CATEGORIES = {
-  // Approving needs the in-app biometric prompt and signature, so the lock screen only reviews.
+  // New hosts never send this category; an old notification’s Review still opens Chats.
   "kin.approval": [{ identifier: "review", buttonTitle: "Review", options: openAfterUnlock }],
   // Unlocked first, so the answer goes on this phone's own session, as a tap on the card would.
   "kin.choice": [
@@ -51,11 +51,11 @@ export const KIN_NOTIFICATION_CATEGORIES = {
 export const KIN_ANDROID_CHANNELS = {
   "kin.messages": { name: "Messages", description: "Messages and updates in your chats" },
   "kin.questions": {
-    name: "Questions and approvals",
-    description: "Questions, approvals and decisions waiting on you",
+    name: "Questions and decisions",
+    description: "Questions and decisions waiting on you",
   },
   "kin.briefs": { name: "Briefs", description: "Morning briefs, check-ins and summaries" },
-  "kin.account": { name: "Devices and security", description: "A new device or approval key" },
+  "kin.account": { name: "Devices and security", description: "A new device" },
   "kin.quiet": {
     name: "Quiet hours",
     description: "What arrives in your quiet hours, waiting without a sound",

@@ -441,6 +441,45 @@ describe("KinGitHubWatch", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("an owner-chat review carries the checks line and posts at that exact head", () => {
+    const { github, layer } = setup();
+    return Effect.gen(function* () {
+      yield* start(github);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, github_login, created_at)
+        VALUES ('invented-zoya', ${orgId}, 'zoya', 'Zoya', 'zoya', '2026-11-01T00:00:00Z')`;
+      const number = github.openItem({
+        repo: REPO,
+        pull: true,
+        author: "zoya",
+        association: "MEMBER",
+        title: "Check dispatch totals",
+      });
+      const head = github.world.items[0]!.head_sha;
+      github.setChecks({ repo: REPO, number, failing: ["dispatch"] });
+      const posted = yield* GitHubWatch.ownerGitHubReview(
+        { orgId, agentId: "tech" },
+        { repo: REPO, number, body: "One nit." },
+      );
+      assert.strictEqual(posted?.status, "posted");
+      assert.strictEqual(
+        posted?.next,
+        `Posted on the PR. Tell the owner in one line with the link. Kin added this line to the review: "Checks at ${head.slice(0, 7)}: 0 passed, 1 failed (dispatch)." Say it as written; you ran no tests.`,
+      );
+      assert.include(github.world.reviews[0], {
+        commit_id: head,
+        body: signed(
+          `One nit.\n\nChecks at ${head.slice(0, 7)}: 0 passed, 1 failed (dispatch).`,
+          "Tech lead",
+        ),
+      });
+      assert.deepStrictEqual(
+        github.world.calls.filter((call) => call.includes("/check-runs")),
+        [`GET repos/${REPO}/commits/${head}/check-runs`],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("uses the connected login for both the GitHub actor and thread author", () => {
     const { github, layer } = setup();
     return Effect.gen(function* () {

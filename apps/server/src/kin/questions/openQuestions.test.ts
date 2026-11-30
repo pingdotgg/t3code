@@ -4688,6 +4688,11 @@ it.effect("withdrawing a question its person never saw says so", () =>
       assert.isNull((yield* cardOf(held.questionId)).widgetId);
       const close = (question: string, outcome: "answered" | "withdrawn") =>
         callAs("chief", "kin_ask_close", { question, outcome });
+      assert.deepInclude((yield* close("missing-question", "withdrawn")).value, {
+        reason: "not_found",
+        message:
+          "No such open question of yours; your seat lists them. A card that asks someone and isn't your question has its own Dismiss for them; a Confirm card has its own Cancel.",
+      });
       const withdrawn = yield* close(held.questionId, "withdrawn");
       assert.isTrue(withdrawn.ok, JSON.stringify(withdrawn.value));
       assert.strictEqual(

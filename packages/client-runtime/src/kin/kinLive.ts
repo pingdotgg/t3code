@@ -623,3 +623,56 @@ export function kinWorkingLines(
       a.presence.agentId.localeCompare(b.presence.agentId),
   );
 }
+
+/** Where a Stop the person asked for stands, per wake-up; a new run starts idle. */
+export type KinStopState = "idle" | "stopping" | "failed";
+
+export interface KinStopTarget {
+  readonly agentId: string;
+  readonly wakeupId: NonNullable<KinPresence["wakeupId"]>;
+}
+
+/** After this person sends here, the Send spot stays Send this long: a double tap never stops the run it started. */
+export const KIN_SEND_HOLD_MS = 600;
+
+/**
+ * The composer's button: Stop while an agent here works that this person may stop and the box is
+ * empty, Send otherwise and within the hold after their own send (`sentAt`, `now`: `kinNowMs`).
+ * `targets`: runs not yet stopping, in start order; `stopping` when none is left; `several` while
+ * more than one run here can be stopped, stopping or not, so a tap asks which.
+ */
+export function kinComposerAction(input: {
+  readonly presence: ReadonlyArray<KinPresence>;
+  readonly mayStop: (agentId: string) => boolean;
+  readonly hasContent: boolean;
+  readonly stops: ReadonlyMap<string, KinStopState>;
+  readonly sentAt: number | null;
+  readonly now: number;
+}):
+  | { readonly kind: "send" }
+  | {
+      readonly kind: "stop";
+      readonly targets: ReadonlyArray<KinStopTarget>;
+      readonly stopping: boolean;
+      readonly several: boolean;
+    } {
+  if (input.hasContent) return { kind: "send" };
+  if (input.sentAt !== null && input.now < input.sentAt + KIN_SEND_HOLD_MS) return { kind: "send" };
+  const stoppable = input.presence
+    .flatMap((entry): Array<KinStopTarget & { readonly startedAt: string }> =>
+      entry.wakeupId !== null && kinPresenceStop(entry, input.mayStop) !== "none"
+        ? [{ agentId: entry.agentId, wakeupId: entry.wakeupId, startedAt: entry.startedAt }]
+        : [],
+    )
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.agentId.localeCompare(b.agentId));
+  if (stoppable.length === 0) return { kind: "send" };
+  const targets = stoppable
+    .filter((entry) => input.stops.get(entry.wakeupId) !== "stopping")
+    .map(({ agentId, wakeupId }) => ({ agentId, wakeupId }));
+  return {
+    kind: "stop",
+    targets,
+    stopping: targets.length === 0,
+    several: stoppable.length > 1,
+  };
+}

@@ -1,6 +1,6 @@
 import type { KinCanvasBox } from "./kinCanvasCamera.ts";
 
-export const KIN_CANVAS_CARD_W = 240;
+const KIN_CANVAS_CARD_W = 240;
 export const KIN_CANVAS_CARD_H = 132;
 const KIN_CANVAS_GAP = 24;
 const GROUP_PAD = 24;

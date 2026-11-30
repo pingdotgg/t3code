@@ -2,10 +2,20 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-// The host: what Send was sent, and a refusal it answers with when set.
+// The host: what Send was sent, and a refusal it answers with when set; which runs were asked to
+// stop, and whether it refuses a Stop.
 const host = vi.hoisted(() => ({
   sends: [] as Array<Record<string, unknown>>,
   refuse: null as string | null,
+  stopped: [] as Array<unknown>,
+  stopFails: false,
+}));
+// Group chats with agents at work, by chat: who is working, as wake-up ids "w-<agent>".
+const WORKING: Readonly<Record<string, ReadonlyArray<string>>> = vi.hoisted(() => ({
+  "chat-one": ["agent-ada"],
+  "chat-two": ["agent-ada", "agent-finn"],
+  "chat-fail": ["agent-ada"],
+  "chat-hold": ["agent-ada"],
 }));
 
 vi.mock(import("./useKinHost"), async (importOriginal) => ({
@@ -14,7 +24,21 @@ vi.mock(import("./useKinHost"), async (importOriginal) => ({
     _tag: "host",
     environmentId: "env-1",
     connected: true,
-    probe: { _tag: "ready", orgs: { orgs: [], me: [] } },
+    probe: {
+      _tag: "ready",
+      orgs: {
+        orgs: [
+          {
+            orgId: "org-1",
+            agents: [
+              { agentId: "agent-ada", displayName: "Ada", retired: false },
+              { agentId: "agent-finn", displayName: "Finn", retired: false },
+            ],
+          },
+        ],
+        me: [],
+      },
+    },
   })) as never,
   kinHostConnected: () => true,
 }));
@@ -53,16 +77,64 @@ vi.mock(import("./kinClient"), async (importOriginal) => {
   const [posted] = makeKinFixtureMessages(1);
   const allowed = Atom.make(true);
   const synced = (value: unknown) => AsyncResult.success({ value, live: true, savedAt: null });
+  const at = "2026-11-30T09:00:00.000Z";
+  const chats = new Map(
+    Object.entries(WORKING).map(([chatId, agents]) => [
+      chatId,
+      Atom.make(
+        synced({
+          ...emptyKinChat,
+          presence: agents.map((agentId, index) => ({
+            agentId,
+            wakeupId: `w-${agentId}`,
+            state: "working",
+            label: "Reading records",
+            startedAt: `2026-11-30T09:00:0${index}.000Z`,
+            since: at,
+          })),
+        }),
+      ),
+    ]),
+  );
   const chat = Atom.make(synced(emptyKinChat));
-  const inbox = Atom.make(synced({ chats: [] }));
+  const group = (chatId: string) => ({
+    orgId: "org-1",
+    chatId,
+    kind: "team_group",
+    title: "Invented: Van crew",
+    teamId: null,
+    lastSeq: 0,
+    lastMessageAt: null,
+    createdAt: at,
+    archivedAt: null,
+    members: [],
+    lastMessage: null,
+    unread: 0,
+  });
+  const inbox = Atom.make(synced({ chats: Object.keys(WORKING).map(group) }));
+  const members = Atom.make(AsyncResult.success({ chat: group("chat-one"), members: [] }));
   const orgs = Atom.make(AsyncResult.success({ orgs: [], me: [] }));
   return {
     ...real,
     kinClient: {
       ...real.kinClient,
-      chat: () => chat,
+      chat: ({ input }: { readonly input: { readonly chatId: string } }) =>
+        chats.get(input.chatId) ?? chat,
       inbox: () => inbox,
       orgs: () => orgs,
+      chatMembers: () => members,
+      leadInterrupt: {
+        label: "test:leadInterrupt",
+        permissionAtom: () => allowed,
+        run: commandRun(
+          async (_registry: unknown, { input }: { readonly input: Record<string, unknown> }) => {
+            host.stopped.push(input.wakeupId);
+            return host.stopFails
+              ? AsyncResult.failure(Cause.fail(new Refused({ reason: "not_allowed", message: "" })))
+              : AsyncResult.success({});
+          },
+        ),
+      },
       send: {
         label: "test:send",
         permissionAtom: () => allowed,
@@ -92,11 +164,13 @@ import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { KinChatView } from "./KinChatView";
 
-function setup(refuse: string | null) {
+function setup(refuse: string | null, stopFails = false) {
   // Unsent messages survive a reload in the app; a run here starts with none.
   window.localStorage.removeItem("t3code:kin:outbox");
   host.sends = [];
   host.refuse = refuse;
+  host.stopped = [];
+  host.stopFails = stopFails;
 }
 
 const screen = (chatId: string) =>
@@ -138,5 +212,72 @@ describe("sending from a chat", () => {
     await userEvent.click(page.getByRole("button", { name: "Edit" }));
     await expect.element(box).toHaveValue("Invented: the van is booked for Saturday");
     expect(host.sends).toHaveLength(1);
+  });
+});
+
+// The Send spot is Stop while an agent here works and the box is empty; the working line has none.
+describe("Stop sits where Send is", () => {
+  it("stops the one working agent from the composer, and the line says it is stopping", async () => {
+    setup(null);
+    await using _screen = await screen("chat-one");
+    const stop = page.getByRole("button", { name: "Stop Ada" });
+    await expect.element(stop).toBeVisible();
+    expect(page.getByRole("button", { name: /^Stop/ }).all()).toHaveLength(1);
+
+    const box = page.getByRole("textbox");
+    await userEvent.type(box, "x");
+    await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
+    expect(stop.query()).toBeNull();
+    await userEvent.clear(box);
+    // Enter in an empty box sends nothing and stops nothing.
+    await userEvent.keyboard("{Enter}");
+    await expect.element(stop).toBeVisible();
+    expect(host.stopped).toEqual([]);
+
+    await userEvent.click(stop);
+    const stopping = page.getByRole("button", { name: "Stopping…" });
+    await expect.element(stopping).toHaveAttribute("aria-disabled", "true");
+    await expect.element(page.getByRole("status").filter({ hasText: /^Stopping…$/ })).toBeVisible();
+    // aria-disabled keeps it focusable; a second click still asks nothing of the host.
+    await userEvent.click(stopping, { force: true });
+    expect(host.stopped).toEqual(["w-agent-ada"]);
+  });
+
+  it("asks which agent while two work, and Stop all stops both", async () => {
+    setup(null);
+    await using _screen = await screen("chat-two");
+    await userEvent.click(page.getByRole("button", { name: "Stop", exact: true }));
+    const menu = page.getByRole("menu");
+    await expect.element(menu.getByRole("menuitem", { name: "Stop Ada" })).toBeVisible();
+    await expect.element(menu.getByRole("menuitem", { name: "Stop Finn" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    expect(host.stopped).toEqual([]);
+
+    await userEvent.click(page.getByRole("button", { name: "Stop", exact: true }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Stop all" }));
+    await expect.element(page.getByRole("button", { name: "Stopping…" })).toBeVisible();
+    expect(host.stopped).toEqual(["w-agent-ada", "w-agent-finn"]);
+  });
+
+  it("offers to try again when the host refuses the Stop", async () => {
+    setup(null, true);
+    await using _screen = await screen("chat-fail");
+    await userEvent.click(page.getByRole("button", { name: "Stop Ada" }));
+    await expect.element(page.getByRole("button", { name: "Try stopping again" })).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Couldn't stop");
+  });
+
+  it("keeps Send in place for a moment after this person sends, so a double click can't stop", async () => {
+    setup(null);
+    await using _screen = await screen("chat-hold");
+    const box = page.getByRole("textbox");
+    await userEvent.type(box, "Invented: and bring the ladder");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("");
+    expect(page.getByRole("button", { name: "Stop Ada" }).query()).toBeNull();
+    // The hold ends on its own, and the spot is Stop again.
+    await expect.element(page.getByRole("button", { name: "Stop Ada" })).toBeVisible();
+    expect(host.stopped).toEqual([]);
   });
 });

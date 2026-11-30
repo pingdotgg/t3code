@@ -3,6 +3,7 @@ import "../chat/KinChatService.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- the test writes a doc's file where the host keeps attachments.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { KIN_EXPORT_HOLDS, KIN_EXPORT_LEAVES, KinOrgId, KinPersonId } from "@t3tools/contracts";
@@ -14,11 +15,13 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Yauzl from "yauzl";
 
+import * as Option from "effect/Option";
+import * as PayloadSigner from "../../auth/PayloadSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
-import { EXPORT_READS, exportZip } from "./exportBundle.ts";
+import { EXPORT_READS, exportLink, exportZip, readExportToken } from "./exportBundle.ts";
 import * as KinImport from "./KinImport.ts";
 import * as KinRecords from "./KinRecords.ts";
 
@@ -28,6 +31,7 @@ const into = KinOrgId.make("org-into");
 const owner = KinPersonId.make("owner-from");
 const ownerInto = KinPersonId.make("owner-into");
 const coOwner = KinPersonId.make("coowner-from");
+const member = KinPersonId.make("member-from");
 const at = "2026-11-11T00:00:00.000Z";
 const NOW = Date.parse("2026-11-12T06:00:00.000Z");
 const CANARY = "CANARY-SECRET-7f3a";
@@ -40,6 +44,7 @@ const layer = KinImport.layer.pipe(
   Layer.provideMerge(Sqlite.layerMemory),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "kin-export-" })),
   Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(NodeCrypto.layer),
   Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
 );
 
@@ -224,7 +229,8 @@ describe("Download everything", () => {
       yield* org(into, "Invented Studio Again", ownerInto);
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
-        VALUES (${coOwner}, ${from}, 'co', 'Co-owner', ${at}, 'co_owner')`;
+        VALUES (${coOwner}, ${from}, 'co', 'Meera', ${at}, 'co_owner'),
+          (${member}, ${from}, 'member', 'Zoya', ${at}, 'member')`;
       const imports = yield* KinImport.KinImport;
       const seeded = yield* imports.apply(from, owner, books);
       assert.deepStrictEqual(seeded.problems, []);
@@ -290,20 +296,40 @@ describe("Download everything", () => {
       const [ownerName] = yield* sql<{ name: string }>`SELECT display_name AS name
         FROM kin_people WHERE org_id = ${from} AND person_id = ${owner}`;
 
-      // Only the owner may take it; a co-owner is refused.
-      const refused = yield* exportZip(from, coOwner).pipe(Effect.flip);
-      assert.strictEqual(refused.reason, "not_allowed");
+      const signer = yield* PayloadSigner.fromSecret(new Uint8Array(32).fill(5));
+      const as = (personId: KinPersonId) => [{ _tag: "person" as const, orgId: from, personId }];
+      const reader = "co-owner-session";
+      const link = yield* exportLink(as(coOwner), reader, signer, { orgId: from });
+      const token = link.url.split("/").at(-2)!;
+      assert.include(Option.getOrThrow(yield* readExportToken(token, signer)), {
+        orgId: from,
+        reader,
+      });
+      for (const refused of [
+        yield* exportLink(as(member), "member-session", signer, { orgId: from }).pipe(Effect.flip),
+        yield* exportZip(from, member).pipe(Effect.flip),
+        yield* exportZip(from, ownerInto).pipe(Effect.flip),
+      ])
+        assert.strictEqual(refused.reason, "not_allowed");
+      // An already-issued link cannot download after a demotion.
+      yield* sql`UPDATE kin_people SET access = 'member' WHERE org_id = ${from} AND person_id = ${coOwner}`;
+      assert.strictEqual((yield* exportZip(from, coOwner).pipe(Effect.flip)).reason, "not_allowed");
+      yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE org_id = ${from} AND person_id = ${coOwner}`;
 
-      const bytes = yield* (yield* exportZip(from, owner)).pipe(
-        Stream.runFold(
-          () => [] as Array<Uint8Array>,
-          (parts, part) => {
-            parts.push(part);
-            return parts;
-          },
-        ),
-        Effect.map((parts) => Buffer.concat(parts)),
-      );
+      const download = (personId: KinPersonId) =>
+        exportZip(from, personId).pipe(
+          Effect.flatMap(
+            Stream.runFold(
+              () => [] as Array<Uint8Array>,
+              (parts, part) => {
+                parts.push(part);
+                return parts;
+              },
+            ),
+          ),
+          Effect.map((parts) => Buffer.concat(parts)),
+        );
+      const bytes = yield* download(coOwner);
       const zip = yield* unzip(bytes);
       assert.deepStrictEqual(
         [...zip.keys()],
@@ -412,6 +438,25 @@ describe("Download everything", () => {
           AND c.record_id = json_extract(r.fields_json, '$.visiting')
         WHERE r.org_id = ${into} AND r.register_id = 'leave'`)[0];
       assert.strictEqual(leave?.client, "Invented Acme");
+      const privateMail = {
+        source: { kind: "mail", from: null, date: null, untrusted: true, privateTo: owner },
+        attachmentId: ATTACHMENT,
+        name: "Owner's mail.png",
+        mimeType: "image/png",
+        bytes: 12,
+        sha256: "fixture",
+        pages: null,
+        recipe: null,
+        inputsHash: "fixture",
+        workerId: "fixture",
+        number: null,
+        draft: false,
+      };
+      yield* sql`UPDATE kin_doc_versions SET file_json = ${JSON.stringify(privateMail)}
+        WHERE org_id = ${from} AND record_id = 'doc1' AND version = 2`;
+      const memberFile = `docs/D-1/${ATTACHMENT}.png`;
+      assert.isTrue((yield* unzip(yield* download(owner))).has(memberFile));
+      assert.isFalse((yield* unzip(yield* download(coOwner))).has(memberFile));
     }).pipe(Effect.provide(layer)),
   );
 });

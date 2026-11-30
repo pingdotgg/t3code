@@ -1,10 +1,8 @@
 import type {
   EnvironmentId,
-  KinActionId,
   KinChatId,
   KinMemberId,
   KinOrgId,
-  KinPendingAction,
   KinPersonId,
   KinPushCategory,
   KinPushChannel,
@@ -48,8 +46,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
-import { ApproverKeys } from "../approvals/ApproverKeys.ts";
-import { KinPendingActions } from "../approvals/PendingActions.ts";
 import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { withLinks } from "../chat/messageLinks.ts";
 import { memberReads, visibleToPeople } from "../chat/sharing.ts";
@@ -64,7 +60,6 @@ import { KinPushDevices, kinPushDeviceId, type KinPushDevice } from "./KinPushDe
 import { KinDesktopNotices } from "./KinDesktopNotices.ts";
 import { KinPushPresence } from "./KinPushPresence.ts";
 import {
-  approvalTopic,
   bundleTopic,
   cardTopic,
   chatTopic,
@@ -85,7 +80,6 @@ import { lastAsk, turnAsks } from "./turnAsks.ts";
  * who receives it, from the database, so nothing an agent wrote picks recipients or text.
  */
 export type KinPushNotification =
-  | { readonly _tag: "approval"; readonly orgId: KinOrgId; readonly actionId: KinActionId }
   | { readonly _tag: "message"; readonly orgId: KinOrgId; readonly messageId: KinMessageId }
   | {
       readonly _tag: "widget";
@@ -416,26 +410,6 @@ const kinPushConcerns = (input: {
   readonly repliesToThem: boolean;
 }) => input.direct || input.mentioned || input.repliesToThem;
 
-/** Fixed text per kind: ids and numbers from the action, never the agent's reason. */
-const approvalPushText = (action: KinPendingAction) => {
-  switch (action.target._tag) {
-    case "pull_request":
-      return action.kind === "merge_pull_request"
-        ? `Merge #${action.target.number} is waiting on you`
-        : `A pull request action is waiting on you`;
-    case "branch":
-      return "Deleting a branch is waiting on you";
-    case "device_key":
-      return "Adding an approver key is waiting on you";
-    case "level":
-      return "A permission change for an agent is waiting on you";
-    case "content":
-      return action.kind === "memory_purge"
-        ? "A memory purge is waiting on you"
-        : "A rules change is waiting on you";
-  }
-};
-
 import { KinPushSender } from "./KinPushSenderService.ts";
 
 export { KinPushSender };
@@ -452,9 +426,7 @@ const make = Effect.gen(function* () {
   const devices = yield* KinPushDevices;
   const presence = yield* KinPushPresence;
   const desktop = yield* KinDesktopNotices;
-  const keys = yield* ApproverKeys;
   const cache = yield* MemoryCache;
-  const actions = yield* KinPendingActions;
   const chats = yield* KinChatRepository;
   const topics = yield* makeKinPushTopics;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
@@ -620,38 +592,6 @@ const make = Effect.gen(function* () {
   const badgeFor = (orgId: KinOrgId, personId: KinPersonId) =>
     chats.unreadTotal({ orgId, personId });
 
-  const approvalPush = Effect.fn("KinPushSender.approvalPush")(function* (
-    orgId: KinOrgId,
-    actionId: KinActionId,
-  ) {
-    const action = yield* actions.get({ orgId, actionId });
-    if (Option.isNone(action) || action.value.state !== "awaiting_approval") return undefined;
-    const [lead] = yield* sql<{ display_name: string }>`
-      SELECT display_name FROM kin_agents
-      WHERE org_id = ${orgId} AND agent_id = ${action.value.requestedBy.agentId}`;
-    const deepLink = `/kin/${host}/${segment(orgId)}/actions/${segment(actionId)}`;
-    // DESIGN 9.3: approvers only, read from their keys, never from the request.
-    const approvers = yield* keys.activeApprovers(orgId);
-    const recipients: Array<Recipient> = [];
-    // An approval is asked for now: only an approver's quiet hours keep it from ringing.
-    for (const personId of approvers)
-      recipients.push({
-        personId,
-        delivery: (yield* holdNow(orgId, personId)) === "quiet" ? "quiet" : "ring",
-      });
-    return {
-      category: "kin.approval",
-      channel: "kin.questions",
-      title: lead?.display_name ?? "Approval needed",
-      body: approvalPushText(action.value),
-      chatId: undefined,
-      source: undefined,
-      topic: approvalTopic(actionId),
-      data: { kin: 1, orgId, pendingActionId: actionId, deepLink },
-      recipients,
-    } satisfies Push;
-  });
-
   const messagePush = Effect.fn("KinPushSender.messagePush")(function* (
     orgId: KinOrgId,
     messageId: KinMessageId,
@@ -724,10 +664,7 @@ const make = Effect.gen(function* () {
       FROM kin_messages m
       WHERE m.org_id = ${orgId} AND m.message_id = ${messageId} AND m.status = 'posted'
         AND m.kind != 'widget_action' AND m.silent = 0 AND ${visibleToPeople(sql, "m")}
-        AND NOT (m.widget_id IS NOT NULL AND m.source_wakeup_id IS NOT NULL AND m.body != '')
-        -- A key change's notice rings as that change's own push instead.
-        AND NOT EXISTS (SELECT 1 FROM kin_key_pushes p
-          WHERE p.org_id = m.org_id AND p.message_id = m.message_id)`;
+        AND NOT (m.widget_id IS NOT NULL AND m.source_wakeup_id IS NOT NULL AND m.body != '')`;
     // A card that waits on someone announces itself through its widget push; one with no words of
     // its own (a chart, a doc) is seen in the chat and rings nobody.
     if (row === undefined || row.awaits_card === 1) return undefined;
@@ -792,6 +729,11 @@ const make = Effect.gen(function* () {
                   : answers
                     ? "Reply"
                     : "Update";
+    const [trouble] =
+      row.author_kind === "system"
+        ? yield* sql<{ cause: string }>`SELECT cause FROM kin_troubles
+            WHERE org_id = ${orgId} AND trouble_id = ${messageId}`
+        : [];
     const candidates = people
       .filter(
         (person) =>
@@ -845,17 +787,11 @@ const make = Effect.gen(function* () {
               : { ...told, delivery: "quiet" }
             : hold === "off" && !fromPerson && !answers
               ? { ...told, delivery: "quiet" }
-              : fromPerson || answers || ownerTimed || own !== undefined
+              : fromPerson || answers || ownerTimed || own !== undefined || trouble !== undefined
                 ? { ...told, delivery: "ring" }
                 : { ...told, delivery: "ring", capped: { spent: "badge" } },
       );
     }
-    // Kin's notice of a trouble, or of the reader's work, is its own topic; the rest, the chat's.
-    const [trouble] =
-      row.author_kind === "system"
-        ? yield* sql<{ cause: string }>`SELECT cause FROM kin_troubles
-            WHERE org_id = ${orgId} AND trouble_id = ${messageId}`
-        : [];
     const told = recipients.find((recipient) => recipient.subject !== undefined)?.subject;
     const topic =
       trouble !== undefined
@@ -929,8 +865,6 @@ const make = Effect.gen(function* () {
       WHERE w.org_id = ${orgId} AND w.widget_id = ${widgetId} AND w.closed_at IS NULL
         AND m.status = 'posted'`;
     if (row === undefined) return undefined;
-    // An approval card can be posted by an agent and await anyone; its push comes from the
-    // pending action and goes to approvers.
     if (row.type === "approval") return undefined;
     const state = Option.getOrNull(decodeState(row.state_json));
     // A brief that carries a card opens as the brief does on its own: under its greeting.
@@ -1858,35 +1792,33 @@ const make = Effect.gen(function* () {
         return outcome;
       }
       const push =
-        notification._tag === "approval"
-          ? yield* approvalPush(notification.orgId, notification.actionId)
-          : notification._tag === "device"
-            ? yield* devicePush(notification.orgId, notification.sessionId)
-            : notification._tag === "tasks"
-              ? yield* tasksPush(notification.orgId, notification.holdIds)
-              : notification._tag === "dm"
-                ? yield* dmPush(notification.orgId, notification.holdIds)
-                : notification._tag === "message"
-                  ? yield* messagePush(notification.orgId, notification.messageId).pipe(
-                      // A ring a teammate's message waits on, until the reader's quiet hours end.
-                      Effect.tap((said) =>
-                        said === undefined
-                          ? Effect.void
-                          : Effect.forEach(said.later.people, (personId) =>
-                              holdDm(
-                                notification.orgId,
-                                personId,
-                                said.later.chatId,
-                                notification.messageId,
-                              ),
+        notification._tag === "device"
+          ? yield* devicePush(notification.orgId, notification.sessionId)
+          : notification._tag === "tasks"
+            ? yield* tasksPush(notification.orgId, notification.holdIds)
+            : notification._tag === "dm"
+              ? yield* dmPush(notification.orgId, notification.holdIds)
+              : notification._tag === "message"
+                ? yield* messagePush(notification.orgId, notification.messageId).pipe(
+                    // A ring a teammate's message waits on, until the reader's quiet hours end.
+                    Effect.tap((said) =>
+                      said === undefined
+                        ? Effect.void
+                        : Effect.forEach(said.later.people, (personId) =>
+                            holdDm(
+                              notification.orgId,
+                              personId,
+                              said.later.chatId,
+                              notification.messageId,
                             ),
-                      ),
-                    )
-                  : yield* widgetPush(
-                      notification.orgId,
-                      notification.widgetId,
-                      notification.covered ?? [],
-                    );
+                          ),
+                    ),
+                  )
+                : yield* widgetPush(
+                    notification.orgId,
+                    notification.widgetId,
+                    notification.covered ?? [],
+                  );
       if (push === undefined || push.recipients.length === 0) return nothing;
       const outcome: KinPushOutcome = {
         status,
@@ -1905,65 +1837,10 @@ const make = Effect.gen(function* () {
     return yield* Effect.forkIn(run(notification), scope);
   });
 
-  const flushKeyPushes = Effect.fn("KinPushSender.flushKeyPushes")(
-    function* () {
-      // A scan across orgs, at start and after each key change: whatever is still owed.
-      const owed = yield* sql<{
-        org_id: KinOrgId;
-        thumbprint: string;
-        change: string;
-        body: string;
-        human_id: KinPersonId;
-      }>`SELECT p.org_id, p.thumbprint, p.change, p.body, k.human_id FROM kin_key_pushes p
-        JOIN kin_approver_keys k ON k.org_id = p.org_id AND k.thumbprint = p.thumbprint
-        WHERE p.sent_at IS NULL ORDER BY p.owed_at, p.org_id, p.thumbprint, p.change`;
-      let settled = 0;
-      for (const row of owed) {
-        const sent = Effect.gen(function* () {
-          if (status === "ready")
-            yield* deliver(row.org_id, {
-              category: "kin.message",
-              channel: "kin.account",
-              title: "Kin approvals",
-              // The server's own text, whole, so where to remove the phone is never cut off.
-              body: row.body,
-              chatId: undefined,
-              source: undefined,
-              topic: uniqueTopic(`key-${kinPushDeviceId(`${row.thumbprint}\u0000${row.change}`)}`),
-              data: {
-                kin: 1,
-                orgId: row.org_id,
-                deepLink: `/kin/${host}/${segment(row.org_id)}/approvals`,
-              },
-              // A phone that can approve came or went: it rings through quiet hours.
-              recipients: [{ personId: row.human_id, delivery: "ring" }],
-            });
-          yield* sql`UPDATE kin_key_pushes SET sent_at = ${yield* Clock.currentTimeMillis}
-            WHERE org_id = ${row.org_id} AND thumbprint = ${row.thumbprint}
-              AND change = ${row.change} AND sent_at IS NULL`;
-          settled++;
-        });
-        // Left owed, it goes again at the next key change or start.
-        yield* sent.pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Kin key change push failed.", { error: error._tag }),
-          ),
-        );
-      }
-      return settled;
-    },
-    Effect.catch((error) =>
-      Effect.logWarning("Kin couldn't read owed key pushes.", { error: error._tag }).pipe(
-        Effect.as(0),
-      ),
-    ),
-  );
-
   return KinPushSender.of({
     status,
     statusFor,
     notify,
-    flushKeyPushes: flushKeyPushes(),
     settle,
     reconcile,
     drainWithdrawals: FiberSet.awaitEmpty(batches),

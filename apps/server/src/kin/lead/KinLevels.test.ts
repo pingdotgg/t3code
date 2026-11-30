@@ -169,24 +169,11 @@ it.effect(
       yield* sql`UPDATE kin_events SET json = ${JSON.stringify({ chatId: ownerGroup })} WHERE event_id = 'event'`;
       assert.strictEqual(yield* KinLevels.wakeupLevel(wakeup), "L2");
 
-      // The owner can still lower the DM, and raise it back up to L2 but no further. The lead's own
-      // level goes up any number of steps, always behind a signed grant.
-      assert.include(yield* KinLevels.checkRaise({ ...lead, level: "L3" }), { from: "L0" });
-      assert.include(yield* KinLevels.checkRaise({ ...lead, level: "L0" }).pipe(Effect.flip), {
-        reason: "invalid_level",
-      });
       assert.deepStrictEqual(yield* KinLevels.lower({ ...lead, chatId: dm, level: "L1" }), {
         from: "L2",
         to: "L1",
       });
       assert.strictEqual(yield* level(dm), "L1");
-      assert.include(yield* KinLevels.checkRaise({ ...lead, chatId: dm, level: "L2" }), {
-        from: "L1",
-      });
-      assert.include(
-        yield* KinLevels.checkRaise({ ...lead, chatId: dm, level: "L3" }).pipe(Effect.flip),
-        { reason: "invalid_level" },
-      );
       // Past L2, the DM follows the lead's own level, under its cap.
       yield* sql`UPDATE kin_leads SET level = 'L3' WHERE agent_id = ${lead.agentId}`;
       assert.strictEqual(yield* level(dm), "L1");
@@ -197,8 +184,6 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-// Levels change only through owner-authorised paths: `raiseByGrant` behind a claimed set_level
-// grant, and `lower` for the owner's RPC.
 it.effect("only KinLevels writes levels, and no agent path reaches its writers", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -221,10 +206,7 @@ it.effect("only KinLevels writes levels, and no agent path reaches its writers",
         .map(([file]) => file)
         .toSorted();
     assert.deepStrictEqual(using(writes), ["lead/KinLevels.ts"]);
-    assert.deepStrictEqual(using(/\braiseByGrant\b/), [
-      "approvals/handlers/setLevel.ts",
-      "lead/KinLevels.ts",
-    ]);
+    assert.deepStrictEqual(using(/\b(?:raiseByGrant|checkRaise)\b/), []);
     assert.deepStrictEqual(using(/\bKinLevels\.lower\b/), [
       "lead/KinLevels.ts",
       "levels/LevelControl.ts",

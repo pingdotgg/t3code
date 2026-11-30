@@ -82,6 +82,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinDeferralPresentation";
 import {
   KIN_APPROVAL_STATE_TEXT,
+  KIN_RETIRED_APPROVAL_NOTICE,
   type KinApprovalWidgetView,
 } from "@t3tools/client-runtime/kin/kinApprovalPresentation";
 import {
@@ -1739,15 +1740,14 @@ function KinMemoryChangesCard(props: {
   );
 }
 
-/** Only the phone's approval key signs, so here the card says where it stands and where to go. */
 function KinApprovalCard(props: { readonly approval: KinApprovalWidgetView }) {
   const { approval } = props;
   const open = !approval.closed;
   const status = approval.state === null ? null : KIN_APPROVAL_STATE_TEXT[approval.state];
   return (
     <CardFrame
-      eyebrow={open ? "Approval needed" : "Approval"}
-      label={open ? "Approval needed. Approve on your phone." : `Approval. ${status ?? ""}`}
+      eyebrow="Approval"
+      label={open ? `Approval. ${KIN_RETIRED_APPROVAL_NOTICE}` : `Approval. ${status ?? ""}`}
     >
       {open ? <ApproveOnPhone /> : <p className="text-xs text-muted-foreground">{status}</p>}
     </CardFrame>
