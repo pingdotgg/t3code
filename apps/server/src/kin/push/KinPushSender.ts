@@ -51,8 +51,8 @@ import { withLinks } from "../chat/messageLinks.ts";
 import { memberReads, visibleToPeople } from "../chat/sharing.ts";
 import { MemoryCache } from "../memory/MemoryCache.ts";
 import { isHolderNotice } from "../pulse/holderNotice.ts";
-import { DM_NEWS, HELD_ID, heldStillWorth } from "../triggers/heldDelivery.ts";
-import { answerRings, personHoldNow, personQuietUntil } from "../triggers/quietHold.ts";
+import { HELD_ID, heldStillWorth } from "../triggers/heldDelivery.ts";
+import { answerRings, DM_NEWS, personHoldNow, personQuietUntil } from "../triggers/quietHold.ts";
 import { taskNewsBanner } from "../work/assignNotices.ts";
 import { KinApnsTransport } from "./Apns.ts";
 import { KinFcmTransport } from "./Fcm.ts";
@@ -930,9 +930,14 @@ const make = Effect.gen(function* () {
     const people = yield* chatPeople(orgId, row.chat_id);
     const turn = row.turn_id === null ? undefined : yield* turnOf(orgId, row.turn_id);
     const now = yield* Clock.currentTimeMillis;
+    // Posted to them in their hold (`enrollHeld`): their chat's held banner alone rings for it.
+    const enrolled = new Set<string>(
+      (yield* sql<{ personId: string }>`SELECT person_id AS "personId" FROM kin_held_posts
+        WHERE org_id = ${orgId} AND kind = ${`${DM_NEWS}${row.message_id}`}`).map(
+        (one) => one.personId,
+      ),
+    );
     const recipients: Array<Recipient> = [];
-    // Kept from ringing by their hold: their chat's banner tells them when it ends (`holdDm`).
-    const later: Array<KinPersonId> = [];
     for (const person of people) {
       if (person.joinedSeq > row.seq || !awaiting.has(person.personId)) continue;
       // A heads-up comes at the time the owner deferred the task to.
@@ -940,24 +945,24 @@ const make = Effect.gen(function* () {
       // A card its turn posted for what they asked answers them, as that turn's words do.
       const asked = lastAsk(turn?.asks ?? [], person.personId, row.chat_id);
       const subject = { _tag: "message", messageId: row.message_id } as const;
-      const recipient: Recipient =
+      recipients.push(
         person.muted || row.silent === 1 || held === "away"
           ? { personId: person.personId, delivery: "badge", subject }
-          : held === "quiet"
-            ? asked !== undefined && (yield* quietAnswerRings(orgId, person.personId, asked))
-              ? {
-                  personId: person.personId,
-                  delivery: "ring",
-                  capped: { since: turn?.startedAt ?? now, spent: "quiet" },
-                  subject,
-                }
-              : { personId: person.personId, delivery: "quiet", subject }
-            : held === "off" && asked === undefined
-              ? { personId: person.personId, delivery: "quiet", subject }
-              : { personId: person.personId, delivery: "ring", subject };
-      recipients.push(recipient);
-      if (held !== undefined && recipient.delivery !== "ring" && !person.muted && row.silent !== 1)
-        later.push(person.personId);
+          : enrolled.has(person.personId)
+            ? { personId: person.personId, delivery: "quiet", subject }
+            : held === "quiet"
+              ? asked !== undefined && (yield* quietAnswerRings(orgId, person.personId, asked))
+                ? {
+                    personId: person.personId,
+                    delivery: "ring",
+                    capped: { since: turn?.startedAt ?? now, spent: "quiet" },
+                    subject,
+                  }
+                : { personId: person.personId, delivery: "quiet", subject }
+              : held === "off" && asked === undefined
+                ? { personId: person.personId, delivery: "quiet", subject }
+                : { personId: person.personId, delivery: "ring", subject },
+      );
     }
     const cardKind =
       greeting !== undefined ? kinBriefKind(row.check_in, greeting) : kinCardKind(row, state);
@@ -966,7 +971,7 @@ const make = Effect.gen(function* () {
       FROM kin_questions WHERE org_id = ${orgId} AND state = 'open'
         AND (widget_id = ${widgetId} OR raise_widget_id = ${widgetId})
       ORDER BY asked_at DESC, question_id LIMIT 1`;
-    const push = {
+    return {
       ...kind,
       channel: greeting !== undefined ? "kin.briefs" : kinCardChannel(cardKind),
       title: kinBannerTitle(chat, row.author_name, cardKind),
@@ -990,7 +995,6 @@ const make = Effect.gen(function* () {
       },
       recipients,
     } satisfies Push;
-    return { ...push, later: { chatId: row.chat_id, messageId: row.message_id, people: later } };
   });
 
   /**
@@ -1718,7 +1722,7 @@ const make = Effect.gen(function* () {
     } satisfies Push;
   });
 
-  /** Holds a ring a message or card was kept from by a reader's hold, for `deliverHeld`. */
+  /** Holds a ring `messagePush` kept from a reader in their quiet hours, for `deliverHeld`. */
   const holdDm = Effect.fn("KinPushSender.holdDm")(function* (
     orgId: KinOrgId,
     personId: KinPersonId,
@@ -1860,20 +1864,6 @@ const make = Effect.gen(function* () {
                     notification.orgId,
                     notification.widgetId,
                     notification.covered ?? [],
-                  ).pipe(
-                    // A card kept quiet by someone's hold is told in their chat's banner after it.
-                    Effect.tap((card) =>
-                      card === undefined
-                        ? Effect.void
-                        : Effect.forEach(card.later.people, (personId) =>
-                            holdDm(
-                              notification.orgId,
-                              personId,
-                              card.later.chatId,
-                              card.later.messageId,
-                            ),
-                          ),
-                    ),
                   );
       if (push === undefined || push.recipients.length === 0) return nothing;
       const outcome: KinPushOutcome = {

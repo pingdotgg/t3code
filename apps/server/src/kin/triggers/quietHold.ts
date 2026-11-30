@@ -1,6 +1,7 @@
 import {
   type KinAgentId,
   type KinChatId,
+  type KinMessageId,
   KinMessageRelay,
   type KinOrgId,
   type KinPersonId,
@@ -281,6 +282,34 @@ export const holdFor = Effect.fn("KinQuiet.holdFor")(function* (input: {
   return answers === undefined
     ? { at, zone: quiet.zone, why: quiet.why ?? ("off" as const) }
     : undefined;
+});
+
+/**
+ * A message or card that reached someone in their hold without ringing: its id follows. Posted
+ * already, so it is never a chat line; their chat's one banner waits for the hold's end.
+ */
+export const DM_NEWS = "kin-dm-news:";
+
+/**
+ * A card posted to someone off now, enrolled in their chat's held banner (`deliverHeld`) in the
+ * post's own transaction: that banner alone may ring for it; its own push stays quiet.
+ */
+export const enrollHeld = Effect.fn("KinQuiet.enrollHeld")(function* (input: {
+  readonly orgId: KinOrgId;
+  readonly personId: KinPersonId;
+  readonly chatId: KinChatId;
+  readonly messageId: KinMessageId;
+}) {
+  const held = yield* holdFor({ ...input, unasked: true });
+  if (held === undefined) return;
+  const sql = yield* SqlClient.SqlClient;
+  const kind = `${DM_NEWS}${input.messageId}`;
+  yield* sql`INSERT INTO kin_held_posts (hold_id, org_id, chat_id, person_id, kind, body,
+      audience, held_at, deliver_at)
+    SELECT ${SecureRandom.uuidV4Unsafe()}, ${input.orgId}, ${input.chatId}, ${input.personId},
+      ${kind}, ${input.messageId}, 'chat', ${yield* Clock.currentTimeMillis}, ${held.at}
+    WHERE NOT EXISTS (SELECT 1 FROM kin_held_posts WHERE org_id = ${input.orgId}
+      AND person_id = ${input.personId} AND kind = ${kind})`;
 });
 
 /**

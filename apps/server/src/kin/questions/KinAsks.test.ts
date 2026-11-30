@@ -358,11 +358,24 @@ it.effect(
       assert.strictEqual(result.state, "posted_while_off");
       assert.notProperty(result, "toldAt");
       assert.notProperty(result, "told");
-      // The card is in her chat now, open, saying nothing of when; its push is the chat's own.
+      // The card is in her chat now, open, saying nothing of when, and enrolled at once in her
+      // chat's held banner for the end of her night.
       const { widget, chatId } = yield* chat.readAsk([rhea], result.askId);
       assert.strictEqual(chatId, direct.chatId);
       assert.isNull(widget.closedAt);
       assert.notNestedProperty(widget.state, "blocks.status");
+      assert.deepStrictEqual(
+        yield* sql`SELECT person_id AS "personId", chat_id AS "chatId", kind,
+            deliver_at AS "deliverAt" FROM kin_held_posts WHERE org_id = ${orgId}`,
+        [
+          {
+            personId: rhea.personId,
+            chatId: direct.chatId,
+            kind: `kin-dm-news:${widget.messageId}`,
+            deliverAt: Date.parse("2026-11-28T08:00:00.000Z"),
+          },
+        ],
+      );
       const [row] = yield* asks.waiting(rhea);
       assert.include(row, { askId: result.askId, status: "Waiting" });
       assert.notProperty(row, "toldAt");
@@ -371,6 +384,7 @@ it.effect(
       yield* TestClock.setTime(Date.parse("2026-11-28T12:00:00.000Z"));
       const day = yield* open({ to: rhea.personId, clientId: "daytime" });
       assert.strictEqual(day.state, "posted");
+      assert.lengthOf(yield* sql`SELECT 1 FROM kin_held_posts`, 1);
       // Zoya, away until the 10th: her ask's day and end count from when it was asked, as any.
       yield* sql`UPDATE kin_people SET away_until = '2026-12-10'
         WHERE org_id = ${orgId} AND person_id = ${zoya.personId}`;

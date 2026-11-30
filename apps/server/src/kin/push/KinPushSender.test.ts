@@ -48,6 +48,7 @@ import { KinPushPresence } from "./KinPushPresence.ts";
 import * as Devices from "./KinPushDevices.ts";
 import { layerTrusting, watcher } from "./KinPushPresence.testkit.ts";
 import { claimHeld, deliverHeld } from "../triggers/heldDelivery.ts";
+import { enrollHeld } from "../triggers/quietHold.ts";
 import * as Reach from "../lead/Reach.ts";
 import { tellOnTasks } from "../work/assignNotices.ts";
 import { byId } from "../work/recordRows.ts";
@@ -310,7 +311,10 @@ const postWidget = (
     return widgetId;
   });
 
-/** A question card for the owner in their own chat with Finance, bound to an open question. */
+/**
+ * A question card for the owner in their own chat with Finance, bound to an open question, posted
+ * as Kin posts one: enrolled in their chat's held banner if they are off (`enrollHeld`).
+ */
 const askCard = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const messageId = yield* postMessage(sql, { agentMemberId: "m_fin_dm" }, "posted", {
@@ -334,6 +338,7 @@ const askCard = (sql: SqlClient.SqlClient) =>
         kind, widget_id, question, safe, asked_at, due_at, act_at, state)
       VALUES (${`q_${messageId}`}, 'org_01', 'lead_fin', ${owner}, 'chat_dm', 'card', ${widgetId},
         'Juniper on Monday?', 0, ${NOW}, ${NOW}, ${NOW}, 'open')`;
+    yield* enrollHeld({ orgId, personId: owner, chatId: KinChatId.make("chat_dm"), messageId });
     return { widgetId, messageId };
   });
 
@@ -2684,6 +2689,12 @@ describe("KinPushSender", () => {
           VALUES ('w_priya', 'org_01', 'chat_priya_dm', ${messageId}, 'native', 'choice', 1,
             ${JSON.stringify({ question: "Van booked?", detail: null, options: [], answer: null })},
             ${JSON.stringify([member])}, ${T})`;
+        yield* enrollHeld({
+          orgId,
+          personId: member,
+          chatId: KinChatId.make("chat_priya_dm"),
+          messageId,
+        });
         return messageId;
       });
     const priyaHeard = (apns: ReturnType<typeof makeApns>) =>
@@ -2779,6 +2790,60 @@ describe("KinPushSender", () => {
         yield* TestClock.setTime(monday);
         yield* delivering(sender);
         assert.deepStrictEqual(apns.sent, []);
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect(
+      "a card held for its turn's end after another rang in the banner rings no more",
+      () => {
+        const apns = makeApns();
+        return Effect.gen(function* () {
+          const { sender, notify, sql } = yield* seed;
+          yield* TestClock.setTime(night);
+          const first = yield* askCard(sql);
+          yield* notify({ _tag: "widget", orgId, widgetId: first.widgetId });
+          // Posted in the same night, its push waits for its turn, which ends after 08:00.
+          const second = yield* askCard(sql);
+          apns.sent.length = 0;
+          yield* TestClock.setTime(morning);
+          yield* delivering(sender);
+          assert.deepStrictEqual(loud(apns), [{ category: "kin.message", sound: "default" }]);
+          yield* TestClock.setTime(morning + 600_000);
+          yield* notify({ _tag: "widget", orgId, widgetId: second.widgetId });
+          assert.lengthOf(loud(apns), 1);
+        }).pipe(Effect.provide(build(apns)));
+      },
+    );
+
+    it.effect("a lone card held for its turn's end is in the 08:00 banner, and no more", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        const { widgetId } = yield* askCard(sql);
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning);
+        yield* delivering(sender);
+        assert.deepStrictEqual(alerts(apns.sent.filter((push) => push.token === ownerPhone)), [
+          { title: "Finance", body: "Something is waiting for you." },
+        ]);
+        yield* TestClock.setTime(morning + 600_000);
+        yield* notify({ _tag: "widget", orgId, widgetId });
+        assert.lengthOf(loud(apns), 1);
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect("a held card's late push rings no one who lost the role to answer it", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* priyasFactsCard(sql);
+        yield* sql`UPDATE kin_people SET access = 'member' WHERE person_id = ${member}`;
+        apns.sent.length = 0;
+        yield* TestClock.setTime(monday);
+        yield* delivering(sender);
+        yield* notify({ _tag: "widget", orgId, widgetId: KinWidgetId.make("w_priya") });
+        assert.deepStrictEqual(loud(apns, memberPhone), []);
       }).pipe(Effect.provide(build(apns)));
     });
 

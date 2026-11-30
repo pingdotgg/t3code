@@ -46,7 +46,7 @@ import {
 import * as KinLevels from "./KinLevels.ts";
 import { directKey } from "./LeadAccess.ts";
 import { OUTSIDE_ASK, outsideStamp } from "./OutsideContent.ts";
-import { holdFor, holdLine, urgentNow } from "../triggers/quietHold.ts";
+import { enrollHeld, holdFor, holdLine, urgentNow } from "../triggers/quietHold.ts";
 import { unreadableBy } from "../work/teamView.ts";
 
 type PostInput = KinMessagesSendInput & {
@@ -467,8 +467,8 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Kin's question card for one person, posted now, in their quiet hours too: its push is quiet
-   * then, and their chat's banner tells them when their hold ends (`KinPushSender`).
+   * Kin's question card for one person, posted now, in their quiet hours too: enrolled in their
+   * chat's held banner as it posts (`enrollHeld`), so its own push stays quiet.
    */
   const askHeld = Effect.fn("KinLevelGate.askHeld")(
     function* (
@@ -478,9 +478,17 @@ const make = Effect.gen(function* () {
       bind: (widget: KinWidget | null) => Effect.Effect<void, SqlError.SqlError>,
     ) {
       if (input.revise === undefined)
-        return yield* chat
-          .ask({ ...agent, hostPosted: true }, { ...input, forChat: true })
-          .pipe(Effect.tap(bind));
+        return yield* chat.ask({ ...agent, hostPosted: true }, { ...input, forChat: true }).pipe(
+          Effect.tap(bind),
+          Effect.tap((widget) =>
+            enrollHeld({
+              orgId: agent.orgId,
+              personId,
+              chatId: widget.chatId,
+              messageId: widget.messageId,
+            }),
+          ),
+        );
       yield* input.recheck ?? Effect.void;
       return yield* chat.reviseChoice({
         orgId: agent.orgId,

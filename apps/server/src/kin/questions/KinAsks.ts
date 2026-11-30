@@ -37,7 +37,7 @@ import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { OUTSIDE_ASK, outsideStamp } from "../lead/OutsideContent.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
-import { holdFor } from "../triggers/quietHold.ts";
+import { enrollHeld, holdFor } from "../triggers/quietHold.ts";
 import { hoursStartAfter } from "../triggers/quietHours.ts";
 import {
   ASK_ACTIONS,
@@ -575,6 +575,7 @@ const make = Effect.gen(function* () {
       messageId: widget.messageId,
       reason: "question",
     });
+    yield* enrollHeld({ orgId, personId, chatId: home.chatId, messageId: widget.messageId });
     for (const older of replacing)
       yield* end(
         older,

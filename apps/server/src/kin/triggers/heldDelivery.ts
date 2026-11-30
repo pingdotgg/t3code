@@ -28,6 +28,7 @@ import { UNCONFIRMED_CHANGE } from "../work/unconfirmedFacts.ts";
 import {
   ANSWERS_WITHIN_MS,
   cancelHeld,
+  DM_NEWS,
   personQuietUntil,
   relayWakeup,
   sameAsk,
@@ -35,11 +36,6 @@ import {
 
 /** A delivered held line's message id is this before its first hold's id. */
 export const HELD_ID = "kin-held:";
-/**
- * A message or card that reached someone in their hold without ringing: its id follows. Posted
- * already, so it is never a chat line; their chat's one banner waits for the hold's end.
- */
-export const DM_NEWS = "kin-dm-news:";
 const decodeRelay = Schema.decodeUnknownOption(Schema.fromJsonString(KinMessageRelay));
 
 /**
