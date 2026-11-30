@@ -182,7 +182,7 @@ const createCommand = Command.make("create", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create an agent with a direct chat to its owner, where it posts and starts work; merges still need the owner's signed approval. An org can have many; a re-run with the same name and domain reports the existing agent.",
+    "Create an agent with a direct chat to its owner, where it posts and starts work. An org can have many; a re-run with the same name and domain reports the existing agent.",
   ),
   Command.withHandler((flags) =>
     runOnHost(flags, (provision) =>
@@ -232,7 +232,7 @@ const retireCommand = Command.make("retire", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Retire an agent. Nothing is deleted and `kin lead restore` brings it back; its turns, tasks, timers and approval requests stop now.",
+    "Retire an agent. Nothing is deleted and `kin lead restore` brings it back; its turns, tasks and timers stop now.",
   ),
   Command.withHandler((flags) =>
     runOnHost(flags, (provision) =>

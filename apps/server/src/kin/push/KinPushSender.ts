@@ -410,7 +410,6 @@ const kinPushConcerns = (input: {
   readonly repliesToThem: boolean;
 }) => input.direct || input.mentioned || input.repliesToThem;
 
-/** Fixed text per kind: ids and numbers from the action, never the agent's reason. */
 import { KinPushSender } from "./KinPushSenderService.ts";
 
 export { KinPushSender };
