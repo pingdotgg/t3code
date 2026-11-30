@@ -139,23 +139,22 @@ const projectAt = (id: string, workspaceRoot: string): Project => ({
   deletedAt: null,
 });
 
-/** One project, whose repository identity is read from its real checkout, as the service does. */
-const layerProjects = (project: Project) =>
+/** Projects whose repository identity is read from their real checkouts, as the service does. */
+const layerProjects = (projects: ReadonlyArray<Project>) =>
   Layer.effect(
     ProjectService.ProjectService,
     Effect.gen(function* () {
       const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       return ProjectService.ProjectService.of({
         getById: (id: ProjectId) =>
-          Effect.succeed(id === project.id ? Option.some(project) : Option.none()),
-        snapshot: Effect.succeed({ projects: [project], updatedAt: project.updatedAt }),
+          Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
+        snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
         listPage: () =>
-          identities.resolve(project.workspaceRoot).pipe(
-            Effect.map((repositoryIdentity) => ({
-              projects: [{ ...project, repositoryIdentity }],
-              nextCursor: null,
-            })),
-          ),
+          Effect.forEach(projects, (project) =>
+            identities
+              .resolve(project.workspaceRoot)
+              .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+          ).pipe(Effect.map((listed) => ({ projects: listed, nextCursor: null }))),
       } as unknown as ProjectService.ProjectService["Service"]);
     }),
   );
@@ -225,6 +224,7 @@ const serveBox = (
   boxRepo: string,
   stateDir: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
+  projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -263,9 +263,7 @@ const serveBox = (
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
       Layer.provide(
-        layerProjects(projectAt("project:box", boxRepo)).pipe(
-          Layer.provideMerge(RepositoryIdentityResolver.layer),
-        ),
+        layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
       Layer.provide(
         Layer.mock(GitVcsDriver.GitVcsDriver)({
@@ -344,7 +342,7 @@ const makeLaptop = (
       Layer.provideMerge(forwarding),
       Layer.provide(HandoffGit.layer),
       Layer.provide(
-        layerProjects(projectAt("project:laptop", laptopRepo)).pipe(
+        layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
           Layer.provideMerge(RepositoryIdentityResolver.layer),
         ),
       ),
@@ -540,6 +538,43 @@ it.live.each([0, 2])(
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move offers every checkout there that has the thread's repository", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const secondRepo = path.join(root, "box-second");
+      yield* git(root, ["clone", "--quiet", boxRepo, secondRepo]);
+      yield* git(secondRepo, [
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/acme/handoff-app.git",
+      ]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        projectAt("project:box", boxRepo),
+        projectAt("project:box-second", secondRepo),
+      ]);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      expect(yield* a.handoff.options(threadId)).toMatchObject([
+        {
+          environmentId: box.environmentId,
+          projectId: null,
+          projectSelectionRequired: true,
+          projectChoices: [
+            { id: "project:box", workspaceRoot: boxRepo },
+            { id: "project:box-second", workspaceRoot: secondRepo },
+          ],
+        },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread moved over a limited link stays fenced until its user there adopts it", () =>
