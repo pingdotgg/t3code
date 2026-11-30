@@ -789,38 +789,6 @@ features:
     roles: { owner: both, co_owner: both, lead: none, member: none }
     proof: [.agents/skills/verify-kin/scripts/owner-money-forms.sh]
 
-  - id: numbers
-    name: Numbers, each watched number's latest value with today's typed on its row
-    tab: chats
-    web: [numbers]
-    phone: [tab:chats, KinNumbers]
-    roles: { owner: both, co_owner: both, lead: both, member: both }
-    note: >-
-      A place of its own, off the phone dock: the sidebar after the work places, and a row on the
-      phone's Chats. Anyone below the owner level has it only while a number is shared with them
-      (Money on), and types only a typed number shared with them.
-    proof:
-      - packages/client-runtime/src/kin/kinNumbers.test.ts
-      - apps/web/src/kin/KinNumberTypeField.browser.test.tsx
-      - apps/server/src/kin/numbers/KinNumbers.test.ts
-
-  - id: number-page
-    name: A number's page, its line, limits and history, with Correct
-    tab: chats
-    web: [numbers, section:History]
-    phone: [tab:chats, KinNumbers, KinNumber]
-    roles: { owner: both, co_owner: both, lead: both, member: both }
-    proof: [packages/client-runtime/src/kin/kinNumbers.test.ts]
-
-  - id: number-watch
-    name: Watch a number, change, share, archive and restore it
-    tab: chats
-    web: [numbers, dialog:Watch a number]
-    phone: [tab:chats, KinNumbers, KinNumberForm]
-    form: true
-    roles: { owner: both, co_owner: both, lead: none, member: none }
-    proof: [apps/server/src/kin/numbers/KinNumbers.test.ts]
-
   - id: subscriptions
     name: Subscriptions
     tab: money
@@ -1934,11 +1902,21 @@ features:
     tab: chats
     roles: { owner: none, co_owner: none, lead: none, member: none }
     tools: [number_record, numbers_read, numbers_watch]
+    note: >-
+      No screen on web or phone: a number's keeper tells its person in chat when it goes outside a
+      limit, and Needs you never lists it. Old Numbers addresses open Kin's home on web and Chats
+      on the phone.
     proof:
       - apps/server/src/kin/numbers/KinNumbers.test.ts
 
 unlisted:
   "tool:kin_place": Reads paths across this whole map, not one feature in it.
+  "web:numbers": Old address; Numbers left the app, and it opens Kin's home.
+  "rpc:kin.numbers.list": Served; Numbers has no screen, and agents read numbers through their tools.
+  "rpc:kin.numbers.values": Served; Numbers has no screen, and agents read values through their tools.
+  "rpc:kin.numbers.definitions": Served; Numbers has no screen, and agents set numbers up through their tools.
+  "rpc:kin.numbers.record": Served; Numbers has no screen, and agents record values through their tools.
+  "rpc:kin.numbers.save": Served; Numbers has no screen, and agents watch numbers through their tools.
   "phone:KinBillsAdd": Where a photo or PDF shared into Kin lands; it opens the chat bills are added in at once.
   "web:team": Old address; opens the Settings modal on Team.
   "web:memory": Old address; opens the Settings modal on Memory.
