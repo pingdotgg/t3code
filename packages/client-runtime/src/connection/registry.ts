@@ -492,34 +492,35 @@ export const make = Effect.gen(function* () {
       Stream.changesWith(
         (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
       ),
-      Stream.mapEffect(
-        Option.match({
-          onNone: () => Effect.succeedNone,
-          onSome: () => Effect.option(acquireSupervisor(environmentId)),
+      Stream.mapEffect((current) =>
+        Effect.gen(function* () {
+          const supervisor = Option.isSome(current)
+            ? Option.getOrNull(yield* Effect.option(acquireSupervisor(environmentId)))
+            : null;
+          // Read after the acquire: a removal that beat it is already recorded under the lease lock.
+          const removed =
+            supervisor === null && (yield* Ref.get(removedEnvironmentIds)).has(environmentId);
+          return { supervisor, removed };
         }),
       ),
+      // A removal must still emit after an earlier gap, so it is part of the comparison.
       Stream.changesWith(
-        (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+        (previous, current) =>
+          previous.supervisor === current.supervisor && previous.removed === current.removed,
       ),
-      Stream.switchMap(
-        Option.match({
-          // An environment that hasn't registered yet, such as a platform one at startup, keeps its value.
-          onNone: () =>
-            options === undefined
-              ? Stream.empty
-              : Stream.unwrap(
-                  Ref.get(removedEnvironmentIds).pipe(
-                    Effect.map((removed) =>
-                      removed.has(environmentId)
-                        ? Stream.succeed(options.whenRemoved)
-                        : Stream.empty,
-                    ),
-                  ),
-                ),
-          onSome: (supervisor) =>
-            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        }),
-      ),
+      Stream.switchMap(({ supervisor, removed }) => {
+        if (supervisor !== null) {
+          return Stream.provideService(
+            stream,
+            EnvironmentSupervisor.EnvironmentSupervisor,
+            supervisor,
+          );
+        }
+        // An environment that hasn't registered yet, such as a platform one at startup, keeps its value.
+        return removed && options !== undefined
+          ? Stream.succeed(options.whenRemoved)
+          : Stream.empty;
+      }),
     );
 
   const start = Effect.gen(function* () {
