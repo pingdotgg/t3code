@@ -10,7 +10,10 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
-  const rawFileOperation = change?.operation === "add" || change?.operation === "delete";
+  // OpenCode records a multi-file patch with an `Index:` line before each file.
+  const openCodePatch = (item.changes?.length ?? 0) > 1 && patch.startsWith("Index: ");
+  const rawFileOperation =
+    !openCodePatch && (change?.operation === "add" || change?.operation === "delete");
   // OpenCode 1 omits lone add/delete changes; OpenCode 2 keeps one `added`/`deleted` entry.
   const added = item.operation === "create";
   const op = added ? "added" : item.operation === "delete" ? "deleted" : "";
