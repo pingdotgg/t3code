@@ -1355,6 +1355,42 @@ it.effect.each([
   },
 );
 
+it.effect("says a GH_REPO naming a renamed remote's current name targets that remote", () => {
+  // GitHub serves a renamed repository under both names with one id.
+  const repository = restResponse({
+    id: 1153130349,
+    full_name: "octo/new-name",
+    html_url: "https://github.com/octo/new-name",
+    ssh_url: "git@github.com:octo/new-name.git",
+    default_branch: "main",
+  });
+  const { layer } = harness({
+    remotes: remotesOutput(["origin", "git@github.com:octo/old-name.git"]),
+    resolved: "",
+    api: { rest: () => Effect.succeed(repository) },
+  });
+  return Effect.gen(function* () {
+    const provider = yield* GitHubSourceControlProvider.make;
+    const targets = yield* provider.createsChangeRequestsIn!({
+      cwd: "/repo",
+      context: {
+        provider: {
+          kind: SourceControlProviderKind.make("github"),
+          name: "GitHub",
+          baseUrl: "https://github.com",
+        },
+        remoteName: "origin",
+        remoteUrl: "git@github.com:octo/old-name.git",
+      },
+      repository: "octo/old-name",
+    });
+    assert.isTrue(targets);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(HostProcess.Environment, { GH_REPO: "octo/new-name" }),
+  );
+});
+
 it.effect(
   "says a GH_REPO naming an unparseable host falls back to the remotes, as creation does",
   () => {
