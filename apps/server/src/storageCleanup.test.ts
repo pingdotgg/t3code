@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -14,6 +15,7 @@ import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import { SCAN_CACHE_FILE_NAME } from "./usage/usageScanCache.ts";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -376,6 +378,7 @@ const cleanupFixture = (
     let fullStatusCalls = 0;
     let statusCommands = 0;
     let gitInspections = 0;
+    const worktreeListCalls: Array<string> = [];
     let snapshotReads = 0;
     let terminals: TerminalSummary[] = [];
     let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> = {
@@ -403,6 +406,10 @@ const cleanupFixture = (
         statusDetailsLocal: (...args) => {
           fullStatusCalls++;
           return git.statusDetailsLocal(...args);
+        },
+        listWorktreePaths: (cwd) => {
+          worktreeListCalls.push(cwd);
+          return git.listWorktreePaths(cwd);
         },
       }),
       Effect.provideService(Settings.ServerSettingsService, {
@@ -648,6 +655,7 @@ const cleanupFixture = (
           ];
         }),
       gitInspections: () => gitInspections,
+      worktreeListCalls: () => [...worktreeListCalls],
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
@@ -2712,6 +2720,58 @@ describe("orphan worktree reports", () => {
         expect((yield* fixture.service.runNow).entries).toEqual([]);
       }),
     ),
+  );
+
+  it.live(
+    "skips git worktree list for non-Git project roots and duplicate repository roots while keeping nested project subdirectories",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* cleanupFixture();
+          fixture.setThreads([]);
+          const nonGitRoot = yield* fixture.fs.realPath(
+            yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-non-git-" }),
+          );
+          const repoSubdir = `${fixture.repo}/packages/app`;
+          yield* fixture.fs.makeDirectory(repoSubdir, { recursive: true });
+          const symlinkParent = yield* fixture.fs.realPath(
+            yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-symlink-" }),
+          );
+          const repoSymlink = `${symlinkParent}/repo-link`;
+          yield* fixture.fs.symlink(fixture.repo, repoSymlink);
+
+          const replay = `${fixture.config.worktreesDir}/repository/replay`;
+          const repoWorktree = `${replay}/repo-wt`;
+          yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "nested", repoWorktree]);
+          for (const folder of [repoWorktree, replay]) {
+            yield* fixture.fs.utimes(folder, 1, 1);
+          }
+
+          fixture.setProjectRoots([nonGitRoot, repoSubdir, repoSymlink]);
+
+          const failedSpans: Array<string> = [];
+          const tracer = Tracer.make({
+            span(options) {
+              const span = new Tracer.NativeSpan(options);
+              const end = span.end.bind(span);
+              span.end = (endTime, exit) => {
+                if (Exit.isFailure(exit)) {
+                  failedSpans.push(options.name);
+                }
+                end(endTime, exit);
+              };
+              return span;
+            },
+          });
+
+          const report = yield* fixture.service.runNow.pipe(Effect.withTracer(tracer));
+          expect(fixture.worktreeListCalls()).toEqual([repoSubdir]);
+          expect(failedSpans).toEqual([]);
+          expect(
+            report.entries.map((entry) => ({ path: entry.path, reason: entry.reason })),
+          ).toEqual([{ path: repoWorktree, reason: "No thread uses this worktree" }]);
+        }),
+      ),
   );
 
   it.effect(
