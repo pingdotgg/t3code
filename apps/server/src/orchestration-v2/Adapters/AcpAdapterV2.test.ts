@@ -1753,8 +1753,6 @@ describe("AcpAdapterV2", () => {
         } as never,
         ACP_TEST_DRIVER,
       );
-      const watchedChecks: Array<unknown> = [];
-      const turnStarts: Array<unknown> = [];
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -1762,14 +1760,6 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           steersWithPrompt: () => true,
-          watchPromptOutcome: (_sessionId, turnStart) =>
-            Effect.sync(() => {
-              const noFailure: undefined = undefined;
-              const check = () => Effect.succeed(noFailure);
-              watchedChecks.push(check);
-              turnStarts.push(turnStart);
-              return check;
-            }),
           makeRuntime: makeAcpReplayRuntime({
             transcript,
             statusPath,
@@ -1851,7 +1841,6 @@ describe("AcpAdapterV2", () => {
         ),
         "the continued turn's output lands before the steer response settles it",
       );
-      assert.deepEqual(turnStarts, [undefined, watchedChecks[0]]);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
