@@ -15,6 +15,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -50,8 +51,8 @@ it.effect.each(["Stop times out", "another query opens"] as const)(
       );
       yield* fs.makeDirectory(path.dirname(transcript), { recursive: true });
 
-      const frames = yield* Queue.unbounded<SDKMessage>();
-      const replacementFrames = yield* Queue.unbounded<SDKMessage>();
+      const frames = yield* Queue.unbounded<SDKMessage, Cause.Done>();
+      const replacementFrames = yield* Queue.unbounded<SDKMessage, Cause.Done>();
       const replacementOpened = yield* Deferred.make<void>();
       let opens = 0;
       const closeRequested = yield* Deferred.make<void>();

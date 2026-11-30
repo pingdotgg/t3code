@@ -10927,16 +10927,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     }),
                   }),
             });
-          } else {
-            yield* sdkMessageLock.withPermits(1)(
-              Effect.suspend(() =>
-                Ref.getUnsafe(queryContext) === null
-                  ? resetBackgroundTaskStateForNativeThreadProcess(closedQuery.nativeThreadId, {
-                      exitedUnexpectedly: !interrupted,
-                    })
-                  : Effect.void,
-              ),
-            );
+          } else if (Ref.getUnsafe(queryContext) === null) {
+            yield* resetBackgroundTaskStateForNativeThreadProcess(closedQuery.nativeThreadId, {
+              exitedUnexpectedly: !interrupted,
+            });
           }
           // Preserve buffered outcomes before Stop clears the wake buffer.
           yield* endSubagentsOfClosedQuery({
@@ -10947,22 +10941,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             interrupted,
           });
           if (exit.settled !== undefined) {
-            const settled = exit.settled;
-            yield* sdkMessageLock.withPermits(1)(
-              Effect.gen(function* () {
-                const toolCalls = exit.toolCalls.filter((call) => {
-                  if (subagentToolCalls.get(call.nativeItemId) !== call) return false;
-                  subagentToolCalls.delete(call.nativeItemId);
-                  return true;
-                });
-                yield* endToolCalls({
-                  context: settled,
-                  toolCalls,
-                  status: closedQuery.stopping ? "interrupted" : "failed",
-                  completedAt: yield* DateTime.now,
-                });
-              }),
-            );
+            const toolCalls = exit.toolCalls.filter((call) => {
+              if (subagentToolCalls.get(call.nativeItemId) !== call) return false;
+              subagentToolCalls.delete(call.nativeItemId);
+              return true;
+            });
+            yield* endToolCalls({
+              context: exit.settled,
+              toolCalls,
+              status: closedQuery.stopping ? "interrupted" : "failed",
+              completedAt: yield* DateTime.now,
+            });
           }
           yield* Ref.update(interruptedTurns, (current) => {
             const next = new Set(current);
