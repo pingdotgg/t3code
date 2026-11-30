@@ -158,7 +158,11 @@ const make = Effect.gen(function* () {
   const git = (
     cwd: string,
     args: ReadonlyArray<string>,
-    options: { readonly env?: NodeJS.ProcessEnv; readonly allowNonZeroExit?: boolean } = {},
+    options: {
+      readonly env?: NodeJS.ProcessEnv;
+      readonly allowNonZeroExit?: boolean;
+      readonly onStdoutChunk?: (chunk: Uint8Array) => void;
+    } = {},
   ) =>
     processes
       .run({
@@ -168,6 +172,7 @@ const make = Effect.gen(function* () {
         args,
         timeoutMs: 120_000,
         ...(options.env === undefined ? {} : { env: options.env }),
+        ...(options.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
         ...(options.allowNonZeroExit === undefined
           ? {}
           : { allowNonZeroExit: options.allowNonZeroExit }),
@@ -192,37 +197,34 @@ const make = Effect.gen(function* () {
   const ok = (cwd: string, args: ReadonlyArray<string>) =>
     git(cwd, args, { allowNonZeroExit: true }).pipe(Effect.map((result) => result.exitCode === 0));
 
+  const requireNoSubmodules = Effect.fn("HandoffGit.requireNoSubmodules")(function* (
+    cwd: string,
+    tree: string,
+  ) {
+    let hasSubmodule = false;
+    let partial = "";
+    yield* git(cwd, ["ls-tree", "-r", "--format=%(objectmode)", tree], {
+      onStdoutChunk: (chunk) => {
+        if (hasSubmodule) return;
+        const modes = (partial + Buffer.from(chunk).toString("ascii")).split("\n");
+        partial = modes.pop() ?? "";
+        hasSubmodule = modes.includes("160000");
+      },
+    });
+    if (hasSubmodule) {
+      return yield* new HandoffGitStepError({
+        step: "ls-tree",
+        detail: "Thread moves do not support repositories with Git submodules.",
+      });
+    }
+  });
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
-    const status = yield* out(input.cwd, [
-      "status",
-      "--porcelain=v2",
-      "--ignore-submodules=none",
-      "-z",
-    ]);
-    if (status.split("\0").some((entry) => /^[12] \S{2} S.(?:M.|.U) /u.test(entry))) {
-      return yield* new HandoffGitStepError({
-        step: "pack",
-        detail: "Commit or stash the uncommitted changes in a Git submodule before moving.",
-      });
-    }
-    if (
-      !(yield* ok(input.cwd, [
-        "submodule",
-        "foreach",
-        "--quiet",
-        "--recursive",
-        'test -n "$(git for-each-ref --contains HEAD --format="%(refname)" refs/remotes/origin/)"',
-      ]))
-    ) {
-      return yield* new HandoffGitStepError({
-        step: "pack",
-        detail: "Push the unpushed commits in a Git submodule to origin before moving.",
-      });
-    }
     const tip = yield* out(input.cwd, ["rev-parse", "HEAD"]);
+    yield* requireNoSubmodules(input.cwd, tip);
     const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
       allowNonZeroExit: true,
     });
@@ -237,6 +239,7 @@ const make = Effect.gen(function* () {
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(input.cwd, ["add", "--all", "--", ":/"], { env });
       const tree = (yield* git(input.cwd, ["write-tree"], { env })).stdout.trim();
+      yield* requireNoSubmodules(input.cwd, tree);
       return (yield* git(
         input.cwd,
         ["commit-tree", tree, "-p", tip, "-m", `T3 Code handoff ${input.handoffId}`],
@@ -330,6 +333,7 @@ const make = Effect.gen(function* () {
           detail: "The snapshot was not made on the commit it was sent with.",
         });
       }
+      yield* requireNoSubmodules(input.repoRoot, input.snapshot);
       // The branch here may only move forward to the tip, and only when no
       // checkout has it, so nobody's work is overwritten.
       let branch = input.branch;

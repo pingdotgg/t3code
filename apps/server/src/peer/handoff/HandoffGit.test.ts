@@ -102,11 +102,9 @@ const workOnLaptop = (laptop: string) =>
   });
 
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
-  it.effect("refuses to leave uncommitted submodule work behind", () =>
+  it.effect("refuses to move a checkout containing Git submodules", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const files = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
         const handoff = yield* HandoffGit.HandoffGit;
         const { origin, laptop, outDir } = yield* repos;
         yield* sh(laptop, [
@@ -117,22 +115,59 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           origin,
           "module",
         ]);
+        const added = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "added-module", outDir }),
+        );
+        assert.match(added.message, /repositories with Git submodules/);
+
         yield* sh(laptop, ["commit", "--quiet", "-m", "Add submodule"]);
-        yield* handoff.pack({ cwd: laptop, handoffId: "clean-module", outDir });
-        yield* files.writeFileString(path.join(laptop, "module", "new.txt"), "only here");
+        yield* sh(laptop, ["submodule", "deinit", "--", "module"]);
+        const inactive = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "inactive-module", outDir }),
+        );
+        assert.match(inactive.message, /repositories with Git submodules/);
+      }),
+    ),
+  );
+
+  it.effect("refuses a bundle from an older peer that contains a submodule", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, origin, laptop, box, outDir } = yield* repos;
+        yield* sh(laptop, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          origin,
+          "module",
+        ]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "Add submodule"]);
+        const tip = yield* sh(laptop, ["rev-parse", "HEAD"]);
+        yield* sh(laptop, ["commit", "--quiet", "--allow-empty", "-m", "Snapshot"]);
+        const snapshot = yield* sh(laptop, ["rev-parse", "HEAD"]);
+        const ref = "refs/t3code/handoff/legacy-module/snapshot";
+        yield* sh(laptop, ["update-ref", ref, snapshot]);
+        const bundlePath = path.join(outDir, "legacy.bundle");
+        yield* sh(laptop, ["bundle", "create", bundlePath, ref, "--not", "--remotes=origin"]);
+
+        const worktreePath = path.join(root, "legacy-checkout");
         const refused = yield* Effect.flip(
-          handoff.pack({ cwd: laptop, handoffId: "dirty-module", outDir }),
+          handoff.apply({
+            repoRoot: box,
+            worktreePath,
+            handoffId: "legacy-module",
+            bundlePath,
+            branch: null,
+            tip,
+            snapshot,
+          }),
         );
-        assert.match(refused.message, /uncommitted changes in a Git submodule/);
-        const modulePath = path.join(laptop, "module");
-        yield* sh(modulePath, ["add", "new.txt"]);
-        yield* sh(modulePath, ["commit", "--quiet", "-m", "Unpublished module work"]);
-        yield* sh(laptop, ["add", "module"]);
-        yield* sh(laptop, ["commit", "--quiet", "-m", "Update module pointer"]);
-        const unpublished = yield* Effect.flip(
-          handoff.pack({ cwd: laptop, handoffId: "unpublished-module", outDir }),
-        );
-        assert.match(unpublished.message, /unpushed commits in a Git submodule/);
+        assert.match(refused.message, /repositories with Git submodules/);
+        assert.isFalse(yield* fileSystem.exists(worktreePath));
       }),
     ),
   );
