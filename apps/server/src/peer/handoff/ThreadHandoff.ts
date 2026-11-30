@@ -944,15 +944,15 @@ const make = Effect.gen(function* () {
           (shell) => settle(shell.id),
           { discard: true },
         );
-        yield* threads.streamStoredEvents.pipe(
+        yield* threads.streamDomainEvents.pipe(
           Stream.filter(
-            (stored) =>
-              stored.event.type === "run.updated" &&
+            (event) =>
+              event.type === "run.updated" &&
               ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
-                stored.event.payload.status,
+                event.payload.status,
               ),
           ),
-          Stream.map((stored) => stored.event.threadId),
+          Stream.map((event) => event.threadId),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
               Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
