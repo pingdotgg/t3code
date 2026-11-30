@@ -331,7 +331,11 @@ it.each(["paste", "select a newer file"])(
       Promise.withResolvers<
         Awaited<ReturnType<NonNullable<Window["desktopBridge"]>["pickThemeFiles"]>>
       >();
-    using _bridge = stubGlobal("desktopBridge", { pickThemeFiles: () => pending.promise });
+    using _bridge = stubGlobal("desktopBridge", {
+      pickThemeFiles: () => pending.promise,
+      getLocalEnvironmentEnabled: () => false,
+      getLocalEnvironmentBootstraps: () => [],
+    });
     await using _screen = await render(
       <ThemeImportDialog
         open
@@ -367,7 +371,11 @@ it.each(["cancellation", "failure"])(
   "allows choosing files again after desktop picker %s",
   async (outcome) => {
     const pending = Promise.withResolvers<null>();
-    using _bridge = stubGlobal("desktopBridge", { pickThemeFiles: () => pending.promise });
+    using _bridge = stubGlobal("desktopBridge", {
+      pickThemeFiles: () => pending.promise,
+      getLocalEnvironmentEnabled: () => false,
+      getLocalEnvironmentBootstraps: () => [],
+    });
     await using _screen = await render(
       <ThemeImportDialog
         open

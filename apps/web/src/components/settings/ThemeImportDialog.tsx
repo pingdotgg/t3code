@@ -331,7 +331,16 @@ function ThemeImportBody({
   const openFilePicker = () => {
     const bridge = window.desktopBridge;
     if (bridge) {
-      void bridge.pickThemeFiles().then((picked) => {
+      const requestId = ++importRequestRef.current;
+      setReading("file");
+      void settlePromise(() => bridge.pickThemeFiles()).then((result) => {
+        if (!isCurrentRequest(requestId)) return;
+        setReading(null);
+        if (result._tag === "Failure") {
+          setError(gt("Could not read that file. Paste the JSON below instead."));
+          return;
+        }
+        const picked = result.value;
         if (!picked || picked.length === 0) return;
         readThemeFiles(
           picked.map((file) => ({
