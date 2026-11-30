@@ -39,6 +39,17 @@ describe("PreviewPanelShell focus", () => {
     await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toHaveFocus();
   });
 
+  it("returns focus to the composer when a click on the toggle collapses a panel opened from it", async () => {
+    await using screen = await render(<Workspace open={false} />);
+    await openPanelFromComposer(screen);
+    // Pressing the toggle moves focus onto it before its click closes the panel.
+    await userEvent.click(screen.getByRole("button", { name: "Toggle right panel" }));
+
+    await screen.rerender(<Workspace open={false} />);
+
+    await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toHaveFocus();
+  });
+
   it("returns focus to the composer when a panel opened from it unmounts", async () => {
     await using screen = await render(<Workspace open={false} />);
     await openPanelFromComposer(screen);
