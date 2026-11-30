@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Patches real files in a temporary app bundle.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -120,6 +121,10 @@ describe("assignMachOUuids", () => {
       [edit(thin(ARM64), (b) => b.writeUInt32LE(9, 16)), /truncated/],
       [edit(thin(ARM64), (b) => b.writeUInt32LE(0, 36)), /invalid size 0/],
       [edit(thin(ARM64), (b) => b.writeUInt32LE(4096, 36)), /invalid size 4096/],
+      [
+        edit(thin(ARM64, [uuidCommand()]), (b) => b.writeUInt32LE(32, 20)),
+        /do not fill their declared size/,
+      ],
       [universal([]), /Malformed universal header/],
       [universal([thin(ARM64)]).subarray(0, 300), /out of bounds/],
       [
@@ -181,7 +186,9 @@ describe("macOS afterPack", () => {
         for (const executable of executables) {
           const binary = await NodeFSP.readFile(executable);
           uuids.add(uuidAt(binary, 256)).add(uuidAt(binary, secondOffset));
-          expect((await NodeFSP.stat(executable)).mode & 0o111).toBe(0o111);
+          if (HostProcess.Platform.defaultValue() !== "win32") {
+            expect((await NodeFSP.stat(executable)).mode & 0o111).toBe(0o111);
+          }
         }
       }
       expect(uuids.size).toBe(variants.length * (HELPERS.length + 1) * 2);

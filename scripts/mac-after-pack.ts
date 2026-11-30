@@ -137,6 +137,9 @@ function readSliceUuid(slice: Buffer) {
     }
     offset += size;
   }
+  if (offset !== commandsEnd) {
+    throw new Error("Mach-O load commands do not fill their declared size");
+  }
   const [uuid] = uuids;
   if (uuid === undefined || uuids.length > 1) {
     throw new Error(`Expected one LC_UUID in the ${cpu} slice, found ${uuids.length}`);
