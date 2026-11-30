@@ -605,50 +605,61 @@ it("filters base-ref dropdown rows against the search query", async () => {
 });
 
 it.each([
-  { result: "complete", selected: true },
-  { result: "pending", selected: false },
-  { result: "failed", selected: false },
-  { result: "paginated", selected: false },
-  { result: "matching remote", selected: false },
-] as const)(
-  "restores a saved short local base with $result remote results",
-  async ({ result, selected }) => {
-    const baseRef = "feature/topic";
-    using context = setup(baseRef);
-    const localRefs = AsyncResult.getOrThrow(context.registry.get(state.localRefs));
-    const remoteRefs = AsyncResult.getOrThrow(context.registry.get(state.remoteRefs));
-    state.localRefs = Atom.make(
-      AsyncResult.success({
-        ...localRefs,
-        refs: [{ name: baseRef, current: false, isDefault: false, worktreePath: null }],
-        totalCount: 1,
-      }),
-    );
-    const remoteResult = {
-      ...remoteRefs,
-      ...(result === "paginated" ? { nextCursor: 1, totalCount: 2 } : {}),
-      ...(result === "matching remote"
-        ? { refs: [{ ...remoteRefs.refs[0]!, name: baseRef, remoteName: "feature" }] }
-        : {}),
-    };
-    state.remoteRefs = Atom.make(
-      result === "pending"
-        ? AsyncResult.initial()
-        : result === "failed"
-          ? AsyncResult.fail(new Error("Could not list remote refs"))
-          : AsyncResult.success(remoteResult),
-    );
-    state.previews.set(baseRef, Atom.make(AsyncResult.success(preview())));
-    await using screen = await render(
-      <RegistryContext.Provider value={context.registry}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-      </RegistryContext.Provider>,
-    );
-    await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
-    const options = page.getByRole("option", { name: new RegExp(baseRef) });
-    await expect.element(options.first()).toHaveAttribute("aria-selected", String(selected));
-    if (result === "matching remote") {
-      await expect.element(options.last()).toHaveAttribute("aria-selected", "true");
-    }
+  {
+    name: "a local branch on a paginated remote list",
+    resolvedBaseRef: "refs/heads/origin/HEAD",
+    nextCursor: 1,
+    selected: true,
   },
-);
+  {
+    name: "an omitted remote symbolic ref",
+    resolvedBaseRef: "refs/remotes/origin/HEAD",
+    nextCursor: null,
+    selected: false,
+  },
+  {
+    name: "a base whose resolved ref is unavailable",
+    resolvedBaseRef: undefined,
+    nextCursor: null,
+    selected: false,
+  },
+])("uses the preview identity for $name", async ({ resolvedBaseRef, nextCursor, selected }) => {
+  const baseRef = "origin/HEAD";
+  using context = setup(baseRef);
+  const localRefs = AsyncResult.getOrThrow(context.registry.get(state.localRefs));
+  const remoteRefs = AsyncResult.getOrThrow(context.registry.get(state.remoteRefs));
+  state.localRefs = Atom.make(
+    AsyncResult.success({
+      ...localRefs,
+      refs: [{ name: baseRef, current: false, isDefault: false, worktreePath: null }],
+      totalCount: 1,
+    }),
+  );
+  state.remoteRefs = Atom.make(
+    AsyncResult.success({ ...remoteRefs, nextCursor, totalCount: nextCursor === null ? 1 : 2 }),
+  );
+  const comparison = preview();
+  state.previews.set(
+    baseRef,
+    Atom.make(
+      AsyncResult.success({
+        ...comparison,
+        sources: comparison.sources.map((source) => ({
+          ...source,
+          baseRef,
+          ...(resolvedBaseRef === undefined ? {} : { resolvedBaseRef }),
+        })),
+      }),
+    ),
+  );
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
+  const option = page.getByRole("option", { name: baseRef, exact: true });
+  await expect.element(option).toHaveAttribute("aria-selected", String(selected));
+  await userEvent.fill(page.getByPlaceholder("Search refs..."), baseRef);
+  await expect.element(option).toHaveAttribute("aria-selected", String(selected));
+});

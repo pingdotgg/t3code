@@ -707,9 +707,18 @@ export default function DiffPanel({
     remoteBranchRefs.data?.refs ?? [],
   );
   const matchingBaseRefChoices = filterBaseRefChoices(baseRefChoices, baseRefQuery);
+  const resolvedBaseRef =
+    selectedBaseRef !== null && selectedGitSource?.baseRef === selectedBaseRef
+      ? selectedGitSource.resolvedBaseRef
+      : undefined;
+  const selectedBaseRefItem = resolvedBaseRef?.startsWith("refs/heads/")
+    ? comparisonBranchRef(resolvedBaseRef.slice("refs/heads/".length), "local")
+    : resolvedBaseRef?.startsWith("refs/remotes/")
+      ? comparisonBranchRef(resolvedBaseRef.slice("refs/remotes/".length), "remote")
+      : selectedBaseRef;
   const valueForBaseRefChoice = (choice: (typeof baseRefChoices)[number]) => {
     const remoteRef = comparisonBranchRef(choice.remote?.name, "remote");
-    return selectedBaseRef === remoteRef
+    return selectedBaseRefItem === remoteRef
       ? remoteRef
       : (comparisonBranchRef(choice.local?.name, "local") ?? remoteRef ?? choice.id);
   };
@@ -717,18 +726,6 @@ export default function DiffPanel({
     baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
   );
   const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoiceByItem.keys()];
-  // Git resolves legacy short names against remotes first. A partial list cannot rule one out.
-  const selectedBaseRefItem =
-    selectedBaseRef !== null &&
-    selectedBaseRef.includes("/") &&
-    !selectedBaseRef.startsWith("refs/") &&
-    baseRefQuery.trim().length === 0 &&
-    remoteBranchRefs.isSuccess &&
-    !remoteBranchRefs.isPending &&
-    remoteBranchRefs.data?.nextCursor === null &&
-    !remoteBranchRefs.data.refs.some((ref) => ref.name === selectedBaseRef)
-      ? comparisonBranchRef(selectedBaseRef, "local")
-      : selectedBaseRef;
   const filteredBaseRefItems = [
     ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),

@@ -82,6 +82,8 @@ export const ReviewDiffPreviewSource = Schema.Struct({
   title: TrimmedNonEmptyString,
   commitSubject: Schema.optionalKey(TrimmedNonEmptyString),
   baseRef: Schema.NullOr(GitRefName),
+  // The ref used to resolve an explicit branch-range base, which may have been supplied in shorthand.
+  resolvedBaseRef: Schema.optionalKey(GitRefName),
   headRef: Schema.NullOr(GitRefName),
   // Branch-range only; older servers omit it.
   mergeBase: Schema.optionalKey(ReviewMergeBase),

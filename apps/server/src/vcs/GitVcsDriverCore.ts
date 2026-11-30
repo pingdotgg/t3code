@@ -5133,7 +5133,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               allowRemoteOfCurrent: true,
             }).pipe(Effect.orElseSucceed(() => null))
           : null;
-    if (base === null) return { baseRef: null, mergeBase: "HEAD" };
+    if (base === null) return { baseRef: null, comparisonRef: null, mergeBase: "HEAD" };
     const { baseRef, comparisonRef } = base;
     const args = ["merge-base", "--end-of-options", comparisonRef, "HEAD"];
     const result = yield* executeGit("GitVcsDriver.resolveReviewMergeBase", cwd, args, {
@@ -5148,7 +5148,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { allowNonZeroExit: true },
       );
       if (explicitBaseRef === undefined && head.exitCode !== 0) {
-        return { baseRef: null, mergeBase: "HEAD" };
+        return { baseRef: null, comparisonRef: null, mergeBase: "HEAD" };
       }
       return yield* new GitCommandError({
         ...gitCommandContext({ operation: "GitVcsDriver.resolveReviewMergeBase", cwd, args }),
@@ -5156,7 +5156,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         exitCode: result.exitCode,
       });
     }
-    return { baseRef, mergeBase };
+    return { baseRef, comparisonRef, mergeBase };
   });
 
   const readBranchChangeTotals = Effect.fn("readBranchChangeTotals")(function* (
@@ -5452,7 +5452,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly key: string;
       readonly expiresAt: number;
       readonly repository: { readonly worktreeRoot: string; readonly currentBranch: string | null };
-      readonly review: { readonly baseRef: string | null; readonly mergeBase: string | null };
+      readonly review: {
+        readonly baseRef: string | null;
+        readonly comparisonRef: string | null;
+        readonly mergeBase: string | null;
+      };
       readonly dirty: ReviewTrackedDiff;
       readonly base: ReviewTrackedDiff;
     }
@@ -5593,9 +5597,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const review =
       tracked?.review ??
       (sourceKind === "working-tree"
-        ? { baseRef: input.baseRef ?? null, mergeBase: null }
+        ? { baseRef: input.baseRef ?? null, comparisonRef: null, mergeBase: null }
         : previewMergeBase !== undefined
-          ? { baseRef: input.baseRef ?? null, mergeBase: previewMergeBase }
+          ? { baseRef: input.baseRef ?? null, comparisonRef: null, mergeBase: previewMergeBase }
           : yield* resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef));
 
     const diffArgs = [
@@ -5741,6 +5745,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         kind: "branch-range",
         title: review.baseRef ? `Changes vs ${review.baseRef}` : "Changes",
         baseRef: review.baseRef,
+        ...(input.baseRef !== undefined && review.comparisonRef !== null
+          ? { resolvedBaseRef: review.comparisonRef }
+          : {}),
         headRef: repository.currentBranch ?? "HEAD",
         ...(review.mergeBase === null ? {} : { mergeBase: review.mergeBase }),
         diff: baseDiff,

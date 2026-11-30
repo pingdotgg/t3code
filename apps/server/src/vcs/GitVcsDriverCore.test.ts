@@ -5493,6 +5493,27 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reports the ref used for a shorthand comparison base", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["branch", "origin/HEAD"]);
+
+        const readBase = () =>
+          driver
+            .getReviewDiffPreview({ cwd, sourceKind: "branch-range", baseRef: "origin/HEAD" })
+            .pipe(Effect.map((preview) => preview.sources[0]));
+
+        assert.strictEqual((yield* readBase())?.resolvedBaseRef, "refs/heads/origin/HEAD");
+        yield* git(cwd, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        const remote = yield* readBase();
+        assert.strictEqual(remote?.baseRef, "origin/HEAD");
+        assert.strictEqual(remote?.resolvedBaseRef, "refs/remotes/origin/HEAD");
+      }),
+    );
+
     it.effect("Changes accepts an explicit base on a detached HEAD and rejects a bad one", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
