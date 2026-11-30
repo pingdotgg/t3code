@@ -612,6 +612,26 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // Inside a container `/proc/pressure/io` is the whole host's; the server's cgroup is its own.
+  it.effect("grades I/O by the container's own io.pressure, not the host's PSI", () =>
+    Effect.gen(function* () {
+      setup();
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.io).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=62.00 avg60=58.00\nfull avg10=60.00 avg60=55.00\n"],
+          "/sys/fs/cgroup/io.pressure": [
+            "some avg10=5.00 avg60=4.80\nfull avg10=4.70 avg60=4.50\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
   it.effect("keeps agent-slice memory pressure while host memory PSI is unreadable", () =>
     Effect.gen(function* () {
       setup();
