@@ -178,4 +178,13 @@ describe("rankModelPickerSearch", () => {
       "Claude Opus 5",
     ]);
   });
+
+  it("treats uppercase and lowercase queries the same", () => {
+    const resultsLowercase = search("opus");
+    const resultsUppercase = search("OPUS");
+    const resultsMixed = search("OpUs");
+
+    expect(resultsUppercase).toEqual(resultsLowercase);
+    expect(resultsMixed).toEqual(resultsLowercase);
+  });
 });
