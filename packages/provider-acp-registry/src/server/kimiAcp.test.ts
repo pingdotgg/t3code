@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -32,6 +33,31 @@ const completedTurn = (turnId: number) =>
   JSON.stringify({ type: "turn.ended", agentId: "main", turnId, reason: "completed" }) + "\n";
 
 it.layer(NodeServices.layer)("makeKimiPromptOutcomeWatch", (it) => {
+  it.effect.each(["darwin", "win32"] as const)(
+    "reads the failed turn from the instance's home on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const serverHome = yield* fileSystem.makeTempDirectoryScoped();
+        const instanceHome = path.join(serverHome, "account");
+        const environment = {
+          HOME: platform === "win32" ? serverHome : instanceHome,
+          USERPROFILE: platform === "win32" ? instanceHome : serverHome,
+        };
+        const sessions = path.join(instanceHome, ".kimi-code", "sessions");
+        const agentDirectory = path.join(sessions, "wd_proj_1", SESSION_ID, "agents", "main");
+        yield* fileSystem.makeDirectory(agentDirectory, { recursive: true });
+        const watch = yield* makeKimiPromptOutcomeWatch(environment).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, serverHome),
+          Effect.provideService(HostProcess.Platform, platform),
+        );
+        const check = yield* watch(SESSION_ID);
+        yield* fileSystem.writeFileString(path.join(agentDirectory, "wire.jsonl"), failedTurn(1));
+        assert.equal((yield* check(endTurn))?.code, "provider.overloaded");
+      }),
+  );
+
   it.effect("fails only the turn this prompt ended, once Kimi writes its outcome", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -45,7 +71,7 @@ it.layer(NodeServices.layer)("makeKimiPromptOutcomeWatch", (it) => {
       const append = (text: string) => fileSystem.writeFileString(wire, text, { flag: "a" });
       // Signals once a poll has closed the log, so the check is already waiting for its next poll.
       const polls = yield* Queue.unbounded<void>();
-      const watch = yield* makeKimiPromptOutcomeWatch(home).pipe(
+      const watch = yield* makeKimiPromptOutcomeWatch({ KIMI_CODE_HOME: home }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fileSystem,
           open: (path, options) =>

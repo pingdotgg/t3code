@@ -56,14 +56,16 @@ function turnFailure(ended: KimiTurnEnded): OrchestrationV2ProviderFailure | und
  * this prompt appended.
  */
 export const makeKimiPromptOutcomeWatch = Effect.fn("KimiTurnOutcome.make")(function* (
-  configuredHome: string | undefined,
+  environment: NodeJS.ProcessEnv,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const sessionsDirectory = path.join(
-    configuredHome || path.join(yield* HostProcess.HomeDirectory, ".kimi-code"),
-    "sessions",
-  );
+  const instanceHome =
+    (yield* HostProcess.Platform) === "win32" ? environment.USERPROFILE : environment.HOME;
+  const kimiHome =
+    environment.KIMI_CODE_HOME ||
+    path.join(instanceHome || (yield* HostProcess.HomeDirectory), ".kimi-code");
+  const sessionsDirectory = path.join(kimiHome, "sessions");
 
   return Effect.fn("KimiTurnOutcome.watch")(function* (sessionId: string) {
     if (!NATIVE_SESSION_ID.test(sessionId)) return noOutcome;
