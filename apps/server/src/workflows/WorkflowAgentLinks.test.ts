@@ -404,6 +404,31 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   }),
 );
 
+it.effect.each(["thread_not_found", "run_not_found", "orchestration_error"] as const)(
+  "a linked stop makes one request when the peer answers %s",
+  (code) =>
+    Effect.gen(function* () {
+      const there = peer({
+        t3_thread_interrupt: [
+          new OrchestratorMcpFailure({ code, message: "stop failed" }),
+          { threadId: "thread-1", runId: "turn-1", status: "interrupt_requested" },
+        ],
+      });
+      const result = yield* Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.interrupt("thread-1", "env-b", "turn-1"),
+        ),
+        there.layer,
+      ).pipe(Effect.result, Effect.raceFirst(Effect.forever(TestClock.adjust("2 seconds"))));
+      assert.lengthOf(there.calls, 1);
+      if (code === "orchestration_error") {
+        assert.include(result._tag === "Failure" ? result.failure.reason : "", "stop failed");
+      } else {
+        assert.equal(result._tag === "Success" ? result.success : result.failure.reason, "ended");
+      }
+    }),
+);
+
 it.effect("a turn that ended without its result is waited past until a later turn gives it", () =>
   Effect.gen(function* () {
     const there = peer({

@@ -470,60 +470,77 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("cancellation retries a failed stop for a turn that opens after it returns", () =>
-  Effect.gen(function* () {
-    const opening = yield* Deferred.make<void>();
-    const opened = yield* Deferred.make<void>();
-    const firstStop = yield* Deferred.make<void>();
-    const turn = { threadId: "thread", environment: "linked", turnId: "late-turn" };
-    let failed = false;
-    let active = false;
-    const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
-      start: () =>
-        Effect.gen(function* () {
-          yield* Deferred.succeed(opening, undefined);
-          yield* Deferred.await(opened);
-          active = true;
-          return turn;
-        }),
-      result: () => Effect.never,
-      interrupt: (target) =>
-        Effect.gen(function* () {
-          assert.deepStrictEqual(target, turn);
-          if (!failed) {
-            failed = true;
-            yield* Deferred.succeed(firstStop, undefined);
-            return yield* new WorkflowAgentError({ reason: "The linked environment is offline" });
-          }
-          assert.isTrue(active, "the stop must be removed after it succeeds");
-          active = false;
-          return "stopped" as const;
-        }),
-    });
-    yield* fileSystem.writeFileString(
-      at("helper.ts"),
-      `T3.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
+it.effect.each(["before", "after"] as const)(
+  "cancellation retries a failed stop for a turn that opens %s it returns",
+  (opens) =>
+    Effect.gen(function* () {
+      const opening = yield* Deferred.make<void>();
+      const opened = yield* Deferred.make<void>();
+      const firstStop = yield* Deferred.make<void>();
+      const retrying = yield* Deferred.make<void>();
+      const finishStop = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const turn = { threadId: "thread", environment: "linked", turnId: "late-turn" };
+      let failed = false;
+      let active = false;
+      const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
+        start: () =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(opening, undefined);
+            yield* Deferred.await(opened);
+            active = true;
+            return turn;
+          }),
+        result: () => Effect.never,
+        interrupt: (target) =>
+          Effect.gen(function* () {
+            assert.deepStrictEqual(target, turn);
+            if (!failed) {
+              failed = true;
+              yield* Deferred.succeed(firstStop, undefined);
+              return yield* new WorkflowAgentError({ reason: "The linked environment is offline" });
+            }
+            assert.isTrue(active, "the stop must be removed after it succeeds");
+            yield* Deferred.succeed(retrying, undefined);
+            yield* Deferred.await(finishStop);
+            active = false;
+            yield* Deferred.succeed(stopped, undefined);
+            return "stopped" as const;
+          }),
+      });
+      yield* fileSystem.writeFileString(
+        at("helper.ts"),
+        `T3.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
   Effect.asVoid(T3.agent("work", { brief: "Do it.", project: "p" })),
 );
 `,
-    );
-    yield* Effect.gen(function* () {
-      const workflows = yield* Workflows.Workflows;
+      );
       yield* Effect.gen(function* () {
-        const { runId } = yield* workflows.start("helper", {}, { idempotencyKey: "late" });
-        yield* Deferred.await(opening);
-        yield* workflows.cancel(runId);
-        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
-      }).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+        const workflows = yield* Workflows.Workflows;
+        yield* Effect.gen(function* () {
+          const { runId } = yield* workflows.start("helper", {}, { idempotencyKey: "late" });
+          yield* Deferred.await(opening);
+          if (opens === "before") {
+            yield* Deferred.succeed(opened, undefined);
+            yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+          }
+          yield* workflows.cancel(runId);
+          assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+        }).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
 
-      yield* Deferred.succeed(opened, undefined);
-      yield* Deferred.await(firstStop);
-      assert.isTrue(active);
-      yield* workflows.sweep;
-      assert.isFalse(active, "the turn should stop when its environment is reachable again");
-      yield* workflows.sweep;
-    }).pipe(Effect.provide(runtime), Effect.scoped);
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+        yield* Deferred.succeed(opened, undefined);
+        yield* Deferred.await(firstStop);
+        assert.isTrue(active);
+        yield* TestClock.adjust("15 seconds");
+        const retryStarted = yield* Deferred.isDone(retrying);
+        assert.isTrue(retryStarted, "the failed stop should be retried");
+        yield* workflows.sweep;
+        assert.isTrue(active, "the workflow sweep should finish while the retry is pending");
+        yield* Deferred.succeed(finishStop, undefined);
+        yield* Deferred.await(stopped);
+        assert.isFalse(active);
+      }).pipe(Effect.provide(runtime), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(
