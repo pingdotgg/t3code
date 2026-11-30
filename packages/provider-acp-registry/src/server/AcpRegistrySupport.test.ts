@@ -1324,7 +1324,7 @@ describe("AcpRegistrySupport", () => {
       );
       const result = yield* resolver.search({ query: "codex" });
 
-      expect(lookups).toEqual(["npm"]);
+      expect(lookups).toEqual([]);
       expect(result.agents.map((agent) => agent.id)).toEqual(["codex-acp", "other-agent"]);
       expect(result.agents[0]).toMatchObject({
         authors: ["OpenAI", "Zed Industries"],
@@ -1479,16 +1479,21 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
-  it.effect("filters runner recipes that the environment cannot prepare", () => {
-    const runnerAgent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
+  it.effect("lists a matching agent before its legacy binary when the installer is missing", () => {
+    const runnerAgent = {
+      ...makeAgent({ npx: { package: "@example/code@1.2.3" } }),
+      id: "example-code",
+      name: "Example Code",
+    };
     const binaryAgent = {
       ...makeAgent({
         binary: {
           "linux-x86_64": { archive: archiveUrl, cmd: "example-agent" },
         },
       }),
-      id: "binary-agent",
-      name: "Binary Agent",
+      id: "example-cli",
+      name: "Example CLI (Legacy)",
+      description: "Archived. Use Example Code instead.",
     } satisfies AcpRegistrySupport.AcpRegistryAgent;
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1500,9 +1505,14 @@ describe("AcpRegistrySupport", () => {
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
       });
-      const result = yield* resolver.search({ query: "" });
+      const result = yield* resolver.search({ query: runnerAgent.name });
 
-      expect(result.agents.map((agent) => agent.id)).toEqual(["binary-agent"]);
+      expect(result.agents.map((agent) => agent.id)).toEqual([runnerAgent.id, binaryAgent.id]);
+      const error = yield* resolver.prepare({ agentId: runnerAgent.id }).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        reason: "runner_unavailable",
+        detail: expect.stringContaining("npm"),
+      });
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -1512,7 +1522,7 @@ describe("AcpRegistrySupport", () => {
               HttpClientResponse.fromWeb(
                 request,
                 new Response(
-                  JSON.stringify({ version: "1.0.0", agents: [runnerAgent, binaryAgent] }),
+                  JSON.stringify({ version: "1.0.0", agents: [binaryAgent, runnerAgent] }),
                 ),
               ),
             ),
