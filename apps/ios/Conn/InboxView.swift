@@ -274,7 +274,8 @@ struct InboxView: View {
             let hidden = Set(snapshot.hiddenThreadIds)
             let projects = Dictionary(uniqueKeysWithValues: snapshot.projects.map { ($0.id, $0) })
             for thread in snapshot.threads where !masked.contains(thread.id) {
-                if query.isEmpty && hidden.contains(thread.id) { continue }
+                // Subagents and delegated tasks open from their parent, never as inbox rows.
+                if hidden.contains(thread.id) { continue }
                 guard projectFilter == nil || thread.sidebarProjectKey == projectFilter else { continue }
                 let project = projects[thread.projectId]
                 if !query.isEmpty && ![thread.title, thread.branch, thread.orbitProjectSlug ?? project?.title]

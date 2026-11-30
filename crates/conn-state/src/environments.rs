@@ -1078,6 +1078,49 @@ mod tests {
         assert!(LinkedShells::default().snapshot("mini").is_none());
     }
 
+    /// A settled task that reaches this client only on a linked environment's older page still
+    /// lists under its parent's Subagents.
+    #[test]
+    fn a_paged_in_delegated_task_lists_under_its_parent() {
+        let mut primary = ShellState::default();
+        primary.apply(snapshot(
+            vec![project_json("p-conn", "Conn", "/Users/nick/conn", None)],
+            vec![thread_json("parent", "p-conn", |_| {})],
+            vec![],
+        ));
+        let mut linked = LinkedShells::default();
+        linked.ensure("mini", "mini");
+        linked.apply(
+            "mini",
+            older_snapshot(
+                vec![project_json("p-orbit", "Orbit", "/Users/mini/orbit", None)],
+                vec![],
+                "2026-11-12T00:00:00.000Z",
+                json!([{ "projectId": "p-orbit", "count": 1 }]),
+            ),
+        );
+        let request = linked
+            .next_older_page("mini", 1, 5)
+            .expect("a page to read");
+        linked.older_page_started("mini", &request);
+        let page: OlderSettledPage = from_json(json!({
+            "snapshotSequence": 5,
+            "threads": [thread_json("task", "p-orbit", |t| {
+                settled("2026-11-09T09:00:00.000Z")(t);
+                t["delegatedFrom"] =
+                    json!({"environmentId": "nick", "threadId": "parent", "title": "P"});
+            })],
+            "counts": []
+        }))
+        .expect("page decodes");
+        linked.apply_older_page("mini", &request, page);
+        linked.merge_into("nick", "nick", &mut primary, &Origins::default());
+        let parent = primary.find_thread("parent").expect("held").clone();
+        let lineage = crate::thread_details::thread_lineage(&primary, &parent, None, 0);
+        let keys: Vec<&str> = lineage.previous.iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, ["task"]);
+    }
+
     #[test]
     fn each_environment_pages_its_own_settled_threads_and_the_shelf_counts_them_all() {
         let mut primary = ShellState::default();

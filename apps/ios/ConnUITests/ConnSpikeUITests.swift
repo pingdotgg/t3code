@@ -1645,7 +1645,8 @@ final class ConnSpikeUITests: XCTestCase {
             XCTAssertTrue(search.waitForExistence(timeout: 5))
             search.tap()
             search.typeText(query)
-            XCTAssertTrue(app.buttons["inbox.thread.child"].waitForExistence(timeout: 5), query)
+            // A subagent opens from its parent, never as a row, in search too.
+            XCTAssertFalse(app.buttons["inbox.thread.child"].waitForExistence(timeout: 3), query)
             XCTAssertFalse(parent.exists)
             app.buttons["workspace.cancelSearch"].tap()
             XCTAssertTrue(parent.waitForExistence(timeout: 5))

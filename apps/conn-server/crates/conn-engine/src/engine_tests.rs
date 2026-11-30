@@ -9012,6 +9012,35 @@ async fn a_small_project_keeps_every_settled_thread() {
     }
 }
 
+/// A local child of a task another environment delegated here is that task's subagent, not
+/// the remote parent's: it does not inherit the parent's `delegatedFrom`.
+#[tokio::test(flavor = "current_thread")]
+async fn a_local_child_does_not_inherit_its_parents_remote_parent() {
+    let db = TempDb::new("nested-delegation");
+    let (engine, _) = open(&db);
+    let mut parent = create("t1", "c1");
+    parent["linkOrigin"] = json!({"sessionId": "link", "label": "Other", "access": "full-access"});
+    parent["delegatedFrom"] = json!({"environmentId": "env:b", "threadId": "b1", "title": "B"});
+    dispatch(&engine, parent).await;
+    let p = projection(&engine, "t1").await;
+    assert_eq!(p["thread"]["delegatedFrom"]["threadId"], "b1");
+    let mut thread = engine
+        .subscribe_thread(from_json(json!({"threadId": "t1"})).unwrap())
+        .await
+        .unwrap();
+    next(&mut thread).await;
+    dispatch(&engine, message("t1", "c2", "hang")).await;
+    until_provider_turn(&mut thread).await;
+    dispatch(&engine, delegate("d1", "look around", None)).await;
+    let child = projection(&engine, "thread:delegated-task:d1").await;
+    assert_eq!(child["thread"]["lineage"]["parentThreadId"], "t1");
+    assert!(
+        child["thread"]["delegatedFrom"].is_null(),
+        "{:#}",
+        child["thread"]
+    );
+}
+
 /// `remoteTaskParentIds`: the owner of a task in a linked environment stays in a trimmed shell,
 /// an idle subagent or an older settled thread alike.
 #[tokio::test(flavor = "current_thread")]

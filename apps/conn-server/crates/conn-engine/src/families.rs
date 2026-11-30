@@ -130,6 +130,8 @@ pub(crate) fn delegated_task_request(tx: &mut Tx<'_>, c: Value) -> Outcome {
     }
     if let Some(map) = child.as_object_mut() {
         map.remove("tags");
+        // The parent's own remote parent is not the child's: this child is the parent's.
+        map.remove("delegatedFrom");
     }
     // Isolation `worktree`: the engine made the child its own checkout before this command.
     if let Some(path) = c["worktreePath"].as_str() {

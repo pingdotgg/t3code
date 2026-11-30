@@ -224,6 +224,13 @@ pub(crate) async fn call(
     if let Some(scope) = crate::peers::native_scope(name) {
         cx.require_scope(scope)?;
     }
+    // Only a remote `delegate_task` names a parent: its peer call arrives on a link's own client.
+    // A thread an agent launches, here or there, is a top-level thread of its own.
+    if name == "conn_thread_launch"
+        && !matches!(caller, Caller::Client(ClientCaller { linked: true, .. }))
+    {
+        args.remove("delegatedFrom");
+    }
     // A tool that takes a linked environment runs there when `environmentId` names another
     // one; its handler here never sees the field. Other tools name an environment for their
     // own reasons (the one to link or forget).

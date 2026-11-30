@@ -2722,6 +2722,21 @@ mod tests {
 
     #[test]
     fn builds_shell_snapshot_with_newest_first_ordering_settled_pinned_and_unread_flags() {
+        // Its parent is on another server, which this shell cannot see.
+        let mut task = thread_shell_json(
+            "t-task",
+            "p-active",
+            "Delegated task",
+            "2026-11-22T12:30:00Z",
+            "running",
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        task["delegatedFrom"] =
+            json!({"environmentId": "env-a", "threadId": "parent", "title": "P"});
         let mut snapshot_json = json!({
             "kind": "snapshot",
             "snapshot": {
@@ -2786,6 +2801,7 @@ mod tests {
                         None,
                         None
                     ),
+                    task,
                     thread_shell_json(
                         "t-settled-old",
                         "p-active",
@@ -2871,7 +2887,9 @@ mod tests {
             ],
             "the child is navigable but absent from the top-level inbox"
         );
-        assert_eq!(snap.hidden_thread_ids, ["t-sub"]);
+        // A delegated task stays under its parent, wherever that parent lives.
+        assert!(snap.threads.iter().any(|t| t.id == "t-task"));
+        assert_eq!(snap.hidden_thread_ids, ["t-task", "t-sub"]);
         assert!(!snap.threads[0].settled);
         assert!(!snap.threads[0].pinned);
         assert!(

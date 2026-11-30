@@ -621,6 +621,26 @@ pub fn thread_lineage<'a, 'b>(
     }
     rows.extend(timeline_agents(shell, timeline, now_secs, &mut seen));
     rows.extend(record_agents(shell, timeline, now_secs, &mut seen));
+    // Tasks delegated to any merged environment, older settled pages included: the parent's
+    // timeline is a recent slice, so older ones are found here.
+    let parent_env = shell
+        .find_thread_with_environment(thread.id())
+        .and_then(|(_, env)| env);
+    for child in shell.every_thread() {
+        let Some(from) = child.delegated_from.as_ref() else {
+            continue;
+        };
+        // A subagent or side chat goes by its own lineage, whatever `delegatedFrom` it inherited.
+        if child.deleted_at.is_some()
+            || !crate::shell::is_listed_lineage(&child.lineage)
+            || from.thread_id != thread.id()
+            || !shell.delegated_by(from, parent_env)
+            || !seen.insert(child.id.clone())
+        {
+            continue;
+        }
+        rows.push(shell_agent(child, timeline, now_secs));
+    }
     for row in rows {
         if row.state.is_live() {
             lineage.running.push(row);
@@ -735,6 +755,39 @@ mod tests {
 
     use super::*;
     use crate::test_threads::thread;
+
+    /// A parent lists the delegated tasks the shell holds, beyond the recent slice of its
+    /// timeline; another thread's task is not its own.
+    #[test]
+    fn a_parent_lists_its_delegated_tasks_from_the_shell() {
+        let from =
+            |parent: &str| json!({"environmentId": "env-a", "threadId": parent, "title": "P"});
+        let parent = thread("parent", "p", |_| {});
+        let shell = ShellState::from_parts(
+            Vec::new(),
+            vec![
+                parent.clone(),
+                thread("sub", "p", |t| t["delegatedFrom"] = from("parent")),
+                thread("other", "p", |t| t["delegatedFrom"] = from("someone-else")),
+                // An older local child that inherited its parent's remote parent.
+                thread("nested", "p", |t| {
+                    t["delegatedFrom"] = from("parent");
+                    t["lineage"]["parentThreadId"] = json!("sub");
+                    t["lineage"]["relationshipToParent"] = json!("subagent");
+                }),
+            ],
+            Vec::new(),
+            Some(1),
+        );
+        let lineage = thread_lineage(&shell, &parent, None, 0);
+        let keys: Vec<&str> = lineage
+            .running
+            .iter()
+            .chain(&lineage.previous)
+            .map(|agent| agent.key.as_str())
+            .collect();
+        assert_eq!(keys, ["sub"]);
+    }
 
     fn link(number: i64, state: &str, draft: bool) -> Value {
         json!({

@@ -1058,7 +1058,7 @@ impl ShellState {
 
     /// [`Self::find_thread`] with the environment of the row it found. An id listed in more than
     /// one environment's older pages has one `foreign_of` entry, so the row decides.
-    fn find_thread_with_environment(
+    pub(crate) fn find_thread_with_environment(
         &self,
         thread_id: &str,
     ) -> Option<(&ThreadShell, Option<&str>)> {
@@ -1084,7 +1084,7 @@ impl ShellState {
     }
 
     /// Whether a thread of environment `env` with `from`'s thread id delegated the task.
-    fn delegated_by(
+    pub(crate) fn delegated_by(
         &self,
         from: &conn_contract::OrchestrationV2LinkedSender,
         env: Option<&str>,

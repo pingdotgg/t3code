@@ -265,6 +265,37 @@ fn a_delegated_child_the_shell_does_not_link_to_its_parent_is_still_listed(
     assert!(labels(cx, window).contains(&format!("Open thread {LOCAL_TITLE}")));
 }
 
+/// A task delegated to a linked environment that the parent's loaded timeline no longer lists
+/// is no thread-list row, and still shows under its parent's Subagents, from the linked shell.
+#[gpui_kit::test]
+fn a_linked_delegated_task_beyond_the_timeline_is_a_subagent_not_a_row(cx: &mut TestAppContext) {
+    let (window, app) = mount(cx, false, false);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            let mut mini = linked_mini_shell("/work/mini", "Mini diagnostics");
+            mini.threads[0].delegated_from = Some(
+                from_json(json!({
+                    "environmentId": "agent", "threadId": PARENT, "title": "Parent"
+                }))
+                .unwrap(),
+            );
+            app.add_linked_shell_for_test("mini", "nick", mini, cx);
+        });
+    });
+    assert!(
+        !labels(cx, window)
+            .iter()
+            .any(|l| l.contains("Mini diagnostics")),
+        "no row in the thread list"
+    );
+    click_row(cx, window, "Toggle thread details panel", MouseButton::Left);
+    click_row(cx, window, "Previous agents", MouseButton::Left);
+    assert!(
+        labels(cx, window).contains(&"Open thread Mini diagnostics".to_owned()),
+        "listed under the parent's Subagents"
+    );
+}
+
 #[gpui_kit::test]
 fn the_section_is_hidden_when_the_thread_has_no_children(cx: &mut TestAppContext) {
     let (window, _app) = mount(cx, false, false);
