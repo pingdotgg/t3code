@@ -2686,6 +2686,161 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest));
   });
 
+  // regression: #46093 a resumed native session restarts the elicitation ordinal after a server
+  // restart, so the first new question took over the pre-restart question's turn item.
+  it.live("gives a question asked after a restart its own turn item in the resumed session", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-elicitation-restart-",
+      });
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const instanceId = ProviderInstanceId.make("elicitation-restart-test");
+      const threadId = ThreadId.make("elicitation-restart-thread");
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: directory,
+      });
+      const schema = { type: "object", properties: { name: { type: "string" } } };
+      const askOnce = Effect.fnUntraced(function* (ordinal: number) {
+        const transcript = yield* decodeAcpReplayTranscript(
+          {
+            provider: driver,
+            protocol: "acp.ndjson-jsonrpc",
+            version: "1",
+            scenario: `elicitation-restart-${ordinal}`,
+            entries: [
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "initialize", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "initialize",
+                  result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+                },
+              },
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "session/new", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "session/new",
+                  result: { sessionId: "resumed-session" },
+                },
+              },
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "session/prompt", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "request",
+                  method: "elicitation/create",
+                  params: {
+                    mode: "form",
+                    sessionId: "resumed-session",
+                    message: "Your answer?",
+                    requestedSchema: schema,
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                frame: {
+                  kind: "response",
+                  method: "elicitation/create",
+                  result: { action: "accept", content: { name: "Ada" } },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "session/prompt",
+                  result: { stopReason: "end_turn" },
+                },
+              },
+              { type: "runtime_exit", status: "success" },
+            ],
+          },
+          driver,
+        );
+        const adapter = yield* makeAcpRegistryAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          settings: DROID_SETTINGS,
+          environment: {},
+          makeRuntime: makeAcpReplayRuntime({
+            transcript,
+            statusPath: path.join(directory, `status-${ordinal}.json`),
+            fileSystem,
+            scriptPath: yield* bundledReplayAgentPath,
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+          }),
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AcpRegistryCatalog)({ resolve: () => Effect.die("runtime is injected") }),
+          ),
+        );
+        const runtime = yield* adapter.openSession({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+          providerSessionId: ProviderSessionId.make(`elicitation-restart-session-${ordinal}`),
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal,
+          }),
+        );
+        const item = Option.getOrThrow(
+          yield* runtime.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+            ),
+            Stream.runHead,
+          ),
+        );
+        if (item.type !== "turn_item.updated" || item.turnItem.type !== "user_input_request")
+          return yield* Effect.die("Expected a user input question");
+        yield* runtime.respondToRuntimeRequest({
+          requestId: item.turnItem.requestId,
+          answers: { name: "Ada" },
+        });
+        yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        );
+        return item.turnItem.id;
+      });
+
+      const beforeRestart = yield* Effect.scoped(askOnce(1));
+      const afterRestart = yield* Effect.scoped(askOnce(2));
+      assert.notEqual(afterRestart, beforeRestart);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live.each(["failed", "recovered", "cancelled"] as const)(
     "projects Mistral retry notices and their %s outcome",
     (outcome) =>
