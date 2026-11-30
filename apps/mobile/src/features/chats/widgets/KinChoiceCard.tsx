@@ -5,6 +5,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, KinPersonId, KinSendTry } from "@t3tools/contracts";
 import { Image as ExpoImage } from "expo-image";
+import {
+  kinAskTapInput,
+  type KinAskButtonView,
+  type KinAskFilled,
+  type KinAskView,
+} from "@t3tools/client-runtime/kin/kinAskBlocks";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AsyncResult } from "effect/reactivity";
 import { memo, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, Pressable, TextInput, View } from "react-native";
 
@@ -36,6 +44,7 @@ import {
   kinChoiceDismissedLine,
   kinChoiceClosedLine,
   kinChoiceDismissible,
+  kinChoiceFailureNotice,
   createKinHeldPress,
   kinDeviceTimers,
   kinMailCancels,
@@ -70,9 +79,18 @@ import {
   type KinSendEditing,
 } from "@t3tools/client-runtime/kin/kinChoicePresentation";
 import {
+  createKinCardActions,
   type KinCardNotice,
   visibleKinCardStatus,
 } from "@t3tools/client-runtime/kin/kinDeferralPresentation";
+import {
+  clearKinAskFiles,
+  KinAskButtons,
+  KinAskFor,
+  KinAskInputs,
+  KinAskShows,
+  uploadKinAskFiles,
+} from "./KinAskBlocks";
 
 // A mid grey: a white logo and a black one both stand out on it, in light and dark themes.
 const IMAGE_GROUND = "#8c8c8c";
@@ -549,12 +567,18 @@ function ChoiceImage(props: {
 /** A lead's question with 2-4 answers. The owner's tap is their reply; it never approves anything. */
 export const KinChoiceCard = memo(function KinChoiceCard(props: {
   readonly choice: KinChoiceCardView;
+  /** The card as an ask; its blocks are drawn when this build knows them, and never for a mail. */
+  readonly ask?: KinAskView | null;
   readonly environmentId: EnvironmentId;
   readonly viewerPersonId: KinPersonId | null;
   /** Whether the viewer is owner-level, for a settled card's Undo; undefined until known. */
   readonly ownerLevel: boolean | undefined;
+  /** After a tap here: a card read by id gets no newer card on a chat's stream. */
+  readonly onTapped?: () => void;
 }) {
   const { choice, environmentId } = props;
+  const blocks = props.ask?.kind === "blocks" && choice.send === null ? props.ask : null;
+  const [filled, setFilled] = useState<KinAskFilled>({});
   // The shared minute tick: enough to retire an expired card, never a repaint loop.
   const nowMs = useNowMinuteMs();
   const canAct = useAtomValue(kinClient.widgetAction.permissionAtom(environmentId));
@@ -584,7 +608,12 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
       ? choice.options.find((option) => option.id === lastStatus?.optionId)
       : undefined;
 
-  const answered = kinChoiceAnswered(choice, props.viewerPersonId, sentOption?.label ?? null);
+  const sentLabel =
+    sentOption?.label ??
+    (status?.holding === true
+      ? (blocks?.buttons.find((button) => button.id === lastStatus?.optionId)?.label ?? null)
+      : null);
+  const answered = kinChoiceAnswered(choice, props.viewerPersonId, sentLabel);
   const editable =
     answered === null && pending === null && kinSendEditOffered(choice, phase, canAct && canEdit);
   const shownEdit = kinSendEditShown(editing, editable) ? editing : null;
@@ -674,6 +703,67 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
     ]);
   };
 
+  /** An ask's submit sends what its fields hold, files uploaded first; its other buttons are options. */
+  const tapAsk = async (
+    view: Extract<KinAskView, { kind: "blocks" }>,
+    button: KinAskButtonView,
+  ) => {
+    if (button.does !== "submit") {
+      await press(button.id);
+      props.onTapped?.();
+      return;
+    }
+    if (pending !== null) return;
+    const revision = choice.revision;
+    const where = { ask: view.ask, environmentId, orgId: choice.orgId, widgetId: choice.widgetId };
+    setPending(button.id);
+    setLastStatus(null);
+    const files = await uploadKinAskFiles(where);
+    if (!files.ok) {
+      setPending(null);
+      setLastStatus({
+        revision,
+        optionId: button.id,
+        notice: { kind: "error", text: files.text },
+        holding: false,
+      });
+      return;
+    }
+    const outcome = await createKinCardActions<KinChoiceCardView, string>({
+      newId: uuidv4,
+      toInput: (card, buttonId, id) =>
+        kinAskTapInput(
+          card,
+          view,
+          view.buttons.find((one) => one.id === buttonId) ?? button,
+          { ...filled, ...files.filled },
+          id,
+        ),
+      failureNotice: kinChoiceFailureNotice,
+      post: async (input) => {
+        const result = await post({ environmentId, input });
+        return AsyncResult.isFailure(result)
+          ? { ok: false, cause: squashAtomCommandFailure(result) }
+          : { ok: true };
+      },
+    })(choice, button.id);
+    setPending(null);
+    if (outcome.status === "ignored") return;
+    setLastStatus(
+      outcome.status === "failed"
+        ? {
+            revision,
+            optionId: button.id,
+            notice: outcome.notice,
+            holding: false,
+            ...(outcome.behind === true ? { behind: true } : {}),
+          }
+        : { revision, optionId: button.id, notice: null, holding: true },
+    );
+    if (outcome.status !== "failed") clearKinAskFiles(where);
+    props.onTapped?.();
+  };
+
   const fromPicker =
     choice.send !== null &&
     phase === "open" &&
@@ -701,6 +791,8 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
       </Text>
     );
   const notice = noticeLine(status?.notice);
+  // An open ask's status sits under its buttons; a settled one's after what became of it.
+  const openAsk = blocks !== null && answered === null && phase !== "expired" && canAct;
   const undoOffer = kinChoiceUndoOffer(
     choice,
     { ownerLevel: props.ownerLevel, canAct },
@@ -748,6 +840,14 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
         })}
         className="gap-1.5"
       >
+        {blocks === null ? null : (
+          <KinAskFor
+            addressedTo={blocks.addressedTo}
+            environmentId={environmentId}
+            orgId={choice.orgId}
+            viewerPersonId={props.viewerPersonId}
+          />
+        )}
         {choice.askedBy === null ? null : (
           <Text textRole="footnote" className="text-foreground-secondary">
             {choice.askedBy}
@@ -758,7 +858,9 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
           textRole="headline"
           className="font-t3-bold text-foreground"
         />
-        {choice.send !== null && shownEdit !== null ? (
+        {blocks !== null ? (
+          <KinAskShows show={blocks.show} />
+        ) : choice.send !== null && shownEdit !== null ? (
           <SendEditor
             send={choice.send}
             draft={shownEdit.draft}
@@ -862,6 +964,46 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
             }}
           />
         </View>
+      ) : blocks !== null ? (
+        <>
+          {notice}
+          {status?.behind === true ? null : (
+            <>
+              <KinAskInputs
+                ask={blocks.ask}
+                filled={filled}
+                disabled={pending !== null || !blocks.mayTap}
+                environmentId={environmentId}
+                orgId={choice.orgId}
+                widgetId={choice.widgetId}
+                onFill={(id, value) => setFilled((current) => ({ ...current, [id]: value }))}
+              />
+              <KinAskButtons
+                buttons={blocks.buttons}
+                pending={pending}
+                disabled={false}
+                onTap={(button) => void tapAsk(blocks, button)}
+              />
+            </>
+          )}
+          {blocks.status === null ? null : (
+            <Text textRole="footnote" className="text-foreground-muted">
+              {blocks.status}
+            </Text>
+          )}
+          {dismissible ? (
+            <View className="flex-row">
+              <Button
+                label={KIN_CHOICE_DISMISS_COPY.dismiss}
+                accessibilityLabel={KIN_CHOICE_DISMISS_COPY.dismissName}
+                tone="text"
+                loading={dismissing}
+                disabled={pending !== null && !dismissing}
+                onPress={() => void dismiss()}
+              />
+            </View>
+          ) : null}
+        </>
       ) : (
         <>
           {notice}
@@ -918,6 +1060,11 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
       {decided === null ? null : (
         <Text textRole="footnote" className="text-foreground-muted">
           {decided}
+        </Text>
+      )}
+      {blocks?.status == null || openAsk ? null : (
+        <Text textRole="footnote" className="text-foreground-muted">
+          {blocks.status}
         </Text>
       )}
       {undoOffer === null ? null : (
