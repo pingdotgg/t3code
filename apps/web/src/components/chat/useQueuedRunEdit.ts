@@ -420,11 +420,7 @@ export function useQueuedRunEdit(input: {
       toastManager.add({
         type: "warning",
         title: m(msg("Could not cancel the original queued message")),
-        description: m(
-          msg(
-            "Your edit is in the stash. The original message may still be sent or may have already started.",
-          ),
-        ),
+        description: m(msg("The original message may still be sent or may have already started.")),
       });
     }
   });
