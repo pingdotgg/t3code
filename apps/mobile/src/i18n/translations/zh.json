@@ -4896,7 +4896,7 @@
   "c6339e4d34ec73c1": "显示完整的 Pi 状态",
   "18c6460bce3132af": "打开智能体，{agents}",
   "5e3c9bba8874ee07": "打开此轮次的子智能体",
-  "033b171a794d21df": "{count, plural, other {打开队列，{count} 条消息}}",
+  "ef04b61d1fb828c5": "{count, plural, other {打开队列，{count} 条消息}}",
   "8b860386e64fd37e": "打开排队消息，可立即发送、编辑或移除",
   "9d95dabc4cf982ea": "{count, plural, other {{count} 条已排队}}",
   "9073907c0a93baa1": "滚动到底部",
