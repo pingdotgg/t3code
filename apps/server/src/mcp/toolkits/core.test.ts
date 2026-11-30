@@ -992,7 +992,12 @@ it.effect("search names the calling thread, so an agent can tell its own match a
     const fromThread = yield* search(scope);
     expect(fromThread.structuredContent).toMatchObject({
       currentThreadId: threadId,
-      matches: [{ threadId }, { threadId: "earlier-thread" }],
+      matches: [
+        { threadId },
+        { threadId: "earlier-thread" },
+        // fork: fleet-search. A picker answer keeps its author and time on the wire.
+        { source: "picker", author: "user", messageCreatedAt: "2026-11-27T00:09:00.000Z" },
+      ],
     });
 
     const fromClient = yield* search(clientScope("auto"));
@@ -1012,14 +1017,26 @@ it.effect("search names the calling thread, so an agent can tell its own match a
           Layer.mock(ThreadSearch.ThreadSearch)({
             searchThreads: () =>
               Effect.succeed({
-                matches: [threadId, ThreadId.make("earlier-thread")].map((id) => ({
-                  threadId: id,
-                  projectId: ProjectId.make("project:mcp-test"),
-                  title: "Release notes",
-                  source: "title" as const,
-                  snippet: "",
-                  messageCreatedAt: null,
-                })),
+                matches: [
+                  ...[threadId, ThreadId.make("earlier-thread")].map((id) => ({
+                    threadId: id,
+                    projectId: ProjectId.make("project:mcp-test"),
+                    title: "Release notes",
+                    source: "title" as const,
+                    snippet: "",
+                    messageCreatedAt: null,
+                  })),
+                  // fork: fleet-search
+                  {
+                    threadId: ThreadId.make("picker-thread"),
+                    projectId: ProjectId.make("project:mcp-test"),
+                    title: "Release bot",
+                    source: "picker" as const,
+                    author: "user" as const,
+                    snippet: "Ship the release notes? Yes",
+                    messageCreatedAt: "2026-11-27T00:09:00.000Z",
+                  },
+                ],
               }),
           }),
         ),
