@@ -21,6 +21,28 @@ export interface Release {
   assets: ReleaseAsset[];
 }
 
+type ReleaseAssetLink = Pick<HTMLAnchorElement, "dataset" | "setAttribute" | "removeAttribute">;
+
+export function updateReleaseAssetLinks(
+  links: Iterable<ReleaseAssetLink>,
+  assets: readonly ReleaseAsset[] = [],
+  fallback?: string,
+) {
+  for (const link of links) {
+    const asset = link.dataset.asset;
+    const url = asset
+      ? (assets.find((entry) => entry.name.endsWith(`-${asset}`))?.browser_download_url ?? fallback)
+      : undefined;
+    if (url) {
+      link.setAttribute("href", url);
+      link.removeAttribute("aria-disabled");
+    } else {
+      link.removeAttribute("href");
+      link.setAttribute("aria-disabled", "true");
+    }
+  }
+}
+
 function cacheKey(channel: ReleaseChannel) {
   return `${GITHUB_REPOSITORY}-${channel}-release`;
 }

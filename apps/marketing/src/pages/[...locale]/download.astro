@@ -72,20 +72,25 @@ const imageProps = {
           <h2 class="platform-name">macOS</h2>
         </div>
         <div class="download-cards">
-          <a class="download-card" data-asset="arm64.dmg" href={RELEASES_URL}>
+          <a class="download-card" data-asset="arm64.dmg" role="link" aria-disabled="true">
             <span class="card-icon">
               <Image class="card-icon--stable" src={iconStable} width={28} height={28} loading="lazy" {...imageProps} />
               <Image class="card-icon--nightly" src={iconNightly} width={28} height={28} loading="lazy" {...imageProps} />
             </span>
             <span class="card-text">
               <span class="card-arch">Apple Silicon (arm64)</span>
-              <span class="card-format">.dmg</span>
+              <span class="card-format">.dmg<span class="asset-unavailable"> · {t.unavailable}</span></span>
             </span>
           </a>
         </div>
         <p class="intel-note">
           {templateParts(t.intelNote).map((part) =>
-            typeof part === "string" ? part : <a data-asset="x64.dmg" href={RELEASES_URL}>{t.intelLink}</a>,
+            typeof part === "string" ? part : (
+              <a data-asset="x64.dmg" role="link" aria-disabled="true">
+                <span class="asset-available">{t.intelLink}</span>
+                <span class="asset-unavailable">{t.unavailable}</span>
+              </a>
+            ),
           )}
         </p>
       </section>
@@ -96,14 +101,14 @@ const imageProps = {
           <h2 class="platform-name">Windows</h2>
         </div>
         <div class="download-cards">
-          <a class="download-card" data-asset="x64.exe" href={RELEASES_URL}>
+          <a class="download-card" data-asset="x64.exe" role="link" aria-disabled="true">
             <span class="card-icon">
               <Image class="card-icon--stable" src={iconStable} width={28} height={28} loading="lazy" {...imageProps} />
               <Image class="card-icon--nightly" src={iconNightly} width={28} height={28} loading="lazy" {...imageProps} />
             </span>
             <span class="card-text">
               <span class="card-arch">Windows 10, 11</span>
-              <span class="card-format">.exe</span>
+              <span class="card-format">.exe<span class="asset-unavailable"> · {t.unavailable}</span></span>
             </span>
           </a>
         </div>
@@ -115,32 +120,35 @@ const imageProps = {
           <h2 class="platform-name">Linux</h2>
         </div>
         <div class="download-cards">
-          <a class="download-card" data-asset="amd64.deb" href={RELEASES_URL}>
+          <a class="download-card" data-asset="amd64.deb" role="link" aria-disabled="true">
             <span class="card-icon">
               <Image class="card-icon--stable" src={iconStable} width={28} height={28} loading="lazy" {...imageProps} />
               <Image class="card-icon--nightly" src={iconNightly} width={28} height={28} loading="lazy" {...imageProps} />
             </span>
             <span class="card-text">
               <span class="card-arch">Debian, Ubuntu</span>
-              <span class="card-format">.deb</span>
+              <span class="card-format">.deb<span class="asset-unavailable"> · {t.unavailable}</span></span>
             </span>
           </a>
-          <a class="download-card" data-asset="x86_64.AppImage" href={RELEASES_URL}>
+          <a class="download-card" data-asset="x86_64.AppImage" role="link" aria-disabled="true">
             <span class="card-icon">
               <Image class="card-icon--stable" src={iconStable} width={28} height={28} loading="lazy" {...imageProps} />
               <Image class="card-icon--nightly" src={iconNightly} width={28} height={28} loading="lazy" {...imageProps} />
             </span>
             <span class="card-text">
               <span class="card-arch">x86_64</span>
-              <span class="card-format">AppImage</span>
+              <span class="card-format">AppImage<span class="asset-unavailable"> · {t.unavailable}</span></span>
             </span>
           </a>
         </div>
         <p class="intel-note">
           {templateParts(t.armNote).map((part) =>
             typeof part === "string" ? part
-            : part.key === "deb" ? <a data-asset="arm64.deb" href={RELEASES_URL}>.deb</a>
-            : <a data-asset="arm64.AppImage" href={RELEASES_URL}>AppImage</a>,
+            : (
+              <a data-asset={part.key === "deb" ? "arm64.deb" : "arm64.AppImage"} role="link" aria-disabled="true">
+                {part.key === "deb" ? ".deb" : "AppImage"}<span class="asset-unavailable"> ({t.unavailable})</span>
+              </a>
+            ),
           )}
         </p>
       </section>
@@ -195,7 +203,7 @@ const imageProps = {
 </Layout>
 
 <script>
-  import { fetchLatestRelease, RELEASES_URL, NIGHTLY_RELEASES_URL, type ReleaseChannel } from "../../lib/releases";
+  import { fetchLatestRelease, RELEASES_URL, NIGHTLY_RELEASES_URL, updateReleaseAssetLinks, type ReleaseChannel } from "../../lib/releases";
 
   const page = document.getElementById("download-page")!;
   const versionLabel = document.getElementById("version-label")!;
@@ -226,9 +234,7 @@ const imageProps = {
     releasesPageLink.href = fallback;
     changelogLink.href = fallback;
     versionLabel.textContent = "\u00a0";
-    cards.forEach((card) => {
-      card.href = fallback;
-    });
+    updateReleaseAssetLinks(cards);
 
     try {
       const release = await fetchLatestRelease(channel);
@@ -240,12 +246,11 @@ const imageProps = {
           ? page.dataset.builtAgo!.replace("{age}", relativeAge(release.published_at))
           : release.tag_name;
       if (release.html_url) changelogLink.href = release.html_url;
-      cards.forEach((card) => {
-        const match = (release.assets ?? []).find((a) => a.name.endsWith(`-${card.dataset.asset}`));
-        card.href = match?.browser_download_url ?? fallback;
-      });
+      updateReleaseAssetLinks(cards, release.assets);
     } catch {
-      if (page.dataset.channel === channel) versionLabel.textContent = page.dataset.releasesFallback!;
+      if (page.dataset.channel !== channel) return;
+      versionLabel.textContent = page.dataset.releasesFallback!;
+      updateReleaseAssetLinks(cards, undefined, fallback);
     }
   }
 
@@ -514,22 +519,22 @@ const imageProps = {
     transition: background 0.45s ease, border-color 0.45s ease, transform 0.2s ease;
   }
 
-  .download-card:hover {
+  .download-card[href]:hover {
     background: rgba(255, 255, 255, 0.06);
     border-color: rgba(255, 255, 255, 0.15);
     transform: translateY(-1px);
   }
 
-  .download-card:active {
+  .download-card[href]:active {
     transform: translateY(0);
   }
 
-  .download-page[data-channel="nightly"] .download-card[data-asset] {
+  .download-page[data-channel="nightly"] .download-card[data-asset][href] {
     border-color: rgba(105, 111, 234, 0.4);
     background: linear-gradient(135deg, rgba(81, 101, 216, 0.1), rgba(168, 91, 234, 0.06));
   }
 
-  .download-page[data-channel="nightly"] .download-card[data-asset]:hover {
+  .download-page[data-channel="nightly"] .download-card[data-asset][href]:hover {
     border-color: rgba(105, 111, 234, 0.7);
   }
 
@@ -566,7 +571,16 @@ const imageProps = {
     color: var(--fg-dim);
   }
 
-  .intel-note a,
+  [data-asset][aria-disabled="true"] .asset-available,
+  [data-asset][href] .asset-unavailable {
+    display: none;
+  }
+
+  .download-card[aria-disabled="true"] {
+    color: var(--fg-muted);
+  }
+
+  .intel-note a[href],
   .releases-link a {
     color: var(--fg-muted);
     text-decoration: underline;
@@ -575,7 +589,7 @@ const imageProps = {
     transition: color 0.3s ease, text-decoration-color 0.3s ease;
   }
 
-  .intel-note a:hover,
+  .intel-note a[href]:hover,
   .releases-link a:hover {
     color: var(--fg);
     text-decoration-color: var(--fg);
