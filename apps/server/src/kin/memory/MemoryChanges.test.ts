@@ -64,6 +64,7 @@ it.effect.each([
   "reusable dev token child",
   "migration owner device",
   "migration co-owner device",
+  "unmarked co-owner device",
   "removed teammate",
   "co-owner client",
   "teammate client",
@@ -83,7 +84,8 @@ it.effect.each([
     const { orgId } = owner;
     const sql = yield* SqlClient.SqlClient;
     const phone = kind === "renewed owner phone";
-    const coOwner = kind === "co-owner client" || kind === "migration co-owner device";
+    const unmarked = kind === "unmarked co-owner device";
+    const coOwner = kind === "co-owner client" || kind === "migration co-owner device" || unmarked;
     const dev = kind === "reusable dev token" || kind === "reusable dev token child";
     const migration = kind === "migration owner device" || kind === "migration co-owner device";
     const teammate = coOwner || kind === "teammate client" || kind === "removed teammate";
@@ -175,15 +177,26 @@ it.effect.each([
       text: "New rules.",
       revision: null,
     });
-    if (kind === "owner client" || phone || kind === "owner desktop" || (coOwner && !migration)) {
+    if (
+      kind === "owner client" ||
+      phone ||
+      kind === "owner desktop" ||
+      (coOwner && !migration && !unmarked)
+    ) {
       assert.deepStrictEqual(yield* read, book);
       const saved = yield* save;
       assert.strictEqual(saved.text, "New rules.");
       if (coOwner) assert.strictEqual(saved.changedBy, "Fern Cove");
       assert.strictEqual(writes, 1);
-    } else if (migration || dev) {
+    } else if (migration || dev || unmarked) {
       for (const error of [yield* read.pipe(Effect.flip), yield* save.pipe(Effect.flip)]) {
-        if (migration) {
+        if (coOwner) {
+          assert.strictEqual(error._tag, "KinMemoryRulesPairAgain");
+          assert.strictEqual(
+            error.message,
+            "This device was linked before Kin recorded how devices join, so it can't open standing rules. Link it again with a new link. The owner can send you one.",
+          );
+        } else if (migration) {
           assert.strictEqual(error._tag, "KinMemoryRulesPairAgain");
           assert.strictEqual(
             error.message,

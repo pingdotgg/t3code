@@ -155,7 +155,7 @@ const ownersReview = Effect.fn("KinStatements.ownersReview")(function* (
   if (!(yield* mayActForAgentOwner(input.orgId, personId, agentOwner)))
     return yield* new KinChatError({
       reason: "not_allowed",
-      message: `You can't ${what} for this agent.`,
+      message: `Only this agent's owner can ${what}.`,
     });
   const review = stored.reviewJson === null ? undefined : reviewOf(stored.reviewJson);
   if (stored.status !== "read" || review === undefined || stored.reviewHash !== input.hash)
@@ -852,7 +852,7 @@ export const undoStatement = Effect.fn("KinStatements.undo")(function* (input: {
       )
         return yield* new KinChatError({
           reason: "not_allowed",
-          message: "You can't undo this statement for this agent.",
+          message: "Only this agent's owner can undo this statement.",
         });
       const writer: Writer = {
         actor: { _tag: "person", personId: input.personId },

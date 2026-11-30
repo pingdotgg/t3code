@@ -1,4 +1,5 @@
 import {
+  AuthKinChatScope,
   KIN_MEMORY_CHANGES_CARD,
   KinChatError,
   KinChatId,
@@ -311,20 +312,27 @@ const make = Effect.gen(function* () {
       WHERE s.session_id = ${session.sessionId} AND s.subject = ${session.subject}
         AND s.method = ${session.method} AND s.revoked_at IS NULL AND s.expires_at > ${now}
         AND p.removed_at IS NULL`.pipe(Effect.mapError(() => rulesNotAllowed));
-      if (person?.admitted !== 1)
+      if (person?.admitted !== 1) {
+        // A Kin link's session: only accepting a link records it, so an older one has no row.
+        if (session.scopes.includes(AuthKinChatScope))
+          return yield* new KinMemoryRulesPairAgain({
+            message:
+              "This device was linked before Kin recorded how devices join, so it can't open standing rules. Link it again with a new link. The owner can send you one.",
+          });
         return yield* person?.via === "migration"
           ? new KinMemoryRulesPairAgain({
               message:
                 "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.",
             })
           : rulesNotAllowed;
+      }
       return person.name;
     },
     (check) =>
       NodeSqliteClient.readOnly(
         sql.withTransaction(check).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
-          Effect.catchTag("SqlError", () => Effect.fail(rulesNotAllowed)),
+          Effect.catchTags({ SqlError: () => Effect.fail(rulesNotAllowed) }),
         ),
       ),
   );
