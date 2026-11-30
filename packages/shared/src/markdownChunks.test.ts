@@ -465,6 +465,23 @@ describe("splitMarkdown", () => {
   );
 
   it.each([
+    ["an outdented empty marker", "1. x\n  -\n\n   ```\n\n[release]: /wrong", ""],
+    [
+      "an intermediate same-line item",
+      "- - - x\n    ```\n\n  [release]: /right",
+      "[release]: /right",
+    ],
+    [
+      "a deeper marker indented relative to its parent",
+      "- outer\n  - inner\n      - deep\n        ```\n        code\n[release]: /right",
+      "[release]: /right",
+    ],
+  ])("shares only real definitions when a fence follows %s", (_, body, definitions) => {
+    const split = splitMarkdown(`[Notes][release]\n\n# Sample\n\n${body}`, 1);
+    expect(split.definitions).toBe(definitions);
+  });
+
+  it.each([
     ["nested markers on one line", "- - ```\n    code\n    ```"],
     ["a line of many nested markers", "- ".repeat(70_000) + "x"],
     ["a heading in a list item", "- # Heading\n  2. Item\n     ```\n     code\n        ```"],
