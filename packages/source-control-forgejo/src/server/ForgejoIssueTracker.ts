@@ -87,6 +87,15 @@ function parsePage(cursor: string | undefined): number | null {
   return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
 }
 
+/** An issue-list cursor is `page:rows-before-it`; a bare page is from before rows were counted. */
+function parseIssuesCursor(cursor: string | undefined) {
+  if (cursor === undefined) return { page: 1, seen: 0 };
+  const match = /^([1-9]\d{0,6})(?::(\d{1,9}))?$/.exec(cursor);
+  if (match === null) return null;
+  const page = Number(match[1]);
+  return { page, seen: match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]) };
+}
+
 function reasonFor(error: ForgejoCli.ForgejoCliError): IssueTrackerError["reason"] {
   switch (error.reason) {
     case "missing-cli":
@@ -436,8 +445,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       getViewer: (input) => getViewer({ ...input, scope: "" }, "getViewer"),
 
       listIssues: Effect.fn("ForgejoIssueTracker.listIssues")(function* (input) {
-        const page = parsePage(input.cursor);
-        if (page === null) {
+        const cursor = parseIssuesCursor(input.cursor);
+        if (cursor === null) {
           return yield* refused("listIssues", "The cursor was not one Forgejo handed out.");
         }
         const params = new URLSearchParams({
@@ -462,8 +471,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           input,
           "listIssues",
           `${repoPath(input.scope)}/issues?${params}`,
-          page,
+          cursor.page,
           ForgejoIssue,
+          { seen: cursor.seen },
         );
         return {
           items: rows
@@ -475,7 +485,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 (alsoAssignedTo === null ||
                   issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
             ),
-          nextCursor,
+          nextCursor: nextCursor === null ? null : `${nextCursor}:${cursor.seen + rows.length}`,
         };
       }),
 
