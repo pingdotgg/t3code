@@ -493,12 +493,10 @@ export function ComposerPinnedModelsRow(props: {
     >
       <SortableContext items={sortableIds} strategy={rectSortingStrategy}>
         <div
-          ref={observePinnedModelsRowWrap}
+          ref={inline ? observePinnedModelsRowWrap : undefined}
           data-chat-model-pins="true"
           className={cn(
-            inline
-              ? "flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1.5 in-data-[pinned-models-wrapped=true]:justify-center sm:min-h-8"
-              : "flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1.5 px-2 pb-1.5 sm:min-h-8",
+            "flex min-h-9 min-w-0 flex-wrap items-center justify-start gap-1.5 sm:min-h-8",
             props.className,
           )}
         >

@@ -494,10 +494,10 @@ describe("resolveComposerBottomRowMode", () => {
     override: null,
   } as const;
 
-  it("defaults to pins on a new thread when pins are available", () => {
+  it("defaults to showing both custom controls and pinned models on a new thread when pins are available", () => {
     expect(resolveComposerBottomRowMode(base)).toStrictEqual({
       canUsePinMode: true,
-      mode: "pins",
+      mode: "both",
     });
   });
 
@@ -589,13 +589,23 @@ describe("applyPinnedModelToDraft", () => {
 describe("resolveVisiblePinnedModels", () => {
   const codexId = ProviderInstanceId.make("codex");
   const missingId = ProviderInstanceId.make("missing");
+  const codexModels = [
+    { slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null },
+    { slug: "gpt-5-mini", name: "GPT-5 Mini", isCustom: false, capabilities: null },
+  ];
   const providerInstanceEntries = [
     {
       instanceId: codexId,
       driverKind: PROVIDER,
       displayName: "Codex",
+      enabled: true,
+      installed: true,
+      status: "ready" as const,
+      isDefault: true,
+      isAvailable: true,
+      models: codexModels,
       snapshot: {
-        provider: PROVIDER,
+        driver: PROVIDER,
         instanceId: codexId,
         displayName: "Codex",
         enabled: true,
@@ -604,10 +614,7 @@ describe("resolveVisiblePinnedModels", () => {
         status: "ready" as const,
         auth: { status: "authenticated" as const },
         checkedAt: "2026-01-01T00:00:00.000Z",
-        models: [
-          { slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: {} },
-          { slug: "gpt-5-mini", name: "GPT-5 Mini", isCustom: false, capabilities: {} },
-        ],
+        models: codexModels,
         slashCommands: [],
         skills: [],
       },

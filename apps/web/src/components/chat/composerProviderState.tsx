@@ -223,7 +223,7 @@ export function applyPinnedModelToDraft(input: {
   });
 }
 
-export type ComposerBottomRowMode = "pins" | "custom";
+export type ComposerBottomRowMode = "both" | "pins" | "custom";
 
 export interface ComposerBottomRowModeInput {
   readonly hasPinnedModels: boolean;
@@ -232,7 +232,7 @@ export interface ComposerBottomRowModeInput {
   readonly threadStarted: boolean;
   readonly isTurnRunning: boolean;
   readonly isEditingQueuedMessage: boolean;
-  readonly override: ComposerBottomRowMode | null;
+  readonly override: Exclude<ComposerBottomRowMode, "both"> | null;
 }
 
 export function resolveComposerBottomRowMode(input: ComposerBottomRowModeInput): {
@@ -246,10 +246,10 @@ export function resolveComposerBottomRowMode(input: ComposerBottomRowModeInput):
   if (input.override !== null) {
     return { canUsePinMode: true, mode: input.override };
   }
-  const defaultToPinMode =
+  const showBothByDefault =
     !input.threadStarted && !input.isTurnRunning && !input.isEditingQueuedMessage;
   return {
     canUsePinMode: true,
-    mode: defaultToPinMode ? "pins" : "custom",
+    mode: showBothByDefault ? "both" : "custom",
   };
 }
