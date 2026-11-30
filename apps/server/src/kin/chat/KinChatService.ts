@@ -421,6 +421,13 @@ export class KinChatService extends Context.Service<
       readonly title: string;
       readonly model: string | null;
     }) => Effect.Effect<KinWidget, ServiceError, OrchestratorV2 | ServerEnvironment>;
+    readonly reviseChoice: (input: {
+      readonly orgId: KinOrgId;
+      readonly widgetId: KinWidgetId;
+      readonly expectedRevision: number;
+      readonly state: Pick<KinChoiceCardState, "question" | "detail" | "options">;
+      readonly rebind: (widget: KinWidget) => Effect.Effect<void, SqlError.SqlError>;
+    }) => Effect.Effect<KinWidget, ServiceError>;
     /**
      * Server-only: closes an unanswered choice card, as replaced by a newer one for the same
      * thing, or with `outcome` saying what became of it (an open question's default taken).
@@ -4232,6 +4239,34 @@ const make = Effect.gen(function* () {
       yield* sql.afterCommit(cards.track(widget));
       return widget;
     }, transaction),
+    reviseChoice: Effect.fn("KinChatService.reviseChoice")(function* (input) {
+      const existing = yield* requireRecord(repo.getWidget(input));
+      if (existing.type !== "choice") return yield* invalidState;
+      const card = yield* decodeChoiceCard(existing.state).pipe(
+        Effect.mapError(() => invalidState),
+      );
+      if (
+        existing.revision !== input.expectedRevision ||
+        existing.closedAt !== null ||
+        card.answer !== null
+      )
+        return yield* new KinChatError({
+          reason: "widget_changed",
+          message: "This card changed or was answered. Look at it again.",
+        });
+      const widget = yield* repo.updateWidget({
+        ...existing,
+        audience: "chat",
+        state: yield* validateState("choice", { ...card, ...input.state }),
+        expectedRevision: input.expectedRevision,
+        updatedAt: yield* now,
+      });
+      yield* input
+        .rebind(widget)
+        .pipe(Effect.mapError(toPersistenceSqlError("KinChatService.reviseChoice")));
+      yield* sql.afterCommit(hub.publish({ type: "widget.updated", orgId: input.orgId, widget }));
+      return widget;
+    }, transaction),
     closeReplaced: Effect.fn("KinChatService.closeReplaced")(function* (input) {
       const existing = yield* repo.getWidget(input);
       if (Option.isNone(existing) || existing.value.type !== "choice") return;
@@ -4262,7 +4297,7 @@ const make = Effect.gen(function* () {
         updatedAt: at,
       });
       for (const item of yield* repo.waitingForWidget(widget)) yield* resolve(item, "closed");
-      yield* hub.publish({ type: "widget.updated", orgId: input.orgId, widget });
+      yield* sql.afterCommit(hub.publish({ type: "widget.updated", orgId: input.orgId, widget }));
     }, transaction),
     reopenClosed: Effect.fn("KinChatService.reopenClosed")(function* (input) {
       const existing = yield* repo.getWidget(input);
