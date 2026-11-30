@@ -326,7 +326,9 @@ export function openCodeToolTurnItem(
           ? {}
           : {
               results: [
-                ...(parseGrepOutput(output, searchRoot) ?? [
+                ...((tool.name.toLowerCase().includes("glob")
+                  ? undefined
+                  : parseGrepOutput(output, searchRoot)) ?? [
                   { fileName: searchRoot, preview: searchPreview(output) },
                 ]),
               ],
