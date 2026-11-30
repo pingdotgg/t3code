@@ -257,7 +257,7 @@ export function ImageAnnotationOverlay({
     onStatusChange({ blocksNavigation: true, saving });
   };
 
-  // Pointer moves paint straight into the SVG without re-rendering React.
+  // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const active = activeStrokeRef.current;
     if (!active || active.pointerId !== event.pointerId) return;
