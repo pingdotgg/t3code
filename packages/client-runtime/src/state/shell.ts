@@ -446,11 +446,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       readonly [OrchestrationV2SubscribeShellInput, OrchestrationV2ShellStreamItem]
     >,
   ) {
-    // A wakeup can replace a request on the same session while its completion is buffered.
+    // Read under the lock: items buffered across a request change, even on the same session,
+    // must not land on the rows the next request loaded.
     const subscription = yield* Ref.get(activeSubscription);
-    if (subscription === null) return;
-    const items = entries.flatMap(([input, item]) => (input === subscription.input ? [item] : []));
-    if (items.length > 0) yield* applyLocked(items, subscription.identity);
+    yield* applyLocked(
+      entries.flatMap(([input, item]) => (input === subscription?.input ? [item] : [])),
+      subscription?.identity ?? null,
+    );
   }, snapshotWriteLock.withPermit);
 
   const stateScope = yield* Effect.scope;
