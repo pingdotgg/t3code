@@ -106,6 +106,7 @@ function revealThreadFindMatch(
     // Activity can insert rows during LegendList layout; retarget pending jumps.
     const request = { key: matchKey, rowIndex, entries };
     state.positioning = request;
+
     void list
       .scrollToIndex({
         index: rowIndex,
