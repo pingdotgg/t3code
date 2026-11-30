@@ -1,7 +1,7 @@
 /*
  * A live agent face (KinAgentFace.tsx). Transform and opacity only, on plain elements, so the
  * compositor plays every frame: blobatar's own motion.css animates SVG internals and custom
- * properties, which repaint on the main thread, so it is not loaded. `observeVisibleAnimation`
+ * properties, which repaint on the main thread, so it is not loaded. `useFaceRunning` in the component
  * sets the play state: paused off screen, in a hidden tab and under reduced motion.
  */
 [data-kin-face-body] {
