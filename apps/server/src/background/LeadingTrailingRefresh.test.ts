@@ -131,7 +131,7 @@ it.effect("does not cancel shared work when one caller is interrupted", () =>
   }),
 );
 
-it.effect("interrupts admitted requests when the owning scope closes before work starts", () =>
+it.effect("interrupts requests made after the owning scope closes", () =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     let reads = 0;
@@ -143,6 +143,23 @@ it.effect("interrupts admitted requests when the owning scope closes before work
     const second = yield* worker.enqueue("repo");
     expect(Exit.isFailure(yield* Effect.exit(Deferred.await(first)))).toBe(true);
     expect(Exit.isFailure(yield* Effect.exit(Deferred.await(second)))).toBe(true);
+    expect(reads).toBe(0);
+  }),
+);
+
+it.effect("interrupts a request admitted before its worker starts", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    let reads = 0;
+    const worker = yield* LeadingTrailingRefresh.make(scope, (_key: string) =>
+      Effect.sync(() => ++reads),
+    );
+    const first = yield* worker.enqueue("repo");
+    // The fork is scheduled, but has not run while this fiber is executing.
+    expect(reads).toBe(0);
+    yield* Scope.close(scope, Exit.void);
+    expect(yield* Deferred.isDone(first)).toBe(true);
+    expect(Exit.isFailure(yield* Effect.exit(Deferred.await(first)))).toBe(true);
     expect(reads).toBe(0);
   }),
 );
