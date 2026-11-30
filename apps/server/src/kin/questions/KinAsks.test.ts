@@ -23,7 +23,7 @@ import { wakeEvent } from "../lead/ChatWake.ts";
 import { DAY_MS } from "../durations.ts";
 import { laneFor } from "../reply/replyLane.ts";
 import type { CardDraw, PaymentPlan } from "../widgets/cardPlans.ts";
-import { askTurnText, confinedAskClose, inheritAskPrivacy } from "./KinAsks.ts";
+import { askTurnText, inheritAskPrivacy } from "./KinAsks.ts";
 
 import {
   agentId,
@@ -221,7 +221,7 @@ it.effect("in a task's turn, asking Rhea leaves Meera's separate ask open", () =
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("a confined ask cannot replace a card in another chat", () =>
+it.effect("a confined ask replaces only a card in its own chat, as if no other existed", () =>
   Effect.gen(function* () {
     const { chat, direct } = yield* seed();
     const lead = yield* askTurn("Plan the Juniper move", direct.chatId, rhea);
@@ -240,29 +240,18 @@ it.effect("a confined ask cannot replace a card in another chat", () =>
       about: ["JUNIPER-2"],
     });
     yield* markOutside(lead, "connection:mail");
-    const refusal = yield* call({
+    // Meera's card about JUNIPER-1 is in a chat this turn can't read: it neither refuses the ask
+    // nor is replaced. The card here about JUNIPER-2 is.
+    const confirmed = yield* call({
       question: "Is the Juniper move confirmed?",
       answers,
       about: ["JUNIPER-1", "JUNIPER-2"],
-    }).pipe(Effect.result);
-    assert.strictEqual(refusal._tag, "Failure");
-    if (refusal._tag === "Failure")
-      assert.strictEqual(
-        refusal.failure.message,
-        "This turn read outside text, so close only an ask in this chat.",
-      );
-    assert.isNull((yield* chat.readAsk([meera], away.askId)).widget.closedAt);
-    assert.isNull((yield* chat.readAsk([rhea], here.askId)).widget.closedAt);
-
-    const newer = yield* call({
-      question: "Can we load today?",
-      answers,
-      about: ["JUNIPER-2"],
     });
+    assert.isNull((yield* chat.readAsk([meera], away.askId)).widget.closedAt);
     const oldCard = decode((yield* chat.readAsk([rhea], here.askId)).widget.state);
     assert.strictEqual(
       oldCard.replacedBy?.widgetId,
-      (yield* chat.readAsk([rhea], newer.askId)).widget.widgetId,
+      (yield* chat.readAsk([rhea], confirmed.askId)).widget.widgetId,
     );
   }).pipe(Effect.provide(layer)),
 );
@@ -852,7 +841,15 @@ const taskTurn = Effect.fn("test.taskTurn")(function* (id: string) {
 it.effect("a confined task turn can still ask its own person", () =>
   Effect.gen(function* () {
     const answers = [{ label: "Yes" }, { label: "No" }];
-    const { chat, lead, task, call } = yield* taskTurn("probe-a");
+    const { chat, sql, lead, task, call } = yield* taskTurn("probe-a");
+    // Rhea dismissed an ask about the van in another agent's chat with her.
+    const elsewhere = yield* call({ question: "Is the van booked?", answers, about: ["VAN-2"] });
+    yield* chat.act([rhea], {
+      ...tap((yield* chat.readAsk([rhea], elsewhere.askId)).widget),
+      actionId: KIN_CHOICE_DISMISS_ACTION,
+    });
+    yield* sql`UPDATE kin_asks SET agent_id = 'another-agent', chat_id = 'another-agents-chat'
+      WHERE ask_id = ${elsewhere.askId}`;
     const meeras = yield* call({
       to: "Meera",
       question: "Is the van ready?",
@@ -867,15 +864,20 @@ it.effect("a confined task turn can still ask its own person", () =>
       result._tag === "Failure" ? result.failure.message : "",
     );
     const own = result._tag === "Success" ? result.success.askId : "";
-    const written = yield* Effect.flip(
-      call({ question: "Can we load tomorrow?", answers, about: [task.key] }),
-    );
-    assert.strictEqual(written.message, confinedAskClose.message);
-    for (const [askId, who] of [
-      [meeras.askId, meera],
-      [own, rhea],
+    // Confined, it learns nothing of asks in chats it can't read: Meera's open one about the task
+    // neither refuses nor is replaced by its written link, and the dismissal elsewhere gives no date.
+    const written = yield* call({ question: "Can we load tomorrow?", answers, about: [task.key] });
+    const van = yield* call({ question: "Is the van booked yet?", answers, about: ["VAN-2"] });
+    assert.isNull((yield* chat.readAsk([meera], meeras.askId)).widget.closedAt);
+    // Each of Rhea's replaced the one before it here, as the task's key is on all three.
+    for (const [old, next] of [
+      [own, written.askId],
+      [written.askId, van.askId],
     ] as const)
-      assert.isNull((yield* chat.readAsk([who], askId)).widget.closedAt);
+      assert.strictEqual(
+        decode((yield* chat.readAsk([rhea], old)).widget.state).replacedBy?.widgetId,
+        (yield* chat.readAsk([rhea], next)).widget.widgetId,
+      );
   }).pipe(Effect.provide(layer)),
 );
 

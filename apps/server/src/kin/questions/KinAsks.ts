@@ -429,8 +429,7 @@ const make = Effect.gen(function* () {
     const card = input.source === "agent" ? input : input.render();
     const keys = (list: ReadonlyArray<string>) =>
       list.map((key) => key.trim().toUpperCase()).filter(Boolean);
-    const written = [...new Set(keys(input.about))];
-    const about = [...new Set([...written, ...keys(input.taskKeys ?? [])])];
+    const about = [...new Set([...keys(input.about), ...keys(input.taskKeys ?? [])])];
     const plans = card.plans ?? [];
     const { key: requestKey, row: previous } = yield* findRequest(input, card, about);
     if (previous !== undefined) return { ...(yield* opened(previous)), retry: true as const };
@@ -481,10 +480,13 @@ const make = Effect.gen(function* () {
     const recipient = owner ? "owner_level" : "person";
     const personNameForCard = owner ? "the owners" : name;
     const now = yield* Clock.currentTimeMillis;
+    // A confined turn learns nothing of asks in chats it can't read: it sees only its own chat's.
+    const confined = outside !== undefined || privatePerson !== null;
+    const seen = confined ? sql`AND chat_id = ${askerChatId}` : sql``;
     if (about.length > 0) {
       const [dismissed] = yield* sql<{ until: number }>`SELECT ended_at + ${7 * DAY_MS} AS until
         FROM kin_asks WHERE org_id = ${orgId} AND recipient = ${recipient} AND person_id = ${personId}
-          AND ending = 'answered' AND json_extract(answer_json, '$.dismissed') = 1
+          ${seen} AND ending = 'answered' AND json_extract(answer_json, '$.dismissed') = 1
           AND ended_at > ${now - 7 * DAY_MS}
           AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(about)})
         ORDER BY ended_at DESC LIMIT 1`;
@@ -495,29 +497,16 @@ const make = Effect.gen(function* () {
     }
     const existing = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND recipient = ${recipient}
-        AND person_id = ${personId} AND ending IS NULL ORDER BY serial`;
+        AND person_id = ${personId} ${seen} AND ending IS NULL ORDER BY serial`;
     const openOn = (list: ReadonlyArray<string>) =>
       list.length === 0
         ? Effect.succeed([])
         : sql<AskRow>`SELECT ${sql.literal(columns)}
-      FROM kin_asks WHERE org_id = ${orgId} AND agent_id = ${agentId}
+      FROM kin_asks WHERE org_id = ${orgId} AND agent_id = ${agentId} ${seen}
         AND ending IS NULL
         AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(list)})
       ORDER BY serial`;
-    const confined = outside !== undefined || privatePerson !== null;
-    const replacingWritten = yield* openOn(written);
-    if (confined && replacingWritten.some((row) => row.chatId !== askerChatId))
-      return yield* confinedAskClose;
-    const replacing = confined
-      ? [
-          ...replacingWritten,
-          ...(yield* openOn(about)).filter(
-            (row) =>
-              row.chatId === askerChatId &&
-              !replacingWritten.some((one) => one.askId === row.askId),
-          ),
-        ]
-      : yield* openOn(about);
+    const replacing = yield* openOn(about);
     if (
       existing.length -
         replacing.filter((row) => row.personId === personId && row.recipient === recipient)
