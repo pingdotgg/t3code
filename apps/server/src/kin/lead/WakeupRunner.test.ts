@@ -4606,6 +4606,33 @@ describe("WakeupRunner", () => {
     );
   });
 
+  it.effect(
+    "a fork of a compacted clean session is sent the full prompt its refill would get",
+    () => {
+      const fixture = outsideFixture();
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        yield* wake("compacted");
+        const [clean] = yield* carryRows;
+        assert.strictEqual(clean?.compacted, 1);
+        yield* harborviewChanged();
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
+        yield* Fiber.join(yield* run());
+        const fork = (yield* carryRows).at(-1)!;
+        assert.isTrue(fork.threadId.startsWith(forkPrefix));
+        assert.include(fork, { sent: "fork", carriedFrom: clean!.threadId });
+        const { text } = carriedSend(yield* carryProjection);
+        assert.match(text!, /^Wake up\n\n/);
+        assert.include(text, "Harborview Cold Storage");
+        assert.notInclude(text, "This turn continues your session");
+      }).pipe(
+        Effect.provide(carryHarness({ prepare: fixture.prepare, compactsOn: 1 })),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
   it.effect("a wake marked only mid-turn keeps today's reset", () => {
     const fixture = outsideFixture();
     let mark = Effect.void;

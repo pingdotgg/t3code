@@ -2833,9 +2833,7 @@ const make = Effect.gen(function* () {
                     facts,
                     cursor,
                     cursorChat,
-                    decision.refill && parentThread === undefined
-                      ? built.fullWorkChanges
-                      : built.workChanges,
+                    decision.refill ? built.fullWorkChanges : built.workChanges,
                     {
                       before: previous.seen,
                       after: seen,
@@ -2847,7 +2845,7 @@ const make = Effect.gen(function* () {
                   else if (!(yield* sessionContext.present(stored))) {
                     reason = "no_file";
                   } else {
-                    if (decision.refill && parentThread === undefined) {
+                    if (decision.refill) {
                       sent = "refill";
                       text =
                         changes.rendered === undefined ? full : `${full}\n\n${changes.rendered}`;
@@ -2875,7 +2873,7 @@ const make = Effect.gen(function* () {
                   facts.contextTokens > FORK_MAX_CONTEXT_TOKENS
                 )
                   reason = "fork_large";
-                else if (sent === "carried") {
+                else if (sent === "carried" || sent === "refill") {
                   if (!stored?.nativeSessionId || facts.contextTokens === null) reason = "unseen";
                   else {
                     forkSource = stored.nativeSessionId;
