@@ -171,6 +171,7 @@ const expectedForkLedger: ReadonlyArray<readonly [number, string]> = [
   [10, "CompletedRunsByAccountIndex"],
   [11, "ScheduledTaskLoadBalance"],
   [12, "ScheduledTaskLastFire"],
+  [13, "AutomationThreadBackfill"],
 ];
 
 /** Replaces the ledger above upstream's shared 51 with what an older fork build recorded. */
@@ -473,6 +474,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))("fork migra
         "orchestration:read",
         "diagnostics:read",
       ]);
+    }).pipe(Effect.provide(memory)),
+  );
+
+  it.effect("threads a task started before the stamp take its id from their first message", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const thread = (
+        id: string,
+        payload: Record<string, unknown>,
+        deletedAt: string | null = null,
+      ) =>
+        sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, deleted_at, payload_json
+          ) VALUES (
+            ${id}, 'project', ${id}, 'codex', 'full-access', 'default',
+            '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', ${deletedAt},
+            ${JSON.stringify({ id, forkedFrom: null, ...payload })}
+          )
+        `;
+      const message = (
+        threadId: string,
+        id: string,
+        at: string,
+        payload: Record<string, unknown>,
+        role = "user",
+      ) =>
+        sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (${id}, ${threadId}, ${role}, 0, ${at}, ${at}, ${JSON.stringify(payload)})
+        `;
+      const fired = { scheduledTaskId: "task-triage" };
+      yield* thread("fired", {});
+      yield* message("fired", "fired-1", "2026-11-01T00:00:01.000Z", fired);
+      yield* message("fired", "fired-2", "2026-11-01T00:00:02.000Z", {});
+      // A chat the user started, which a task later continued.
+      yield* thread("continued", {});
+      yield* message("continued", "continued-1", "2026-11-01T00:00:01.000Z", {});
+      yield* message("continued", "continued-2", "2026-11-01T00:00:02.000Z", fired);
+      yield* thread("forked", { forkedFrom: { type: "run", threadId: "fired", runId: "run" } });
+      yield* message("forked", "forked-1", "2026-11-01T00:00:01.000Z", fired);
+      yield* thread("deleted", {}, "2026-11-02T00:00:00.000Z");
+      yield* message("deleted", "deleted-1", "2026-11-01T00:00:01.000Z", fired);
+      yield* thread("stamped", { scheduledTaskId: "task-new" });
+      yield* message("stamped", "stamped-1", "2026-11-01T00:00:01.000Z", fired);
+      yield* thread("malformed-message", {});
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES ('bad-1', 'malformed-message', 'user', 0, '2026-11-01T00:00:01.000Z',
+          '2026-11-01T00:00:01.000Z', '{not json')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES ('malformed-thread', 'project', 'malformed', 'codex', 'full-access', 'default',
+          '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '{not json')
+      `;
+      yield* message("malformed-thread", "malformed-thread-1", "2026-11-01T00:00:01.000Z", fired);
+
+      const [, , migration] = forkMigrationEntries[12];
+      yield* migration;
+      yield* migration;
+
+      const rows = yield* sql<{ readonly thread_id: string; readonly task: string | null }>`
+        SELECT thread_id, CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.scheduledTaskId') ELSE 'unchanged' END AS task
+        FROM orchestration_v2_projection_threads ORDER BY thread_id
+      `;
+      assert.deepStrictEqual(Object.fromEntries(rows.map((row) => [row.thread_id, row.task])), {
+        continued: null,
+        deleted: null,
+        fired: "task-triage",
+        forked: null,
+        "malformed-message": null,
+        "malformed-thread": "unchanged",
+        stamped: "task-new",
+      });
     }).pipe(Effect.provide(memory)),
   );
 
