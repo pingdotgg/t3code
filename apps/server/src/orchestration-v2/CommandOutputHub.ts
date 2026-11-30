@@ -178,18 +178,28 @@ export const make = Effect.gen(function* () {
         );
 
         // Persisted items provide settlement and final output; snapshot-only providers (ACP, Pi) also stream here.
+        let projectionSequence = 0;
+        let observedSequence = -1;
         let snapshotOutput: string | undefined;
         let lost: Cause.Cause<unknown> | undefined;
         let settled: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> | undefined;
-        const observe = (item: OrchestrationV2TurnItem | undefined) =>
+        const observe = (item: OrchestrationV2TurnItem, sequence: number) =>
           Effect.suspend(() => {
-            if (item === undefined || item.type !== "command_execution") return Effect.void;
-            if (!isOrchestrationV2WorkActive(item.status)) {
-              settled = item;
-            } else if (item.output !== undefined && item.output !== snapshotOutput) {
-              snapshotOutput = item.output;
-            } else {
+            if (
+              item.type !== "command_execution" ||
+              sequence < projectionSequence ||
+              sequence <= observedSequence
+            ) {
               return Effect.void;
+            }
+            if (!isOrchestrationV2WorkActive(item.status)) {
+              observedSequence = sequence;
+              settled = item;
+            } else {
+              if (item.output === undefined) return Effect.void;
+              observedSequence = sequence;
+              if (item.output === snapshotOutput) return Effect.void;
+              snapshotOutput = item.output;
             }
             subscriber.needsReplace = true;
             return Queue.offer(wake, undefined);
@@ -204,7 +214,7 @@ export const make = Effect.gen(function* () {
           .pipe(
             Stream.runForEach((stored) =>
               stored.event.type === "turn-item.updated" && stored.event.payload.id === target.itemId
-                ? observe(stored.event.payload)
+                ? observe(stored.event.payload, stored.sequence)
                 : Effect.void,
             ),
             // A lost event stream cannot settle the row; end with an error.
@@ -215,20 +225,17 @@ export const make = Effect.gen(function* () {
             ),
             Effect.forkScoped,
           );
-        const item = yield* projections.getTurnItem(target);
+        const snapshot = yield* projections.getTurnItemSnapshot(target);
         // Non-command rows would hold output subscriptions open forever.
-        if (item === null || item.type !== "command_execution") {
+        if (snapshot === null || snapshot.item.type !== "command_execution") {
           return yield* new OrchestrationV2CommandOutputError({
             threadId: target.threadId,
             message: "No such command.",
           });
         }
-        if (isOrchestrationV2WorkActive(item.status)) {
-          // A streamed snapshot can arrive while the initial projection read is in flight.
-          snapshotOutput ??= item.output;
-        } else {
-          yield* observe(item);
-        }
+        // Ignore replay from before the same database view that supplied the item.
+        projectionSequence = snapshot.sequence;
+        yield* observe(snapshot.item, snapshot.sequence);
         yield* Queue.offer(wake, undefined);
 
         let lastFrameAt: number | undefined;

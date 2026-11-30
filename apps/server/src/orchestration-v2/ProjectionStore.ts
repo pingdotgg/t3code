@@ -606,6 +606,13 @@ export interface ProjectionStoreV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, ProjectionStoreV2Error>;
+  readonly getTurnItemSnapshot: (input: {
+    readonly threadId: ThreadId;
+    readonly itemId: TurnItemId;
+  }) => Effect.Effect<
+    { readonly item: OrchestrationV2TurnItem; readonly sequence: number } | null,
+    ProjectionStoreV2Error
+  >;
   readonly getMessagesById: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -7010,6 +7017,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getTurnItemSnapshot: ProjectionStoreV2Shape["getTurnItemSnapshot"] = ({
+      threadId,
+      itemId,
+    }) =>
+      sql<{ payload_json: string; sequence: number }>`
+        SELECT payload_json, COALESCE((
+          SELECT MAX(sequence)
+          FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE application_event_version = 2 AND aggregate_kind = 'thread' AND stream_id = ${threadId}
+        ), 0) AS sequence
+        FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${itemId} AND thread_id = ${threadId}
+      `.pipe(
+        Effect.flatMap(([row]) =>
+          row === undefined
+            ? Effect.succeed(null)
+            : decodeTurnItemPayload(row.payload_json).pipe(
+                Effect.map((item) => ({ item, sequence: row.sequence })),
+              ),
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     // A run fork shows its source's history through the fork run without copying it, and every
     // run fork below it shows that history too. Returns the last source run live forks show, with
     // and without `leavingForkId`.
@@ -10292,6 +10322,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
+      getTurnItemSnapshot: readOnReader(getTurnItemSnapshot),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
       getThreadRecords: (threadId, fields, filter) =>
