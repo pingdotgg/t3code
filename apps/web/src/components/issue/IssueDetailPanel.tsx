@@ -670,7 +670,7 @@ export function IssueDetailPanel({
     );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-col [container-type:size]">
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -682,11 +682,7 @@ export function IssueDetailPanel({
             );
           }
         }}
-        className={cn(
-          "min-h-0 flex-1 overflow-y-auto",
-          // Room for the floating composer, so the last comment can scroll clear of it.
-          detail.capabilities.comment && "pb-32",
-        )}
+        className="min-h-0 flex-1 overflow-y-auto"
         data-pull-request-summary-scroll
       >
         <div className="px-4 pb-1">
