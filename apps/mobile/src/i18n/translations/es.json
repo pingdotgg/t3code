@@ -4907,7 +4907,7 @@
   "c6339e4d34ec73c1": "Muestra el estado completo de Pi",
   "18c6460bce3132af": "Abrir agentes, {agents}",
   "5e3c9bba8874ee07": "Abre los subagentes de este turno",
-  "033b171a794d21df": "{count, plural, one {Abrir la cola, {count} mensaje} other {Abrir la cola, {count} mensajes}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Abrir la cola, {count} mensaje} other {Abrir la cola, {count} mensajes}}",
   "8b860386e64fd37e": "Abre los mensajes en cola para enviarlos ahora, editarlos o quitarlos",
   "9d95dabc4cf982ea": "{count, plural, one {{count} en cola} other {{count} en cola}}",
   "9073907c0a93baa1": "Desplazarse al final",

@@ -4883,7 +4883,7 @@
   "c6339e4d34ec73c1": "Pokazuje pełny status Pi",
   "18c6460bce3132af": "Otwórz agentów, {agents}",
   "5e3c9bba8874ee07": "Otwiera subagentów tej wymiany",
-  "033b171a794d21df": "{count, plural, other {Otwórz kolejkę, {count} wiadomości}}",
+  "ef04b61d1fb828c5": "{count, plural, other {Otwórz kolejkę, {count} wiadomości}}",
   "8b860386e64fd37e": "Otwiera wiadomości w kolejce do wysłania teraz, edycji lub usunięcia",
   "9d95dabc4cf982ea": "{count, plural, other {{count} w kolejce}}",
   "9073907c0a93baa1": "Przewiń na koniec",

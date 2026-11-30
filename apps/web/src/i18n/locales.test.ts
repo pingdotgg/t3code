@@ -1,6 +1,8 @@
+import { gtFallback } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveWebLocaleSelection } from "./locales";
+import ru from "./translations/ru.json";
 
 describe("resolveWebLocaleSelection", () => {
   it.each([
@@ -14,5 +16,20 @@ describe("resolveWebLocaleSelection", () => {
       catalogLocale: catalog,
       formattingLocale: formatting,
     });
+  });
+});
+
+describe("ru catalog", () => {
+  it.each([
+    [
+      1,
+      "Промпт восстановлен или удалён до сохранения 1 изображения. Прикрепите его снова, если оно ещё нужно.",
+    ],
+    [
+      21,
+      "Промпт восстановлен или удалён до сохранения 21 изображения. Прикрепите их снова, если они ещё нужны.",
+    ],
+  ])("asks to reattach the stash images that did not save (%i)", (count, expected) => {
+    expect(gtFallback(ru["7a4f60ec9438cac3"], { count, $locale: "ru" })).toBe(expected);
   });
 });
