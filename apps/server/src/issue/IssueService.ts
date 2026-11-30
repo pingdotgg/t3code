@@ -654,12 +654,13 @@ const make = Effect.gen(function* () {
         }
       }
 
-      const connectedAccounts = [
-        ...(connectionList?.trackers ?? []),
-        ...(connectionList?.accounts ?? []),
-      ].filter((conn) => conn.connected);
-      for (const conn of connectedAccounts) {
-        standaloneHosts.add(conn.host.toLowerCase());
+      const accounts = [...(connectionList?.trackers ?? []), ...(connectionList?.accounts ?? [])];
+      const readableHosts = new Set(projectSupported.map((project) => project.host.toLowerCase()));
+      for (const conn of accounts) {
+        if (!conn.connected) continue;
+        const connHost = conn.host.toLowerCase();
+        standaloneHosts.add(connHost);
+        if (conn.account !== null) readableHosts.add(connHost);
         workspaceByAccount.set(accountKey(conn.tracker, conn.accountId ?? null), conn.workspace);
         if (
           requestedScopes !== null &&
@@ -668,27 +669,39 @@ const make = Effect.gen(function* () {
               issueScopeSelected(requestedScopes, scope.key, conn.workspace),
             ))
         ) {
-          targetedHosts.add(conn.host.toLowerCase());
+          targetedHosts.add(connHost);
         }
       }
       addBoundTargets();
 
-      for (const conn of connectedAccounts) {
+      const accountNumbers = new Map<string, number>();
+      for (const conn of accounts) {
+        const connHost = conn.host.toLowerCase();
+        const accountNumber = (accountNumbers.get(connHost) ?? 0) + 1;
+        accountNumbers.set(connHost, accountNumber);
+        if (!conn.connected) continue;
         const api = registry.get(conn.tracker);
         if (api === null || !isStandaloneIssueTracker(api)) continue;
         const accountId = conn.accountId ?? null;
-        const connHost = conn.host.toLowerCase();
         const healthy = conn.account !== null;
         const cursorKey = accountId === null ? `${conn.host} *` : `${conn.host} ${accountId}/*`;
-        if (!healthy && continuing?.[cursorKey] !== undefined) {
-          nextCursors[cursorKey] = continuing[cursorKey];
+        const cursor = continuing?.[cursorKey];
+        // A readable sibling or bound project makes the tracker summary hide this failure.
+        const reportOnFirstPage =
+          continuing === undefined &&
+          (host === undefined || host === connHost) &&
+          readableHosts.has(connHost);
+        if (!healthy && (cursor !== undefined || reportOnFirstPage)) {
+          if (cursor !== undefined) nextCursors[cursorKey] = cursor;
           if (defaultProject !== undefined) {
             errors.push({
               projectId: defaultProject.id,
-              projectTitle: conn.displayName,
+              projectTitle: `${conn.displayName} account ${accountNumber}`,
               message:
                 conn.detail ??
-                "Could not refresh connected issue tracker account. Retry to load more.",
+                (cursor === undefined
+                  ? "Could not load this issue tracker account. Refresh to try again."
+                  : "Could not refresh connected issue tracker account. Retry to load more."),
               tracker: conn.tracker,
               host: conn.host,
             });

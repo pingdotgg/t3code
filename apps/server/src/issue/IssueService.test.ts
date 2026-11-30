@@ -1098,6 +1098,57 @@ describe("IssueService browsing connected accounts", () => {
       }),
   });
 
+  it.effect("reports a failed account beside healthy issues on the first page", () =>
+    Effect.gen(function* () {
+      const listed: string[] = [];
+      const jira = jiraTracker(recordReads(listed));
+      const linear = fakeStandaloneTracker(recordReads(listed));
+      const failed = {
+        ...jira.standalone,
+        accountId: SECOND,
+        connected: true,
+        account: null,
+        detail: "Jira rejected this credential.",
+        scopes: [],
+      };
+      const service = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [jira, linear],
+        connections: () => ({
+          trackers: [
+            connection(jira, { workspace: "site.atlassian.net", scopes: ["WEB"] }),
+            connection(linear, { workspace: "acme", scopes: ["OPS"] }),
+          ],
+          accounts: [failed],
+          bindings: {},
+        }),
+      });
+
+      const first = yield* service.list({ state: "open" });
+      expect(first.entries.some((entry) => entry.tracker === JIRA)).toBe(true);
+      expect(first.trackers.find((tracker) => tracker.tracker === JIRA)).toMatchObject({
+        configured: true,
+        detail: null,
+      });
+      expect(first.errors).toEqual([
+        {
+          projectId: "notes",
+          projectTitle: "Jira account 2",
+          tracker: JIRA,
+          host: "jira.example",
+          message: failed.detail,
+        },
+      ]);
+      const linearOnly = yield* service.list({ state: "open", host: "linear.app" });
+      expect(linearOnly.errors).toEqual([]);
+
+      const cursors = { "jira.example second/*": "page-2" };
+      const next = yield* service.list({ state: "open", cursors });
+      expect(next.nextCursors).toEqual(cursors);
+      expect(next.errors).toEqual(first.errors);
+    }),
+  );
+
   it.effect("narrows only the tracker a scope selection names, across all its accounts", () =>
     Effect.gen(function* () {
       const listed: string[] = [];
