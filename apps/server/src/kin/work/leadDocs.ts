@@ -70,6 +70,7 @@ import {
   DRAFT_OWN_CHAT_ONLY,
   KIN_OWNER_LEVEL,
   PICTURE_DOC_ORIGIN,
+  TEAM_REFUSED,
   viewSees,
   viewerOfPeople,
 } from "./teamView.ts";
@@ -575,7 +576,11 @@ const draftUpLine = (owner: string, asker: string) =>
  * A doc refused for the one teammate behind the turn, asked in their own direct chat with this
  * agent, names the way on: the draft goes to the owner on a card, which only such a turn may post.
  */
-const draftUp = Effect.fn("KinDocTools.draftUp")(function* (lead: Lead, refused: KinChatError) {
+const draftUp = Effect.fn("KinDocTools.draftUp")(function* (
+  lead: Lead,
+  refused: KinChatError,
+  companyDraft: boolean,
+) {
   // Sent up, it would be refused for the same reason (`askPerson`'s `draftSource`).
   if (refused.message === DRAFT_OWN_CHAT_ONLY.message) return refused;
   const behind = yield* turnPeople(lead);
@@ -591,9 +596,13 @@ const draftUp = Effect.fn("KinDocTools.draftUp")(function* (lead: Lead, refused:
       AND c.archived_at IS NULL AND c.direct_key = ${directKey(asker, lead.agentId)}
     ORDER BY c.chat_id`;
   if (names === undefined) return refused;
+  const owner = names.owner?.trim() || "the owner";
   return new KinChatError({
     reason: refused.reason,
-    message: `${refused.message} ${draftUpLine(names.owner?.trim() || "the owner", names.asker)}`,
+    message:
+      companyDraft && refused === TEAM_REFUSED
+        ? `Nothing was written: a company doc is the owner's. Make it the client's or deal's doc instead (leave out company), with draft, and it goes to ${owner} on its card.`
+        : `${refused.message} ${draftUpLine(owner, names.asker)}`,
   });
 });
 
@@ -781,7 +790,21 @@ const runCreate = Effect.fnUntraced(function* (lead: Lead, input: typeof CreateI
     Effect.catchIf(
       (error): error is KinChatError =>
         isChatError(error) && error.reason === "not_allowed" && headStart === undefined,
-      (error) => Effect.flatMap(draftUp(lead, error), Effect.fail),
+      (error) =>
+        Effect.flatMap(
+          draftUp(
+            lead,
+            error,
+            input.company === true &&
+              input.draft !== undefined &&
+              input.sensitive !== true &&
+              input.kind !== "playbook" &&
+              input.kind !== "policy" &&
+              partyId == null &&
+              projectId == null,
+          ),
+          Effect.fail,
+        ),
     ),
   );
   // Its links go in with it, so a refused link leaves no doc behind.

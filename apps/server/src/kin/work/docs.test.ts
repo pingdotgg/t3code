@@ -3271,6 +3271,22 @@ it.effect(
         JSON.stringify((yield* OwnerDocs.list([mate], { orgId })).docs),
         "Invented Acme",
       );
+      const companyDraft = {
+        sourceEventId: "ask-event",
+        title: "Invented company teaser",
+        body: "Doors open on the 10th.",
+        draft: { kind: "mail" as const },
+      };
+      const companyRefusal = yield* Effect.flip(
+        LeadDocs.create(scopeOf(lead), { ...companyDraft, company: true }),
+      );
+      assert.strictEqual(
+        "message" in companyRefusal ? companyRefusal.message : "",
+        "Nothing was written: a company doc is the owner's. Make it the client's or deal's doc instead (leave out company), with draft, and it goes to Owner on its card.",
+      );
+      const retried = yield* LeadDocs.create(scopeOf(lead), { ...companyDraft, project: "P-9" });
+      assert.deepInclude(retried, { changed: true });
+
       // Their proposal as a draft to send up keeps its kind's label, and is theirs alone to read; a
       // label they ask for on anything else is still not theirs to give.
       const ownLabel = yield* Effect.flip(
@@ -3310,7 +3326,7 @@ it.effect(
         }),
       );
       assert.strictEqual(reasonOf(playbook), "not_allowed");
-      assert.lengthOf(yield* docs, 6);
+      assert.lengthOf(yield* docs, 7);
       // A chat others share asks nobody outside it, so its refusal names no card.
       yield* sql`UPDATE kin_chats SET kind = 'team_group', direct_key = NULL WHERE chat_id = 'mate-chat'`;
       const inGroup = yield* propose;
@@ -3336,7 +3352,7 @@ it.effect(
         WHERE message_id = 'ask'`;
       const carried = yield* fileIt;
       assert.strictEqual("message" in carried ? carried.message : "", ownChatOnly);
-      assert.lengthOf(yield* docs, 6);
+      assert.lengthOf(yield* docs, 7);
     }).pipe(Effect.provide(layer)),
 );
 
