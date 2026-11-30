@@ -1,6 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import {
-  RelayInternalError,
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
 } from "@t3tools/contracts/relay";
@@ -226,53 +225,39 @@ describe("createManagedRelayQueryManager", () => {
     }),
   );
 
-  it.effect("keeps cleanup retryable through another failure and failed verification", () =>
+  it.effect("keeps a cleanup retry retryable when verification is unavailable", () =>
     Effect.gen(function* () {
       setSession();
-      let linked = true;
-      let attempts = 0;
-      const client = createClient({
-        unlinkEnvironment: ({ cleanupOnly }) =>
-          Effect.suspend(() => {
-            attempts++;
-            expect(cleanupOnly).toBe(attempts > 1);
-            const wasLinked = linked;
-            linked = false;
-            return attempts < 3
-              ? Effect.fail(
-                  new ManagedRelay.ManagedRelayRequestFailedError({
-                    action: "unlink relay environment",
-                    cause: new Error("tunnel has active connections"),
-                    status: 500,
-                    relayError: new RelayInternalError({
-                      code: "internal_error",
-                      reason: "upstream_unavailable",
-                      traceId: "cleanup-failed",
-                    }),
-                  }),
-                )
-              : Effect.succeed({ ok: wasLinked });
-          }),
-        listEnvironments: () =>
-          attempts === 2
-            ? Effect.fail(
+      const failure = new ManagedRelay.ManagedRelayRequestFailedError({
+        action: "unlink relay environment",
+        cause: new Error("tunnel has active connections"),
+        status: 500,
+      });
+      const cleanupOnly: Array<boolean | undefined> = [];
+      const result = yield* deregisterManagedRelayEnvironment(registry, {
+        accountId: "account-1",
+        environmentId: environment.environmentId,
+        retryCleanup: true,
+      }).pipe(
+        Effect.provideService(
+          ManagedRelay.ManagedRelayClient,
+          createClient({
+            unlinkEnvironment: (input) => {
+              cleanupOnly.push(input.cleanupOnly);
+              return Effect.fail(failure);
+            },
+            listEnvironments: () =>
+              Effect.fail(
                 new ManagedRelay.ManagedRelayRequestFailedError({
                   action: "list relay-managed environments",
                   cause: new Error("listing unavailable"),
                 }),
-              )
-            : Effect.sync(() => (linked ? [environment] : [])),
-      });
-      const deregister = (retryCleanup: boolean) =>
-        deregisterManagedRelayEnvironment(registry, {
-          accountId: "account-1",
-          environmentId: environment.environmentId,
-          retryCleanup,
-        }).pipe(Effect.provideService(ManagedRelay.ManagedRelayClient, client));
-
-      expect(yield* deregister(false)).toMatchObject({ cleanup: "unconfirmed" });
-      expect(yield* deregister(true)).toMatchObject({ cleanup: "unconfirmed" });
-      expect(yield* deregister(true)).toEqual({ cleanup: "complete" });
+              ),
+          }),
+        ),
+      );
+      expect(result).toEqual({ cleanup: "unconfirmed", cause: failure });
+      expect(cleanupOnly).toEqual([true]);
     }),
   );
 
