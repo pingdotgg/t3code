@@ -8106,6 +8106,43 @@ describe("money answers", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("recorded money counts in the currency that arrived, not the invoice's", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* defined(1, { template: "invoices" });
+      const records = yield* KinRecords.KinRecords;
+      const { row: invoice } = yield* records.create(orgId, system, {
+        list: "invoices",
+        title: "Invented euro retainer",
+        owner,
+        amount: { minor: 100_00, currency: "EUR" },
+        originKey: "inv-eur",
+      });
+      yield* records.pay(orgId, system, invoice.key, {
+        amount: { minor: 100_00, currency: "EUR" },
+        received: inr(9_300),
+        rate: "93",
+        paidOn: "2026-11-06",
+        originKey: "pay-eur",
+      });
+      // An INR statement 8 days old: the rupees that arrived move its estimate.
+      yield* hdfc("2026-11-04", 100_000_00);
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(named(cash, "cash.moved_since")[0]?.values, [inr(9_300)]);
+      assert.deepStrictEqual(named(cash, "cash.estimate")[0]?.values, [inr(109_300)]);
+      assert.deepStrictEqual(
+        (cash.figures ?? []).flatMap((one) => one.values.map((money) => money.currency)),
+        ["INR", "INR", "INR"],
+      );
+      // The old estimate counts as it always did.
+      assert.deepStrictEqual(cash.byCurrency[0]?.estimate, inr(100_000));
+      assert.deepStrictEqual(
+        cash.recent?.map((one) => [one.key, one.money, one.day]),
+        [[invoice.key, inr(9_300), "2026-11-06"]],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "read one account's monthly CSV statements as one account, whatever each said of its digits",
     () =>

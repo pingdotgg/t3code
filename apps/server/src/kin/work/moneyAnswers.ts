@@ -90,7 +90,16 @@ const accountLabel = (statement: Pick<Statement, "kind" | "bank" | "account">) =
   return statement.bank === null ? label : `${statement.bank} ${label}`;
 };
 
-/** Money in (payments on invoices and receipts, never TDS) and spent (paid expenses), by day. */
+/** A payment `p`'s money as it reached the bank: what was received, when that is recorded. */
+const arrived = (sql: SqlClient.SqlClient) => sql`CASE WHEN p.received_minor IS NOT NULL
+      AND p.received_currency IS NOT NULL THEN p.received_minor ELSE p.amount_minor END AS "cashMinor",
+    CASE WHEN p.received_minor IS NOT NULL AND p.received_currency IS NOT NULL
+      THEN p.received_currency ELSE p.currency END AS "cashCurrency"`;
+
+/**
+ * Money in (payments on invoices and receipts, never TDS) and spent (paid expenses), by day; each
+ * as booked, and as `cash`, the money that reached the bank.
+ */
 const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
   orgId: KinOrgId,
   sinceDay: string,
@@ -99,8 +108,15 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
   untilDay: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const received = yield* sql<{ key: string; minor: number; currency: string; day: string }>`
-    SELECT r.key, p.amount_minor AS minor, p.currency, p.paid_on AS day
+  const received = yield* sql<{
+    key: string;
+    minor: number;
+    currency: string;
+    cashMinor: number;
+    cashCurrency: string;
+    day: string;
+  }>`
+    SELECT r.key, p.amount_minor AS minor, p.currency, ${arrived(sql)}, p.paid_on AS day
     FROM kin_record_payments p
     JOIN kin_records r ON r.org_id = p.org_id AND r.record_id = p.record_id
     WHERE p.org_id = ${orgId} AND ${countedPayment(sql)} AND p.withheld = 0
@@ -127,6 +143,7 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
       key: one.key,
       minor: one.minor,
       currency: one.currency,
+      cash: { minor: one.cashMinor, currency: one.cashCurrency },
       day: one.day,
     })),
     spent: spent
@@ -134,6 +151,7 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
         key: one.key,
         minor: one.minor,
         currency: one.currency,
+        cash: { minor: one.minor, currency: one.currency },
         day: one.repaid ?? dayIn(one.at, zone),
       }))
       .filter((one) => one.day >= sinceDay && one.day <= untilDay),
@@ -348,12 +366,12 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
       const oldest = Math.min(...parts.map((one) => one.at));
       const newest = Math.max(...parts.map((one) => one.at));
       const day = dayIn(oldest, zone);
-      const after = (entry: { readonly day: string; readonly currency: string }) =>
-        entry.currency === currency && entry.day > day;
+      const after = (entry: { readonly day: string; readonly cash: KinMoney }) =>
+        entry.cash.currency === currency && entry.day > day;
       const inSince = recorded.received.filter(after);
       const outSince = recorded.spent.filter(after);
-      const received = inSince.reduce((sum, e) => sum + BigInt(e.minor), 0n);
-      const spent = outSince.reduce((sum, e) => sum + BigInt(e.minor), 0n);
+      const received = inSince.reduce((sum, e) => sum + BigInt(e.cash.minor), 0n);
+      const spent = outSince.reduce((sum, e) => sum + BigInt(e.cash.minor), 0n);
       const minor = parts.reduce((sum, one) => sum + one.minor, 0n);
       const froms = new Set(parts.map((one) => one.from));
       // Only on statements over a week old, all of one day, with no bank alert since.
@@ -769,10 +787,10 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
     key: string;
     title: string;
     list: string;
-    minor: number;
-    currency: string;
+    cashMinor: number;
+    cashCurrency: string;
     day: string;
-  }>`SELECT r.key, r.title, g.name AS list, p.amount_minor AS minor, p.currency, p.paid_on AS day
+  }>`SELECT r.key, r.title, g.name AS list, ${arrived(sql)}, p.paid_on AS day
     FROM kin_record_payments p
     JOIN kin_records r ON r.org_id = p.org_id AND r.record_id = p.record_id
     JOIN kin_registers g ON g.org_id = r.org_id AND g.register_id = r.register_id
@@ -800,7 +818,7 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
       key: one.key,
       title: one.title,
       line: one.list,
-      money: { minor: one.minor, currency: one.currency },
+      money: { minor: one.cashMinor, currency: one.cashCurrency },
       day: one.day,
       state: "recorded" as const,
     })),
