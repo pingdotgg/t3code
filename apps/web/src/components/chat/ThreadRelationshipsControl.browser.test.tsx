@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import type { RemoteSubagentLiveStatus } from "@t3tools/client-runtime/state/models";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -28,7 +29,7 @@ const state = vi.hoisted(() => ({
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   threadTitles: {} as Record<string, string>,
   archivedThreads: [] as unknown[],
-  liveRemoteStatuses: new Map<NodeId, "running">(),
+  liveRemoteStatuses: new Map<NodeId, RemoteSubagentLiveStatus>(),
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({

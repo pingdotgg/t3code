@@ -9,6 +9,7 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { threadRelationshipStatusDotClass } from "./ThreadRelationshipIcon.logic";
 
 export function threadRelationshipStatusLabel(
   status: string | null,
@@ -98,16 +99,7 @@ export function ThreadRelationshipIcon({
         className={cn(
           "absolute -right-1 size-2 rounded-full border-2 border-card",
           anyInstanceBadge ? "-top-1" : "-bottom-1",
-          status === "running" ||
-            status === "in_progress" ||
-            status === "pending" ||
-            status === "waiting"
-            ? "bg-info"
-            : status === "failed" || status === "error"
-              ? "bg-destructive"
-              : status === "completed"
-                ? "bg-success"
-                : "bg-muted-foreground/45",
+          threadRelationshipStatusDotClass(status),
         )}
         aria-hidden="true"
       />

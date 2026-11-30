@@ -8,6 +8,7 @@ import type {
   OrchestrationV2ProviderGoal,
   OrchestrationV2RunStatus,
   OrchestrationV2ProviderFailureClass,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
   PlanId,
@@ -291,6 +292,65 @@ export function resolveDelegatedChildActivity(thread: OrchestrationV2ThreadShell
   return resolveThreadActivityStatus(shellRuntime(thread), thread.blockedOnThreadWait);
 }
 
+/** What a remote task's child thread is doing now, resolved from its live shell. */
+export type RemoteSubagentLiveStatus =
+  | "preparing"
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting"
+  | "approval"
+  | "input"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+/** Live status of a remote task's child thread, or null when the task's own recorded status still applies. */
+export function resolveRemoteSubagentLiveStatus(
+  task: Pick<OrchestrationV2Subagent, "completedAt" | "remoteChild">,
+  child: Pick<
+    EnvironmentThreadShell,
+    | "connectionPhase"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "source"
+  > | null,
+): RemoteSubagentLiveStatus | null {
+  if (child === null || task.remoteChild === undefined || child.connectionPhase !== "connected") {
+    return null;
+  }
+  const activity = resolveDelegatedChildActivity(child.source);
+  const status = child.source.activityRunStatus ?? child.source.status;
+  if (child.hasPendingApprovals || child.pendingSubagentRequest === "approval") {
+    return "approval";
+  }
+  if (child.hasPendingUserInput || child.pendingSubagentRequest === "user_input") {
+    return "input";
+  }
+  if (activity === "waiting") {
+    return "waiting";
+  }
+  if (activity !== null) {
+    return status === "preparing" || status === "queued" || status === "starting"
+      ? status
+      : "running";
+  }
+  if (
+    task.completedAt !== null &&
+    task.remoteChild.runId !== undefined &&
+    child.source.latestRunId !== task.remoteChild.runId &&
+    (status === "completed" ||
+      status === "failed" ||
+      status === "cancelled" ||
+      status === "interrupted")
+  ) {
+    return status;
+  }
+  return null;
+}
+
 // Only work the agent waits on holds it: commands and monitors it left running
 // unmarked, such as a dev server, present the run's own status. The
 // server suppresses the roster while an interruptible activity run exists, so a
@@ -446,6 +506,26 @@ export function resolveThreadProviderStack(
   const current = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const previous = thread.providerInstanceHistory.filter((instanceId) => instanceId !== current);
   return [...previous.slice(-(THREAD_PROVIDER_STACK_LIMIT - 1)), current];
+}
+
+/** When the parent's delegated remote work began, for the working timer; null while that work waits on someone. */
+export function resolveRemoteWorkStartedAt(
+  shell:
+    | Pick<
+        EnvironmentThreadShell,
+        "remoteWorkStartedAt" | "remoteActivityStatus" | "pendingSubagentRequest"
+      >
+    | null
+    | undefined,
+): string | null {
+  if (
+    shell?.remoteWorkStartedAt === undefined ||
+    shell.remoteActivityStatus === "waiting" ||
+    shell.pendingSubagentRequest != null
+  ) {
+    return null;
+  }
+  return DateTime.formatIso(DateTime.makeUnsafe(shell.remoteWorkStartedAt));
 }
 
 /**
