@@ -99,6 +99,13 @@ const breadcrumbs = isIndex
         ))}
       </nav>
     </aside>
+    <script is:inline>
+      // Restore before first paint; a full page load otherwise resets the sidebar to the top.
+      try {
+        const saved = sessionStorage.getItem("docs-sidebar-scroll");
+        if (saved !== null) document.getElementById("docs-sidebar").scrollTop = Number(saved);
+      } catch {}
+    </script>
 
     <div class="docs-content">
       <header class="docs-header">
@@ -210,14 +217,22 @@ const breadcrumbs = isIndex
     }
   });
 
-  // Scroll the active sidebar link into view on load without jarring the whole page.
+  // Only move the sidebar when the active link is out of view (first visit, or arrived via search).
   const activeNavLink = sidebar?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
   if (activeNavLink && sidebar && sidebar.scrollHeight > sidebar.clientHeight) {
     const linkTop = activeNavLink.offsetTop;
-    if (linkTop > sidebar.clientHeight * 0.65) {
+    const visible =
+      linkTop >= sidebar.scrollTop &&
+      linkTop + activeNavLink.offsetHeight <= sidebar.scrollTop + sidebar.clientHeight;
+    if (!visible) {
       sidebar.scrollTop = linkTop - sidebar.clientHeight * 0.35;
     }
   }
+  window.addEventListener("pagehide", () => {
+    try {
+      if (sidebar) sessionStorage.setItem("docs-sidebar-scroll", String(sidebar.scrollTop));
+    } catch {}
+  });
 
   const tocLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>("[data-docs-toc-link]"));
   const tocTargets = tocLinks
@@ -486,6 +501,10 @@ const breadcrumbs = isIndex
 </script>
 
 <style is:global>
+  html {
+    scrollbar-gutter: stable;
+  }
+
   .docs-shell {
     width: 100%;
     max-width: 1360px;
