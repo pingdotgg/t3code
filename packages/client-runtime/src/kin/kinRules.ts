@@ -16,7 +16,6 @@ import { AsyncResult } from "effect/reactivity";
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import { kinFailure, kinPersonWords } from "./kinAnswers.ts";
 import { KIN_DEVICE_COPY, type KinDevice } from "./kinDevice.ts";
-import { kinAgo } from "./kinGitHub.ts";
 import { kinNow } from "./kinNow.ts";
 
 /** The host refuses a rulebook above this, in UTF-8 bytes. */
@@ -28,8 +27,9 @@ export const KIN_RULES_COPY = {
   purpose: "What every agent in your company follows, in every chat and task. Only you see them.",
   /** Above the editor while there are no rules yet. */
   empty:
-    "Standing rules tell every agent how your company works. Write the first ones below, in plain words.",
-  placeholder: "For example: Ask me before agreeing a price with a client.",
+    "Standing rules tell every agent how your company works. Write the first ones below, one to a line, in plain words.",
+  placeholder:
+    "For example:\nAsk me before agreeing a price with a client.\nReply to clients within one working day.",
   loading: "Loading your standing rules",
   save: "Save rules",
   saving: "Saving…",
@@ -39,7 +39,6 @@ export const KIN_RULES_COPY = {
   savedEmpty: "Saved. Your agents follow no standing rules from their next turn.",
   changedBy: (when: string, by: string | null) =>
     by === null ? `Changed ${when}` : `Changed ${when} by ${by}`,
-  checked: (ago: string) => `Kin checked your memory repository ${ago}`,
   tooLarge: (over: string, limit: string) =>
     `These rules are ${over} over the ${limit} limit. Shorten them to save.`,
   /** Saving empty rules withdraws every rule, so it is asked once. */
@@ -260,7 +259,7 @@ export interface KinRulesView {
   readonly empty: boolean;
   readonly dirty: boolean;
   readonly saving: boolean;
-  /** "Changed today 9:41 by Asha Rao", "Kin checked your memory repository 2 min ago". */
+  /** "Changed today 9:41 by Asha Rao". */
   readonly facts: ReadonlyArray<string>;
   /** "Unsaved changes", "Saving…" or "Saved…", for the line beside Save. */
   readonly status: string | null;
@@ -283,7 +282,10 @@ export interface KinRulesView {
   readonly problem: KinRulesProblem | null;
 }
 
-const isBlank = (text: string) => text.trim() === "";
+// A rulebook holding only headings ("# Rules") says nothing an agent follows: it reads as empty.
+const isBlank = (text: string) => text.replace(/^#+[^\n]*$/gm, "").trim() === "";
+/** What the editor shows for rules: nothing at all for an empty rulebook, so the examples show. */
+const shownText = (text: string) => (isBlank(text) ? "" : text);
 
 /** The rules a replacement starts from: nothing shown, at the revision the host named. */
 const unseen = (refusal: KinMemoryRulesTooLarge): KinMemoryRules => ({
@@ -315,19 +317,19 @@ export function kinRulesView(
   const replacing = isTooLarge(latest) ? latest : null;
   const held = isTooLarge(latest) ? unseen(latest) : latest;
   const { draft } = edits;
-  const text = draft?.text ?? held.text;
+  const text = draft?.text ?? shownText(held.text);
   const changed = edits.changed;
   // Against what a save would replace: after a stale answer, the owner may put the opened text back.
   const dirty =
     draft !== null &&
-    (replacing !== null ? draft.text !== "" : draft.text !== (changed ?? draft.from).text);
+    (replacing !== null
+      ? draft.text !== ""
+      : draft.text !== shownText((changed ?? draft.from).text));
   const max = replacing?.maxBytes ?? KIN_RULES_MAX_BYTES;
   const over = dirty ? kinRulesBytesOver(text, max) : 0;
-  const synced = parsed(held.lastSyncedAt);
-  const facts = [
-    changedLine(held, now, me),
-    synced === null ? null : KIN_RULES_COPY.checked(kinAgo(synced.getTime(), now.getTime())),
-  ].filter((line) => line !== null);
+  // Who last changed an empty rulebook tells the owner nothing they can use.
+  const changedFact = isBlank(held.text) ? null : changedLine(held, now, me);
+  const facts = changedFact === null ? [] : [changedFact];
   const changedAt = changed === null ? null : parsed(changed.changedAt);
   const changedBy = changed === null ? null : changedByOf(changed, me);
   const canSave = dirty && !edits.saving && over === 0;
