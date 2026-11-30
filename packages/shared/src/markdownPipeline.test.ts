@@ -15,6 +15,29 @@ import {
   remarkEnableOrderedListNumbers,
 } from "./markdownPipeline.ts";
 
+it("ignores HTML comments when deciding whether an image stands alone in its block", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type Node = { tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
+  const images = (node: Node): Node[] =>
+    node.tagName === "img" ? [node] : (node.children ?? []).flatMap(images);
+  const standalone = (markdown: string) =>
+    images(processor.runSync(processor.parse(markdown)) as Node).map(
+      (image) => image.properties?.dataStandalone === true,
+    );
+  const image = '<img src="https://example.com/logo.png" alt="Logo">';
+  expect(standalone(`<p align="center"><!-- logo -->${image}</p>`)).toEqual([true]);
+  expect(
+    standalone(
+      `<div align="center">\n<!-- logo -->\n<a href="https://example.com">${image}</a>\n</div>`,
+    ),
+  ).toEqual([true]);
+  expect(standalone(`<p>${image}<!-- note --> text</p>`)).toEqual([false]);
+});
+
 it.each([
   ["default", CHAT_MARKDOWN_REMARK_PLUGINS],
   ["with breaks", CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS],
