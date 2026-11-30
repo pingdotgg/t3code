@@ -289,7 +289,22 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
   it.effect("backfills local stack reviews without forge-native stack information", () =>
     Effect.gen(function* () {
-      const thread = { ...threadShell("local-stack"), branch: "upper" };
+      const thread = {
+        ...threadShell("local-stack"),
+        branch: "upper",
+        pullRequests: [
+          {
+            host: "gitlab.example",
+            repository: "acme/app",
+            number: 2,
+            url: "https://gitlab.example/acme/app/-/merge_requests/2",
+            source: "manual" as const,
+            linkedAt: DateTime.formatIso(NOW),
+            snapshot: null,
+            stack: null,
+          },
+        ],
+      };
       const project: OrchestrationProjectShell = {
         id: thread.projectId,
         title: "Project",
@@ -378,7 +393,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         commands.flatMap((command) =>
           command.type === "thread.pull-request.link" ? [command.number] : [],
         ),
-      ).toEqual([1, 2]);
+      ).toEqual([1]);
     }).pipe(Effect.scoped),
   );
 
