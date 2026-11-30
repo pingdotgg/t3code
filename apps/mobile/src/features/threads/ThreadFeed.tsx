@@ -2015,15 +2015,11 @@ function RunFoldLoadingBars(props: { disclosureActive: boolean }) {
   const [revealed, setRevealed] = useState(!props.disclosureActive);
   if (!revealed && !props.disclosureActive) setRevealed(true);
   return (
-    <Animated.View
+    <View
       accessible={false}
       importantForAccessibility="no-hide-descendants"
       className="gap-2 px-1 pb-2"
-      style={{
-        opacity: revealed ? 1 : 0,
-        transitionProperty: "opacity",
-        transitionDuration: DISCLOSURE_DETAIL_FADE_MS,
-      }}
+      style={{ opacity: revealed ? 1 : 0 }}
     >
       {(["40%", "60%", "33%"] as const).map((width) => (
         <View key={width} className="flex-row items-center gap-2">
@@ -2031,7 +2027,7 @@ function RunFoldLoadingBars(props: { disclosureActive: boolean }) {
           <View className="h-2.5 rounded-full bg-subtle-strong" style={{ width }} />
         </View>
       ))}
-    </Animated.View>
+    </View>
   );
 }
 
