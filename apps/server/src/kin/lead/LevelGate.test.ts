@@ -105,19 +105,8 @@ it.effect("a held ask to Zoya while she's away still posts its card; nothing rep
     assert.strictEqual(widget.chatId, theirs.chatId);
     assert.isNull(widget.closedAt);
     assert.deepStrictEqual(bound, [widget]);
-    // Posted, it is enrolled in her chat's held banner at once: the morning she is back.
-    assert.deepStrictEqual(
-      yield* sql`SELECT person_id AS "personId", chat_id AS "chatId", kind,
-          deliver_at AS "deliverAt" FROM kin_held_posts WHERE org_id = ${orgId}`,
-      [
-        {
-          personId: zoya.personId,
-          chatId: theirs.chatId,
-          kind: `kin-dm-news:${widget.messageId}`,
-          deliverAt: Date.parse("2026-12-03T07:00:00.000Z"),
-        },
-      ],
-    );
+    // Nothing waits to ring her for it later.
+    assert.lengthOf(yield* sql`SELECT 1 FROM kin_held_posts WHERE org_id = ${orgId}`, 0);
   }).pipe(Effect.provide(layer)),
 );
 

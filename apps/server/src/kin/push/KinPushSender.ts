@@ -51,8 +51,8 @@ import { withLinks } from "../chat/messageLinks.ts";
 import { memberReads, visibleToPeople } from "../chat/sharing.ts";
 import { MemoryCache } from "../memory/MemoryCache.ts";
 import { isHolderNotice } from "../pulse/holderNotice.ts";
-import { HELD_ID, heldStillWorth } from "../triggers/heldDelivery.ts";
-import { answerRings, DM_NEWS, personHoldNow, personQuietUntil } from "../triggers/quietHold.ts";
+import { DM_NEWS, HELD_ID } from "../triggers/heldDelivery.ts";
+import { answerRings, personHoldNow, personQuietUntil } from "../triggers/quietHold.ts";
 import { taskNewsBanner } from "../work/assignNotices.ts";
 import { KinApnsTransport } from "./Apns.ts";
 import { KinFcmTransport } from "./Fcm.ts";
@@ -92,7 +92,7 @@ export type KinPushNotification =
   | { readonly _tag: "device"; readonly orgId: KinOrgId; readonly sessionId: string }
   /** Task news held for one person from one mover (`deliverHeld`): one banner, opening Tasks. */
   | { readonly _tag: "tasks"; readonly orgId: KinOrgId; readonly holdIds: ReadonlyArray<string> }
-  /** Messages and cards held from one reader's hold, in one chat (`deliverHeld`): one banner. */
+  /** A teammate's messages held from one reader's quiet hours (`deliverHeld`): one banner. */
   | { readonly _tag: "dm"; readonly orgId: KinOrgId; readonly holdIds: ReadonlyArray<string> }
   /**
    * A message an agent took back or put right: the chat banner that shows it now shows, quietly,
@@ -163,8 +163,6 @@ type Push = {
   /** A device the push is about, which needs no word of itself. */
   readonly exceptSession?: string;
   readonly desktop?: false;
-  /** Read again just before each phone or desktop is told: false, and that one is told nothing. */
-  readonly stillRings?: (personId: KinPersonId) => Effect.Effect<boolean>;
 };
 
 /** APNs refuses a regular push whose JSON payload is longer than this many bytes. */
@@ -930,13 +928,6 @@ const make = Effect.gen(function* () {
     const people = yield* chatPeople(orgId, row.chat_id);
     const turn = row.turn_id === null ? undefined : yield* turnOf(orgId, row.turn_id);
     const now = yield* Clock.currentTimeMillis;
-    // Posted to them in their hold (`enrollHeld`): their chat's held banner alone rings for it.
-    const enrolled = new Set<string>(
-      (yield* sql<{ personId: string }>`SELECT person_id AS "personId" FROM kin_held_posts
-        WHERE org_id = ${orgId} AND kind = ${`${DM_NEWS}${row.message_id}`}`).map(
-        (one) => one.personId,
-      ),
-    );
     const recipients: Array<Recipient> = [];
     for (const person of people) {
       if (person.joinedSeq > row.seq || !awaiting.has(person.personId)) continue;
@@ -948,20 +939,18 @@ const make = Effect.gen(function* () {
       recipients.push(
         person.muted || row.silent === 1 || held === "away"
           ? { personId: person.personId, delivery: "badge", subject }
-          : enrolled.has(person.personId)
-            ? { personId: person.personId, delivery: "quiet", subject }
-            : held === "quiet"
-              ? asked !== undefined && (yield* quietAnswerRings(orgId, person.personId, asked))
-                ? {
-                    personId: person.personId,
-                    delivery: "ring",
-                    capped: { since: turn?.startedAt ?? now, spent: "quiet" },
-                    subject,
-                  }
-                : { personId: person.personId, delivery: "quiet", subject }
-              : held === "off" && asked === undefined
-                ? { personId: person.personId, delivery: "quiet", subject }
-                : { personId: person.personId, delivery: "ring", subject },
+          : held === "quiet"
+            ? asked !== undefined && (yield* quietAnswerRings(orgId, person.personId, asked))
+              ? {
+                  personId: person.personId,
+                  delivery: "ring",
+                  capped: { since: turn?.startedAt ?? now, spent: "quiet" },
+                  subject,
+                }
+              : { personId: person.personId, delivery: "quiet", subject }
+            : held === "off" && asked === undefined
+              ? { personId: person.personId, delivery: "quiet", subject }
+              : { personId: person.personId, delivery: "ring", subject },
       );
     }
     const cardKind =
@@ -1080,8 +1069,6 @@ const make = Effect.gen(function* () {
       (push.source === undefined ||
         !(yield* stillReads(orgId, device.personId, push.chatId, push.source)))
     )
-      return "dropped" as const;
-    if (push.stillRings !== undefined && !(yield* push.stillRings(device.personId)))
       return "dropped" as const;
     if (statusFor(device.platform) === "unconfigured") return "skipped" as const;
     // A build that matches by topic: the push replaces the last about the same thing, and says
@@ -1289,7 +1276,6 @@ const make = Effect.gen(function* () {
             !(yield* stillReads(orgId, personId, push.chatId, push.source)))
         )
           continue;
-        if (push.stillRings !== undefined && !(yield* push.stillRings(personId))) continue;
         notices.push({ personId, delivery, subject });
       }
       yield* desktop.offer(orgId, push, notices);
@@ -1637,9 +1623,8 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * What landed in a reader's hold in one chat (`later`), as one banner when it ends, of what is
-   * still worth it (`heldStillWorth`, read again at each send): a teammate's words as before; a
-   * card only as something waiting, with how many, never what it asks.
+   * A teammate's direct messages that landed in the reader's quiet hours (`later`), as one banner
+   * when those end: the one message, or how many, of those still unread.
    */
   const dmPush = Effect.fn("KinPushSender.dmPush")(function* (
     orgId: KinOrgId,
@@ -1653,51 +1638,24 @@ const make = Effect.gen(function* () {
       ORDER BY held_at, rowid`;
     const first = held[0];
     if (first === undefined) return undefined;
-    const worth = (personId: KinPersonId) =>
-      Effect.filter(
-        held.filter((row) => row.chatId === first.chatId).map((row) => row.messageId),
-        (messageId) =>
-          heldStillWorth({ orgId, personId, messageId }).pipe(
-            Effect.provideService(SqlClient.SqlClient, sql),
-            // Unread, it isn't known to be worth it: nobody is rung.
-            Effect.orElseSucceed(() => false),
-          ),
-      );
-    // A hold begun since the claim wins: the batch waits, unsent, for its end (`deliverHeld`).
-    const free = Effect.fn("KinPushSender.dmPush.free")(function* (personId: KinPersonId) {
-      const until = yield* personQuietUntil(orgId, personId, yield* Clock.currentTimeMillis).pipe(
-        Effect.provideService(SqlClient.SqlClient, sql),
-      );
-      if (until === undefined) return true;
-      yield* sql`UPDATE kin_held_posts SET delivered_at = NULL, deliver_at = ${until}
-          WHERE org_id = ${orgId} AND hold_id IN ${sql.in(holdIds)} AND delivered_at IS NOT NULL`;
-      return false;
-    });
-    const ids = yield* worth(first.personId);
-    if (ids.length === 0 || !(yield* free(first.personId))) return undefined;
     const [reader] = (yield* chatPeople(orgId, first.chatId)).filter(
       (person) => person.personId === first.personId,
     );
     if (reader === undefined) return undefined;
-    const rows = yield* sql<{
+    const unread = yield* sql<{
       messageId: KinMessageId;
       seq: number;
       body: string;
       name: string | null;
-      card: number;
     }>`
-      SELECT m.message_id AS "messageId", m.seq, m.body,
-        COALESCE(p.display_name, l.name, a.display_name) AS name,
-        EXISTS (SELECT 1 FROM kin_widgets w WHERE w.org_id = m.org_id
-          AND w.message_id = m.message_id) AS card
-      FROM kin_messages m
+      SELECT m.message_id AS "messageId", m.seq, m.body, p.display_name AS name FROM kin_messages m
       LEFT JOIN kin_people p ON p.org_id = m.org_id AND p.person_id = m.author_person_id
-      LEFT JOIN kin_leads l ON l.org_id = m.org_id AND l.agent_id = m.author_agent_id
-      LEFT JOIN kin_agents a ON a.org_id = m.org_id AND a.agent_id = m.author_agent_id
-      WHERE m.org_id = ${orgId} AND m.message_id IN ${sql.in(ids)}
+      WHERE m.org_id = ${orgId} AND m.chat_id = ${first.chatId} AND m.status = 'posted'
+        AND m.message_id IN ${sql.in(held.filter((row) => row.chatId === first.chatId).map((row) => row.messageId))}
+        AND m.seq > COALESCE((SELECT r.last_read_seq FROM kin_read_state r
+          WHERE r.org_id = m.org_id AND r.chat_id = m.chat_id AND r.member_id = ${reader.memberId}), 0)
       ORDER BY m.seq`;
-    const words = rows.filter((row) => row.card === 0);
-    const [oldest] = words.length > 0 ? words : rows;
+    const [oldest] = unread;
     if (oldest === undefined) return undefined;
     const name = oldest.name ?? "Someone";
     const one = kinPushBody(kinPlainBody(oldest.body));
@@ -1705,20 +1663,13 @@ const make = Effect.gen(function* () {
       category: "kin.message",
       channel: "kin.messages",
       title: name,
-      body:
-        words.length === 0
-          ? rows.length === 1
-            ? "Something is waiting for you."
-            : `${rows.length} things are waiting for you.`
-          : words.length === 1 && one !== ""
-            ? one
-            : `${name} sent ${words.length} messages`,
+      body: unread.length === 1 && one !== "" ? one : `${name} sent ${unread.length} messages`,
       chatId: first.chatId,
       source: oldest.messageId,
       collapseId: kinPushCollapseId(orgId, first.chatId, oldest.messageId),
       topic: chatTopic(first.chatId),
       countTitle: name,
-      seq: rows.at(-1)!.seq,
+      seq: unread.at(-1)!.seq,
       data: { kin: 1, orgId, chatId: first.chatId, deepLink: chatLink(orgId, first.chatId) },
       recipients: [
         {
@@ -1727,11 +1678,6 @@ const make = Effect.gen(function* () {
           subject: { _tag: "message", messageId: oldest.messageId },
         },
       ],
-      stillRings: (personId: KinPersonId) =>
-        worth(personId).pipe(
-          Effect.flatMap((still) => (still.length === 0 ? Effect.succeed(false) : free(personId))),
-          Effect.orElseSucceed(() => false),
-        ),
     } satisfies Push;
   });
 

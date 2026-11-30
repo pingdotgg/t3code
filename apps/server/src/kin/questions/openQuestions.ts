@@ -35,7 +35,7 @@ import * as Reach from "../lead/Reach.ts";
 import { stampEvent, storedStamp } from "../lead/OutsideContent.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { signedIn } from "../people/signedIn.ts";
-import { enrollHeld, holdFor, validZone } from "../triggers/quietHold.ts";
+import { holdFor, validZone } from "../triggers/quietHold.ts";
 import { storedWorkHours } from "../triggers/quietHours.ts";
 import type * as CardActions from "../widgets/cardActions.ts";
 import {
@@ -2053,12 +2053,6 @@ const raise = Effect.fn("KinQuestions.raise")(function* (
         : [{ optionId: options[index]!.optionId, plan: option.drawn.plan }],
     ),
     now,
-  });
-  yield* enrollHeld({
-    orgId,
-    personId: row.personId,
-    chatId: row.chatId,
-    messageId: card.messageId,
   });
   yield* sql`UPDATE kin_questions SET raise_widget_id = ${card.widgetId},
       options_json = ${yield* encodeOptions(options).pipe(Effect.orDie)}

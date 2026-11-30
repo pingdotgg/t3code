@@ -45,7 +45,7 @@ import { orgOwner } from "./toolNames.ts";
  * wait for an owner-level tap on one card; documents print the old value until then. Proposals
  * live in `kin_profile_changes` under `uf_`, one row per card, beside the shell's and numbers'.
  */
-export const UNCONFIRMED_CHANGE = "uf_";
+const UNCONFIRMED_CHANGE = "uf_";
 
 const PRINTED = ["title", "address", "gstin", "placeOfSupply", "terms"] as const;
 export type PrintedField = (typeof PRINTED)[number];

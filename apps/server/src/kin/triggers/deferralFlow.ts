@@ -840,16 +840,6 @@ const make = Effect.gen(function* () {
         sweptAt.set(orgId, now);
         return pings.sweep(orgId).pipe(
           Effect.catch((cause) => Effect.logWarning("Kin pings sweep failed", { orgId, cause })),
-          // Asks past their end close first, so no ring waited out below is sent for one.
-          Effect.andThen(
-            chat
-              .sweepAsks(orgId, now)
-              .pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Kin asks not settled", { orgId, cause }),
-                ),
-              ),
-          ),
           // Lines held through someone's quiet hours post once those end.
           Effect.andThen(
             deliverHeld(orgId, chat, push).pipe(
@@ -858,6 +848,15 @@ const make = Effect.gen(function* () {
                 Effect.logWarning("Kin held lines not delivered", { orgId, cause }),
               ),
             ),
+          ),
+          Effect.andThen(
+            chat
+              .sweepAsks(orgId, now)
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Kin asks not settled", { orgId, cause }),
+                ),
+              ),
           ),
           // Open questions whose day came: a default taken, or raised once more, once each.
           Effect.andThen(
