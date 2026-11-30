@@ -2727,6 +2727,7 @@ describe("orphan worktree reports", () => {
     () =>
       runCleanupTest(
         Effect.gen(function* () {
+          const path = yield* Path.Path;
           const observedSpans: Array<string> = [];
           const failedSpans: Array<string> = [];
           const tracer = Tracer.make({
@@ -2749,16 +2750,16 @@ describe("orphan worktree reports", () => {
           const nonGitRoot = yield* fixture.fs.realPath(
             yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-non-git-" }),
           );
-          const repoSubdir = `${fixture.repo}/packages/app`;
+          const repoSubdir = path.join(fixture.repo, "packages", "app");
           yield* fixture.fs.makeDirectory(repoSubdir, { recursive: true });
           const symlinkParent = yield* fixture.fs.realPath(
             yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-symlink-" }),
           );
-          const repoSymlink = `${symlinkParent}/repo-link`;
+          const repoSymlink = path.join(symlinkParent, "repo-link");
           yield* fixture.fs.symlink(fixture.repo, repoSymlink);
 
-          const replay = `${fixture.config.worktreesDir}/repository/replay`;
-          const repoWorktree = `${replay}/repo-wt`;
+          const replay = path.join(fixture.config.worktreesDir, "repository", "replay");
+          const repoWorktree = path.join(replay, "repo-wt");
           yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "nested", repoWorktree]);
           for (const folder of [repoWorktree, replay]) {
             yield* fixture.fs.utimes(folder, 1, 1);
@@ -2769,12 +2770,17 @@ describe("orphan worktree reports", () => {
           failedSpans.length = 0;
 
           const report = yield* fixture.service.runNow.pipe(Effect.withTracer(tracer));
-          expect(fixture.worktreeListCalls()).toEqual([repoSubdir]);
+          expect(fixture.worktreeListCalls().map((called) => path.resolve(called))).toEqual([
+            path.resolve(repoSubdir),
+          ]);
           expect(observedSpans).toContain("StorageCleanup.reportOrphanWorktrees");
           expect(failedSpans).toEqual([]);
           expect(
-            report.entries.map((entry) => ({ path: entry.path, reason: entry.reason })),
-          ).toEqual([{ path: repoWorktree, reason: "No thread uses this worktree" }]);
+            report.entries.map((entry) => ({
+              path: entry.path === null ? null : path.resolve(entry.path),
+              reason: entry.reason,
+            })),
+          ).toEqual([{ path: path.resolve(repoWorktree), reason: "No thread uses this worktree" }]);
         }),
       ),
   );
