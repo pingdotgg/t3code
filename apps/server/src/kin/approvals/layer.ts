@@ -7,7 +7,7 @@ import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as ActionExecutor from "./ActionExecutor.ts";
 import * as ActionHandlers from "./ActionHandlers.ts";
 import * as ApproverKeys from "./ApproverKeys.ts";
-import * as Audit from "./Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import * as AttestationTrust from "./attestation/AttestationTrust.ts";
 import * as GrantPorts from "./GrantPorts.ts";
 import * as GrantVerifier from "./GrantVerifier.ts";

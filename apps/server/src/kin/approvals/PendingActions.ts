@@ -40,7 +40,7 @@ import {
 } from "../../persistence/Errors.ts";
 import { revokedBySession } from "../auth/ProofKeySessions.ts";
 import { RETIRED_ACTION_REASON } from "../lead/Retirement.ts";
-import { KinAudit } from "./Audit.ts";
+import { KinAudit } from "../audit/Audit.ts";
 
 const AWAITING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // A grant lapses at min(exp, acceptedAt + 15 min) (approvals spec section 5).

@@ -31,7 +31,7 @@ import {
   type KinActionHandler,
   type KinOutcome,
 } from "./ActionHandlers.ts";
-import { KinAudit } from "./Audit.ts";
+import { KinAudit } from "../audit/Audit.ts";
 import { KinExecutionNotices, type KinExecutionOutcome } from "./ExecutionNotices.ts";
 import { KinOrgRoles } from "./GrantPorts.ts";
 import { grantMatchesRecord } from "./grantFacts.ts";

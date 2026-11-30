@@ -26,7 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
-import * as Audit from "../approvals/Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import * as PendingActions from "../approvals/PendingActions.ts";
 import * as Chat from "../chat/layer.ts";
 import { KinChatService } from "../chat/KinChatService.ts";

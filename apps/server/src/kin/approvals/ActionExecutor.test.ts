@@ -34,7 +34,7 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as ActionExecutor from "./ActionExecutor.ts";
 import * as ActionHandlers from "./ActionHandlers.ts";
-import * as Audit from "./Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import { makeKeyStore } from "./ApproverKeyStore.ts";
 import { KinExecutionNotices, KinKeyNotices } from "./ExecutionNotices.ts";
 import { BOOTSTRAP_OWNER, KinOrgRoles } from "./GrantPorts.ts";

@@ -15,7 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure, synchronous id hash; Digest would add a service.
 import * as NodeCrypto from "node:crypto";
 
-import * as Audit from "../approvals/Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { DAY_MS, MINUTE_MS } from "../durations.ts";
 import type { CodeOutcome, Evidence, Found, WatchKind, WatchRow } from "./kinds/kind.ts";

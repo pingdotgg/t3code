@@ -14,7 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { toPersistenceSqlError } from "../../persistence/Errors.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
-import { KinAudit, type KinAuditAppendInput } from "./Audit.ts";
+import { KinAudit, type KinAuditAppendInput } from "../audit/Audit.ts";
 
 /** The verifier's rejection trace: the refusal is already decided, so a lost entry is only logged. */
 export class KinGrantAudit extends Context.Service<

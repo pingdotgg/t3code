@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { KinRetiredActions, RETIRED_ACTION_REASON } from "../lead/Retirement.ts";
-import * as Audit from "./Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import * as PendingActions from "./PendingActions.ts";
 
 /**

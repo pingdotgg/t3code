@@ -28,7 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
 import { ApproverKeys, type KinKeyCaller } from "./ApproverKeys.ts";
 import { toPersistenceSqlError } from "../../persistence/Errors.ts";
-import type { KinAuditAppendInput } from "./Audit.ts";
+import type { KinAuditAppendInput } from "../audit/Audit.ts";
 import { KinGrantAudit, KinLiveTargets, KinOrgRoles } from "./GrantPorts.ts";
 import { grantMatchesRecord, pinsHead, recordFacts } from "./grantFacts.ts";
 import { KinPendingActions, kinTargetDigest } from "./PendingActions.ts";

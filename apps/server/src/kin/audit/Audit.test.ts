@@ -38,8 +38,8 @@ import {
   layer as pendingActionsLayer,
   ledgerLayer,
   type KinPendingActionCreateInput,
-} from "./PendingActions.ts";
-import { makeKinApprovalHandlers } from "./rpcHandlers.ts";
+} from "../approvals/PendingActions.ts";
+import { makeKinApprovalHandlers } from "../approvals/rpcHandlers.ts";
 
 const database = Layer.provideMerge(KinPersistence.layer, Sqlite.layerMemory);
 const layer = Layer.merge(pendingActionsLayer, ledgerLayer).pipe(

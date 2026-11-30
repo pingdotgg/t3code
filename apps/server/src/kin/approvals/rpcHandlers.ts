@@ -15,7 +15,7 @@ import { ownerLevel } from "../people/KinAccess.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
 import { ApproverKeys, type KinKeyCaller } from "./ApproverKeys.ts";
-import * as Audit from "./Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import { GrantVerifier } from "./GrantVerifier.ts";
 
 const group = RpcGroup.make(...KinApprovalRpcs);

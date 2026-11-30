@@ -39,7 +39,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ApproverKeys from "../approvals/ApproverKeys.ts";
 import * as KeySeal from "../approvals/KeySeal.ts";
-import * as Audit from "../approvals/Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import { KinAttestationTrust } from "../approvals/attestation/AttestationTrust.ts";
 import { KinKeyNotices } from "../approvals/ExecutionNotices.ts";
 import * as GrantPorts from "../approvals/GrantPorts.ts";

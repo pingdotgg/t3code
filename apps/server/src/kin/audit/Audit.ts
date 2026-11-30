@@ -100,7 +100,7 @@ export class KinAudit extends Context.Service<
       readonly orgId: KinOrgId;
     }) => Effect.Effect<KinAuditVerifyResult, Errors>;
   }
->()("t3/kin/approvals/Audit/KinAudit") {}
+>()("t3/kin/audit/Audit/KinAudit") {}
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

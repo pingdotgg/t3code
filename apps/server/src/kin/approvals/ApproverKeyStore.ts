@@ -12,7 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { toPersistenceSqlError } from "../../persistence/Errors.ts";
 import { revokedBySession } from "../auth/ProofKeySessions.ts";
-import { KinAudit } from "./Audit.ts";
+import { KinAudit } from "../audit/Audit.ts";
 import { KinKeySeal } from "./KeySeal.ts";
 import { KinPendingActions } from "./PendingActions.ts";
 

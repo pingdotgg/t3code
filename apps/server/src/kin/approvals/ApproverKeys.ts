@@ -43,7 +43,7 @@ import {
   type KeyRef,
   type KeyRow,
 } from "./ApproverKeyStore.ts";
-import { KinAudit } from "./Audit.ts";
+import { KinAudit } from "../audit/Audit.ts";
 import { KinKeyNotices, type KinKeyChange } from "./ExecutionNotices.ts";
 import { KinOrgRoles } from "./GrantPorts.ts";
 import { KinAttestationTrust } from "./attestation/AttestationTrust.ts";

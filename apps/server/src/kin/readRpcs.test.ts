@@ -27,7 +27,7 @@ import * as Stream from "effect/Stream";
 import type * as Tracer from "effect/Tracer";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
-import * as Audit from "./approvals/Audit.ts";
+import * as Audit from "./audit/Audit.ts";
 import * as KeySeal from "./approvals/KeySeal.ts";
 import * as PendingActions from "./approvals/PendingActions.ts";
 import * as Chat from "./chat/layer.ts";

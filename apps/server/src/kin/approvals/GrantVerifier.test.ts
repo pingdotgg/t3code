@@ -37,7 +37,7 @@ import * as KinPersistence from "../persistence/KinPersistence.ts";
 import { ApproverKeys, layer as approverKeysLayer, type KinKeyCaller } from "./ApproverKeys.ts";
 import { sealFields, type KeyRow } from "./ApproverKeyStore.ts";
 import { KinKeyNotices } from "./ExecutionNotices.ts";
-import { KinAudit, make as makeAudit, type KinAuditAppendInput } from "./Audit.ts";
+import { KinAudit, make as makeAudit, type KinAuditAppendInput } from "../audit/Audit.ts";
 import { KinAttestationTrust } from "./attestation/AttestationTrust.ts";
 import { androidChain, makeTrustFixture, newKey } from "./attestation/testFixtures.ts";
 import {

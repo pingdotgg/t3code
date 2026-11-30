@@ -31,7 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as RpcAuthorization from "../../auth/RpcAuthorization.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
-import * as Audit from "../approvals/Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import { makeSetLevelHandler } from "../approvals/handlers/setLevel.ts";
 import * as PendingActions from "../approvals/PendingActions.ts";
 import * as Chat from "../chat/layer.ts";

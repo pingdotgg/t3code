@@ -18,7 +18,7 @@ import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
-import * as Audit from "../approvals/Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import * as PendingActions from "../approvals/PendingActions.ts";
 import { KIN_LEVEL_REQUESTER } from "../approvals/PendingActions.ts";
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";

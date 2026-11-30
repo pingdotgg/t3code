@@ -25,7 +25,7 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import { layerKinAuthTest, repairProofKey } from "../auth/ProofKeySessions.testkit.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import { ApproverKeys, layer as approverKeysLayer, type KinKeyCaller } from "./ApproverKeys.ts";
-import * as Audit from "./Audit.ts";
+import * as Audit from "../audit/Audit.ts";
 import { KinKeyNotices, type KinKeyChange } from "./ExecutionNotices.ts";
 import { KinOrgRoles } from "./GrantPorts.ts";
 import * as KeySeal from "./KeySeal.ts";
