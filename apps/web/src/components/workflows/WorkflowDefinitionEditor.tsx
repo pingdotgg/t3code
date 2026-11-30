@@ -133,12 +133,17 @@ function Surface({
   const [shown, setShown] = useState(() => fileOf(path, draft ?? source, revision));
   const [edited, setEdited] = useState<string | null>(draft ?? null);
   const [problems, setProblems] = useState<ReadonlyArray<WorkflowDefinitionProblem>>([]);
+  const [detachedRefusal, setDetachedRefusal] = useState<ReadonlyArray<WorkflowDefinitionProblem>>(
+    [],
+  );
   // The last save wrote the file, so its problems are why it does not run, not why it was refused.
   const [written, setWritten] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // The text a save in flight is writing, so its own echo from disk is told from a real change.
   const [savingText, setSavingText] = useState<string | null>(null);
   const saving = savingText !== null;
+  // An apparent save echo can be another writer's update if our save did not write.
+  const [recheckAfterSave, setRecheckAfterSave] = useState<"failed" | "refused" | null>(null);
   const [savedOnce, setSavedOnce] = useState(false);
   const [deleting, setDeleting] = useState(false);
   // Set once the file is deleted, so leaving it does not ask about a draft of a file that is gone.
@@ -155,27 +160,34 @@ function Surface({
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
   const unsavedNewFile = !savedOnce && newFileDraft !== undefined;
-  const backToBaseline =
-    edited !== null &&
-    normalizeLineBreaks(edited) === normalizeLineBreaks(unsavedNewFile ? newFileDraft : baseline);
+  const undoBaseline = normalizeLineBreaks(unsavedNewFile ? newFileDraft : baseline);
+  const backToBaseline = edited !== null && normalizeLineBreaks(edited) === undoBaseline;
   const dirty = edited !== null && (unsavedNewFile || !backToBaseline);
-  const adopt = (clearProblems = true) => {
+  const adopt = () => {
     setBaseline(source);
     setNewFileDraft(undefined);
     setShown(fileOf(path, source, revision));
     setEdited(null);
-    if (clearProblems) setProblems([]);
+    setProblems([]);
+    setDetachedRefusal([]);
     setStaleAt(null);
   };
-  if (source !== seen) {
+  if (source !== seen || recheckAfterSave) {
     setSeen(source);
+    setRecheckAfterSave(null);
     // With nothing of the person's own in the editor, it follows the file.
-    const change = diskChange({ source, baseline, dirty, saving: savingText });
+    const change = diskChange({
+      source,
+      baseline,
+      dirty: dirty && !(recheckAfterSave && backToBaseline),
+      saving: savingText,
+    });
     if (change === "stale") setStaleAt({ source });
-    else if (change === "settle") setStaleAt(null);
-    else if (change === "follow") adopt();
-  } else if (stale && !saving && backToBaseline) {
-    adopt(false);
+    else if (change === "settle" || (change === "ignore" && !saving)) setStaleAt(null);
+    else if (change === "follow") {
+      adopt();
+      if (recheckAfterSave === "refused") setDetachedRefusal(problems);
+    }
   }
   // Why a saved file did not run is old news once the server loads it cleanly.
   if (revision !== seenRevision) {
@@ -191,15 +203,20 @@ function Surface({
     const overwrote = staleAt;
     setSavingText(edited);
     setFailure(null);
+    setDetachedRefusal([]);
     const result = await save({ environmentId, input: { name, source: edited } });
     setSavingText(null);
     if (result._tag === "Failure") {
+      setRecheckAfterSave("failed");
       if (!isAtomCommandInterrupted(result)) setFailure(String(squashAtomCommandFailure(result)));
       return;
     }
     setProblems(result.value.problems);
     setWritten(result.value.changed);
-    if (!result.value.changed) return;
+    if (!result.value.changed) {
+      setRecheckAfterSave("refused");
+      return;
+    }
     setBaseline(edited);
     setStaleAt((now) => staleAfterSave(now, overwrote));
     setSavedOnce(true);
@@ -294,7 +311,7 @@ function Surface({
           <span className="min-w-0 flex-1 text-muted-foreground">
             <T>The file changed on disk while you were editing. Saving replaces that change.</T>
           </span>
-          <Button size="xs" variant="outline" disabled={saving} onClick={() => adopt()}>
+          <Button size="xs" variant="outline" disabled={saving} onClick={adopt}>
             <T>Load the file and drop my changes</T>
           </Button>
         </div>
@@ -315,6 +332,12 @@ function Surface({
           problems={problems}
         />
       ) : null}
+      {detachedRefusal.length > 0 ? (
+        <ProblemList
+          title={gt("Not saved. Nothing changed on the server.")}
+          problems={detachedRefusal}
+        />
+      ) : null}
       {failure === null ? null : (
         <ProblemList title={gt("Could not save")} problems={[{ message: failure }]} />
       )}
@@ -328,7 +351,18 @@ function Surface({
             // A draft stays editable while the permission is briefly unknown, so it is not lost.
             edit={editable && (canSave || dirty)}
             editorOptions={editorOptions}
-            onEditChange={({ file }) => setEdited(file.contents)}
+            onEditChange={({ file }) => {
+              if (
+                stale &&
+                !saving &&
+                !backToBaseline &&
+                normalizeLineBreaks(file.contents) === undoBaseline
+              ) {
+                adopt();
+              } else {
+                setEdited(file.contents);
+              }
+            }}
             options={{
               disableFileHeader: true,
               overflow: "scroll",
