@@ -533,6 +533,34 @@ describe("ThemeImportDialog JSONC imports", () => {
     expect(themeColorToHex(getCustomThemes()[0]!.colors.canvas)).toBe("#002b36");
   });
 
+  it("refuses pasted multibyte JSON over the byte limit", async () => {
+    using _themes = isolateThemes();
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const json = JSON.stringify({
+      version: 1,
+      name: "Dusk",
+      appearance: "dark",
+      colors: { accent: "#336699" },
+      notes: "語".repeat(90_000),
+    });
+    await page.getByRole("textbox", { name: "Theme JSON" }).fill(json);
+    await page.getByRole("button", { name: "Add theme", exact: true }).click();
+
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "That file is 264 KB. Theme files are only a few KB, so this one was not read (limit 256 KB).",
+      );
+    expect(getCustomThemes()).toEqual([]);
+  });
+
   it("imports each VS Code JSONC theme in a file batch", async () => {
     using _themes = isolateThemes();
     await using _screen = await render(

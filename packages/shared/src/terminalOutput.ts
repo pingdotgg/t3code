@@ -410,12 +410,11 @@ function escapeLength(input: string, index: number, next = input[index + 1]): nu
     return -1;
   }
   // ECMA-35: any intermediate bytes (0x20-0x2F, e.g. charset designations, DECALN) precede one final byte.
+  // NUL padding between them is skipped, as xterm.js does.
   let cursor = index + 1;
-  while (
-    cursor < input.length &&
-    input.charCodeAt(cursor) >= 0x20 &&
-    input.charCodeAt(cursor) <= 0x2f
-  ) {
+  while (cursor < input.length) {
+    const code = input.charCodeAt(cursor);
+    if (code !== 0x00 && (code < 0x20 || code > 0x2f)) break;
     cursor += 1;
   }
   if (cursor >= input.length) return -1;
@@ -661,7 +660,7 @@ class Terminal {
     if (code === 0x0a) this.newline();
     else if (code === 0x0d) this.col = 0;
     else if (code === 0x08) this.col = Math.max(0, this.col - 1);
-    else return code === 0x07; // BEL has no screen effect.
+    else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
 
@@ -692,10 +691,13 @@ class Terminal {
         let sequence = ESC + (c1 ?? "") + rest;
         if (sequence[1] === "[") {
           // Apply controls now and leave them out of the CSI, including any pending fragment.
-          sequence = sequence.replace(/[\u0007\b\n\r]/gu, (control) => {
+          sequence = sequence.replace(/[\0\u0007\b\n\r]/gu, (control) => {
             this.control(control.charCodeAt(0));
             return "";
           });
+        } else if (!STRING_SEQUENCE_INTRODUCERS.has(sequence[1] ?? "")) {
+          // Drop NUL padding before the pending limit so split padding cannot expose the final byte.
+          sequence = sequence.replaceAll("\0", "");
         }
         if (end === -1) {
           if (sequence.length <= MAX_PENDING_ESCAPE) return sequence;
