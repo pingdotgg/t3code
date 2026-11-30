@@ -44,13 +44,12 @@ function searchAtom(query: string) {
 }
 
 function Entries({ query }: { query: string }) {
-  const { entries } = useProjectPathSearch(
+  const { entries, searchedTarget } = useProjectPathSearch(
     { environmentId: EnvironmentId.make("primary"), cwd: "/repo", query },
     20,
   );
-  return (
-    <span>{entries.length === 0 ? "none" : entries.map((entry) => entry.path).join(",")}</span>
-  );
+  const paths = entries.length === 0 ? "none" : entries.map((entry) => entry.path).join(",");
+  return <span>{`${searchedTarget.query}:${paths}`}</span>;
 }
 
 describe("useProjectPathSearch", () => {
@@ -75,11 +74,12 @@ describe("useProjectPathSearch", () => {
         truncated: false,
       } as ProjectSearchEntriesResult),
     );
-    await expect.element(screen.getByText("src/app.ts,src/appView.tsx")).toBeInTheDocument();
+    await expect.element(screen.getByText("app:src/app.ts,src/appView.tsx")).toBeInTheDocument();
 
     await screen.rerender(ui("appv"));
     await vi.waitFor(() => expect(searches.requested).toContain("appv"));
-    await expect.element(screen.getByText("src/app.ts,src/appView.tsx")).toBeInTheDocument();
+    // Kept entries still name the query they answered, so a stale pick is rejected.
+    await expect.element(screen.getByText("app:src/app.ts,src/appView.tsx")).toBeInTheDocument();
 
     registry.set(
       narrower,
@@ -88,6 +88,6 @@ describe("useProjectPathSearch", () => {
         truncated: false,
       } as ProjectSearchEntriesResult),
     );
-    await expect.element(screen.getByText("src/appView.tsx", { exact: true })).toBeInTheDocument();
+    await expect.element(screen.getByText("appv:src/appView.tsx")).toBeInTheDocument();
   });
 });

@@ -370,14 +370,18 @@ export function useProjectPathSearch(
   const [settled, setSettled] = useState<{
     readonly sourceKey: string;
     readonly data: NonNullable<typeof result.data>;
+    readonly target: typeof debouncedTarget;
   } | null>(null);
   if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
-    setSettled({ sourceKey, data: result.data });
+    setSettled({ sourceKey, data: result.data, target: debouncedTarget });
   }
-  const shownData =
+  const kept =
     result.data === null && result.isPending && !result.error && settled?.sourceKey === sourceKey
-      ? settled.data
-      : result.data;
+      ? settled
+      : null;
+  const shownData = kept?.data ?? result.data;
+  // Kept entries answer the earlier query, so stale picks stay rejectable by their target.
+  const shownTarget = kept?.target ?? debouncedTarget;
 
   return {
     entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
@@ -390,8 +394,8 @@ export function useProjectPathSearch(
     isPending:
       !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget) ||
       (hasTarget && (fileAccess.isPending || result.isPending)),
-    searchedTarget: debouncedTarget,
-    searchedQuery: debouncedTarget.query ?? "",
+    searchedTarget: shownTarget,
+    searchedQuery: shownTarget.query ?? "",
     truncated: shownData?.truncated ?? false,
     refresh: result.refresh,
   };
