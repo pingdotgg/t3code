@@ -212,9 +212,15 @@ export class EnvironmentRegistry extends Context.Service<
       E | EnvironmentNotRegisteredError,
       Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
     >;
+    /**
+     * `whenRemoved` replaces the last value once the environment is removed, and is the first value
+     * for one removed earlier this session, so state from a removed environment doesn't linger.
+     * `initial`, such as a cached value, comes first unless the environment is removed.
+     */
     readonly followStream: <A, E, R>(
       environmentId: EnvironmentId,
       stream: Stream.Stream<A, E, R>,
+      options?: { readonly whenRemoved: A; readonly initial?: A },
     ) => Stream.Stream<A, E, Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>>;
   }
 >()("@t3tools/client-runtime/connection/registry/EnvironmentRegistry") {}
@@ -292,6 +298,7 @@ export const make = Effect.gen(function* () {
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
   >(new Map());
   const platformEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
+  const removedEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
   const persistedEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(persistedRoutesByEnvironment.keys()),
   );
@@ -457,6 +464,25 @@ export const make = Effect.gen(function* () {
   const followStream: EnvironmentRegistry["Service"]["followStream"] = <A, E, R>(
     environmentId: EnvironmentId,
     stream: Stream.Stream<A, E, R>,
+    options?: { readonly whenRemoved: A; readonly initial?: A },
+  ) => {
+    const followed = followEntry(environmentId, stream, options);
+    const initial = options?.initial;
+    if (initial === undefined) return followed;
+    return Stream.unwrap(
+      Effect.gen(function* () {
+        const removed =
+          (yield* Ref.get(removedEnvironmentIds)).has(environmentId) &&
+          !(yield* SubscriptionRef.get(entries)).has(environmentId);
+        return removed ? followed : Stream.concat(Stream.succeed(initial), followed);
+      }),
+    );
+  };
+
+  const followEntry = <A, E, R>(
+    environmentId: EnvironmentId,
+    stream: Stream.Stream<A, E, R>,
+    options: { readonly whenRemoved: A } | undefined,
   ) =>
     Stream.concat(
       Stream.fromEffect(SubscriptionRef.get(entries)),
@@ -477,7 +503,19 @@ export const make = Effect.gen(function* () {
       ),
       Stream.switchMap(
         Option.match({
-          onNone: () => Stream.empty,
+          // An environment that hasn't registered yet, such as a platform one at startup, keeps its value.
+          onNone: () =>
+            options === undefined
+              ? Stream.empty
+              : Stream.unwrap(
+                  Ref.get(removedEnvironmentIds).pipe(
+                    Effect.map((removed) =>
+                      removed.has(environmentId)
+                        ? Stream.succeed(options.whenRemoved)
+                        : Stream.empty,
+                    ),
+                  ),
+                ),
           onSome: (supervisor) =>
             Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         }),
@@ -907,6 +945,7 @@ export const make = Effect.gen(function* () {
       return next;
     });
     yield* closeServiceScope(environmentId);
+    yield* Ref.update(removedEnvironmentIds, (current) => new Set(current).add(environmentId));
     yield* SubscriptionRef.update(entries, (current) => {
       const next = new Map(current);
       next.delete(environmentId);

@@ -839,6 +839,7 @@ function shellStateChanges(environmentId: EnvironmentId) {
   return followStreamInEnvironment(
     environmentId,
     Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+    { whenRemoved: EMPTY_SHELL_STATE },
   );
 }
 

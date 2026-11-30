@@ -1267,11 +1267,15 @@ function threadStateChanges(
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
 ) {
+  const cached = resumeCache?.snapshot;
   return followStreamInEnvironment(
     environmentId,
     Stream.unwrap(
       makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
     ),
+    cached === undefined
+      ? { whenRemoved: EMPTY_ENVIRONMENT_THREAD_STATE }
+      : { whenRemoved: EMPTY_ENVIRONMENT_THREAD_STATE, initial: cachedThreadState(cached.state) },
   );
 }
 
@@ -1302,11 +1306,7 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       .atom(
         (get) => {
           get.mount(resumeAtom);
-          const resume = get.once(resumeAtom);
-          const live = threadStateChanges(environmentId, threadId, resume);
-          return resume.snapshot === undefined
-            ? live
-            : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);
+          return threadStateChanges(environmentId, threadId, get.once(resumeAtom));
         },
         {
           initialValue: EMPTY_ENVIRONMENT_THREAD_STATE,

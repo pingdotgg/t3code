@@ -22,6 +22,7 @@ export function runStreamInEnvironment<A, E, R>(
 export function followStreamInEnvironment<A, E, R>(
   environmentId: EnvironmentIdType,
   stream: Stream.Stream<A, E, R>,
+  options?: { readonly whenRemoved: A; readonly initial?: A },
 ): Stream.Stream<
   A,
   E,
@@ -29,7 +30,7 @@ export function followStreamInEnvironment<A, E, R>(
 > {
   return Stream.unwrap(
     EnvironmentRegistry.EnvironmentRegistry.pipe(
-      Effect.map((registry) => registry.followStream(environmentId, stream)),
+      Effect.map((registry) => registry.followStream(environmentId, stream, options)),
     ),
   );
 }

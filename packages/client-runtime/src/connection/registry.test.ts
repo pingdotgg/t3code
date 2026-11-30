@@ -665,12 +665,28 @@ describe("EnvironmentRegistry", () => {
       const harness = yield* makeHarness([TARGET]);
       yield* Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const follow = registry.followStream(
+          TARGET.environmentId,
+          Stream.concat(Stream.succeed("live"), Stream.never),
+          { whenRemoved: "removed", initial: "cached" },
+        );
         yield* registry.start;
         yield* awaitConnectionState(
           registry,
           TARGET.environmentId,
           (state) => state.phase === "connected",
         );
+        const followed = yield* Deferred.make<void>();
+        const followedValues = yield* Effect.forkChild(
+          follow.pipe(
+            Stream.tap((value) =>
+              value === "live" ? Deferred.succeed(followed, undefined) : Effect.void,
+            ),
+            Stream.take(3),
+            Stream.runCollect,
+          ),
+        );
+        yield* Deferred.await(followed);
         const controls = yield* Ref.get(harness.sessions);
         expect(controls).toHaveLength(1);
         const active = controls[0];
@@ -700,6 +716,8 @@ describe("EnvironmentRegistry", () => {
         );
 
         yield* registry.remove(TARGET.environmentId);
+        expect(yield* Fiber.join(followedValues)).toEqual(["cached", "live", "removed"]);
+        expect(yield* follow.pipe(Stream.take(1), Stream.runCollect)).toEqual(["removed"]);
         expect(hasRoutes(yield* Ref.get(harness.storedTargets), TARGET.environmentId)).toBe(false);
         expect((yield* Ref.get(harness.shellCache)).has(TARGET.environmentId)).toBe(false);
         expect(yield* Ref.get(harness.cacheClears)).toEqual([TARGET.environmentId]);
