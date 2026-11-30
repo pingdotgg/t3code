@@ -28,6 +28,7 @@ import {
   KinConnectionKey,
   type EnvironmentId,
   type KinConnection,
+  type KinConnectionCallsInput,
   type KinConnectionTool,
   type KinConnectionToolMode,
   type KinOrgId,
@@ -95,10 +96,6 @@ export function KinConnectionPage(props: {
   const detailAtom = kinClient.connection({ environmentId, input: ref });
   const detail = Option.getOrNull(AsyncResult.value(useAtomValue(detailAtom)));
   const reload = useAtomRefresh(detailAtom);
-  const callsResult = useAtomValue(
-    kinClient.connectionCalls({ environmentId, input: { ...ref, limit: 20 } }),
-  );
-  const calls = Option.getOrNull(AsyncResult.value(callsResult));
   const nowMs = useNowMinuteMs();
   const setModes = useAtomCommand(kinClient.connectionSetToolModes, { reportFailure: false });
   const accept = useAtomCommand(kinClient.connectionAccept, { reportFailure: false });
@@ -119,6 +116,7 @@ export function KinConnectionPage(props: {
   const [toolsOpen, setToolsOpen] = useState(false);
   // Sign-in and Remove answer in their own words rather than through a command's result.
   const [aside, setAside] = useState<string | null>(null);
+  const [earlierCalls, setEarlierCalls] = useState(0);
 
   const connection = detail?.connection ?? props.connection;
   const mail = kinIsMailConnection(connection);
@@ -476,20 +474,15 @@ export function KinConnectionPage(props: {
       </KinSettingsSection>
 
       <KinSettingsSection title={COPY.callsTitle}>
-        {calls === null ? (
-          AsyncResult.isFailure(callsResult) ? (
-            <KinSettingsEmpty>{MAIL.callsFailed}</KinSettingsEmpty>
-          ) : (
-            <KinSettingsLoading rows={2} />
-          )
-        ) : calls.calls.length === 0 ? (
-          <KinSettingsEmpty>{COPY.noCalls}</KinSettingsEmpty>
-        ) : (
-          calls.calls.map((call) => {
-            const line = kinUseRow(call, new Date(nowMs), rows);
-            return <KinSettingsRow key={line.key} title={line.title} detail={line.detail} />;
-          })
-        )}
+        <CallsPage
+          environmentId={environmentId}
+          input={ref}
+          before={null}
+          earlier={earlierCalls}
+          onEarlier={() => setEarlierCalls(earlierCalls + 1)}
+          nowMs={nowMs}
+          rows={rows}
+        />
       </KinSettingsSection>
 
       <KinSettingsSection title={MAIL.pauseOrRemove} problem={problemAt("end")}>
@@ -750,5 +743,57 @@ function ToolChangeDialog(props: {
         </div>
       )}
     </KinSettingsFormDialog>
+  );
+}
+
+/**
+ * One page of recent use, then the next one chained off this page's own `next`: a refresh that
+ * shifts page one moves every later page with it, so nothing falls between two pages.
+ */
+function CallsPage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly input: KinConnectionCallsInput;
+  readonly before: string | null;
+  /** How many pages past this one are open. */
+  readonly earlier: number;
+  readonly onEarlier: () => void;
+  readonly nowMs: number;
+  readonly rows: ReadonlyArray<KinToolRow>;
+}) {
+  const result = useAtomValue(
+    kinClient.connectionCalls({
+      environmentId: props.environmentId,
+      input: {
+        ...props.input,
+        limit: 20,
+        ...(props.before === null ? {} : { before: props.before }),
+      },
+    }),
+  );
+  const calls = Option.getOrNull(AsyncResult.value(result));
+  if (calls === null)
+    return AsyncResult.isFailure(result) ? (
+      <KinSettingsEmpty>{MAIL.callsFailed}</KinSettingsEmpty>
+    ) : (
+      <KinSettingsLoading rows={2} />
+    );
+  if (calls.calls.length === 0 && props.before === null)
+    return <KinSettingsEmpty>{COPY.noCalls}</KinSettingsEmpty>;
+  return (
+    <>
+      {calls.calls.map((call) => {
+        const line = kinUseRow(call, new Date(props.nowMs), props.rows);
+        return <KinSettingsRow key={line.key} title={line.title} detail={line.detail} />;
+      })}
+      {calls.next === null ? null : props.earlier > 0 ? (
+        <CallsPage {...props} before={calls.next} earlier={props.earlier - 1} />
+      ) : (
+        <div className="px-4 py-2">
+          <Button size="xs" variant="outline" onClick={props.onEarlier}>
+            {COPY.earlierCalls}
+          </Button>
+        </div>
+      )}
+    </>
   );
 }

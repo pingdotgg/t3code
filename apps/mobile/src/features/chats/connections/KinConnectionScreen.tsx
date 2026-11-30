@@ -18,7 +18,12 @@ import {
   type KinToolRow,
 } from "@t3tools/client-runtime/kin/kinConnections";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type { KinConnectionId, KinConnectionToolMode } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  KinConnectionCallsInput,
+  KinConnectionId,
+  KinConnectionToolMode,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -74,11 +79,6 @@ function ConnectionRecord(props: {
   const result = useAtomValue(detailAtom);
   const reload = useAtomRefresh(detailAtom);
   const detail = Option.getOrNull(AsyncResult.value(result));
-  const calls = Option.getOrNull(
-    AsyncResult.value(
-      useAtomValue(kinClient.connectionCalls({ environmentId, input: { ...ref, limit: 20 } })),
-    ),
-  );
   const nowMs = useNowMinuteMs();
   const setModes = useAtomCommand(kinClient.connectionSetToolModes, { reportFailure: false });
   const accept = useAtomCommand(kinClient.connectionAccept, { reportFailure: false });
@@ -91,6 +91,7 @@ function ConnectionRecord(props: {
   const takes = kinTakesMailbox(useAtomValue(kinAccessAtom(connectionAtomRuntime, environmentId)));
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [earlierCalls, setEarlierCalls] = useState(0);
 
   const run = async (
     key: string,
@@ -343,27 +344,15 @@ function ConnectionRecord(props: {
           </ListSection>
 
           <ListSection title={COPY.callsTitle}>
-            {calls === null ? (
-              <AppActivityIndicator />
-            ) : calls.calls.length === 0 ? (
-              <View className="bg-grouped-card">
-                <ListRowLayout label={COPY.noCalls} />
-              </View>
-            ) : (
-              calls.calls.map((call) => {
-                const line = kinCallRow(call, new Date(nowMs), rows);
-                return (
-                  <View key={line.key} accessible className="bg-grouped-card">
-                    <ListRowLayout
-                      icon={line.ok ? "checkmark.circle" : "xmark.circle.fill"}
-                      label={line.title}
-                      description={line.detail}
-                      detail={line.time}
-                    />
-                  </View>
-                );
-              })
-            )}
+            <CallsPage
+              environmentId={environmentId}
+              input={ref}
+              before={null}
+              earlier={earlierCalls}
+              onEarlier={() => setEarlierCalls(earlierCalls + 1)}
+              nowMs={nowMs}
+              rows={rows}
+            />
           </ListSection>
 
           <ListSection footer={COPY.reachDetail}>
@@ -450,3 +439,62 @@ const toolLine = (row: KinToolRow) =>
   ]
     .filter((part): part is string => part !== null && part !== "")
     .join(" · ") || undefined;
+
+/**
+ * One page of recent use, then the next one chained off this page's own `next`: a refresh that
+ * shifts page one moves every later page with it, so nothing falls between two pages.
+ */
+function CallsPage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly input: KinConnectionCallsInput;
+  readonly before: string | null;
+  /** How many pages past this one are open. */
+  readonly earlier: number;
+  readonly onEarlier: () => void;
+  readonly nowMs: number;
+  readonly rows: ReadonlyArray<KinToolRow>;
+}) {
+  const calls = Option.getOrNull(
+    AsyncResult.value(
+      useAtomValue(
+        kinClient.connectionCalls({
+          environmentId: props.environmentId,
+          input: {
+            ...props.input,
+            limit: 20,
+            ...(props.before === null ? {} : { before: props.before }),
+          },
+        }),
+      ),
+    ),
+  );
+  if (calls === null) return <AppActivityIndicator />;
+  if (calls.calls.length === 0 && props.before === null)
+    return (
+      <View className="bg-grouped-card">
+        <ListRowLayout label={COPY.noCalls} />
+      </View>
+    );
+  return (
+    <>
+      {calls.calls.map((call) => {
+        const line = kinCallRow(call, new Date(props.nowMs), props.rows);
+        return (
+          <View key={line.key} accessible className="bg-grouped-card">
+            <ListRowLayout
+              icon={line.ok ? "checkmark.circle" : "xmark.circle.fill"}
+              label={line.title}
+              description={line.detail}
+              detail={line.time}
+            />
+          </View>
+        );
+      })}
+      {calls.next === null ? null : props.earlier > 0 ? (
+        <CallsPage {...props} before={calls.next} earlier={props.earlier - 1} />
+      ) : (
+        <ListActionRow label={COPY.earlierCalls} onPress={props.onEarlier} />
+      )}
+    </>
+  );
+}
