@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   ForwardCompatibleArray,
   NonNegativeInt,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -139,6 +140,16 @@ export const UsageModelFilter = Schema.Struct({
 });
 export type UsageModelFilter = typeof UsageModelFilter.Type;
 
+export const UsageThreadScope = Schema.Struct({
+  /** Threads whose work is counted, this one included. */
+  threads: PositiveInt,
+  /** Tasks run in linked environments; their usage is not counted. */
+  remoteTasks: NonNegativeInt,
+  /** Tasks recorded before runs named their task; counted as the child's first run. */
+  inferredTasks: NonNegativeInt,
+});
+export type UsageThreadScope = typeof UsageThreadScope.Type;
+
 export const UsageSummaryInput = Schema.Struct({
   sinceDay: UsageDay,
   untilDay: UsageDay,
@@ -151,7 +162,7 @@ export const UsageSummaryInput = Schema.Struct({
   /** Accept an immediate answer from the last scan; its sources are marked refreshing. */
   provisional: Schema.optional(Schema.Boolean),
   modelFilter: Schema.optional(UsageModelFilter),
-  /** Narrows usage to one thread: its provider sessions, from when it was created. */
+  /** Narrows usage to that thread and the work it started (delegated tasks and runs it started with thread tools). */
   threadId: Schema.optional(ThreadId),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
@@ -178,6 +189,7 @@ export const UsageSummary = Schema.Struct({
   scanDurationMs: NonNegativeInt,
   /** The filter the server applied; absent means unfiltered, including servers that predate filters. */
   modelFilter: Schema.optional(UsageModelFilter),
+  threadScope: Schema.optional(UsageThreadScope),
   /** Absent from servers that read every provider without asking. */
   accessRequests: Schema.optional(ForwardCompatibleArray(UsageAccessRequest)),
 });

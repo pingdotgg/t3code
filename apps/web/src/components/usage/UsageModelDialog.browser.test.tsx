@@ -20,6 +20,7 @@ describe("UsageModelDialog", () => {
             outputTokens: 0,
             reasoningTokens: 0,
           },
+          categoryCost: { input: 2, cacheRead: 0, cacheWrite: 0, output: 0, unsplit: 0 },
           records: 1,
           unpricedRecords: 0,
           unpricedTokens: 0,
