@@ -5638,7 +5638,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Einen Merge Request per URL oder Nummer anhängen} cr {Eine Änderungsanfrage per URL oder Nummer anhängen} other {Einen Pull Request per URL oder Nummer anhängen}}",
   "a7ae53d702ca2548": "Aus diesem Thread entfernen",
   "ae76dd262f9f5a43": "Das Repository wird weiterhin vom Projekt verfolgt",
-  "518ca475a032d313": "Verknüpfte {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Repository-Status aktualisieren",
   "94662355bd93e456": "Kein Git-Repository",

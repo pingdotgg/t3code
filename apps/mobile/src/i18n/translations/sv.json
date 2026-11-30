@@ -5638,7 +5638,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Bifoga en merge request via URL eller nummer} cr {Bifoga en ändringsbegäran via URL eller nummer} other {Bifoga en pull request via URL eller nummer}}",
   "a7ae53d702ca2548": "Ta bort från den här tråden",
   "ae76dd262f9f5a43": "Repot spåras fortfarande av projektet",
-  "518ca475a032d313": "Länkade {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Uppdatera repots status",
   "94662355bd93e456": "Inte ett Git-repo",
