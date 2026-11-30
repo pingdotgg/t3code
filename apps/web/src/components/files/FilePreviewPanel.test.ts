@@ -182,6 +182,27 @@ describe("document preview contents", () => {
       String.raw`{\rtf1\ansi\trowd\cellx3000\pard\intbl\itap2 Inner A\nestcell\pard\intbl\itap2 Inner B\nestcell{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}\pard\intbl\itap1\cell\row}`,
       "Inner A\tInner B\t",
     ],
+    ["a Unicode alternative", String.raw`{\rtf1\ansi {\upr{caf?}{\*\ud caf\u233?}}}`, "café"],
+    [
+      "a Unicode alternative without its hidden destinations",
+      String.raw`{\rtf1\ansi A{\upr{?}{\*\ud{\u945?}}}{\*\ud B}{\*\unknown{\upr{C}{\*\ud D}}}E}`,
+      "AαE",
+    ],
+    [
+      "an ANSI alternative without a Unicode alternative",
+      String.raw`{\rtf1\ansi Price: {\upr{fallback}{\*\unknown alternate}} confirmed.{\upr{ once}}}`,
+      "Price: fallback confirmed. once",
+    ],
+    [
+      "an ANSI alternative whose binary data resembles a Unicode alternative",
+      String.raw`{\rtf1\ansi Price: {\upr{fallback{\*\pict\bin10 }}{\*\ud x}}} confirmed.}`,
+      "Price: fallback confirmed.",
+    ],
+    [
+      "a Unicode alternative after deeply nested ANSI groups and binary data",
+      String.raw`{\rtf1\ansi {\upr{\{{{{caf}}}{\*\pict\bin3 }}{}?\}}{\*\ud {{{caf}}}\u233?}}}`,
+      "café",
+    ],
   ])("keeps the text of %s", (_name, source, expected) => {
     const result = openRtf(bytes(source));
     if (result.type !== "document") throw new Error("Expected document");
