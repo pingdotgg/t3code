@@ -57,7 +57,7 @@ import {
   UnlinkIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -1366,13 +1366,12 @@ export function VoiceSettingsPanel() {
   const prepared = destination.cloudProvider ? null : destination.prepared;
   const catalog = useVoiceModels(prepared);
 
-  const microphoneScanSession = useRef<{ latestRequestId: number } | null>(null);
+  const microphoneRefreshId = useRef(0);
   const refreshMicrophones = useStableCallback(async () => {
-    const session = microphoneScanSession.current;
-    if (!session || !navigator.mediaDevices?.enumerateDevices) return;
-    const requestId = ++session.latestRequestId;
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const requestId = ++microphoneRefreshId.current;
     const devices = await listAudioInputs().catch(() => null);
-    if (session !== microphoneScanSession.current || requestId !== session.latestRequestId) return;
+    if (requestId !== microphoneRefreshId.current) return;
     if (devices === null) {
       setMicrophones([]);
       return;
@@ -1381,17 +1380,13 @@ export function VoiceSettingsPanel() {
     updateMicrophoneOrder((order) => rememberMicrophones(order, devices));
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to device changes and invalidates pending scans at unmount
-  useLayoutEffect(() => {
-    const session = { latestRequestId: 0 };
-    microphoneScanSession.current = session;
-    const onChange = () => {
-      if (session === microphoneScanSession.current) void refreshMicrophones();
-    };
-    queueMicrotask(onChange);
+  useEffect(() => {
+    queueMicrotask(() => void refreshMicrophones());
     const mediaDevices = navigator.mediaDevices;
+    const onChange = () => void refreshMicrophones();
     mediaDevices?.addEventListener?.("devicechange", onChange);
     return () => {
-      microphoneScanSession.current = null;
+      microphoneRefreshId.current++;
       mediaDevices?.removeEventListener?.("devicechange", onChange);
     };
   }, [refreshMicrophones]);
