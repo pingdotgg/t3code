@@ -7930,10 +7930,10 @@ describe("money answers", () => {
         {
           name: "partners.holds",
           label: "Zoya Rao",
-          values: [inr(3_000)],
+          values: [inr(-3_000)],
           ...shared,
           source: "recorded in Kin",
-          line: "a refund paid to them",
+          line: "holds ₹3,000.00: a refund paid to them",
           behind: { _tag: "entries", keys: [refund.key], more: 0 },
         },
       ]);
@@ -8190,6 +8190,38 @@ describe("money answers", () => {
           ["Invented supplies-1", "2026-11-03"],
         ],
       );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a partner holding company money is negative, net of what they paid", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+        VALUES ('zoya', ${orgId}, 'zoya', 'Zoya Rao', ${at}, 'member')`;
+      yield* defined(1, { template: "expenses" });
+      const records = yield* KinRecords.KinRecords;
+      const spend = (key: string, day: string, rupees: number) =>
+        records.create(orgId, system, {
+          owner,
+          originKey: key,
+          list: "expenses",
+          title: `Invented ${key}`,
+          state: "done",
+          amount: inr(rupees),
+          dateAt: on(day),
+          fields: { fundedBy: "person:zoya" },
+        });
+      const { row: refund } = yield* spend("refund", "2026-11-03", -5_000);
+      const { row: taxi } = yield* spend("taxi", "2026-11-04", 2_000);
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(named(cash, "partners.owed"), []);
+      assert.deepInclude(named(cash, "partners.holds")[0], {
+        label: "Zoya Rao",
+        values: [inr(-3_000)],
+        line: "holds ₹3,000.00: a refund paid to them, less 1 expense they paid",
+        behind: { _tag: "entries", keys: [refund.key, taxi.key], more: 0 },
+      });
     }).pipe(Effect.provide(layer)),
   );
 

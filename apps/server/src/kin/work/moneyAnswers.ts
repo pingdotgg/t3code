@@ -698,24 +698,20 @@ export const partnerFiguresShown = (
   partners.flatMap((partner) => {
     if (partner.personId === null) return [];
     const side = (owed: boolean) => {
-      const values = partner.owed.flatMap((money) =>
-        owed
-          ? money.minor > 0
-            ? [money]
-            : []
-          : money.minor < 0
-            ? [{ minor: -money.minor, currency: money.currency }]
-            : [],
-      );
+      // Signed as the outlook signs them: what a partner holds is negative.
+      const values = partner.owed.filter((money) => (owed ? money.minor > 0 : money.minor < 0));
       if (values.length === 0) return [];
       const currencies = new Set(values.map((one) => one.currency));
       const entries = partner.entries.filter((one) => currencies.has(one.money.currency));
-      const counted = entries.filter((one) => (owed ? one.money.minor > 0 : one.money.minor < 0));
+      const paid = entries.filter((one) => one.money.minor > 0);
+      const refunds = entries.filter((one) => one.money.minor < 0);
+      const expenses =
+        paid.length === 1 ? "1 expense they paid" : `${paid.length} expenses they paid`;
+      const refunded =
+        refunds.length === 1 ? "a refund paid to them" : `${refunds.length} refunds paid to them`;
       const line = owed
-        ? `${counted.length === 1 ? "1 expense" : `${counted.length} expenses`} they paid, since ${shortDay(dayIn(counted[0]!.at, zone), locale)}`
-        : counted.length === 1
-          ? "a refund paid to them"
-          : `${counted.length} refunds paid to them`;
+        ? `${expenses}, since ${shortDay(dayIn(paid[0]!.at, zone), locale)}${refunds.length === 0 ? "" : `, less ${refunded}`}`
+        : `holds ${shown(values.map((one) => ({ minor: -one.minor, currency: one.currency })))}: ${refunded}${paid.length === 0 ? "" : `, less ${expenses}`}`;
       return [
         {
           name: owed ? "partners.owed" : "partners.holds",
