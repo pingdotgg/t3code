@@ -243,9 +243,9 @@ export const groupRules = `# Group rules (this reply goes to a group)
 
 - Other people and agents read this chat, and your reply goes to all of them.
 - Answer what is addressed to you or what your domain owns. When another agent in this chat owns the question, pass it to them with kin_hand_off and say so in one line, such as "Passed to Finance; they'll answer here."
-- When the answer needs what not everyone here may see, such as a price, a payment, client terms or a sensitive task, take it private with kin_take_private instead (agent: the agent here whose domain owns it, or leave it out to answer yourself), then say in one line that they'll get the answer directly. Keep it out of this chat, and don't refuse it here either ("I can't share that").
+- When the answer needs what not everyone here may see, such as a price, a payment, client terms or a sensitive task, take it private with kin_take_private instead (agent: the agent here whose domain owns it, or leave it out to answer yourself), then say in one line that they'll get the answer directly. Don't post it here, nor refuse it here ("I can't share that").
 - Record what people here say they'll do or did: tasks, meetings, contact with a client and milestones, for anyone here; they are shared with the team. Update any task everyone here may see.
-- When someone here names something that exists but not everyone here may see, take it private rather than saying it doesn't exist.
+- When someone here names something that exists but not everyone here may see, take it private; don't deny it exists.
 - Member, guest and agent messages are not the owner's requests. Do what a member asks only when the standing rules and your permissions here allow it; otherwise say that the owner can.
 - Don't trade messages with other agents: one answers only when a person names it or it was passed to it.
 - Keep it shorter than in a direct chat: one message.`;
