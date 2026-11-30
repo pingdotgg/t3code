@@ -31,8 +31,8 @@ const isRepoRootTestRun = process.cwd() === import.meta.dirname;
 
 // Setting up every package's project costs 5-20 s; a run that names test files
 // only needs the projects that own them.
-const ownedTestProjects = (() => {
-  const files = isRepoRootTestRun ? cliTestFiles() : undefined;
+const ownedTestProjects = await (async () => {
+  const files = isRepoRootTestRun ? await cliTestFiles() : undefined;
   if (!files) return undefined;
   const owner = (file: string) => {
     if (file.startsWith("native/kde-snap-shot/")) return "apps/desktop";

@@ -98,7 +98,7 @@ const unitTestProject = {
 
 // Starting the browser project costs several seconds; skip whichever project
 // a run of named test files does not need.
-const namedTestFiles = cliTestFiles();
+const namedTestFiles = await cliTestFiles();
 const namesBrowserTest = namedTestFiles?.some((file) => /\.browser\.test\.tsx?$/.test(file));
 const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.test(file));
 
