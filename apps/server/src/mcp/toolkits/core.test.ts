@@ -377,6 +377,18 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
       tasks: [{ ref: "x", title: "Step" }],
     });
     expect(split.structuredContent).toMatchObject({ requirementId: "card:lone", draft: true });
+    // A revision replaces the plan that waits, steps and all.
+    yield* call("board_propose_plan", {
+      requirementId: "card:lone",
+      revise: true,
+      tasks: [
+        {
+          ref: "y",
+          title: "Ship it",
+          steps: [{ text: "Open the PR", doneWhen: "PR is open" }, { text: "Merge" }],
+        },
+      ],
+    });
     const followUp = yield* call("board_add_task", {
       requirementId: "card:lone",
       title: "Then this",
@@ -452,7 +464,19 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
           },
         ],
       },
-      { addTasks: "card:lone", tasks: [{ ref: "x", title: "Step" }], draft: true },
+      { addTasks: "card:lone", tasks: [{ ref: "x", title: "Step" }], draft: true, replace: true },
+      {
+        addTasks: "card:lone",
+        tasks: [
+          {
+            ref: "y",
+            title: "Ship it",
+            steps: [{ text: "Open the PR", doneWhen: "PR is open" }, { text: "Merge" }],
+          },
+        ],
+        draft: true,
+        replace: "required",
+      },
       { upgrade: "card:lone" },
       {
         addTasks: "card:lone",
@@ -511,6 +535,9 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
                   addTasks: input.requirementId,
                   tasks: input.tasks,
                   ...(input.draft === true ? { draft: true } : {}),
+                  ...(input.replaceDrafts === undefined || input.replaceDrafts === false
+                    ? {}
+                    : { replace: input.replaceDrafts }),
                 });
                 return input.tasks.map((_, index) => BoardCardId.make(`card:new-${index}`));
               }),

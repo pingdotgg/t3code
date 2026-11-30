@@ -1,26 +1,31 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  BoardCardId,
-  BoardCardSummary,
-  BoardModuleTemplate,
-  BoardSummaryInput,
-  BoardTaskStep,
-  ScopedThreadRef,
+import {
+  type BoardCardId,
+  type BoardCardSummary,
+  type BoardModuleTemplate,
+  type BoardSummaryInput,
+  type BoardTaskStep,
+  MAX_TASK_STEPS,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   CheckIcon,
   ChevronRightIcon,
+  ClipboardListIcon,
   ClockIcon,
   FileDiffIcon,
+  FlagIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
+  ListOrderedIcon,
   ListPlusIcon,
   MessageSquareIcon,
   PencilIcon,
   PlusIcon,
   Undo2Icon,
   UserIcon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -45,7 +50,9 @@ import { TaskStateMark } from "./BoardCardItem";
 import {
   expandedTaskOf,
   parseDecisionLines,
+  parseStepLines,
   requirementProgress,
+  stepLine,
   stepProgress,
   taskState,
   tasksOf,
@@ -61,12 +68,15 @@ const sameBoard = (cards: ReadonlyArray<EnvironmentBoardCard>, card: Environment
 export function RequirementTasks({
   card,
   cards,
+  drafts = [],
   template = "general",
   onOpenCard,
   onOpenThread,
 }: {
   readonly card: EnvironmentBoardCard;
   readonly cards: ReadonlyArray<EnvironmentBoardCard>;
+  /** Tasks an agent planned that wait for the user, shown with the plan's confirm. */
+  readonly drafts?: ReadonlyArray<EnvironmentBoardCard>;
   /** The card's module's usual split, offered while it has no tasks. */
   readonly template?: BoardModuleTemplate;
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
@@ -82,6 +92,7 @@ export function RequirementTasks({
   const [executor, setExecutor] = useState<"agent" | "human">("agent");
   const board = sameBoard(cards, card);
   const tasks = tasksOf(board, card.id);
+  const plan = tasksOf(sameBoard(drafts, card), card.id);
   const byId = new Map(board.map((entry) => [entry.id, entry]));
   const progress = tasks.length > 0 ? requirementProgress(tasks, byId) : null;
   const expanded = expandedTaskOf(tasks, ui.expandedTasks[requirementKey]);
@@ -118,7 +129,7 @@ export function RequirementTasks({
           </>
         ) : null}
       </div>
-      {tasks.length === 0 ? (
+      {tasks.length === 0 && plan.length === 0 ? (
         <div className="mb-2 flex flex-col items-start gap-1.5">
           <p className="text-xs text-muted-foreground">
             {gt(
@@ -144,7 +155,7 @@ export function RequirementTasks({
             </Button>
           ) : null}
         </div>
-      ) : (
+      ) : tasks.length === 0 ? null : (
         <div className="mb-2 flex flex-col rounded-md border border-border py-0.5">
           {tasks.map((task) => {
             const state = taskState(task, byId);
@@ -234,33 +245,44 @@ export function RequirementTasks({
           })}
         </div>
       )}
-      <form
-        className="flex items-center gap-1.5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void add();
-        }}
-      >
-        <PlusIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <Input
-          size="sm"
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder={gt("Add a task… (Enter)")}
-          aria-label={gt("New task title")}
+      {plan.length > 0 ? (
+        <PlannedTasks
+          requirement={card}
+          tasks={plan}
+          onOpenCard={onOpenCard}
+          onOpenThread={onOpenThread}
         />
-        <Button
-          type="button"
-          size="xs"
-          variant={executor === "human" ? "secondary" : "ghost"}
-          aria-pressed={executor === "human"}
-          title={gt("Done by you rather than an agent")}
-          onClick={() => setExecutor(executor === "human" ? "agent" : "human")}
+      ) : null}
+      {/* While a plan waits, tasks change through it; one added here would skip the confirm. */}
+      {plan.length > 0 || card.draft ? null : (
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void add();
+          }}
         >
-          <UserIcon />
-          {gt("Me", { $context: "toggle: the new task is the user's own" })}
-        </Button>
-      </form>
+          <PlusIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <Input
+            size="sm"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder={gt("Add a task… (Enter)")}
+            aria-label={gt("New task title")}
+          />
+          <Button
+            type="button"
+            size="xs"
+            variant={executor === "human" ? "secondary" : "ghost"}
+            aria-pressed={executor === "human"}
+            title={gt("Done by you rather than an agent")}
+            onClick={() => setExecutor(executor === "human" ? "agent" : "human")}
+          >
+            <UserIcon />
+            {gt("Me", { $context: "toggle: the new task is the user's own" })}
+          </Button>
+        </form>
+      )}
     </section>
   );
 }
@@ -292,22 +314,43 @@ export function TaskSteps({
                 }
               />
             </span>
-            <span
-              className={cn(
-                "min-w-0",
-                step.status === "done" && "text-muted-foreground line-through",
-                step.status === "running" && "font-medium text-info-foreground",
-              )}
-            >
-              {/* The mark and the strike-through say this only to the eye. */}
-              {step.status === "running" ? null : (
-                <span className="sr-only">
-                  {step.status === "done"
-                    ? gt("Done:", { $context: "before a finished step's text" })
-                    : gt("To do:", { $context: "before a step not started yet" })}{" "}
+            <span className="flex min-w-0 flex-col">
+              <span
+                className={cn(
+                  "min-w-0",
+                  step.status === "done" && "text-muted-foreground line-through",
+                  step.status === "running" && "font-medium text-info-foreground",
+                )}
+              >
+                {/* The mark and the strike-through say this only to the eye. */}
+                {step.status === "running" ? null : (
+                  <span className="sr-only">
+                    {step.status === "done"
+                      ? gt("Done:", { $context: "before a finished step's text" })
+                      : gt("To do:", { $context: "before a step not started yet" })}{" "}
+                  </span>
+                )}
+                {step.status === "running" ? gt("Now: {step}", { step: step.text }) : step.text}
+              </span>
+              {/* What shows the step done; once it is, with what came of it. */}
+              {step.doneWhen !== undefined ||
+              (step.status === "done" && step.result !== undefined) ? (
+                <span className="flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
+                  {step.status === "done" ? (
+                    <CheckIcon aria-hidden className="size-3 shrink-0 text-success" />
+                  ) : (
+                    <FlagIcon aria-hidden className="size-3 shrink-0" />
+                  )}
+                  <span className="sr-only">
+                    {gt("Done when:", { $context: "before what shows a step is done" })}{" "}
+                  </span>
+                  <span className="min-w-0 truncate">
+                    {[step.doneWhen, step.status === "done" ? step.result : undefined]
+                      .filter((part) => part !== undefined)
+                      .join(" · ")}
+                  </span>
                 </span>
-              )}
-              {step.status === "running" ? gt("Now: {step}", { step: step.text }) : step.text}
+              ) : null}
             </span>
           </li>
         );
@@ -328,24 +371,52 @@ function TaskInPlace({
 }) {
   const gt = useGT();
   const thread = task.threadIds.at(-1);
+  const [editing, setEditing] = useState(false);
+  const [fullCriteria, setFullCriteria] = useState(false);
+  // Steps are the user's to change until a thread takes the task.
+  const editable = task.draft || (task.column === "todo" && task.threadIds.length === 0);
+  const acceptance = task.acceptance.trim();
+  const longCriteria = acceptance.length > 80 || acceptance.includes("\n");
   return (
     <div className="mx-2 mb-1.5 ml-7 flex flex-col gap-2 rounded-md bg-secondary/60 px-3 py-2">
-      {task.steps.length > 0 ? (
+      {editing ? (
+        <StepsEditor task={task} onClose={() => setEditing(false)} />
+      ) : task.steps.length > 0 ? (
         <TaskSteps steps={task.steps} finished={task.column === "done"} />
       ) : thread !== undefined && task.column !== "done" ? (
         <p className="text-xs text-muted-foreground">
           {gt("The agent has not listed its steps yet.")}
         </p>
       ) : null}
-      {task.acceptance.trim().length > 0 ? (
-        <div className="flex flex-col gap-0.5">
+      {acceptance.length > 0 ? (
+        <div className="flex flex-col gap-0.5 border-t border-dashed border-border pt-1.5">
           <span className="text-2xs font-medium text-muted-foreground">{gt("Done when")}</span>
-          <div className="text-xs">
+          <div
+            className={cn("text-xs", longCriteria && !fullCriteria && "max-h-10 overflow-hidden")}
+          >
             <ChatMarkdown text={task.acceptance} cwd={undefined} lineBreaks />
           </div>
+          {longCriteria ? (
+            <button
+              type="button"
+              aria-expanded={fullCriteria}
+              onClick={() => setFullCriteria(!fullCriteria)}
+              className="cursor-pointer self-start text-2xs text-primary outline-none hover:underline focus-visible:underline"
+            >
+              {fullCriteria
+                ? gt("Show less", { $context: "what done means for a task" })
+                : gt("Show all", { $context: "what done means for a task" })}
+            </button>
+          ) : null}
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
+        {editable && !editing ? (
+          <Button size="xs" variant="outline" onClick={() => setEditing(true)}>
+            <ListOrderedIcon />
+            {gt("Edit steps")}
+          </Button>
+        ) : null}
         {thread !== undefined ? (
           <Button
             size="xs"
@@ -363,6 +434,190 @@ function TaskInPlace({
         <Button size="xs" variant="ghost" onClick={() => onOpenCard(task)}>
           <PencilIcon />
           {gt("Edit task")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** A plan an agent proposed for the requirement, shown as its tasks will be, to take whole. */
+function PlannedTasks({
+  requirement,
+  tasks,
+  onOpenCard,
+  onOpenThread,
+}: {
+  readonly requirement: EnvironmentBoardCard;
+  readonly tasks: ReadonlyArray<EnvironmentBoardCard>;
+  readonly onOpenCard: (card: EnvironmentBoardCard) => void;
+  readonly onOpenThread: (ref: ScopedThreadRef) => void;
+}) {
+  const gt = useGT();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const titleOf = new Map(tasks.map((task) => [task.id, task.title]));
+  return (
+    <div className="mb-2 flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-warning/60 bg-warning-surface px-2.5 py-1.5 text-xs">
+        <ClipboardListIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
+        <span className="min-w-0 flex-1">
+          {gt(
+            "A plan from the AI, not in effect yet. Change or remove tasks first, then take it whole.",
+          )}
+        </span>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() =>
+            void mutateBoard(
+              requirement.environmentId,
+              {
+                type: "plan.reject",
+                cardId: requirement.id,
+                taskIds: tasks.map((task) => task.id),
+              },
+              gt("Could not turn the plan down"),
+            )
+          }
+        >
+          <XIcon />
+          {gt("Not this")}
+        </Button>
+        <Button
+          size="xs"
+          onClick={() =>
+            void mutateBoard(
+              requirement.environmentId,
+              {
+                type: "plan.confirm",
+                cardId: requirement.id,
+                taskIds: tasks.map((task) => task.id),
+              },
+              gt("Could not take the plan"),
+            )
+          }
+        >
+          <CheckIcon />
+          {gt("Take {count} tasks", { count: tasks.length })}
+        </Button>
+      </div>
+      <div
+        className="flex flex-col rounded-md border border-dashed border-border py-0.5"
+        aria-label={gt("Planned tasks")}
+      >
+        {tasks.map((task) => {
+          const open = openId === task.id;
+          const waits = task.blockedBy.flatMap((id) => titleOf.get(id) ?? []);
+          return (
+            <div key={task.id} className="flex min-w-0 flex-col">
+              <div className="flex min-w-0 items-center hover:bg-accent/50">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setOpenId(open ? null : task.id)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <ChevronRightIcon
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground/60 transition-transform",
+                      open && "rotate-90",
+                    )}
+                    aria-hidden
+                  />
+                  <TaskStateMark state="waiting" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{task.title}</span>
+                    {waits.length > 0 ? (
+                      <span className="block truncate text-2xs text-muted-foreground">
+                        {gt("Waits on {titles}", {
+                          titles: waits.map((title) => `“${title}”`).join(", "),
+                        })}
+                      </span>
+                    ) : null}
+                  </span>
+                  {task.steps.length > 0 ? (
+                    <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                      {gt("{count} steps", { count: task.steps.length })}
+                    </span>
+                  ) : null}
+                  <ExecutorIcon executor={task.executor} />
+                </button>
+                {/* The last one stays: a plan goes whole, with "Not this". */}
+                {tasks.length > 1 ? (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    className="mr-1"
+                    aria-label={gt("Remove “{title}” from the plan", { title: task.title })}
+                    onClick={() =>
+                      void mutateBoard(
+                        task.environmentId,
+                        { type: "card.delete", cardId: task.id },
+                        gt("Could not remove the task"),
+                      )
+                    }
+                  >
+                    <XIcon />
+                  </Button>
+                ) : null}
+              </div>
+              {open ? (
+                <TaskInPlace task={task} onOpenCard={onOpenCard} onOpenThread={onOpenThread} />
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** A task's steps as lines to edit: what to do, then what shows it done after a bar. */
+function StepsEditor({
+  task,
+  onClose,
+}: {
+  readonly task: EnvironmentBoardCard;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const [value, setValue] = useState(() => task.steps.map(stepLine).join("\n"));
+  const lines = value.split("\n").filter((line) => line.trim().length > 0).length;
+  const tooMany = lines > MAX_TASK_STEPS;
+  const save = async () => {
+    const saved = await mutateBoard(
+      task.environmentId,
+      { type: "card.update", cardId: task.id, steps: parseStepLines(value, task.steps) },
+      gt("Could not save the steps"),
+    );
+    if (saved) onClose();
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Textarea
+        value={value}
+        rows={Math.min(10, Math.max(3, value.split("\n").length + 1))}
+        onChange={(event) => setValue(event.target.value)}
+        aria-label={gt("Steps")}
+      />
+      <span
+        className={cn(
+          "text-2xs",
+          tooMany ? "text-destructive-foreground" : "text-muted-foreground",
+        )}
+      >
+        {tooMany
+          ? gt("A task holds at most {max} steps; this has {count}.", {
+              max: MAX_TASK_STEPS,
+              count: lines,
+            })
+          : gt("One step per line. What shows it is done goes after a |.")}
+      </span>
+      <div className="flex gap-1.5">
+        <Button size="xs" disabled={tooMany} onClick={() => void save()}>
+          {gt("Save")}
+        </Button>
+        <Button size="xs" variant="ghost" onClick={onClose}>
+          {gt("Cancel")}
         </Button>
       </div>
     </div>

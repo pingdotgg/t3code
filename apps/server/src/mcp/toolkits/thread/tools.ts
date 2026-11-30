@@ -377,16 +377,26 @@ const BoardReadyTask = Schema.Struct({
 
 const BoardProposePlanTool = Tool.make("board_propose_plan", {
   description:
-    'Split work into a requirement and its tasks on the user\'s board, when the user asks you to plan or break down work ("拆一下", "split this into steps"). The requirement is this thread\'s card (its requirement if the card is a task), or `requirementId`; a thread on no card gets a new card titled `title`, attached to this thread. Tasks may run in parallel unless `waitsOn` names tasks that must finish first, by their `ref` in this call or by card id. Mark steps the user does or checks themselves `executor: "human"`. Usual shapes: building software goes design doc, then the user confirms it, then implementation tasks (often in parallel), then acceptance by the user; research goes question, then gathering sources (in parallel), then a conclusion; learning goes outline, then chapters in order, then a review. Tasks for a requirement already under way apply at once. A plan for new work, or for splitting a card that has no tasks yet, is saved as a draft the user confirms on the board (`draft: true`); tell the user it waits for them.',
+    "Split work into a requirement and its tasks on the user's board, when the user asks you to plan or break down work (\"拆一下\", \"split this into steps\"). The requirement is this thread's card (its requirement if the card is a task), or `requirementId`; a thread on no card gets a new card titled `title`, attached to this thread. Keep tasks few and coarse: a task is a piece of work one thread or the user does and is checked on its own. The checks and actions inside it go in its `steps`, in order, each with a short `doneWhen` ('Open the PR' / 'PR is open', 'Wait for CI' / 'CI is green'). A user approval is a task of its own (`executor: \"human\"`) only when another task must wait for it; otherwise it is a step. `acceptance` is one sentence: the result the whole task must reach. Tasks may run in parallel unless `waitsOn` names tasks that must finish first, by their `ref` in this call or by card id. Usual shapes: building software goes design, then the user confirms it, then implementation (often in parallel), then the user's acceptance; research goes question, then gathering sources, then a conclusion; learning goes outline, then chapters in order, then a review. Tasks for a requirement already under way apply at once. A plan for new work, or for splitting a card that has no tasks yet, is a draft the user confirms on the board, which opens beside this thread (`draft: true`); tell the user it waits for them there. A new draft replaces the requirement's earlier one. To change a plan after the user's feedback, send the whole new plan with `revise: true`: it replaces the draft, and is refused if the user already confirmed or turned it down; then ask the user before changing tasks on the board.",
   parameters: Schema.Struct({
     requirementId: Schema.optional(BoardCardId),
     /** Title for a new requirement card, used only when this thread has no card. */
     title: Schema.optional(BoardCardTitle),
+    /** This plan revises one that waits for the user; refused once it no longer does. */
+    revise: Schema.optional(Schema.Boolean),
     tasks: Schema.Array(
       Schema.Struct({
         ref: BoardTaskRef,
         ...BoardTaskFields,
         waitsOn: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(20))),
+        steps: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              text: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+              doneWhen: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+            }),
+          ).check(Schema.isMaxLength(MAX_TASK_STEPS)),
+        ),
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
   }),
@@ -439,7 +449,7 @@ const BoardStartTaskTool = Tool.make("board_start_task", {
 
 const BoardSetStepsTool = Tool.make("board_set_steps", {
   description:
-    "Show the user how far this thread's board task is: your steps for it, in order, each `pending`, `running` (the one you are on) or `done`. List them before you start, then call again with the whole list whenever a step starts or finishes, or when steps change or more work turns up. Steps already done stay on the board even if left out. Without `cardId`, updates this thread's card. A step is part of this task; work to be delivered on its own goes to board_add_task instead.",
+    "Show the user how far this thread's board task is: your steps for it, in order, each `pending`, `running` (the one you are on) or `done`. Start from the steps planned in your task brief, keeping their wording and `doneWhen`; with none, list your own before you start. Call again with the whole list whenever a step starts or finishes, or when steps change or more work turns up; leave out only steps you no longer mean to do. Mark a step done once its `doneWhen` holds, with what came of it in `result` when there is something to note (a PR number, a version). Steps already done stay on the board even if left out. Without `cardId`, updates this thread's card. A step is part of this task; work to be delivered on its own goes to board_add_task instead.",
   parameters: Schema.Struct({
     cardId: Schema.optional(BoardCardId),
     steps: Schema.Array(BoardTaskStep).check(Schema.isMaxLength(MAX_TASK_STEPS)),

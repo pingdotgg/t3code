@@ -722,6 +722,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         let requirementId = input.requirementId ?? (yield* requirementOf(threadId));
         let draft: boolean;
         if (requirementId === null) {
+          if (input.revise === true) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "That plan no longer waits for the user: they confirmed or turned it down. Tell the user before planning again.",
+            });
+          }
           if (input.title === undefined) {
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
@@ -743,15 +750,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           // Tasks join a requirement already under way; splitting a lone card waits for the user.
           const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
           const target = cards.find((card) => card.id === requirementId);
+          const pending = cards.some((card) => card.parentCardId === requirementId && card.draft);
           draft =
             target?.draft === true ||
+            // A revision of a plan that still waits stays a plan.
+            (input.revise === true && pending) ||
             !cards.some(
               (card) =>
                 card.parentCardId === requirementId && card.archivedAt === null && !card.draft,
             );
         }
         const ids = yield* board
-          .addTasks({ requirementId, tasks: input.tasks, draft })
+          .addTasks({
+            requirementId,
+            tasks: input.tasks,
+            draft,
+            // A plan takes the place of the one before it; a revision needs one to replace.
+            replaceDrafts: input.revise === true ? "required" : draft,
+          })
           .pipe(Effect.mapError(boardFailure));
         return {
           requirementId,

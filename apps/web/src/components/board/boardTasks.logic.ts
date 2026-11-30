@@ -5,6 +5,7 @@ import {
   type BoardDecisionEntry,
   boardTaskPrompt,
   type BoardTaskStep,
+  MAX_TASK_STEPS,
 } from "@t3tools/contracts";
 
 import { daysUntil } from "./board.logic";
@@ -304,6 +305,44 @@ export function taskPrompt(
 }
 
 /** How far an agent is through its steps for a task, and the step it is on; null without steps. */
+/**
+ * Steps typed one per line, "what to do | what shows it is done". A step kept by name keeps how
+ * far it got and what came of it.
+ */
+/** How a step reads as a line to edit. */
+export const stepLine = (step: BoardTaskStep) =>
+  step.doneWhen === undefined ? step.text : `${step.text} | ${step.doneWhen}`;
+
+export function parseStepLines(
+  text: string,
+  previous: ReadonlyArray<BoardTaskStep>,
+): Array<BoardTaskStep> {
+  const steps: Array<BoardTaskStep> = [];
+  // A line left as it was shown is that step, even when its own text has a bar in it.
+  const shown = new Map(previous.map((step) => [stepLine(step), step]));
+  for (const line of text.split("\n")) {
+    const same = shown.get(line.trim());
+    if (same !== undefined) {
+      if (!steps.some((step) => step.text === same.text)) steps.push(same);
+      if (steps.length === MAX_TASK_STEPS) break;
+      continue;
+    }
+    const [head = "", ...rest] = line.split(/[|｜]/);
+    const name = head.trim().slice(0, 200).trim();
+    if (name.length === 0 || steps.some((step) => step.text === name)) continue;
+    const doneWhen = rest.join("|").trim().slice(0, 200).trim();
+    const before = previous.find((step) => step.text === name);
+    steps.push({
+      text: name,
+      status: before?.status ?? "pending",
+      ...(doneWhen.length > 0 ? { doneWhen } : {}),
+      ...(before?.result === undefined ? {} : { result: before.result }),
+    });
+    if (steps.length === MAX_TASK_STEPS) break;
+  }
+  return steps;
+}
+
 export function stepProgress(steps: ReadonlyArray<BoardTaskStep>): {
   readonly done: number;
   readonly total: number;

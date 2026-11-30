@@ -482,7 +482,12 @@ export function BoardCardDetail({
               ) : null}
             </>
           ) : (
-            <TaskFields card={card} cards={board.cards} onOpenCard={onOpenCard} />
+            <TaskFields
+              card={card}
+              // A planned task waits on tasks of the same plan.
+              cards={card.draft ? [...board.cards, ...board.drafts] : board.cards}
+              onOpenCard={onOpenCard}
+            />
           )}
         </div>
 
@@ -573,6 +578,7 @@ export function BoardCardDetail({
           <RequirementTasks
             card={card}
             cards={board.cards}
+            drafts={board.drafts}
             template={cardModule?.archivedAt === null ? cardModule.template : "general"}
             onOpenCard={onOpenCard}
             onOpenThread={onOpenThread}
@@ -610,64 +616,69 @@ export function BoardCardDetail({
               ))}
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {card.projectId !== null && project !== null ? (
-              <Button size="xs" onClick={() => void handToAgent(project.id)}>
-                <BotIcon />
-                {gt("Hand to an agent")}
-              </Button>
-            ) : (
-              <Menu>
-                <MenuTrigger
-                  render={<Button size="xs" disabled={environmentProjects.length === 0} />}
-                >
+          {/* A planned card waits for the plan to be taken before any thread starts on it. */}
+          {card.draft ? null : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {card.projectId !== null && project !== null ? (
+                <Button size="xs" onClick={() => void handToAgent(project.id)}>
                   <BotIcon />
                   {gt("Hand to an agent")}
+                </Button>
+              ) : (
+                <Menu>
+                  <MenuTrigger
+                    render={<Button size="xs" disabled={environmentProjects.length === 0} />}
+                  >
+                    <BotIcon />
+                    {gt("Hand to an agent")}
+                  </MenuTrigger>
+                  <MenuPopup align="start">
+                    <MenuGroup>
+                      <MenuGroupLabel>{gt("Start in project")}</MenuGroupLabel>
+                      {environmentProjects.map((entry) => (
+                        <MenuItem key={entry.id} onClick={() => void handToAgent(entry.id)}>
+                          <ProjectDot name={entry.title} />
+                          {entry.title}
+                        </MenuItem>
+                      ))}
+                    </MenuGroup>
+                  </MenuPopup>
+                </Menu>
+              )}
+              <Menu>
+                <MenuTrigger
+                  render={<Button size="xs" variant="outline" disabled={linkable.length === 0} />}
+                >
+                  <LinkIcon />
+                  {gt("Link a thread")}
                 </MenuTrigger>
-                <MenuPopup align="start">
-                  <MenuGroup>
-                    <MenuGroupLabel>{gt("Start in project")}</MenuGroupLabel>
-                    {environmentProjects.map((entry) => (
-                      <MenuItem key={entry.id} onClick={() => void handToAgent(entry.id)}>
-                        <ProjectDot name={entry.title} />
-                        {entry.title}
+                <MenuPopup align="start" className="max-w-80">
+                  {linkable.map((shell, index) => (
+                    <div key={shell.id}>
+                      {index > 0 &&
+                      shell.projectId !== card.projectId &&
+                      linkable[index - 1]?.projectId === card.projectId ? (
+                        <MenuSeparator />
+                      ) : null}
+                      <MenuItem
+                        onClick={() =>
+                          void mutate({
+                            type: "card.attachThread",
+                            cardId: card.id,
+                            threadId: shell.id,
+                          })
+                        }
+                      >
+                        <span className="truncate">
+                          {displayThreadTitle(shell.title, messages)}
+                        </span>
                       </MenuItem>
-                    ))}
-                  </MenuGroup>
+                    </div>
+                  ))}
                 </MenuPopup>
               </Menu>
-            )}
-            <Menu>
-              <MenuTrigger
-                render={<Button size="xs" variant="outline" disabled={linkable.length === 0} />}
-              >
-                <LinkIcon />
-                {gt("Link a thread")}
-              </MenuTrigger>
-              <MenuPopup align="start" className="max-w-80">
-                {linkable.map((shell, index) => (
-                  <div key={shell.id}>
-                    {index > 0 &&
-                    shell.projectId !== card.projectId &&
-                    linkable[index - 1]?.projectId === card.projectId ? (
-                      <MenuSeparator />
-                    ) : null}
-                    <MenuItem
-                      onClick={() =>
-                        void mutate({
-                          type: "card.attachThread",
-                          cardId: card.id,
-                          threadId: shell.id,
-                        })
-                      }
-                    >
-                      <span className="truncate">{displayThreadTitle(shell.title, messages)}</span>
-                    </MenuItem>
-                  </div>
-                ))}
-              </MenuPopup>
-            </Menu>
-          </div>
+            </div>
+          )}
         </section>
 
         <p className={cn("mt-6 text-2xs text-muted-foreground")}>

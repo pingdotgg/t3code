@@ -91,6 +91,11 @@ export class BoardService extends Context.Service<
       readonly addedBy?: "agent" | "user";
       /** The task being worked on when they were found. */
       readonly originCardId?: BoardCardId | null;
+      /**
+       * The plan replaces the requirement's earlier draft tasks, if any; "required" refuses when
+       * there are none, since the plan it revises was confirmed or turned down already.
+       */
+      readonly replaceDrafts?: boolean | "required";
     }) => Effect.Effect<ReadonlyArray<BoardCardId>, BoardError>;
     /** Starts a requirement on the board for an agent's plan, as a draft until the user confirms. */
     readonly createDraftRequirement: (input: {
@@ -200,6 +205,10 @@ export interface NewTask {
   readonly executor?: "agent" | "human" | undefined;
   readonly waitsOn?: ReadonlyArray<string> | undefined;
   readonly blocks?: ReadonlyArray<string> | undefined;
+  /** Its steps, planned with it: each starts pending. */
+  readonly steps?:
+    | ReadonlyArray<{ readonly text: string; readonly doneWhen?: string | undefined }>
+    | undefined;
 }
 
 interface CompleteInput {
@@ -887,9 +896,18 @@ const make = Effect.gen(function* () {
       readonly draft?: boolean;
       readonly addedBy?: "agent" | "user";
       readonly originCardId?: string | null;
+      readonly steps?: ReadonlyArray<BoardTaskStep>;
     } = {},
   ) {
     const column = mutation.column ?? "todo";
+    const steps =
+      options.steps === undefined || options.steps.length === 0
+        ? null
+        : yield* encodeSteps(options.steps).pipe(
+            Effect.mapError((cause) =>
+              boardError("Could not save the steps.", { cardId: mutation.cardId, cause }),
+            ),
+          );
     if ((yield* readCardRow(mutation.cardId)) !== null) return;
     const parentId = mutation.parentCardId ?? null;
     let projectId = mutation.projectId ?? null;
@@ -915,7 +933,7 @@ const make = Effect.gen(function* () {
       INSERT INTO board_cards (card_id, title, details, column_key, project_id, due_date,
         pinned, sort_order, side_task_id, created_at, updated_at, completed_at, archived_at,
         parent_card_id, executor, acceptance, started_at, draft, module_id, added_by,
-        origin_card_id)
+        origin_card_id, steps)
       VALUES (${mutation.cardId}, ${mutation.title}, ${mutation.details ?? ""}, ${column},
         ${projectId}, ${mutation.dueDate ?? null},
         ${mutation.pinned === true ? 1 : 0}, NULL, ${mutation.sideTaskId ?? null},
@@ -923,7 +941,7 @@ const make = Effect.gen(function* () {
         ${parentId}, ${mutation.executor ?? "agent"}, ${mutation.acceptance ?? ""},
         ${column === "todo" ? null : now}, ${options.draft === true ? 1 : 0},
         ${parentId === null ? (mutation.moduleId ?? null) : null}, ${options.addedBy ?? null},
-        ${options.originCardId ?? null})
+        ${options.originCardId ?? null}, ${steps})
     `;
     const blockedBy = mutation.blockedBy ?? [];
     if (blockedBy.length > 0) {
@@ -962,6 +980,21 @@ const make = Effect.gen(function* () {
               { cardId: input.requirementId },
             );
           }
+          // One plan waits per requirement: a new one takes the place of the last, never of tasks
+          // the user already confirmed.
+          if (input.replaceDrafts !== undefined && input.replaceDrafts !== false) {
+            const drafts = (yield* sql<{ card_id: string }>`
+              SELECT card_id FROM board_cards
+              WHERE parent_card_id = ${input.requirementId} AND draft = 1
+            `).map((row) => row.card_id);
+            if (drafts.length === 0 && input.replaceDrafts === "required") {
+              return yield* boardError(
+                "That plan no longer waits for the user: they confirmed or turned it down. Tell the user before changing tasks already on the board.",
+                { cardId: input.requirementId },
+              );
+            }
+            yield* deleteCards(drafts);
+          }
           for (const [index, task] of input.tasks.entries()) {
             yield* createCard(
               {
@@ -978,6 +1011,11 @@ const make = Effect.gen(function* () {
                 draft: input.draft === true,
                 ...(input.addedBy === undefined ? {} : { addedBy: input.addedBy }),
                 originCardId: input.originCardId ?? null,
+                steps: (task.steps ?? []).map((step) => ({
+                  text: step.text,
+                  status: "pending" as const,
+                  ...(step.doneWhen === undefined ? {} : { doneWhen: step.doneWhen }),
+                })),
               },
             );
           }
@@ -1005,6 +1043,25 @@ const make = Effect.gen(function* () {
       return ids;
     },
   );
+
+  /**
+   * Refuses when the planned tasks are not the ones the user saw: an agent revised the plan
+   * between the user reading it and deciding.
+   */
+  const samePlan = Effect.fn("BoardService.samePlan")(function* (
+    requirementId: string,
+    seen: ReadonlyArray<string> | undefined,
+  ) {
+    if (seen === undefined) return;
+    const now = (yield* sql<{ card_id: string }>`
+      SELECT card_id FROM board_cards WHERE parent_card_id = ${requirementId} AND draft = 1
+    `).map((row) => row.card_id);
+    if (now.length !== seen.length || now.some((id) => !seen.includes(id))) {
+      return yield* boardError("The plan changed since you looked at it. Look at it again.", {
+        cardId: requirementId,
+      });
+    }
+  });
 
   /** Removes cards with their threads' links, dependencies and summaries. */
   const deleteCards = (ids: ReadonlyArray<string>) =>
@@ -1174,18 +1231,30 @@ const make = Effect.gen(function* () {
                 ? { ...step, status: "pending" as const }
                 : step,
             );
+          const previous = decodeSteps(row.steps);
+          const merged = unique.map((step) => {
+            const before = previous.find((other) => other.text === step.text);
+            if (before === undefined) return step;
+            return {
+              ...step,
+              ...(step.doneWhen === undefined && before.doneWhen !== undefined
+                ? { doneWhen: before.doneWhen }
+                : {}),
+              ...(step.result === undefined && before.result !== undefined && step.status === "done"
+                ? { result: before.result }
+                : {}),
+            };
+          });
           const texts = new Set(unique.map((step) => step.text));
-          const kept = decodeSteps(row.steps).filter(
-            (step) => step.status === "done" && !texts.has(step.text),
-          );
+          const kept = previous.filter((step) => step.status === "done" && !texts.has(step.text));
           // Finished steps the list left out stay; none is dropped to make room.
-          if (kept.length + unique.length > MAX_TASK_STEPS) {
+          if (kept.length + merged.length > MAX_TASK_STEPS) {
             return yield* boardError(
               `A task holds at most ${MAX_TASK_STEPS} steps, and ${kept.length} finished ones are kept besides this list. Merge steps, or add the rest as a task with board_add_task.`,
               { cardId },
             );
           }
-          const next = [...kept, ...unique];
+          const next = [...kept, ...merged];
           const encoded = yield* encodeSteps(next).pipe(
             Effect.mapError((cause) => boardError("Could not save the steps.", { cardId, cause })),
           );
@@ -1284,6 +1353,19 @@ const make = Effect.gen(function* () {
           yield* write(
             Effect.gen(function* () {
               const row = yield* requireCard(mutation.cardId);
+              const steps =
+                mutation.steps === undefined
+                  ? row.steps
+                  : mutation.steps.length === 0
+                    ? null
+                    : yield* encodeSteps(mutation.steps).pipe(
+                        Effect.mapError((cause) =>
+                          boardError("Could not save the steps.", {
+                            cardId: mutation.cardId,
+                            cause,
+                          }),
+                        ),
+                      );
               yield* sql`
                 UPDATE board_cards SET
                   title = ${mutation.title ?? row.title},
@@ -1297,6 +1379,7 @@ const make = Effect.gen(function* () {
                   task_workspace = ${mutation.taskWorkspace ?? row.task_workspace},
                   start_date = ${mutation.startDate === undefined ? row.start_date : mutation.startDate},
                   module_id = ${mutation.moduleId === undefined ? row.module_id : mutation.moduleId},
+                  steps = ${steps},
                   updated_at = ${now}
                 WHERE card_id = ${mutation.cardId}
               `;
@@ -1374,7 +1457,8 @@ const make = Effect.gen(function* () {
           yield* write(
             Effect.gen(function* () {
               const row = yield* requireCard(mutation.cardId);
-              if (row.archived_at === null) {
+              // A planned task the user has not taken yet goes without archiving first.
+              if (row.archived_at === null && row.draft === 0) {
                 return yield* boardError("Only an archived card can be deleted.", {
                   cardId: mutation.cardId,
                 });
@@ -1483,6 +1567,7 @@ const make = Effect.gen(function* () {
           yield* write(
             Effect.gen(function* () {
               yield* requireCard(mutation.cardId);
+              yield* samePlan(mutation.cardId, mutation.taskIds);
               yield* sql`
                 UPDATE board_cards SET draft = 0, updated_at = ${now}
                 WHERE (card_id = ${mutation.cardId} OR parent_card_id = ${mutation.cardId})
@@ -1497,6 +1582,7 @@ const make = Effect.gen(function* () {
           yield* write(
             Effect.gen(function* () {
               const row = yield* requireCard(mutation.cardId);
+              yield* samePlan(mutation.cardId, mutation.taskIds);
               if (row.draft !== 0) {
                 // A draft requirement goes with all of its tasks.
                 const tasks = (yield* sql<{ card_id: string }>`

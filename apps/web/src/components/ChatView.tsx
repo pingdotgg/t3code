@@ -1,6 +1,6 @@
 import { m } from "../i18n/messages";
 import { useBoardSupported } from "../state/board";
-import { useBoardPanelFollow } from "./board/useBoardPanelFollow";
+import { useBoardPanelFollow, useBoardPlanFollow } from "./board/useBoardPanelFollow";
 import { displayThreadTitle } from "../lib/threadTitle";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
@@ -1131,6 +1131,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
   const boardSupported = useBoardSupported();
   useBoardPanelFollow(isServerThread && boardSupported ? activeThreadRef : null);
+  useBoardPlanFollow(isServerThread && boardSupported ? activeThreadRef : null);
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
   );

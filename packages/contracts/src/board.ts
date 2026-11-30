@@ -76,9 +76,15 @@ const MAX_BLOCKERS = 50;
 export const BoardTaskStep = Schema.Struct({
   text: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   status: Schema.Literals(["pending", "running", "done"]),
+  /** What shows the step is done, set when it is planned: "CI is green". */
+  doneWhen: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** What came of it, noted when it is done: a PR number, a version. */
+  result: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
 });
 export type BoardTaskStep = typeof BoardTaskStep.Type;
 export const MAX_TASK_STEPS = 30;
+/** The most tasks one plan proposes, and so the most a confirm names. */
+const MAX_PLAN_TASKS = 50;
 
 /**
  * A note on the board. Threads are optional attachments; a thread sits on at most one card.
@@ -356,6 +362,8 @@ export const BoardMutation = Schema.Union([
     taskWorkspace: Schema.optional(BoardTaskWorkspace),
     startDate: Schema.optional(Schema.NullOr(BoardDueDate)),
     moduleId: Schema.optional(Schema.NullOr(BoardModuleId)),
+    /** The whole step list, as the user edits a planned task's steps. */
+    steps: Schema.optional(Schema.Array(BoardTaskStep).check(Schema.isMaxLength(MAX_TASK_STEPS))),
   }),
   Schema.Struct({
     // Replaces the card's whole dependency list. Tasks depend on tasks of the same requirement,
@@ -426,9 +434,19 @@ export const BoardMutation = Schema.Union([
   /** Takes back a task an agent added, while nobody has started it. */
   Schema.Struct({ type: Schema.Literal("card.undoAdd"), cardId: BoardCardId }),
   /** Takes a proposed plan: the requirement and its draft tasks join the board. */
-  Schema.Struct({ type: Schema.Literal("plan.confirm"), cardId: BoardCardId }),
+  Schema.Struct({
+    type: Schema.Literal("plan.confirm"),
+    cardId: BoardCardId,
+    /** The planned tasks the user saw; refused if the plan changed since. */
+    taskIds: Schema.optional(Schema.Array(BoardCardId).check(Schema.isMaxLength(MAX_PLAN_TASKS))),
+  }),
   /** Turns a proposed plan down: its draft tasks, and its requirement if that was a draft too, go. */
-  Schema.Struct({ type: Schema.Literal("plan.reject"), cardId: BoardCardId }),
+  Schema.Struct({
+    type: Schema.Literal("plan.reject"),
+    cardId: BoardCardId,
+    /** The planned tasks the user saw; refused if the plan changed since. */
+    taskIds: Schema.optional(Schema.Array(BoardCardId).check(Schema.isMaxLength(MAX_PLAN_TASKS))),
+  }),
   /** Moves the document library; null puts it back in `board-docs` in the home folder. */
   Schema.Struct({
     type: Schema.Literal("docs.setDir"),
@@ -470,7 +488,7 @@ export interface BoardTaskPromptOptions {
  * tasks before it concluded, and how to hand it back. Agent-facing, so it stays English.
  */
 export function boardTaskPrompt(
-  task: Pick<BoardCard, "title" | "details" | "acceptance">,
+  task: Pick<BoardCard, "title" | "details" | "acceptance"> & Partial<Pick<BoardCard, "steps">>,
   requirement: Pick<BoardCard, "title"> | null,
   upstream: ReadonlyArray<BoardTaskPromptUpstream>,
   options: BoardTaskPromptOptions = {},
@@ -481,6 +499,14 @@ export function boardTaskPrompt(
   if (details.length > 0) parts.push(details);
   const acceptance = task.acceptance.trim();
   if (acceptance.length > 0) parts.push(`Done when:\n${acceptance}`);
+  const steps = task.steps ?? [];
+  if (steps.length > 0) {
+    const lines = steps.map(
+      (step, index) =>
+        `${index + 1}. ${step.text}${step.doneWhen === undefined ? "" : ` (done when: ${step.doneWhen})`}${step.status === "done" ? " [done]" : ""}`,
+    );
+    parts.push(`Steps planned for it:\n${lines.join("\n")}`);
+  }
   if (upstream.length > 0) {
     const lines = upstream.flatMap((entry) => [
       entry.headline === null ? `- ${entry.title}` : `- ${entry.title}: ${entry.headline}`,
@@ -517,7 +543,7 @@ export function boardTaskPrompt(
   }
   if (requirement !== null) {
     parts.push(
-      "If you have the board_set_steps tool, list your steps for this task with it before you start, and call it again as you go: mark the step you are on running and finished ones done, and add steps when more work turns up (a send-back, or something the user asks for). Work that should be delivered on its own is not a step: add it to the requirement with board_add_task.",
+      "If you have the board_set_steps tool, keep this task's steps on the board with it: start from the steps planned above when there are any, keeping their wording and done-when, or list your own before you start. Call it again as you go: mark the step you are on running, and a step done once its done-when holds, with what came of it in `result` when there is something to note (a PR number, a version). Add steps when more work turns up (a send-back, or something the user asks for). Work that should be delivered on its own is not a step: add it to the requirement with board_add_task.",
     );
     parts.push(
       options.commitFirst === true

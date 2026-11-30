@@ -170,6 +170,11 @@ function TaskRow(props: { readonly task: BoardCard; readonly onOpenThread: (() =
               )}
             >
               {`${STEP_MARK[done && step.status === "running" ? "pending" : step.status]} ${step.text}`}
+              {step.doneWhen === undefined && (step.status !== "done" || step.result === undefined)
+                ? ""
+                : `\n    ⚑ ${[step.doneWhen, step.status === "done" ? step.result : undefined]
+                    .filter((part) => part !== undefined)
+                    .join(" · ")}`}
             </Text>
           ))}
           {task.steps.length === 0 && task.threadIds.length > 0 && !done ? (

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type ThreadActivity,
+  parseStepLines,
   applyBrief,
   briefHint,
   draftPlans,
@@ -205,7 +206,7 @@ describe("handing work over", () => {
         "Embed it in checkout.",
         "Done when:\n- [ ] Errors show inline",
         "Finished before this:\n- Design doc: Use the hosted element",
-        "If you have the board_set_steps tool, list your steps for this task with it before you start, and call it again as you go: mark the step you are on running and finished ones done, and add steps when more work turns up (a send-back, or something the user asks for). Work that should be delivered on its own is not a step: add it to the requirement with board_add_task.",
+        "If you have the board_set_steps tool, keep this task's steps on the board with it: start from the steps planned above when there are any, keeping their wording and done-when, or list your own before you start. Call it again as you go: mark the step you are on running, and a step done once its done-when holds, with what came of it in `result` when there is something to note (a PR number, a version). Add steps when more work turns up (a send-back, or something the user asks for). Work that should be delivered on its own is not a step: add it to the requirement with board_add_task.",
         "When this task is done, call board_complete_task with a summary of what you did and decided.",
       ].join("\n\n"),
     );
@@ -403,5 +404,24 @@ describe("plan order", () => {
       "first",
       "then",
     ]);
+  });
+});
+
+describe("typed steps", () => {
+  it("reads one step a line, what shows it done after a bar, and keeps a step's progress", () => {
+    const previous = [{ text: "Open the PR", status: "done" as const, result: "#212" }];
+    expect(
+      parseStepLines(
+        "Open the PR | PR is open\n\n  Wait for CI ｜ CI is green \nOpen the PR\nMerge",
+        previous,
+      ),
+    ).toEqual([
+      { text: "Open the PR", status: "done", doneWhen: "PR is open", result: "#212" },
+      { text: "Wait for CI", status: "pending", doneWhen: "CI is green" },
+      { text: "Merge", status: "pending" },
+    ]);
+    // Saved as shown, a step whose text has a bar in it stays whole.
+    const piped = [{ text: "Run build | tee log", status: "pending" as const }];
+    expect(parseStepLines("Run build | tee log", piped)).toEqual(piped);
   });
 });

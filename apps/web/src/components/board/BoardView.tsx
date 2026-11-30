@@ -389,11 +389,13 @@ export function BoardView({
     cardId: card.id,
   });
   const pathKey = boardPathKey(layout === "panel" ? thread : null);
+  // A plan that waits for the user opens like any card, so it reads as the tasks it will be.
+  const known = [...board.cards, ...board.drafts];
   // A thread's panel opens on the card the thread works on, until the user opens another or
   // goes back to the board.
   const threadCard =
     layout === "panel" && thread !== null
-      ? board.cards.find(
+      ? known.find(
           (card) =>
             card.environmentId === thread.environmentId &&
             card.archivedAt === null &&
@@ -403,7 +405,7 @@ export function BoardView({
   const fallbackPath = threadCard === undefined ? [] : [keyOf(threadCard)];
   // The cards opened one from another; one deleted since drops out, so back skips it.
   const cardPath = (ui.cardPaths[pathKey] ?? fallbackPath).flatMap((key) => {
-    const found = board.cards.find((card) => sameCardKey(key, keyOf(card)));
+    const found = known.find((card) => sameCardKey(key, keyOf(card)));
     return found === undefined ? [] : [found];
   });
   const openCard = cardPath.at(-1) ?? null;
@@ -426,7 +428,7 @@ export function BoardView({
       onBack={() =>
         ui.backFromCard(
           pathKey,
-          (key) => board.cards.some((card) => sameCardKey(key, keyOf(card))),
+          (key) => known.some((card) => sameCardKey(key, keyOf(card))),
           fallbackPath,
         )
       }
@@ -819,6 +821,7 @@ export function BoardView({
     <BoardPlanDrafts
       cards={board.cards.filter(matchesProject)}
       drafts={board.drafts.filter(matchesProject)}
+      onOpenCard={openCardView}
       onOpenThread={onOpenThread}
     />
   );

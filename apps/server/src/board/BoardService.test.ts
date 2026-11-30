@@ -363,6 +363,91 @@ it.layer(layer)("BoardService plans and upgrades", (it) => {
         [false, false],
       );
 
+      // A plan carries each task's steps; a new one takes the last one's place, and a revision
+      // of a plan the user already took is refused.
+      const revised = yield* board.createDraftRequirement({
+        title: "Go live",
+        projectId: null,
+        threadId: helper,
+      });
+      yield* board.addTasks({
+        requirementId: revised,
+        tasks: [{ title: "Check A" }, { title: "Check B" }, { title: "Approve" }],
+        draft: true,
+        replaceDrafts: true,
+      });
+      const [merge] = (yield* board.addTasks({
+        requirementId: revised,
+        tasks: [
+          {
+            title: "Merge the PR",
+            acceptance: "Merged to main",
+            steps: [{ text: "Open the PR", doneWhen: "PR is open" }, { text: "Wait for CI" }],
+          },
+        ],
+        draft: true,
+        replaceDrafts: "required",
+      })) as [BoardCardId];
+      const planned = (yield* board.list()).cards.filter((card) => card.parentCardId === revised);
+      assert.deepStrictEqual(
+        planned.map((card) => [card.title, card.steps]),
+        [
+          [
+            "Merge the PR",
+            [
+              { text: "Open the PR", status: "pending", doneWhen: "PR is open" },
+              { text: "Wait for CI", status: "pending" },
+            ],
+          ],
+        ],
+      );
+      // The brief hands the planned steps to the thread that takes the task.
+      const brief = yield* board.taskPrompt(merge);
+      assert.include(
+        brief,
+        "Steps planned for it:\n1. Open the PR (done when: PR is open)\n2. Wait for CI",
+      );
+      // The user edits a planned task's steps before taking the plan.
+      yield* board.mutate({
+        type: "card.update",
+        cardId: merge,
+        steps: [
+          { text: "Open the PR", status: "pending", doneWhen: "PR is open" },
+          { text: "Merge", status: "pending", doneWhen: "On main" },
+        ],
+      });
+      assert.deepStrictEqual(
+        (yield* find(merge))?.steps.map((step) => step.text),
+        ["Open the PR", "Merge"],
+      );
+      // A planned task can be removed before the plan is taken.
+      const [dropped] = (yield* board.addTasks({
+        requirementId: revised,
+        tasks: [{ title: "Not needed" }],
+        draft: true,
+      })) as [BoardCardId];
+      yield* board.mutate({ type: "card.delete", cardId: dropped });
+      assert.isUndefined(yield* find(dropped));
+      // A decision on a plan that changed since the user saw it is refused.
+      const stale = yield* board
+        .mutate({ type: "plan.confirm", cardId: revised, taskIds: [cardId("gone")] })
+        .pipe(Effect.flip);
+      assert.include(stale.message, "changed");
+      yield* board.mutate({ type: "plan.confirm", cardId: revised, taskIds: [merge] });
+      const late = yield* board
+        .addTasks({
+          requirementId: revised,
+          tasks: [{ title: "Something else" }],
+          draft: true,
+          replaceDrafts: "required",
+        })
+        .pipe(Effect.flip);
+      assert.include(late.message, "no longer waits");
+      assert.strictEqual(
+        (yield* board.list()).cards.filter((card) => card.parentCardId === revised).length,
+        1,
+      );
+
       // Turning a plan for an existing card down removes only the proposed tasks.
       yield* board.mutate({ type: "card.create", cardId: cardId("lone"), title: "Fix login" });
       yield* board.addTasks({
@@ -853,6 +938,20 @@ it.layer(layer)("BoardService steps", (it) => {
       assert.include(tooMany.message, "at most 30 steps");
       const full = (yield* board.list()).cards.find((card) => card.id === cardId("form"));
       assert.strictEqual(full?.steps.length, 30);
+
+      // What the plan said a step's done-when is, and a result once noted, stay when the agent's
+      // list leaves them out.
+      yield* board.mutate({ type: "card.create", cardId: cardId("pr"), title: "Merge" });
+      yield* board.setSteps(cardId("pr"), [
+        { text: "Open the PR", status: "running", doneWhen: "PR is open" },
+      ]);
+      yield* board.setSteps(cardId("pr"), [
+        { text: "Open the PR", status: "done", result: "#212" },
+      ]);
+      const noted = yield* board.setSteps(cardId("pr"), [{ text: "Open the PR", status: "done" }]);
+      assert.deepStrictEqual(noted, [
+        { text: "Open the PR", status: "done", doneWhen: "PR is open", result: "#212" },
+      ]);
 
       yield* board.mutate({ type: "card.archive", cardId: cardId("form") });
       const refused = yield* board.setSteps(cardId("form"), []).pipe(Effect.flip);

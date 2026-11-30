@@ -142,6 +142,8 @@ export function BoardTodayView({
   const shells = useThreadShells();
   const startCardThread = useStartCardThread();
   const today = dayKey(now);
+  // Opened from the "done today" count, the look back lists today's only.
+  const [onlyToday, setOnlyToday] = useState(false);
   const [view, setView] = useLocalStorage<"today" | "week", "today" | "week">(
     "t3code:board:today-view",
     "today",
@@ -245,8 +247,17 @@ export function BoardTodayView({
     )
     .toSorted((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"));
   const due = upcomingDue(live, today);
+  // A requirement is done when its tasks are: counting it too would count the work twice.
+  const requirementKeys = new Set(
+    keyed.flatMap((card) =>
+      card.parentCardId === null
+        ? []
+        : [cardKeyString({ environmentId: card.environmentId, cardId: card.parentCardId })],
+    ),
+  );
   const doneToday = keyed.filter(
     (card) =>
+      !requirementKeys.has(card.key) &&
       card.column === "done" &&
       card.completedAt !== null &&
       dayKey(new Date(card.completedAt)) === today,
@@ -669,7 +680,11 @@ export function BoardTodayView({
     date.setDate(date.getDate() - (6 - index));
     return dayKey(date);
   });
-  const week = lastSevenDays(keyed, (iso) => dayKey(new Date(iso)), weekDays);
+  const week = lastSevenDays(
+    keyed.filter((card) => !requirementKeys.has(card.key)),
+    (iso) => dayKey(new Date(iso)),
+    weekDays,
+  );
   const weekAgent = week.reduce((sum, day) => sum + day.agent, 0);
   const weekUser = week.reduce((sum, day) => sum + day.user, 0);
   const tallest = Math.max(1, ...week.map((day) => day.agent + day.user));
@@ -677,9 +692,10 @@ export function BoardTodayView({
   const finished = keyed
     .filter(
       (card) =>
+        !requirementKeys.has(card.key) &&
         card.column === "done" &&
         card.completedAt !== null &&
-        weekDays.includes(dayKey(new Date(card.completedAt))),
+        (onlyToday ? [today] : weekDays).includes(dayKey(new Date(card.completedAt))),
     )
     .toSorted((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""));
 
@@ -760,10 +776,26 @@ export function BoardTodayView({
   );
 
   const finishedList = (
-    <Section title={gt("Finished")} count={finished.length}>
+    <Section
+      title={
+        onlyToday ? gt("Done today", { $context: "count of cards finished today" }) : gt("Finished")
+      }
+      count={finished.length}
+      hint={
+        onlyToday ? (
+          <button
+            type="button"
+            onClick={() => setOnlyToday(false)}
+            className="cursor-pointer text-primary outline-none hover:underline focus-visible:underline"
+          >
+            {gt("Show the last 7 days")}
+          </button>
+        ) : undefined
+      }
+    >
       {finished.length === 0 ? (
         <p className="px-0.5 text-xs text-muted-foreground">
-          {gt("Nothing finished this week yet.")}
+          {onlyToday ? gt("Nothing finished today yet.") : gt("Nothing finished this week yet.")}
         </p>
       ) : (
         <div className="flex flex-col divide-y divide-border rounded-xl border border-border bg-card">
@@ -852,7 +884,10 @@ export function BoardTodayView({
                 type="button"
                 role="tab"
                 aria-selected={view === entry}
-                onClick={() => setView(entry)}
+                onClick={() => {
+                  setView(entry);
+                  setOnlyToday(false);
+                }}
                 className={cn(
                   "cursor-pointer rounded-md px-3 py-0.5 text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   view === entry && "bg-background font-medium text-foreground shadow-xs",
@@ -886,7 +921,10 @@ export function BoardTodayView({
               tint="bg-success/15 text-success"
               count={doneToday}
               label={gt("Done today", { $context: "count of cards finished today" })}
-              onClick={() => setView("week")}
+              onClick={() => {
+                setOnlyToday(true);
+                setView("week");
+              }}
             />
           </div>
         ) : null}
