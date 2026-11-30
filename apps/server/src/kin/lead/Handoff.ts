@@ -59,7 +59,7 @@ import * as KinPulse from "../pulse/KinPulse.ts";
 import { leftKind, nextCheckIn } from "../pulse/leftForCheckIn.ts";
 import { relayPrefix } from "../reply/promises.ts";
 import { arrivalNoteId } from "../chat/arrivalNotes.ts";
-import { heldUntil, holdFor, holdLine, theirTime, urgentNow } from "../triggers/quietHold.ts";
+import { holdFor, holdLine, theirTime, urgentNow } from "../triggers/quietHold.ts";
 import { unreadableBy } from "../work/teamView.ts";
 import { TurnEvent } from "./eventIds.ts";
 
@@ -1131,7 +1131,7 @@ const make = Effect.gen(function* () {
         note: `${
           unseen ??
           (isHeld(posted)
-            ? `${heldUntil(to.name, posted)}; Kin delivers it in their chat with you then. Tell the asker they'll have it then; their answer arrives there.`
+            ? `Not delivered yet: Kin delivers it in ${to.name}'s chat with you when they're free. Tell the asker it is passed on, not that ${to.name} has it. Their answer arrives there.`
             : `Sent in ${to.name}'s chat with you; their answer arrives there.`)
         }${isHeld(posted) ? "" : replacedLine(to.name, posted.replaced)}${sentAs}`,
         ...named,
@@ -1255,7 +1255,7 @@ const make = Effect.gen(function* () {
             sent: true as const,
             note: `${
               unseen ??
-              `${heldUntil(to.name, { ...held, at })}; Kin delivers it then, waiting on them in their chat with you. Tell ${who?.name ?? "the asker"} it reaches ${to.name} then; the answer comes back through you.`
+              `Not delivered yet: Kin delivers it in ${to.name}'s chat with you when they're free. Tell ${who?.name ?? "the asker"} it is passed on, not that ${to.name} has it; the answer comes back through you.`
             }${sentAs}`,
             ...named,
           };

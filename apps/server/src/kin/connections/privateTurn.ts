@@ -120,7 +120,7 @@ const WOKEN_PRIVATE_TOOLS: ReadonlySet<string> = new Set([
   "kin_chat_post",
   "kin_widget_upsert",
   "kin_ask",
-  "kin_ask_close",
+  "money_propose",
   "kin_react",
   "kin_send",
   "kin_skip",

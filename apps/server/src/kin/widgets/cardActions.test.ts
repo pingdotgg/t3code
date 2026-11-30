@@ -1,3 +1,4 @@
+import { legacyAskCall } from "../questions/legacyAsk.testkit.ts";
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { kinSecretsTest } from "../lead/layer.testkit.ts";
 import { assert, it } from "@effect/vitest";
@@ -176,6 +177,13 @@ const callAs = Effect.fn("test.callAs")(function* (
   name: string,
   args: Record<string, unknown>,
 ) {
+  if (name.startsWith("legacy_")) {
+    const services = Option.getOrThrow((yield* Kin.KinServer).services);
+    const legacy = yield* legacyAskCall(scopeOf(agent), name, args).pipe(
+      Effect.provideContext(services),
+    );
+    if (legacy !== undefined) return { ok: legacy.ok, value: legacy.value };
+  }
   const server = yield* McpServer.McpServer;
   const identity = Context.get(Option.getOrThrow((yield* Kin.KinServer).services), KinIdentity);
   const result = yield* server
@@ -509,7 +517,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
         via: "owner" as const,
       };
       const askBill = (kind: string, target: string, question = `Confirm ${target}?`) =>
-        callAs("finance", "kin_ask", {
+        callAs("finance", "legacy_ask", {
           ...closeIt(target),
           question,
           options: [
@@ -635,7 +643,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       assert.isTrue(explained.ok, JSON.stringify(explained.value));
       assert.strictEqual(
         beforeExplaining.value.message,
-        `${debit.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then offer kin_ask with record_bill on it and mark_bill_paid on ${debit.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
+        `${debit.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then money_propose record_bill on it and mark_bill_paid on ${debit.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
       );
       yield* kin.records.update(orgId, ownerWrites, debit.key, { state: "open" });
       yield* kin.records.create(orgId, ownerWrites, {
@@ -697,7 +705,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       );
       const row = yield* kin.task("Set up the appointments API");
       yield* kin.turn("finance", kin.chatOf("finance"), "Where is the API work?");
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         ...closeIt(row.key),
         options: [
           { label: "Mark it done", kind: "yes", action: { kind: "done", target: row.key } },
@@ -802,7 +810,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
         { owner: { _tag: "agent", agentId: KinAgentId.make("finance") } },
       );
       yield* kin.turn("finance", kin.chatOf("finance"), "October?");
-      const heldCard = yield* callAs("finance", "kin_ask", closeIt(held.key));
+      const heldCard = yield* callAs("finance", "legacy_ask", closeIt(held.key));
       const stop = yield* kin.tap(owner, heldCard.value.widgetId, "option-1", "tap-held");
       assert.deepInclude(JSON.parse(stop.body), { handled: true });
       assert.strictEqual((yield* kin.stateOf(held.key)).state, "done");
@@ -815,7 +823,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
 
       // A plain option on another card still wakes its agent as before.
       yield* kin.turn("finance", kin.chatOf("finance"), "And the invoices?");
-      const plain = yield* callAs("finance", "kin_ask", {
+      const plain = yield* callAs("finance", "legacy_ask", {
         question: "Chase VIOM today?",
         options: [{ label: "Chase" }, { label: "Wait" }],
         default: "none",
@@ -833,7 +841,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
         ["option-1", "Reimbursements?"],
       ] as const) {
         yield* kin.turn("finance", kin.chatOf("finance"), turn);
-        const way = yield* callAs("finance", "kin_ask", {
+        const way = yield* callAs("finance", "legacy_ask", {
           question: "Which way for partner reimbursements?",
           options: [
             { label: "Paid-by tag", kind: "yes" },
@@ -857,7 +865,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       // would read the same as an action option is refused.
       const later = yield* kin.task("Order the signage");
       yield* kin.turn("finance", kin.chatOf("finance"), "The signage?");
-      const contradicts = yield* callAs("finance", "kin_ask", {
+      const contradicts = yield* callAs("finance", "legacy_ask", {
         question: "Order the signage now?",
         options: [
           { label: "Not yet", action: { kind: "drop", target: later.key } },
@@ -870,7 +878,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
         card(yield* kin.widget(contradicts.value.widgetId)).options[0]?.label,
         `Drop ${later.key}`,
       );
-      const lookalike = yield* callAs("finance", "kin_ask", {
+      const lookalike = yield* callAs("finance", "legacy_ask", {
         question: "Drop the signage?",
         options: [
           { label: "Yes", action: { kind: "drop", target: later.key } },
@@ -880,7 +888,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       });
       assert.isFalse(lookalike.ok);
       // Read as a person reads them, two spaces are one: these buttons would look the same.
-      const spaced = yield* callAs("finance", "kin_ask", {
+      const spaced = yield* callAs("finance", "legacy_ask", {
         question: "Drop the signage now?",
         options: [
           { label: "Yes", action: { kind: "drop", target: later.key } },
@@ -890,7 +898,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       });
       assert.isFalse(spaced.ok);
       // So is a character nobody sees.
-      const unseen = yield* callAs("finance", "kin_ask", {
+      const unseen = yield* callAs("finance", "legacy_ask", {
         question: "Drop the signage today?",
         options: [
           { label: "Yes", action: { kind: "drop", target: later.key } },
@@ -901,7 +909,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       assert.isFalse(unseen.ok);
       assert.strictEqual((yield* kin.stateOf(later.key)).state, "open");
       // "none" is no default, even when an action option is labelled "none".
-      const noneLabelled = yield* callAs("finance", "kin_ask", {
+      const noneLabelled = yield* callAs("finance", "legacy_ask", {
         question: "Is the signage settled?",
         options: [
           { label: "none", action: { kind: "done", target: later.key } },
@@ -918,7 +926,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       const note = `Mark ${later.key} done: Mark ${later.key} “Order the signage” done`;
       const room = 2000 - note.length - 2;
       const closeAsk = (question: string, detail: string) =>
-        callAs("finance", "kin_ask", {
+        callAs("finance", "legacy_ask", {
           question,
           detail,
           options: [
@@ -967,7 +975,7 @@ it.effect("a held meeting's buttons say what happened, in plain words", () =>
           WHERE org_id = ${kin.orgId} AND record_id = ${row.recordId}`;
       yield* kin.turn("finance", kin.chatOf("finance"), "How did the meetings go?");
       const labels = Effect.fn("test.labels")(function* (key: string) {
-        const asked = yield* callAs("finance", "kin_ask", {
+        const asked = yield* callAs("finance", "legacy_ask", {
           question: `How did ${key} go?`,
           options: [
             { label: "It didn't happen", action: { kind: "drop", target: key } },
@@ -1058,7 +1066,7 @@ it.effect("a tap closes or cancels a list section's entry, and its late fact cle
       const ask = (key: string, kind: "done" | "drop") =>
         Effect.gen(function* () {
           yield* kin.turn("chief", kin.chatOf("chief"), `Did ${key} go ahead?`);
-          return yield* callAs("chief", "kin_ask", {
+          return yield* callAs("chief", "legacy_ask", {
             question: `Did ${key} go ahead?`,
             options: [{ label: "Yes", action: { kind, target: key } }, { label: "Not sure" }],
             default: "none",
@@ -1091,7 +1099,7 @@ it.effect("a tap closes or cancels a list section's entry, and its late fact cle
         agentId: KinAgentId.make("chief"),
       })).chatId;
       yield* kin.turn("chief", devChat, "Close the room 1 booking", dev);
-      const refused = yield* callAs("chief", "kin_ask", {
+      const refused = yield* callAs("chief", "legacy_ask", {
         question: `Close ${third.key}?`,
         options: [{ label: "Yes", action: { kind: "done", target: third.key } }, { label: "No" }],
         default: "none",
@@ -1113,7 +1121,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
       const timed = yield* kin.task("Send the Lumen proposal");
       const retired = yield* kin.task("Renew the domain");
       yield* kin.turn("finance", kin.chatOf("finance"), "What can we close?");
-      const stale = yield* callAs("finance", "kin_ask", closeIt(renamed.key));
+      const stale = yield* callAs("finance", "legacy_ask", closeIt(renamed.key));
       assert.isTrue(stale.ok, JSON.stringify(stale.value));
       // Same millisecond: only the revision tells the change.
       yield* kin.records.update(
@@ -1135,7 +1143,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
       // A plan sealed for another chat runs nothing on this card, and isn't taken as plain.
       const moved = yield* kin.task("Print the menus");
       yield* kin.turn("finance", kin.chatOf("finance"), "Menus?");
-      const elsewhere = yield* callAs("finance", "kin_ask", closeIt(moved.key));
+      const elsewhere = yield* callAs("finance", "legacy_ask", closeIt(moved.key));
       yield* sql`UPDATE kin_card_plans SET chat_id = ${kin.chatOf("chief")}
         WHERE widget_id = ${elsewhere.value.widgetId as string}`;
       const misfiled = yield* kin
@@ -1147,7 +1155,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
       // A reaction never runs it: the action option carries no yes/no kind, and a stored one
       // that says otherwise is refused rather than run.
       yield* kin.turn("finance", kin.chatOf("finance"), "And the photographer?");
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         ...closeIt(reacted.key),
         options: [
           { label: "Yes", kind: "yes", action: { kind: "done", target: reacted.key } },
@@ -1180,7 +1188,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
       });
       const timedRev = (yield* kin.stateOf(timed.key)).rev;
       yield* kin.turn("finance", kin.chatOf("finance"), "And the proposal?");
-      const daily = yield* callAs("finance", "kin_ask", {
+      const daily = yield* callAs("finance", "legacy_ask", {
         ...closeIt(timed.key),
         question: `${timed.key} looks finished. Close it, or send it first?`,
         default: "Close it",
@@ -1203,7 +1211,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
       // runs it once. One whose task closed before the raise closed with it, and isn't raised.
       const shut = yield* kin.task("Return the sample tiles");
       yield* kin.turn("finance", kin.chatOf("finance"), "And the tiles?");
-      const gone = yield* callAs("finance", "kin_ask", {
+      const gone = yield* callAs("finance", "legacy_ask", {
         ...closeIt(shut.key),
         options: [...closeIt(shut.key).options, { label: "Ask me Friday" }],
         default: "Close it",
@@ -1218,7 +1226,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
       // One whose task was edited since is left off too: the question was about the task as it was.
       const edited = yield* kin.task("Draft the Lumen cover note");
       yield* kin.turn("finance", kin.chatOf("finance"), "And the cover note?");
-      const reworded = yield* callAs("finance", "kin_ask", {
+      const reworded = yield* callAs("finance", "legacy_ask", {
         ...closeIt(edited.key),
         options: [...closeIt(edited.key).options, { label: "Ask me Friday" }],
       });
@@ -1277,7 +1285,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
 
       // The lead that drew it retired: the owner's tap can't commit its plan.
       yield* kin.turn("chief", kin.chatOf("chief"), "Renewals?");
-      const byChief = yield* callAs("chief", "kin_ask", closeIt(retired.key));
+      const byChief = yield* callAs("chief", "legacy_ask", closeIt(retired.key));
       assert.isTrue(byChief.ok, JSON.stringify(byChief.value));
       yield* sql`UPDATE kin_agents SET retired_at = ${at} WHERE agent_id = 'chief'`;
       yield* kin.tap(owner, byChief.value.widgetId, "option-1", "after-retire");
@@ -1305,7 +1313,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
         "Close the logo task.",
         kin.person("meera"),
       );
-      const forMeera = yield* callAs("finance", "kin_ask", closeIt(demoted.key));
+      const forMeera = yield* callAs("finance", "legacy_ask", closeIt(demoted.key));
       assert.isTrue(forMeera.ok, JSON.stringify(forMeera.value));
       yield* sql`UPDATE kin_people SET access = 'member' WHERE person_id = 'meera'`;
       yield* kin.tap(owner, forMeera.value.widgetId, "option-1", "after-demotion");
@@ -1326,7 +1334,7 @@ it.effect("a stale card, a reaction, a passed day or a foreign key runs nothing"
         VALUES ('elsewhere', 'rec_far', 'work', 'W-90', 'Not ours', 'person', 'x', 'person',
           'far', 0, 0)`;
       yield* kin.turn("finance", kin.chatOf("finance"), "W-90?");
-      const foreign = yield* callAs("finance", "kin_ask", closeIt("W-90"));
+      const foreign = yield* callAs("finance", "legacy_ask", closeIt("W-90"));
       assert.isFalse(foreign.ok);
       assert.match(String(foreign.value.message ?? JSON.stringify(foreign.value)), /No entry W-90/);
     }).pipe(Effect.provide(layer)),
@@ -1366,7 +1374,7 @@ it.effect("in a shared chat only an awaited person who may do it runs it", () =>
       })).chatId;
       const retouch = yield* kin.task("Retouch the clinic photos", dev.personId);
       yield* kin.turn("finance", devChat, "Are the photos done?", dev);
-      const devQuestion = yield* callAs("finance", "kin_ask", {
+      const devQuestion = yield* callAs("finance", "legacy_ask", {
         ...closeIt(retouch.key),
         default: "Close it",
       });
@@ -1374,7 +1382,7 @@ it.effect("in a shared chat only an awaited person who may do it runs it", () =>
       yield* sql`UPDATE kin_records SET owner_id = ${owner.personId}, sensitive = 1
         WHERE org_id = ${orgId} AND record_id = ${retouch.recordId}`;
       yield* kin.turn("finance", devChat, "Anything else open?", dev);
-      const copied = yield* callAs("finance", "kin_ask", {
+      const copied = yield* callAs("finance", "legacy_ask", {
         question: "Still open from earlier.",
         options: [
           { label: "Go", action: { kind: "take_default", target: devQuestion.value.question } },
@@ -1389,10 +1397,10 @@ it.effect("in a shared chat only an awaited person who may do it runs it", () =>
 
       yield* kin.turn("finance", chatId, "I finished the photo shortlist.", dev);
       // Rhea's own task: Dev can't change it, so the turn acting for Dev can't offer it.
-      const notDevs = yield* callAs("finance", "kin_ask", closeIt(rheas.key));
+      const notDevs = yield* callAs("finance", "legacy_ask", closeIt(rheas.key));
       assert.isFalse(notDevs.ok);
 
-      const listProposal = yield* callAs("finance", "kin_ask", {
+      const listProposal = yield* callAs("finance", "legacy_ask", {
         question: "Make a Vendors list?",
         options: [
           { label: "Create it", action: { kind: "create_list", target: "proposal-x" } },
@@ -1401,7 +1409,7 @@ it.effect("in a shared chat only an awaited person who may do it runs it", () =>
         default: "none",
       });
       assert.isFalse(listProposal.ok);
-      const asked = yield* callAs("finance", "kin_ask", closeIt(devs.key));
+      const asked = yield* callAs("finance", "legacy_ask", closeIt(devs.key));
       assert.isTrue(asked.ok, JSON.stringify(asked.value));
       // Not one person's chat: a card, but no question, default or day is kept, and it says so.
       assert.strictEqual(asked.value.untaken, "group");
@@ -1455,9 +1463,9 @@ it.effect("take the default runs the default's own action; a list is made as pro
       const { owner, orgId, sql } = kin;
       const chatId = kin.chatOf("finance");
       const ask = (key: string) =>
-        callAs("finance", "kin_ask", { ...closeIt(key), default: "Close it" });
+        callAs("finance", "legacy_ask", { ...closeIt(key), default: "Close it" });
       const takeDefault = (question: unknown) =>
-        callAs("finance", "kin_ask", {
+        callAs("finance", "legacy_ask", {
           question: "Still open from earlier.",
           options: [
             { label: "Go with it", action: { kind: "take_default", target: question } },
@@ -1501,7 +1509,7 @@ it.effect("take the default runs the default's own action; a list is made as pro
 
       // A default that only takes another question's default can't be taken in turn.
       yield* kin.turn("finance", chatId, "What else is waiting?");
-      const relay = yield* callAs("finance", "kin_ask", {
+      const relay = yield* callAs("finance", "legacy_ask", {
         question: "Go with the GST default?",
         options: [
           {
@@ -1574,7 +1582,7 @@ it.effect("take the default runs the default's own action; a list is made as pro
           now: MON,
         });
       const offer = (proposalId: string) =>
-        callAs("finance", "kin_ask", {
+        callAs("finance", "legacy_ask", {
           question: "Make the list?",
           options: [
             { label: "Create it", action: { kind: "create_list", target: proposalId } },
@@ -1932,7 +1940,7 @@ it.effect("a tap that fails after its write leaves nothing behind", () =>
       const kin = yield* ambermill;
       const { owner, orgId, sql, records } = kin;
       yield* kin.turn("chief", kin.chatOf("chief"), "Finish the Lumen follow-up?");
-      const stopped = yield* callAs("chief", "kin_ask", {
+      const stopped = yield* callAs("chief", "legacy_ask", {
         question: "Start the Lumen follow-up now?",
         options: [
           { label: "Start", action: { kind: "start", target: "deferral-lumen" } },
@@ -1944,7 +1952,7 @@ it.effect("a tap that fails after its write leaves nothing behind", () =>
       assert.match(String(stopped.value.message), /stopped/);
 
       const row = yield* kin.task("Finish the Lumen follow-up");
-      const asked = yield* callAs("chief", "kin_ask", closeIt(row.key));
+      const asked = yield* callAs("chief", "legacy_ask", closeIt(row.key));
       assert.isTrue(asked.ok, JSON.stringify(asked.value));
       const widgetId = asked.value.widgetId as string;
       const snapshot = Effect.all([
@@ -1985,15 +1993,15 @@ it.effect("closing a task closes what hangs off it, and reopening brings none ba
       const form = yield* kin.task("Send the W-8 form");
       const other = yield* kin.task("File the October return");
       yield* kin.turn("finance", chatId, "Where is the form?");
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         question: "Did the bank get the form?",
         options: [{ label: "Yes" }, { label: "Not yet" }],
         default: "none",
         about: [form.key],
       });
       assert.isTrue(asked.ok, JSON.stringify(asked.value));
-      const closer = yield* callAs("finance", "kin_ask", closeIt(form.key));
-      const mixed = yield* callAs("finance", "kin_ask", {
+      const closer = yield* callAs("finance", "legacy_ask", closeIt(form.key));
+      const mixed = yield* callAs("finance", "legacy_ask", {
         question: "Which first?",
         options: [
           { label: "Close the form", action: { kind: "done", target: form.key } },
@@ -2040,7 +2048,7 @@ it.effect("closing a task closes what hangs off it, and reopening brings none ba
       // Closed by hand, the card closes with it, and a tap on it afterwards runs nothing.
       const signage = yield* kin.task("Order the signage");
       yield* kin.turn("finance", chatId, "And the signage?");
-      const later = yield* callAs("finance", "kin_ask", {
+      const later = yield* callAs("finance", "legacy_ask", {
         ...closeIt(signage.key),
         about: [signage.key],
       });
@@ -2083,7 +2091,7 @@ it.effect("closing a task closes what hangs off it, and reopening brings none ba
       const tally = yield* kin.task("Tally the reimbursements");
       yield* kin.turn("finance", chatId, "And the reimbursements?");
       yield* callAs("finance", "record_update", { key: tally.key, state: "done" });
-      const which = yield* callAs("finance", "kin_ask", {
+      const which = yield* callAs("finance", "legacy_ask", {
         question: "Which way for the reimbursements?",
         options: [{ label: "Tag them in the app" }, { label: "Leave it" }],
         default: "none",
@@ -2111,7 +2119,7 @@ it.effect("closing a task closes what hangs off it, and reopening brings none ba
 
       // A move whose transaction fails takes its cascade back with it.
       yield* kin.turn("finance", chatId, "And the return?");
-      const kept = yield* callAs("finance", "kin_ask", {
+      const kept = yield* callAs("finance", "legacy_ask", {
         question: "Is the return filed?",
         options: [{ label: "Yes" }, { label: "No" }],
         default: "none",
@@ -2163,7 +2171,7 @@ it.effect("a default that closes a task is taken at its day, told once, and undo
           WHERE t.org_id = ${orgId} AND t.fact_key = ${`default_taken:${questionId as string}`}`;
       const row = yield* kin.task("Review the Apex deck");
       yield* kin.turn("finance", chatId, "Is the Apex deck reviewed?");
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         ...closeIt(row.key),
         default: "Close it",
       });
@@ -2265,7 +2273,7 @@ it.effect("a default that closes a task is taken at its day, told once, and undo
       yield* sql`UPDATE kin_people SET away_until = NULL WHERE person_id = ${owner.personId}`;
       const renamed = yield* kin.task("Print the Apex handouts");
       yield* kin.turn("finance", chatId, "And the handouts?");
-      const second = yield* callAs("finance", "kin_ask", {
+      const second = yield* callAs("finance", "legacy_ask", {
         ...closeIt(renamed.key),
         default: "Close it",
       });
@@ -2288,7 +2296,7 @@ it.effect("a default that closes a task is taken at its day, told once, and undo
       // Dev wasn't asked and can't change Rhea's task: the server refuses his Undo.
       const third = yield* kin.task("Book the Apex venue");
       yield* kin.turn("finance", chatId, "And the venue?");
-      const venue = yield* callAs("finance", "kin_ask", {
+      const venue = yield* callAs("finance", "legacy_ask", {
         ...closeIt(third.key),
         default: "Close it",
       });
@@ -2320,7 +2328,10 @@ const askToClose = Effect.fn("test.askToClose")(function* (
   who?: { readonly _tag: "person"; readonly personId: KinPersonId },
 ) {
   yield* kin.turn("finance", chatId, `Is ${row.key} finished?`, who);
-  const asked = yield* callAs("finance", "kin_ask", { ...closeIt(row.key), default: "Close it" });
+  const asked = yield* callAs("finance", "legacy_ask", {
+    ...closeIt(row.key),
+    default: "Close it",
+  });
   assert.isTrue(asked.ok, JSON.stringify(asked.value));
   return {
     question: asked.value.question as string,
@@ -2419,7 +2430,7 @@ it.effect("a default whose plan closes a task is taken at its day, whatever its 
         const row = yield* kin.task(title);
         yield* kin.turn("finance", chatId, `Is ${row.key} finished?`);
         const act = action(row.key);
-        const asked = yield* callAs("finance", "kin_ask", {
+        const asked = yield* callAs("finance", "legacy_ask", {
           question: `${row.key} ${title} at €40 a month: is it done, or keep it open?`,
           options: [
             act === undefined ? { label: "It's done" } : { label: "It's done", action: act },
@@ -2620,7 +2631,7 @@ it.effect("a default Kin couldn't undo, or on a task changed since, waits for it
         ["done", "drop"],
       );
       // An open question with no answers to tap gets no card, and is told what to do instead.
-      const open = yield* callAs("finance", "kin_ask", {
+      const open = yield* callAs("finance", "legacy_ask", {
         question: "What should we tell the pilot clinics?",
         options: [{ label: "Tell me" }],
         default: "none",
@@ -2704,7 +2715,7 @@ it.effect(
           options: ReadonlyArray<{ readonly label: string; readonly action?: unknown }>,
         ) {
           yield* kin.turn("finance", chatId, body);
-          const asked = yield* callAs("finance", "kin_ask", {
+          const asked = yield* callAs("finance", "legacy_ask", {
             question: body,
             options,
             default: "none",
@@ -3962,7 +3973,7 @@ it.effect("an agent's same-currency split card leaves the rest as the client's c
       const second = yield* kin.invoiceOf("TW/002", 2);
       const untouched = yield* kin.invoiceOf("TW/003", 1);
       yield* kin.turn("finance", kin.chatOf("finance"), "Which invoices did that wire pay?");
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         question: "Pay these two freight invoices?",
         options: [
           {
@@ -3986,7 +3997,7 @@ it.effect("an agent's same-currency split card leaves the rest as the client's c
         card(widget).options.map(({ label }) => label),
         ["Record ₹3,400.00 on TW/001, TW/002", "Record ₹3,400.00 on TW/001"],
       );
-      const unnamed = yield* callAs("finance", "kin_ask", {
+      const unnamed = yield* callAs("finance", "legacy_ask", {
         question: "Record the freight wire?",
         options: [
           { label: "Record it", action: { kind: "record_payment", target: bank.key } },
@@ -4006,7 +4017,7 @@ it.effect("an agent's same-currency split card leaves the rest as the client's c
         originKey: "juniper",
       });
       const elsewhere = yield* kin.invoiceOf("JC/001", 2, "INR", stranger.recordId);
-      const outside = yield* callAs("finance", "kin_ask", {
+      const outside = yield* callAs("finance", "legacy_ask", {
         question: "Record the freight wire on Juniper's invoice?",
         options: [
           {
@@ -4125,7 +4136,7 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
 
       yield* kin.turn("finance", chatId, "Anything in the bank?");
       const ask = (target: string, question: string) =>
-        callAs("finance", "kin_ask", {
+        callAs("finance", "legacy_ask", {
           question,
           options: [
             { label: "Record it", kind: "yes", action: { kind: "record_payment", target } },
@@ -4571,7 +4582,7 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
         });
         assert.isFalse(refused.ok, JSON.stringify(refused.value));
         assert.include(String(refused.value.message), refusal);
-        const applyThere = yield* callAs("finance", "kin_ask", {
+        const applyThere = yield* callAs("finance", "legacy_ask", {
           question: "Apply the client's credit?",
           options: [
             {
@@ -4621,7 +4632,7 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
         "proposed",
       );
       yield* kin.turn("finance", chatId, "Apply the credit to this invoice?");
-      const apply = yield* callAs("finance", "kin_ask", {
+      const apply = yield* callAs("finance", "legacy_ask", {
         question: "Apply the client's credit?",
         options: [
           {
@@ -4797,7 +4808,7 @@ it.effect(
 
         yield* kin.turn("finance", chatId, "Anything in the bank?");
         const ask = (target: string, question: string) =>
-          callAs("finance", "kin_ask", {
+          callAs("finance", "legacy_ask", {
             question,
             options: [
               { label: "Mark them repaid", kind: "yes", action: { kind: "mark_repaid", target } },
@@ -5049,7 +5060,7 @@ it.effect.each(["repayment", "expense", "open bill"] as const)(
           `Zoya Rao and adds up exactly to their oldest owed expense: ${owed.key}.`,
         );
         yield* kin.turn("finance", kin.chatOf("finance"), "What does the debit pay?");
-        const asked = yield* callAs("finance", "kin_ask", {
+        const asked = yield* callAs("finance", "legacy_ask", {
           question: "What did this debit pay?",
           options: [
             { label: "Repayment", action: { kind: "mark_repaid", target: debit.key } },
@@ -5157,7 +5168,7 @@ it.effect.each([
         });
       yield* kin.turn("finance", chatId, "Does the debit repay Zoya Rao?");
       const ask = (key: string, question: string) =>
-        callAs("finance", "kin_ask", {
+        callAs("finance", "legacy_ask", {
           question,
           options: [
             { label: "Repay", action: { kind: "mark_repaid", target: key } },

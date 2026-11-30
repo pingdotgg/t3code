@@ -17,7 +17,8 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { CardActionInput } from "./cardPlans.ts";
+import { DOC_BODY_MAX } from "../work/docBody.ts";
+import { DRAFT_KINDS } from "../questions/approval.ts";
 
 /** Why a question with fewer than two answers gets no card, and what to do with it instead. */
 export const FEWER_THAN_TWO =
@@ -35,23 +36,50 @@ export const AskInput = Schema.Struct({
   ).check(Schema.isMinLength(2), Schema.isMaxLength(4)),
   detail: Schema.optional(KinText.check(Schema.isMaxLength(2000))),
 });
-/** What an agent's `kin_ask` takes: the card, the default it takes and when, and what it is about. */
+const bounded = (max: number) => Schema.optionalKey(KinTrimmedText.check(Schema.isMaxLength(max)));
+
+export const AskDraftInput = Schema.Struct({
+  kind: Schema.Literals(DRAFT_KINDS),
+  for: bounded(120),
+});
+
 export const LeadAskInput = Schema.Struct({
-  ...AskInput.fields,
-  options: Schema.Array(
-    Schema.Struct({
-      label: KinChoiceOption.fields.label,
-      kind: KinChoiceOption.fields.kind,
-      action: Schema.optional(CardActionInput),
-    }),
-    // Fewer than two is refused in the handler, with what to do instead (`FEWER_THAN_TWO`).
-  ).check(Schema.isMaxLength(4)),
-  default: KinTrimmedText.check(Schema.isMaxLength(80)),
-  by: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(10))),
-  about: Schema.optional(
+  to: bounded(120),
+  question: bounded(240),
+  detail: Schema.optionalKey(KinText.check(Schema.isMaxLength(DOC_BODY_MAX))),
+  answers: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        label: KinChoiceOption.fields.label,
+        kind: Schema.optionalKey(Schema.Literals(["yes", "no"])),
+        run: Schema.optionalKey(
+          KinTrimmedText.check(Schema.isMaxLength(40)).annotate({
+            description: "done, drop or create_list.",
+          }),
+        ),
+        action: Schema.optionalKey(Schema.Unknown),
+      }),
+    ).check(Schema.isMaxLength(4)),
+  ),
+  other: Schema.optionalKey(Schema.Literal(true)),
+  fill: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        label: KinChoiceOption.fields.label,
+        value: Schema.optionalKey(KinText.check(Schema.isMaxLength(200))),
+      }),
+    ).check(Schema.isMaxLength(4)),
+  ),
+  by: Schema.optionalKey(KinTrimmedText.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))),
+  about: Schema.optionalKey(
     Schema.Array(KinTrimmedText.check(Schema.isMaxLength(200))).check(Schema.isMaxLength(8)),
   ),
-  intent: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(120))),
+  draft: Schema.optionalKey(AskDraftInput),
+  close: bounded(80),
+  answer: bounded(200),
+  action: Schema.optionalKey(Schema.Unknown),
+  default: Schema.optionalKey(Schema.Unknown),
+  options: Schema.optionalKey(Schema.Unknown),
 });
 /**
  * A card Kin itself asks may also show a picture of what it asks about, or exactly what a
@@ -79,31 +107,11 @@ export type AskInput = typeof AskInput.Type & {
   readonly recheck?: Effect.Effect<void, KinChatError>;
 };
 export const AskResult = Schema.Struct({
-  widgetId: KinTrimmedText,
-  messageId: KinTrimmedText,
-  /** The open question it stored, when one person was asked. */
-  question: Schema.optional(KinTrimmedText),
-  /** The day Kin takes the default, or raises it again when there is none. */
-  by: Schema.optional(KinTrimmedText),
-  /**
-   * Why Kin won't take a default on its own (`planAsk`), or `group`: not one person's direct
-   * chat, so no question, default or day was stored.
-   */
-  untaken: Schema.optional(
-    Schema.Literals(["none", "money", "leaves", "action", "repeats", "handed_back", "group"]),
-  ),
-  /** Set when Kin won't take the default on its own: why, and what happens instead. */
-  note: Schema.optional(KinTrimmedText),
-});
-export const CloseInput = Schema.Struct({
-  question: KinTrimmedText.check(Schema.isMaxLength(40)),
-  outcome: Schema.Literals(["answered", "withdrawn"]),
-  answer: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(200))),
-});
-export const CloseResult = Schema.Struct({
-  question: KinTrimmedText,
-  state: KinTrimmedText,
-  note: Schema.optional(Schema.String),
+  askId: KinTrimmedText,
+  to: KinTrimmedText,
+  where: KinTrimmedText,
+  buttons: Schema.Array(KinTrimmedText),
+  note: KinTrimmedText,
 });
 
 const decode = Schema.decodeUnknownEffect(KinChoiceCardState);

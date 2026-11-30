@@ -20,6 +20,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import { ProcessRunner } from "../../processRunner.ts";
+import { KinAsks } from "../questions/KinAsks.ts";
 import { KinServer } from "../KinServer.ts";
 import { KinSocial } from "../social/SocialService.ts";
 import { KinPictures } from "../pictures/KinPictures.ts";
@@ -57,6 +58,7 @@ const external = Layer.mergeAll(
   Layer.mock(UsageService.UsageService)({}),
   // The lead runtime attaches its memory reader for deferral card taps.
   Layer.mock(ChatService.KinChatService)({ attachDeferralItems: () => Effect.void }),
+  Layer.mock(KinAsks)({}),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(KinRecords.KinRecords)({}),
   Layer.mock(ChatHub.KinChatHub)({ subscribeAll: Effect.succeed(Stream.never) }),

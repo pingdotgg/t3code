@@ -18,6 +18,7 @@ import {
   type KinWidgetId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -33,18 +34,22 @@ import { KinChatHub } from "../chat/KinChatHub.ts";
 import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { KinChatService, type ServiceError } from "../chat/KinChatService.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
+import { markPrivate, privateTo } from "../connections/privateTurn.ts";
 import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
-import { OUTSIDE_ASK, outsideStamp } from "../lead/OutsideContent.ts";
+import { mayReadChat, turnAsker } from "../lead/Audience.ts";
+import { OUTSIDE_ASK, outsideStamp, stampEvent, storedStamp } from "../lead/OutsideContent.ts";
+import { answerFromWords } from "./answerFromWords.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { holdFor } from "../triggers/quietHold.ts";
 import { hoursStartAfter } from "../triggers/quietHours.ts";
 import {
   ASK_ACTIONS,
+  isCompanyAskPlan,
   isStalePlan,
   planFor,
   sealPlans,
-  type CardPlan,
+  CardPlan,
 } from "../widgets/cardPlans.ts";
 import { choiceCardState, type AskInput } from "../widgets/choiceCard.ts";
 import { personClock, personOfChat } from "./openQuestions.ts";
@@ -61,23 +66,27 @@ type CardContent = Pick<AskInput, "question" | "detail" | "options"> & {
     "image" | "send" | "askedBy" | "whileOpen" | "draft" | "draftDoc"
   >;
 };
+type AgentSource = {
+  readonly source: "agent";
+  readonly wakeupId: KinWakeupId;
+  readonly toolInput?: unknown;
+};
 type Open = {
   readonly orgId: KinOrgId;
   readonly agentId: KinAgentId;
   readonly askerChatId: KinChatId;
   readonly to: Recipient;
   readonly about: ReadonlyArray<string>;
+  /** Keys Kin adds from the turn's task; a confined turn replaces only its own chat's asks on them. */
+  readonly taskKeys?: ReadonlyArray<string>;
   readonly dueAt?: number;
   readonly clientId: string;
 } & (
-  | ({
-      readonly source: "agent";
-      readonly wakeupId: KinWakeupId;
-      readonly render?: never;
-    } & CardContent)
+  | (AgentSource & { readonly render?: never } & CardContent)
   | ({
       readonly source: "host";
       readonly wakeupId?: never;
+      readonly toolInput?: never;
       /** Trusted server renderer: no turn payload may be captured here. */
       readonly render: () => CardContent;
     } & { readonly [K in keyof CardContent]?: never })
@@ -94,7 +103,12 @@ type Answer = KinAskSubmit & {
         readonly dismiss?: true;
         readonly run: (plan: CardPlan) => Effect.Effect<KinChoiceOutcome, ServiceError>;
       }
-    | { readonly via: "words"; readonly agentId: KinAgentId; readonly words: string }
+    | {
+        readonly via: "words";
+        readonly agentId: KinAgentId;
+        readonly wakeupId: string;
+        readonly words: string;
+      }
   );
 export type MootInput = {
   readonly orgId: KinOrgId;
@@ -148,7 +162,6 @@ const decodeBlocks = Schema.decodeUnknownEffect(KinAskBlocks);
 const StringList = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeButtons = Schema.decodeUnknownEffect(StringList);
 const encodeStrings = Schema.encodeEffect(StringList);
-const encodeFingerprint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const StoredAnswer = Schema.Struct({
   personId: KinPersonId,
   name: Schema.String,
@@ -159,10 +172,14 @@ const StoredAnswer = Schema.Struct({
   attachmentId: Schema.optionalKey(Schema.String),
   outcome: Schema.optionalKey(Schema.String),
 });
+const encodePlan = Schema.encodeEffect(CardPlan);
 const AnswerJson = Schema.fromJsonString(StoredAnswer);
 const encodeAnswer = Schema.encodeEffect(AnswerJson);
 const decodeAnswer = Schema.decodeUnknownEffect(AnswerJson);
-const companyPlan = (plan: CardPlan) => plan.kind === "record_payment";
+const privateStampKey = (key: string) => "ask-private:" + key;
+const askStampKey = (askId: KinAskId) => `ask-source:${askId}`;
+type Request = Pick<Open, "orgId" | "agentId" | "askerChatId" | "to" | "clientId">;
+type ToolRequest = Request & AgentSource & { readonly toolInput: unknown };
 
 const personName = Effect.fn("KinAsks.personName")(function* (
   orgId: KinOrgId,
@@ -183,8 +200,8 @@ const mayAnswer = Effect.fn("KinAsks.mayAnswer")(function* (ask: AskRow, personI
 });
 
 /**
- * What the agent is told of its ask: its card is posted, and whether its person is off now, so
- * their phone rings only once they are back. No time, and never that they saw it.
+ * What the agent is told of its ask: its card is posted, and whether its person was off, so it
+ * posted quiet. No time, and never that they saw it.
  */
 const opened = Effect.fn("KinAsks.opened")(function* (row: AskRow) {
   const off = yield* holdFor({
@@ -195,7 +212,11 @@ const opened = Effect.fn("KinAsks.opened")(function* (row: AskRow) {
   });
   return {
     askId: row.askId,
-    where: { chatName: row.chatName, personName: row.personName },
+    where: {
+      chatName: row.chatName,
+      personName: row.personName,
+      ownerLevel: row.recipient === "owner_level",
+    },
     state: off === undefined ? ("posted" as const) : ("posted_while_off" as const),
     buttons: yield* decodeButtons(row.buttons),
   };
@@ -220,6 +241,70 @@ const make = Effect.gen(function* () {
   const byId = (orgId: KinOrgId, askId: KinAskId) =>
     sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks WHERE org_id = ${orgId} AND ask_id = ${askId}`;
 
+  const findRequest = Effect.fn("KinAsks.findRequest")(function* (
+    input: Open | ToolRequest,
+    card?: CardContent,
+    about: ReadonlyArray<string> = [],
+  ) {
+    const recipient =
+      typeof input.to === "string" ? ["person", input.to] : ["level", input.to?.level];
+    // Tool retries use decoded arguments; card callers, the whole sealed plan, not its draw-time labels.
+    const content =
+      input.source === "agent" && "toolInput" in input
+        ? ["tool", input.toolInput]
+        : [
+            "card",
+            [...about].sort(),
+            card?.question,
+            card?.options.map(({ label }) => label),
+            card?.detail,
+            card?.blocks?.buttons.map(({ label }) => label),
+            card === undefined || card.plans === undefined
+              ? undefined
+              : yield* Effect.forEach(card.plans, (one) =>
+                  one === undefined
+                    ? Effect.succeed(null)
+                    : encodePlan(one.plan).pipe(Effect.orDie),
+                ),
+          ];
+    const hash = NodeCrypto.createHash("sha256")
+      .update(stableStringify([input.askerChatId, recipient, content]))
+      .digest("hex");
+    const lane = input.source === "agent" ? input.wakeupId : input.askerChatId;
+    const key = yield* encodeStrings([input.source, lane, input.clientId, hash]);
+    const [row] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
+      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND request_key = ${key}`;
+    return { key, row };
+  });
+
+  const agentSource = Effect.fn("KinAsks.agentSource")(function* (input: Request & AgentSource) {
+    const { orgId, agentId, askerChatId, wakeupId } = input;
+    if (typeof wakeupId !== "string") return yield* notAllowed;
+    const running = yield* sql`SELECT 1 FROM kin_wakeups
+      WHERE org_id = ${orgId} AND agent_id = ${agentId} AND wakeup_id = ${wakeupId}
+        AND status = 'running'`;
+    if (running.length === 0) return yield* notAllowed;
+    const outside = yield* outsideStamp({ orgId, wakeupId });
+    const privatePerson = yield* privateTo({ orgId, wakeupId });
+    if (outside !== undefined || privatePerson !== null) {
+      const asker = yield* turnAsker({ orgId, agentId, wakeupId });
+      if (
+        typeof input.to !== "string" ||
+        asker !== input.to ||
+        (privatePerson !== null && privatePerson !== asker) ||
+        (yield* personOfChat(orgId, askerChatId)) !== asker
+      )
+        return yield* invalid(OUTSIDE_ASK);
+    }
+    return { outside, privatePerson };
+  });
+
+  const retry = Effect.fn("KinAsks.retry")(function* (input: ToolRequest) {
+    yield* agentSource(input);
+    const { row } = yield* findRequest(input);
+    return row === undefined ? undefined : { ...(yield* opened(row)), retry: true as const };
+  }, context);
+
   const outbox = Effect.fn("KinAsks.outbox")(function* (
     row: AskRow,
     ending: Ending | "due",
@@ -227,11 +312,17 @@ const make = Effect.gen(function* () {
   ) {
     if (Option.isNone(queue)) return yield* unavailable;
     const { enqueue } = queue.value;
-    const publish = (chatId: KinChatId, receipt = false) => {
+    const outside = yield* storedStamp(row.orgId, askStampKey(row.askId));
+    const privatePerson = yield* storedStamp(row.orgId, privateStampKey(row.askId));
+    // Each row may be claimed separately; mark the exact event that will reach its lane.
+    const publish = Effect.fnUntraced(function* (chatId: KinChatId, receipt = false) {
       const dedupeKey = `ask:${row.askId}:${ending}${receipt ? ":receipt" : ""}`;
-      return enqueue({
+      const eventId = KinEventId.make(`${row.orgId}:${dedupeKey}`);
+      yield* stampEvent(row.orgId, eventId, outside);
+      yield* stampEvent(row.orgId, privateStampKey(eventId), privatePerson);
+      yield* enqueue({
         _tag: "deferral.due",
-        eventId: KinEventId.make(`${row.orgId}:${dedupeKey}`),
+        eventId,
         orgId: row.orgId,
         agentId: row.agentId,
         receivedAt: DateTime.makeUnsafe(now),
@@ -241,7 +332,7 @@ const make = Effect.gen(function* () {
         subject: { type: "ask", askId: row.askId, ending, ...(receipt ? { receipt: true } : {}) },
         lateByMs: 0,
       });
-    };
+    });
     if (ending === "withdrawn" || ending === "replaced") {
       yield* publish(row.askerChatId);
     } else {
@@ -341,37 +432,19 @@ const make = Effect.gen(function* () {
   const open = Effect.fn("KinAsks.open")(function* (input: Open) {
     const chat = yield* KinChatService;
     const { orgId, agentId, askerChatId } = input;
-    if (input.source === "agent") {
-      if (typeof input.wakeupId !== "string") return yield* notAllowed;
-      const running = yield* sql`SELECT 1 FROM kin_wakeups
-        WHERE org_id = ${orgId} AND agent_id = ${agentId} AND wakeup_id = ${input.wakeupId}
-          AND status = 'running'`;
-      if (running.length === 0) return yield* notAllowed;
-      if ((yield* outsideStamp({ orgId, wakeupId: input.wakeupId })) !== undefined)
-        return yield* invalid(OUTSIDE_ASK);
-    } else if (input.source !== "host" || typeof input.render !== "function") {
+    if (input.source !== "agent" && (input.source !== "host" || typeof input.render !== "function"))
       return yield* notAllowed;
-    }
+    const { outside, privatePerson } =
+      input.source === "agent"
+        ? yield* agentSource(input)
+        : { outside: undefined, privatePerson: null };
     const card = input.source === "agent" ? input : input.render();
-    const about = [...new Set(input.about.map((key) => key.trim().toUpperCase()).filter(Boolean))];
+    const keys = (list: ReadonlyArray<string>) =>
+      list.map((key) => key.trim().toUpperCase()).filter(Boolean);
+    const about = [...new Set([...keys(input.about), ...keys(input.taskKeys ?? [])])];
     const plans = card.plans ?? [];
-    const contentHash = NodeCrypto.createHash("sha256")
-      .update(
-        yield* encodeFingerprint([
-          typeof input.to === "string" ? ["person", input.to] : ["level", input.to?.level],
-          [...about].sort(),
-          card.question,
-          card.options.map(({ label }) => label),
-          card.blocks?.buttons.map(({ label }) => label),
-          plans.map((one) => (one === undefined ? null : [one.plan.kind, one.label])),
-        ]),
-      )
-      .digest("hex");
-    const sourceKey = input.source === "agent" ? input.wakeupId : input.askerChatId;
-    const requestKey = yield* encodeStrings([input.source, sourceKey, input.clientId, contentHash]);
-    const [previous] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
-      WHERE org_id = ${orgId} AND agent_id = ${agentId} AND request_key = ${requestKey}`;
-    if (previous !== undefined) return yield* opened(previous);
+    const { key: requestKey, row: previous } = yield* findRequest(input, card, about);
+    if (previous !== undefined) return { ...(yield* opened(previous)), retry: true as const };
     if (Option.isNone(queue)) return yield* unavailable;
 
     const [agent] = yield* sql<{
@@ -397,10 +470,10 @@ const make = Effect.gen(function* () {
     if (name === undefined) return yield* invalid(notAPerson);
     const person = { _tag: "person", orgId, personId } as const;
     const protectedAsk = plans.some(
-      (one) => one !== undefined && (companyPlan(one.plan) || one.plan.kind === "create_list"),
+      (one) => one !== undefined && (isCompanyAskPlan(one.plan) || one.plan.kind === "create_list"),
     );
     const supportedPlan = (plan: CardPlan) =>
-      companyPlan(plan) || Object.values(ASK_ACTIONS).some((kind) => kind === plan.kind);
+      isCompanyAskPlan(plan) || Object.values(ASK_ACTIONS).some((kind) => kind === plan.kind);
     if (
       plans.some(
         (one, i) =>
@@ -410,7 +483,7 @@ const make = Effect.gen(function* () {
             !("draw" in one.plan) ||
             one.plan.draw.agentId !== agentId),
       ) ||
-      (owner && !plans.some((one) => one !== undefined && companyPlan(one.plan))) ||
+      (owner && !plans.some((one) => one !== undefined && isCompanyAskPlan(one.plan))) ||
       card.extras?.send !== undefined
     )
       return yield* invalid("This action can't run from an ask.");
@@ -419,10 +492,13 @@ const make = Effect.gen(function* () {
     const recipient = owner ? "owner_level" : "person";
     const personNameForCard = owner ? "the owners" : name;
     const now = yield* Clock.currentTimeMillis;
+    // A confined turn learns nothing of asks in chats it can't read: it sees only its own chat's.
+    const confined = outside !== undefined || privatePerson !== null;
+    const seen = confined ? sql`AND chat_id = ${askerChatId}` : sql``;
     if (about.length > 0) {
       const [dismissed] = yield* sql<{ until: number }>`SELECT ended_at + ${7 * DAY_MS} AS until
         FROM kin_asks WHERE org_id = ${orgId} AND recipient = ${recipient} AND person_id = ${personId}
-          AND ending = 'answered' AND json_extract(answer_json, '$.dismissed') = 1
+          ${seen} AND ending = 'answered' AND json_extract(answer_json, '$.dismissed') = 1
           AND ended_at > ${now - 7 * DAY_MS}
           AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(about)})
         ORDER BY ended_at DESC LIMIT 1`;
@@ -433,15 +509,16 @@ const make = Effect.gen(function* () {
     }
     const existing = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND recipient = ${recipient}
-        AND person_id = ${personId} AND ending IS NULL ORDER BY serial`;
-    const replacing =
-      about.length === 0
-        ? []
-        : yield* sql<AskRow>`SELECT ${sql.literal(columns)}
-      FROM kin_asks WHERE org_id = ${orgId} AND agent_id = ${agentId}
+        AND person_id = ${personId} ${seen} AND ending IS NULL ORDER BY serial`;
+    const openOn = (list: ReadonlyArray<string>) =>
+      list.length === 0
+        ? Effect.succeed([])
+        : sql<AskRow>`SELECT ${sql.literal(columns)}
+      FROM kin_asks WHERE org_id = ${orgId} AND agent_id = ${agentId} ${seen}
         AND ending IS NULL
-        AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(about)})
+        AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(list)})
       ORDER BY serial`;
+    const replacing = yield* openOn(about);
     if (
       existing.length -
         replacing.filter((row) => row.personId === personId && row.recipient === recipient)
@@ -454,6 +531,8 @@ const make = Effect.gen(function* () {
 
     const home = yield* chat.createDirect(person, { orgId, agentId });
     if ((yield* personOfChat(orgId, home.chatId)) !== personId) return yield* notFound;
+    if ((outside !== undefined || privatePerson !== null) && home.chatId !== askerChatId)
+      return yield* notAllowed;
     const { zone, work } = yield* personClock(orgId, personId);
     const zoned = DateTime.makeZonedUnsafe(now, { timeZone: zone });
     const today = DateTime.setParts(zoned, {
@@ -476,6 +555,8 @@ const make = Effect.gen(function* () {
       FROM kin_asks WHERE org_id = ${orgId}`;
     const serial = next!.serial;
     const askId = `ASK-${serial}`;
+    yield* stampEvent(orgId, askStampKey(askId), outside);
+    yield* stampEvent(orgId, privateStampKey(askId), privatePerson ?? undefined);
     const state = choiceCardState({
       ...card.extras,
       question: card.question,
@@ -598,7 +679,7 @@ const make = Effect.gen(function* () {
         askRef: owner ? { askId, personId, ownerLevel: true } : { askId, personId },
       });
     }
-    return yield* opened(row!);
+    return { ...(yield* opened(row!)), retry: false as const };
   }, transaction);
 
   const read = Effect.fn("KinAsks.read")(function* (
@@ -658,22 +739,28 @@ const make = Effect.gen(function* () {
     const blocks = yield* decodeBlocks(card.blocks);
     const index = blocks.buttons.findIndex((button) => button.id === input.button);
     const dismissed = input.via === "tap" && input.dismiss === true;
-    const option = dismissed
-      ? { optionId: KIN_CHOICE_DISMISS_ACTION, label: "Dismissed" }
-      : ((index < 0 ? undefined : card.options[index]) ??
-        card.options.find((candidate) => candidate.optionId === input.button));
+    const option =
+      input.via === "words" && input.button === "words"
+        ? { optionId: "words", label: "Replied in words" }
+        : dismissed
+          ? { optionId: KIN_CHOICE_DISMISS_ACTION, label: "Dismissed" }
+          : ((index < 0 ? undefined : card.options[index]) ??
+            card.options.find((candidate) => candidate.optionId === input.button));
     if (option === undefined) return yield* invalid("Unknown option.");
     const sealed = yield* planFor({ ...row, optionId: option.optionId });
     if (input.via === "words") {
       if (row.protected === 1 || row.agentId !== input.agentId || sealed !== undefined)
         return yield* notAllowed;
-      const proof = yield* sql`SELECT 1 FROM kin_messages m JOIN kin_messages anchor
-        ON anchor.org_id = m.org_id AND anchor.message_id = ${widget.messageId}
-        WHERE m.org_id = ${row.orgId} AND m.chat_id = ${row.chatId}
-          AND m.author_kind = 'human' AND m.author_person_id = ${input.personId}
-          AND m.kind = 'text' AND m.status = 'posted' AND m.origin_json IS NULL
-          AND m.seq > anchor.seq AND m.body = ${input.words.trim()} LIMIT 1`;
-      if (proof.length === 0) return yield* notAllowed;
+      const [card] = yield* sql<{ seq: number }>`SELECT seq FROM kin_messages
+        WHERE org_id = ${row.orgId} AND message_id = ${widget.messageId}`;
+      if (card === undefined) return yield* notAllowed;
+      const theirs = yield* answerFromWords({
+        turn: { orgId: row.orgId, wakeupId: input.wakeupId },
+        chatId: row.chatId,
+        personId: input.personId,
+        since: { messageId: widget.messageId, seq: card.seq },
+      });
+      if (theirs?.body !== input.words.trim()) return yield* notAllowed;
     } else if (
       Object.keys(input.values ?? {}).some(
         (key) => !blocks.ask.some((one) => one.type === "value" && "id" in one && one.id === key),
@@ -697,6 +784,17 @@ const make = Effect.gen(function* () {
       (input.via !== "tap" || sealed.plan === undefined || sealed.ran !== null)
     )
       return yield* notAllowed;
+    let values = input.values;
+    if (input.via === "tap" && index >= 0 && blocks.buttons[index]?.does === "submit") {
+      const fields = blocks.ask.flatMap((block) =>
+        block.type === "value" && "id" in block ? [block] : [],
+      );
+      if (fields.length > 0 && values === undefined) {
+        if (fields.some((field) => field.value === undefined))
+          return yield* invalid("Fill in the fields, or reply in this chat.");
+        values = Object.fromEntries(fields.map(({ id, value }) => [id, value!]));
+      }
+    }
     // Hide this ask from a plan's own record-close moot hook. Roll back that reservation if stale.
     const plan = sealed?.plan;
     const ran =
@@ -735,7 +833,7 @@ const make = Effect.gen(function* () {
       button: option.label,
       ...(dismissed ? { dismissed: true as const } : {}),
       ...(input.words === undefined ? {} : { words: input.words }),
-      ...(input.values === undefined ? {} : { values: input.values }),
+      ...(values === undefined ? {} : { values }),
       ...(input.attachmentId === undefined ? {} : { attachmentId: input.attachmentId }),
       ...(ran === undefined ? {} : { outcome: ran.text }),
     };
@@ -749,6 +847,34 @@ const make = Effect.gen(function* () {
     });
     return { replayed: false as const };
   }, transaction);
+
+  const findOwn = Effect.fn("KinAsks.findOwn")(function* (input: {
+    readonly orgId: KinOrgId;
+    readonly agentId: KinAgentId;
+    readonly wakeupId: KinWakeupId;
+    readonly by: "id" | "about" | "text";
+    readonly value: string;
+    /** A confined turn's: only asks whose card is in this chat exist for it. */
+    readonly inChat?: KinChatId | undefined;
+  }) {
+    const selector =
+      input.by === "id"
+        ? sql`ask_id = ${input.value.toUpperCase()}`
+        : input.by === "about"
+          ? sql`EXISTS (SELECT 1 FROM json_each(about_json) WHERE value = ${input.value.toUpperCase()})`
+          : sql`question = ${input.value}`;
+    const rows = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
+      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}
+        AND ${input.by === "id" ? sql`1 = 1` : sql`ending IS NULL`} AND ${selector}
+        ${input.inChat === undefined ? sql`` : sql`AND chat_id = ${input.inChat}`} ORDER BY serial`;
+    return yield* Effect.filter(rows, (row) =>
+      input.by === "text"
+        ? mayReadChat(input, row.chatId)
+        : Effect.flatMap(mayReadChat(input, row.askerChatId), (ok) =>
+            ok ? Effect.succeed(true) : mayReadChat(input, row.chatId),
+          ),
+    );
+  }, context);
 
   const withdraw = Effect.fn("KinAsks.withdraw")(function* (
     input: {
@@ -839,13 +965,26 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return { open, read, ownerTap, answer, withdraw, due, expire, moot, waiting };
+  return { open, retry, findOwn, read, ownerTap, answer, withdraw, due, expire, moot, waiting };
 });
 
 export class KinAsks extends Context.Service<KinAsks, Effect.Success<typeof make>>()(
   "t3/kin/questions/KinAsks",
 ) {}
 export const layer = Layer.effect(KinAsks, make);
+
+export const inheritAskPrivacy = Effect.fn("KinAsks.inheritPrivacy")(function* (
+  turn: { readonly orgId: KinOrgId; readonly wakeupId: KinWakeupId },
+  eventIds: ReadonlyArray<string>,
+) {
+  for (const eventId of eventIds) {
+    const person = yield* storedStamp(turn.orgId, privateStampKey(eventId));
+    if (person !== undefined) {
+      yield* markPrivate(turn, person);
+      return;
+    }
+  }
+});
 
 export const openAskLines = Effect.fn("KinAsks.openLines")(function* (input: {
   readonly orgId: KinOrgId;

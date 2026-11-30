@@ -6873,13 +6873,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           Effect.ignore,
         );
         yield* callTool(MEERA, "mail_search", { query: "kickoff" });
-        for (const tool of [
-          "record_comment",
-          "kin_relay",
-          "kin_hand_off",
-          "kin_ask_person",
-          "touch_log",
-        ])
+        for (const tool of ["record_comment", "kin_relay", "kin_hand_off", "touch_log"])
           assert.strictEqual(yield* privateRefusal(woken, tool, {}), PRIVATE_WRITE("Meera"), tool);
         assert.strictEqual(
           yield* privateRefusal(woken, "memory_write", {}),

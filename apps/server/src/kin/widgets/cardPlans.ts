@@ -15,12 +15,32 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-/** The fixed actions a `kin_ask` option may run (`cardActions.ts`), and what each names. */
-export const ASK_ACTIONS = {
-  "task.done": "done",
-  "task.drop": "drop",
-  "list.create": "create_list",
+export const ASK_RUNS = {
+  done: "task.done",
+  drop: "task.drop",
+  create_list: "list.create",
 } as const;
+
+export const MONEY_ACTIONS = {
+  record_payment: "money.record_payment",
+  apply_credit: "money.apply_credit",
+  record_bill: "money.record_bill",
+  mark_repaid: "money.mark_repaid",
+  mark_bill_paid: "money.mark_bill_paid",
+} as const;
+
+export const ASK_ACTIONS = {
+  [ASK_RUNS.done]: "done",
+  [ASK_RUNS.drop]: "drop",
+  [ASK_RUNS.create_list]: "create_list",
+  [MONEY_ACTIONS.record_payment]: "record_payment",
+  [MONEY_ACTIONS.apply_credit]: "apply_credit",
+  [MONEY_ACTIONS.record_bill]: "record_bill",
+  [MONEY_ACTIONS.mark_repaid]: "mark_repaid",
+  [MONEY_ACTIONS.mark_bill_paid]: "mark_bill_paid",
+} as const;
+
+export const isCompanyAskPlan = (plan: CardPlan) => Object.hasOwn(MONEY_ACTIONS, plan.kind);
 
 const stalePlan = Symbol("staleCardPlan");
 export const markStalePlan = (outcome: KinChoiceOutcome) => ({
@@ -43,12 +63,7 @@ const CARD_ACTIONS = [
 ] as const;
 export const CardActionInput = Schema.Struct({
   kind: Schema.Literals(CARD_ACTIONS),
-  target: KinTrimmedText.check(Schema.isMaxLength(200)).annotate({
-    description:
-      "done, drop: a task key such as W-4. start: a due deferral's id. create_list: a list_define proposal id for a new list. take_default: the id of an open question of yours. record_payment: a Bank transactions credit's key (BNK-1) when Kin ranks one invoice first for it, else the credit's key, a space and the key or number of an invoice Kin ranks first for it (BNK-1 INV-1). mark_repaid: a Bank transactions debit's key (BNK-4) that Kin reads as paying a partner back. record_payment may name more invoices of that client after the first (BNK-4 INV-12 INV-14); when Kin can't tell which invoice a credit pays, the first may be any of them. apply_credit: a client's credit and that client's invoice (RCT-3 INV-14). record_bill: the key of an Expenses entry you suggested as a bill to pay (EXP-7). mark_bill_paid: a Bank transactions debit's key (BNK-4) that Kin matches to one bill to pay.",
-  }),
-}).annotate({
-  description: "What Kin itself does when this option is tapped; Kin writes its button.",
+  target: KinTrimmedText.check(Schema.isMaxLength(200)),
 });
 export type CardActionInput = typeof CardActionInput.Type;
 

@@ -36,6 +36,7 @@ import {
   redoRefused,
   redraftWaits,
 } from "../questions/askPerson.ts";
+import { OUTSIDE_WORDS_REFUSAL } from "../questions/answerFromWords.ts";
 import { effectiveAudience, turnChat, turnPeople } from "../lead/Audience.ts";
 import { directKey } from "../lead/LeadAccess.ts";
 import { docHeadStart } from "../pulse/draftWake.ts";
@@ -570,7 +571,7 @@ const runStartOfferings = Effect.fnUntraced(function* (lead: Lead, input: typeof
 
 /** What a refused doc for a teammate's own ask tells the agent to do instead: draft it for the owner. */
 const draftUpLine = (owner: string, asker: string) =>
-  `Nothing was written. Draft it for ${owner} instead: put the draft in kin_ask_person to ${owner} as its detail, with draft naming its kind and the client or deal key, keeping a price or term ${asker} gave, named as theirs, and leaving blank any other only ${owner} decides; Kin adds the buttons Approve and Changes first. Then tell ${asker} in one line that it is with ${owner} to approve.`;
+  `Nothing was written. Draft it for ${owner} instead: send it up with kin_ask to ${owner}, the draft as its detail and draft naming its kind and the client or deal key, keeping a price or term ${asker} gave, named as theirs, and leaving blank any other only ${owner} decides; Kin adds the buttons Approve and Changes first. Then tell ${asker} in one line that it is with ${owner} to approve.`;
 
 /**
  * A doc refused for the one teammate behind the turn, asked in their own direct chat with this
@@ -617,7 +618,7 @@ export const draftNote = (
 ) =>
   [
     placed
-      ? `This draft is its own card in the chat, with Copy text${draft.sendTo === undefined ? "" : ` and Send to ${draft.sendTo.name}`}: don't repeat it or name ${key}; say in one line what it is${draft.sendTo === undefined ? "; nothing on the card sends it to anyone, so don't say anyone will send or approve it" : `; ${draft.sendTo.name} hasn't seen it, and it reaches ${draft.sendTo.name} only when the person in this chat presses Send to ${draft.sendTo.name}: that tap is the whole way up, so don't also put it to ${draft.sendTo.name} with kin_ask_person or kin_ask, and don't mention the card's length`}.`
+      ? `This draft is its own card in the chat, with Copy text${draft.sendTo === undefined ? "" : ` and Send to ${draft.sendTo.name}`}: don't repeat it or name ${key}; say in one line what it is${draft.sendTo === undefined ? "; nothing on the card sends it to anyone, so don't say anyone will send or approve it" : `; ${draft.sendTo.name} hasn't seen it, and it reaches ${draft.sendTo.name} only when the person in this chat presses Send to ${draft.sendTo.name}: that tap is the whole way up, so don't also put it to ${draft.sendTo.name} with kin_ask, and don't mention the card's length`}.`
       : `Filed as ${key}, but its card couldn't be shown here: give the draft in your reply.`,
     ...(draft.noAccount === undefined
       ? []
@@ -952,8 +953,20 @@ const putBackOrShow = Effect.fnUntraced(function* (
 ) {
   const redrafting =
     written.created && !sensitiveOf(written.row)
-      ? yield* redraftOf(lead, { docKey: written.row.key }, undefined, written.row)
+      ? yield* redraftOf(lead, { docKey: written.row.key }, undefined, written.row).pipe(
+          // In a turn that read outside text the edit stands; the card waits for her tap.
+          Effect.catchTags({
+            KinChatError: (error) =>
+              error.message === OUTSIDE_WORDS_REFUSAL
+                ? Effect.succeed({ _tag: "outside" as const, note: error.message })
+                : Effect.fail(error),
+          }),
+        )
       : undefined;
+  if (redrafting !== undefined && "_tag" in redrafting) {
+    yield* shown(lead, written, card);
+    return { ...writeResult(written, written.created), note: redrafting.note };
+  }
   const back =
     redrafting === undefined
       ? undefined

@@ -14,6 +14,8 @@ export interface KinWaitingAskView {
     readonly label: string;
     readonly isDefault: boolean;
   }>;
+  /** The host's one status line for the ask, as sent. */
+  readonly status: string | null;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -53,6 +55,7 @@ export function kinWaitingAskView(item: KinWaitingItem, nowMs: number): KinWaiti
       label: option.label,
       isDefault: option.label === ask.default,
     })),
+    status: item.status ?? null,
   };
 }
 

@@ -6,7 +6,6 @@ import {
   type KinPersonId,
   KinPersonQuietHours,
   formatKinWhen,
-  KIN_TEXT_LOCALE,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -235,21 +234,14 @@ export const holdIfQuiet = Effect.fn("KinQuiet.hold")(function* (input: {
 });
 
 /**
- * When a held line reaches them, in their own zone: "07:00 their time (Tue 17 Nov)", in `locale`
- * (the company's `textLocale` for people, `KIN_TEXT_LOCALE` for an agent).
+ * When a held line reaches them, in their own zone: "07:00 their time (Tue 17 Nov)", in the
+ * company's `textLocale`, for people only: an agent is given no time.
  */
 export const theirTime = (at: number, zone: string, locale: string) => {
   const part = (style: "time" | "day") =>
     formatKinWhen(at, style, { zone, locale }).replace(/,/g, "");
   return `${part("time")} their time (${part("day")})`;
 };
-
-/** What the sending agent is told of a held line: "Zoya Sheikh is off until 10:00 their time (Tue 17 Nov)". */
-export const heldUntil = (
-  name: string,
-  held: { readonly at: number; readonly zone: string; readonly why: "quiet" | "off" | "away" },
-) =>
-  `${name} is ${held.why === "off" ? "off" : held.why === "away" ? "away" : "in quiet hours"} until ${theirTime(held.at, held.zone, KIN_TEXT_LOCALE)}`;
 
 /**
  * Until when a relay, nudge, notice or hand-over line for `personId` in `chatId` waits: the end

@@ -1,3 +1,4 @@
+import { legacyAskCall } from "./legacyAsk.testkit.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as ChatLayers from "../chat/layer.ts";
@@ -173,6 +174,13 @@ const callAs = Effect.fn("test.callAs")(function* (
   name: string,
   args: Record<string, unknown>,
 ) {
+  if (name.startsWith("legacy_")) {
+    const services = Option.getOrThrow((yield* Kin.KinServer).services);
+    const legacy = yield* legacyAskCall(scopeOf(agent), name, args).pipe(
+      Effect.provideContext(services),
+    );
+    if (legacy !== undefined) return { ok: legacy.ok, value: legacy.value };
+  }
   const server = yield* McpServer.McpServer;
   const identity = Context.get(Option.getOrThrow((yield* Kin.KinServer).services), KinIdentity);
   const result = yield* server
@@ -345,7 +353,7 @@ it.effect("a plain default waits at its day while a sealed task default is taken
           "finance",
           yield* chats.send(owner, { chatId, body: message, clientMessageId: message }),
         );
-        const asked = yield* callAs("finance", "kin_ask", input);
+        const asked = yield* callAs("finance", "legacy_ask", input);
         assert.isTrue(asked.ok, JSON.stringify(asked.value));
         assert.strictEqual(asked.value.by, TUE_1930_ISO);
         return asked.value.question as string;
@@ -439,7 +447,7 @@ it.effect("a question is asked once, and its default is taken once at its day", 
           clientMessageId: "m1",
         }),
       );
-      const asked = yield* callAs("finance", "kin_ask", input);
+      const asked = yield* callAs("finance", "legacy_ask", input);
       assert.isTrue(asked.ok, JSON.stringify(asked.value));
       assert.strictEqual(asked.value.by, TUE_1930_ISO);
       const questionId = asked.value.question as string;
@@ -461,7 +469,7 @@ it.effect("a question is asked once, and its default is taken once at its day", 
           clientMessageId: "m2",
         }),
       );
-      const again = yield* callAs("chief", "kin_ask", {
+      const again = yield* callAs("chief", "legacy_ask", {
         ...input,
         question: "Should Finance close the Tidewater Freight notes task?",
         options: [{ label: "Yes" }, { label: "No" }],
@@ -592,7 +600,7 @@ it.effect("a question is asked once, and its default is taken once at its day", 
           clientMessageId: "m3",
         }),
       );
-      const money = yield* callAs("finance", "kin_ask", {
+      const money = yield* callAs("finance", "legacy_ask", {
         ...reminderAsk,
         question: "Shall I draft VIOM's second reminder for INV-8?",
         intent: "draft second reminder",
@@ -618,7 +626,7 @@ it.effect("a question is asked once, and its default is taken once at its day", 
           clientMessageId: "m4",
         }),
       );
-      const weekend = yield* callAs("chief", "kin_ask", {
+      const weekend = yield* callAs("chief", "legacy_ask", {
         question: "Shall I book the studio for Monday's shoot?",
         options: [{ label: "Book it" }, { label: "Leave it" }],
         default: "Book it",
@@ -662,7 +670,8 @@ it.effect("no card is raised about what is set aside, but its owner may be asked
           set_by_kind, set_by_id, on_word_of, note, set_at)
         VALUES ('hold-c8', ${orgId}, 'r-c8', NULL, ${IST_MON_1130 + 3 * 86_400_000}, 'agent',
           'finance', ${owner.personId}, NULL, ${IST_MON_1130 - 86_400_000})`;
-      const ask = (n: number) => callAs("chief", "kin_ask", { ...reminderAsk, intent: `ask ${n}` });
+      const ask = (n: number) =>
+        callAs("chief", "legacy_ask", { ...reminderAsk, intent: `ask ${n}` });
       const checkIn = startAgentWakeup({
         orgId,
         agentId: KinAgentId.make("chief"),
@@ -733,7 +742,7 @@ it.effect("a question with no safe default is raised once, then waits for its an
           clientMessageId: "m1",
         }),
       );
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         question: "Send VIOM the reminder mail I drafted?",
         options: [{ label: "Send it" }, { label: "Hold it" }],
         default: "Send it",
@@ -748,6 +757,11 @@ it.effect("a question with no safe default is raised once, then waits for its an
       // Its day passes with nothing taken and no turn started.
       assert.strictEqual(yield* settle(orgId, TUE_1930), 0);
       assert.lengthOf(yield* dueEvents(sql, orgId), 0);
+      const between = yield* chats.send(owner, {
+        chatId: chatOf("finance"),
+        body: "Hold it for now.",
+        clientMessageId: "between-cards",
+      });
       // Wednesday 10:30 IST: raised once as a fresh card; the first closes as replaced.
       const morning = Date.UTC(2026, 10, 18, 5);
       assert.strictEqual(yield* settle(orgId, morning), 1);
@@ -755,6 +769,27 @@ it.effect("a question with no safe default is raised once, then waits for its an
       const row = yield* questionRow(sql, questionId);
       assert.strictEqual(row.state, "open");
       assert.isNotNull(row.raiseWidget);
+      // Her words answer the card open now: written before it was raised, they don't, even in a
+      // turn they woke after; written after it, they do.
+      const current = (yield* Questions.readQuestion(KinOrgId.make(orgId), questionId))!;
+      assert.isString(current.widgetId);
+      assert.notStrictEqual(current.widgetId, current.raiseWidgetId);
+      const finance = KinAgentId.make("finance");
+      const early = yield* wake("finance", between);
+      assert.isFalse(
+        yield* Questions.wokenByTheirWords(KinOrgId.make(orgId), finance, early, current),
+      );
+      const late = yield* wake(
+        "finance",
+        yield* chats.send(owner, {
+          chatId: chatOf("finance"),
+          body: "Hold it.",
+          clientMessageId: "after-raise",
+        }),
+      );
+      assert.isTrue(
+        yield* Questions.wokenByTheirWords(KinOrgId.make(orgId), finance, late, current),
+      );
       const open = yield* repo.listOpenWaiting({ orgId, personId: owner.personId });
       assert.deepStrictEqual(
         open.map((item) => [item.widgetId, item.question, item.ask?.default]),
@@ -823,7 +858,7 @@ it.effect("a question of a retired agent can close", () =>
           clientMessageId: "m1",
         }),
       );
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         question: "Send VIOM the reminder mail I drafted?",
         options: [{ label: "Send it" }, { label: "Hold it" }],
         default: "Send it",
@@ -849,6 +884,41 @@ it.effect("a question of a retired agent can close", () =>
   ),
 );
 
+it.effect("words close an old question only when the card open now runs nothing", () =>
+  Effect.andThen(
+    TestClock.setTime(IST_MON_1130),
+    Effect.gen(function* () {
+      const { sql, chats, owner, chatOf, wake } = yield* ambermill;
+      const say = (body: string) =>
+        chats.send(owner, { chatId: chatOf("finance"), body, clientMessageId: body });
+      yield* wake("finance", yield* say("VIOM?"));
+      const first = yield* callAs("finance", "legacy_ask", reminderAsk);
+      const relay = yield* callAs("finance", "legacy_ask", {
+        question: "Go with the reminder?",
+        options: [
+          { label: "Go with it", action: { kind: "take_default", target: first.value.question } },
+          { label: "Later" },
+        ],
+        default: "none",
+      });
+      assert.isTrue(relay.ok, JSON.stringify(relay.value));
+      const questionId = relay.value.question as string;
+      // Its first card was deferred, so the card open now is the raised one.
+      yield* sql`UPDATE kin_questions SET raise_widget_id = widget_id, widget_id = NULL
+        WHERE question_id = ${questionId}`;
+      yield* TestClock.adjust("1 minute");
+      yield* wake("finance", yield* say("Go with it."));
+      const closed = yield* callAs("finance", "kin_ask", {
+        close: questionId,
+        answer: "Go with it",
+      });
+      assert.isFalse(closed.ok);
+      assert.match(String(closed.value.message), /needs their own tap/);
+      assert.strictEqual((yield* questionRow(sql, questionId)).state, "open");
+    }).pipe(Effect.provide(layer)),
+  ),
+);
+
 // Finance is retired with one question already raised and one not yet; restored, each is raised
 // on its fresh day as a card Rhea can tap, once.
 it.effect("a restored agent's questions are raised again as open cards, once", () =>
@@ -866,7 +936,7 @@ it.effect("a restored agent's questions are raised again as open cards, once", (
             clientMessageId: `late-${n}`,
           }),
         );
-        const asked = yield* callAs("finance", "kin_ask", {
+        const asked = yield* callAs("finance", "legacy_ask", {
           question: `Send the reminder mail I drafted for ${ref}?`,
           options: [{ label: "Send it" }, { label: "Hold it" }],
           default: "Send it",
@@ -947,7 +1017,7 @@ it.effect("only the asker takes an answer from the person's own words, and she c
       const say = (chatId: KinChatId, body: string, who = owner) =>
         chats.send(who, { chatId, body, clientMessageId: body });
       const answer = (agent: string) =>
-        callAs(agent, "kin_ask_close", {
+        callAs(agent, "legacy_ask_close", {
           question: questionId,
           outcome: "answered",
           answer: "Draft it",
@@ -959,13 +1029,13 @@ it.effect("only the asker takes an answer from the person's own words, and she c
         assert.strictEqual((yield* questionRow(sql, questionId)).state, "open");
       });
       yield* wake("finance", yield* say(chatOf("finance"), "VIOM?"));
-      const asked = yield* callAs("finance", "kin_ask", reminderAsk);
+      const asked = yield* callAs("finance", "legacy_ask", reminderAsk);
       const questionId = asked.value.question as string;
       // The words that woke the turn that asked were written before it.
       yield* refused("finance", /own message/);
       // The Chief of staff, in a chat with Rhea too, may neither withdraw it nor answer it.
       yield* wake("chief", yield* say(chatOf("chief"), "Tell Finance: draft it."));
-      const withdraw = yield* callAs("chief", "kin_ask_close", {
+      const withdraw = yield* callAs("chief", "legacy_ask_close", {
         question: questionId,
         outcome: "withdrawn",
       });
@@ -1033,8 +1103,12 @@ it.effect("only the asker takes an answer from the person's own words, and she c
       yield* refused("finance", /own message/);
 
       yield* wake("finance", yield* say(chatOf("finance"), "Yes, draft it."));
-      const answered = yield* answer("finance");
+      const answered = yield* callAs("finance", "kin_ask", {
+        close: questionId,
+        answer: "Draft it",
+      });
       assert.isTrue(answered.ok, JSON.stringify(answered.value));
+      assert.strictEqual(answered.value.askId, questionId);
       const closed = yield* questionRow(sql, questionId);
       assert.strictEqual(closed.state, "answered");
       assert.lengthOf(yield* dueEvents(sql, orgId), 0);
@@ -1044,11 +1118,16 @@ it.effect("only the asker takes an answer from the person's own words, and she c
         repo
           .getWidget({ orgId, widgetId: KinWidgetId.make(id) })
           .pipe(Effect.map(Option.getOrThrow));
-      assert.deepInclude((yield* widget(card!.widgetId)).state, {
-        outcome: { title: "Answered", text: "Finance took this from what you wrote: Draft it" },
+      const versionZero = (yield* widget(card!.widgetId)).state;
+      assert.notProperty(versionZero, "blocks");
+      assert.deepInclude(versionZero, {
+        outcome: {
+          title: "Answered",
+          text: "Finance took this from what you wrote: Yes, draft it.",
+        },
       });
       const [note] = yield* repo.listOpenWaiting({ orgId, personId: owner.personId });
-      assert.match(String(note!.question), /^I took “Draft it” from what you wrote/);
+      assert.match(String(note!.question), /^I took “Yes, draft it\.” from what you wrote/);
       const tap = (who: typeof owner, widgetId: string, option: string) =>
         widget(widgetId).pipe(
           Effect.flatMap((shown) =>
@@ -1104,7 +1183,7 @@ it.effect("only the asker takes an answer from the person's own words, and she c
       assert.isTrue((yield* answer("finance")).ok);
       assert.strictEqual(
         yield* toldFinance,
-        "Your question to Rhea Rao, “Shall I draft VIOM's payment reminder for INV-8?”: Rhea Rao undid the answer you took from their words. It has since been answered: “Draft it”. Don't act on the undone answer, and don't ask again.",
+        "Your question to Rhea Rao, “Shall I draft VIOM's payment reminder for INV-8?”: Rhea Rao undid the answer you took from their words. It has since been answered: “Draft it after all.”. Don't act on the undone answer, and don't ask again.",
       );
       // Finance retired since: her Undo keeps the answer, says why, and leaves nothing waiting.
       const [second] = yield* repo.listOpenWaiting({ orgId, personId: owner.personId });
@@ -1153,7 +1232,8 @@ it.effect("a question in words nobody answered lapses quietly but reads lapsed",
         yield* chats.send(owner, { chatId: chatOf("chief"), body: "Later.", clientMessageId: "m" }),
       );
       assert.deepStrictEqual(
-        (yield* callAs("chief", "kin_ask_close", { question: text!, outcome: "withdrawn" })).value,
+        (yield* callAs("chief", "legacy_ask_close", { question: text!, outcome: "withdrawn" }))
+          .value,
         { question: text!, state: "lapsed" },
       );
     }).pipe(Effect.provide(layer)),
@@ -1706,7 +1786,7 @@ it.effect("who may be asked for someone else, and what refuses it", () =>
         state: "posted",
         retry: false,
         signedIn: false,
-        note: "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer comes back here.",
+        note: "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.",
       });
       const devChat = yield* chiefChat("dev");
       const stored = yield* cardOf(toDev.questionId);
@@ -1974,7 +2054,7 @@ it.effect("an ask too long for its card is refused before anything is made, sayi
       yield* wakeOn("chief", "rhea", chatOf("chief"), "Ask Meera about the terms.");
       const before = yield* made;
       const over = refusal(
-        yield* callAs("chief", "kin_ask_person", {
+        yield* callAs("chief", "legacy_ask_person", {
           to: "Meera",
           question: "Do the new terms stand?",
           options: [{ label: "Yes" }, { label: "No" }],
@@ -1989,7 +2069,7 @@ it.effect("an ask too long for its card is refused before anything is made, sayi
       );
       assert.deepStrictEqual(yield* made, before);
       assert.isFalse(
-        (yield* callAs("chief", "kin_ask_person", {
+        (yield* callAs("chief", "legacy_ask_person", {
           to: "Meera",
           question: "Do the new terms stand?",
           options: [{ label: "Yes" }, { label: "No" }],
@@ -1997,7 +2077,7 @@ it.effect("an ask too long for its card is refused before anything is made, sayi
           intent: "mail terms",
         })).ok,
       );
-      const fits = yield* callAs("chief", "kin_ask_person", {
+      const fits = yield* callAs("chief", "legacy_ask_person", {
         to: "Meera",
         question: "Do the new terms stand?",
         options: [{ label: "Yes" }, { label: "No" }],
@@ -2032,7 +2112,7 @@ it.effect("an ask too long for its card is refused before anything is made, sayi
       });
       const sendUp = Effect.fn("test.sendUp")(function* (key: string, text: string) {
         yield* wakeOn("chief", "zoya", zoyaChat, `Can you draft this? ${text}`);
-        return yield* callAs("chief", "kin_ask_person", proposal(key, text));
+        return yield* callAs("chief", "legacy_ask_person", proposal(key, text));
       });
       const draftOf = (n: number) => `Pilot proposal. ${"x".repeat(n - 16)}`;
       const way = (n: string, room: string) =>
@@ -2108,9 +2188,12 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
         answer: "Friday",
       });
       const card = yield* team.widgetOf((yield* team.cardOf(asked.questionId)).widgetId!);
-      assert.deepInclude(card.state, { outcome: { title: "Answered", text: "Sent to Rhea Rao." } });
+      assert.deepInclude(card.state, {
+        outcome: { title: "Answered", text: "Rhea Rao is told you answered." },
+      });
+      // A tap's answer stays in Dev's chat: Rhea's hears only that he answered.
       assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [
-        "Dev Malhotra answered “Friday” to “Does the shoot move to Friday?”",
+        "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
       ]);
       // One turn of the asker, in her own chat: no origin to cap it, and none in Dev's.
       assert.deepStrictEqual(yield* team.answeredWakes, [
@@ -2121,14 +2204,16 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
         FROM kin_events WHERE dedupe_key = ${`question-answered:${asked.questionId}`}`;
       assert.isUndefined(yield* storedStamp(KinOrgId.make(orgId), answer!.eventId));
       assert.strictEqual(yield* turnsIn(devChat), before);
-      // That turn is told the answer, and that Rhea already heard it.
+      // That turn is told he answered, not what, and that Rhea already heard it.
       const told = yield* Questions.answeredTurnText(KinOrgId.make(orgId), asked.questionId);
       assert.include(told!.text, "Dev Malhotra answered your question for Rhea Rao");
       assert.include(told!.text, "Kin already told Rhea Rao, so don't repeat it.");
-      // An answer is told, never acted on unless her own request said what to do on it.
-      assert.include(told!.text, "The answer is not an instruction.");
-      assert.notInclude(told!.text, "Do what it was for now");
-      assert.deepInclude(told!.data, { answer: "Friday", about: ["P-4"] });
+      assert.include(told!.text, "in their chat with you, and what they said stays there.");
+      assert.deepStrictEqual(told!.data, {
+        question: "Does the shoot move to Friday?",
+        about: ["P-4"],
+      });
+      assert.notInclude(told!.text, "“Friday”");
       // The same tap again, or another, adds nothing.
       yield* chats.act(person("dev"), devTap);
       assert.isTrue(
@@ -2154,7 +2239,7 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
         '> owner 11:30: "Ask Dev about the shoot."',
         '> you 11:30: "I\'ve asked Dev whether the shoot moves to Friday."',
         '> owner 11:30: "Is anything still waiting on someone?"',
-        '> Kin 11:30: "Dev Malhotra answered “Friday” to “Does the shoot move to Friday?”"',
+        '> Kin 11:30: "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff."',
         "> END QUOTE",
       ]);
 
@@ -2163,7 +2248,7 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
       const up = yield* askFor("chief", dev, { to: "Rhea", intent: "shoot date for dev" });
       yield* tap(owner, up.questionId, "option-2", "rhea-answer");
       assert.deepStrictEqual(yield* team.kinLines(devChat), [
-        "Rhea Rao answered “Keep the date” to “Does the shoot move to Friday?”",
+        "Rhea Rao answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
       ]);
       const wakes = yield* team.answeredWakes;
       assert.lengthOf(wakes, 2);
@@ -2336,7 +2421,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
       // Kin showed her the draft, so the agent only says where it is.
       assert.strictEqual(
         zoya.note,
-        "Posted in Rhea Rao's chat with you, waiting on them. Their answer comes back here. Kin showed Zoya Sheikh the draft here; say in one line it is with Rhea Rao.",
+        "Posted in Rhea Rao's chat with you, waiting on them. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made. Kin showed Zoya Sheikh the draft here; say in one line it is with Rhea Rao.",
       );
       // Her own turn runs for no approval: the resolver says so, and nothing is shown as one.
       const zoyaWake = { orgId: org, agentId: chief, wakeupId: zoya.turn };
@@ -3117,7 +3202,7 @@ it.effect("a teammate's drafts are cards of their own, and Send to raises one Ap
       );
       assert.strictEqual(
         posts[0]!.note,
-        `This draft is its own card in the chat, with Copy text and Send to Rhea Rao: don't repeat it or name ${posts[0]!.key}; say in one line what it is; Rhea Rao hasn't seen it, and it reaches Rhea Rao only when the person in this chat presses Send to Rhea Rao: that tap is the whole way up, so don't also put it to Rhea Rao with kin_ask_person or kin_ask, and don't mention the card's length. No Instagram account is connected, so Kin can't post it; Rhea Rao can connect one in Settings on a computer. Say both: it can't be posted yet, and Rhea Rao can connect one.`,
+        `This draft is its own card in the chat, with Copy text and Send to Rhea Rao: don't repeat it or name ${posts[0]!.key}; say in one line what it is; Rhea Rao hasn't seen it, and it reaches Rhea Rao only when the person in this chat presses Send to Rhea Rao: that tap is the whole way up, so don't also put it to Rhea Rao with kin_ask, and don't mention the card's length. No Instagram account is connected, so Kin can't post it; Rhea Rao can connect one in Settings on a computer. Say both: it can't be posted yet, and Rhea Rao can connect one.`,
       );
       // A blank draft, or one whose Approve card would be too long to carry, files nothing.
       const docCount = sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_records
@@ -3504,7 +3589,7 @@ it.effect("a teammate's drafts are cards of their own, and Send to raises one Ap
       yield* sql`UPDATE kin_records SET state = 'open' WHERE org_id = ${orgId}
         AND key = ${posts[1]!.key}`;
       // In the owner's quiet hours, a while after she last wrote there, it goes up all the same,
-      // as the agent's own send-up would: only its ring waits for her hours' end.
+      // as the agent's own send-up would, posted quiet.
       yield* sql`UPDATE kin_people SET quiet_hours_json = '{"from":"11:00","to":"13:00"}'
         WHERE person_id = ${team.owner.personId}`;
       yield* TestClock.adjust("40 minutes");
@@ -4097,7 +4182,7 @@ it.effect("a long draft goes up as its opening and is approved only at the versi
       yield* tap(owner, bandAgain.questionId, "option-1", "rhea-band");
       yield* handEdit(band.key, long(1803, 900));
       assert.strictEqual((yield* made(bandAgain.questionId))[0]!.body.trim(), long(1802, 900));
-      // Up in her quiet hours, only its ring held: still bound to what went up.
+      // Up in her quiet hours, posted quiet: still bound to what went up.
       const held = yield* file("Held", long(1900, 1000));
       yield* sql`UPDATE kin_people SET quiet_hours_json = '{"from":"00:00","to":"23:59"}'
         WHERE person_id = ${owner.personId}`;
@@ -4342,7 +4427,7 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
       const notYet = yield* Effect.flip(askHerself(early, "Tidewater: one survey day", "C-8"));
       // Her turns are told of a draft waiting on her redraft only while one does.
       const WAITING = "# Drafts back from Changes first (not redrafted yet)";
-      const waitsOnHer = `${WAITING}\n\n- Zoya Sheikh's proposal for Harbourline Hotels (C-7): its new draft goes up with kin_ask_person and draft, or doc_create with draft; Kin puts it back on Rhea Rao's Approve card and tells Zoya Sheikh itself, so nothing needs relaying to Zoya Sheikh.`;
+      const waitsOnHer = `${WAITING}\n\n- Zoya Sheikh's proposal for Harbourline Hotels (C-7): its new draft goes up with kin_ask and draft, or doc_create with draft; Kin puts it back on Rhea Rao's Approve card and tells Zoya Sheikh itself, so nothing needs relaying to Zoya Sheikh.`;
       assert.notInclude(yield* team.promptOf(early.wakeupId, chatOf("chief")), WAITING);
       assert.strictEqual(
         notYet.message,
@@ -4458,16 +4543,25 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
         intent: "harbourline proposal",
         text: "Four shoots and a reel",
       });
-      // After reading outside text her redraft goes nowhere, and her card is left as it was: the
-      // call is refused before her words would be taken as her Changes first.
-      const reading = yield* turnOn("rhea", chatOf("chief"), "Two reels, as their mail says.");
-      yield* markOutside({ orgId: org, wakeupId: reading.wakeupId }, "web:example.org");
+      // After reading outside text no call closes the card still waiting on her or sends a redraft
+      // up: each is refused before her words would be taken as her Changes first.
+      const stamped = yield* turnOn("rhea", chatOf("chief"), "Make it two reels.");
+      yield* markOutside({ orgId, wakeupId: stamped.wakeupId }, "connection:mail");
       const draftsBefore = yield* drafts;
-      assert.deepInclude(
-        yield* Effect.flip(proposal(reading, { body: "Four shoots and two reels" })),
-        { message: "An ask can't carry information from outside the company." },
-      );
+      const outsideAsk = "An ask can't carry information from outside the company.";
+      const byTool = yield* callAs("chief", "kin_ask", {
+        to: "Rhea",
+        question: "Approve the proposal?",
+        detail: "Four shoots and two reels",
+        draft: { kind: "proposal", for: "C-7" },
+      });
+      assert.isFalse(byTool.ok, JSON.stringify(byTool.value));
+      assert.strictEqual(byTool.value.message, outsideAsk);
+      const byDoc = yield* Effect.flip(proposal(stamped, { body: "Four shoots and two reels" }));
+      assert.strictEqual(byDoc.message, outsideAsk);
       assert.deepStrictEqual(yield* drafts, draftsBefore);
+      assert.lengthOf(yield* drafts, 3);
+      assert.deepInclude((yield* drafts)[2], { questionId: byAsk.questionId, state: "open" });
       // Then by doc_create with draft, from her words alone while that card still waits on her:
       // her redraft is her Changes first said in words, as closing it so is. No turn in Zoya's chat.
       const fourth = yield* turnOn("rhea", chatOf("chief"), "Two reels.");
@@ -4565,19 +4659,15 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
       // her tap. No turn in Zoya's chat, Kin's line there, her card sendable, and Rhea's card
       // doesn't ask her to say again what she just said.
       const edit = yield* turnOn("rhea", chatOf("chief"), "Say 3 December, fee 300000.");
-      yield* Questions.closeQuestion(
-        {
-          orgId: org,
-          agentId: chief,
-          wakeupId: edit.wakeupId,
-          questionId: again!.questionId,
-          outcome: "answered",
-          answer: "Changes first",
-          now: yield* Clock.currentTimeMillis,
-        },
-        chats,
-        Context.get(services, KinEventQueue.KinEventQueue),
-      );
+      const closedFromWords = yield* callAs("chief", "kin_ask", {
+        close: again!.questionId,
+        answer: "Changes first",
+      });
+      assert.isTrue(closedFromWords.ok, JSON.stringify(closedFromWords.value));
+      assert.deepInclude(yield* questionRow(sql, again!.questionId), {
+        state: "answered",
+        answer: "Changes first",
+      });
       assert.deepStrictEqual(yield* team.answeredWakes, []);
       assert.strictEqual(
         (yield* team.kinLines(zoyaChat)).at(-1),
@@ -4748,7 +4838,7 @@ it.effect("an answer's turn answers in the chat that asked, or nowhere", () =>
       const toDev = yield* askFor("chief", meera, { to: "Dev" });
       yield* tap(person("dev"), toDev.questionId, "option-1", "dev-tap");
       assert.deepStrictEqual(yield* team.kinLines(meeraChat), [
-        "Dev Malhotra answered “Friday” to “Does the shoot move to Friday?”",
+        "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
       ]);
       assert.deepInclude(yield* team.wakeQueued, {
         lane: { chatId: meeraChat, mode: "notice" },
@@ -4809,13 +4899,13 @@ it.effect("an answer's turn answers in the chat that asked, or nowhere", () =>
       for (const asked of [dev, arjun])
         assert.include(
           yield* team.kinLines(asked.chatId),
-          "Rhea Rao answered “Friday” to “Does the shoot move to Friday?”",
+          "Rhea Rao answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
         );
       assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), rheaLines);
       // Her cards close as answered, the removed asker's by no name.
       for (const [asked, text] of [
-        [zoya, "Sent to the chat that asked."],
-        [dev, "Sent to Dev Malhotra."],
+        [zoya, "The chat that asked is told you answered."],
+        [dev, "Dev Malhotra is told you answered."],
       ] as const)
         assert.deepInclude(
           (yield* team.widgetOf((yield* team.cardOf(asked.questionId)).widgetId!)).state,
@@ -4825,7 +4915,7 @@ it.effect("an answer's turn answers in the chat that asked, or nowhere", () =>
   ),
 );
 
-// Asked in her quiet hours, the card is in her chat at once (only its ring waits), so withdrawing
+// Asked in her quiet hours, the card is in her chat at once and quiet, so withdrawing
 // it says nothing of whether she saw it.
 it.effect("withdrawing a question asked in its person's quiet hours claims nothing of seeing", () =>
   Effect.andThen(
@@ -4841,7 +4931,7 @@ it.effect("withdrawing a question asked in its person's quiet hours claims nothi
       assert.strictEqual(quiet.state, "posted");
       assert.isNotNull((yield* cardOf(quiet.questionId)).widgetId);
       const close = (question: string, outcome: "answered" | "withdrawn") =>
-        callAs("chief", "kin_ask_close", { question, outcome });
+        callAs("chief", "legacy_ask_close", { question, outcome });
       assert.deepInclude((yield* close("missing-question", "withdrawn")).value, {
         reason: "not_found",
         message:
@@ -4889,7 +4979,7 @@ it.effect(
         const team = yield* askingTeam;
         const { sql, chatOf, chiefChat, askFor, wakeOn } = team;
         const close = (outcome: "answered" | "withdrawn", question: string, answer?: string) =>
-          callAs("chief", "kin_ask_close", {
+          callAs("chief", "legacy_ask_close", {
             question,
             outcome,
             ...(answer === undefined ? {} : { answer }),
@@ -4908,19 +4998,27 @@ it.effect(
         const notHis = yield* close("withdrawn", second.questionId);
         assert.isFalse(notHis.ok);
         assert.match(String(notHis.value.message), /only that chat, or the owner, withdraws it/);
-        const answered = yield* close("answered", first.questionId, "Friday works");
+        // What is saved is Dev's own message, never the agent's string, and Rhea's chat hears
+        // only that he answered: his words stay in his chat.
+        const answered = yield* close("answered", first.questionId, "Saturday");
         assert.isTrue(answered.ok, JSON.stringify(answered.value));
+        assert.strictEqual(
+          (yield* questionRow(sql, first.questionId)).answer,
+          "Friday works for me.",
+        );
         const card = yield* team.widgetOf((yield* team.cardOf(first.questionId)).widgetId!);
         assert.deepInclude(card.state, {
           outcome: {
             title: "Answered",
-            text: "Chief of staff took this from what you wrote: Friday works. Sent to Rhea Rao.",
+            text: "Chief of staff took this from what you wrote: Friday works for me. Rhea Rao is told you answered.",
           },
         });
         assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [
-          "Dev Malhotra answered “Friday works” to “Does the shoot move to Friday?”",
+          "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
         ]);
         assert.lengthOf(yield* team.answeredWakes, 1);
+        const told = yield* Questions.answeredTurnText(KinOrgId.make(team.orgId), first.questionId);
+        assert.notInclude(JSON.stringify(told), "Friday works");
         // Sent on already, it offers Dev no Undo note.
         const [undo] = yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_messages
         WHERE chat_id = ${devChat} AND client_message_id LIKE '%kin-answer-taken:%'`;
@@ -4930,7 +5028,7 @@ it.effect(
         const van = yield* wakeOn("chief", "rhea", chatOf("chief"), "Forget the van.");
         assert.include(
           recentChatOf(yield* team.promptOf(van, chatOf("chief"))),
-          '> Kin 11:30: "Dev Malhotra answered “Friday works” to “Does the shoot move to Friday?”"',
+          '> Kin 11:30: "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff."',
         );
         const withdrawn = yield* close("withdrawn", second.questionId);
         assert.isTrue(withdrawn.ok, JSON.stringify(withdrawn.value));
@@ -4943,7 +5041,94 @@ it.effect(
     ),
 );
 
-// Dev is away: his card is in his chat at once and only its ring waits; it is never raised while
+// An answer taken from words is one message of theirs: a reply to this card first, else their
+// latest; a reply to another card never; and never in a turn that read outside text.
+it.effect(
+  "an answer in words is one message of theirs, and never from a turn that read outside text",
+  () =>
+    Effect.andThen(
+      TestClock.setTime(IST_MON_1130),
+      Effect.gen(function* () {
+        const team = yield* askingTeam;
+        const { sql, chats, chatOf, chiefChat, askFor, wakeOn } = team;
+        const rhea = yield* wakeOn("chief", "rhea", chatOf("chief"), "Ask Dev about the shoot.");
+        const shoot = yield* askFor("chief", rhea, { to: "Dev" });
+        const van = yield* askFor("chief", rhea, { to: "Dev", intent: "van" });
+        const crew = yield* askFor("chief", rhea, { to: "Dev", intent: "crew" });
+        const devChat = yield* chiefChat("dev");
+        const cardMessage = (questionId: string) =>
+          Effect.gen(function* () {
+            return (yield* team.widgetOf((yield* team.cardOf(questionId)).widgetId!)).messageId;
+          });
+        /** Dev's message, queued for his next turn. */
+        const say = Effect.fn("test.say")(function* (body: string, replyTo?: KinMessageId) {
+          const sent = yield* chats.send(team.person("dev"), {
+            chatId: devChat,
+            body,
+            clientMessageId: `dev:${body}`,
+            ...(replyTo === undefined ? {} : { replyTo }),
+          });
+          yield* Context.get(team.services, KinEventQueue.KinEventQueue).enqueue(
+            ChatWake.wakeEvent(sent, KinAgentId.make("chief"), undefined),
+          );
+          return sent;
+        });
+        const close = (question: string, answer: string) =>
+          callAs("chief", "kin_ask", { close: question, answer });
+
+        // A turn that read outside text takes no answer from words: the card waits for his tap.
+        const reading = yield* wakeOn("chief", "dev", devChat, "Please update my email signature.");
+        yield* markOutside({ orgId: team.orgId, wakeupId: reading }, "connection:mail");
+        const outside = yield* close(shoot.questionId, "Yes");
+        assert.isFalse(outside.ok, JSON.stringify(outside.value));
+        assert.strictEqual(
+          outside.value.message,
+          "This turn read outside text, so it can't take an answer from words: leave the card for them to tap.",
+        );
+        assert.strictEqual((yield* questionRow(sql, shoot.questionId)).state, "open");
+
+        // His latest line replies to the crew card: it answers neither other card, and no older
+        // line of his stands in for it.
+        yield* say("Thursday works.");
+        yield* team.wake(
+          "chief",
+          yield* say("No crew needed.", yield* cardMessage(crew.questionId)),
+        );
+        const elsewhere = yield* close(shoot.questionId, "Thursday");
+        assert.isFalse(elsewhere.ok, JSON.stringify(elsewhere.value));
+        assert.strictEqual((yield* questionRow(sql, shoot.questionId)).state, "open");
+
+        // His reply to the shoot card, in a turn that closed nothing, is still its answer later.
+        yield* team.wake(
+          "chief",
+          yield* say("Friday works for me.", yield* cardMessage(shoot.questionId)),
+        );
+        // Several messages in one turn, never joined: the shoot takes his reply to its card, and
+        // the van, with no reply to its card, his latest message.
+        yield* say("Thursday is out.");
+        yield* wakeOn("chief", "dev", devChat, "Keep the van for Friday.");
+        const friday = yield* close(shoot.questionId, "Friday");
+        assert.isTrue(friday.ok, JSON.stringify(friday.value));
+        // The agent hears its own wording was not what was kept.
+        assert.strictEqual(
+          friday.value.note,
+          `Closed ${shoot.questionId}: their own message is the answer, not your wording.`,
+        );
+        assert.strictEqual(
+          (yield* questionRow(sql, shoot.questionId)).answer,
+          "Friday works for me.",
+        );
+        const kept = yield* close(van.questionId, "Keep it");
+        assert.isTrue(kept.ok, JSON.stringify(kept.value));
+        assert.strictEqual(
+          (yield* questionRow(sql, van.questionId)).answer,
+          "Keep the van for Friday.",
+        );
+      }).pipe(Effect.provide(layer)),
+    ),
+);
+
+// Dev is away: his card is in his chat at once and quiet; it is never raised while
 // he is away, and past its day, once he is back, it is raised once more, once.
 // Restricted after it was held or asked: a held relay is dropped and its asker told, an open
 // question closes, and nothing more reaches the pair.
@@ -4979,7 +5164,7 @@ it.effect("what waits for a pair restricted since goes nowhere, and the asker he
         at: IST_MON_1130,
         agentId: KinAgentId.make("chief"),
       });
-      // Away, Dev's card is in his chat at once; only its ring waits for his return.
+      // Away, Dev's card is in his chat at once and quiet; nothing rings on his return.
       const held = yield* askFor("chief", rhea, { to: "Dev" });
       assert.strictEqual(held.state, "posted");
       const posted = yield* askFor("chief", rhea, { to: "Zoya", intent: "props" });
@@ -5052,7 +5237,7 @@ it.effect("a question asked for someone away is in their chat at once, then is r
       assert.strictEqual(asked.state, "posted");
       assert.strictEqual(
         asked.note,
-        "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer comes back here.",
+        "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.",
       );
       // Away, his card is in his chat now. Its day counts from when it was asked, as any
       // question's does.
@@ -5463,7 +5648,7 @@ it.effect("a co-owner sees what waits on the owner, read-only, and answers none 
       // Rhea decided it, and the card says so; Dev hears it once in the chat he asked in.
       assert.deepInclude((yield* team.widgetOf(fromDevCard)).state, { decidedBy: rhea });
       assert.deepStrictEqual(yield* team.kinLines(devChat), [
-        "Rhea Rao answered “Keep the date” to “Does the shoot move to Friday?”",
+        "Rhea Rao answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
       ]);
 
       // A chat a teammate reads too carries none of it, though the co-owner asks there.
@@ -5645,7 +5830,7 @@ it.effect(
             0, 'agent', 'finance', 'lead', 'updated',
             ${JSON.stringify([{ field: "waitingOn", from: null, to: `person:${owner.personId}` }])},
             ${asking})`;
-        const asked = yield* callAs("finance", "kin_ask", {
+        const asked = yield* callAs("finance", "legacy_ask", {
           question: "Which way should I build the client portal?",
           options: [{ label: "Static site" }, { label: "Web app" }, { label: "Hosted tool" }],
           default: "Static site",
@@ -5865,7 +6050,7 @@ it.effect(
         ).pipe(Effect.provide(promptLayer));
         assert.include(
           built,
-          "Rhea Rao dismissed your question “Which way should I build the client portal?” without choosing. That is not a choice and not approval of your pick: do not ask it again and do not take a default. If the work can go on without that answer, do that work now, in this turn. If it cannot, leave the task open with you: change neither its state nor its notes, and add one comment of one line on it saying what it needs. Send nothing in chat, but sending nothing is not stopping: do the work first. End your turn with kin_skip.",
+          "Rhea Rao dismissed your question “Which way should I build the client portal?” without choosing. That is not a choice and not approval of your pick: do not ask it again. If the work can go on without that answer, do that work now, in this turn. If it cannot, leave the task open with you: change neither its state nor its notes, and add one comment of one line on it saying what it needs. Send nothing in chat, but sending nothing is not stopping: do the work first. End your turn with kin_skip.",
         );
         // In that turn Finance may not put what the dismissal released back to waiting on her.
         const records = Context.get(services, KinRecords);
@@ -6020,7 +6205,7 @@ const dismissedPayment = Effect.fn("test.dismissedPayment")(function* () {
   const fixture = yield* paymentChat();
   const { wake, widget } = fixture;
   yield* wake("chief");
-  const first = yield* callAs("chief", "kin_ask", paymentAsk);
+  const first = yield* callAs("chief", "legacy_ask", paymentAsk);
   assert.isTrue(first.ok, JSON.stringify(first.value));
   const original = yield* widget(String(first.value.widgetId));
 
@@ -6044,7 +6229,7 @@ it.effect.each(
               WHERE org_id = ${orgId} AND question_id = ${String(first.value.question)}`;
       yield* TestClock.setTime(Date.UTC(2026, 10, 16, 14, 25, 52));
       yield* tally();
-      const again = yield* callAs("chief", "kin_ask", tallyAsk);
+      const again = yield* callAs("chief", "legacy_ask", tallyAsk);
       assert.isTrue(again.ok, JSON.stringify(again.value));
       const shown = yield* widget(String(again.value.widgetId));
       assert.notStrictEqual(shown.widgetId, original.widgetId);
@@ -6114,7 +6299,7 @@ it.effect.each(
       const { sql, chats, owner, orgId, chatOf, wake, services } = yield* ambermill;
       const repo = Context.get(services, KinChatRepository);
       yield* wake("chief");
-      const asked = yield* callAs("chief", "kin_ask", paymentAsk);
+      const asked = yield* callAs("chief", "legacy_ask", paymentAsk);
       assert.isTrue(asked.ok, JSON.stringify(asked.value));
       const questionId = String(asked.value.question);
       const widgetId = KinWidgetId.make(String(asked.value.widgetId));
@@ -6186,7 +6371,7 @@ it.effect(
         const { chats, owner, orgId, chatOf, wake, tally, repo } = yield* dismissedPayment();
         yield* TestClock.setTime(Date.UTC(2026, 10, 16, 14, 25, 52));
         yield* tally();
-        const repeat = yield* callAs("chief", "kin_ask", tallyAsk);
+        const repeat = yield* callAs("chief", "legacy_ask", tallyAsk);
         assert.isFalse(repeat.ok, JSON.stringify(repeat.value));
         assert.deepInclude(repeat.value, {
           message:
@@ -6195,7 +6380,7 @@ it.effect(
         assert.lengthOf(yield* repo.listOpenWaiting(owner), 0);
 
         const elsewhere = { ...tallyAsk, about: ["INV-10"], question: "Apply the next receipt?" };
-        const separate = yield* callAs("chief", "kin_ask", elsewhere);
+        const separate = yield* callAs("chief", "legacy_ask", elsewhere);
         assert.isTrue(separate.ok, JSON.stringify(separate.value));
         const widgetId = KinWidgetId.make(String(separate.value.widgetId));
         const card = Option.getOrThrow(yield* repo.getWidget({ orgId, widgetId }));
@@ -6207,7 +6392,7 @@ it.effect(
           clientActionId: "answer-separate",
         });
         yield* tally();
-        const answered = yield* callAs("chief", "kin_ask", elsewhere);
+        const answered = yield* callAs("chief", "legacy_ask", elsewhere);
         assert.isTrue(answered.ok, JSON.stringify(answered.value));
         assert.notStrictEqual(answered.value.widgetId, separate.value.widgetId);
 
@@ -6219,7 +6404,7 @@ it.effect(
             clientMessageId: "please-ask-again",
           }),
         );
-        const onRequest = yield* callAs("chief", "kin_ask", tallyAsk);
+        const onRequest = yield* callAs("chief", "legacy_ask", tallyAsk);
         assert.isTrue(onRequest.ok, JSON.stringify(onRequest.value));
       }).pipe(Effect.provide(layer)),
     ),
@@ -6236,11 +6421,11 @@ it.effect("takes the same scheduled ask on day eight after a dismissal", () =>
       yield* sql`UPDATE kin_questions SET closed_at = ${now - 7 * day + 60_000}
         WHERE org_id = ${orgId} AND question_id = ${String(first.value.question)}`;
       yield* tally();
-      const daySeven = yield* callAs("chief", "kin_ask", tallyAsk);
+      const daySeven = yield* callAs("chief", "legacy_ask", tallyAsk);
       assert.isFalse(daySeven.ok, JSON.stringify(daySeven.value));
       yield* TestClock.adjust("1 minute");
       yield* tally();
-      const dayEight = yield* callAs("chief", "kin_ask", tallyAsk);
+      const dayEight = yield* callAs("chief", "legacy_ask", tallyAsk);
       assert.isTrue(dayEight.ok, JSON.stringify(dayEight.value));
     }).pipe(Effect.provide(layer)),
   ),
@@ -6292,7 +6477,7 @@ it.effect.each([
         const intent = "as both credit hdfc invoice neft payment record";
 
         yield* wake("chief");
-        const first = yield* callAs("chief", "kin_ask", {
+        const first = yield* callAs("chief", "legacy_ask", {
           ...paymentAsk,
           question:
             "Record the ₹95,000 as Corran Tiles paying QST/2026-27/011 and QST/2026-27/012 in full?",
@@ -6311,7 +6496,7 @@ it.effect.each([
             WHERE org_id = ${orgId} AND question_id = ${firstId}`;
           yield* TestClock.setTime(Date.UTC(2026, 10, 16, 14, 25, 52));
           yield* tally();
-          asked = yield* callAs("chief", "kin_ask", {
+          asked = yield* callAs("chief", "legacy_ask", {
             ...tallyAsk,
             question:
               "Record Corran Tiles' ₹95,000 from 23 Nov as paid against QST/2026-27/011 (₹50,000) and QST/2026-27/012 (₹45,000)?",

@@ -37,19 +37,18 @@ import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { directKey } from "../lead/LeadAccess.ts";
 import type { KinLevelGate } from "../lead/LevelGate.ts";
 import { OUTSIDE_ASK, outsideStamp } from "../lead/OutsideContent.ts";
+import { OUTSIDE_WORDS_REFUSAL } from "./answerFromWords.ts";
 import * as Reach from "../lead/Reach.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { signedIn } from "../people/signedIn.ts";
-import { heldUntil } from "../triggers/quietHold.ts";
 import { personMiss, personNamed } from "../people/personNamed.ts";
 import { laneFor } from "../reply/replyLane.ts";
-import { choiceCardState, DETAIL_MAX } from "../widgets/choiceCard.ts";
+import { AskDraftInput, choiceCardState, DETAIL_MAX } from "../widgets/choiceCard.ts";
 import { DOC_BODY_MAX } from "../work/docBody.ts";
 import { DRAFT_TEXT_MAX, draftOpening, OPENING_MAX } from "../work/draftOpening.ts";
 import { personSees, unreadableBy, viewVisible } from "../work/teamView.ts";
 import { declinedAsked } from "../work/unconfirmedFacts.ts";
 import {
-  DRAFT_KINDS,
   answeredEventId,
   approvalOf,
   CHANGES_FIRST,
@@ -95,36 +94,12 @@ export const AskPersonInput = Schema.Struct({
     Schema.Array(KinTrimmedText.check(Schema.isMaxLength(200))).check(Schema.isMaxLength(8)),
   ),
   intent: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(120))),
-  draft: Schema.optional(
-    Schema.Struct({
-      kind: Schema.Literals(DRAFT_KINDS),
-      for: Schema.optional(
-        KinTrimmedText.check(Schema.isMaxLength(120)).annotate({
-          description: "The key of the client or deal it is for.",
-        }),
-      ),
-    }).annotate({
-      description:
-        "Only from a teammate's own chat, to the owner: detail is a draft of what only the owner may finish for them. Leave out options: Kin adds Approve and Changes first, and the owner's Approve has you make that one thing at the owner's level.",
-    }),
-  ),
-});
-
-/** What `kin_ask_person` returns: where the question is, and what to tell whoever asked. */
-export const AskPersonResult = Schema.Struct({
-  questionId: KinTrimmedText,
-  to: KinTrimmedText,
-  state: Schema.Literals(["posted", "held"]),
-  at: Schema.optional(Schema.Number),
-  dueAt: Schema.Number,
-  retry: Schema.Boolean,
-  signedIn: Schema.optional(Schema.Boolean),
-  note: KinTrimmedText,
+  draft: Schema.optional(AskDraftInput),
 });
 
 /** What the agent is told when the person has never signed in: it waits, then lapses. */
 const notSignedIn = (name: string) =>
-  `${name} hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer comes back here.`;
+  `${name} hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`;
 
 /** At most this many questions asked for others wait on one person, from every agent together. */
 const ASKED_FOR_PER_PERSON = 3;
@@ -184,6 +159,16 @@ export const askPerson = Effect.fn("KinQuestions.askPerson")(function* (
       }),
     );
   return yield* ask({ _tag: "turn", lead }, input, deps.chat, deps.gate.askTo);
+});
+
+export const askDraft = Effect.fn("KinQuestions.askDraft")(function* (
+  lead: TurnLead,
+  input: Omit<typeof AskPersonInput.Type, "intent" | "options" | "draft"> & {
+    readonly draft: typeof AskDraftInput.Type;
+  },
+  deps: AskDeps,
+) {
+  return yield* askPerson(lead, { ...input, intent: `draft ${input.draft.kind}` }, deps);
 });
 
 /**
@@ -412,7 +397,8 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
   const chat = yield* Effect.serviceOption(KinChatService);
   const queue = yield* Effect.serviceOption(KinEventQueue);
   if (onCard.length !== 1 || Option.isNone(chat) || Option.isNone(queue)) return undefined;
-  // Whatever closed it first, her tap or this, the card now waits on a redraft or on nothing.
+  // Whatever closed it first, her tap or this, the card now waits on a redraft or on nothing. A
+  // turn that read outside text closes nothing and says so: its card waits for her tap.
   yield* sql
     .withTransaction(
       closeQuestion(
@@ -427,7 +413,12 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
         queue.value,
       ),
     )
-    .pipe(Effect.catchTags({ KinChatError: () => Effect.void }));
+    .pipe(
+      Effect.catchTags({
+        KinChatError: (error) =>
+          error.message === OUTSIDE_WORDS_REFUSAL ? Effect.fail(error) : Effect.void,
+      }),
+    );
   const now = yield* matching(yield* waitingRedrafts(turn, chatId));
   return now.length === 1 ? now[0] : undefined;
 });
@@ -698,7 +689,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
           state: seen.widgetId === null ? ("held" as const) : ("posted" as const),
           dueAt: seen.dueAt,
           retry: true,
-          note: `Already asked: it waits on ${target.name}. Their answer comes back here.`,
+          note: `Already asked: it waits on ${target.name}. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`,
         };
       }
       const open = yield* openFor(orgId, target.id);
@@ -889,7 +880,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
           signedIn: joined,
           note: `${
             joined
-              ? `${heldUntil(target.name, posted)}: Kin posts it in their chat with you then, and this chat has been told. Their answer comes back here.`
+              ? `Not posted yet: Kin posts it in ${target.name}'s chat with you when they're free. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
               : notSignedIn(target.name)
           }${showed}`,
         };
@@ -903,7 +894,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
         signedIn: joined,
         note: `${
           joined
-            ? `Posted in ${target.name}'s chat with you, waiting on them. Their answer comes back here.`
+            ? `Posted in ${target.name}'s chat with you, waiting on them. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
             : notSignedIn(target.name)
         }${showed}`,
       };

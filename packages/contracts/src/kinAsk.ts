@@ -99,7 +99,7 @@ export const KinAskBlocks = Schema.Struct({
   ),
   buttons: Schema.Array(KinAskButton).check(
     Schema.isMinLength(1),
-    Schema.isMaxLength(4),
+    Schema.isMaxLength(5),
     Schema.makeFilter((buttons) => buttons.filter((button) => button.main).length <= 1, {
       expected: "at most one main button",
     }),

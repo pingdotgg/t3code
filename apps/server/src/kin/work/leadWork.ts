@@ -56,7 +56,6 @@ import {
   expenseFileRefusal,
 } from "../lead/OutsideContent.ts";
 import { inCompanyChat, toolAdmitted } from "../lead/SharedTools.ts";
-import { heldUntil } from "../triggers/quietHold.ts";
 import { ownerLevel, ownerLevelAsked } from "../people/KinAccess.ts";
 import { sentMail, SentMailView } from "../connections/Sending.ts";
 import {
@@ -660,7 +659,7 @@ const Named = Schema.Struct({
 const Near = Schema.Struct({ ...Named.fields, differs: Schema.String });
 /** The people Kin told, in their own chat, what this call gave them or took from them. */
 const Told = Schema.optional(Schema.Array(Schema.String));
-/** For each person whose notice waits for them: who, until when, and that they are told then. */
+/** For each person whose notice waits for them: that Kin tells them in their chat, with no time. */
 const ToldLater = Told;
 /** Holds the notice to whoever this call gives a task to; they are told when it is given again. */
 const Tell = Schema.optional(Schema.Literal(false));
@@ -3494,7 +3493,7 @@ const createRow = Effect.fnUntraced(function* (
   };
 });
 export const suggestedBillResult = (key: string) =>
-  `${key} waits as a suggested bill to pay; it counts in To pay once the owner records it. Ask once with kin_ask, an option with action record_bill on ${key}.`;
+  `${key} waits as a suggested bill to pay; it counts in To pay once the owner records it. Put it to the owners once with money_propose, kind record_bill, target ${key}.`;
 
 const DEAL_FIELDS = ["stage", "source", "lostReason", "concerns"];
 const dealFields = Effect.fn("KinWorkTools.dealFields")(function* (
@@ -4192,12 +4191,9 @@ const tell = Effect.fnUntraced(function* (
     name({ _tag: "person", personId: KinPersonId.make(id) }) ?? "a person";
   const named = (ids: Iterable<string>) => [...new Set(ids)].map(nameOf);
   const now = [...told].filter((id) => !waits.has(id));
-  const clock = { zone: yield* ownerZone(lead.orgId), locale: KIN_TEXT_LOCALE };
-  // An away date is a day on the owner's calendar; quiet and working hours are the holder's clock.
-  const later = [...waits].map(([id, wait]) =>
-    wait.why === "away"
-      ? `${nameOf(id)} is away until ${formatKinWhen(wait.at, "day", clock).replace(/,/g, "")}, so they'll be told when they're back.`
-      : `${heldUntil(nameOf(id), wait)}, so they'll be told then.`,
+  const later = [...waits.keys()].map(
+    (id) =>
+      `${nameOf(id)} isn't told yet: Kin tells them in their chat with you when they're free.`,
   );
   return {
     ...(now.length === 0 ? {} : { told: named(now) }),
@@ -4233,7 +4229,7 @@ const explainedHonestly = Effect.fn("KinWorkTools.explainedHonestly")(function* 
       AND t.register_id IN ('invoices', 'expenses') LIMIT 1`;
   if (linked === undefined)
     return yield* invalid(
-      `${before.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then offer kin_ask with record_bill on it and mark_bill_paid on ${before.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
+      `${before.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then money_propose record_bill on it and mark_bill_paid on ${before.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
     );
 });
 /** `record_update`'s answer when the notes it gave would have replaced a person's. */

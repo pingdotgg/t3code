@@ -144,7 +144,7 @@ import {
   redraftsSection,
   undoneTurnText,
 } from "../questions/openQuestions.ts";
-import { askTurnText, openAskLines } from "../questions/KinAsks.ts";
+import { askTurnText, inheritAskPrivacy, openAskLines } from "../questions/KinAsks.ts";
 import { approvedTurnText } from "../questions/sentUpDraft.ts";
 import { asksUndo, recentChanges, UNDO_RULE } from "./undoSection.ts";
 import { encoded, encodedCappedText, quote, quoteLines } from "./quote.ts";
@@ -1810,6 +1810,17 @@ export class KinLeadPrompt extends Context.Service<
           if (Option.isSome(item) && item.value.head.source_event !== undefined)
             sources.push(item.value.head.source_event);
         }
+        yield* inheritAskPrivacy(
+          input,
+          input.events.flatMap((event) =>
+            event._tag === "deferral.due" && event.subject.type === "ask" ? [event.eventId] : [],
+          ),
+        ).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError(
+            (cause) => new KinLeadPromptError({ orgId, reason: "Could not read the turn", cause }),
+          ),
+        );
         yield* inheritPrivacy(input, sources).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError(
