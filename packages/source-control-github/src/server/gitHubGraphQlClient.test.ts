@@ -540,6 +540,24 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("gives up on tokens after a few hops when the command keeps minting spent ones", () => {
+    const reset = Math.floor(NOW / 1000) + 600;
+    const minted = Array.from({ length: 20 }, (_, index) => `minted-${index}`);
+    const { layer, requests } = harness(
+      (request) =>
+        String(request.headers["authorization"]).startsWith("Bearer minted-")
+          ? rateLimited(reset)
+          : answered(),
+      { readTokens: minted },
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* readStats("github.com", 1);
+      expect(authorizations(requests).at(-1)).toBe(USER);
+      expect(requests.length).toBeLessThanOrEqual(9);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("spends the installation's whole quota, keeping the reserve for the user", () => {
     const reset = Math.floor(NOW / 1000) + 600;
     const { layer, requests } = harness(

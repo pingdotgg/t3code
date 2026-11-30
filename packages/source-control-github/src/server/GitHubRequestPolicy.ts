@@ -264,6 +264,8 @@ interface Rung {
 }
 
 const isPaused = Schema.is(SourceControlRateLimit.SourceControlRateLimitPausedError);
+// A command that mints a fresh token for a spent App must not keep one read retrying.
+const MAX_TOKEN_HOPS = 8;
 
 /** Whether a rung passes `answer`, or a failure that left none, on to the next rung. */
 function handsOn<A>(kind: Rung["kind"], answer: GitHubAnswer<A> | undefined): boolean {
@@ -498,6 +500,7 @@ export const make = Effect.gen(function* () {
       return isPaused(sent.failure) ? sent.failure.retryAt : undefined;
     });
 
+    let hops = 0;
     /** The rung a request that `rung` hands on goes to, if there is one. */
     const next = (
       rung: Rung,
@@ -509,6 +512,7 @@ export const make = Effect.gen(function* () {
             const until = yield* spentUntil(sent);
             if (until === undefined) return Option.some(chosen);
             yield* readToken.spent(rung.held.token, until);
+            if (++hops >= MAX_TOKEN_HOPS) return Option.some(chosen);
             const another = yield* readToken.get(host);
             return Option.isSome(another) &&
               Redacted.value(another.value) !== Redacted.value(rung.held.token)

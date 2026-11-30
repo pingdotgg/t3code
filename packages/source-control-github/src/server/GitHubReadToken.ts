@@ -47,6 +47,7 @@ export const make = Effect.gen(function* () {
   const cwd = yield* HostProcess.WorkingDirectory;
   const refused = new Set<string>();
   const spentUntil = new Map<string, number>();
+  let current: string | undefined;
   // Named to the next run as GH_READ_TOKEN_SPENT(_UNTIL, epoch s) so a rotating command skips it.
   let lastSpent: { readonly token: string; readonly retryAt: number } | undefined;
 
@@ -89,6 +90,11 @@ export const make = Effect.gen(function* () {
                     (spentUntil.get(token) ?? 0) <= now,
                   () => "no usable token",
                 ),
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    current = token;
+                  }),
+                ),
                 Effect.as(Redacted.make(token)),
               ),
             ),
@@ -109,9 +115,12 @@ export const make = Effect.gen(function* () {
         return Cache.invalidate(cache, HOST);
       }),
     spent: (token: Redacted.Redacted<string>, retryAt: number) =>
-      Effect.suspend(() => {
+      Effect.flatMap(Clock.currentTimeMillis, (now) => {
+        for (const [spent, until] of spentUntil) if (until <= now) spentUntil.delete(spent);
         const value = Redacted.value(token);
         spentUntil.set(value, Math.max(retryAt, spentUntil.get(value) ?? 0));
+        // Requests still holding a token the command already replaced need not run it again.
+        if (value !== current) return Effect.void;
         lastSpent = { token: value, retryAt };
         return Cache.invalidate(cache, HOST);
       }),
