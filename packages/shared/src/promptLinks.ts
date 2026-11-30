@@ -81,8 +81,9 @@ function repositoryOf(owner: string, name: string): PromptLinkRepository | null 
 const PATH_SEGMENT = /^[A-Za-z0-9._-]{1,100}$/;
 
 // Other hosts, such as GitLab, nest repositories under groups and allow `_` in their names.
+// HTTPS only: the clone URL is always HTTPS, so an `http://` link would clone from another endpoint.
 function hostedRepositoryOf(value: string): PromptLinkRepository | null {
-  if (!/^https?:\/\//i.test(value)) return null;
+  if (!/^https:\/\//i.test(value)) return null;
   const url = parseUrl(value);
   if (url === null) return null;
   if (url.username || url.password || url.search || url.hash) return null;

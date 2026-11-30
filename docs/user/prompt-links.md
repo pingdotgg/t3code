@@ -16,13 +16,13 @@ https://app.t3.codes/new?prompt=Fix%20the%20build&repo=owner/name&provider=codex
 https://app.t3.codes/new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 ```
 
-| Parameter  | Description                                                       |
-| ---------- | ----------------------------------------------------------------- |
-| `prompt`   | Draft text (up to 8,000 characters). Required unless `pr` is set. |
-| `repo`     | GitHub repository (`owner/name`), or any repository's HTTPS URL.  |
-| `provider` | Provider ID (e.g. `codex`, `claude`).                             |
-| `model`    | Model ID or name for that provider.                               |
-| `pr`       | GitHub pull request (`owner/name/123` or URL).                    |
+| Parameter  | Description                                                                 |
+| ---------- | --------------------------------------------------------------------------- |
+| `prompt`   | Draft text (up to 8,000 characters). Required unless `pr` is set.           |
+| `repo`     | GitHub repository (`owner/name`), or `https://host/owner/name` on any host. |
+| `provider` | Provider ID (e.g. `codex`, `claude`).                                       |
+| `model`    | Model ID or name for that provider.                                         |
+| `pr`       | GitHub pull request (`owner/name/123` or URL).                              |
 
 ## How links open
 

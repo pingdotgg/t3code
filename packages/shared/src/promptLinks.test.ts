@@ -93,6 +93,7 @@ describe("parseNewThreadLink", () => {
       "https://gitlab.example.com/acme/mono?ref=main",
       "https://user:token@gitlab.example.com/acme/mono",
       "ssh://gitlab.example.com/acme/mono",
+      "http://gitlab.example.com:8080/acme/mono",
     ]) {
       expect(repositoryOf(refused)).toBeNull();
     }
