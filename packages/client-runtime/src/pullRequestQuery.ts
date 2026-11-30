@@ -16,7 +16,11 @@ const CHECKS_VALUES: Record<string, PullRequestListFilters["checks"]> = {
   failing: "failing",
 };
 
-const QUERY_TOKEN = /(?:[^\s"]|"[^"]*")+/g;
+// `\"` escapes a quote unless a space, comma or the end follows: then it closes after a literal `\`.
+const QUOTED = String.raw`"((?:[^"\\]|\\"(?![\s,]|$)|\\)*)"`;
+const QUERY_TOKEN = new RegExp(String.raw`(?:[^\s"]|${QUOTED})+`, "g");
+const QUOTED_OR_STRAY_QUOTE = new RegExp(String.raw`${QUOTED}|"`, "g");
+const LIST_ITEM = new RegExp(String.raw`(?:[^,"]|${QUOTED})+`, "g");
 const MAX_QUALIFIER_VALUES = 10;
 const MAX_QUALIFIER_LENGTH = 200;
 const MAX_TEXT_LENGTH = 200;
@@ -26,11 +30,13 @@ function boundedText(value: string, limit: number): string {
 }
 
 function qualifierValue(raw: string): string {
-  return raw.replaceAll('"', "").trim();
+  return raw
+    .replace(QUOTED_OR_STRAY_QUOTE, (_, quoted?: string) => (quoted ?? "").replaceAll('\\"', '"'))
+    .trim();
 }
 
 function splitQualifierList(raw: string): string[] {
-  return (raw.match(/(?:[^,"]|"[^"]*")+/g) ?? [])
+  return (raw.match(LIST_ITEM) ?? [])
     .map((part) => qualifierValue(part))
     .filter((part) => part.length > 0);
 }
@@ -102,6 +108,8 @@ export function parsePullRequestQuery(raw: string): {
       }
       // GitHub's own search qualifiers, not labels: the list sets scope and order itself.
       case "is":
+        if (value.toLowerCase() === "draft") draft = negated ? "hide" : "only";
+        continue;
       case "archived":
       case "state":
       case "repo":

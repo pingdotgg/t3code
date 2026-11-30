@@ -38,6 +38,15 @@ describe("reading qualifiers out of a typed query", () => {
       checks: "failing",
     });
     expect(parsePullRequestQuery("-draft:true").filters).toEqual({ draft: "hide" });
+    expect(
+      ["is:pr is:open is:draft", "-IS:DRAFT", "draft:false is:draft"].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual([
+      { text: "", filters: { draft: "only" } },
+      { text: "", filters: { draft: "hide" } },
+      { text: "", filters: { draft: "only" } },
+    ]);
   });
 
   it("leaves an unknown value and a stray colon as text, and reads an unknown key as a label", () => {
@@ -59,6 +68,26 @@ describe("reading qualifiers out of a typed query", () => {
     ]);
     expect(parsePullRequestQuery('-label:"needs,triage"').filters.excludedLabels).toEqual([
       "needs,triage",
+    ]);
+  });
+
+  it("reads an escaped quote inside a quoted name as part of the label", () => {
+    expect(parsePullRequestQuery(String.raw`label:"needs \"repro\"" fix`)).toEqual({
+      text: "fix",
+      filters: { labels: [['needs "repro"']] },
+    });
+    expect(parsePullRequestQuery(String.raw`label:"say \"a,b\"",wip`).filters.labels).toEqual([
+      ['say "a,b"', "wip"],
+    ]);
+  });
+
+  it("still closes a quoted name that ends in a backslash", () => {
+    expect(parsePullRequestQuery(String.raw`label:"ends with \" fix`)).toEqual({
+      text: "fix",
+      filters: { labels: [["ends with \\"]] },
+    });
+    expect(parsePullRequestQuery(String.raw`label:"ends with \","draft"`).filters.labels).toEqual([
+      ["ends with \\", "draft"],
     ]);
   });
 
