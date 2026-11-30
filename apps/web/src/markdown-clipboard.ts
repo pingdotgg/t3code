@@ -235,8 +235,8 @@ function serializeDetails(details: Element): string {
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
-// backticks, opening brackets, tag or autolink starts, and emphasis or strikethrough runs (user remark-gfm sets
-// singleTilde: false). A closing bracket stays bare: `\[…\]` would read as display math.
+// backticks, opening brackets, tag or autolink starts, and emphasis or strikethrough runs (user
+// remark-gfm sets singleTilde: false). A closing bracket stays bare: `\[…\]` would read as display math.
 const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|\*+|_+|~{2,}/g;
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
 
