@@ -203,7 +203,7 @@ export function KinLeadSheet(props: {
             <Section title="Chat">
               <Button
                 size="sm"
-                variant="destructive-outline"
+                variant="outline"
                 className="self-start"
                 disabled={clearState === "clearing"}
                 onClick={() => {
