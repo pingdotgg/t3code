@@ -1,10 +1,12 @@
+import { RegistryContext } from "@effect/atom-react";
 import {
   AuthDiagnosticsReadScope,
   USAGE_CONTRACT_VERSION,
-  type UsageSummary,
+  UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Schema } from "effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -12,44 +14,7 @@ import { render } from "../../../test/render";
 import { useUsage } from "../../state/usage";
 import { UsageModelDialog } from "./UsageModelDialog";
 
-const monthSummary = {
-  contractVersion: USAGE_CONTRACT_VERSION,
-  buckets: [
-    {
-      day: "2026-11-10",
-      provider: "claude",
-      model: "claude-fable-5",
-      totals: {
-        uncachedInputTokens: 1160,
-        cachedInputTokens: 0,
-        cacheCreationTokens: 0,
-        outputTokens: 0,
-        reasoningTokens: 0,
-      },
-      costUsd: 10,
-      records: 1,
-      unpricedRecords: 0,
-    },
-  ],
-  sources: [
-    {
-      fingerprint: { hostId: "h", provider: "claude", resolvedHomePath: "/h", volumeId: "v" },
-      status: "ok",
-      distinctSessions: 1,
-    },
-  ],
-} as unknown as UsageSummary;
-const month = {
-  sinceDay: "2026-11-01",
-  untilDay: "2026-11-30",
-  timeZone: "UTC",
-} as UsageSummaryInput;
-const week = { ...month, sinceDay: "2026-11-24" } as UsageSummaryInput;
-// The 7-day reply never arrives, so the page keeps showing the 30-day window.
-const summaryAtoms = {
-  "2026-11-01": Atom.make(AsyncResult.success(monthSummary)),
-  "2026-11-24": Atom.make(AsyncResult.initial<UsageSummary>(true)),
-};
+const summaries = vi.hoisted(() => new Map<string, unknown>());
 
 vi.mock("../../state/presentation", async () => ({
   environmentPresentations: {
@@ -70,23 +35,82 @@ vi.mock("../../state/session", async (importOriginal) => ({
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     usageSummary: ({ input }: { readonly input: UsageSummaryInput }) =>
-      summaryAtoms[input.sinceDay as keyof typeof summaryAtoms],
+      summaries.get(input.sinceDay),
     usageModelFilterAtom: () => Atom.make(undefined),
     configValueAtom: () => Atom.make(null),
   },
 }));
 
-function RetainedModelDialog({ window }: { readonly window: UsageSummaryInput }) {
-  const { shown, selectedEnvironments } = useUsage(window);
+const window = (sinceDay: string) =>
+  ({ sinceDay, untilDay: "2026-11-30", timeZone: "UTC" }) as UsageSummaryInput;
+
+const decodeSummary = Schema.decodeSync(UsageSummary);
+const summary = (sinceDay: string, costUsd: number) =>
+  decodeSummary({
+    contractVersion: USAGE_CONTRACT_VERSION,
+    readAt: "2026-11-30T00:00:00.000Z",
+    timeZone: "UTC",
+    sinceDay,
+    untilDay: "2026-11-30",
+    buckets: [
+      {
+        day: "2026-11-25",
+        provider: "claude",
+        model: "claude-fable-5",
+        totals: {
+          uncachedInputTokens: 1000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+        costUsd,
+        cacheSavingsUsd: 0,
+        costSource: "modelPriced",
+        records: 1,
+        unpricedRecords: 0,
+        sessions: 1,
+      },
+    ],
+    sources: [
+      {
+        fingerprint: {
+          hostId: "host",
+          provider: "claude",
+          resolvedHomePath: "/home",
+          volumeId: "",
+        },
+        status: "ok",
+        scannedFiles: 1,
+        skippedFiles: 0,
+        malformedRecords: 0,
+        distinctSessions: 1,
+        message: null,
+      },
+    ],
+    pricing: { status: "fresh", source: "test", fetchedAt: null, knownModels: 1 },
+    scanDurationMs: 0,
+  });
+
+function summaryAtom(sinceDay: string) {
+  const atom = Atom.make<AsyncResult.AsyncResult<UsageSummary, Error>>(
+    AsyncResult.initial(true),
+  ).pipe(Atom.keepAlive);
+  summaries.set(sinceDay, atom);
+  return atom;
+}
+
+function ModelDialogOnUsage({ input }: { readonly input: UsageSummaryInput }) {
+  const { shown } = useUsage(input);
   const model = shown?.merged.models[0];
-  if (model === undefined) return null;
+  if (shown === null || model === undefined) return null;
   return (
     <UsageModelDialog
       model={model}
-      environments={shown?.environments ?? selectedEnvironments}
+      environments={shown.environments}
       metric="cost"
       chartWindow={{
-        days: ["2026-11-10"],
+        days: ["2026-11-25"],
         hours: [],
         resolution: "day",
         timeZone: "UTC",
@@ -152,11 +176,25 @@ describe("UsageModelDialog", () => {
     }
   });
 
-  it("keeps the trend and cost breakdown on the retained window while the next one loads", async () => {
-    await using screen = await render(<RetainedModelDialog window={month} />, { router: false });
+  it("keeps the trend on the retained window until the next window answers", async () => {
+    const registry = AtomRegistry.make();
+    const month = summaryAtom("2026-11-01");
+    const week = summaryAtom("2026-11-24");
+    registry.set(month, AsyncResult.success(summary("2026-11-01", 10)));
+    const ui = (input: UsageSummaryInput) => (
+      <RegistryContext.Provider value={registry}>
+        <ModelDialogOnUsage input={input} />
+      </RegistryContext.Provider>
+    );
+    // The dialog reads usage state only; no route is involved.
+    await using screen = await render(ui(window("2026-11-01")), { router: false });
     const dialog = page.getByRole("dialog");
     await expect.element(dialog.getByRole("cell", { name: "$10.00" })).toBeVisible();
-    await screen.rerender(<RetainedModelDialog window={week} />);
+
+    await screen.rerender(ui(window("2026-11-24")));
     await expect.element(dialog.getByRole("cell", { name: "$10.00" })).toBeVisible();
+
+    registry.set(week, AsyncResult.success(summary("2026-11-24", 3)));
+    await expect.element(dialog.getByRole("cell", { name: "$3.00" })).toBeVisible();
   });
 });
