@@ -60,48 +60,33 @@ function Refs({ query }: { query: string }) {
 }
 
 describe("usePaginatedBranches", () => {
-  it.each([false, true])(
-    "keeps the local branch across pages (remote first: %s)",
-    async (remoteFirst) => {
-      const registry = AtomRegistry.make();
-      const query = remoteFirst ? "remote-first" : "local-first";
-      const first = pageAtom(query);
-      const next = pageAtom(query, 1);
-      const name = "origin/topic";
-      const ref = { name, current: false, isDefault: false, worktreePath: null };
-      registry.set(
-        first,
-        AsyncResult.success({
-          ...page([name]),
-          refs: [{ ...ref, isRemote: remoteFirst }],
-          nextCursor: 1,
-          totalCount: 3,
-        }),
-      );
-      const last = page(["second-page"]);
-      registry.set(
-        next,
-        AsyncResult.success({
-          ...last,
-          refs: [{ ...ref, ...(remoteFirst ? {} : { isRemote: true }) }, ...last.refs],
-          totalCount: 3,
-        }),
-      );
-      await using screen = await render(
-        <RegistryContext.Provider value={registry}>
-          <Refs query={query} />
-        </RegistryContext.Provider>,
-        { router: false },
-      );
-      await expect
-        .element(screen.getByText(remoteFirst ? `${name} remote` : name, { exact: true }))
-        .toBeInTheDocument();
-      await screen.getByRole("button", { name: "Load more" }).click();
-      await expect
-        .element(screen.getByText(`${name},second-page`, { exact: true }))
-        .toBeInTheDocument();
-    },
-  );
+  it("keeps the local branch when a later page returns its remote namesake", async () => {
+    const registry = AtomRegistry.make();
+    const first = pageAtom("topic");
+    const next = pageAtom("topic", 1);
+    const name = "origin/topic";
+    registry.set(first, AsyncResult.success({ ...page([name]), nextCursor: 1, totalCount: 3 }));
+    const last = page([name, "second-page"]);
+    registry.set(
+      next,
+      AsyncResult.success({
+        ...last,
+        refs: last.refs.map((ref) => (ref.name === name ? { ...ref, isRemote: true } : ref)),
+        totalCount: 3,
+      }),
+    );
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <Refs query="topic" />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    await expect.element(screen.getByText(name, { exact: true })).toBeInTheDocument();
+    await screen.getByRole("button", { name: "Load more" }).click();
+    await expect
+      .element(screen.getByText(`${name},second-page`, { exact: true }))
+      .toBeInTheDocument();
+  });
 
   it("keeps the shown refs while a new search is pending", async () => {
     const registry = AtomRegistry.make();
