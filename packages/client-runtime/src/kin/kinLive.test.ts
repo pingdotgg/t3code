@@ -203,7 +203,9 @@ describe("kinComposerAction", () => {
         ]),
       ),
     ).toEqual({ kind: "stop", targets: [], stopping: true });
-    expect(action(two, group, false, new Map([["w1", "failed"]])).targets).toHaveLength(2);
+    expect(action(two, group, false, new Map([["w1", "failed"]]))).toMatchObject({
+      targets: [{ agentId: ada }, { agentId: finance }],
+    });
   });
 });
 
