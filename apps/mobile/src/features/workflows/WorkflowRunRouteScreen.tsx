@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, WorkflowRequestError, type WorkflowQuestion } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import * as Schema from "effect/Schema";
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -399,6 +400,8 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   );
 }
 
+const isWorkflowRequestError = Schema.is(WorkflowRequestError);
+
 /** One run, read from top to bottom: what each agent said, the question it asks, how it ended. */
 export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunParams>) {
   const environmentId = EnvironmentId.make(route.params.environmentId);
@@ -446,7 +449,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
           title={
             linked.isPending || linked.error === null
               ? gt("Loading the run…")
-              : linked.failure instanceof WorkflowRequestError && linked.failure.notFound
+              : isWorkflowRequestError(linked.failure) && linked.failure.notFound
                 ? gt("This run is not in the list")
                 : gt("Could not load the run")
           }
