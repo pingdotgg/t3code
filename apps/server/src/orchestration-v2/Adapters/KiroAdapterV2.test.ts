@@ -169,13 +169,16 @@ const modeOption = {
 };
 // Recorded sessions without a signed-in account carry no `model` option; the
 // migration guide documents it as `configId: "model"`.
-const modelOption = (currentValue: string) => ({
+const modelOption = (
+  currentValue: string,
+  options = [option("auto", "Auto"), option("claude-sonnet", "Claude Sonnet")],
+) => ({
   type: "select",
   id: "model",
   name: "Model",
   category: "model",
   currentValue,
-  options: [option("auto", "Auto"), option("claude-sonnet", "Claude Sonnet")],
+  options,
 });
 
 /**
@@ -688,6 +691,83 @@ describe("KiroAdapterV2", () => {
           yield* startTurnOn(1, "claude-opus-5.5", reasoning("high"));
           assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
         }),
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("waits past kiro-cli's first advert of the model alone before setting its effort", () =>
+    Effect.gen(function* () {
+      const replayGate = makeProviderReplayGate(["catalog"]);
+      // kiro-cli sent the full catalog up to 350 ms after the incomplete advert.
+      yield* Effect.promise(() => replayGate.waitForReached("catalog")).pipe(
+        Effect.andThen(TestClock.adjust("350 millis")),
+        Effect.andThen(Effect.sync(() => replayGate.release("catalog"))),
+        Effect.forkChild,
+      );
+      yield* runKiroScript({
+        scenario: "effort-after-catalog",
+        replayGate,
+        frames: [
+          outbound("initialize"),
+          answer("initialize", KIRO_V3_INITIALIZE),
+          outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
+          answer(
+            "session/new",
+            sessionSetup([modeOption, kiroModelOption("auto"), autopilotOption("on")]),
+          ),
+          // kiro-cli 3.7.1 can first advertise the written model on its own,
+          // without its `_meta.kiro` or the effort option, then the full catalog.
+          setConfig("model", "claude-opus-5.5"),
+          update({
+            sessionUpdate: "config_option_update",
+            configOptions: [
+              modeOption,
+              modelOption("claude-opus-5.5", [option("claude-opus-5.5", "Claude Opus 5.5")]),
+              autopilotOption("on"),
+            ],
+          }),
+          configResult([
+            modeOption,
+            modelOption("claude-opus-5.5", [option("claude-opus-5.5", "Claude Opus 5.5")]),
+            autopilotOption("on"),
+          ]),
+          {
+            ...update({
+              sessionUpdate: "config_option_update",
+              configOptions: [
+                modeOption,
+                kiroModelOption("claude-opus-5.5"),
+                effortOption("medium", CLAUDE_EFFORT_LEVELS),
+                autopilotOption("on"),
+              ],
+            }),
+            label: "catalog",
+          },
+          setConfig("effortLevel", "high"),
+          configResult([
+            modeOption,
+            kiroModelOption("claude-opus-5.5"),
+            effortOption("high", CLAUDE_EFFORT_LEVELS),
+            autopilotOption("on"),
+          ]),
+          setConfig("autopilot", "off"),
+          configResult([
+            modeOption,
+            kiroModelOption("claude-opus-5.5"),
+            effortOption("high", CLAUDE_EFFORT_LEVELS),
+            autopilotOption("off"),
+          ]),
+          turnPrompt,
+          answer("session/prompt", { stopReason: "end_turn" }),
+          ...closeSession,
+        ],
+        model: "claude-opus-5.5",
+        options: reasoning("high"),
+        drive: ({ events, startTurnOn }) =>
+          Effect.gen(function* () {
+            yield* startTurnOn(1, "claude-opus-5.5", reasoning("high"));
+            assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+          }),
+      });
     }).pipe(Effect.provide(testLayer)),
   );
 
