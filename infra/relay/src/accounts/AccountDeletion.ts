@@ -84,7 +84,7 @@ export class AccountDeletion extends Context.Service<
     /** Durably records a deletion; `processPending` carries it out. */
     readonly request: (input: {
       readonly userId: string;
-      readonly notifyEmail?: string;
+      readonly notifyEmail?: string | undefined;
     }) => Effect.Effect<void, AccountDeletionFailed>;
     readonly deleteAccount: (input: {
       readonly userId: string;
@@ -256,7 +256,7 @@ const make = Effect.gen(function* () {
 
   const request = Effect.fn("relay.account_deletion.request")(function* (input: {
     readonly userId: string;
-    readonly notifyEmail?: string;
+    readonly notifyEmail?: string | undefined;
   }) {
     yield* Effect.annotateCurrentSpan({ "relay.user_id": input.userId });
     const now = DateTime.formatIso(yield* DateTime.now);
@@ -412,7 +412,14 @@ const ClerkEvent = Schema.fromJsonString(
   Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
 );
 const decodeClerkEvent = Schema.decodeUnknownEffect(ClerkEvent);
-const ClerkDeletedUser = Schema.Struct({ id: Schema.String.check(Schema.isNonEmpty()) });
+// Clerk added the full user to `user.deleted` in November 2026; older deliveries carry only the id.
+const ClerkDeletedUser = Schema.Struct({
+  id: Schema.String.check(Schema.isNonEmpty()),
+  primary_email_address_id: Schema.optional(Schema.NullOr(Schema.String)),
+  email_addresses: Schema.optional(
+    Schema.Array(Schema.Struct({ id: Schema.String, email_address: Schema.String })),
+  ),
+});
 const decodeClerkDeletedUser = Schema.decodeUnknownEffect(ClerkDeletedUser);
 
 export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhook")(function* (
@@ -443,11 +450,13 @@ export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhoo
   if (user._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
+  const { id, primary_email_address_id, email_addresses } = user.value;
+  const notifyEmail = email_addresses?.find(
+    (address) => address.id === primary_email_address_id,
+  )?.email_address;
   const accounts = yield* AccountDeletion;
   // Once recorded, the deletion is ours to retry. Clerk retries only if recording fails.
-  // `user.deleted` carries no email address, so no notice is requested yet; pass `notifyEmail`
-  // here once the deletion flow can supply one.
-  return yield* accounts.request({ userId: user.value.id }).pipe(
+  return yield* accounts.request({ userId: id, notifyEmail }).pipe(
     Effect.as(HttpServerResponse.empty({ status: 200 })),
     Effect.catch((error) =>
       Effect.logError("Could not record account deletion", { cause: error.cause }).pipe(

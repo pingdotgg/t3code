@@ -76,13 +76,29 @@ describe("Clerk webhook", () => {
       );
       expect(requested).toEqual([]);
       expect(yield* respond(clerkRequest(userDeleted))).toBe(200);
-      expect(requested).toEqual(["user_1"]);
+      const withUser = {
+        type: "user.deleted",
+        data: {
+          id: "user_3",
+          deleted: true,
+          primary_email_address_id: "idn_primary",
+          email_addresses: [
+            { id: "idn_other", email_address: "other@example.com" },
+            { id: "idn_primary", email_address: "primary@example.com" },
+          ],
+        },
+      };
+      expect(yield* respond(clerkRequest(withUser))).toBe(200);
+      expect(requested).toEqual(["user_1", "user_3 primary@example.com"]);
     }).pipe(
       Effect.provideService(RelayConfiguration.RelayConfiguration, config),
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(AccountDeletion.AccountDeletion, {
-            request: ({ userId }) => Effect.sync(() => void requested.push(userId)),
+            request: ({ userId, notifyEmail }) =>
+              Effect.sync(
+                () => void requested.push([userId, notifyEmail].filter(Boolean).join(" ")),
+              ),
           }),
           Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
         ),
