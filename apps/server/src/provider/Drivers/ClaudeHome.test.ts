@@ -97,6 +97,73 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     );
   });
 
+  const configDirOverride = {
+    name: "CLAUDE_CONFIG_DIR",
+    value: "~/.claude-secondary",
+    sensitive: false,
+  };
+  const oauthOverride = {
+    name: "CLAUDE_CODE_OAUTH_TOKEN",
+    value: "synthetic-instance-token",
+    sensitive: true,
+  };
+  it.effect.each([
+    {
+      name: "an inherited config directory",
+      homePath: "",
+      environment: [],
+      expectedToken: "synthetic-host-token",
+    },
+    {
+      name: "an explicit home path",
+      homePath: "~/.claude-secondary",
+      environment: [],
+      expectedToken: undefined,
+    },
+    {
+      name: "an instance config directory",
+      homePath: "",
+      environment: [configDirOverride],
+      expectedToken: undefined,
+    },
+    {
+      name: "an instance token and config directory",
+      homePath: "",
+      environment: [configDirOverride, oauthOverride],
+      expectedToken: oauthOverride.value,
+    },
+    {
+      name: "case-insensitive Windows variables",
+      homePath: "",
+      environment: [{ ...configDirOverride, name: "claude_config_dir" }],
+      expectedToken: undefined,
+      windows: true,
+    },
+  ])("scopes the host OAuth token for $name", ({ homePath, environment, expectedToken, windows }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-account-" });
+      const tokenName = windows ? "claude_code_oauth_token" : "CLAUDE_CODE_OAUTH_TOKEN";
+      const host = {
+        [tokenName]: "synthetic-host-token",
+        CLAUDE_CONFIG_DIR: path.join(home, ".claude-host"),
+        CUSTOM_VARIABLE: "shared-value",
+      };
+      const resolved = yield* mergeClaudeProcessEnvironment(
+        { homePath, enabled: true },
+        environment,
+        host,
+      ).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Platform, windows ? "win32" : "linux"),
+      );
+      expect(resolved[tokenName]).toBe(expectedToken);
+      expect(resolved.CUSTOM_VARIABLE).toBe("shared-value");
+      expect(host[tokenName]).toBe("synthetic-host-token");
+    }),
+  );
+
   it.effect(
     "drops the launching Claude session and Electron's run-as-Node flag, and labels processes t3-code unless overridden, without reading settings while turned off",
     () =>
