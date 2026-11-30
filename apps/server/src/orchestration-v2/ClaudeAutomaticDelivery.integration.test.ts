@@ -1,3 +1,4 @@
+import { expect } from "vite-plus/test";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -789,7 +790,7 @@ const backgroundTaskNotification = (taskId: string) =>
     session_id: sessionId,
   });
 
-const wakeAssistant = (uuid: string) =>
+const wakeAssistant = (uuid: string, model = modelSelection.model) =>
   frame({
     type: "assistant",
     uuid,
@@ -799,7 +800,7 @@ const wakeAssistant = (uuid: string) =>
       id: `msg-${uuid}`,
       role: "assistant",
       type: "message",
-      model: modelSelection.model,
+      model,
       content: [{ type: "text", text: `Background build finished (${uuid}).` }],
       stop_reason: null,
       stop_sequence: null,
@@ -1375,15 +1376,18 @@ it.effect.each([
 // empty roster level can come before or after the stop notification.
 const exitWhileIdle = (options: {
   readonly awaited: boolean;
-  readonly signal: "SIGKILL" | "SIGTERM" | "SIGTERM-roster-first";
+  readonly outcome: "SIGKILL" | "SIGTERM" | "SIGTERM-roster-first" | "completed";
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { awaited, signal } = options;
+      const { awaited, outcome } = options;
       const cwd = yield* checkpointWorkspace("claude-idle-exit-awaited-task");
       const processes: Array<Queue.Queue<SDKMessage, Cause.Done>> = [];
       const offers: SDKUserMessage[] = [];
       const taskId = "b8sleep180";
+      let liveModel = modelSelection.model;
+      const applyStarted = yield* Deferred.make<boolean>();
+      const allowApply = yield* Deferred.make<void>();
       const registry = Layer.unwrap(
         Effect.gen(function* () {
           const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
@@ -1406,7 +1410,12 @@ const exitWhileIdle = (options: {
                     messages: Stream.fromQueue(sdkMessages),
                     offer: (message: SDKUserMessage) =>
                       Effect.sync(() => void offers.push(message)),
-                    setModel: () => Effect.void,
+                    setModel: (model) =>
+                      Effect.gen(function* () {
+                        yield* Deferred.succeed(applyStarted, true);
+                        yield* Deferred.await(allowApply);
+                        liveModel = model ?? modelSelection.model;
+                      }),
                     applyFlagSettings: () => Effect.void,
                     setPermissionMode: () => Effect.void,
                     renameSession: () => Effect.void,
@@ -1493,6 +1502,9 @@ const exitWhileIdle = (options: {
           }),
         );
         yield* Fiber.join(rostered);
+        if (outcome === "completed") {
+          yield* Queue.offer(firstProcess, backgroundTaskStarted(taskId));
+        }
         if (awaited) {
           const records = yield* orchestrator.getThreadRecords(threadId, ["providerThreads"]);
           const providerThread = records.providerThreads[0]!;
@@ -1528,11 +1540,52 @@ const exitWhileIdle = (options: {
           [[taskId, awaited ? true : undefined]],
         );
 
+        if (outcome === "completed") {
+          const selectedModel = "claude-opus-5-5";
+          const command = orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make("change-before-wake"),
+            threadId,
+            modelSelection: { ...modelSelection, model: selectedModel },
+          });
+          const changing = yield* Effect.forkScoped(
+            command.pipe(Effect.tap(() => Deferred.succeed(applyStarted, false))),
+          );
+          const waitedForApply = (yield* Deferred.await(applyStarted)) && !changing.pollUnsafe();
+          const shell = yield* orchestrator.getThreadShell(threadId);
+          if (waitedForApply) assert.equal(shell?.liveModelSelectionUpdate?.status, "pending");
+          yield* Deferred.succeed(allowApply, undefined);
+          yield* Fiber.join(changing);
+
+          const created = yield* watch(
+            (event) => event.type === "run.created" && event.payload.id !== firstRun.id,
+          );
+          // The SDK begins its own request when the job finishes, using its current model.
+          yield* Queue.offerAll(firstProcess, [
+            backgroundTaskNotification(taskId),
+            wakeAssistant("wake-reply", liveModel),
+          ]);
+          yield* Fiber.join(created);
+          yield* worker.drain();
+          const answered = yield* watch(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id !== firstRun.id &&
+              event.payload.status === "completed",
+          );
+          yield* Queue.offer(firstProcess, result("wake-result", false));
+          yield* Fiber.join(answered);
+          const wake = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.at(-1);
+          expect(wake?.model).toBe(selectedModel);
+          expect(waitedForApply).toBe(true);
+          return;
+        }
+
         const recorded = yield* watch((event) => event.type === "run.background-work-cancelled");
         const woken = yield* watch(
           (event) => event.type === "run.updated" && event.payload.id !== firstRun.id,
         );
-        if (signal !== "SIGKILL") {
+        if (outcome !== "SIGKILL") {
           const notification = frame({
             type: "system",
             subtype: "task_notification",
@@ -1560,7 +1613,7 @@ const exitWhileIdle = (options: {
           });
           yield* Queue.offerAll(
             firstProcess,
-            signal === "SIGTERM"
+            outcome === "SIGTERM"
               ? [notification, killed, emptyRoster]
               : [emptyRoster, notification, killed],
           );
@@ -1608,7 +1661,7 @@ const exitWhileIdle = (options: {
           ProviderReplayHarness.layerWithRegistry(
             { name: "claude-idle-exit-awaited-task" },
             registry,
-            { runEffectWorker: false, runContinuationWorker: true },
+            { runEffectWorker: outcome === "completed", runContinuationWorker: true },
           ),
         ),
       );
@@ -1625,17 +1678,21 @@ const exitWhileIdle = (options: {
   );
 
 it.effect("wakes the agent when Claude's process exits while it awaits background work", () =>
-  exitWhileIdle({ awaited: true, signal: "SIGKILL" }),
+  exitWhileIdle({ awaited: true, outcome: "SIGKILL" }),
 );
 
 it.effect("wakes the agent when Claude stops awaited background work before exiting", () =>
-  exitWhileIdle({ awaited: true, signal: "SIGTERM" }),
+  exitWhileIdle({ awaited: true, outcome: "SIGTERM" }),
 );
 
 it.effect("wakes the agent when Claude empties its roster before stopping awaited work", () =>
-  exitWhileIdle({ awaited: true, signal: "SIGTERM-roster-first" }),
+  exitWhileIdle({ awaited: true, outcome: "SIGTERM-roster-first" }),
 );
 
 it.effect("records but does not wake for an unawaited shell lost when Claude's process exits", () =>
-  exitWhileIdle({ awaited: false, signal: "SIGKILL" }),
+  exitWhileIdle({ awaited: false, outcome: "SIGKILL" }),
+);
+
+it.effect("uses a model selected while Claude is idle for the next background wake", () =>
+  exitWhileIdle({ awaited: true, outcome: "completed" }),
 );
