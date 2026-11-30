@@ -276,7 +276,7 @@ export function kinPhoneSettingsRows(input: {
 
 /** Where the phone says what moved off it, written once so web and phone can both show it. */
 export const KIN_SET_UP_ON_COMPUTER = {
-  line: "Connections, memory, deal stages, the daily limit, brand and templates, and an agent's character and model are set up in Kin on your computer.",
+  line: "Connections, memory, the daily limit, brand and templates, and an agent's character and model are set up in Kin on your computer.",
   agents:
     "The model new agents start on, and agents on other providers, are set up in Kin on your computer.",
   checkInAdd:

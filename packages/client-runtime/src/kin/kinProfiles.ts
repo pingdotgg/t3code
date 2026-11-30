@@ -245,7 +245,7 @@ export const KIN_QUIET_NOTIFICATIONS = {
   title: "Quiet hours",
   arrive: "Notifications arrive without sound and wait for you.",
   answers: "Let replies to my questions ring",
-  answersDetail: "For questions you asked during quiet hours or up to three hours before.",
+  answersDetail: "A reply still rings if you asked during quiet hours or up to three hours before.",
   failed: "Couldn't save that.",
 } as const;
 
