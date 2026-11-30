@@ -76,6 +76,7 @@ import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { PipelineCoordinatorRouteScreen } from "./features/threads/PipelineCoordinatorSheet";
 import { PipelineFeedbackSheet } from "./features/threads/PipelineFeedbackSheet";
+import { PipelineRunSheet } from "./features/threads/PipelineRunSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
 import {
@@ -877,6 +878,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     PipelineFeedback: createNativeStackScreen({
       screen: PipelineFeedbackSheet,
       options: sheetRoute({ detent: 0.7 }),
+    }),
+    PipelineRun: createNativeStackScreen({
+      screen: PipelineRunSheet,
+      options: sheetRoute({ detent: 0.9 }),
     }),
     GitOverview: createNativeStackScreen({
       screen: GitOverviewSheet,
