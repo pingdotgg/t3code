@@ -2463,7 +2463,27 @@ describe("CursorAdapterV2", () => {
     ),
   );
 
-  it.effect("keeps the last 256 KiB of streamed shell output when the result carries none", () =>
+  const asciiShellChunks = Array.from(
+    { length: 3000 },
+    (_, index) => `${index}`.padEnd(255, ".") + "\n",
+  );
+  it.effect.each([
+    {
+      name: "keeps the last 256 KiB of streamed shell output when the result carries none",
+      chunks: asciiShellChunks,
+      expected: asciiShellChunks.join("").slice(-256 * 1024),
+    },
+    {
+      name: "drops a split emoji at the start of the retained shell output",
+      chunks: ["😀" + "a".repeat(256 * 1024 - 1)],
+      expected: "a".repeat(256 * 1024 - 1),
+    },
+    {
+      name: "drops a split emoji when compacting streamed shell output",
+      chunks: ["x".repeat(256 * 1024) + "😀" + "a".repeat(256 * 1024 - 1)],
+      expected: "a".repeat(256 * 1024 - 1),
+    },
+  ])("$name", ({ chunks, expected }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-shell-" });
@@ -2475,7 +2495,6 @@ describe("CursorAdapterV2", () => {
         interactionMode: "default",
         cwd: workspace,
       });
-      const chunks = Array.from({ length: 3000 }, (_, index) => `${index}`.padEnd(255, ".") + "\n");
       const shell = {
         type: "shell" as const,
         args: { command: "yes", workingDirectory: workspace },
@@ -2605,7 +2624,7 @@ describe("CursorAdapterV2", () => {
             : [],
         )
         .at(-1);
-      assert.equal(output, chunks.join("").slice(-256 * 1024));
+      assert.equal(output, expected);
     }).pipe(
       Effect.scoped,
       Effect.provide(
