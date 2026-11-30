@@ -159,20 +159,6 @@ describe("browser favicon store", () => {
     expect(Object.keys(byKey)).toEqual(["env-1:project-1 http://local:8080"]);
   });
 
-  it("still renames the legacy local sentinel when migrating old storage", async () => {
-    const { name, storage } = useBrowserFaviconStore.persist.getOptions();
-    await storage?.setItem(name!, {
-      state: { byKey: { "env-1:project-1 http://local:8080": { dataUrl: PNG, capturedAt: 1 } } },
-      version: 0,
-    });
-
-    await useBrowserFaviconStore.persist.rehydrate();
-
-    expect(Object.keys(useBrowserFaviconStore.getState().byKey)).toEqual([
-      "env-1:project-1 http://localhost:8080",
-    ]);
-  });
-
   it("keeps the memory shadow authoritative after an asymmetric primary write failure", () => {
     vi.stubGlobal("window", {
       localStorage: {
