@@ -70,6 +70,7 @@ const withFakeSystemd = <A, E>(
     liveOwner = false,
     noBinSh = false,
     noScopes = false,
+    relativePath = false,
   }: {
     readonly oomPolicy?: boolean;
     readonly stopFails?: boolean;
@@ -77,6 +78,7 @@ const withFakeSystemd = <A, E>(
     readonly liveOwner?: boolean;
     readonly noBinSh?: boolean;
     readonly noScopes?: boolean;
+    readonly relativePath?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -85,6 +87,7 @@ const withFakeSystemd = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
+    const searchPath = relativePath ? NodePath.relative(process.cwd(), bin) : bin;
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
@@ -136,7 +139,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(
         HostProcess.Environment,
-        noScopes ? { PATH: bin } : { PATH: bin, XDG_RUNTIME_DIR: "/run/user/1" },
+        noScopes ? { PATH: searchPath } : { PATH: searchPath, XDG_RUNTIME_DIR: "/run/user/1" },
       ),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
@@ -146,6 +149,8 @@ const withFakeSystemd = <A, E>(
           path === "/proc/meminfo"
             ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
             : fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding),
+        readDirectory: (path, options) =>
+          fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
@@ -217,20 +222,20 @@ describe("AgentScope service", () => {
         scope.wrap({ command: "agent", args: [], name: "t" }),
       );
       expect(withScopes.command).toBe("/bin/sh");
-      const scoped = yield* withFakeSystemd(
-        ({ scope }) => scope.wrap({ command: "agent", args: [], name: "t" }),
-        { noBinSh: true },
-      );
-      const unscoped = yield* withFakeSystemd(
-        ({ scope }) => scope.wrap({ command: "agent", args: [], name: "t" }),
-        { noBinSh: true, noScopes: true },
-      );
-      for (const launch of [scoped, unscoped]) {
-        expect(NodePath.basename(launch.command)).toBe("sh");
-        expect(launch.command).not.toBe("/bin/sh");
-        expect(NodePath.basename(String(launch.args.at(-1)))).toBe("agent");
+      for (const noScopes of [false, true]) {
+        for (const relativePath of [false, true]) {
+          const launch = yield* withFakeSystemd(
+            ({ scope }) => scope.wrap({ command: "agent", args: [], name: "t" }),
+            { noBinSh: true, noScopes, relativePath },
+          );
+          expect(NodePath.basename(launch.command)).toBe("sh");
+          expect(launch.command).not.toBe("/bin/sh");
+          expect(NodePath.isAbsolute(launch.command)).toBe(true);
+          expect(launch.shell).toBe(launch.command);
+          expect(NodePath.basename(String(launch.args.at(-1)))).toBe("agent");
+          if (noScopes) expect(launch.args).not.toContain("--scope");
+        }
       }
-      expect(unscoped.args).not.toContain("--scope");
     }),
   );
 
@@ -342,6 +347,37 @@ describe("AgentScope service", () => {
           }),
         { oomPolicy },
       ),
+  );
+
+  it.effect("reports each live agent scope's cgroup with the thread that owns it", () =>
+    withFakeSystemd(({ scope, units, cgroupRoot, stateDir }) =>
+      Effect.gen(function* () {
+        expect(yield* scope.controlGroups).toBeUndefined();
+        units.set("app-t3code-agents.slice", {
+          activeState: "active",
+          result: "success",
+          controlGroup: "/agents",
+        });
+        const agent = yield* scope.wrap({
+          command: "agent",
+          args: [],
+          name: "claude",
+          threadId: "a",
+        });
+        const codex = yield* launchCodex(scope, "b");
+        const owned = NodePath.join("/agents", ownedAgentSlice(stateDir));
+        for (const unit of [unitOf(agent), unitOf(codex)]) {
+          NodeFS.mkdirSync(NodePath.join(cgroupRoot, owned, unit), { recursive: true });
+        }
+
+        const groups = yield* scope.controlGroups;
+        expect(groups?.slice).toBe("/agents");
+        expect(groups?.scopes.toSorted((a, b) => a.agent.localeCompare(b.agent))).toEqual([
+          { path: NodePath.join(owned, unitOf(agent)), threadId: "a", agent: "claude" },
+          { path: NodePath.join(owned, unitOf(codex)), threadId: undefined, agent: "codex" },
+        ]);
+      }),
+    ),
   );
 
   it.effect("keeps a running scope while hundreds of other threads launch", () =>
