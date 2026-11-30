@@ -29,6 +29,8 @@ export function providerDimensions(
 }
 
 const DATED_SNAPSHOT = /-\d{8}$/u;
+// Some agents report the model they ran with the effort level appended, as in `gemini-4-neon-low`.
+const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/u;
 
 const MANIFEST_LABELS: ReadonlyMap<string, string> = new Map(
   Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) =>
@@ -73,7 +75,12 @@ export function modelLabel(
 
 function catalogSlug(providers: ReadonlyArray<ServerProvider>, model: string) {
   const leaf = model.slice(model.lastIndexOf("/") + 1);
-  const candidates = [model, leaf, leaf.replace(DATED_SNAPSHOT, "")];
+  const candidates = [
+    model,
+    leaf,
+    leaf.replace(DATED_SNAPSHOT, ""),
+    leaf.replace(EFFORT_SUFFIX, ""),
+  ];
   for (const candidate of candidates) {
     const label = MANIFEST_LABELS.get(candidate);
     if (label !== undefined) return label;
@@ -199,24 +206,28 @@ export function handoffSettings(tool: string, args: unknown, result: unknown): F
 
 const ERROR_CODE_SHAPE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
-/** Outcome of a tool call, with the stable failure code when the call failed. */
+/**
+ * Outcome of a tool call, with the stable failure code when the call failed. `declared` is the
+ * code its handler failed with: the result of a declared failure carries only the message.
+ */
 export function toolOutcome(
   result:
     | { readonly isError?: boolean | undefined; readonly structuredContent?: unknown }
     | undefined,
+  declared?: string,
 ) {
-  if (result === undefined) return { outcome: "error", errorCode: "exception" };
+  // Codes and tags are identifiers; anything else may be a message or a value, which stays in
+  // local traces rather than analytics.
+  const closed = (code: string | undefined, fallback: string) =>
+    code !== undefined && ERROR_CODE_SHAPE.test(code) ? code : fallback;
+  if (result === undefined) return { outcome: "error", errorCode: closed(declared, "exception") };
   const content = asFields(result.structuredContent);
-  // T3 tool failures are declared errors whose structured content carries a
-  // closed `code`; the MCP layer does not always set isError for them.
-  const code = stringField(content, "code") ?? stringField(asFields(content.error), "_tag");
+  // Results built by hand carry a closed `code` or an error tag in their structured content; the
+  // MCP layer does not always set isError for them. The handler's own code is the more exact.
+  const code =
+    stringField(content, "code") ?? declared ?? stringField(asFields(content.error), "_tag");
   if (result.isError === true || (content._tag !== undefined && code !== undefined)) {
-    // Codes and tags are identifiers; anything else may be a message or a value, which stays in
-    // local traces rather than analytics.
-    return {
-      outcome: "error",
-      errorCode: code !== undefined && ERROR_CODE_SHAPE.test(code) ? code : "unknown",
-    };
+    return { outcome: "error", errorCode: closed(code, "unknown") };
   }
   return { outcome: "ok" };
 }
