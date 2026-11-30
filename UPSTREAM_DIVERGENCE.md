@@ -20,6 +20,14 @@ already made, and so anyone reading the fork understands how it diverges.
   sync. We are not investing in the mobile app on this fork: mobile changes are not tested, fixed,
   or maintained here, and resolving a sync never waits on mobile. (Policy updated 2026-10-06 at the
   user's direction; previously "do not pull".)
+- **Telemetry is opt-in (2026-11-30).** Upstream sends product analytics (PostHog via
+  `ingest.t3.codes`) and relay traces (Axiom) unless `T3CODE_TELEMETRY_ENABLED=false`. The fork
+  flips both defaults off: `TelemetryEnvConfig` and the desktop-consent path in
+  `apps/server/src/telemetry/AnalyticsService.ts`, and `isRelayTracingEnabled` in
+  `packages/shared/src/otelEnvironment.ts` (which also gates the desktop renderer and the
+  server's published relay-tracing config). Only `T3CODE_TELEMETRY_ENABLED=true` turns them on.
+  At every sync, re-check those two files keep `false` / `=== true`, and grep upstream's diff for
+  any new `T3CODE_TELEMETRY_ENABLED` default or a new analytics/trace sender.
 
 ---
 
