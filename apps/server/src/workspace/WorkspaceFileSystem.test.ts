@@ -158,6 +158,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* writeTextFile(cwd, "run-env-split-string", envSplitStringScript);
         const envUnsetScript = "#!/usr/bin/env -u FOO node\nconsole.log('hello')\n";
         yield* writeTextFile(cwd, "run-env-unset", envUnsetScript);
+        const envGroupedUnsetScript =
+          "#!/usr/bin/env -S -iu PYTHONPATH node\nconsole.log('hello')\n";
+        yield* writeTextFile(cwd, "run-env-grouped-unset", envGroupedUnsetScript);
         const image = path.join(cwd, "image");
         yield* fs.writeFile(
           image,
@@ -175,6 +178,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               path.join(cwd, "run-env-node"),
               path.join(cwd, "run-env-split-string"),
               path.join(cwd, "run-env-unset"),
+              path.join(cwd, "run-env-grouped-unset"),
               image,
               archive,
             ],
@@ -185,28 +189,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           { kind: "file", byteLength: envNodeScript.length, mimeType: "text/javascript" },
           { kind: "file", byteLength: envSplitStringScript.length, mimeType: "text/javascript" },
           { kind: "file", byteLength: envUnsetScript.length, mimeType: "text/javascript" },
+          { kind: "file", byteLength: envGroupedUnsetScript.length, mimeType: "text/javascript" },
           { kind: "file", byteLength: 8, mimeType: "image/png" },
           { kind: "file", byteLength: 22, mimeType: "application/zip" },
-        ]);
-      }),
-    );
-
-    it.effect("skips the unset name after a grouped env -iu option", () =>
-      Effect.gen(function* () {
-        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        const groupedScript = "#!/usr/bin/env -S -iu PYTHONPATH python3\nprint(42)\n";
-        yield* writeTextFile(cwd, "run-grouped", groupedScript);
-        const ungroupedScript = "#!/usr/bin/env -S -i -u PYTHONPATH python3\nprint(42)\n";
-        yield* writeTextFile(cwd, "run-ungrouped", ungroupedScript);
-        expect(
-          (yield* service.getMetadata({
-            paths: [path.join(cwd, "run-grouped"), path.join(cwd, "run-ungrouped")],
-          })).entries,
-        ).toEqual([
-          { kind: "file", byteLength: groupedScript.length, mimeType: "text/x-python" },
-          { kind: "file", byteLength: ungroupedScript.length, mimeType: "text/x-python" },
         ]);
       }),
     );
