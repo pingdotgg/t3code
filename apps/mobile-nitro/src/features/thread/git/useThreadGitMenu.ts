@@ -1,0 +1,298 @@
+import { useAtomValue } from "@effect/atom-react";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
+import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
+import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
+import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { msg } from "gt-i18n";
+import { useRef } from "react";
+import type { StackNavigationProp } from "react-nitro-navigation";
+
+import { m as mNow, type MessageResolver, useMessages } from "../../../i18n/messages.ts";
+import type { DetailRoutes } from "../../../routes.ts";
+import { commandError } from "../../../state/forge.ts";
+import { appAtomRegistry } from "../../../state/registry.ts";
+import {
+  environmentThreadShells,
+  projectAtomOrNone,
+  threadEnvironment,
+} from "../../../state/threads.ts";
+import type { MenuItem } from "../../../ui/NavigationBar.tsx";
+import { showAlert } from "../../../ui/uikit.ts";
+import {
+  openExistingPullRequest,
+  pullThreadBranch,
+  runThreadGitActionWithPrompt,
+  termKind,
+  useThreadGit,
+} from "./threadGit.ts";
+
+/** apps/mobile's compactMenuBranchLabel: long branch names keep their start and end. */
+export function compactBranchLabel(value: string, maxLength = 24): string {
+  if (value.length <= maxLength) return value;
+  const headLength = Math.ceil((maxLength - 1) / 2);
+  const tailStart = value.length - Math.floor((maxLength - 1) / 2);
+  const headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
+  const tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
+  return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
+}
+
+function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
+  if (status === null) return resolve(msg("Checking status"));
+  if (!status.isRepo) return resolve(msg("Not a repo"));
+  const parts: string[] = [];
+  if (status.hasWorkingTreeChanges) {
+    parts.push(
+      resolve(
+        msg("{count, plural, one {{count} changed} other {{count} changed}}", {
+          count: status.workingTree.files.length,
+        }),
+      ),
+    );
+  } else if (status.aheadCount === 0 && status.behindCount === 0) {
+    parts.push(resolve(msg("Clean", { $context: "git working tree has no changes" })));
+  }
+  if (status.aheadCount > 0)
+    parts.push(
+      resolve(
+        msg("{count, plural, one {{count} ahead} other {{count} ahead}}", {
+          count: status.aheadCount,
+        }),
+      ),
+    );
+  if (status.behindCount > 0)
+    parts.push(
+      resolve(
+        msg("{count, plural, one {{count} behind} other {{count} behind}}", {
+          count: status.behindCount,
+        }),
+      ),
+    );
+  if (status.pr?.state === "open") {
+    const { shortLabel } = sourceControlClients.get(
+      status.sourceControlProvider?.kind,
+    ).changeRequest;
+    parts.push(`${shortLabel} #${status.pr.number}`);
+  }
+  return parts.join(" · ");
+}
+
+/** apps/mobile's GitOverview status line: changes, ahead/behind and the open PR. */
+export function statusSummary(status: VcsStatusResult | null, resolve: MessageResolver): string {
+  if (status === null) return resolve(msg("Loading branch status\u2026"));
+  if (!status.isRepo) return resolve(msg("Not a git repository"));
+  const parts = [
+    status.hasWorkingTreeChanges
+      ? resolve(
+          msg("{count, plural, one {{count} file changed} other {{count} files changed}}", {
+            count: status.workingTree.files.length,
+          }),
+        )
+      : resolve(msg("Clean", { $context: "git working tree has no changes" })),
+  ];
+  if (status.aheadCount > 0)
+    parts.push(
+      resolve(
+        msg("{count, plural, one {{count} ahead} other {{count} ahead}}", {
+          count: status.aheadCount,
+        }),
+      ),
+    );
+  if (status.behindCount > 0)
+    parts.push(
+      resolve(
+        msg("{count, plural, one {{count} behind} other {{count} behind}}", {
+          count: status.behindCount,
+        }),
+      ),
+    );
+  if (status.pr?.state === "open") {
+    parts.push(
+      resolve(
+        msg(
+          "{term, select, mr {MR #{number} open} cr {change request #{number} open} other {PR #{number} open}}",
+          { term: termKind(status), number: status.pr.number },
+        ),
+      ),
+    );
+  }
+  return parts.join(" · ");
+}
+
+function quickActionIcon(kind: string, action: string | undefined): string {
+  if (kind === "run_pull") return "arrow.down.circle";
+  if (kind === "run_action" && action === "commit") return "checkmark.circle";
+  if (kind === "run_action" && (action === "push" || action === "commit_push"))
+    return "arrow.up.circle";
+  return "arrow.up.right.circle";
+}
+
+/**
+ * apps/mobile's thread git menu (useThreadGitMenuDefinition): branch and status, the quick
+ * action, Review changes, Merge back for forks, and More for the git overview.
+ */
+export function useThreadGitMenu(input: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projection: ThreadStructure | null;
+  readonly navigation: StackNavigationProp<DetailRoutes>;
+}): {
+  readonly title: string;
+  readonly items: ReadonlyArray<MenuItem>;
+  readonly busy: string | null;
+} {
+  const { threadRef, projection, navigation } = input;
+  const m = useMessages();
+  const git = useThreadGit(threadRef);
+  const { status, target, shell } = git;
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
+  const busy = git.operationLabel !== null;
+  const isRepo = status?.isRepo ?? true;
+  const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
+  // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
+  const repositoriesOnly = !isRepo && tracksRepositories;
+
+  const quickAction = (() => {
+    if (!isRepo) {
+      return {
+        label: m(msg("Git unavailable")),
+        disabled: true,
+        kind: "show_hint" as const,
+        hint: m(msg("This workspace is not a git repository.")),
+      };
+    }
+    const action = resolveQuickAction(
+      status,
+      busy,
+      status?.isDefaultRef ?? false,
+      status?.hasPrimaryRemote ?? false,
+      m,
+    );
+    return !git.canWrite && (action.kind === "run_pull" || action.kind === "run_action")
+      ? { ...action, disabled: true, hint: m(msg("This connection cannot change source control.")) }
+      : action;
+  })();
+
+  const runQuickAction = () => {
+    if (quickAction.disabled || target === null) return;
+    if (quickAction.kind === "open_pr") openExistingPullRequest(navigation, target, status);
+    else if (quickAction.kind === "run_pull") void pullThreadBranch(target);
+    else if (quickAction.kind === "run_action" && quickAction.action)
+      void runThreadGitActionWithPrompt(
+        navigation,
+        { target, status, canWrite: git.canWrite, canChangeBranch: git.canChangeBranch },
+        { action: quickAction.action },
+      );
+  };
+
+  const mergeBackTarget = resolveMergeBackTargetThreadId(projection);
+  const mergeBackRun = projection === null ? null : resolveLatestMergeBackRun(projection);
+  const mergingBack = useRef(false);
+  const mergeBack = async () => {
+    if (mergingBack.current || mergeBackTarget === null || mergeBackRun === null) return;
+    mergingBack.current = true;
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.mergeBack,
+      {
+        environmentId: threadRef.environmentId,
+        input: {
+          sourceThreadId: threadRef.threadId,
+          targetThreadId: mergeBackTarget,
+          runId: mergeBackRun.id,
+          creationSource: "mobile",
+        },
+      },
+      { reportFailure: false },
+    );
+    mergingBack.current = false;
+    const failure = commandError(result);
+    if (failure !== null) {
+      void showAlert(mNow(msg("Couldn't merge back")), failure);
+      return;
+    }
+    const targetShell = appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom({
+        environmentId: threadRef.environmentId,
+        threadId: mergeBackTarget,
+      }),
+    );
+    navigation.replace("Thread", {
+      environmentId: threadRef.environmentId,
+      threadId: mergeBackTarget,
+      title: targetShell?.title ?? mNow(msg("Thread")),
+      subtitle: project?.title ?? "",
+    });
+  };
+
+  const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
+  const items: MenuItem[] = [
+    ...(repositoriesOnly
+      ? // A worktree thread of such a folder still has a branch: its repositories are on it.
+        shell?.branch == null
+        ? []
+        : [
+            {
+              id: "git-status",
+              title: compactBranchLabel(shell.branch),
+              icon: "point.topleft.down.curvedto.point.bottomright.up",
+              disabled: true,
+              subtitle: m(msg("Repository worktrees")),
+              onPress: () => {},
+            },
+          ]
+      : [
+          {
+            id: "git-status",
+            title: compactBranchLabel(branchLabel),
+            icon: "point.topleft.down.curvedto.point.bottomright.up",
+            disabled: true,
+            subtitle: compactStatus(status, m),
+            onPress: () => {},
+          },
+          {
+            id: "git-quick-action",
+            title: quickAction.label,
+            icon: quickActionIcon(quickAction.kind, quickAction.action),
+            disabled: quickAction.disabled,
+            ...(quickAction.disabled
+              ? { subtitle: quickAction.hint ?? m(msg("This action is unavailable.")) }
+              : {}),
+            onPress: runQuickAction,
+          },
+        ]),
+    {
+      id: "git-review",
+      title: m(msg("Review changes")),
+      icon: "text.bubble",
+      disabled: !(isRepo || repositoriesOnly),
+      subtitle: repositoriesOnly ? m(msg("Turn diffs")) : m(msg("Turn diffs and worktree changes")),
+      onPress: () => navigation.push("ThreadReview", threadRef),
+    },
+    ...(mergeBackTarget !== null && mergeBackRun !== null
+      ? [
+          {
+            id: "git-merge-back",
+            title: m(msg("Merge back to source")),
+            icon: "arrow.triangle.merge",
+            subtitle: m(msg("Bring this thread's latest turn into its source")),
+            onPress: () => void mergeBack(),
+          },
+        ]
+      : []),
+    {
+      id: "git-more",
+      title: m(msg("More", { $context: "menu item that opens more git actions" })),
+      icon: "ellipsis",
+      subtitle: repositoriesOnly
+        ? m(msg("Repositories"))
+        : tracksRepositories
+          ? m(msg("Commit, branches, repositories"))
+          : m(msg("Commit, files, branches")),
+      onPress: () => navigation.push("GitOverview", threadRef),
+    },
+  ];
+  return { title: m(msg("Git controls")), items, busy: git.operationLabel };
+}

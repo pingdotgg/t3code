@@ -1,0 +1,73 @@
+import { T3Voice } from "app-t3voice";
+import { Atom } from "effect/reactivity";
+import { Appearance } from "react-nitro-renderer";
+
+import { applyLanguage } from "../i18n/messages.ts";
+import { t3Platform } from "../platform/native.ts";
+import {
+  decodePreferences,
+  DEFAULT_PREFERENCES,
+  encodePreferences,
+  type Preferences,
+} from "./preferences.logic.ts";
+import { appAtomRegistry } from "./registry.ts";
+
+/**
+ * The RN app keeps these in its own SQLite store, not in client-runtime, so the trial keeps them as
+ * a file beside its environment caches. Clearing client storage leaves it alone.
+ */
+const PREFERENCES_FILE = "preferences.json";
+
+export const preferencesAtom = Atom.make<Preferences>(DEFAULT_PREFERENCES).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:preferences"),
+);
+
+/** The device's languages in preference order, for the "system" language setting. */
+function systemLocales(): ReadonlyArray<string> {
+  const locales: string[] = [];
+  try {
+    locales.push(...new T3Voice().preferredLocales());
+  } catch {}
+  // Android's T3Voice lists none; Hermes reports the device locale.
+  try {
+    locales.push(Intl.DateTimeFormat().resolvedOptions().locale);
+  } catch {}
+  return locales;
+}
+
+let loaded: Promise<void> | undefined;
+let writes: Promise<void> = Promise.resolve();
+let changedBeforeLoad = false;
+
+/** Reads the saved preferences and applies the theme. Call once at app start. */
+export function loadPreferences(): Promise<void> {
+  loaded ??= t3Platform()
+    .readCacheFile(PREFERENCES_FILE)
+    .catch(() => undefined)
+    .then((raw) => {
+      if (changedBeforeLoad) return;
+      const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+      if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
+      Appearance.setColorScheme(preferences.theme);
+      void applyLanguage(preferences.language, systemLocales());
+    });
+  return loaded;
+}
+
+export function readPreferences(): Preferences {
+  return appAtomRegistry.get(preferencesAtom);
+}
+
+/** Applies `patch` now and writes the file after any earlier save. */
+export function savePreferences(patch: Partial<Preferences>): Promise<void> {
+  changedBeforeLoad = true;
+  const next = { ...readPreferences(), ...patch };
+  appAtomRegistry.set(preferencesAtom, next);
+  if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
+  if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
+  writes = writes
+    .catch(() => undefined)
+    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+  return writes;
+}

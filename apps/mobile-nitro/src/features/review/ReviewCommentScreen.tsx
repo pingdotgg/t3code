@@ -1,0 +1,161 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  getReviewUnifiedLineNumber,
+  getSelectedReviewCommentLines,
+} from "@t3tools/shared/reviewCommentFormat";
+import { msg } from "gt-i18n";
+import { useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
+
+import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { addReviewComment } from "../../state/reviewComments.ts";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { alert, dismissKeyboard } from "../../ui/uikit.ts";
+import { ListMessage } from "../forge/ForgeUI.tsx";
+import { PrimaryButton } from "../pull-requests/PullRequestUI.tsx";
+import { createNativeReviewDiffTheme } from "./nativeReviewDiffAdapter.ts";
+import {
+  EMPTY_REVIEW_COMMENT_SELECTION,
+  reviewCommentSelectionAtom,
+} from "./reviewCommentSelection.ts";
+
+const PREVIEW_MAX_LINES = 8;
+
+/**
+ * apps/mobile's ReviewCommentComposerSheet: the selected lines and a comment, added to the
+ * thread's next message. Image attachments are not ported.
+ */
+export function ReviewCommentScreen() {
+  const m = useMessages();
+  const theme = useTheme();
+  const dark = theme.appearance === "dark";
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
+  const target = useAtomValue(reviewCommentSelectionAtom).target;
+  const [comment, setComment] = useState("");
+  const diffTheme = createNativeReviewDiffTheme(theme, dark);
+
+  if (target === null) {
+    return (
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar title={{ text: m(msg("Add comment")) }} />
+        <ListMessage
+          icon="text.bubble"
+          title={m(msg("No selection"))}
+          detail={m(msg("Select a diff line or range first."))}
+        />
+      </View>
+    );
+  }
+
+  const lines = getSelectedReviewCommentLines(target);
+  const first = lines[0] === undefined ? null : getReviewUnifiedLineNumber(lines[0]);
+  const last = lines.at(-1) === undefined ? null : getReviewUnifiedLineNumber(lines.at(-1)!);
+  const selectionLabel =
+    lines.length === 1
+      ? first !== null
+        ? m(msg("Line {line}", { line: first }))
+        : m(msg("File comment"))
+      : first !== null && last !== null && first < last
+        ? m(msg("Lines {first}-{last}", { first, last }))
+        : m(
+            msg("{count, plural, one {{count} lines selected} other {{count} lines selected}}", {
+              count: lines.length,
+            }),
+          );
+  const canSubmit = comment.trim().length > 0;
+
+  const submit = () => {
+    if (!canSubmit) return;
+    dismissKeyboard();
+    if (!addReviewComment(params, target, comment)) {
+      alert(
+        m(msg("Too many context items")),
+        m(msg("Remove some context from the draft and try again.")),
+      );
+      return;
+    }
+    appAtomRegistry.set(reviewCommentSelectionAtom, EMPTY_REVIEW_COMMENT_SELECTION);
+    navigation.goBack();
+  };
+
+  return (
+    <ScrollView style={{ background: theme.screen }}>
+      <NavigationBar title={{ text: m(msg("Add comment")), subtitle: selectionLabel }} />
+      <ScrollViewContent
+        layout={{ paddingTop: 16, paddingBottom: 24, paddingLeft: 16, paddingRight: 16, gap: 12 }}
+      >
+        <Text fontSize={13} color={theme.secondary} numberOfLines={2} layout={{ paddingLeft: 4 }}>
+          {target.filePath}
+        </Text>
+        <View
+          layout={{ overflow: "hidden", paddingTop: 6, paddingBottom: 6 }}
+          style={{ background: diffTheme.background, cornerRadius: 18 }}
+        >
+          {lines.slice(0, PREVIEW_MAX_LINES).map((line) => (
+            <View
+              key={line.id}
+              layout={{ flexDirection: "row", gap: 8, paddingLeft: 10, paddingRight: 10 }}
+              style={
+                line.change === "add"
+                  ? { background: diffTheme.addBackground }
+                  : line.change === "delete"
+                    ? { background: diffTheme.deleteBackground }
+                    : {}
+              }
+            >
+              <Text
+                fontSize={12}
+                color={diffTheme.mutedText}
+                layout={{ width: 36 }}
+                textAlign="end"
+              >
+                {String(getReviewUnifiedLineNumber(line) ?? "")}
+              </Text>
+              <Text fontSize={12} color={diffTheme.text} numberOfLines={1} layout={{ flex: 1 }}>
+                {`${line.change === "add" ? "+" : line.change === "delete" ? "-" : " "} ${line.content}`}
+              </Text>
+            </View>
+          ))}
+          {lines.length > PREVIEW_MAX_LINES ? (
+            <Text
+              fontSize={12}
+              color={diffTheme.mutedText}
+              layout={{ paddingLeft: 54, paddingTop: 4 }}
+            >
+              {m(
+                msg("{count, plural, one {{count} more line} other {{count} more lines}}", {
+                  count: lines.length - PREVIEW_MAX_LINES,
+                }),
+              )}
+            </Text>
+          ) : null}
+        </View>
+        <Text fontSize={12} color={theme.secondary} layout={{ paddingLeft: 16 }}>
+          {m(msg("Comment", { $context: "noun, field label" }))}
+        </Text>
+        <View
+          style={{ background: theme.groupedCard, cornerRadius: 20 }}
+          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
+        >
+          <TextInput
+            multiline
+            defaultValue=""
+            placeholder={m(msg("Leave a comment..."))}
+            onTextChanged={(change) => setComment(change.text)}
+            layout={{ height: undefined, minHeight: 132, maxHeight: 320 }}
+          />
+        </View>
+        <PrimaryButton
+          label={m(msg("Comment", { $context: "verb, submit button" }))}
+          enabled={canSubmit}
+          onPress={submit}
+        />
+      </ScrollViewContent>
+    </ScrollView>
+  );
+}

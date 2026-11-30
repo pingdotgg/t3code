@@ -1,0 +1,231 @@
+import {
+  buildMenuItems,
+  type GitActionMenuItem,
+  getGitActionDisabledReason,
+} from "@t3tools/client-runtime/state/vcs";
+import { msg } from "gt-i18n";
+import { useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { Text, View } from "react-nitro-renderer";
+
+import { useMessages } from "../../../i18n/messages.ts";
+import type { DetailRoutes } from "../../../routes.ts";
+import { GroupedRow, GroupedSection } from "../../../ui/Grouped.tsx";
+import { NavigationBar } from "../../../ui/NavigationBar.tsx";
+import { ScrollPage } from "../../../ui/ScrollPage.tsx";
+import { useTheme } from "../../../ui/theme.ts";
+import { copyText } from "../../../ui/uikit.ts";
+import {
+  openExistingPullRequest,
+  pullThreadBranch,
+  refreshThreadGitStatus,
+  runThreadGitActionWithPrompt,
+  termKind,
+  useThreadGit,
+} from "./threadGit.ts";
+import { statusSummary } from "./useThreadGitMenu.ts";
+
+const ITEM_ICONS: Record<GitActionMenuItem["icon"], string> = {
+  commit: "checkmark.circle",
+  push: "arrow.up.circle",
+  pr: "arrow.up.right.circle",
+};
+
+/** apps/mobile's GitOverviewSheet: commit, push and PR, pull, review, branches, the worktree. */
+export function GitOverviewScreen() {
+  const theme = useTheme();
+  const m = useMessages();
+  const noWrite = m(msg("This connection cannot change source control."));
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["GitOverview"];
+  const [threadRef] = useState(() => ({
+    environmentId: params.environmentId,
+    threadId: params.threadId,
+  }));
+  const git = useThreadGit(threadRef);
+  const { status, target } = git;
+  const busy = git.operationLabel !== null;
+  const isRepo = status?.isRepo ?? true;
+  const [refreshing, setRefreshing] = useState(false);
+
+  const items = (
+    isRepo ? buildMenuItems(status, busy, status?.hasPrimaryRemote ?? false, m) : []
+  ).map((item) => {
+    const blocked = !git.canWrite && item.kind !== "open_pr";
+    return {
+      item: { ...item, disabled: item.disabled || blocked },
+      reason: blocked
+        ? noWrite
+        : getGitActionDisabledReason(
+            {
+              item,
+              gitStatus: status,
+              isBusy: busy,
+              hasOriginRemote: status?.hasPrimaryRemote ?? false,
+            },
+            m,
+          ),
+    };
+  });
+
+  const detail = (item: GitActionMenuItem): string | undefined => {
+    if (status === null) return undefined;
+    if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
+      return m(
+        msg("{count, plural, one {{count} file changed} other {{count} files changed}}", {
+          count: status.workingTree.files.length,
+        }),
+      );
+    }
+    if (item.dialogAction === "push" && status.aheadCount > 0) {
+      return m(
+        msg("{count, plural, one {{count} commit ahead} other {{count} commits ahead}}", {
+          count: status.aheadCount,
+        }),
+      );
+    }
+    if (item.kind === "open_pr" && status.pr?.number != null) {
+      return m(
+        msg(
+          "{term, select, mr {MR #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}} cr {change request #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}} other {PR #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}}}",
+          { term: termKind(status), number: status.pr.number, state: status.pr.state ?? "open" },
+        ),
+      );
+    }
+    return undefined;
+  };
+
+  const press = (item: GitActionMenuItem) => {
+    if (item.disabled || target === null) return;
+    if (item.kind === "open_pr") {
+      openExistingPullRequest(navigation, target, status);
+      return;
+    }
+    if (!git.canWrite) return;
+    if (item.dialogAction === "commit") {
+      navigation.push("GitCommit", threadRef);
+      return;
+    }
+    const action = item.dialogAction === "push" ? "push" : "create_pr";
+    void runThreadGitActionWithPrompt(
+      navigation,
+      { target, status, canWrite: git.canWrite, canChangeBranch: git.canChangeBranch },
+      { action },
+    );
+  };
+
+  const refresh = async () => {
+    if (target === null || refreshing) return;
+    setRefreshing(true);
+    await refreshThreadGitStatus(target);
+    setRefreshing(false);
+  };
+
+  const behind = status?.behindCount ?? 0;
+  const worktreePath = target?.worktreePath ?? null;
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        title={{
+          text: status?.refName ?? git.shell?.branch ?? m(msg("Detached HEAD")),
+          subtitle: git.operationLabel ?? statusSummary(status, m),
+        }}
+        actions={{
+          items: [
+            {
+              id: "refresh",
+              title: m(msg("Refresh repository status")),
+              systemImage: "arrow.clockwise",
+            },
+          ],
+          onSelect: () => void refresh(),
+        }}
+      />
+      <ScrollPage
+        gap={24}
+        paddingTop={16}
+        paddingBottom={24}
+        paddingHorizontal={16}
+        refreshControl={{ refreshing, onRefresh: () => void refresh() }}
+      >
+        {items.length > 0 || behind > 0 ? (
+          <GroupedSection key="actions">
+            {[
+              ...items.map(({ item, reason }) => (
+                <GroupedRow
+                  key={`${item.id}-${item.label}`}
+                  icon={ITEM_ICONS[item.icon]}
+                  title={item.label}
+                  {...((reason ?? detail(item)) === undefined
+                    ? {}
+                    : { subtitle: reason ?? detail(item) })}
+                  disabled={item.disabled}
+                  onPress={() => press(item)}
+                />
+              )),
+              ...(behind > 0
+                ? [
+                    <GroupedRow
+                      key="pull"
+                      icon="arrow.down.circle"
+                      title={m(msg("Pull latest"))}
+                      subtitle={
+                        git.canWrite
+                          ? m(
+                              msg(
+                                "{count, plural, one {{count} commit behind upstream} other {{count} commits behind upstream}}",
+                                { count: behind },
+                              ),
+                            )
+                          : noWrite
+                      }
+                      disabled={!git.canWrite || busy || !isRepo}
+                      onPress={() => {
+                        if (target !== null) void pullThreadBranch(target);
+                      }}
+                    />,
+                  ]
+                : []),
+            ]}
+          </GroupedSection>
+        ) : null}
+        <GroupedSection key="navigate">
+          <GroupedRow
+            icon="text.bubble"
+            title={m(msg("Review changes"))}
+            subtitle={m(msg("Inspect changes, uncommitted edits, and turn diffs"))}
+            disabled={busy || !isRepo}
+            chevron
+            onPress={() => navigation.replace("ThreadReview", threadRef)}
+          />
+          <GroupedRow
+            icon="point.topleft.down.curvedto.point.bottomright.up"
+            title={m(msg("Branches & worktrees"))}
+            subtitle={
+              git.canChangeBranch
+                ? m(msg("Switch branch, create branch, or move to a worktree"))
+                : m(msg("View branches and worktrees"))
+            }
+            disabled={busy || !isRepo}
+            chevron
+            onPress={() => navigation.push("GitBranches", threadRef)}
+          />
+        </GroupedSection>
+        {worktreePath === null ? null : (
+          <GroupedSection key="worktree" title={m(msg("Worktree"))}>
+            <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
+              <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+                {worktreePath}
+              </Text>
+            </View>
+            <GroupedRow
+              icon="doc.on.doc"
+              title={m(msg("Copy path"))}
+              onPress={() => copyText(worktreePath)}
+            />
+          </GroupedSection>
+        )}
+      </ScrollPage>
+    </View>
+  );
+}

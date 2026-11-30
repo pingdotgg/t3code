@@ -1,0 +1,180 @@
+import { useAtomValue } from "@effect/atom-react";
+import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
+
+import { SUPPORTED_LOCALES, useMessages } from "../../i18n/messages.ts";
+import type { SettingsRoutes } from "../../routes.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { ChoiceRow, Note, SettingsPage } from "./controls.tsx";
+
+const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
+  readonly behavior: ComposerEnterBehavior;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    behavior: "send",
+    title: msg("Send message"),
+    description: msg("{returnKey} sends the message. {shiftReturn} inserts a new line.", {
+      returnKey: "Return",
+      shiftReturn: "Shift-Return",
+    }),
+  },
+  {
+    behavior: "newline",
+    title: msg("Insert new line"),
+    description: msg("{returnKey} inserts a new line. {sendKeys} sends the message.", {
+      returnKey: "Return",
+      sendKeys: "Command-Return",
+    }),
+  },
+];
+
+/** apps/mobile's Keyboard page. The composer reads `composerEnterBehavior` from preferences. */
+export function KeyboardScreen() {
+  const m = useMessages();
+  const preferences = useAtomValue(preferencesAtom);
+  return (
+    <SettingsPage>
+      <GroupedSection title={m(msg("Return key"))}>
+        {ENTER_BEHAVIOR_OPTIONS.map((option) => (
+          <ChoiceRow
+            key={option.behavior}
+            title={m(option.title)}
+            description={m(option.description)}
+            selected={preferences.composerEnterBehavior === option.behavior}
+            onPress={() => void savePreferences({ composerEnterBehavior: option.behavior })}
+          />
+        ))}
+      </GroupedSection>
+      <Note>{m(msg("Applies to the composer when a hardware keyboard is connected."))}</Note>
+    </SettingsPage>
+  );
+}
+
+const GROUPING_OPTIONS: ReadonlyArray<{
+  readonly mode: SidebarProjectGroupingMode;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    mode: "repository",
+    title: msg("Group by repository"),
+    description: msg("Matching repositories appear as one project."),
+  },
+  {
+    mode: "repository_path",
+    title: msg("Group by repository path"),
+    description: msg("Keep monorepo paths separate."),
+  },
+  {
+    mode: "separate",
+    title: msg("Keep separate"),
+    description: msg("Show every workspace as its own project."),
+  },
+];
+
+export function GeneralScreen() {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const preferences = useAtomValue(preferencesAtom);
+  return (
+    <SettingsPage>
+      <GroupedSection>
+        <GroupedRow
+          icon="globe"
+          title={m(msg("Language"))}
+          detail={
+            SUPPORTED_LOCALES.includes(preferences.language)
+              ? nativeLanguageName(preferences.language)
+              : m(msg("System default"))
+          }
+          chevron
+          onPress={() => navigation.navigate("Language")}
+        />
+      </GroupedSection>
+      <GroupedSection
+        title={m(msg("Project grouping"))}
+        footer={m(msg("Used by Settings → Projects."))}
+      >
+        {GROUPING_OPTIONS.map((option) => (
+          <ChoiceRow
+            key={option.mode}
+            title={m(option.title)}
+            description={m(option.description)}
+            selected={preferences.projectGroupingMode === option.mode}
+            onPress={() => void savePreferences({ projectGroupingMode: option.mode })}
+          />
+        ))}
+      </GroupedSection>
+    </SettingsPage>
+  );
+}
+
+/** apps/mobile's language picker; "System default" follows the device's language order. */
+export function LanguageScreen() {
+  const m = useMessages();
+  const preferences = useAtomValue(preferencesAtom);
+  const options = [
+    { language: SYSTEM_LANGUAGE, label: m(msg("System default")) },
+    ...SUPPORTED_LOCALES.map((locale) => ({ language: locale, label: nativeLanguageName(locale) })),
+  ];
+  return (
+    <SettingsPage>
+      <GroupedSection>
+        {options.map((option) => (
+          <ChoiceRow
+            key={option.language}
+            title={option.label}
+            selected={preferences.language === option.language}
+            onPress={() => void savePreferences({ language: option.language })}
+          />
+        ))}
+      </GroupedSection>
+    </SettingsPage>
+  );
+}
+
+const FOLLOW_UP_OPTIONS: ReadonlyArray<{
+  readonly behavior: FollowUpBehavior;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    behavior: "queue",
+    title: msg("Queue", { $context: "verb, follow-up behavior" }),
+    description: msg("Your message waits and runs after the current turn finishes."),
+  },
+  {
+    behavior: "steer",
+    title: msg("Steer", { $context: "verb, follow-up behavior" }),
+    description: msg("Your message reaches the agent right away, changing what it is working on."),
+  },
+];
+
+export function ChatScreen() {
+  const m = useMessages();
+  const preferences = useAtomValue(preferencesAtom);
+  return (
+    <SettingsPage>
+      <GroupedSection title={m(msg("While the agent is running"))}>
+        {FOLLOW_UP_OPTIONS.map((option) => (
+          <ChoiceRow
+            key={option.behavior}
+            title={m(option.title)}
+            description={m(option.description)}
+            selected={preferences.followUpBehavior === option.behavior}
+            onPress={() => void savePreferences({ followUpBehavior: option.behavior })}
+          />
+        ))}
+      </GroupedSection>
+      <Note>
+        {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
+      </Note>
+    </SettingsPage>
+  );
+}
