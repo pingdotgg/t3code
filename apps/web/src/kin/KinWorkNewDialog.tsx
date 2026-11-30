@@ -245,9 +245,11 @@ export function KinWorkNewDialog(
                       render={<Button type="button" variant="outline" aria-labelledby={dueId} />}
                     >
                       <CalendarIcon aria-hidden />
-                      {draft.due === null
-                        ? KIN_WORK_COPY.pickDate
-                        : kinWorkDueLabel(draft.due, kinNow())}
+                      <span className="min-w-0 flex-1 truncate text-start">
+                        {draft.due === null
+                          ? KIN_WORK_COPY.pickDate
+                          : kinWorkDueLabel(draft.due, kinNow())}
+                      </span>
                     </PopoverTrigger>
                     <PopoverPopup align="start">
                       <Calendar
