@@ -71,13 +71,13 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
     if (beforeWindow) return;
 
     spanCount += 1;
+    // Epoch nanoseconds exceed float precision, so rate bounds stay exact until subtracted.
     const endNanos =
       typeof span.endTimeUnixNano === "bigint"
         ? span.endTimeUnixNano
         : BigInt(Math.round(span.endTimeUnixNano));
     if (firstEndNanos === undefined || endNanos < firstEndNanos) firstEndNanos = endNanos;
     if (lastEndNanos === undefined || endNanos > lastEndNanos) lastEndNanos = endNanos;
-    // Epoch nanoseconds exceed float precision, so rate bounds stay exact until subtracted.
     const printedMs =
       typeof span.endTimeUnixNano === "bigint" ? Number(span.endTimeUnixNano / 1_000_000n) : endMs;
     firstPrintedMs = Math.min(firstPrintedMs, printedMs);
