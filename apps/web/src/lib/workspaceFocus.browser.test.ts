@@ -278,7 +278,7 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(expected));
   });
 
-  it("recovers focus from a removed list row without scrolling the list", async () => {
+  it("recovers focus from a removed list row to its neighbour without scrolling the list", async () => {
     using fixture = setup();
     fixture.area("composer", 2);
     const panel = fixture.area("panel", 3);
@@ -302,7 +302,7 @@ describe("workspace area focus", () => {
     const scrolled = list.scrollTop;
     await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
     expect(list.scrollTop).toBe(scrolled);
-    expect(rows.slice(15)).toContain(document.activeElement);
+    expect([rows[17], rows[19]]).toContain(document.activeElement);
   });
 
   it("falls back to the main content when the whole area disappears", async () => {

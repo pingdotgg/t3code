@@ -98,5 +98,20 @@ test(
     expect(await listScrollTop(), "The list stays at the pull requests").toBeGreaterThan(
       before - 100,
     );
+    // Unlinking from the keyboard hands focus to the row that took the removed one's place.
+    for (let step = 0; step < 30; step++) await browser.mouse.wheel(0, 120);
+    await screen.getByText("Pull request 105", { exact: true }).hover();
+    const beforeKeyboard = await listScrollTop();
+    await screen.getByRole("button", "Actions for #105", { exact: true }).tap();
+    await browser.keyboard.press("End");
+    await browser.keyboard.press("Enter");
+    await screen.getByText("Pull request 105", { exact: true }).waitFor({ state: "detached" });
+    await expect
+      .poll(() => browser.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? ""))
+      .toMatch(/^Actions for #10[47]$/);
+    await app.screenshot("after-keyboard-unlink");
+    expect(await listScrollTop(), "The list stays at the pull requests").toBeGreaterThan(
+      beforeKeyboard - 100,
+    );
   },
 );
