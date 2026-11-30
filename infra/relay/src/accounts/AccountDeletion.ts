@@ -1,5 +1,5 @@
 import { RelayApi } from "@t3tools/contracts/relay";
-import { and, asc, desc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -315,8 +315,8 @@ const make = Effect.gen(function* () {
     const giveUpBefore = DateTime.formatIso(
       DateTime.subtractDuration(yield* DateTime.now, NOTICE_GIVE_UP),
     );
-    // Give up on notices that kept failing for a day, then try the newest. Newest first, so
-    // notices that keep failing can't hold back ones that have not been tried yet.
+    // Give up on notices that kept failing for a day, then try the rest, untried ones first and
+    // then the least recently failed, so failing notices can't hold back the others.
     const expired = yield* db
       .update(relayAccountDeletions)
       .set({ notifyEmail: null })
@@ -345,7 +345,10 @@ const make = Effect.gen(function* () {
           gt(relayAccountDeletions.completedAt, giveUpBefore),
         ),
       )
-      .orderBy(desc(relayAccountDeletions.completedAt))
+      .orderBy(
+        sql`${relayAccountDeletions.notifyFailedAt} asc nulls first`,
+        relayAccountDeletions.completedAt,
+      )
       .limit(PENDING_BATCH_SIZE)
       .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
     let noticesSent = 0;
@@ -357,6 +360,11 @@ const make = Effect.gen(function* () {
           "relay.user_id": notice.userId,
           cause: sent.cause,
         });
+        yield* db
+          .update(relayAccountDeletions)
+          .set({ notifyFailedAt: DateTime.formatIso(yield* DateTime.now) })
+          .where(eq(relayAccountDeletions.userId, notice.userId))
+          .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
         continue;
       }
       noticesSent += 1;

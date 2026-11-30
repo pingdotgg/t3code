@@ -214,6 +214,8 @@ export const relayAccountDeletions = pgTable(
     completedAt: varchar("completed_at", { length: 64 }),
     // Where to send the deletion notice. Cleared once it is sent, or given up on.
     notifyEmail: varchar("notify_email", { length: 320 }),
+    // When sending the notice last failed, so the next sweep tries untried notices first.
+    notifyFailedAt: varchar("notify_failed_at", { length: 64 }),
   },
   (table) => [
     index("idx_relay_account_deletions_pending")

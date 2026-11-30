@@ -299,60 +299,67 @@ describe("AccountDeletion", () => {
     }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, calls)));
   });
 
-  it.effect("sends each deletion notice once, and gives up on one that fails for a day", () => {
-    const calls: Array<string> = [];
-    const notices = [
-      {
-        userId: "user_done",
-        completedAt: "2026-11-24T11:30:00.000Z",
-        notifyEmail: "done@example.com",
-      },
-      {
-        userId: "user_bounce",
-        completedAt: "2026-11-24T11:30:00.000Z",
-        notifyEmail: "bounce@example.com",
-      },
-    ];
-    // processPending selects the pending deletions, then the notices to send.
-    const selected = [[], notices];
-    const fakeDb = {
-      select: () => {
-        const rows = selected.shift() ?? [];
-        return {
-          from: () => ({
-            where: () =>
-              Object.assign(Effect.succeed([]), {
-                orderBy: () => ({ limit: () => Effect.succeed(rows) }),
-              }),
+  it.effect(
+    "sends each deletion notice once, marks failures for retry, and gives up after a day",
+    () => {
+      const calls: Array<string> = [];
+      const notices = [
+        {
+          userId: "user_done",
+          completedAt: "2026-11-24T11:30:00.000Z",
+          notifyEmail: "done@example.com",
+        },
+        {
+          userId: "user_bounce",
+          completedAt: "2026-11-24T11:30:00.000Z",
+          notifyEmail: "bounce@example.com",
+        },
+      ];
+      // processPending selects the pending deletions, then the notices to send.
+      const selected = [[], notices];
+      const fakeDb = {
+        select: () => {
+          const rows = selected.shift() ?? [];
+          return {
+            from: () => ({
+              where: () =>
+                Object.assign(Effect.succeed([]), {
+                  orderBy: () => ({ limit: () => Effect.succeed(rows) }),
+                }),
+            }),
+          };
+        },
+        update: () => ({
+          set: (values: Record<string, unknown>) => ({
+            where: (condition: SQL | undefined) =>
+              Object.assign(
+                Effect.sync(() => {
+                  const action = "notifyFailedAt" in values ? "failed" : "clear";
+                  calls.push(`${action} ${params(condition).join(",")}`);
+                }),
+                {
+                  returning: () =>
+                    Effect.sync(() => {
+                      calls.push(`give up before ${params(condition).join(",")}`);
+                      return [{ userId: "user_old" }];
+                    }),
+                },
+              ),
           }),
-        };
-      },
-      update: () => ({
-        set: () => ({
-          where: (condition: SQL | undefined) =>
-            Object.assign(
-              Effect.sync(() => void calls.push(`clear ${params(condition).join(",")}`)),
-              {
-                returning: () =>
-                  Effect.sync(() => {
-                    calls.push(`give up before ${params(condition).join(",")}`);
-                    return [{ userId: "user_old" }];
-                  }),
-              },
-            ),
         }),
-      }),
-    } as unknown as RelayDb.RelayDb["Service"];
+      } as unknown as RelayDb.RelayDb["Service"];
 
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-11-24T12:00:00.000Z"));
-      const accounts = yield* AccountDeletion.AccountDeletion;
-      yield* accounts.processPending;
-      expect(calls).toEqual([
-        "give up before 2026-11-23T12:00:00.000Z",
-        "notice done@example.com",
-        "clear user_done",
-      ]);
-    }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, calls)));
-  });
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-11-24T12:00:00.000Z"));
+        const accounts = yield* AccountDeletion.AccountDeletion;
+        yield* accounts.processPending;
+        expect(calls).toEqual([
+          "give up before 2026-11-23T12:00:00.000Z",
+          "notice done@example.com",
+          "clear user_done",
+          "failed user_bounce",
+        ]);
+      }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, calls)));
+    },
+  );
 });
