@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
@@ -21,6 +22,7 @@ import * as NodeURL from "node:url";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import { HtmlRenderBrowserError } from "./headlessChrome.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -34,6 +36,7 @@ const layerHtmlRender = (
   ),
 ) =>
   HtmlRender.layer.pipe(
+    Layer.provideMerge(ThreadViewers.layer),
     Layer.provide(
       Layer.succeed(
         PreviewBrowser.PreviewBrowser,
@@ -62,8 +65,19 @@ describe("HtmlRender", () => {
       const htmlRender = yield* HtmlRender.HtmlRender;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
       const png = path.join(directory, "shot.png");
+      const ampersandPng = path.join(directory, "a&b.png");
+      const copyPng = path.join(directory, "a&copy.png");
+      const literalEntityPng = path.join(directory, "a&amp;b.png");
       const svg = path.join(directory, "logo.svg");
+      const encodedPng = path.join(directory, "sh%6Ft.png");
+      const literalPercent = path.join(directory, "100%25.png");
+      const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
+      const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
+      yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
+      yield* fileSystem.writeFile(copyPng, PNG_BYTES);
+      yield* fileSystem.writeFile(literalEntityPng, PNG_BYTES);
+      yield* fileSystem.writeFile(literalPercent, PNG_BYTES);
       yield* fileSystem.writeFileString(svg, "<svg/>");
       const kept = [
         "https://example.com/a.png",
@@ -75,18 +89,30 @@ describe("HtmlRender", () => {
       const prepared = yield* htmlRender.prepare(
         [
           "<!doctype html><html><head><title>Shots</title></head><body>",
-          `<img src="${png}"><div style="background:url(${svg})"></div>`,
-          `<script>const shots = ['${png}', \`${svg}\`];</script>`,
+          `${commented}<img src="${path.join(directory, "sh&#111;t.png")}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${svg})"></div><div style="background:url(${svg}#mark)"></div>`,
+          `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
+          `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
+          `<style>.shot{background:url(${literalEntityPng})}</style>`,
+          `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
+          `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
           "</body></html>",
         ].join(""),
       );
 
       const pngUri = `data:image/png;base64,${Base64.encode(PNG_BYTES)}`;
+      const ampersandPngUri = `data:image/png;base64,${Base64.encode(ampersandPngBytes)}`;
       const svgUri = `data:image/svg+xml;base64,${Base64.encode("<svg/>")}`;
-      expect(prepared).toContain(`<img src="${pngUri}">`);
+      expect(prepared).toContain(`${commented}<img src="${pngUri}"><img src="${pngUri}">`);
+      expect(prepared).toContain(`<img src="${ampersandPngUri}">`);
+      expect(prepared).toContain(`<img alt="literal ampersand" src="${pngUri}">`);
+      expect(prepared).toContain(`<img src="${svgUri}#svgView(viewBox(0,0,64,64))">`);
+      expect(prepared).toContain(`<!--><img src="${pngUri}"><!-- note --!><img src="${pngUri}">`);
       expect(prepared).toContain(`url(${svgUri})`);
-      expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`]`);
+      expect(prepared).toContain(`url(${svgUri}#mark)`);
+      expect(prepared).toContain(`<div style="background:url(${ampersandPngUri})"></div>`);
+      expect(prepared).toContain(`<style>.shot{background:url(${pngUri})}</style>`);
+      expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
       expect(prepared).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
@@ -102,6 +128,24 @@ describe("HtmlRender", () => {
         "<style media=screen>main{height: calc(100dvh - 2rem)}",
         "<div style='top:.5svh'></div>",
         "<div style=height:100vh></div>",
+        "<style>main{min-height:100vmax}</style>",
+        "<div style='height:calc(100dvmax - 1rem)'></div>",
+        "<style>main{block-size:100vb}</style>",
+        "<div style='margin-top:-50vh'></div>",
+        "<style-guide style='height:100vh'><p>hi</p></style-guide>",
+        "<script>box.innerHTML = \"<div style='height:100vh'></div>\";</script>",
+        '<script type="text/plain" style="display:block;height:100vh">example</script>',
+        `<div title=it's style="height:100vh">hi</div>`,
+        '<div data-x=foo="bar style="height:100vh">hi</div>',
+        "<main style='min-height:+100vh'></main>",
+        "<main style='min-height:1e2vh'></main>",
+        "<style>main{min-height:1e+2vh}</style>",
+        '<style>p::after{content:"\\\\"}main{height:100vh}</style>',
+        "<style>/* don't */main{height:100vh}/* it's */</style>",
+        "<style>main{background:url(https://example.com/*);height:100vh}</style>",
+        "<style>.x\\'y{height:100vh;--label:'ok'}</style>",
+        `<main style="--a:&quot;'&quot;;height:100vh;--b:&quot;'&quot;">x</main>`,
+        `<script>document.write("<style>" + 'main{height:100vh}' + "</style>");</script>`,
       ]) {
         const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
         expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
@@ -110,9 +154,22 @@ describe("HtmlRender", () => {
         '<style>main{width:100vw;height:320px}</style><img src="data:image/png;base64,AB1vh+2vh/3vhC">',
       );
       yield* htmlRender.prepare(
+        '<style>.h-100vmax,.min-h-100vb,.h\\+100vh{height:200px}</style><main class="h-100vmax">hi</main>',
+      );
+      yield* htmlRender.prepare(
         "<p>Avoid 100vh here.</p><!-- <div style=\"height:100vh\"></div> --><script>const unit = '100vh';</script>",
       );
+      yield* htmlRender.prepare(
+        "<!doctype html><html><body><style-guide><p>Avoid 100vh here.</p></style-guide></body></html>",
+      );
+      yield* htmlRender.prepare(
+        "<style-guide title=\"Example style='height:100vh'\">ok</style-guide>",
+      );
+      yield* htmlRender.prepare(
+        "<script>const markup = '<!-- <div style=\"height:100vh\"></div> -->';</script>",
+      );
       yield* htmlRender.prepare(`<style>${"1".repeat(200_000)}vx</style>`);
+      yield* htmlRender.prepare(`<style>p::after{content:"\\"100vh\\""}</style><p>Unit: </p>`);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -146,6 +203,7 @@ describe("HtmlRender", () => {
       const folder = path.join(directory, "folder.png");
       yield* fileSystem.makeDirectory(folder);
       const missing = path.join(directory, "missing.jpg");
+      const missingSvg = path.join(directory, "missing.svg");
       const secret = path.join(directory, "secret.png");
       yield* fileSystem.writeFileString(secret, "API_KEY=abc123");
       const report = path.join(directory, "report.svg");
@@ -166,13 +224,14 @@ describe("HtmlRender", () => {
 
       const error = yield* htmlRender
         .prepare(
-          `<img src="${missing}"><img src='${folder}'><img src="C:\\nope\\shot.webp"><img src="${secret}"><img src="${report}"><img src="${config}"><img src="${stalling}"><img src="${unclosed}"><img src="${upper}"><img src="${longer}">`,
+          `<img title="<!--" src="${missing}"><img src="${missingSvg}#svgView(viewBox(0,0,64,64))"><img src='${folder}'><img src="C:\\nope\\shot.webp"><img src="${secret}"><img src="${report}"><img src="${config}"><img src="${stalling}"><img src="${unclosed}"><img src="${upper}"><img src="${longer}"><img src="/%2Fattacker/share/shot.png">`,
         )
         .pipe(Effect.flip);
 
       expect(error).toBeInstanceOf(HtmlRender.HtmlRenderImagesNotFoundError);
       expect(error._tag === "HtmlRenderImagesNotFoundError" && error.paths).toEqual([
         missing,
+        missingSvg,
         folder,
         "C:\\nope\\shot.webp",
         secret,
@@ -182,6 +241,7 @@ describe("HtmlRender", () => {
         unclosed,
         upper,
         longer,
+        "/%2Fattacker/share/shot.png",
       ]);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -522,6 +582,33 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
           expect(error.message).toContain(`browser setup --base-dir ${baseDir}`);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       );
+
+      it.live("reports a root server's sandbox refusal as a root error", () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const directory = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-fake-browser-",
+          });
+          const executable = path.join(directory, "chrome-headless-shell");
+          const refusal =
+            "[1123/040735.447156:ERROR:content/browser/zygote_host/zygote_host_impl_linux.cc:103] Running as root without --no-sandbox is not supported. See https://crbug.com/638180.\n";
+          yield* fileSystem.writeFileString(
+            executable,
+            `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(refusal)});\nprocess.exit(1);\n`,
+            { mode: 0o755 },
+          );
+
+          const error = yield* HtmlRender.HtmlRender.use((htmlRender) =>
+            htmlRender.preview({ html: "<p>hello</p>" }),
+          ).pipe(
+            Effect.flip,
+            Effect.provide(layerHtmlRender(executable)),
+            Effect.provideService(HostProcess.UserId, 0),
+          );
+          expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserRootError);
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      );
     },
   );
 
@@ -546,6 +633,46 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
             text: appearance === "light" ? "false rgb(24, 24, 27)" : "true rgb(250, 250, 250)",
           });
         }
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }),
+  );
+
+  it.live("uses the viewing client's palette for a preview of its thread", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const viewers = yield* ThreadViewers.ThreadViewers;
+        const threadId = ThreadId.make("themed-thread");
+        const ready = yield* Deferred.make<void>();
+        const viewer = yield* viewers
+          .watchPreviewTheme(threadId, {
+            appearance: "light",
+            colors: { "--background": "#f5e8fe", "--chart-1": "#98329b" },
+          })
+          .pipe(
+            Stream.runForEach(() => Deferred.succeed(ready, undefined)),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(ready);
+
+        const html = [
+          "<p>Palette preview</p>",
+          "<script>const root = getComputedStyle(document.documentElement);",
+          'console.log(root.getPropertyValue("--background").trim(),',
+          'root.getPropertyValue("--chart-1").trim(),',
+          'matchMedia("(prefers-color-scheme: light)").matches);</script>',
+        ].join("");
+        const matchesViewer = { level: "log", text: "#f5e8fe #98329b true" };
+        const preview = yield* htmlRender.preview({ threadId, html });
+        expect(preview.consoleMessages).toContainEqual(matchesViewer);
+        const override = yield* htmlRender.preview({ threadId, html, appearance: "dark" });
+        expect(override.consoleMessages).not.toContainEqual(matchesViewer);
+        expect(override.consoleMessages[0]?.text.endsWith(" false")).toBe(true);
+        expect(viewers.previewTheme(ThreadId.make("other-thread"))).toBeUndefined();
+        yield* Fiber.interrupt(viewer);
+        expect(viewers.previewTheme(threadId)).toBeUndefined();
       }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),
   );
