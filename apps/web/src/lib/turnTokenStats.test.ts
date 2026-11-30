@@ -7,7 +7,10 @@ import {
   compactTokens,
   computeTurnTokenStats,
   formatTurnTokenStats,
+  hasNoTurnUsage,
+  turnTokenSegments,
   turnTokenStatsRows,
+  turnTokenTotal,
 } from "./turnTokenStats";
 
 type Turn = Parameters<typeof computeTurnTokenStats>[0];
@@ -40,7 +43,7 @@ describe("turnTokenStats", () => {
     expect(stats?.reasoningTokens).toBe(50);
     expect(stats?.durationMs).toBe(5000);
     expect(stats?.tps).toBe(50);
-    expect(formatTurnTokenStats(stats!)).toBe("250 out · 50.0 tok/s · 5.0s");
+    expect(formatTurnTokenStats(stats!)).toBe("250 out");
     expect(turnTokenStatsRows(stats!).find((row) => row.label === "Report")?.value).toBe(
       "complete",
     );
@@ -60,7 +63,7 @@ describe("turnTokenStats", () => {
     expect(stats?.usageStatus).toBe("partial");
     expect(stats?.inputTokens).toBeNull();
     expect(stats?.tps).toBe(18);
-    expect(formatTurnTokenStats(stats!)).toBe("90 out · 18.0 tok/s · 5.0s");
+    expect(formatTurnTokenStats(stats!)).toBe("90 out");
     expect(turnTokenStatsRows(stats!).find((row) => row.label === "Report")?.value).toBe("partial");
   });
 
@@ -75,7 +78,8 @@ describe("turnTokenStats", () => {
       }),
     );
     expect(stats?.tps).toBeNull();
-    expect(formatTurnTokenStats(stats!)).toBe("no usage");
+    expect(hasNoTurnUsage(stats!)).toBe(true);
+    expect(formatTurnTokenStats(stats!)).toBe("");
   });
 
   it("returns null when the provider reported no usage at all", () => {
@@ -201,6 +205,59 @@ describe("compact formatting", () => {
         } as const,
       }),
     );
-    expect(formatTurnTokenStats(stats!)).toBe("28.8k out · 42.4 tok/s · 11m 19s");
+    expect(formatTurnTokenStats(stats!)).toBe("28.8k out");
+  });
+});
+
+describe("stacked bar segments", () => {
+  it("splits input into cached and uncached buckets without double counting", () => {
+    const stats = computeTurnTokenStats(turn())!;
+    const segments = turnTokenSegments(stats);
+    const byLabel = new Map(segments.map((segment) => [segment.label, segment.value]));
+    expect(byLabel.get("Cached input")).toBe(300);
+    expect(byLabel.get("Input")).toBe(700);
+    expect(byLabel.get("Reasoning")).toBe(50);
+    expect(byLabel.get("Output")).toBe(200);
+    expect(segments.reduce((sum, segment) => sum + segment.value, 0)).toBe(turnTokenTotal(stats));
+    expect(turnTokenTotal(stats)).toBe(1250);
+  });
+
+  it("clamps cached and reasoning counts that exceed their parents", () => {
+    const stats = computeTurnTokenStats(
+      turn({
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 100,
+          outputTokens: 20,
+          cachedInputTokens: 500,
+          reasoningTokens: 90,
+        } as const,
+      }),
+    )!;
+    const segments = turnTokenSegments(stats);
+    expect(segments.find((segment) => segment.label === "Cached input")?.value).toBe(100);
+    expect(segments.find((segment) => segment.label === "Reasoning")?.value).toBe(20);
+    expect(segments.reduce((sum, segment) => sum + segment.value, 0)).toBe(turnTokenTotal(stats));
+  });
+
+  it("includes subagent usage as its own bucket", () => {
+    const stats = computeTurnTokenStats(
+      turn({
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: true,
+          inputTokens: 10,
+          outputTokens: 20,
+          otherUsage: { inputTokens: 400, outputTokens: 80 },
+        } as const,
+      }),
+    )!;
+    expect(turnTokenSegments(stats).find((segment) => segment.label === "Subagents")?.value).toBe(
+      480,
+    );
+    expect(turnTokenTotal(stats)).toBe(510);
   });
 });

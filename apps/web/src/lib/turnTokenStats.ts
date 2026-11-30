@@ -121,13 +121,66 @@ export function compactDuration(durationMs: number | null): string {
   return `${hours}h ${minutes % 60}m`;
 }
 
-/** Inline badge text: only the three numbers worth glancing at. */
+/** Inline badge text: the output token count only. */
 export function formatTurnTokenStats(stats: TurnTokenStats): string {
-  if (stats.usageStatus === "unavailable" || stats.outputTokens === null) return "no usage";
-  const parts = [`${compactTokens(stats.outputTokens)} out`];
-  if (stats.tps !== null) parts.push(`${stats.tps.toFixed(1)} tok/s`);
-  if (stats.durationMs !== null) parts.push(compactDuration(stats.durationMs));
-  return parts.join(" · ");
+  return hasNoTurnUsage(stats) ? "" : `${compactTokens(stats.outputTokens)} out`;
+}
+
+/** True when the round has no usable report, so the badge stays hidden. */
+export function hasNoTurnUsage(stats: TurnTokenStats): boolean {
+  return stats.usageStatus === "unavailable" || stats.outputTokens === null;
+}
+
+export type TurnTokenSegmentTone =
+  | "cached"
+  | "input"
+  | "cacheWrite"
+  | "output"
+  | "reasoning"
+  | "subagent";
+
+export interface TurnTokenSegment {
+  readonly label: string;
+  readonly value: number;
+  readonly tone: TurnTokenSegmentTone;
+}
+
+/**
+ * Non-overlapping token buckets for the stacked bar. `inputTokens` already
+ * contains cache reads and writes, and `outputTokens` already contains the
+ * reasoning subset, so those are subtracted instead of added again.
+ */
+export function turnTokenSegments(stats: TurnTokenStats): readonly TurnTokenSegment[] {
+  const input = stats.inputTokens ?? 0;
+  const output = stats.outputTokens ?? 0;
+  const cached = Math.min(stats.cachedInputTokens ?? 0, input);
+  const cacheWrite = Math.min(stats.cacheCreationTokens ?? 0, Math.max(0, input - cached));
+  const plainInput = Math.max(0, input - cached - cacheWrite);
+  const reasoning = Math.min(stats.reasoningTokens ?? 0, output);
+  const plainOutput = Math.max(0, output - reasoning);
+  const subagent = (stats.otherInputTokens ?? 0) + (stats.otherOutputTokens ?? 0);
+
+  const segments: TurnTokenSegment[] = [];
+  const add = (label: string, value: number, tone: TurnTokenSegmentTone) => {
+    if (value > 0) segments.push({ label, value, tone });
+  };
+  add("Cached input", cached, "cached");
+  add("Cache write", cacheWrite, "cacheWrite");
+  add("Input", plainInput, "input");
+  add("Reasoning", reasoning, "reasoning");
+  add("Output", plainOutput, "output");
+  add("Subagents", subagent, "subagent");
+  return segments;
+}
+
+/** Total tokens counted this round, matching the stacked bar. */
+export function turnTokenTotal(stats: TurnTokenStats): number {
+  return (
+    (stats.inputTokens ?? 0) +
+    (stats.outputTokens ?? 0) +
+    (stats.otherInputTokens ?? 0) +
+    (stats.otherOutputTokens ?? 0)
+  );
 }
 
 export interface TurnTokenStatRow {
