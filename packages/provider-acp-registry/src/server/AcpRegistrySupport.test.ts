@@ -568,17 +568,28 @@ describe("AcpRegistrySupport", () => {
       );
     });
 
-    it.effect("falls back to the glibc build and lists both install targets", () => {
+    it.effect("keeps glibc-only binaries for executable overrides and lists musl installs", () => {
       const requests: Array<string> = [];
+      const glibcOnly = { "linux-x86_64": { ...gnu, args: ["acp"] } };
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const { cacheDir, toolsDir, catalog } = yield* makeCatalog;
-        yield* Effect.flip(catalog.resolve(settings(), "/workspace"));
-        expect(requests.filter((url) => url !== registryUrl)).toEqual([gnu.archive]);
+        const commandPath = `${cacheDir}/vtcode`;
+        yield* fileSystem.writeFileString(commandPath, "#!/bin/sh\n");
+        yield* fileSystem.chmod(commandPath, 0o755);
+        const muslInstall = `${toolsDir}/example-agent/1.2.3/linux-x86_64-musl`;
+        yield* fileSystem.makeDirectory(muslInstall, { recursive: true });
+        yield* fileSystem.makeDirectory(`${toolsDir}/example-agent/1.2.3/linux-x86_64`);
+        const overridden = settings({ commandPath });
 
-        const versionRoot = `${toolsDir}/example-agent/1.2.3`;
-        yield* fileSystem.makeDirectory(`${versionRoot}/linux-x86_64-musl`, { recursive: true });
-        yield* fileSystem.makeDirectory(`${versionRoot}/linux-x86_64`);
+        expect(yield* catalog.inspect(overridden)).toMatchObject({ status: "ready" });
+        expect((yield* catalog.resolve(overridden, "/workspace", {})).spawn).toMatchObject({
+          command: commandPath,
+          args: ["acp"],
+        });
+        const managed = yield* Effect.flip(catalog.resolve(settings(), "/"));
+        expect(managed.reason).toBe("unsupported_distribution");
+        expect(requests).toEqual([registryUrl]);
         expect(
           yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
             cacheDir,
@@ -586,11 +597,15 @@ describe("AcpRegistrySupport", () => {
             platform: "linux",
             architecture: "x64",
           }),
-        ).toEqual([`${versionRoot}/linux-x86_64-musl`, `${versionRoot}/linux-x86_64`]);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(muslLayer(makeAgent({ binary: { "linux-x86_64": gnu } }), requests)),
-      );
+        ).toEqual([muslInstall]);
+        expect(
+          AcpRegistrySupport.resolveAcpRegistryDistribution({
+            agent: makeAgent({ binary: glibcOnly, npx: { package: "@example/acp@1.2.3" } }),
+            preference: "auto",
+            platformTarget: "linux-x86_64-musl",
+          }),
+        ).toMatchObject({ kind: "npx" });
+      }).pipe(Effect.scoped, Effect.provide(muslLayer(makeAgent({ binary: glibcOnly }), requests)));
     });
   });
 
