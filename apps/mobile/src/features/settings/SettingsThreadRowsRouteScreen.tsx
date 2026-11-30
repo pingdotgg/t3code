@@ -220,6 +220,13 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
   );
 }
 
+// Never older than the stored time, so an agent set already applied cannot replay over this edit
+// when the server's clock runs ahead of the phone's.
+const editedAt = (current: { readonly threadRowLayoutSetAt?: string }) => {
+  const now = new Date().toISOString();
+  return (current.threadRowLayoutSetAt ?? "") > now ? current.threadRowLayoutSetAt! : now;
+};
+
 export function SettingsThreadRowsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -245,6 +252,7 @@ export function SettingsThreadRowsRouteScreen() {
           ),
           MOBILE_DEFAULT_STORED_LAYOUT,
         ),
+        threadRowLayoutSetAt: editedAt(current),
       }),
     });
   };
@@ -361,7 +369,12 @@ export function SettingsThreadRowsRouteScreen() {
             fullWidth
             disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
             onPress={() => {
-              void save({ threadRowLayout: {} });
+              void save({
+                transform: (current) => ({
+                  threadRowLayout: {},
+                  threadRowLayoutSetAt: editedAt(current),
+                }),
+              });
             }}
           />
         </View>

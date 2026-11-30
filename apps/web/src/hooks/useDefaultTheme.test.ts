@@ -20,6 +20,10 @@ vi.mock(import("../state/server"), async () => {
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
   } as never;
 });
+const persistClientSettingsUpdate = vi.hoisted(() =>
+  vi.fn((update: (settings: object) => object) => Promise.resolve(update({}))),
+);
+vi.mock(import("./useSettings"), () => ({ persistClientSettingsUpdate }) as never);
 vi.mock(import("../state/primaryEnvironment"), async () => {
   const { Atom } = await import("effect/reactivity");
   return { localEnvironmentIdAtom: Atom.make("env-1") } as never;
@@ -165,6 +169,35 @@ describe("adopting both defaults together", () => {
       } finally {
         stopRetry();
       }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("sets each newer sidebar row layout once, retrying only a failed save", async () => {
+    stubWindowStorage();
+    const adoptLayout = (defaultSidebarRowLayoutSetAt: string) => {
+      appAtomRegistry.set(server.settings, {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultSidebarRowLayoutSetAt,
+      });
+      startDefaultThemeAdoption()();
+      return Promise.allSettled(persistClientSettingsUpdate.mock.results.map(({ value }) => value));
+    };
+    try {
+      persistClientSettingsUpdate.mockClear();
+      persistClientSettingsUpdate.mockRejectedValueOnce(new Error("disk full"));
+      for (let attempt = 0; attempt < 3; attempt++) await adoptLayout("2026-11-29T10:00:00.000Z");
+      expect(persistClientSettingsUpdate.mock.calls[1]?.[0]({})).toEqual({ sidebarRowLayout: {} });
+
+      // An older set from a stale cached config arrives while a newer one saves.
+      const newer = Promise.withResolvers<object>();
+      persistClientSettingsUpdate.mockReturnValueOnce(newer.promise);
+      const adopting = [adoptLayout("2026-11-30T10:00:00.000Z")];
+      adopting.push(adoptLayout("2026-11-29T12:00:00.000Z"));
+      newer.resolve({});
+      await Promise.all(adopting);
+      expect(persistClientSettingsUpdate).toHaveBeenCalledTimes(3);
     } finally {
       vi.unstubAllGlobals();
     }

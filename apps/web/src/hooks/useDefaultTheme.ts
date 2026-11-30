@@ -2,10 +2,13 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
+import { persistClientSettingsUpdate } from "./useSettings";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "t3code:default-theme-applied:v2:";
 const APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX = "t3code:default-appearance-applied:v1:";
+const APPLIED_DEFAULT_SIDEBAR_ROW_LAYOUT_STORAGE_PREFIX =
+  "t3code:default-sidebar-row-layout-applied:v1:";
 
 /** Include set time so reasserting the same theme still applies. */
 export function defaultThemeGeneration(theme: string, setAt: string): string {
@@ -107,7 +110,37 @@ function adoptDefaultAppearance(): boolean {
   return setAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation);
 }
 
+// The newest set started per environment, so neither a replay nor a stale cached config can
+// queue a save behind it, even while it saves or if localStorage fails.
+const newestSidebarRowLayoutSets = new Map<string, { setAt: string; failed: boolean }>();
+
+/** Like the theme, the environment's sidebar row layout applies once per set, then local edits win. */
+function adoptDefaultSidebarRowLayout(): void {
+  if (typeof window === "undefined") return;
+  const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
+  if (environmentId === null) return;
+  const { defaultSidebarRowLayout, defaultSidebarRowLayoutSetAt: setAt } =
+    appAtomRegistry.get(themeServerSettingsAtom);
+  const key = `${APPLIED_DEFAULT_SIDEBAR_ROW_LAYOUT_STORAGE_PREFIX}${environmentId}`;
+  const newest = newestSidebarRowLayoutSets.get(key);
+  if (newest && (newest.setAt > setAt || (newest.setAt === setAt && !newest.failed))) return;
+  if ((readAppliedGeneration(key) ?? "") >= setAt) return;
+  const started = { setAt, failed: false };
+  newestSidebarRowLayoutSets.set(key, started);
+  // Recorded only once saved, so a failed save retries on the next settings change or launch.
+  void persistClientSettingsUpdate((settings) => ({
+    ...settings,
+    sidebarRowLayout: defaultSidebarRowLayout,
+  })).then(
+    () => writeAppliedGeneration(key, setAt),
+    () => {
+      started.failed = true;
+    },
+  );
+}
+
 function adoptDefaults(): void {
+  adoptDefaultSidebarRowLayout();
   // Mode first, so a newer single-appearance theme can still set its own mode
   // and the stock theme keeps the adopted mode rather than the one before it.
   if (!adoptDefaultAppearance()) return;

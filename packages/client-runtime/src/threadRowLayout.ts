@@ -1,9 +1,24 @@
+import {
+  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+  SIDEBAR_ROW_ITEM_FORMS,
+  SIDEBAR_ROW_LINES,
+  type DefaultStoredSidebarRowLayout,
+  type SidebarRowCollapsibleLine,
+  type SidebarRowItemForm,
+  type SidebarRowItemId,
+  type SidebarRowLine,
+  type StoredSidebarRowLayout,
+} from "@t3tools/shared/sidebarRowLayout";
 import { msg } from "gt-i18n";
 
-const SIDEBAR_ROW_LINES = ["top", "middle", "bottom", "hidden"] as const;
-export type SidebarRowLine = (typeof SIDEBAR_ROW_LINES)[number];
+export type {
+  SidebarRowCollapsibleLine,
+  SidebarRowItemForm,
+  SidebarRowItemId,
+  SidebarRowLine,
+  StoredSidebarRowLayout,
+};
 
-// Ids are stored in client settings, so never rename one.
 export const SIDEBAR_ROW_ITEMS = [
   { id: "title", label: msg("Thread title") },
   { id: "projectIcon", label: msg("Project icon") },
@@ -13,7 +28,6 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "terminals", label: msg("Running terminals") },
   { id: "pullRequest", label: msg("Pull request") },
   { id: "issues", label: msg("Linked issues") },
-  // Stored as "agents" from before it was named; it is the provider running the thread.
   {
     id: "agents",
     label: msg("Provider", { $context: "the AI provider running a thread, shown as its logo" }),
@@ -27,22 +41,7 @@ export const SIDEBAR_ROW_ITEMS = [
     }),
   },
   { id: "spacer", label: msg("Spacer", { $context: "flexible empty space in a layout" }) },
-] as const;
-
-export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];
-export type SidebarRowItemForm = "wide" | "compact" | "truncate" | "wrap";
-
-/**
- * Items with more than one look; the first form is the default. Environment and branch show as
- * icon and name ("wide") or icon only ("compact"); the title stays on one line ("truncate") or
- * wraps onto a second ("wrap").
- */
-const SIDEBAR_ROW_ITEM_FORMS: Partial<Record<SidebarRowItemId, ReadonlyArray<SidebarRowItemForm>>> =
-  {
-    environment: ["wide", "compact"],
-    branch: ["wide", "compact"],
-    title: ["truncate", "wrap"],
-  };
+] as const satisfies ReadonlyArray<{ readonly id: SidebarRowItemId; readonly label: unknown }>;
 
 /** The forms an item can take, in their default-first order; empty for items with one look. */
 export function sidebarRowItemForms(id: SidebarRowItemId): ReadonlyArray<SidebarRowItemForm> {
@@ -56,9 +55,6 @@ export interface SidebarRowToken {
   readonly key: string;
 }
 
-/** Lines that may collapse when a thread has nothing for them; the top line always shows. */
-export type SidebarRowCollapsibleLine = "middle" | "bottom";
-
 export type SidebarRowLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<SidebarRowToken>>> & {
   /** Lines kept even when empty, so every card has the same height. */
   readonly keepLines: ReadonlyArray<SidebarRowCollapsibleLine>;
@@ -66,29 +62,6 @@ export type SidebarRowLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<Sid
 
 type MutableLayout = Record<SidebarRowLine, SidebarRowToken[]> & {
   keepLines: ReadonlyArray<SidebarRowCollapsibleLine>;
-};
-
-export type StoredSidebarRowLayout = Readonly<Record<string, ReadonlyArray<string>>>;
-type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>>> & {
-  readonly keep?: ReadonlyArray<SidebarRowCollapsibleLine>;
-};
-
-// Stored as "id" or "id:form". Spacers may repeat; every other item appears once.
-// The card as it looked before rows could be arranged, so nobody's sidebar changes until they edit
-// it. Running subagents is new; it only shows while a thread runs some.
-const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "projectName", "spacer", "time"],
-  middle: ["title"],
-  bottom: [
-    "environment:wide",
-    "spacer",
-    "terminals",
-    "subagents",
-    "pullRequest",
-    "issues",
-    "agents",
-  ],
-  hidden: ["branch:wide"],
 };
 
 const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
@@ -104,7 +77,7 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
 }
 
 /** Mobile's thread list keeps its two-line look until someone edits the layout. */
-export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
+export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredSidebarRowLayout = {
   top: ["projectIcon", "title:wrap", "time"],
   middle: [],
   bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
@@ -114,7 +87,7 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
 
 export function resolveSidebarRowLayout(
   stored: StoredSidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredSidebarRowLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ): SidebarRowLayout {
   const placed = new Set<string>();
   let spacers = 0;
@@ -177,7 +150,7 @@ function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", 
 
 export function isDefaultSidebarRowLayout(
   layout: SidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredSidebarRowLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ) {
   // Compared resolved, so a default written without its form ("title") equals "title:truncate".
   const stored = storedLines(layout);
@@ -191,7 +164,7 @@ export function isDefaultSidebarRowLayout(
 /** A layout equal to the default saves as `{}`, so later default changes still reach it. */
 export function storedSidebarRowLayout(
   layout: SidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredSidebarRowLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ): StoredSidebarRowLayout {
   return isDefaultSidebarRowLayout(layout, defaults) ? {} : storedLines(layout);
 }
