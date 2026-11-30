@@ -417,7 +417,22 @@ jobs:
           fi
 
       - name: Test
-        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        id: web_tests
+        env:
+          DEBUG: vite:deps,vite:resolve,vitest:browser:*,pw:browser
+          VITEST_PW_DEBUG: "1"
+        run: |
+          set -o pipefail
+          vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
+            2>&1 | tee "$RUNNER_TEMP/web-test.log"
+
+      - name: Upload web test diagnostics
+        if: ${{ failure() && steps.web_tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-test-diagnostics-${{ matrix.shard }}
+          path: ${{ runner.temp }}/web-test.log
+          if-no-files-found: ignore
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
