@@ -2514,7 +2514,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
-  liveModelSelectionUpdate: Schema.optionalKey(Schema.NullOr(LiveModelSelectionUpdate)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),

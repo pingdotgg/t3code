@@ -1552,8 +1552,8 @@ const exitWhileIdle = (options: {
             command.pipe(Effect.tap(() => Deferred.succeed(applyStarted, false))),
           );
           const waitedForApply = (yield* Deferred.await(applyStarted)) && !changing.pollUnsafe();
-          const shell = yield* orchestrator.getThreadShell(threadId);
-          if (waitedForApply) assert.equal(shell?.liveModelSelectionUpdate?.status, "pending");
+          const { thread } = yield* orchestrator.getThreadProjection(threadId);
+          if (waitedForApply) assert.equal(thread.liveModelSelectionUpdate?.status, "pending");
           yield* Deferred.succeed(allowApply, undefined);
           yield* Fiber.join(changing);
 

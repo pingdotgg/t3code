@@ -2191,9 +2191,9 @@ describe("orchestration v2 provider switching", () => {
               }),
             );
             assert.equal(result._tag, "Failure");
-            const shell = yield* orchestrator.getThreadShell(threadId);
-            assert.equal(shell?.liveModelSelectionUpdate?.status, "failed");
-            assert.deepEqual(shell?.modelSelection, model);
+            const { thread } = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(thread.liveModelSelectionUpdate?.status, "failed");
+            assert.deepEqual(thread.modelSelection, model);
           }),
       );
     }),

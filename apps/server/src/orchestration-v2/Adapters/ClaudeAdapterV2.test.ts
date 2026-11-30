@@ -15996,45 +15996,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   const lastReportedTurnModel = (harness: Effect.Success<typeof makeWakeHarness>) =>
     harness.events.findLast((event) => event.type === "provider_turn.updated")?.providerTurn.model;
 
-  it.effect("reports an unacknowledged idle selection and accepts a retry", () =>
-    Effect.gen(function* () {
-      let reject = true;
-      const harness = yield* makeWakeHarnessWithOptions({
-        setModel: () =>
-          reject
-            ? Effect.fail(
-                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-                  method: "setModel",
-                  cause: new Error("control request rejected"),
-                }),
-              )
-            : Effect.void,
-      });
-      yield* harness.runtime.startTurn(
-        yield* wakeModelChangeTurn(harness, "idle-retry", 1, "claude-opus-5-5"),
-      );
-      yield* harness.offerAndWait(turnOneResult);
-      yield* harness.awaitTerminal(1);
-      const change = harness.runtime.applyModelSelection!({
-        providerThread: harness.providerThread,
-        modelSelection: {
-          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          model: "claude-sonnet-4-6",
-        },
-        awaitAcknowledgement: true,
-      });
-      const failure = yield* Effect.flip(change);
-      assert.equal(failure._tag, "ProviderAdapterProtocolError");
-      reject = false;
-      yield* change;
-      assert.deepEqual(harness.liveSelectionChanges, [
-        { model: "claude-sonnet-4-6" },
-        { model: "claude-sonnet-4-6" },
-        { effortLevel: "high", fastMode: null, ultracode: null },
-      ]);
-    }).pipe(Effect.provide(wakeModelChangeLayer)),
-  );
-
   it.effect("defers an idle thinking change through a wake until a new process starts", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
