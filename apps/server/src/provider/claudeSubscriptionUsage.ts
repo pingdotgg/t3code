@@ -10,7 +10,6 @@ import type {
   ServerProviderSubscriptionUsageExtra,
   ServerProviderSubscriptionUsageWindow,
 } from "@t3tools/contracts";
-import { supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -20,8 +19,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as LaunchedChild from "../process/launchedChild.ts";
 import { buildClaudeCapabilitiesProbeQueryOptions, waitForAbortSignal } from "./ClaudeProvider.ts";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
 import { hasClaudeManagedMcpConfig, makeClaudeEnvironment } from "./Drivers/ClaudeHome.ts";
@@ -387,8 +387,8 @@ const runClaudeUsageSession = (input: {
     const spawnVia =
       platform === "win32"
         ? "launcher-thread"
-        : platform === "linux" && (yield* Effect.promise(supportsEnvChdir))
-          ? "env"
+        : platform === "linux"
+          ? LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner)
           : undefined;
 
     const session = yield* Effect.tryPromise({
