@@ -76,17 +76,23 @@ function readCpu() {
   return { ...cpu, count: cpus.length };
 }
 
-/** CPU time so far on the CPUs the server may use, and what its own cgroup has used of its quota. */
-type CpuReading = ReturnType<typeof readCpu> & {
+interface CpuLimit {
   /** CPUs the cgroup's cpu.max allows, and the cgroup's usage_usec. */
   readonly quota: number | null;
   readonly usage: number | null;
-  readonly at: number;
-};
+}
+
+/** CPU time so far on the CPUs the server may use, and what its own cgroup has used of its quota. */
+type CpuReading = ReturnType<typeof readCpu> &
+  CpuLimit & {
+    /** Cgroups above the server's that have a cpu.max, by path: their limit holds the server too. */
+    readonly ancestors: ReadonlyMap<string, CpuLimit>;
+    readonly at: number;
+  };
 
 /**
  * Share of CPU time idle between two readings. A cgroup at its quota has none left however idle
- * the host is, so the smaller of the two shares counts.
+ * the host is, so the smallest share among the host, the server's cgroup and those above it counts.
  */
 function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): number | null {
   if (
@@ -99,13 +105,25 @@ function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): nu
   ) {
     return null;
   }
-  const hostIdle = (after.idle - before.idle) / (after.total - before.total);
   const elapsedMicros = (after.at - before.at) * 1000;
-  if (after.quota === null || before.usage === null || after.usage === null || elapsedMicros <= 0) {
-    return hostIdle;
-  }
-  const used = (after.usage - before.usage) / elapsedMicros / Math.min(after.quota, after.count);
-  return Math.min(hostIdle, Math.max(0, 1 - used));
+  const idleUnder = (earlier: CpuLimit | undefined, limit: CpuLimit) =>
+    limit.quota === null ||
+    limit.usage === null ||
+    earlier === undefined ||
+    earlier.usage === null ||
+    elapsedMicros <= 0
+      ? 1
+      : 1 - (limit.usage - earlier.usage) / elapsedMicros / Math.min(limit.quota, after.count);
+  return Math.max(
+    0,
+    Math.min(
+      (after.idle - before.idle) / (after.total - before.total),
+      idleUnder(before, after),
+      ...Array.from(after.ancestors, ([path, limit]) =>
+        idleUnder(before.ancestors.get(path), limit),
+      ),
+    ),
+  );
 }
 
 function darwinAvailableMemory(output: string): number | null {
@@ -300,6 +318,8 @@ export function heaviestAgents(
     }));
 }
 
+const CGROUP_ROOT = "/sys/fs/cgroup";
+
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
   return value === undefined ? null : Number(value);
@@ -330,13 +350,25 @@ const make = Effect.fn("makeHostResources")(function* () {
       platform === "linux"
         ? /^0::(\/.*)$/m.exec(yield* readFile("/proc/self/cgroup"))?.[1]
         : undefined;
-    return path === undefined ? null : `/sys/fs/cgroup${path.replace(/\/$/, "")}`;
+    return path === undefined ? null : `${CGROUP_ROOT}${path.replace(/\/$/, "")}`;
   });
 
-  const readServerCpu = Effect.fnUntraced(function* (cgroup: string | null) {
+  const readCpuLimit = Effect.fnUntraced(function* (cgroup: string | null) {
     const cpuMax = cgroup
       ? /^(\d+) (\d+)$/.exec((yield* readFile(`${cgroup}/cpu.max`)).trim())
       : null;
+    return {
+      quota: cpuMax ? Number(cpuMax[1]) / Number(cpuMax[2]) : null,
+      usage: cpuMax
+        ? cgroupNumber(yield* readFile(`${cgroup}/cpu.stat`), /^usage_usec (\d+)$/m)
+        : null,
+    } satisfies CpuLimit;
+  });
+
+  const readServerCpu = Effect.fnUntraced(function* (
+    cgroup: string | null,
+    options?: { readonly ancestors: boolean },
+  ) {
     // Affinity (cpuset) pins the server to some CPUs; idle CPUs outside it are of no use.
     const allowedCpus =
       platform === "linux"
@@ -346,12 +378,21 @@ const make = Effect.fn("makeHostResources")(function* () {
         : null;
     const cpu =
       (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ?? readCpu();
+    const ancestors = new Map<string, CpuLimit>();
+    if (cgroup !== null && options?.ancestors) {
+      for (
+        let parent = cgroup.slice(0, cgroup.lastIndexOf("/"));
+        parent.length >= CGROUP_ROOT.length;
+        parent = parent.slice(0, parent.lastIndexOf("/"))
+      ) {
+        const limit = yield* readCpuLimit(parent);
+        if (limit.quota !== null) ancestors.set(parent, limit);
+      }
+    }
     return {
       ...cpu,
-      quota: cpuMax ? Number(cpuMax[1]) / Number(cpuMax[2]) : null,
-      usage: cpuMax
-        ? cgroupNumber(yield* readFile(`${cgroup}/cpu.stat`), /^usage_usec (\d+)$/m)
-        : null,
+      ...(yield* readCpuLimit(cgroup)),
+      ancestors,
       at: yield* Clock.currentTimeMillis,
     } satisfies CpuReading;
   });
@@ -426,7 +467,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         : null;
     const previous = yield* Ref.get(levels);
     // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
-    // would raise is checked against the CPUs and the quota the server itself has.
+    // would raise is checked against the CPUs and the quotas the server itself has.
     const cgroup =
       cpuSome !== null && cpuPsiLevel(previous.cpu, cpuSome) !== "none"
         ? yield* serverCgroup
@@ -435,16 +476,22 @@ const make = Effect.fn("makeHostResources")(function* () {
     // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
     let hostCpu =
       loadPerCpu !== null
-        ? { ...readCpu(), quota: null, usage: null, at: yield* Clock.currentTimeMillis }
+        ? {
+            ...readCpu(),
+            quota: null,
+            usage: null,
+            ancestors: new Map<string, CpuLimit>(),
+            at: yield* Clock.currentTimeMillis,
+          }
         : cgroup !== undefined
-          ? yield* readServerCpu(cgroup)
+          ? yield* readServerCpu(cgroup, { ancestors: true })
           : null;
     let cpuIdle = cpuIdleBetween(yield* Ref.get(lastHostCpu), hostCpu);
     if (cgroup !== undefined && cpuIdle === null) {
       // No recent reading to compare with, as on the first sample: take a second one now.
       const earlier = hostCpu;
       yield* Effect.sleep("200 millis");
-      hostCpu = yield* readServerCpu(cgroup);
+      hostCpu = yield* readServerCpu(cgroup, { ancestors: true });
       cpuIdle = cpuIdleBetween(earlier, hostCpu);
     }
     yield* Ref.set(lastHostCpu, hostCpu);

@@ -580,9 +580,12 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(Effect.provide(pressured(unlimitedCgroup))),
   );
 
-  it.effect("keeps the CPU warning while the server's own cgroup is the one at its cpu.max", () =>
+  // A 2-CPU limit on an 8-CPU host: /proc/stat is the host's and stays mostly idle.
+  it.effect.each([
+    { capped: "the server's own cgroup", at: cgroup },
+    { capped: "a cgroup above the server's unlimited one", at: "/sys/fs/cgroup/t3.slice" },
+  ])("keeps the CPU warning while $capped is the one at its cpu.max", ({ at }) =>
     Effect.gen(function* () {
-      // A 2-CPU container on an 8-CPU host: /proc/stat is the host's and stays mostly idle.
       setup(0.25);
       expect((yield* readPressure).cpu).toBe("severe");
       yield* TestClock.adjust("5 seconds");
@@ -591,13 +594,9 @@ describe("HostResources pressure on Linux", () => {
       Effect.provide(
         pressured({
           ...unlimitedCgroup,
-          [`${cgroup}/cpu.max`]: ["200000 100000\n"],
+          [`${at}/cpu.max`]: ["200000 100000\n"],
           // Both CPUs of quota used: 0.4 s in the first 200 ms, 10 s in the next 5 s.
-          [`${cgroup}/cpu.stat`]: [
-            "usage_usec 0\n",
-            "usage_usec 400000\n",
-            "usage_usec 10400000\n",
-          ],
+          [`${at}/cpu.stat`]: ["usage_usec 0\n", "usage_usec 400000\n", "usage_usec 10400000\n"],
         }),
       ),
     ),
