@@ -35,7 +35,7 @@ import {
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { StatusPill, type StatusTone } from "../../components/StatusPill";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -215,65 +215,8 @@ export function PipelineRunSummaryHeader(props: {
   );
 }
 
-/**
- * Collapsible run overview above a pipeline parent thread's chat (the coordinator). The header
- * and the run actions stay visible; the starting prompt and the steps expand below.
- */
-export function PipelineRunPanel(props: {
-  readonly environmentId: EnvironmentId;
-  readonly runId: PipelineRunId;
-  /** Space the native header covers; the feed below is laid out without automatic insets. */
-  readonly topInset: number;
-  readonly contentMaxWidth: number | undefined;
-}) {
-  const { environmentId } = props;
-  const gt = useGT();
-  const resolve = useMessages();
-  const navigation = useNavigation();
-  const { height: windowHeight } = useWindowDimensions();
-  const runQuery = useEnvironmentQuery(
-    serverEnvironment.pipelineRunLive({ environmentId, input: { runId: props.runId } }),
-  );
-  const run = runQuery.data?.run ?? null;
-  const { wait, waitOf, afterHours } = useStepWait(environmentId, run);
-  const [expanded, setExpanded] = useState(false);
-  const [promptExpanded, setPromptExpanded] = useState(false);
-  const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
-  const openThread = useOpenLinkedThread();
-  const shells = useQuietThreadShells();
-
-  const canContinue = useAtomValue(
-    serverEnvironment.continuePipelineRun.permissionAtom(environmentId),
-  );
-  const canRetry = useAtomValue(serverEnvironment.retryPipelineStep.permissionAtom(environmentId));
-  const canSkip = useAtomValue(serverEnvironment.skipPipelineStep.permissionAtom(environmentId));
-  const canCancel = useAtomValue(serverEnvironment.cancelPipelineRun.permissionAtom(environmentId));
-  const canRevise = useAtomValue(
-    serverEnvironment.revisePipelineStep.permissionAtom(environmentId),
-  );
-  const canSetPause = useAtomValue(
-    serverEnvironment.setPipelineStepPauseBefore.permissionAtom(environmentId),
-  );
-  const continueRun = useAtomCommand(serverEnvironment.continuePipelineRun, {
-    label: "pipeline continue",
-    reportFailure: false,
-  });
-  const retryStep = useAtomCommand(serverEnvironment.retryPipelineStep, {
-    label: "pipeline retry step",
-    reportFailure: false,
-  });
-  const skipStep = useAtomCommand(serverEnvironment.skipPipelineStep, {
-    label: "pipeline skip step",
-    reportFailure: false,
-  });
-  const cancelRun = useAtomCommand(serverEnvironment.cancelPipelineRun, {
-    label: "pipeline cancel",
-    reportFailure: false,
-  });
-  const setPauseBefore = useAtomCommand(serverEnvironment.setPipelineStepPauseBefore, {
-    label: "pipeline pause before",
-    reportFailure: false,
-  });
+/** Locks run actions while a command is in flight and until the run subscription shows its result. */
+function usePipelineRunCommands(run: PipelineRun | null) {
   // `requestKey` covers the command in flight; `sync` keeps the action locked afterwards until the
   // run subscription shows the run the command returned, so a stale panel cannot act twice.
   const [requestKey, setRequestKey] = useState<string | null>(null);
@@ -308,6 +251,55 @@ export function PipelineRunPanel(props: {
       );
     }
   };
+  return { busy, perform };
+}
+
+/**
+ * Run summary above a pipeline parent thread's chat (the coordinator): name, status and the run
+ * actions. The steps and the starting prompt open in the Run sheet, so the chat keeps the screen.
+ */
+export function PipelineRunPanel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly runId: PipelineRunId;
+  /** Space the native header covers; the feed below is laid out without automatic insets. */
+  readonly topInset: number;
+  readonly contentMaxWidth: number | undefined;
+}) {
+  const { environmentId } = props;
+  const gt = useGT();
+  const resolve = useMessages();
+  const navigation = useNavigation();
+  const runQuery = useEnvironmentQuery(
+    serverEnvironment.pipelineRunLive({ environmentId, input: { runId: props.runId } }),
+  );
+  const run = runQuery.data?.run ?? null;
+  const { wait, waitOf, afterHours } = useStepWait(environmentId, run);
+  const openThread = useOpenLinkedThread();
+  const shells = useQuietThreadShells();
+  const { busy, perform } = usePipelineRunCommands(run);
+
+  const canContinue = useAtomValue(
+    serverEnvironment.continuePipelineRun.permissionAtom(environmentId),
+  );
+  const canRetry = useAtomValue(serverEnvironment.retryPipelineStep.permissionAtom(environmentId));
+  const canSkip = useAtomValue(serverEnvironment.skipPipelineStep.permissionAtom(environmentId));
+  const canCancel = useAtomValue(serverEnvironment.cancelPipelineRun.permissionAtom(environmentId));
+  const continueRun = useAtomCommand(serverEnvironment.continuePipelineRun, {
+    label: "pipeline continue",
+    reportFailure: false,
+  });
+  const retryStep = useAtomCommand(serverEnvironment.retryPipelineStep, {
+    label: "pipeline retry step",
+    reportFailure: false,
+  });
+  const skipStep = useAtomCommand(serverEnvironment.skipPipelineStep, {
+    label: "pipeline skip step",
+    reportFailure: false,
+  });
+  const cancelRun = useAtomCommand(serverEnvironment.cancelPipelineRun, {
+    label: "pipeline cancel",
+    reportFailure: false,
+  });
 
   const wrap = (children: ReactNode) => (
     <View
@@ -340,11 +332,6 @@ export function PipelineRunPanel(props: {
   const stepIndex = run.currentStepIndex;
   const tone = runTone(run, wait, resolve);
   const stepInput = { runId: run.id, stepIndex };
-  const startingText = composerContextProse(run.input);
-  // Image and file chips only bind the attachments listed above them.
-  const contextChips = run.contextChips.filter(
-    (chip) => chip.kind !== "image" && chip.kind !== "file",
-  );
   const currentStepName = stepName(run, Math.min(stepIndex, run.steps.length - 1), resolve);
   const actionsVisible = actions.continue || actions.retry || actions.skip || actions.cancel;
   const needsYou = pipelineRunNeedsYou(
@@ -361,9 +348,13 @@ export function PipelineRunPanel(props: {
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={expanded ? gt("Collapse pipeline steps") : gt("Expand pipeline steps")}
-        accessibilityState={{ expanded }}
-        onPress={() => setExpanded((value) => !value)}
+        accessibilityLabel={gt("Show pipeline steps")}
+        onPress={() =>
+          navigation.navigate("PipelineRun", {
+            environmentId: String(environmentId),
+            runId: String(run.id),
+          })
+        }
         className="gap-1 px-4 pt-3 active:opacity-70"
       >
         <View className="flex-row items-center justify-between gap-3">
@@ -376,11 +367,7 @@ export function PipelineRunPanel(props: {
           </Text>
           <View className="flex-row items-center gap-2">
             <StatusPill {...tone} size="compact" />
-            <SymbolView
-              name={expanded ? "chevron.up" : "chevron.down"}
-              size={13}
-              tintColorClassName="accent-icon-muted"
-            />
+            <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" />
           </View>
         </View>
         <Text textRole="footnote" className="text-foreground-secondary" numberOfLines={1}>
@@ -502,95 +489,135 @@ export function PipelineRunPanel(props: {
           ) : null}
         </View>
       ) : null}
-      {expanded ? (
-        <ScrollView
-          nestedScrollEnabled
-          style={{ maxHeight: windowHeight * 0.45 }}
-          contentContainerClassName="gap-3 px-3 pb-3"
-          showsVerticalScrollIndicator={false}
-        >
-          {startingText.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                promptExpanded ? gt("Collapse starting prompt") : gt("Expand starting prompt")
-              }
-              onPress={() => setPromptExpanded((value) => !value)}
-              className="gap-1 px-1 active:opacity-70"
-            >
-              <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                <T>Starting prompt</T>
-              </Text>
-              <Text
-                textRole="body"
-                className="text-foreground"
-                numberOfLines={promptExpanded ? undefined : 4}
-                selectable={promptExpanded}
-              >
-                {startingText}
-              </Text>
-            </Pressable>
-          ) : (
-            <Text textRole="footnote" className="px-1 font-t3-medium text-foreground-muted">
-              <T>Starting prompt</T>
-            </Text>
-          )}
-          {run.attachments.length > 0 ? (
-            <StartingAttachments
-              attachments={run.attachments}
-              environmentId={environmentId}
-              onPressPreview={setPreviewFile}
-            />
-          ) : null}
-          {contextChips.length > 0 ? (
-            <View className="flex-row flex-wrap gap-1.5 px-1">
-              {contextChips.map((chip) => (
-                <View key={chip.contextId} className="rounded-full bg-subtle px-2.5 py-1">
-                  <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
-                    {chip.label}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-          {run.steps.map((step) => (
-            <PipelineStepRow
-              key={step.stepId}
-              environmentId={environmentId}
-              run={run}
-              step={step}
-              wait={step.index === stepIndex ? wait : null}
-              current={step.index === stepIndex && run.status !== "completed"}
-              needsYou={needsYou?.threadId != null && needsYou.stepIndex === step.index}
-              pauseBeforeEditable={
-                canSetPause && actions.canTogglePauseBefore(step.index) && busy === null
-              }
-              canSendFeedback={canRevise && actions.revise(step.index)}
-              onOpenThread={(threadId) =>
-                openThread({ environmentId: String(environmentId), threadId: String(threadId) })
-              }
-              onSendFeedback={() =>
-                navigation.navigate("PipelineFeedback", {
-                  environmentId: String(environmentId),
-                  runId: String(run.id),
-                  stepIndex: step.index,
-                })
-              }
-              onTogglePauseBefore={(pauseBefore) =>
-                void perform(`pause:${step.stepId}`, gt("Could not update the pipeline"), () =>
-                  setPauseBefore({
-                    environmentId,
-                    input: { runId: run.id, stepId: step.stepId, pauseBefore },
-                  }),
-                )
-              }
-            />
-          ))}
-        </ScrollView>
-      ) : null}
-      <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
       <View className="h-1" />
     </>,
+  );
+}
+
+/** The Run sheet's body: the run's steps, then its starting prompt and attachments. */
+export function PipelineRunDetails(props: {
+  readonly environmentId: EnvironmentId;
+  readonly run: PipelineRun;
+  /** Opens a step's thread; the sheet closes itself first. */
+  readonly onOpenThread: (threadId: ThreadId) => void;
+}) {
+  const { environmentId, run } = props;
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { wait, waitOf, afterHours } = useStepWait(environmentId, run);
+  const shells = useQuietThreadShells();
+  const resolve = useMessages();
+  const { busy, perform } = usePipelineRunCommands(run);
+  const [promptExpanded, setPromptExpanded] = useState(false);
+  const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
+  const canRevise = useAtomValue(
+    serverEnvironment.revisePipelineStep.permissionAtom(environmentId),
+  );
+  const canSetPause = useAtomValue(
+    serverEnvironment.setPipelineStepPauseBefore.permissionAtom(environmentId),
+  );
+  const setPauseBefore = useAtomCommand(serverEnvironment.setPipelineStepPauseBefore, {
+    label: "pipeline pause before",
+    reportFailure: false,
+  });
+
+  const actions = availablePipelineActions(run);
+  const stepIndex = run.currentStepIndex;
+  const startingText = composerContextProse(run.input);
+  // Image and file chips only bind the attachments listed above them.
+  const contextChips = run.contextChips.filter(
+    (chip) => chip.kind !== "image" && chip.kind !== "file",
+  );
+  const needsYou = pipelineRunNeedsYou(
+    run,
+    pipelineRunStepShells(shells, environmentId, run.id),
+    resolveThreadListV2Status,
+    waitOf,
+    afterHours,
+    resolve,
+  );
+
+  return (
+    <View className="gap-3">
+      {run.steps.map((step) => (
+        <PipelineStepRow
+          key={step.stepId}
+          environmentId={environmentId}
+          run={run}
+          step={step}
+          wait={step.index === stepIndex ? wait : null}
+          current={step.index === stepIndex && run.status !== "completed"}
+          needsYou={needsYou?.threadId != null && needsYou.stepIndex === step.index}
+          pauseBeforeEditable={
+            canSetPause && actions.canTogglePauseBefore(step.index) && busy === null
+          }
+          canSendFeedback={canRevise && actions.revise(step.index)}
+          onOpenThread={props.onOpenThread}
+          onSendFeedback={() =>
+            navigation.navigate("PipelineFeedback", {
+              environmentId: String(environmentId),
+              runId: String(run.id),
+              stepIndex: step.index,
+            })
+          }
+          onTogglePauseBefore={(pauseBefore) =>
+            void perform(`pause:${step.stepId}`, gt("Could not update the pipeline"), () =>
+              setPauseBefore({
+                environmentId,
+                input: { runId: run.id, stepId: step.stepId, pauseBefore },
+              }),
+            )
+          }
+        />
+      ))}
+      <View className="gap-2 pt-2">
+        {startingText.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              promptExpanded ? gt("Collapse starting prompt") : gt("Expand starting prompt")
+            }
+            onPress={() => setPromptExpanded((value) => !value)}
+            className="gap-1 px-1 active:opacity-70"
+          >
+            <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+              <T>Starting prompt</T>
+            </Text>
+            <Text
+              textRole="body"
+              className="text-foreground"
+              numberOfLines={promptExpanded ? undefined : 6}
+              selectable={promptExpanded}
+            >
+              {startingText}
+            </Text>
+          </Pressable>
+        ) : (
+          <Text textRole="footnote" className="px-1 font-t3-medium text-foreground-muted">
+            <T>Starting prompt</T>
+          </Text>
+        )}
+        {run.attachments.length > 0 ? (
+          <StartingAttachments
+            attachments={run.attachments}
+            environmentId={environmentId}
+            onPressPreview={setPreviewFile}
+          />
+        ) : null}
+        {contextChips.length > 0 ? (
+          <View className="flex-row flex-wrap gap-1.5 px-1">
+            {contextChips.map((chip) => (
+              <View key={chip.contextId} className="rounded-full bg-subtle px-2.5 py-1">
+                <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
+                  {chip.label}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </View>
+      <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
+    </View>
   );
 }
 
