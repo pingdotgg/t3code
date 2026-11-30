@@ -16445,7 +16445,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* Queue.offer(harness.sdkMessages, frame);
         }
         yield* harness.awaitTerminal(1);
+        const awaitOutput = (text: string) =>
+          harness.until(() =>
+            harness.events.some(
+              (event) => event.type === "command_output.delta" && event.chunk === text,
+            ),
+          );
+        yield* awaitOutput("row 1\n");
         yield* fileSystem.writeFileString(outputFile, "row 2\n", { flag: "a" });
+        yield* TestClock.adjust("1 second");
+        yield* awaitOutput("row 2\n");
         yield* harness.offerAndWait(
           claudeSdkFrame({
             type: "system",
