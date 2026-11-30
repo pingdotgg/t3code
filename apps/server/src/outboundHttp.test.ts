@@ -4,8 +4,10 @@ import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -97,9 +99,14 @@ describe("installHttp1FetchDispatcher", () => {
   );
 });
 
-const runNode = Effect.fnUntraced(function* (args: Array<string>) {
+const runNode = Effect.fnUntraced(function* (
+  args: Array<string>,
+  env?: Record<string, string | undefined>,
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const child = yield* spawner.spawn(ChildProcess.make(process.execPath, args));
+  const child = yield* spawner.spawn(
+    ChildProcess.make(process.execPath, args, { env, extendEnv: true }),
+  );
   return yield* Effect.all(
     {
       stdout: child.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -162,5 +169,39 @@ if (calls === 0) throw new Error("fetch did not call setTypeOfService");
       expect(child.exitCode, child.stderr).toBe(0);
       expect(child.stdout.trim()).toBe("1.1");
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("trustSystemCertificates", () => {
+  // OpenSSL reads the Linux system store from SSL_CERT_FILE; macOS and Windows use their own APIs.
+  it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
+    "lets built-in fetch trust a CA that only the system store has",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const systemStore = `${directory}/system.pem`;
+        yield* fs.writeFileString(systemStore, TEST_CERT);
+        const child = yield* runNode(
+          [
+            "--input-type=module",
+            "--eval",
+            `
+import { trustSystemCertificates } from ${JSON.stringify(new URL("./outboundHttp.ts", import.meta.url).href)};
+
+const fetchVersion = () => fetch(${JSON.stringify(origin)}).then((response) => response.text(), (error) => error.cause.code);
+console.log(await fetchVersion());
+trustSystemCertificates();
+console.log(await fetchVersion());
+`,
+          ],
+          { SSL_CERT_FILE: systemStore, NODE_OPTIONS: undefined, NODE_USE_SYSTEM_CA: undefined },
+        );
+        expect(child.exitCode, child.stderr).toBe(0);
+        expect(child.stdout.trim().split("\n")).toEqual([
+          "DEPTH_ZERO_SELF_SIGNED_CERT",
+          expect.stringMatching(/^(1\.1|2\.0)$/),
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
