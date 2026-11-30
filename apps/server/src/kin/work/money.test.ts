@@ -3570,6 +3570,11 @@ describe("the owner's taps", () => {
       );
       assert.include(yield* Effect.flip(tap(ownerId)), { reason: "widget_changed" });
       assert.deepStrictEqual(yield* read(), after);
+      const tds = yield* draw({
+        void: first.tdsPaymentId ?? assert.fail("expected tax withheld"),
+        withheld: "5k",
+      });
+      assert.strictEqual(tds.shown[1], "Correct to: ₹5,000.00.");
     }).pipe(Effect.provide(layer)),
   );
 
@@ -3617,27 +3622,35 @@ describe("the owner's taps", () => {
       }).pipe(Effect.provide(layer)),
   );
 
-  it.effect(
-    "refuse a correction for the same bank credit split that cannot be taken back alone",
-    () =>
-      Effect.gen(function* () {
-        const { first, call, records } = yield* correctionFixture();
-        const bank = yield* ensureBankList(orgId, NOW);
-        const { row } = yield* records.create(orgId, system, {
-          list: bank.id,
-          originKey: "bank:split",
-          title: "Juniper Cold Chain bank split",
-          owner: { _tag: "person", personId: ownerId },
-          amount: { minor: 9_000_000, currency: "INR" },
-          fields: { direction: "credit" },
-        });
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE kin_record_payments SET origin_key = ${`bank-credit:${row.recordId}:split:0`}
+  it.effect("refuse a correction of a payment from a bank credit, split or whole", () =>
+    Effect.gen(function* () {
+      const { first, call, records } = yield* correctionFixture();
+      const bank = yield* ensureBankList(orgId, NOW);
+      const { row } = yield* records.create(orgId, system, {
+        list: bank.id,
+        originKey: "bank:split",
+        title: "Juniper Cold Chain bank split",
+        owner: { _tag: "person", personId: ownerId },
+        amount: { minor: 9_000_000, currency: "INR" },
+        fields: { direction: "credit" },
+      });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_record_payments SET origin_key = ${`bank-credit:${row.recordId}:split:0`}
         WHERE org_id = ${orgId} AND payment_id = ${first.paymentId}`;
-        const message = `That payment is one of several from ${row.key}; undo them together from ${row.key}.`;
-        for (const patch of [{}, { amount: "80k" }, { key: "INV-2" }])
-          assert.include(yield* Effect.flip(call(patch)), { reason: "invalid_state", message });
-      }).pipe(Effect.provide(layer)),
+      const message = `That payment is one of several from ${row.key}; undo them together from ${row.key}.`;
+      for (const patch of [{}, { amount: "80k" }, { key: "INV-2" }])
+        assert.include(yield* Effect.flip(call(patch)), { reason: "invalid_state", message });
+      yield* sql`UPDATE kin_record_payments SET origin_key = ${`bank-credit:${row.recordId}:w1`}
+        WHERE org_id = ${orgId} AND payment_id = ${first.paymentId}`;
+      const whole =
+        "Nothing was changed: this payment came from a bank credit. Take it back with void alone; the credit is then open to record against the right invoice.";
+      for (const patch of [{ amount: "80k" }, { key: "INV-2" }])
+        assert.include(yield* Effect.flip(call(patch)), {
+          reason: "invalid_state",
+          message: whole,
+        });
+      assert.include(yield* call({}), { status: "proposed" });
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("refuse a correction if a target balance moved and let the owner cancel", () =>

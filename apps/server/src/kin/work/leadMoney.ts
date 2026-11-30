@@ -75,6 +75,7 @@ import {
 import { cashAnswer, cashPosition, outlook, outlookAnswer } from "./moneyAnswers.ts";
 import { partnersAnswer, partnersOwed, partnersUnsaid } from "./partnersOwed.ts";
 import { BankAnswer, bankAnswer, bankKnown } from "./statements/bankKnown.ts";
+import { BANK_CREDIT_ORIGIN } from "./statements/bankList.ts";
 import { homeCurrency, notRegisteredFact } from "./companyProfile.ts";
 import { dayIn, formatMinor, formatMoney, parseAmount, timeIn } from "./money.ts";
 import { bankShowsPayment, rateMoney } from "./statements/invoiceCredits.ts";
@@ -759,10 +760,10 @@ const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(func
       const from = { key: source.key, paymentId };
       const old = { minor: held.minor, currency: held.currency };
       const total = amountOf(target);
+      // A tax-withheld row's figure is said as withheld, as the tool asks it to be recorded.
+      const given = held.withheld === 1 ? (input.withheld ?? input.amount) : input.amount;
       const parsed =
-        input.amount === undefined
-          ? undefined
-          : parseAmount(input.amount, total?.currency ?? old.currency);
+        given === undefined ? undefined : parseAmount(given, total?.currency ?? old.currency);
       if (parsed !== undefined && "error" in parsed) return yield* parsed.error;
       const amount = parsed?.money ?? old;
       const paidOn = input.paidOn ?? held.paidOn;
@@ -779,6 +780,11 @@ const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(func
           target.takesPayments !== 1
         )
           return yield* invalid("Nothing was changed: a payment correction belongs on an invoice.");
+        // Its take-back reopens the bank credit; a replacement would record that money unlinked.
+        if (held.originKey.startsWith(BANK_CREDIT_ORIGIN))
+          return yield* invalid(
+            "Nothing was changed: this payment came from a bank credit. Take it back with void alone; the credit is then open to record against the right invoice.",
+          );
         if (moving) {
           if (source.partyId === null || source.partyId !== target.partyId)
             return yield* invalid(
