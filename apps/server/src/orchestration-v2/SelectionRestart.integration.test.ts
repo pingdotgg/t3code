@@ -330,7 +330,6 @@ it.effect("reports a failed client restart and lets the user retry the same nati
       const threadId = ThreadId.make("thread:client-restart");
       const siblingId = ThreadId.make("thread:client-restart-sibling");
       const providerSessionId = ProviderSessionId.make("session:client-restart");
-      const modelSelection = initialSelection;
       const runtimePolicy = {
         cwd,
         runtimeMode: "full-access",
@@ -345,7 +344,7 @@ it.effect("reports a failed client restart and lets the user retry the same nati
           threadId: id,
           projectId: ProjectId.make("project:client-restart"),
           title: "Client restart",
-          modelSelection,
+          modelSelection: initialSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
           branch: null,
@@ -354,12 +353,12 @@ it.effect("reports a failed client restart and lets the user retry the same nati
         const runtime = yield* sessions.open({
           threadId: id,
           providerSessionId,
-          modelSelection,
+          modelSelection: initialSelection,
           runtimePolicy,
         });
         const providerThread = yield* runtime.ensureThread({
           threadId: id,
-          modelSelection,
+          modelSelection: initialSelection,
           runtimePolicy,
         });
         yield* events.write({
