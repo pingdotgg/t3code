@@ -295,6 +295,7 @@ it.effect.each([
   "native unload",
   "projection lookup",
   "dedicated close",
+  "dedicated close finalizer",
   "handoff cleanup",
 ] as const)("handles a failed %s during session detach", (failurePoint) =>
   Effect.gen(function* () {
@@ -307,7 +308,8 @@ it.effect.each([
       failedReplacementOpen: false,
     });
     const threadId = ThreadId.make("thread:client-restart");
-    const dedicated = failurePoint === "dedicated close";
+    const failedClose = failurePoint === "dedicated close finalizer";
+    const dedicated = failurePoint === "dedicated close" || failedClose;
     const handoff = failurePoint === "handoff cleanup";
     const rejectUnload = yield* Ref.make(failurePoint === "native unload" || handoff);
     const leftoverId = ProviderThreadId.make("provider-thread:leftover");
@@ -329,7 +331,11 @@ it.effect.each([
             dedicated
               ? Effect.addFinalizer(() =>
                   Deferred.succeed(closeStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(allowClose)),
+                    Effect.andThen(
+                      failedClose
+                        ? Effect.die("Provider process did not stop cleanly.")
+                        : Deferred.await(allowClose),
+                    ),
                   ),
                 )
               : Effect.void,
@@ -445,7 +451,12 @@ it.effect.each([
           reason: "client-requested",
         });
       const first = yield* restart(1).pipe(Effect.forkScoped);
-      if (failurePoint === "projection lookup") {
+      if (failedClose) {
+        // The durable retry must not replay the first attempt's failed close.
+        yield* Deferred.await(closeStarted);
+        yield* TestClock.adjust("10 seconds");
+        yield* Fiber.join(first);
+      } else if (failurePoint === "projection lookup") {
         yield* Deferred.await(lookupFailed);
         yield* TestClock.adjust("1 second");
         yield* Fiber.join(first);

@@ -18039,8 +18039,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // The worker must run outside the dispatch lock and publish the detach before the UI reports success.
       const effectId = `effect:${command.commandId}:provider-session.detach:${command.providerSessionId}`;
-      yield* effectOutbox.awaitSettled(effectId).pipe(mapDispatchError(command));
-      const detach = yield* effectOutbox.get(effectId).pipe(mapDispatchError(command));
+      const detach = yield* effectOutbox
+        .awaitSettled(effectId)
+        .pipe(
+          Effect.andThen(effectOutbox.get(effectId)),
+          mapDispatchError(command),
+          Effect.withSpan("OrchestratorV2.awaitClientDetach"),
+        );
       if (Option.exists(detach, (effect) => effect.status !== "succeeded")) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

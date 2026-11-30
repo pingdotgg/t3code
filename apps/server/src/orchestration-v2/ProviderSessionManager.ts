@@ -1720,13 +1720,6 @@ export const layerWithOptions = (
                           providerSessionId: input.providerSessionId,
                           reason: input.reason,
                         });
-                  if (
-                    input.awaitClosed === true &&
-                    Option.isSome(closeExit) &&
-                    Exit.isFailure(closeExit.value)
-                  ) {
-                    return yield* Effect.failCause(closeExit.value.cause);
-                  }
                   const records = {
                     entry,
                     reason: input.reason,
@@ -3731,7 +3724,8 @@ export const layerWithOptions = (
                 releaseKey,
                 Effect.gen(function* () {
                   const pending = confirmedReleases.get(releaseKey);
-                  if (pending !== undefined) return pending;
+                  // A finished release says nothing about a later detach; only join one still closing.
+                  if (pending !== undefined && pending.pollUnsafe() === undefined) return pending;
                   const entry = (yield* Ref.get(sessions)).get(key);
                   if (
                     entry === undefined ||
@@ -3749,7 +3743,7 @@ export const layerWithOptions = (
                       Effect.map((current) => current.get(key)?.runtime !== entry.runtime),
                     ),
                   }).pipe(
-                    Effect.tap(() => Effect.sync(() => confirmedReleases.delete(releaseKey))),
+                    Effect.ensuring(Effect.sync(() => confirmedReleases.delete(releaseKey))),
                     Effect.forkDetach,
                   );
                   confirmedReleases.set(releaseKey, close);
@@ -3924,6 +3918,7 @@ export const layerWithOptions = (
               return;
             }
             const unloadThread = detached.exposedRuntime.unloadThread;
+            let unloadFailure: Cause.Cause<unknown> | undefined;
             if (detached.supportsMultipleProviderThreads && unloadThread !== undefined) {
               // The projection includes native children owned by other app threads;
               // lock each owner so an attached child stays loaded and later attaches wait.
@@ -4001,24 +3996,32 @@ export const layerWithOptions = (
                     ),
                   ),
                 );
-                yield* handoff === undefined
-                  ? cleanup
-                  : cleanup.pipe(
-                      Effect.catch(() =>
-                        cleanup.pipe(
-                          Effect.retry({
-                            schedule: backgroundRetrySchedule,
-                          }),
-                          Effect.delay("1 second"),
-                          Effect.ignore,
-                          FiberSet.run(handoffUnloadRetries),
-                          Effect.asVoid,
-                        ),
-                      ),
-                    );
+                if (handoff === undefined) {
+                  // Attempt every recorded thread; the durable detach retries the ones that failed.
+                  const exit = yield* Effect.exit(cleanup);
+                  if (Exit.isFailure(exit)) unloadFailure ??= exit.cause;
+                  continue;
+                }
+                yield* cleanup.pipe(
+                  Effect.catch(() =>
+                    cleanup.pipe(
+                      Effect.retry({ schedule: backgroundRetrySchedule }),
+                      Effect.delay("1 second"),
+                      Effect.ignore,
+                      FiberSet.run(handoffUnloadRetries),
+                    ),
+                  ),
+                );
               }
             }
             yield* scheduleIdleRelease(input.providerSessionId);
+            if (unloadFailure !== undefined) {
+              return yield* new ProviderSessionReleaseError({
+                providerSessionId: input.providerSessionId,
+                reason: "manual_shutdown",
+                cause: unloadFailure,
+              });
+            }
           },
           (effect, input) =>
             effect.pipe(
