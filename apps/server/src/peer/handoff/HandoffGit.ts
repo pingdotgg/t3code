@@ -1,3 +1,4 @@
+import { trimAsciiWhitespace } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -255,7 +256,7 @@ const make = Effect.gen(function* () {
     const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
       allowNonZeroExit: true,
     });
-    const branch = branchName.exitCode === 0 ? branchName.stdout.trim() : null;
+    const branch = branchName.exitCode === 0 ? trimAsciiWhitespace(branchName.stdout) : null;
     const gitDir = yield* out(input.cwd, ["rev-parse", "--path-format=absolute", "--git-dir"]);
     const indexPath = path.join(gitDir, `t3-handoff-index-${input.handoffId}`);
     // The working tree as a commit on top of the tip, in a private index so
@@ -371,9 +372,8 @@ const make = Effect.gen(function* () {
         });
         if (existing.exitCode === 0) {
           const current = existing.stdout.trim();
-          const checkedOut = (yield* out(input.repoRoot, ["worktree", "list", "--porcelain"]))
-            .split("\n")
-            .some((line) => line === `branch ${ref}`);
+          const worktrees = yield* git(input.repoRoot, ["worktree", "list", "--porcelain"]);
+          const checkedOut = worktrees.stdout.split("\n").some((line) => line === `branch ${ref}`);
           if (checkedOut && current !== input.tip) {
             return yield* new HandoffBranchCheckedOutError({ branch });
           }
