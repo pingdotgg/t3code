@@ -196,14 +196,15 @@ it("ignores a continuation that settles before React renders the published refre
   await expect.element(screen.getByText("Old second page")).toBeVisible();
   await act(() => (loadMore.element() as HTMLButtonElement).click());
   await expect.element(screen.getByRole("button", { name: "Loading…" })).toBeVisible();
-  await act(async () => {
+  await act(() => {
     registry.set(answers, [[environmentId, issuePage("4", "Refreshed first page", "new-2")]]);
     late.resolve(AsyncResult.success(issuePage("3", "Delayed third page", "old-4")));
-    await late.promise;
-    // The command and the list handler each resume from an await.
-    await Promise.resolve();
-    deliverRefresh?.();
   });
+  await expect
+    .element(screen.getByRole("button", { name: "Loading…", exact: true }))
+    .not.toBeInTheDocument();
+  expect(deliverRefresh).toBeTypeOf("function");
+  await act(() => deliverRefresh?.());
 
   await expect.element(screen.getByText("Refreshed first page")).toBeVisible();
   expect(screen.getByText("Refreshed second page").element()).toBeVisible();
