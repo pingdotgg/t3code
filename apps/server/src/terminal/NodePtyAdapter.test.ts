@@ -20,7 +20,7 @@ function makeNativeProcess(pid = 42) {
   return {
     pid,
     _socket: new NodeNet.Socket(),
-    _agent: { kill: vi.fn() },
+    _agent: { kill: vi.fn(), inSocket: new NodeNet.Socket() },
     write: vi.fn(),
     resize: vi.fn(),
     kill: vi.fn(),
@@ -129,6 +129,37 @@ it.effect.each(["exit", "close", "error", "invalid-pid"] as const)(
       assert.equal(nativeProcess.events.listenerCount("exit"), 0);
       assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("fails a Windows startup that never reports readiness and closes its pipes", () =>
+  Effect.gen(function* () {
+    const { nativeProcess, subscribed } = preparePendingProcess();
+    const adapter = yield* PtyAdapter.PtyAdapter;
+    // The terminal manager starts shells uninterruptibly while holding the thread's lock.
+    const fiber = yield* adapter
+      .spawn(spawnInput)
+      .pipe(Effect.result, Effect.uninterruptible, Effect.forkChild);
+    yield* subscribed;
+    yield* TestClock.adjust("5 seconds");
+    const exit = fiber.pollUnsafe();
+    // Release a still-pending startup so the test ends instead of hanging.
+    if (exit === undefined) nativeProcess._socket.emit("close");
+    yield* Fiber.join(fiber);
+
+    assert.isDefined(exit, "startup was still pending after its deadline");
+    assert.equal(exit?._tag, "Success");
+    if (exit?._tag === "Success") {
+      assert.equal(exit.value._tag, "Failure");
+      if (exit.value._tag === "Failure") {
+        assert.instanceOf(exit.value.failure, PtyAdapter.PtySpawnError);
+      }
+    }
+    assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
+    assert.isTrue(nativeProcess._socket.destroyed);
+    assert.isTrue(nativeProcess._agent.inSocket.destroyed);
+    assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
+    assert.equal(nativeProcess.events.listenerCount("exit"), 0);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("cancels the Windows connection without waiting for output", () =>
