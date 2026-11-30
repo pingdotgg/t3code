@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -18,8 +19,9 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
       parsed?.kind === "files" &&
       parsed.files.every((file) => {
         const path = resolveFileDiffPath(file).replaceAll("\\", "/");
+        // A multi-file patch gives an empty added or deleted file a header and no hunk.
         return (
-          file.hunks.length > 0 &&
+          (file.hunks.length > 0 || (item.changes?.length ?? 0) > 1) &&
           item.changes?.some((recorded) => {
             const recordedPath = recorded.path.replaceAll("\\", "/");
             return (
@@ -98,7 +100,8 @@ function recordedText(value: string | undefined) {
 }
 
 export function toolCallDiff(
-  item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr">,
+  item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr"> &
+    Partial<Pick<FileChange, "status">>,
   workspaceRoot?: string,
   resolve: MessageResolver = m,
 ) {
@@ -107,17 +110,38 @@ export function toolCallDiff(
   const emptyContent = diff.text === "" ? "" : undefined;
   const before = recordedText(item.oldStr ?? (operation === "delete" ? emptyContent : undefined));
   const after = recordedText(item.newStr ?? (operation === "add" ? emptyContent : undefined));
+  const truncated = diff.truncated || before.truncated || after.truncated;
+  const change = item.changes?.[0];
+  const recordedPatch =
+    !diff.text?.trim() &&
+    !truncated &&
+    item.status === "completed" &&
+    (item.changes?.length ?? 0) <= 1 &&
+    before.text !== undefined &&
+    after.text !== undefined &&
+    before.text !== after.text
+      ? structuredPatch(
+          change?.oldPath ?? item.fileName,
+          change?.path ?? item.fileName,
+          before.text,
+          after.text,
+          undefined,
+          undefined,
+          { context: 3, maxEditLength: 1_000 },
+        )
+      : undefined;
+  const patch =
+    recordedPatch && recordedPatch.hunks.length > 0
+      ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)
+      : toolCallPatch({ ...item, ...(diff.text === undefined ? {} : { diffStr: diff.text }) });
   return {
-    patch: relativeHeaderPaths(
-      toolCallPatch({ ...item, ...(diff.text === undefined ? {} : { diffStr: diff.text }) }),
-      workspaceRoot,
-    ),
-    content: diff.text?.trim()
+    patch: relativeHeaderPaths(patch, workspaceRoot),
+    content: patch?.trim()
       ? []
       : [
           { label: resolve(msg("Recorded content before")), text: before.text },
           { label: resolve(msg("Recorded content after")), text: after.text },
         ].filter((entry): entry is { label: string; text: string } => entry.text !== undefined),
-    truncated: diff.truncated || before.truncated || after.truncated,
+    truncated,
   };
 }

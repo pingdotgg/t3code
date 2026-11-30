@@ -178,7 +178,6 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
           geminiHome,
           acpDirectory,
           tokenPath: path.join(acpDirectory, "acp_token.json"),
-          tempDirectory: path.join(acpDirectory, "tmp"),
           browserCommand: "noop",
         };
         const slotId = "11111111-1111-4111-8111-111111111111";
@@ -255,7 +254,6 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
           geminiHome,
           acpDirectory,
           tokenPath: path.join(acpDirectory, "acp_token.json"),
-          tempDirectory: path.join(acpDirectory, "tmp"),
           browserCommand: "noop",
         };
         const slotId = "44444444-4444-4444-8444-444444444444";
@@ -457,8 +455,10 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
             db.close();
           }
         });
-        const failure = yield* outcomeCheck({ stopReason: "end_turn" });
-        expect(failure?.failure.code).toBe("502 Bad Gateway");
+        const outcome = yield* outcomeCheck({ stopReason: "end_turn" });
+        expect(typeof outcome === "object" ? outcome.failure.code : outcome).toBe(
+          "502 Bad Gateway",
+        );
 
         // 2. Separate realistic detached 1.5 legacy session (subagents/*.json + launch.json, no DB invoke row).
         const detachedDbPath = path.join(acp, "conversations", `${detachedRoot}.db`);
@@ -578,6 +578,7 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
               configured: true,
             },
           ],
+          unreadInstanceIds: [],
           windowStartMs: 0,
         });
         const sessionScans = scans.filter((entry) =>

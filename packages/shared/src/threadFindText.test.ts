@@ -147,6 +147,17 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   ).toEqual(["a page.tsx · repo/a<b &c and b page.tsx · repo/d<e &f"]);
 });
 
+it("indexes the folders of angle-bracket file links that end in a literal space", () => {
+  const encoded = assistantSegments("[first](/tmp/one/a.ts%20) and [second](/tmp/two/a.ts%20)");
+  expect(encoded).toEqual(["first a.ts  · tmp/one and second a.ts  · tmp/two"]);
+  expect(assistantSegments("[first](</tmp/one/a.ts >) and [second](</tmp/two/a.ts >)")).toEqual(
+    encoded,
+  );
+  expect(assistantSegments("[a](</tmp/one/a&percnt;.ts >) and [b](/tmp/two/a%25.ts%2520)")).toEqual(
+    ["a a%.ts  and b a%.ts%20"],
+  );
+});
+
 it("keeps fence paths literal and indexes file-chip labels in user messages", () => {
   expect(assistantSegments("```text\n/tmp/file.ts:42\n```")).toEqual(["/tmp/file.ts:42\n"]);
   expect(
@@ -155,6 +166,12 @@ it("keeps fence paths literal and indexes file-chip labels in user messages", ()
 });
 
 it.each([
+  {
+    source: "assistant",
+    cwd: undefined,
+    text: "**已返回总部工作。**据美联社报道 and ~~删除。~~后续",
+    expected: ["已返回总部工作。据美联社报道 and 删除。后续"],
+  },
   {
     source: "user",
     cwd: "/workspace/repo",
@@ -264,6 +281,14 @@ it("indexes image destinations rendered as file chips", () => {
     ),
   ).toEqual(["notes.ts · L42–64 "]);
 });
+
+it.each(["\n", "\r\n", "\r"])(
+  "does not search across a standalone image with %j line endings",
+  (ending) => {
+    const text = ["Caption", "![pic](https://x.test/pic.png)", "After"].join(ending);
+    expect(assistantSegments(text)).toEqual(["Caption", " After"]);
+  },
+);
 
 it("projects carriage-return soft line breaks to a space outside code blocks", () => {
   expect(assistantSegments("First\rsecond")).toEqual(["First second"]);
