@@ -48,6 +48,7 @@ import {
   kinWorkName,
   kinWorkRefused,
   type KinWorkNames,
+  type KinWorkRef,
 } from "./kinWork.ts";
 import { kinWorkReadState, type KinWorkReadState } from "./kinWorkForms.ts";
 import { kinCount } from "./kinCount.ts";
@@ -68,6 +69,8 @@ export const KIN_DOCS = {
     `The doc will read as it did at version ${version ?? ""}. Nothing is lost: the restore is saved as a new version, and you can undo it.`,
   noText: "This doc has no text yet.",
   title: "Docs",
+  /** The last row of a client's or project's few docs: the Docs list narrowed to them. */
+  allUnder: (total: number) => `All ${kinCount(total, "doc")}`,
   docsAndLists: "Docs and lists",
   which: "Which",
   search: "Search docs",
@@ -604,7 +607,24 @@ export type KinDocsShow =
   | { readonly _tag: "kind"; readonly kind: KinDocKind }
   | { readonly _tag: "company" }
   | { readonly _tag: "unfiled" }
-  | { readonly _tag: "files" };
+  | { readonly _tag: "files" }
+  | { readonly _tag: "under"; readonly under: KinDocsUnder };
+
+/** One client or project, whose docs its page shows a few of. */
+export type KinDocsUnder = { readonly party: KinWorkRef } | { readonly project: KinWorkRef };
+
+/** How many of a client's or project's docs its page shows; the rest open in Docs, narrowed. */
+export const KIN_DOCS_UNDER_SHOWN = 10;
+
+/** A place opened narrowed to a client or a project, as Docs narrows to it; null with neither. */
+export const kinDocsUnderOf = (
+  party: KinWorkRef | null,
+  project: KinWorkRef | null,
+): KinDocsUnder | null => (project !== null ? { project } : party !== null ? { party } : null);
+
+const underQuery = (under: KinDocsUnder) =>
+  "party" in under ? { party: under.party.key } : { project: under.project.key };
+const underRef = (under: KinDocsUnder) => ("party" in under ? under.party : under.project);
 
 export interface KinDocsFilter {
   readonly archived: boolean;
@@ -618,7 +638,12 @@ export const KIN_DOCS_DEFAULT_FILTER: KinDocsFilter = {
   text: "",
   show: KIN_DOCS_ALL,
 };
-const showKey = (show: KinDocsShow) => (show._tag === "kind" ? `kind:${show.kind}` : show._tag);
+const showKey = (show: KinDocsShow) =>
+  show._tag === "kind"
+    ? `kind:${show.kind}`
+    : show._tag === "under"
+      ? `under:${JSON.stringify(underQuery(show.under))}`
+      : show._tag;
 export const kinDocsSameShow = (a: KinDocsShow, b: KinDocsShow) => showKey(a) === showKey(b);
 export const kinDocsSameFilter = (a: KinDocsFilter, b: KinDocsFilter) =>
   a.archived === b.archived && a.text.trim() === b.text.trim() && kinDocsSameShow(a.show, b.show);
@@ -643,7 +668,15 @@ export const KIN_DOCS_SHOWS: ReadonlyArray<{ readonly label: string; readonly sh
   ];
 
 const showLabel = (show: KinDocsShow) =>
-  KIN_DOCS_SHOWS.find((one) => kinDocsSameShow(one.show, show))?.label ?? null;
+  show._tag === "under"
+    ? underRef(show.under).title
+    : (KIN_DOCS_SHOWS.find((one) => kinDocsSameShow(one.show, show))?.label ?? null);
+
+/** Docs narrowed to one client or project: what its page's "All N docs" opens. */
+export const kinDocsUnderFilter = (under: KinDocsUnder): KinDocsFilter => ({
+  ...KIN_DOCS_DEFAULT_FILTER,
+  show: { _tag: "under", under },
+});
 
 /** The one removable chip: what the filter narrows to, or null when it shows everything current. */
 export function kinDocsChip(filter: KinDocsFilter): string | null {
@@ -657,8 +690,11 @@ export const kinDocsQuery = (orgId: KinOrgId, filter: KinDocsFilter) => ({
   orgId,
   archived: filter.archived,
   ...(filter.text.trim() === "" ? {} : { text: filter.text.trim() }),
-  // Files made from recipes live on their record; they show here only when asked for.
-  files: filter.show._tag === "files",
+  // Files made from recipes live on their record; they show here only when asked for, or with
+  // the rest of one client's or project's, as its page counts them.
+  ...(filter.show._tag === "under"
+    ? underQuery(filter.show.under)
+    : { files: filter.show._tag === "files" }),
   ...(filter.show._tag === "kind" ? { kind: filter.show.kind } : {}),
   ...(filter.show._tag === "company" || filter.show._tag === "unfiled"
     ? { home: filter.show._tag }

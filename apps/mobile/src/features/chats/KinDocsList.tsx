@@ -29,6 +29,7 @@ import {
   type KinDocRowView,
   type KinWhatWeSellWay,
   type KinDocsShow,
+  type KinDocsUnder as KinDocsUnderOf,
   type KinSearchHitView,
   type KinSearchState,
 } from "@t3tools/client-runtime/kin/kinDocs";
@@ -68,6 +69,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -78,6 +80,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { kinTabBar, useKinTab, kinTabFoot } from "./components/KinTab";
 import { KinWorkLoading, KinWorkPrivateMark, KinWorkStaleNotice } from "./components/KinWorkPieces";
 import { kinClient } from "./state/kinClient";
+import { useKinOpenPlace } from "./state/kinHomeTab";
 import { kinDocLeftDeletedAtom, useKinDocDelete } from "./state/useKinDocDelete";
 import {
   useKinDocsList,
@@ -508,6 +511,8 @@ export function KinDocsList(
     readonly live: KinWorkLive;
     readonly directory: KinWorkDirectory;
     readonly stale: boolean;
+    /** Where it starts: one client's or project's docs, when its page opened it. */
+    readonly initialShow?: KinDocsShow;
   },
 ) {
   const navigation = useNavigation();
@@ -518,7 +523,13 @@ export function KinDocsList(
   const now = new Date(useNowMinuteMs());
   const shell = useKinShell(environmentId);
   const { refused, live } = useKinDocsLive(props);
-  const { state, list } = useKinDocsList(props, props.stale ? null : (live?.seq ?? null));
+  const { state, list } = useKinDocsList(
+    props,
+    props.stale ? null : (live?.seq ?? null),
+    "",
+    true,
+    props.initialShow,
+  );
   const { state: found, search } = useKinSearch(props, DOCS_ONLY);
   const [allLists, setAllLists] = useState(false);
   const [playbooksOpen, setPlaybooksOpen] = useState(false);
@@ -1018,20 +1029,28 @@ export function KinDocsList(
   );
 }
 
-/** The docs linked to a client or a project, on its page. Nothing shows until there is one. */
+/**
+ * The first few docs linked to a client or a project, on its page; past them, one row opens Docs
+ * narrowed to it. Nothing shows until there is one.
+ */
 export function KinDocsUnder(
   props: KinWorkTarget & {
-    readonly under: Parameters<typeof useKinDocsUnder>[1];
+    readonly under: KinDocsUnderOf;
     readonly names: KinWorkDirectory["names"];
   },
 ) {
   const openRecord = useKinWorkLink();
+  const openPlace = useKinOpenPlace(props);
   const now = new Date(useNowMinuteMs());
-  const docs = useKinDocsUnder(props, props.under);
-  if (docs === null || docs.length === 0) return null;
+  const { under } = props;
+  const read = useKinDocsUnder(
+    props,
+    "party" in under ? { party: under.party.key } : { project: under.project.key },
+  );
+  if (read === null || read.total === 0) return null;
   return (
-    <ListSection title={`${KIN_DOCS.title} · ${docs.length}`}>
-      {docs.map((doc) => (
+    <ListSection title={`${KIN_DOCS.title} · ${read.total}`}>
+      {read.docs.map((doc) => (
         <KinDocRowButton
           key={doc.recordId}
           bare
@@ -1046,6 +1065,17 @@ export function KinDocsUnder(
           }
         />
       ))}
+      {read.total > read.docs.length ? (
+        <ListActionRow
+          label={KIN_DOCS.allUnder(read.total)}
+          onPress={() =>
+            openPlace("docs", {
+              party: "party" in under ? under.party : null,
+              project: "project" in under ? under.project : null,
+            })
+          }
+        />
+      ) : null}
     </ListSection>
   );
 }

@@ -32,8 +32,10 @@ export interface KinTasksNarrow {
 export const kinHomeTabAtom = Atom.make<{
   readonly tab: KinDockTab;
   readonly tasks: KinTasksNarrow | null;
+  /** What Docs was last asked to narrow to: one client's or project's docs. */
+  readonly docs: KinTasksNarrow | null;
   readonly opened: number;
-}>({ tab: "chats", tasks: null, opened: 0 }).pipe(Atom.keepAlive);
+}>({ tab: "chats", tasks: null, docs: null, opened: 0 }).pipe(Atom.keepAlive);
 
 /**
  * "See all" from a record: where the places are tabs, the place's tab, narrowed, with every page
@@ -46,7 +48,8 @@ export function useKinOpenPlace(target: KinWorkTarget) {
       const held = appAtomRegistry.get(kinHomeTabAtom);
       appAtomRegistry.set(kinHomeTabAtom, {
         tab: place,
-        tasks: narrow ?? null,
+        tasks: place === "tasks" ? (narrow ?? null) : held.tasks,
+        docs: place === "docs" ? (narrow ?? null) : held.docs,
         opened: held.opened + 1,
       });
       if ((navigation.getState()?.index ?? 0) > 0) navigation.dispatch(StackActions.popToTop());

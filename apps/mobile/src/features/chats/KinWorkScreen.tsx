@@ -1,3 +1,4 @@
+import { kinDocsUnderOf } from "@t3tools/client-runtime/kin/kinDocs";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   KIN_WORK_DEFAULT_FILTER,
@@ -312,8 +313,16 @@ export function KinPlace(
         </KinWorkMessage>
       );
     }
-    if (place.place === "docs")
-      return <KinDocsList key={`${target.environmentId}:${target.orgId}`} {...shared} />;
+    if (place.place === "docs") {
+      const under = kinDocsUnderOf(props.party, props.project);
+      return (
+        <KinDocsList
+          key={`${target.environmentId}:${target.orgId}:${JSON.stringify(under)}`}
+          {...shared}
+          {...(under === null ? {} : { initialShow: { _tag: "under", under } })}
+        />
+      );
+    }
     if (place.place === "clients") return <KinClientsList {...shared} projects={place.projects} />;
     if (place.place === "money") return <KinMoneyArea {...shared} />;
     return (

@@ -1,3 +1,4 @@
+import type { KinDocsUnder as KinDocsUnderOf } from "@t3tools/client-runtime/kin/kinDocs";
 import { KIN_PROMISES } from "@t3tools/client-runtime/kin/kinPromises";
 import {
   useKinClientsStart,
@@ -667,6 +668,8 @@ export function KinWorkClientPage(
     readonly onOpenClient: (key: KinRecordKey) => void;
     readonly onOpenProject: (key: KinRecordKey) => void;
     readonly onOpenDoc: (key: KinRecordKey) => void;
+    /** Opens Docs narrowed to this client. */
+    readonly onSeeAllDocs: (under: KinDocsUnderOf) => void;
     /** Opens the task list narrowed to this client. */
     readonly onSeeAll: (party: KinWorkRef) => void;
     /** Opens the new-task form already about this client; null where tasks can't be added. */
@@ -1068,8 +1071,9 @@ function ClientPage(
           environmentId={props.environmentId}
           orgId={props.orgId}
           directory={props.directory}
-          under={{ party: props.clientKey }}
+          under={{ party: view.ref }}
           onOpen={props.onOpenDoc}
+          onSeeAll={props.onSeeAllDocs}
         />
         {view.touches === null || !full ? null : (
           <KinClientContact

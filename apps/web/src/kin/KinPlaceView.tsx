@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { KIN_DATES } from "@t3tools/client-runtime/kin/kinDates";
-import { kinDocState } from "@t3tools/client-runtime/kin/kinDocs";
+import { kinDocState, type KinDocsUnder } from "@t3tools/client-runtime/kin/kinDocs";
 import { KIN_SUBSCRIPTIONS } from "@t3tools/client-runtime/kin/kinSubscriptions";
 import { KIN_BILLS } from "@t3tools/client-runtime/kin/kinBills";
 import { KIN_LIST_DEFAULT_FILTER } from "@t3tools/client-runtime/kin/kinLists";
@@ -469,6 +469,12 @@ export function KinPlaceView({
       ? KIN_WORK_DEFAULT_FILTER
       : { ...KIN_WORK_DEFAULT_FILTER, owner: { _tag: "person", personId: person } },
   );
+  // Where Docs starts when a client's or project's page opened it: narrowed to that one.
+  const [docsStart, setDocsStart] = useState<KinDocsUnder | null>(null);
+  const seeAllDocs = (under: KinDocsUnder) => {
+    setDocsStart(under);
+    onGo("docs", null, false);
+  };
   // Where a list starts when a figure or a client opened it: narrowed to what is behind it.
   const [listStart, setListStart] = useState<KinListOpen | null>(null);
 
@@ -750,7 +756,10 @@ export function KinPlaceView({
     if (place === "docs")
       return (
         <KinDocsList
+          // Opened from a client or project, the list starts over narrowed to it.
+          key={docsStart === null ? "all" : JSON.stringify(docsStart)}
           {...props}
+          {...(docsStart === null ? {} : { initialShow: { _tag: "under", under: docsStart } })}
           directory={directory}
           stale={state.stale}
           onOpen={openDoc}
@@ -909,6 +918,7 @@ export function KinPlaceView({
           onOpenClient={fromRecord.party}
           onOpenProject={fromRecord.project}
           onOpenDoc={fromRecord.doc}
+          onSeeAllDocs={seeAllDocs}
           onSeeAll={(party) => {
             setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, party });
             onGo("tasks", null, false);
@@ -933,6 +943,7 @@ export function KinPlaceView({
         onOpenClient={fromRecord.party}
         onOpenProject={fromRecord.project}
         onOpenDoc={fromRecord.doc}
+        onSeeAllDocs={seeAllDocs}
         onAddTask={addTask}
         onOpenList={fromRecord.list}
       />

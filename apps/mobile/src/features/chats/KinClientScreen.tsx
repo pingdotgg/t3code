@@ -659,7 +659,11 @@ function KinClientBody(
       />
       {unopened === null ? null : <Notice message={unopened} onDismiss={() => setUnopened(null)} />}
       {refused === null ? null : <Notice message={refused} onDismiss={() => setRefused(null)} />}
-      <KinDocsUnder {...target} names={names} under={{ party: props.clientKey }} />
+      <KinDocsUnder
+        {...target}
+        names={names}
+        under={{ party: { key: view.key, title: view.name } }}
+      />
       <View className="gap-2">
         {view.touches === null || !full ? null : (
           <KinFoldSection title={KIN_CLIENTS.recentContact} summary={view.lastContact}>

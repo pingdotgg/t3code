@@ -450,7 +450,7 @@ function KinProjectBody(
                     environmentId={environmentId}
                     orgId={orgId}
                     names={props.directory.names}
-                    under={{ project: view.key }}
+                    under={{ project: { key: view.key, title: view.name } }}
                   />
                 }
               />

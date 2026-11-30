@@ -231,6 +231,7 @@ const clientScreen = (onAddTask: (() => void) | null, onOpenTask = vi.fn()) => (
       onOpenClient={() => {}}
       onOpenProject={() => {}}
       onOpenDoc={() => {}}
+      onSeeAllDocs={() => {}}
       onSeeAll={() => {}}
       onAddTask={onAddTask}
       onOpenList={() => {}}

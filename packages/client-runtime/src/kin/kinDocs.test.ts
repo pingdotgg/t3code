@@ -34,6 +34,8 @@ import {
   kinDocsMine,
   kinDocsMineHeld,
   kinDocsQuery,
+  kinDocsSameFilter,
+  kinDocsUnderFilter,
   kinDocRef,
   kinDocRefLabel,
   kinDocEditInput,
@@ -401,6 +403,18 @@ describe("kinDocLibrary", () => {
     expect(
       kinDocsChip({ ...KIN_DOCS_DEFAULT_FILTER, archived: true, show: { _tag: "company" } }),
     ).toBe("Company · Deleted");
+    // A client's or project's "All 240 docs" opens the list narrowed to it, made files and all,
+    // as its page counted them.
+    const acme = { key: KinRecordKey.make("C-4"), title: "Acme Freight" };
+    const under = kinDocsUnderFilter({ party: acme });
+    expect(kinDocsQuery(orgId, under)).toEqual({ orgId, archived: false, party: "C-4" });
+    expect(kinDocsQuery(orgId, kinDocsUnderFilter({ project: acme }))).toEqual({
+      orgId,
+      archived: false,
+      project: "C-4",
+    });
+    expect(kinDocsChip(under)).toBe("Acme Freight");
+    expect(kinDocsSameFilter(under, kinDocsUnderFilter({ project: acme }))).toBe(false);
   });
 
   it("files a doc under a client, the company, or nowhere", () => {
