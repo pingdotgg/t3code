@@ -515,7 +515,6 @@ export function IssueDetailPanel({
 
   const access = issueWriteAccess(detail, canWrite, messages);
   const { blocked } = access;
-  const canComment = access.comment;
   const canEdit = access.edit;
   const canLabel = access.labels;
   const canAssign = access.assignees;
@@ -1033,7 +1032,7 @@ export function IssueDetailPanel({
         <IssueCommentComposer
           environmentId={environmentId}
           reference={reference}
-          blocked={canComment ? null : (blocked ?? gt("You cannot comment here."))}
+          blocked={access.commentBlocked}
           audiences={detail.commentAudiences === true}
         />
       ) : null}

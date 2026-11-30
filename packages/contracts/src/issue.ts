@@ -254,6 +254,8 @@ export const IssueDetail = Schema.Struct({
   writable: Schema.Boolean,
   capabilities: IssueCapabilities,
   viewerPermissions: IssueViewerPermissions,
+  /** The conversation is locked, so only collaborators may comment. */
+  locked: Schema.optional(Schema.Boolean),
   /**
    * Every state this issue can be in, in the tracker's workflow order, its current one included.
    * Empty means its state cannot be changed from here.

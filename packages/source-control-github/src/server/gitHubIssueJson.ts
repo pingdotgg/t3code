@@ -16,7 +16,7 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
 import type * as Issues from "./issues.graphql.ts";
-import { toReactions } from "./gitHubPullRequestJson.ts";
+import { toCanWrite, toReactions } from "./gitHubPullRequestJson.ts";
 
 type DetailIssue = NonNullable<NonNullable<Issues.IssueDetail.Result["repository"]>["issue"]>;
 type Actor = {
@@ -258,6 +258,7 @@ function toViewerPermissions(raw: {
   readonly viewerPermission?: string | null | undefined;
   readonly issue: {
     readonly state: string;
+    readonly locked: boolean;
     readonly viewerCanUpdate: boolean;
     readonly viewerCanClose: boolean;
     readonly viewerCanReopen: boolean;
@@ -278,7 +279,8 @@ function toViewerPermissions(raw: {
         : raw.issue.state === "CLOSED"
           ? raw.issue.viewerCanReopen
           : raw.issue.viewerCanClose),
-    comment: true,
+    // GitHub lets only collaborators with write access comment on a locked conversation.
+    comment: raw.issue === null || !raw.issue.locked || toCanWrite(raw.viewerPermission),
     edit: canUpdate,
     labels: canTriage,
     assignees: canTriage,
@@ -289,6 +291,7 @@ interface GitHubIssueDetail extends TrackerIssueSummary {
   readonly body: string;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;
+  readonly locked: boolean;
   readonly states: ReadonlyArray<IssueState>;
   readonly reactions: ReturnType<typeof toReactions>;
   readonly comments: ReadonlyArray<IssueComment>;
@@ -343,6 +346,7 @@ export function toIssueDetail(
       issue,
       hasStatuses: statuses.length > 0,
     }),
+    locked: issue.locked,
     states: statuses.length > 0 ? statuses.map(toPlanningState) : ISSUE_STATES,
     reactions: toReactions(issue.reactionGroups, viewer),
     comments: toComments(issue.comments, viewer),

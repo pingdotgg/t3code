@@ -67,9 +67,17 @@ export function issueWriteAccess(
       : null;
   const may = (capability: boolean, permission: boolean) =>
     blocked === null && capability && permission;
+  const comment = may(detail.capabilities.comment, detail.viewerPermissions.comment);
   return {
     blocked,
-    comment: may(detail.capabilities.comment, detail.viewerPermissions.comment),
+    comment,
+    /** Why the comment box is disabled, or null when the viewer may comment. */
+    commentBlocked: comment
+      ? null
+      : (blocked ??
+        (detail.locked === true
+          ? resolve(msg("This conversation is locked, so commenting is unavailable."))
+          : resolve(msg("You cannot comment here.")))),
     edit: may(detail.capabilities.edit, detail.viewerPermissions.edit),
     labels: may(detail.capabilities.labels, detail.viewerPermissions.labels),
     assignees: may(detail.capabilities.assignees, detail.viewerPermissions.assignees),
