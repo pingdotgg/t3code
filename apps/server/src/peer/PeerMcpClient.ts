@@ -216,12 +216,15 @@ const make = Effect.gen(function* () {
         });
       }
       yield* recordLinkExpiry(link, initialized.headers);
-      yield* post(
+      const notified = yield* post(
         url,
         token,
         { jsonrpc: "2.0", method: "notifications/initialized" },
         { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
       );
+      if (notified.status >= 500) {
+        return yield* transportFailure.gateway(notified.status, NOTHING_SENT);
+      }
       return sessionId;
     },
     // Only the handshake is bounded: a forwarded tool call may wait for minutes.

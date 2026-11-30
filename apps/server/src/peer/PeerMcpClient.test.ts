@@ -496,6 +496,11 @@ it.effect.each([
     says: [/answered HTTP 502 instead of T3 Code/, /The call did not run there/, /Retry once/],
   },
   {
+    name: "a gateway error on the session's second request",
+    answers: [200, 502],
+    says: [/answered HTTP 502 instead of T3 Code/, /The call did not run there/, /Retry once/],
+  },
+  {
     name: "a reply lost after the tool request left",
     answers: [200, 202, "drop"],
     says: [/dropped before its reply arrived/, /may still have run there/, /Retry a read once/],
