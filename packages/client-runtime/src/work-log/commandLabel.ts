@@ -361,29 +361,127 @@ function shellPayloadProgram(posix: boolean, script: string, depth: number, segm
   }
 }
 
+const QUOTED_DEFAULT_PARAM = /(?:[A-Za-z_]\w*(?:\[[^\]${]*\])?|\d+|[*@#?$!-]):?[-=+?]/uy;
+
+function quotedParamFrame(text: string, braceIndex: number) {
+  QUOTED_DEFAULT_PARAM.lastIndex = braceIndex + 1;
+  return QUOTED_DEFAULT_PARAM.test(text) ? '"}' : "}";
+}
+
+// Like bash, `$((`/`((` is arithmetic only when its first inner `)` is directly followed by `)`.
+// Otherwise it is reread as a command substitution or subshell: in place when the arithmetic scan
+// saw no `#` or `<<` (the only syntax read differently), else from that opening, skipping
+// openings already settled inside it so every opening is decided once and the scan stays linear.
 function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | null) {
   const open = quote === '"' && text[start] === "$" ? text[start + 1] : undefined;
   if (open !== "(" && open !== "{") return open === "$" ? start + 1 : start;
-  const stack = [open === "(" ? ")" : "}"];
-  for (let i = start + 2, wordStart = true; i < text.length; i += 1) {
+  const stack: string[] = [];
+  const opens: number[] = [];
+  const heredocFrames: Heredoc[][] = [];
+  const arithmetic: { dirty: boolean }[] = [];
+  const settledEnd = new Map<number, number>();
+  const push = (frame: string, at = -1) => {
+    stack.push(frame);
+    opens.push(at);
+    if (frame === "$)" || frame === "w)") heredocFrames.push([]);
+  };
+  const pushArithmetic = (at: number) => {
+    push("A)", at);
+    push("a)");
+    arithmetic.push({ dirty: false });
+  };
+  if (open === "(" && text[start + 2] === "(") pushArithmetic(start);
+  else push(open === "(" ? "$)" : quotedParamFrame(text, start + 1));
+  for (let i = start + stack.length + 1, wordStart = true; i < text.length; i += 1) {
     const ch = text[i]!;
     const top = stack.at(-1)!;
+    const inCommand = top === "$)" || top === ")" || top === "w)";
+    const inArithmetic = top === "a)" || top === "A)";
+    const allowSingle = inCommand || top === "}" || inArithmetic;
     const pair = ch === "$" && top !== "'" && top !== "$'" ? text[i + 1] : undefined;
+    if (inArithmetic && (ch === "#" || (ch === "<" && text[i + 1] === "<"))) {
+      arithmetic.at(-1)!.dirty = true;
+    }
     if ((ch === "\\" && top !== "'") || pair === "$") i += 1;
-    else if (ch === (top === "$'" ? "'" : top)) stack.pop();
-    else if (pair === "(" || pair === "{" || (pair === "'" && top !== '"')) {
-      stack.push(pair === "(" ? ")" : pair === "{" ? "}" : "$'");
+    else if (ch === top.at(-1)) {
+      stack.pop();
+      const at = opens.pop()!;
+      if (top === "$)" || top === "w)") heredocFrames.pop();
+      if (top === "A)") arithmetic.pop();
+      else if (at >= 0) settledEnd.set(at, i);
+      if (top === "a)" && stack.at(-1) === "A)" && text[i + 1] !== ")") {
+        const opening = opens.at(-1)!;
+        const dollar = text[opening] === "$";
+        stack.pop();
+        opens.pop();
+        push(dollar ? "$)" : ")", opening);
+        if (arithmetic.pop()!.dirty) i = opening + (dollar ? 1 : 0);
+        wordStart = true;
+        continue;
+      }
+    } else if (pair === "(" || pair === "{" || (pair === "'" && allowSingle)) {
+      const settled = settledEnd.get(i);
+      if (settled !== undefined) {
+        i = settled;
+        wordStart = false;
+        continue;
+      }
+      if (pair === "(" && text[i + 2] === "(") {
+        pushArithmetic(i);
+        i += 2;
+      } else {
+        push(
+          pair === "("
+            ? "$)"
+            : pair === "{"
+              ? top === '"' || top === '"}'
+                ? quotedParamFrame(text, i + 1)
+                : "}"
+              : "$'",
+        );
+        i += 1;
+      }
+    } else if (ch === '"' && (allowSingle || top === '"}')) push(ch);
+    else if (ch === "'" && allowSingle) push(ch);
+    else if (ch === "(" && inCommand && wordStart && text[i + 1] === "(") {
+      const settled = settledEnd.get(i);
+      if (settled !== undefined) {
+        i = settled;
+        continue;
+      }
+      pushArithmetic(i);
       i += 1;
-    } else if ((ch === '"' || ch === "'") && (top === ")" || top === "}")) stack.push(ch);
-    else if (ch === "(" && top === ")") stack.push(top);
-    else if (ch === "#" && top === ")" && wordStart) {
+    } else if (ch === "(" && (inCommand || inArithmetic)) {
+      push(inArithmetic ? "a)" : wordStart ? ")" : "w)");
+    } else if (ch === "<" && text[i + 1] === "<" && inCommand) {
+      if (text[i + 2] === "<") i += 2;
+      else {
+        const stripTabs = text[i + 2] === "-";
+        const delimiter = readHeredocDelimiter(text, i + (stripTabs ? 3 : 2), stripTabs);
+        if (delimiter !== null) {
+          heredocFrames.at(-1)!.push(delimiter.heredoc);
+          i = delimiter.end - 1;
+        } else {
+          i += 1;
+        }
+      }
+    } else if (ch === "\n" && inCommand && heredocFrames.at(-1)!.length > 0) {
+      const heredocs = heredocFrames.at(-1)!;
+      const end = heredocBodyEnd(text, i + 1, heredocs);
+      if (end === null) return text.length;
+      heredocs.length = 0;
+      i = end - 1;
+    } else if (ch === "#" && inCommand && wordStart) {
       const newline = text.indexOf("\n", i + 1);
       if (newline === -1) return text.length;
-      i = newline;
+      i = newline - 1;
     }
     if (stack.length === 0) return i;
     if (ch !== "#" && !(ch === "\\" && text[i] === "\n"))
-      wordStart = pair === "(" || (top === ")" && (hasWordSeparator(ch) || ";&|(".includes(ch)));
+      wordStart =
+        pair === "(" ||
+        (ch === ")" && top === ")") ||
+        (inCommand && (hasWordSeparator(ch) || ";&|(".includes(ch)));
   }
   return text.length;
 }
@@ -643,11 +741,11 @@ function readHeredocDelimiter(
   return { heredoc: { delimiter, stripTabs }, end: index };
 }
 
-function commandAfterHeredocs(
+function heredocBodyEnd(
   command: string,
   start: number,
   heredocs: ReadonlyArray<Heredoc>,
-): string | null {
+): number | null {
   let cursor = start;
   for (const heredoc of heredocs) {
     let foundDelimiter = false;
@@ -666,7 +764,16 @@ function commandAfterHeredocs(
     if (!foundDelimiter) return null;
   }
 
-  return command.slice(cursor).trim() || null;
+  return cursor;
+}
+
+function commandAfterHeredocs(
+  command: string,
+  start: number,
+  heredocs: ReadonlyArray<Heredoc>,
+): string | null {
+  const cursor = heredocBodyEnd(command, start, heredocs);
+  return cursor === null ? null : command.slice(cursor).trim() || null;
 }
 
 function splitFirstShellCommand(command: string): ShellCommandSplit {
