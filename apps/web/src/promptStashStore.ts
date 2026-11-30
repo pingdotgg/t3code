@@ -211,7 +211,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
         ? entries.filter((candidate) => candidate.id !== entryId)
         : entries.map((candidate) =>
             candidate.id === entryId
-              ? { ...entry, queuedMove: { ...move, pending: false } }
+              ? { ...candidate, queuedMove: { ...move, pending: false } }
               : candidate,
           );
 
