@@ -58,18 +58,23 @@ jobs:
         run: node scripts/kin-branch-checks.ts "${{ steps.base.outputs.ref }}"
 
       # A model whose covered code changed only gets a reminder to re-confirm it, which fails nothing.
+      # The list is taken on its own so a failed selection fails the job instead of running nothing.
       - name: Kin models
         env:
           BASE: ${{ steps.base.outputs.ref }}
         run: |
-          for model in $(node --input-type=module -e '
+          if ! models=$(node --input-type=module -e '
             import * as ChildProcess from "node:child_process";
             import { modelsFor, modelsToReconfirm } from "./scripts/kin-model.ts";
             const files = ChildProcess.execFileSync("git", ["diff", "--name-only", "--no-renames", process.env.BASE], { encoding: "utf8" }).split("\n").filter(Boolean);
             for (const name of modelsToReconfirm(files))
               console.error(`::notice::kin model ${name}: covered code changed, the model did not; re-confirm it against the change (verification/kin/${name}/README.md)`);
             console.log(modelsFor(files).join(" "));
-          '); do
+          '); then
+            echo "::error::Could not work out which Kin models to run"
+            exit 1
+          fi
+          for model in $models; do
             node scripts/kin-model.ts "$model"
           done
 
@@ -95,14 +100,19 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Every model, even after one misses a variant, then fail if any did.
+      # Every model, even after one misses a variant, then fail if any did. No list, or an empty one,
+      # fails too: a broken import would otherwise run nothing and pass.
       - name: Kin models --variants
         run: |
-          failed=""
-          for model in $(node --input-type=module -e '
+          if ! models=$(node --input-type=module -e '
             import { MODEL_COVERS } from "./scripts/kin-model.ts";
             console.log(Object.keys(MODEL_COVERS).join(" "));
-          '); do
+          ') || [ -z "$models" ]; then
+            echo "::error::Could not list the Kin models"
+            exit 1
+          fi
+          failed=""
+          for model in $models; do
             node scripts/kin-model.ts "$model" --variants || failed="$failed $model"
           done
           if [ -n "$failed" ]; then
