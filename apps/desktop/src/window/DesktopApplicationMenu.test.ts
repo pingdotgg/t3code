@@ -97,7 +97,7 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     createMain: Effect.die("unexpected createMain"),
     ensureMain: Effect.die("unexpected ensureMain"),
     revealOrCreateMain: Effect.die("unexpected revealOrCreateMain"),
-    activate: Effect.void,
+    activate: Deferred.succeed(selectedAction, "activate").pipe(Effect.asVoid),
     createMainIfBackendReady: Effect.void,
     showConnectingSplash: Effect.void,
     handleBackendReady: () => Effect.void,
@@ -312,6 +312,29 @@ describe("DesktopApplicationMenu", () => {
 
       zoomIn.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
       assert.equal(yield* Deferred.await(selectedAction), "zoom-in");
+    }),
+  );
+
+  it.effect("lets the File menu reopen the window after Close Window on macOS", () =>
+    Effect.gen(function* () {
+      const selectedAction = yield* Deferred.make<string>();
+      const applicationMenuTemplate =
+        yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+      yield* configureMenu(selectedAction, applicationMenuTemplate, { platform: "darwin" });
+
+      const fileMenu = (yield* Deferred.await(applicationMenuTemplate)).find(
+        (item) => item.label === "File",
+      );
+      if (!Array.isArray(fileMenu?.submenu)) {
+        throw new Error("Expected File menu submenu to be an array.");
+      }
+      const reopen = fileMenu.submenu.filter(
+        (item) => item.visible !== false && item.label !== "Close Window" && item.click,
+      );
+      assert.lengthOf(reopen, 1, "File menu has no item that opens a window");
+      // No window is open, so Electron passes no focused window to the click.
+      reopen[0]!.click!({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
+      assert.equal(yield* Deferred.await(selectedAction), "activate");
     }),
   );
 
