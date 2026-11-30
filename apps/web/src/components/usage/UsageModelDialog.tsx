@@ -145,9 +145,10 @@ export function UsageModelDialog({
         {model.unpricedTokens > 0 ? (
           <DialogFooter variant="bare" className="items-center sm:justify-between">
             <span className="text-xs text-muted-foreground sm:flex-1">
-              {gt("{tokens} tokens have no known price", {
-                tokens: formatTokens(model.unpricedTokens),
-              })}
+              {gt(
+                "{n, plural, one {{tokens} token has no known price} other {{tokens} tokens have no known price}}",
+                { n: Math.round(model.unpricedTokens), tokens: formatTokens(model.unpricedTokens) },
+              )}
             </span>
             <Button onClick={onSetPrice}>
               <T>Set price</T>
