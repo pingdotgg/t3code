@@ -1,5 +1,4 @@
 import { LegendList } from "@legendapp/list/react-native";
-import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   KIN_CHECK_CONNECTION,
@@ -73,9 +72,9 @@ import {
   useKinBillBatch,
   useKinBillBatchesList,
   useKinBillReader,
+  useKinCanScanBills,
 } from "./state/useKinBills";
 import { useKinOpenBillsChat } from "./state/useKinOpenChat";
-import { kinClient } from "./state/kinClient";
 import type { KinWorkTarget } from "./state/useKinWork";
 
 export type KinBillsAddParams = {
@@ -250,8 +249,7 @@ function Failed(props: { readonly cause: unknown; readonly onRetry: () => void }
 function ScanBills(props: KinWorkTarget) {
   const reader = useKinBillReader(props);
   const openBills = useKinOpenBillsChat();
-  const canBills = useAtomValue(kinClient.billsAdd.permissionAtom(props.environmentId));
-  if (!canBills || reader == null) return null;
+  if (!useKinCanScanBills(props) || reader == null) return null;
   return (
     <Button
       tone="primary"

@@ -406,6 +406,13 @@ export function makeKinBillsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinBillsU
     return kinBillReader(result.value.leads);
   }
 
+  /** Who may scan bills: anyone offered Money's Add › Scan bills, with an agent to read them. */
+  function useKinCanScanBills(target: KinScreenTarget) {
+    const reader = useKinBillReader(target);
+    const canAdd = useAtomValue(kinClient.billsAdd.permissionAtom(target.environmentId));
+    return canAdd && reader != null;
+  }
+
   return {
     useKinBillBatches,
     useKinBillBatchesList,
@@ -415,5 +422,6 @@ export function makeKinBillsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinBillsU
     useKinBillsAdd,
     useKinBillCardKeep,
     useKinBillReader,
+    useKinCanScanBills,
   };
 }

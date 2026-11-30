@@ -112,7 +112,7 @@ import { kinLines, useKinTextGrows } from "./components/kinTextGrows";
 import { KinDateRowLine } from "./KinWorkMoney";
 import { kinCalendarHiddenAtom, setKinCalendarShownAtom } from "./state/kinCalendarShown";
 import { kinClient } from "./state/kinClient";
-import { useKinBillBatches } from "./state/useKinBills";
+import { useKinBillBatches, useKinCanScanBills } from "./state/useKinBills";
 import {
   useKinCalendar,
   useKinDates,
@@ -1135,13 +1135,14 @@ function KinDatesBody(props: KinWorkTarget) {
   );
 }
 
-/** On Expenses, once there are bills added in bulk: one quiet row to them. */
+/** On Expenses, one quiet row to Scanned bills: once there are any, or for who may scan. */
 function KinBillsAddedRow(props: KinWorkTarget) {
   const navigation = useNavigation();
   const { allowed, state } = useKinBillBatches(props);
+  const canScan = useKinCanScanBills(props);
   const nowMs = useNowMinuteMs();
   if (!allowed || state._tag !== "ready") return null;
-  const entry = kinBillsEntry(state.value.batches, new Date(nowMs));
+  const entry = kinBillsEntry(state.value.batches, new Date(nowMs), canScan);
   if (entry === null) return null;
   const { batchId } = entry;
   return (

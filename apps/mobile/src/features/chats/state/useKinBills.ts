@@ -11,4 +11,5 @@ export const {
   useKinBillFix,
   useKinBillCardKeep,
   useKinBillReader,
+  useKinCanScanBills,
 } = makeKinBillsHooks(kinHookApp, { useKinPagedList });

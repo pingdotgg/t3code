@@ -22,6 +22,9 @@ const state = vi.hoisted(() => ({
   uploaded: vi.fn<(file: File) => void>(),
   rows: [] as Array<unknown>,
   batch: null as unknown,
+  /** No batch at all yet, and whether this reader may scan. */
+  none: false,
+  canScan: false,
   act: null as unknown as (...args: Array<unknown>) => unknown,
   keepAll: null as unknown as (...args: Array<unknown>) => unknown,
   readUnreadAgain: null as unknown as (...args: Array<unknown>) => unknown,
@@ -49,7 +52,11 @@ vi.mock(import("../assets/assetUrls"), async (original) => ({
 vi.mock(import("./useKinBills"), () => ({
   useKinBillBatches: (() => ({
     allowed: true,
-    state: { _tag: "ready", value: { batches: [state.batch], bills: [] }, stale: false },
+    state: {
+      _tag: "ready",
+      value: { batches: state.none ? [] : [state.batch], bills: [] },
+      stale: false,
+    },
     refresh: () => {},
   })) as never,
   useKinBillBatchesList: (() => ({
@@ -74,6 +81,7 @@ vi.mock(import("./useKinBills"), () => ({
   })) as never,
   useKinBillFix: (() => ({ busy: false, problem: null, save: state.fix })) as never,
   useKinBillReader: (() => null) as never,
+  useKinCanScanBills: (() => state.canScan) as never,
   // The dialog's own steps, as the shared hook keeps them; nothing is sent.
   useKinBillsAdd: ((
     _target: unknown,
@@ -108,7 +116,7 @@ vi.mock(import("./useKinMoney"), async (importOriginal) => ({
 
 import "~/index.css";
 import { render } from "../../test/render";
-import { KinAddBillsDialog, KinBillsPage } from "./KinBills";
+import { KinAddBillsDialog, KinBillsAddedLink, KinBillsPage } from "./KinBills";
 
 // Invented company, people and payees only.
 const target = { environmentId: EnvironmentId.make("env-1"), orgId: KinOrgId.make("ambermill") };
@@ -163,6 +171,8 @@ function setup() {
   state.keepAll = vi.fn();
   state.readUnreadAgain = vi.fn();
   state.fix = vi.fn(async () => true);
+  state.none = false;
+  state.canScan = false;
   return {
     act: state.act,
     keepAll: state.keepAll,
@@ -172,6 +182,22 @@ function setup() {
 }
 
 describe("bills added in bulk", () => {
+  it("offers Scanned bills on Expenses before the first batch, only to who may scan", async () => {
+    setup();
+    state.none = true;
+    state.canScan = true;
+    const onOpen = vi.fn();
+    await using view = await render(<KinBillsAddedLink {...target} onOpen={onOpen} />);
+    await userEvent.click(page.getByRole("button", { name: /Scanned bills/ }));
+    await expect.element(page.getByText("No bills scanned yet")).toBeVisible();
+    expect(onOpen).toHaveBeenCalledWith(null);
+    state.canScan = false;
+    await view.rerender(<KinBillsAddedLink {...target} onOpen={onOpen} />);
+    await expect
+      .element(page.getByRole("button", { name: /Scanned bills/ }))
+      .not.toBeInTheDocument();
+  });
+
   it("uploads the original phone photo while chat still caps the same file", async () => {
     state.uploaded.mockClear();
     const canvas = new OffscreenCanvas(4032, 3024);

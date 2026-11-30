@@ -609,12 +609,19 @@ export function createKinBillBatchesList(options: {
 }
 
 /**
- * Expenses' quiet way to bills added in bulk: none before the first batch; one batch opens
- * straight; several open their list, newest first.
+ * Expenses' quiet way to bills added in bulk: before the first batch, the empty page for who may
+ * scan and nothing for anyone else; one batch opens straight; several open their list, newest first.
  */
-export function kinBillsEntry(batches: ReadonlyArray<KinBillBatchSummary>, now: Date) {
+export function kinBillsEntry(
+  batches: ReadonlyArray<KinBillBatchSummary>,
+  now: Date,
+  canScan = false,
+) {
   const [newest] = batches;
-  if (newest === undefined) return null;
+  if (newest === undefined)
+    return canScan
+      ? { batchId: null, label: KIN_BILLS.scanned, detail: KIN_BILLS.none.title }
+      : null;
   if (batches.length === 1)
     return {
       batchId: newest.batchId,

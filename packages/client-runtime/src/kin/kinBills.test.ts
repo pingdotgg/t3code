@@ -747,8 +747,14 @@ describe("a batch", () => {
     expect(waiting).toHaveLength(1);
   });
 
-  it("is reached from Expenses only once there is one, straight when there is only one", () => {
+  it("is reached from Expenses once there is one, or by who may scan before, straight to a lone one", () => {
     expect(kinBillsEntry([], now)).toBeNull();
+    // Someone who may scan reaches the empty page from Expenses before the first batch.
+    expect(kinBillsEntry([], now, true)).toEqual({
+      batchId: null,
+      label: "Scanned bills",
+      detail: "No bills scanned yet",
+    });
     const one = summary("b-1", "2026-11-24T09:00:00", { read: 2, kept: 1, duplicate: 1 });
     expect(kinBillsEntry([one], now)).toEqual({
       batchId: "b-1",

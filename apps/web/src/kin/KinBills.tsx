@@ -31,7 +31,6 @@ import {
   type KinRecordKey,
 } from "@t3tools/contracts";
 import { ChevronRightIcon, FileIcon, UploadIcon, XIcon } from "lucide-react";
-import { useAtomValue } from "@effect/atom-react";
 import { memo, useRef, useState } from "react";
 
 import { useAssetUrls } from "../assets/assetUrls";
@@ -63,7 +62,6 @@ import {
 } from "../lib/attachmentUploadQueue";
 import { prepareImageForBill } from "../lib/imageCompression";
 import { cn, randomUUID } from "../lib/utils";
-import { kinClient } from "./kinClient";
 import { KinBillFixDialog, KinNewExpenseDialog } from "./KinMoneyForms";
 import { KinLoadFailed, KinWorkNotice, KinWorkRowSkeletons } from "./KinWorkParts";
 import {
@@ -73,6 +71,7 @@ import {
   useKinBillBatchesList,
   useKinBillReader,
   useKinBillsAdd,
+  useKinCanScanBills,
 } from "./useKinBills";
 import { useKinOpenBillsChat } from "./useKinOpenChat";
 import { useNowMinuteMs } from "./useKinClock";
@@ -352,14 +351,15 @@ export function KinAddBillsDialog(
   );
 }
 
-/** On Expenses, once there are bills added in bulk: one quiet line to them. */
+/** On Expenses, one quiet line to Scanned bills: once there are any, or for who may scan. */
 export function KinBillsAddedLink(
   props: KinWorkTarget & { readonly onOpen: (batchId: string | null) => void },
 ) {
   const { allowed, state } = useKinBillBatches(props);
+  const canScan = useKinCanScanBills(props);
   const nowMs = useNowMinuteMs();
   if (!allowed || state._tag !== "ready") return null;
-  const entry = kinBillsEntry(state.value.batches, new Date(nowMs));
+  const entry = kinBillsEntry(state.value.batches, new Date(nowMs), canScan);
   if (entry === null) return null;
   return (
     <button
@@ -463,8 +463,7 @@ function KinBillBatches(
 function ScanBills(props: KinWorkTarget) {
   const reader = useKinBillReader(props);
   const openBills = useKinOpenBillsChat();
-  const canBills = useAtomValue(kinClient.billsAdd.permissionAtom(props.environmentId));
-  if (!canBills || reader == null) return null;
+  if (!useKinCanScanBills(props) || reader == null) return null;
   return (
     <Button
       onClick={() =>
