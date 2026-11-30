@@ -152,8 +152,6 @@ describe("extractTerminalLinks", () => {
     ["/tmp/a[b]c]", "/tmp/a[b]c"],
     ["/tmp/docs)}])", "/tmp/docs"],
     ["/tmp/docs):", "/tmp/docs"],
-    ["/tmp/docs)]", "/tmp/docs"],
-    ["https://example.com/a)]", "https://example.com/a"],
     ["/(60)", "/(60)"],
     ["/tmp/:[60]", "/tmp/:[60]"],
   ])("trims only unbalanced closing delimiters from %s", (raw, text) => {

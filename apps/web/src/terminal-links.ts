@@ -78,16 +78,21 @@ function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
     "",
   );
   if (output.length === 0) return output;
+  const excess = new Map<string, number>(
+    (
+      [
+        ["(", ")"],
+        ["[", "]"],
+        ["{", "}"],
+      ] as const
+    ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
+  );
   let end = output.length;
-
-  const excess: Record<string, number> = {};
-  for (const pair of ["()", "[]", "{}"]) {
-    excess[pair.charAt(1)] =
-      output.split(pair.charAt(1)).length - output.split(pair.charAt(0)).length;
-  }
-  while ((excess[output.charAt(end - 1)] ?? 0) > 0) {
-    excess[output.charAt(end - 1)] = (excess[output.charAt(end - 1)] ?? 0) - 1;
+  // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
+  for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
+    excess.set(close, (excess.get(close) ?? 0) - 1);
     end -= 1;
+    close = output.charAt(end - 1);
   }
   return output.slice(0, end);
 }
