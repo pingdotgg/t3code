@@ -182,6 +182,48 @@ describe("Cursor account history", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("removes overlap between account and team history by occurrence", () =>
+    Effect.gen(function* () {
+      const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
+      const event = (conversationId: string) => ({
+        timestamp: "1780000000000",
+        model: "gpt-5",
+        conversationId,
+        tokenUsage: { inputTokens: 10, totalCents: 25 },
+      });
+      const shared = event("shared");
+      const accountOnly = event("account-only");
+      const teamOnly = event("team-only");
+      const noConversation = event("");
+      const eventsByTeam = new Map([
+        [undefined, [shared, shared, accountOnly, noConversation]],
+        [7, [shared, teamOnly, noConversation]],
+        [8, [teamOnly]],
+      ]);
+      const result = yield* readAccountUsage(
+        { kind: "apiKey", apiKey: accessToken },
+        0,
+        1781000000000,
+        ({ init }) => {
+          const { teamId } = JSON.parse(String(init.body));
+          const events = eventsByTeam.get(teamId);
+          assert.isDefined(events);
+          return Response.json({
+            totalUsageEventsCount: events.length,
+            usageEventsDisplay: events,
+          });
+        },
+        { userId: 42, teamIds: [7, 8] },
+      );
+      assert.isNull(result.error);
+      assert.deepStrictEqual(
+        result.records.map((row) => row.sessionId),
+        ["shared", "account-only", "", "shared", "team-only", "", "team-only"],
+      );
+      assert.strictEqual(new Set(result.records.map((row) => row.dedupeKey)).size, 7);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("rejects unscoped or incomplete team history without keeping personal totals", () =>
     Effect.gen(function* () {
       const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
