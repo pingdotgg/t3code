@@ -4326,7 +4326,6 @@
   "66be4fb43249bbd2": "{used} of {max} tokens",
   "11a5a798041da0a8": "{tokens} tokens",
   "5db9c60b6d8268b8": "Cost",
-  "4d68d68b09ccdf8c": "Cost: no known price for this model",
   "3aa1c0ff0fde4350": "Cost: {value} · API estimate",
   "4071b0b3c24bffe3": "Excludes {share} unpriced records",
   "ee3ae58c8b38a425": "{left}% left",
@@ -13294,5 +13293,19 @@
   "38785e57e9d383b9": "Add project and move",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
+  "f5882b7533dc4f53": "Your session can't read usage",
+  "9b56a3f01166449a": "Update this server to see thread cost",
+  "7d82a3a3b31493db": "Couldn't read usage",
+  "0f3820a12f1f7553": "No usage recorded for this thread yet",
+  "20a5e70628664aed": "No known price for these models",
+  "9fc6d2acaf9aaa34": "Total",
+  "d4190050027e5a0e": "Total cost",
+  "2af8418c825cb05a": "{cost} · Partial",
+  "89fea43c0935af88": "Partial",
+  "4339640a38610487": "{label} {value}",
+  "5de5440d96f34598": "Tasks run in linked environments are not included",
+  "0b99ac3d71fb5d12": "Some older tasks are counted from their first run only",
+  "128b9a2c28c302c6": "Includes {count, plural, one {{count} thread} other {{count} threads}}",
+  "8820d2390363bab6": "Per-model cost"
 }
