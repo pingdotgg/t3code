@@ -39,7 +39,7 @@ const itemId = TurnItemId.make("command");
 const driver = ProviderDriverKind.make("pi");
 const providerInstanceId = ProviderInstanceId.make("pi");
 
-const writeSnapshot = (output: string) =>
+const writeSnapshot = (output: string | undefined) =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
@@ -61,7 +61,7 @@ const writeSnapshot = (output: string) =>
       type: "command_execution",
       status: "running",
       input: "build",
-      output,
+      ...(output === undefined ? {} : { output }),
     };
     yield* eventSink.write({
       events: [
@@ -79,9 +79,14 @@ const writeSnapshot = (output: string) =>
   });
 
 it.layer(layerTest)("CommandOutputHub replay", (it) => {
-  it.effect.each(["before", "after"] as const)(
-    "keeps the latest saved snapshot when older output is replayed %s the first frame",
-    (source) =>
+  it.effect.each([
+    { timing: "before", savedOutput: "Building\nRunning tests" },
+    { timing: "after", savedOutput: "Building\nRunning tests" },
+    { timing: "after", savedOutput: undefined },
+    { timing: "after", savedOutput: "" },
+  ] as const)(
+    "orders replay \$timing the first frame with saved output \$savedOutput",
+    ({ timing, savedOutput }) =>
       Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -90,7 +95,7 @@ it.layer(layerTest)("CommandOutputHub replay", (it) => {
         const firstUpdateDelivered = yield* Deferred.make<void>();
         const replayAllowed = yield* Deferred.make<void>();
         const latestReplayAllowed = yield* Deferred.make<void>();
-        const latest = "Building\nRunning tests";
+        const nextOutput = "Building\nRunning tests\nDone";
         const hub = yield* CommandOutputHub.make.pipe(
           Effect.provideService(EventSink.EventSinkV2, {
             ...eventSink,
@@ -103,9 +108,9 @@ it.layer(layerTest)("CommandOutputHub replay", (it) => {
                   )
                     return Effect.succeed(event);
                   const output = event.event.payload.output;
-                  if (output === latest)
+                  if (output === savedOutput)
                     return Deferred.await(latestReplayAllowed).pipe(Effect.as(event));
-                  if (source === "after" && output === "Building") {
+                  if (timing === "after" && output === "Building") {
                     return Deferred.await(replayAllowed).pipe(Effect.as(event));
                   }
                   return Effect.succeed(event);
@@ -137,18 +142,24 @@ it.layer(layerTest)("CommandOutputHub replay", (it) => {
         );
         yield* Deferred.await(readStarted);
         yield* writeSnapshot("Building");
-        if (source === "before") yield* Deferred.await(firstUpdateDelivered);
-        yield* writeSnapshot(latest);
+        if (timing === "before") yield* Deferred.await(firstUpdateDelivered);
+        yield* writeSnapshot(savedOutput);
         yield* Deferred.succeed(readAllowed, undefined);
-        expect((yield* Queue.take(frames)).text).toBe(latest);
+        expect((yield* Queue.take(frames)).text).toBe(savedOutput ?? "");
 
         yield* Deferred.succeed(replayAllowed, undefined);
         yield* Deferred.await(firstUpdateDelivered);
         yield* TestClock.adjust("1 second");
-        expect(yield* Queue.size(frames)).toBe(0);
+        if (savedOutput === undefined) {
+          expect(yield* Queue.size(frames)).toBe(1);
+          expect((yield* Queue.take(frames)).text).toBe("Building");
+        } else {
+          expect(yield* Queue.size(frames)).toBe(0);
+        }
         yield* Deferred.succeed(latestReplayAllowed, undefined);
-        yield* writeSnapshot(latest + "\nDone");
-        expect((yield* Queue.take(frames)).text).toBe(latest + "\nDone");
+        yield* TestClock.adjust("1 second");
+        yield* writeSnapshot(nextOutput);
+        expect((yield* Queue.take(frames)).text).toBe(nextOutput);
       }),
   );
 });

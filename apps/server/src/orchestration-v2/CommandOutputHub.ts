@@ -187,13 +187,14 @@ export const make = Effect.gen(function* () {
           Effect.suspend(() => {
             if (item.type !== "command_execution" || sequence <= observedSequence)
               return Effect.void;
-            observedSequence = sequence;
             if (!isOrchestrationV2WorkActive(item.status)) {
+              observedSequence = sequence;
               settled = item;
-            } else if (item.output !== undefined && item.output !== snapshotOutput) {
-              snapshotOutput = item.output;
             } else {
-              return Effect.void;
+              if (item.output === undefined) return Effect.void;
+              observedSequence = sequence;
+              if (item.output === snapshotOutput) return Effect.void;
+              snapshotOutput = item.output;
             }
             subscriber.needsReplace = true;
             return Queue.offer(wake, undefined);
