@@ -21,6 +21,7 @@ import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { KeyValues, layerKeyValues } from "./stepServices.ts";
 
 const sender = { answeredBy: "t3 CLI", answeredAt: "2026-01-01T00:00:00.000Z" };
 
@@ -1267,5 +1268,23 @@ it.effect("a run paused again before its places came back keeps nobody waiting",
       assert.deepStrictEqual(yield* resume("a"), []);
       assert.deepStrictEqual(yield* leave("z", "lock"), ["a/lock"]);
     }),
+  ),
+);
+
+it.effect("store key prefixes match keys whose next character is the highest code point", () =>
+  withStore(
+    Effect.gen(function* () {
+      const keyValues = yield* KeyValues;
+      const maxScalar = String.fromCodePoint(0x10ffff);
+      for (const key of ["case/abc", `case/${maxScalar}tail`, "case0", `${maxScalar}x`]) {
+        yield* keyValues.set(key, "1");
+      }
+      const keys = (prefix: string) =>
+        Effect.map(keyValues.list(prefix), (rows) => rows.map((row) => row.key));
+
+      assert.deepStrictEqual(yield* keys("case/"), ["case/abc", `case/${maxScalar}tail`]);
+      assert.deepStrictEqual(yield* keys(maxScalar), [`${maxScalar}x`]);
+      assert.include(yield* keys(""), `${maxScalar}x`);
+    }).pipe(Effect.provide(layerKeyValues)),
   ),
 );

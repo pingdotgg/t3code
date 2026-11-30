@@ -165,6 +165,34 @@ describe("readEnvironmentFromLoginShell", () => {
     },
   );
 
+  it.runIf(NodeFS.existsSync("/bin/bash"))(
+    "keeps PATH entries that contain the capture end marker",
+    () => {
+      const path = "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin:/bin";
+      expect(
+        readEnvironmentFromLoginShell("/bin/bash", ["PATH"], (file, [, command = ""], options) =>
+          NodeChildProcess.execFileSync(file, ["--noprofile", "--norc", "-c", command], {
+            ...options,
+            env: { PATH: path },
+          }),
+        ),
+      ).toEqual({ PATH: path });
+    },
+  );
+
+  it("reads CRLF-framed values that contain the capture end marker", () => {
+    const output = [
+      "__T3CODE_ENV_PATH_START__",
+      "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin",
+      "__T3CODE_ENV_PATH_END__",
+      "",
+    ].join("\r\n");
+
+    expect(readEnvironmentFromLoginShell("/bin/zsh", ["PATH"], () => output)).toEqual({
+      PATH: "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin",
+    });
+  });
+
   it("extracts multiple environment variables from a login shell command", () => {
     const execFile = vi.fn<
       (
