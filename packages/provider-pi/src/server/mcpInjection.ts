@@ -108,6 +108,7 @@ function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>): Readonl
 const CODEY_RESERVED_ARGS = new Set([
   "--codey-version",
   "--codex-speed-capabilities",
+  "--custom-provider-catalog",
   "--pi-version",
   "--agent-dir",
   "--session-dir",
