@@ -107,10 +107,12 @@ export const definition = defineSourceControl({
     isTanStackSourceHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
   parseCommitUrl: (url) =>
     isTanStackSourceHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
-  repositoryUrlFromPage: (url) =>
-    isTanStackSourceHost(url.hostname)
-      ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH)
-      : null,
+  repositoryUrlFromPage: (url) => {
+    if (!isTanStackSourceHost(url.hostname)) return null;
+    const page = new URL(url);
+    page.pathname = page.pathname.replace(/^\/%40/iu, "/@");
+    return repositoryUrlFromPagePath(page, REPOSITORY_PAGE_PATH);
+  },
   changeRequestUrlFromReferenceAutolink: () => null,
   changeRequestActions: new Set([
     "merge",
