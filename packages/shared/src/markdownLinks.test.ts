@@ -4,6 +4,7 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  resolveMarkdownFileLink,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -265,6 +266,17 @@ describe("extractInlineCodeSpans", () => {
 });
 
 describe("extractMarkdownLinkHrefs", () => {
+  it.each(["\n\n", "\n \t\n", "\r\r"])(
+    "ends an unfinished label before a blank line %j after a backslash",
+    (breaks) => {
+      expect(
+        extractMarkdownLinkHrefs(
+          "Example [unfinished\\" + breaks + "](./old/a.ts)\n\nOpen [a.ts](./new/a.ts).",
+        ),
+      ).toEqual(["./new/a.ts"]);
+    },
+  );
+
   it.each([
     ["[".repeat(32_000), []],
     ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
@@ -280,6 +292,7 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[literal](\n\n./old/a.ts)\n\n[actual](./new/a.ts)", ["./new/a.ts"]],
     ["[a]( \n \n<./old/a.ts>) [b](\n./new/a.ts)", ["./new/a.ts"]],
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
+    ["[a](</tmp/one/a.ts >) [b]( /tmp/two/b.ts )", ["/tmp/one/a.ts ", "/tmp/two/b.ts"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
@@ -448,6 +461,13 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget("file:///Users/julius/project/file%2520name.md")).toBe(
       "/Users/julius/project/file%20name.md",
     );
+  });
+
+  it("opens an explicit file URL to an extensionless file outside known roots", () => {
+    expect(resolveMarkdownFileLink("file:///nix/store/test/bin/tool#L10-L20")).toMatchObject({
+      targetPath: "/nix/store/test/bin/tool:10",
+      position: { path: "/nix/store/test/bin/tool", line: 10, endLine: 20 },
+    });
   });
 
   it("links a network path only inside the project's share", () => {
