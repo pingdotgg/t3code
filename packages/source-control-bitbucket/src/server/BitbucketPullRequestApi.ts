@@ -717,12 +717,13 @@ export const make = Effect.gen(function* () {
               const author = pullRequest.author?.login;
               return {
                 // Bitbucket forbids requesting a review from the PR author.
-                candidates: members.items.flatMap((candidate) =>
+                candidates: members.items.flatMap(({ accountId, ...candidate }) =>
                   candidate.login === author ||
                   (query.length > 0 &&
                     !candidate.login.toLowerCase().includes(query) &&
                     !candidate.name?.toLowerCase().includes(query) &&
-                    candidate.id.toLowerCase() !== query)
+                    candidate.id.toLowerCase() !== query &&
+                    accountId?.toLowerCase() !== query)
                     ? []
                     : [{ ...candidate, isRequested: requested.has(candidate.id) }],
                 ),

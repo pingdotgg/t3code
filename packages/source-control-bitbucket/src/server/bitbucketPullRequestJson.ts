@@ -29,6 +29,7 @@ const RawUserSchema = Schema.Struct({
   /** App accounts omit this; use `display_name`. */
   nickname: Schema.optional(Schema.NullOr(Schema.String)),
   display_name: Schema.optional(Schema.NullOr(Schema.String)),
+  account_id: Schema.optional(Schema.NullOr(Schema.String)),
   links: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -329,22 +330,33 @@ export function decodeRepositoryPermissionJson(raw: string): Result.Result<boole
   return Result.succeed(permission === null || permission === "admin" || permission === "write");
 }
 
+/** Atlassian's `account_id` is matched but never sent: reviewer writes use the UUID. */
+export interface BitbucketWorkspaceMember extends PullRequestReviewerCandidate {
+  readonly accountId: string | null;
+}
+
 /** Repository membership requires admin access; reviews can target any workspace member. */
 export function decodeWorkspaceMembersJson(
   raw: string,
-): Result.Result<BitbucketPage<PullRequestReviewerCandidate>, DecodeFailure> {
+): Result.Result<BitbucketPage<BitbucketWorkspaceMember>, DecodeFailure> {
   const decoded = decodePage(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-  const items: PullRequestReviewerCandidate[] = [];
+  const items: BitbucketWorkspaceMember[] = [];
   for (const entry of decoded.success.values) {
     const member = decodeMemberEntry(entry);
     if (Exit.isFailure(member)) continue;
     const uuid = trimmed(member.value.user?.uuid);
     const actor = toActor(member.value.user);
     if (uuid === null || actor === null) continue;
-    items.push({ ...actor, id: uuid, kind: "user", isRequested: false });
+    items.push({
+      ...actor,
+      id: uuid,
+      kind: "user",
+      isRequested: false,
+      accountId: trimmed(member.value.user?.account_id),
+    });
   }
   return Result.succeed({ items, next: trimmed(decoded.success.next) });
 }
