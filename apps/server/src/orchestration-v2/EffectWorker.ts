@@ -199,6 +199,7 @@ export const layerExecutor: Layer.Layer<
             const detach = providerSessions.detach({
               providerSessionId: effect.request.providerSessionId,
               threadId: effect.threadId,
+              ...(request.confirmDetach === true ? { confirmDetach: true } : {}),
               ...(effect.request.detail === undefined ? {} : { detail: effect.request.detail }),
               ...(effect.request.revokeMcpCredential === undefined
                 ? {}

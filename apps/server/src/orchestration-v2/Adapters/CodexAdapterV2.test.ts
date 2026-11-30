@@ -8757,10 +8757,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       firstStatus: "notLoaded",
     },
     { name: "waits after a rejected unsubscribe", firstStatus: "rejected" },
-    { name: "waits after an undecodable unsubscribe response", firstStatus: "invalid" },
+    { name: "keeps existing close waiters after an undecodable response", firstStatus: "invalid" },
+    {
+      name: "accepts a close delivered between unload attempts",
+      firstStatus: "closedBetweenAttempts",
+    },
     { name: "waits when a loaded thread was already unsubscribed", firstStatus: "notSubscribed" },
   ])("$name", ({ firstStatus }) =>
     Effect.gen(function* () {
+      const firstResponse = yield* Deferred.make<void>();
       const beforeClose = yield* Deferred.make<void>();
       const releaseClose = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
@@ -8780,23 +8785,27 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               : { id, result: { status } },
         },
       ];
+      const close = {
+        type: "emit_inbound" as const,
+        label: "thread-close",
+        frame: { method: "thread/closed", params: { threadId: BG_NATIVE_THREAD } },
+      };
+      const invalid = firstStatus === "invalid";
+      const late = firstStatus === "closedBetweenAttempts";
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario: "codex-unload-handoff",
           entries: [
             ...backgroundExecTranscript.entries.slice(0, -1),
             ...backgroundTerminalLive(4),
-            ...unsubscribe(5, firstStatus),
-            ...unsubscribe(6, firstStatus === "notLoaded" ? "notLoaded" : "notSubscribed"),
-            ...(firstStatus !== "notLoaded"
-              ? [
-                  {
-                    type: "emit_inbound" as const,
-                    label: "thread-close",
-                    frame: { method: "thread/closed", params: { threadId: BG_NATIVE_THREAD } },
-                  },
-                ]
-              : []),
+            ...unsubscribe(5, invalid || late ? "unsubscribed" : firstStatus),
+            ...(invalid ? unsubscribe(6, "invalid") : []),
+            ...(late ? [close] : []),
+            ...unsubscribe(
+              invalid ? 7 : 6,
+              firstStatus === "notLoaded" ? "notLoaded" : "notSubscribed",
+            ),
+            ...(!late && firstStatus !== "notLoaded" ? [close] : []),
           ],
         }),
         (event) =>
@@ -8812,7 +8821,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? Deferred.succeed(beforeClose, undefined).pipe(
                 Effect.andThen(Deferred.await(releaseClose)),
               )
-            : Effect.void,
+            : entry.label === "unsubscribe-result-5"
+              ? Deferred.succeed(firstResponse, undefined)
+              : Effect.void,
       );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({
@@ -8825,14 +8836,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       );
       yield* harness.firstTerminal;
       const unload = harness.runtime.unloadThread!;
+      const handoffUnload = unload({ providerThread: harness.providerThread, awaitClosed: true });
       const initialUnload = unload({ providerThread: harness.providerThread });
-      if (firstStatus === "rejected" || firstStatus === "invalid")
-        yield* Effect.flip(initialUnload);
+      const original = invalid ? yield* handoffUnload.pipe(Effect.forkScoped) : undefined;
+      if (invalid) yield* Deferred.await(firstResponse);
+      if (invalid || firstStatus === "rejected") yield* Effect.flip(initialUnload);
       else yield* initialUnload;
-      const handoffUnload = unload({
-        providerThread: harness.providerThread,
-        awaitClosed: true,
-      });
+      if (late) {
+        yield* Deferred.await(beforeClose);
+        yield* Deferred.succeed(releaseClose, undefined);
+        yield* Deferred.await(interrupted);
+        yield* handoffUnload;
+        return;
+      }
       if (firstStatus === "notLoaded") {
         yield* handoffUnload;
         return;
@@ -8846,6 +8862,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.isFalse(yield* Deferred.isDone(handoffDone));
       yield* Deferred.succeed(releaseClose, undefined);
       yield* Fiber.join(handoff);
+      if (original !== undefined) yield* Fiber.join(original);
       yield* Deferred.await(interrupted);
       assert.isFalse(yield* harness.hasPendingBackgroundWork);
     }).pipe(

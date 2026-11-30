@@ -2513,6 +2513,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const pinnedStdioMcpServers = new Map<string, ReadonlySet<string>>();
         const pinStdioMcpServers = (nativeThreadId: string, names: ReadonlyArray<string>) => {
+          const closing = threadClosings.get(nativeThreadId);
+          if (closing !== undefined && Deferred.isDoneUnsafe(closing)) {
+            threadClosings.delete(nativeThreadId);
+          }
           pinnedStdioMcpServers.set(
             nativeThreadId,
             new Set([...(pinnedStdioMcpServers.get(nativeThreadId) ?? []), ...names]),
@@ -5924,7 +5928,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         yield* client.handleServerNotification("thread/closed", (payload) =>
           Effect.gen(function* () {
             const closing = threadClosings.get(payload.threadId);
-            threadClosings.delete(payload.threadId);
             pinnedStdioMcpServers.delete(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -8263,9 +8266,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               threadId: nativeThreadId,
             });
             if (status === "notLoaded") {
-              if (threadClosings.get(nativeThreadId) === closing) {
-                threadClosings.delete(nativeThreadId);
-              }
               pinnedStdioMcpServers.delete(nativeThreadId);
               yield* Deferred.succeed(closing, undefined);
             }

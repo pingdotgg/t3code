@@ -293,6 +293,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
+    readonly confirmDetach?: true;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
    * Releases the session unless, at the moment of removal, a turn is busy on it other than one
@@ -663,6 +664,8 @@ export const layerWithOptions = (
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
+      const handoffUnloadRetries = yield* FiberSet.make();
+      const confirmedReleases = new Map<string, Fiber.Fiber<void, ProviderSessionReleaseError>>();
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
       const openGenerations = yield* Ref.make(0);
@@ -1665,6 +1668,7 @@ export const layerWithOptions = (
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
+        readonly awaitClosed?: true;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
       }) =>
         Effect.acquireUseRelease(
@@ -1708,10 +1712,20 @@ export const layerWithOptions = (
                       input.detachedThreadId,
                     );
                   }
-                  const closeExit = yield* closeScopeWithin(entry.scope, {
-                    providerSessionId: input.providerSessionId,
-                    reason: input.reason,
-                  });
+                  const closeExit =
+                    input.awaitClosed === true
+                      ? Option.some(yield* Scope.close(entry.scope, Exit.void).pipe(Effect.exit))
+                      : yield* closeScopeWithin(entry.scope, {
+                          providerSessionId: input.providerSessionId,
+                          reason: input.reason,
+                        });
+                  if (
+                    input.awaitClosed === true &&
+                    Option.isSome(closeExit) &&
+                    Exit.isFailure(closeExit.value)
+                  ) {
+                    return yield* Effect.failCause(closeExit.value.cause);
+                  }
                   const records = {
                     entry,
                     reason: input.reason,
@@ -1723,7 +1737,7 @@ export const layerWithOptions = (
                   const recorded = yield* Effect.exit(writeReleaseRecords(records));
                   if (Exit.isFailure(recorded)) {
                     yield* retryReleaseRecords(records);
-                    return yield* recorded;
+                    if (input.awaitClosed !== true) return yield* recorded;
                   }
                   if (Option.isSome(closeExit) && Exit.isFailure(closeExit.value)) {
                     return yield* Effect.failCause(closeExit.value.cause);
@@ -3710,51 +3724,86 @@ export const layerWithOptions = (
           function* (input) {
             const key = sessionKey(input.providerSessionId);
             const currentEntry = (yield* Ref.get(sessions)).get(key);
+            if (input.confirmDetach === true) {
+              const releaseKey = threadAttachmentKey(input);
+              const close = yield* threadAttachment.withLock(
+                releaseKey,
+                Effect.gen(function* () {
+                  const pending = confirmedReleases.get(releaseKey);
+                  if (pending !== undefined) return pending;
+                  const entry = (yield* Ref.get(sessions)).get(key);
+                  if (
+                    entry === undefined ||
+                    entry.supportsMultipleProviderThreads ||
+                    !entry.attachedThreadIds.has(input.threadId)
+                  )
+                    return undefined;
+                  const close = yield* releaseEntry({
+                    providerSessionId: input.providerSessionId,
+                    reason: "manual_shutdown",
+                    ...(input.detail === undefined ? {} : { detail: input.detail }),
+                    detachedThreadId: input.threadId,
+                    awaitClosed: true,
+                    keepIf: Ref.get(sessions).pipe(
+                      Effect.map((current) => current.get(key)?.runtime !== entry.runtime),
+                    ),
+                  }).pipe(
+                    Effect.tap(() => Effect.sync(() => confirmedReleases.delete(releaseKey))),
+                    Effect.forkDetach,
+                  );
+                  confirmedReleases.set(releaseKey, close);
+                  return close;
+                }).pipe(Effect.uninterruptible),
+              );
+              if (close !== undefined) {
+                yield* Fiber.join(close).pipe(Effect.timeout(RELEASE_SCOPE_CLOSE_TIMEOUT_MS));
+                if ((yield* Ref.get(sessions)).has(key)) {
+                  return yield* Effect.fail("The provider session reopened during detach.");
+                }
+                return;
+              }
+            }
             let detachedProviderThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [];
             if (
               currentEntry?.supportsMultipleProviderThreads === true &&
               currentEntry.attachedThreadIds.has(input.threadId)
             ) {
-              const projection = yield* Effect.option(
-                projectionStore.getThreadRecords(input.threadId, [
-                  "providerThreads",
-                  "providerTurns",
-                ]),
+              const projection = yield* projectionStore.getThreadRecords(input.threadId, [
+                "providerThreads",
+                "providerTurns",
+              ]);
+              const providerThreads = new Map(
+                projection.providerThreads
+                  .filter((thread) => thread.providerSessionId === input.providerSessionId)
+                  .map((thread) => [thread.id, thread] as const),
               );
-              if (Option.isSome(projection)) {
-                const providerThreads = new Map(
-                  projection.value.providerThreads
-                    .filter((thread) => thread.providerSessionId === input.providerSessionId)
-                    .map((thread) => [thread.id, thread] as const),
-                );
-                detachedProviderThreads = [...providerThreads.values()];
-                const activeTurns = projection.value.providerTurns.filter(
-                  (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
-                );
-                yield* Effect.forEach(
-                  activeTurns,
-                  (turn) =>
-                    currentEntry.exposedRuntime
-                      .interruptTurn({
-                        providerThread: providerThreads.get(turn.providerThreadId)!,
-                        providerTurnId: turn.id,
-                      })
-                      .pipe(
-                        Effect.catchCause((cause) =>
-                          Effect.logWarning(
-                            "orchestration-v2.driver-session.detach-interrupt-failed",
-                            {
-                              providerSessionId: input.providerSessionId,
-                              threadId: input.threadId,
-                              providerTurnId: turn.id,
-                              cause,
-                            },
-                          ),
+              detachedProviderThreads = [...providerThreads.values()];
+              const activeTurns = projection.providerTurns.filter(
+                (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
+              );
+              yield* Effect.forEach(
+                activeTurns,
+                (turn) =>
+                  currentEntry.exposedRuntime
+                    .interruptTurn({
+                      providerThread: providerThreads.get(turn.providerThreadId)!,
+                      providerTurnId: turn.id,
+                    })
+                    .pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning(
+                          "orchestration-v2.driver-session.detach-interrupt-failed",
+                          {
+                            providerSessionId: input.providerSessionId,
+                            threadId: input.threadId,
+                            providerTurnId: turn.id,
+                            cause,
+                          },
                         ),
                       ),
-                  { concurrency: 1, discard: true },
-                );
-              }
+                    ),
+                { concurrency: 1, discard: true },
+              );
             }
             const handoff = input.handoffProviderThread;
             // Keep the source attached until it confirms release so a retry can still find it.
@@ -3880,7 +3929,7 @@ export const layerWithOptions = (
               for (const providerThread of detached.pendingDetachUnloads.get(input.threadId) ??
                 []) {
                 const ownerThreadId = providerThread.appThreadId ?? input.threadId;
-                yield* threadAttachment.withLock(
+                const cleanup = threadAttachment.withLock(
                   threadAttachmentKey({
                     providerSessionId: input.providerSessionId,
                     threadId: ownerThreadId,
@@ -3912,7 +3961,7 @@ export const layerWithOptions = (
                         archive: archiveThread,
                         awaitClosed: true,
                       });
-                    return yield* unload(archive).pipe(
+                    yield* unload(archive).pipe(
                       Effect.catch((cause) =>
                         archive
                           ? Effect.logWarning(
@@ -3934,31 +3983,42 @@ export const layerWithOptions = (
                           cause,
                         }),
                       ),
-                      Effect.as(true),
-                      // The handoff source has already closed. Keep any unsuccessful cleanup
-                      // recorded without failing the replacement run.
-                      Effect.catch((cause) =>
-                        handoff === undefined ? Effect.fail(cause) : Effect.succeed(false),
-                      ),
                     );
                   }).pipe(
-                    Effect.flatMap((unloaded) =>
-                      unloaded === false
-                        ? Effect.void
-                        : Ref.update(sessions, (current) => {
-                            const entry = current.get(key);
-                            if (entry?.runtime !== detached.runtime) return current;
-                            const pending = entry.pendingDetachUnloads.get(input.threadId);
-                            if (!pending?.includes(providerThread)) return current;
-                            const remaining = pending.filter((thread) => thread !== providerThread);
-                            const pendingDetachUnloads = new Map(entry.pendingDetachUnloads);
-                            if (remaining.length === 0) pendingDetachUnloads.delete(input.threadId);
-                            else pendingDetachUnloads.set(input.threadId, remaining);
-                            return new Map(current).set(key, { ...entry, pendingDetachUnloads });
-                          }),
+                    Effect.andThen(
+                      Ref.update(sessions, (current) => {
+                        const entry = current.get(key);
+                        if (entry?.runtime !== detached.runtime) return current;
+                        const pending = entry.pendingDetachUnloads.get(input.threadId);
+                        if (!pending?.includes(providerThread)) return current;
+                        const remaining = pending.filter((thread) => thread !== providerThread);
+                        const pendingDetachUnloads = new Map(entry.pendingDetachUnloads);
+                        if (remaining.length === 0) pendingDetachUnloads.delete(input.threadId);
+                        else pendingDetachUnloads.set(input.threadId, remaining);
+                        return new Map(current).set(key, { ...entry, pendingDetachUnloads });
+                      }),
                     ),
                   ),
                 );
+                yield* handoff === undefined
+                  ? cleanup
+                  : cleanup.pipe(
+                      Effect.catch(() =>
+                        cleanup.pipe(
+                          Effect.retry({
+                            schedule: Schedule.exponential("1 second").pipe(
+                              Schedule.modifyDelay(({ duration }) =>
+                                Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+                              ),
+                            ),
+                          }),
+                          Effect.delay("1 second"),
+                          Effect.ignore,
+                          FiberSet.run(handoffUnloadRetries),
+                          Effect.asVoid,
+                        ),
+                      ),
+                    );
               }
             }
             yield* scheduleIdleRelease(input.providerSessionId);
