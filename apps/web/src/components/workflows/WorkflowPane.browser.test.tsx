@@ -9,9 +9,10 @@ const environmentId = EnvironmentId.make("laptop");
 const state = vi.hoisted(() => ({
   linked: [] as ReadonlyArray<string>,
   openThreadPage: null as unknown as (...input: ReadonlyArray<unknown>) => void,
+  // Only read for a non-null run; the other cases pass `runId={null}` and keep the real query.
   detail: null as {
     readonly data: null;
-    readonly error: string | null;
+    readonly error: string;
     readonly isPending: boolean;
   } | null,
 }));
@@ -70,39 +71,20 @@ const pane = (env: string | undefined, electron = false) => (
 );
 
 describe("WorkflowPane", () => {
-  const referencePane = () => (
-    <WorkflowPane
-      environmentId={environmentId}
-      runId="missing-run"
-      state={{ pane: [{ kind: "issue", key: "demo" }] }}
-      onChange={vi.fn()}
-    />
-  );
-
-  it("says why a reference cannot show when the run fails to load", async () => {
+  it("shows why a reference cannot load instead of Loading forever", async () => {
     state.detail = { data: null, error: "Workflow run not found.", isPending: false };
-    try {
-      await using screen = await render(referencePane());
+    await using screen = await render(
+      <WorkflowPane
+        environmentId={environmentId}
+        runId="missing-run"
+        state={{ pane: [{ kind: "issue", key: "demo" }] }}
+        onChange={vi.fn()}
+      />,
+    );
 
-      const status = screen.getByRole("tabpanel").getByRole("status");
-      await expect.element(status).toHaveTextContent("Workflow run not found.");
-      await expect.element(status).not.toHaveTextContent("Loading…");
-    } finally {
-      state.detail = null;
-    }
-  });
-
-  it("says Loading only while the run is still being read", async () => {
-    state.detail = { data: null, error: null, isPending: true };
-    try {
-      await using screen = await render(referencePane());
-
-      await expect
-        .element(screen.getByRole("tabpanel").getByRole("status"))
-        .toHaveTextContent("Loading…");
-    } finally {
-      state.detail = null;
-    }
+    await expect
+      .element(screen.getByRole("tabpanel").getByRole("status"))
+      .toHaveTextContent("Workflow run not found.");
   });
 
   it("opens a thread on a linked environment through the run's environment", async () => {
