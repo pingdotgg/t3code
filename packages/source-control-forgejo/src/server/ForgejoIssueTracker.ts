@@ -68,8 +68,15 @@ const INVOLVEMENT_PARAM: Record<Exclude<IssueInvolvement, "all">, string> = {
   mentioned: "mentioned_by",
 };
 
+const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
 const repoPath = (scope: string) => `repos/${scope.split("/").map(encodeURIComponent).join("/")}`;
+const orgPath = (scope: string) => `orgs/${encodeURIComponent(scope.split("/").at(-2) ?? "")}`;
 const issuePath = (scope: string, number: number) => `${repoPath(scope)}/issues/${number}`;
+const isNoOrg = (error: IssueTrackerError) =>
+  error.reason === "not-found" ||
+  (isForgejoCliError(error.cause) && error.cause.reason === "forbidden");
+const dedupeLabels = <T extends { readonly name: string }>(rows: ReadonlyArray<T>) =>
+  rows.filter((label, index) => rows.findIndex((other) => other.name === label.name) === index);
 
 function parseNumber(key: string): number | null {
   return /^[1-9]\d*$/.test(key) ? Number(key) : null;
@@ -189,13 +196,21 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         Effect.map((rows) => rows ?? []),
       );
 
-    /** One page of a listing, and whether Forgejo's `Link` header announced another. */
+    /** One page of a listing, and whether another page follows. */
     const readPage = <A>(
       target: Target,
       operation: string,
       path: string,
       page: number,
       schema: Schema.Codec<A, unknown, never, never>,
+      {
+        seen = (page - 1) * PAGE_SIZE,
+        assumeMoreWithoutLink = false,
+      }: {
+        /** Rows on the pages before this one; a server capping `limit` below `PAGE_SIZE` has fewer. */
+        readonly seen?: number;
+        readonly assumeMoreWithoutLink?: boolean;
+      } = {},
     ): Effect.Effect<
       { readonly rows: ReadonlyArray<A>; readonly nextCursor: string | null },
       IssueTrackerError
@@ -212,10 +227,23 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           }
           const rows = decoded.success ?? [];
           const links = /^link:\s*(.*)$/im.exec(result.stderr)?.[1];
-          const more = rows.length > 0 && (links === undefined || /rel="?next"?/i.test(links));
+          const total = /^x-total-count:\s*(\d+)\s*$/im.exec(result.stderr)?.[1];
+          const more =
+            rows.length > 0 &&
+            (links !== undefined
+              ? /rel="?next"?/i.test(links)
+              : assumeMoreWithoutLink ||
+                (total !== undefined
+                  ? seen + rows.length < Number(total)
+                  : rows.length >= PAGE_SIZE));
           return Effect.succeed({ rows, nextCursor: more ? String(page + 1) : null });
         }),
       );
+    // A personal owner answers 404 and a token without the organization scope 403: no org labels.
+    const orgLabelsPage = (target: Target, operation: string, page: number, seen: number) =>
+      readPage(target, operation, `${orgPath(target.scope)}/labels`, page, ForgejoLabel, {
+        seen,
+      }).pipe(Effect.catchIf(isNoOrg, () => Effect.succeed({ rows: [], nextCursor: null })));
 
     const write = (
       target: Target,
@@ -258,7 +286,10 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     ) {
       const rows: A[] = [];
       for (let page = 1; page <= MAX_PAGES; page++) {
-        const next = yield* readPage(target, operation, path, page, schema);
+        // Forgejo /timeline omits Link and sets X-Total-Count to the page length, not the full list.
+        const next = yield* readPage(target, operation, path, page, schema, {
+          assumeMoreWithoutLink: true,
+        });
         rows.push(...next.rows);
         if (next.nextCursor === null) break;
       }
@@ -266,8 +297,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     });
 
     /**
-     * Labels are written by id, so names are resolved against the repository's own, page by page
-     * until each is found. A name the repository lacks refuses the write rather than dropping it.
+     * Names resolve to repository labels first, then org labels; an unknown name refuses the write.
      */
     const labelIds = Effect.fn("ForgejoIssueTracker.labelIds")(function* (
       target: Target,
@@ -275,6 +305,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       names: ReadonlyArray<string>,
     ) {
       const ids = new Map<string, number>();
+      let seen = 0;
       for (let page = 1; ids.size < new Set(names).size && page <= MAX_PAGES; page++) {
         const next = yield* readPage(
           target,
@@ -282,10 +313,20 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           `${repoPath(target.scope)}/labels`,
           page,
           ForgejoLabel,
+          { seen },
         );
+        seen += next.rows.length;
         for (const label of next.rows) {
           if (names.includes(label.name)) ids.set(label.name, label.id);
         }
+        if (next.nextCursor === null) break;
+      }
+      seen = 0;
+      for (let page = 1; ids.size < new Set(names).size && page <= MAX_PAGES; page++) {
+        const next = yield* orgLabelsPage(target, operation, page, seen);
+        seen += next.rows.length;
+        for (const label of next.rows)
+          if (names.includes(label.name) && !ids.has(label.name)) ids.set(label.name, label.id);
         if (next.nextCursor === null) break;
       }
       if (names.some((name) => !ids.has(name))) {
@@ -618,21 +659,22 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         Effect.all(
           [
             readPage(input, "listCandidates", `${repoPath(input.scope)}/labels`, 1, ForgejoLabel),
-            readPage(input, "listCandidates", `${repoPath(input.scope)}/assignees`, 1, ForgejoUser),
+            orgLabelsPage(input, "listCandidates", 1, 0),
+            readArray(input, "listCandidates", `${repoPath(input.scope)}/assignees`, ForgejoUser),
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([labels, assignees]) => ({
-            labels: labels.rows.map((label) => ({
+          Effect.map(([repo, org, assignees]) => ({
+            labels: dedupeLabels([...repo.rows, ...org.rows]).map((label) => ({
               name: label.name,
               color: label.color ?? null,
               description: label.description ?? null,
             })),
-            assignees: assignees.rows.flatMap((user) => {
+            assignees: assignees.flatMap((user) => {
               const actor = forgejoActor(user);
               return actor === null ? [] : [{ ...actor, id: actor.login }];
             }),
-            truncated: labels.nextCursor !== null || assignees.nextCursor !== null,
+            truncated: repo.nextCursor !== null || org.nextCursor !== null,
           })),
         ),
     };

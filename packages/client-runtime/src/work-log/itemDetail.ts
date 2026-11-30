@@ -37,6 +37,10 @@ function textFromBlocks(
   }
   if (!isRecord(value)) return null;
   if (value.type === "text" && typeof value.text === "string") return value.text;
+  // ACP tool calls wrap each content block in a `content` entry.
+  if (value.type === "content" && isRecord(value.content)) {
+    return textFromBlocks(value.content, depth + 1, imageBlocks);
+  }
   if (value.type === "image") return imageBlocks.includes(value) ? "" : "[image]";
   if (value.type === "resource_link" && typeof value.uri === "string") return value.uri;
   if (value.type === "resource" && isRecord(value.resource)) {
@@ -57,7 +61,7 @@ function textFromBlocks(
       const markers = textFromBlocks(images, depth + 1, imageBlocks);
       return [structured, markers].filter(Boolean).join("\n");
     }
-    return text?.trim() ? text : null;
+    return text;
   }
   return null;
 }
@@ -72,8 +76,14 @@ function parseJson(text: string): unknown {
 
 export function isJsonToolText(text: string): boolean {
   if (parseJson(text) !== undefined) return true;
-  const documents = text.trim().split(/\n\s*\n/);
-  return documents.length > 1 && documents.every((document) => parseJson(document) !== undefined);
+  const trimmed = text.trim();
+  const documents = trimmed.split(/\n\s*\n/);
+  if (documents.length > 1 && documents.every((document) => parseJson(document) !== undefined)) {
+    return true;
+  }
+  return trimmed
+    .split(/\n\s*/)
+    .every((line) => /^[[{]/.test(line) && parseJson(line) !== undefined);
 }
 
 // Strings match whole so numbers inside them are skipped. Scan only parsed JSON: every string closes.
