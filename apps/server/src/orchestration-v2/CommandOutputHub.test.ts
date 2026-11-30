@@ -1,3 +1,4 @@
+import { expect } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   type ModelSelection,
@@ -17,6 +18,7 @@ import {
   type TerminalOutputState,
 } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -42,6 +44,7 @@ const layerTestEventSink = EventSink.layer.pipe(
 const layerTest = Layer.mergeAll(
   layerTestEventSink,
   IdAllocator.layer,
+  layerTestStores,
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerTestEventSink, layerTestStores))),
 );
 
@@ -227,6 +230,59 @@ layer("CommandOutputHub", (it) => {
         });
         assert.equal(yield* Queue.take(frames), "ended");
       }),
+  );
+
+  it.effect("starts an output subscription with the latest running snapshot", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const initialRead = yield* Deferred.make<void>();
+      const newerSnapshotDelivered = yield* Deferred.make<void>();
+      const holdRead = <A, E>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(
+          Effect.tap(() =>
+            Deferred.succeed(initialRead, undefined).pipe(
+              Effect.andThen(Deferred.await(newerSnapshotDelivered)),
+            ),
+          ),
+        );
+      const hub = yield* CommandOutputHub.make.pipe(
+        Effect.provideService(EventSink.EventSinkV2, {
+          ...eventSink,
+          stream: (input) =>
+            eventSink
+              .stream(input)
+              .pipe(
+                Stream.flatMap((event) =>
+                  Stream.concat(
+                    Stream.succeed(event),
+                    Stream.fromEffect(Deferred.succeed(newerSnapshotDelivered, undefined)).pipe(
+                      Stream.drain,
+                    ),
+                  ),
+                ),
+              ),
+        }),
+        Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+          ...projections,
+          getTurnItem: (target) => holdRead(projections.getTurnItem(target)),
+          getTurnItemSnapshot: (target) => holdRead(projections.getTurnItemSnapshot(target)),
+        }),
+      );
+      const threadId = yield* seedThread;
+      const driver = ProviderDriverKind.make("pi");
+      yield* writeCommandItem(threadId, { status: "running", output: "Building", driver });
+      const frames = yield* subscribeFrames(threadId).pipe(
+        Effect.provideService(CommandOutputHub.CommandOutputHub, hub),
+      );
+      yield* Deferred.await(initialRead);
+      yield* writeCommandItem(threadId, {
+        status: "running",
+        output: "Building\nRunning tests",
+        driver,
+      });
+      expect((yield* takeFrame(frames)).text).toBe("Building\nRunning tests");
+    }),
   );
 
   it.effect("a row that is not a known command fails instead of waiting forever", () =>
