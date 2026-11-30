@@ -3052,7 +3052,7 @@ it.effect("sparse restore rewrites manual skip-worktree files and keeps exclusio
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("deletes nested submodule checkpoints after staging .gitmodules removal", () =>
+it.effect("restores and deletes checkpoints inside populated submodules", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -3132,55 +3132,33 @@ it.effect("deletes nested submodule checkpoints after staging .gitmodules remova
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each(["empty", "failed", "truncated"] as const)(
-  "checkpoint deletion skips submodule enumeration only with a complete empty gitlink scan (%s)",
-  (probe) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-delete-checkpoint-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      yield* git(["update-ref", checkpointRef, "HEAD"]);
-      const liveProcess = yield* VcsProcess.VcsProcess;
-      const commands: Array<string | undefined> = [];
-      const recordingDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-        Effect.provideService(VcsProcess.VcsProcess, {
-          run: (input) => {
-            const command = input.args[2];
-            commands.push(command);
-            if (command !== "ls-files") return liveProcess.run(input);
-            if (probe === "failed") {
-              return Effect.fail(
-                new VcsProcessExitError({
-                  operation: input.operation,
-                  command: input.command,
-                  cwd: input.cwd,
-                  exitCode: 129,
-                  detail: "unsupported option",
-                }),
-              );
-            }
-            return Effect.succeed({
-              exitCode: ChildProcessSpawner.ExitCode(0),
-              stdout: "100644\0",
-              stderr: "",
-              stdoutTruncated: probe === "truncated",
-              stderrTruncated: false,
-            });
-          },
-        }),
-      );
-      yield* recordingDriver.checkpoints.deleteCheckpointRefs({
-        cwd,
-        checkpointRefs: [checkpointRef],
-      });
-      assert.strictEqual((yield* git(["for-each-ref", checkpointRef])).stdout, "");
-      assert.deepStrictEqual(commands, [
-        "update-ref",
-        "ls-files",
-        ...(probe === "empty" ? [] : ["submodule"]),
-      ]);
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+// A rewind deletes refs in every repository of a project; most hold no submodules.
+it.effect("deletes checkpoint refs without walking submodules in a repository that has none", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const commands: Array<ReadonlyArray<string>> = [];
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          commands.push(input.args);
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-delete-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    commands.length = 0;
+
+    yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [checkpointRef] });
+
+    assert.strictEqual((yield* git(["for-each-ref", "refs/t3"])).stdout, "");
+    assert.deepStrictEqual(
+      commands.filter((args) => args.includes("submodule")),
+      [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("copies a checkpoint under another name without making a commit", () =>
