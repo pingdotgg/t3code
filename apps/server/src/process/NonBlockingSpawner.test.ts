@@ -235,38 +235,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
     }),
   );
 
-  it.live("skips the check of a launch canceled behind a hung check in its directory", () =>
+  it.live("skips the check of a launch canceled while it queues behind hung checks", () =>
     Effect.gen(function* () {
-      const access = yield* holdAccess(["/t3code-hung/dir/first"]);
-      yield* launch("/t3code-hung/dir/first");
-      yield* access.started("/t3code-hung/dir/first");
-      yield* Fiber.interrupt(yield* launch("/t3code-hung/dir/canceled"));
-      access.release("/t3code-hung/dir/first");
-      yield* Fiber.join(yield* launch("/t3code-hung/dir/next"));
-      expect(access.checked).toEqual(["/t3code-hung/dir/first", "/t3code-hung/dir/next"]);
-    }).pipe(Effect.scoped, Effect.provide(wrapped)),
-  );
-
-  it.live("a launch canceled while waiting for a check slot passes the slot on", () =>
-    Effect.gen(function* () {
-      const hung = ["/t3code-hung/a/tool", "/t3code-hung/b/tool", "/t3code-hung/canceled/tool"];
+      const hung = ["/t3code-hung/a/tool", "/t3code-hung/b/tool"];
       const access = yield* holdAccess(hung);
-      for (const path of hung.slice(0, 2)) {
+      for (const path of hung) {
         yield* launch(path);
         yield* access.started(path);
       }
-      const canceled = yield* launch("/t3code-hung/canceled/tool");
-      // The launch has queued its check by now; one microtask later it waits for a slot.
-      yield* Effect.promise(() => Promise.resolve());
-      yield* Fiber.interrupt(canceled);
+      // Queued behind the hung check in its directory, with both slots taken.
+      yield* Fiber.interrupt(yield* launch("/t3code-hung/a/canceled"));
       const healthy = yield* launch("/bin/echo", ["ready"]);
       access.release("/t3code-hung/a/tool");
-      const result = yield* Fiber.join(healthy).pipe(
-        Effect.raceFirst(
-          access.started("/t3code-hung/canceled/tool").pipe(Effect.as("canceled launch checked")),
-        ),
-      );
-      expect(result).toEqual({ output: "ready\n" });
+      expect(yield* Fiber.join(healthy)).toEqual({ output: "ready\n" });
+      expect(access.checked).toEqual([...hung, "/bin/echo"]);
     }).pipe(Effect.scoped, Effect.provide(wrapped)),
   );
 });

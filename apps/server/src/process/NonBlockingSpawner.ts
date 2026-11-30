@@ -24,12 +24,11 @@ const directoryTails = new Map<string, Promise<unknown>>();
 const waiting: Array<() => void> = [];
 let running = 0;
 
-// A canceled launch skips its check, and one canceled while queued passes its slot on.
 const access = async (path: string, mode: number, signal: AbortSignal) => {
-  if (signal.aborted) return undefined;
   if (running < CHECK_LIMIT) running++;
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
+    // A launch canceled while it queued hands its slot on without checking.
     if (signal.aborted) return undefined;
     await NodeFSP.access(path, mode);
     // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
