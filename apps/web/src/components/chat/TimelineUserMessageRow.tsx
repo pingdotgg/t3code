@@ -20,6 +20,7 @@ import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
+  isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
   type ServerProviderSkill,
@@ -29,7 +30,8 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironment } from "../../state/environments";
+import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -51,17 +53,20 @@ import {
 } from "../../types";
 import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 import {
+  ArrowRightIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
   type LucideIcon,
   MessagesSquareIcon,
+  MonitorUpIcon,
   PencilIcon,
   LinkIcon,
   Redo2Icon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
+import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
@@ -287,6 +292,11 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
         ctx.onOpenThread(ThreadId.make(threadId), undefined, intent)
       }
     />
+  ) : isThreadMoveMessage(row.message) ? (
+    <ThreadMovedRow
+      fromEnvironmentId={row.message.linkedSender?.environmentId ?? null}
+      toEnvironmentId={ctx.activeThreadEnvironmentId}
+    />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
     <AutomationMessageRow row={row} />
   ) : (
@@ -306,6 +316,48 @@ function AutomationMessageToggle(props: useRender.ComponentProps<"button">) {
       props,
     ),
   });
+}
+
+/**
+ * Where a thread that moved from another machine picks up; what is above it happened there.
+ * Drawn as a context handoff is, with the two machines in place of the two models.
+ */
+function ThreadMovedRow(props: {
+  readonly fromEnvironmentId: EnvironmentId | null;
+  readonly toEnvironmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const machines = useEnvironmentMachines();
+  const from = useEnvironment(props.fromEnvironmentId);
+  const to = useEnvironment(props.toEnvironmentId);
+  const endpoint = (environment: NonNullable<typeof from>) => (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <EnvironmentMachineIcon
+        kind={machines.get(environment.environmentId) ?? "server"}
+        className="size-3 shrink-0"
+      />
+      <span className="truncate font-medium">{environment.label}</span>
+    </span>
+  );
+  const arrives = to !== null && to.environmentId !== from?.environmentId ? to : null;
+  return (
+    <TimelineSystemDivider
+      icon={MonitorUpIcon}
+      // A read-only view has no environment of its own to name as the destination.
+      label={from !== null && arrives === null ? gt("Thread moved from") : gt("Thread moved")}
+      detail={
+        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+          {from === null ? gt("from another machine") : endpoint(from)}
+          {arrives !== null ? (
+            <>
+              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
+              {endpoint(arrives)}
+            </>
+          ) : null}
+        </span>
+      }
+    />
+  );
 }
 
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
