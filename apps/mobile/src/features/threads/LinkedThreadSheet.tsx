@@ -83,7 +83,7 @@ function ActivityRow(props: {
             : null;
   const callText = call
     ? (call.command ??
-      call.args?.map(([key, value]) => `${key}: ${value}`).join("\n") ??
+      call.args?.map(({ key, text }) => `${key}: ${text}`).join("\n") ??
       call.argsText)
     : null;
   const body = !open
