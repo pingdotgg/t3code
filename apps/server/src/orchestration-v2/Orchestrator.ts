@@ -151,7 +151,10 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
-import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
+import {
+  backgroundWorkNotification,
+  notificationTurnItem,
+} from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
@@ -10597,10 +10600,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (row) => row.id === message.runId,
       );
     if (run === undefined || run.delegatedTaskId !== undefined) return;
-    // A wake continues the follow-up whose run started the held work, else the latest, while it
-    // is open, as it continues the original task.
+    // A wake continues the open follow-up whose run started the work it reports.
+    const notification = command.notification;
     const latestFollowupId =
-      command.notification === undefined
+      notification === undefined
         ? undefined
         : yield* Effect.gen(function* () {
             const records = yield* projectionStore
@@ -10618,6 +10621,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const followups = records.runs
               .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
               .toSorted((a, b) => b.ordinal - a.ordinal);
+            if (notification.source.kind === "command" && notification.outcome !== "updated") {
+              const matches = records.providerThreads
+                .filter((thread) => thread.providerInstanceId === run.providerInstanceId)
+                .flatMap((thread) => thread.pendingBackgroundTasks ?? [])
+                .filter((task) => {
+                  if (task.kind !== "command" || task.description === undefined) return false;
+                  const report = backgroundWorkNotification([
+                    { kind: "command", label: task.description, outcome: notification.outcome },
+                  ]);
+                  return (
+                    report.summary === notification.summary &&
+                    (notification.detail === undefined || report.detail === notification.detail)
+                  );
+                });
+              const [match] = matches;
+              if (matches.length === 1 && match !== undefined && match.awaited === true) {
+                const owner = followups.find((row) => row.id === match.runId);
+                if (owner !== undefined) return owner.delegatedTaskId;
+              }
+            }
             return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
               ?.delegatedTaskId;
           });
