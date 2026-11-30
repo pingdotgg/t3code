@@ -1162,17 +1162,20 @@ describe("EnvironmentRegistry", () => {
         environmentId,
         label: "Relay route",
       });
-      const attempts = yield* Ref.make(0);
+      const targets = relayFirst ? [relay, BEARER_TARGET] : [BEARER_TARGET];
+      const attempts = yield* Ref.make<ReadonlyArray<string>>([]);
+      const retryRequested = yield* Ref.make(false);
       const retryStarted = yield* Deferred.make<void>();
       const retryResult = yield* Deferred.make<ConnectionBlockedError | undefined>();
       const harness = yield* makeHarness(
-        relayFirst ? [relay, BEARER_TARGET] : [BEARER_TARGET],
+        targets,
         [BEARER_PROFILE],
         [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
         {
-          beforePrepareRoute: () =>
+          beforePrepareRoute: (target) =>
             Effect.gen(function* () {
-              if ((yield* Ref.updateAndGet(attempts, (count) => count + 1)) === 1) return error;
+              yield* Ref.update(attempts, (previous) => [...previous, connectionRouteId(target)]);
+              if (!(yield* Ref.get(retryRequested))) return error;
               yield* Deferred.succeed(retryStarted, undefined);
               return yield* Deferred.await(retryResult);
             }),
@@ -1194,8 +1197,9 @@ describe("EnvironmentRegistry", () => {
           unsupportedReason: error.message,
           serverUpdateRequired: true,
         });
-        expect(yield* Ref.get(attempts)).toBe(1);
+        expect(yield* Ref.get(attempts)).toEqual(targets.map(connectionRouteId));
 
+        yield* Ref.set(retryRequested, true);
         yield* registry.setEnabled(environmentId, true);
         yield* Deferred.await(retryStarted);
         const retrying = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
@@ -1222,7 +1226,10 @@ describe("EnvironmentRegistry", () => {
           expect((yield* Ref.get(harness.storedDisabled)).has(environmentId)).toBe(false);
           expect(yield* Ref.get(harness.sessions)).toHaveLength(0);
         }
-        expect(yield* Ref.get(attempts)).toBe(2);
+        expect(yield* Ref.get(attempts)).toEqual([
+          ...targets.map(connectionRouteId),
+          connectionRouteId(relayFirst ? relay : BEARER_TARGET),
+        ]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
