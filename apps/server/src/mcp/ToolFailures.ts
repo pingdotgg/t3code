@@ -3,6 +3,7 @@
 // latest one per thread and tool stays in memory for a feedback report to name.
 import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 /** One tool call's declared failure code, written by its handler. */
@@ -27,7 +28,7 @@ export const declaredFailureCode = (error: unknown) => {
 export const TOOL_FAILURE_REPORT_WINDOW_MS = 10 * 60_000;
 const MAX_THREADS = 256;
 
-export const makeToolFailures = () => {
+const makeToolFailures = () => {
   // Insertion order is recency, so the first key is the thread that failed longest ago.
   const byThread = new Map<ThreadId, Map<string, { readonly code: string; readonly at: number }>>();
   return {
@@ -46,8 +47,10 @@ export const makeToolFailures = () => {
   };
 };
 
-/** The latest failed call of each tool in each thread, kept in memory for this server's life. */
+/** The latest failed call of each tool in each thread; remembers nothing without `layer`. */
 export const ToolFailures = Context.Reference<ReturnType<typeof makeToolFailures>>(
   "t3/mcp/ToolFailures",
-  { defaultValue: makeToolFailures },
+  { defaultValue: () => ({ note: () => {}, latest: () => undefined }) },
 );
+
+export const layer = Layer.sync(ToolFailures, makeToolFailures);

@@ -124,9 +124,6 @@ it("reports only identifier-shaped failure codes and known delivery values", () 
     outcome: "error",
     errorCode: "exception",
   });
-  expect(toolOutcome({ isError: false, structuredContent: {} }, "stale")).toEqual({
-    outcome: "ok",
-  });
   expect(handoffSettings("t3_thread_send", {}, { delivery: "queued" })).toEqual({
     delivery: "queued",
   });

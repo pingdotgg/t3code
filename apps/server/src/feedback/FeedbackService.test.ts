@@ -273,7 +273,6 @@ const harness = Effect.gen(function* () {
       });
     }),
   );
-  const failures = ToolFailures.makeToolFailures();
   const layer = Feedback.layer(() => ["t3_thread_read", "t3_feedback"]).pipe(
     Layer.provideMerge(Store.layer),
     Layer.provideMerge(
@@ -322,13 +321,12 @@ const harness = Effect.gen(function* () {
           ]),
         }),
         SecureRandom.layerWebCrypto,
-        Layer.succeed(ToolFailures.ToolFailures, failures),
+        ToolFailures.layer,
       ),
     ),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   );
   return {
-    failures,
     mode,
     settingsLock,
     reading,
@@ -512,9 +510,10 @@ it.effect("scrubs the caller's private values and sends only the event contract"
 
 it.effect("names the failed call a report follows, and sends each problem once a day", () =>
   Effect.gen(function* () {
-    const { failures, runId, events, cards, layer } = yield* harness;
+    const { runId, events, cards, layer } = yield* harness;
     yield* Effect.gen(function* () {
       const feedback = yield* Feedback.FeedbackService;
+      const failures = yield* ToolFailures.ToolFailures;
       const sentCodes = Ref.get(events).pipe(
         Effect.map((rows) =>
           rows.map(([, properties]) => (properties as { errorCode?: string }).errorCode),

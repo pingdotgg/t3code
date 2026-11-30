@@ -162,9 +162,9 @@ const layerTest = McpHttpServer.layerDeviceToolkit.pipe(
 it.effect("a failure whose result is only its message still reports its code", () => {
   // Recording runs detached from the tool response, so the event is awaited.
   const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
-  const failures = ToolFailures.makeToolFailures();
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const failures = yield* ToolFailures.ToolFailures;
     const denied = yield* server
       .callTool({ name: "device_list", arguments: {} })
       .pipe(
@@ -198,7 +198,7 @@ it.effect("a failure whose result is only its message still reports its code", (
             }),
           ),
         ),
-        Layer.provide(Layer.succeed(ToolFailures.ToolFailures, failures)),
+        Layer.provideMerge(ToolFailures.layer),
       ),
     ),
   );

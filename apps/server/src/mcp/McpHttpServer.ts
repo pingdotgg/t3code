@@ -1117,6 +1117,7 @@ const withToolAnalytics =
     if (Option.isNone(analytics)) return yield* registration;
     const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+    const failures = yield* ToolFailures.ToolFailures;
     const shellOf = (threadId: string) =>
       Option.isNone(threads)
         ? Effect.succeed(null)
@@ -1174,7 +1175,7 @@ const withToolAnalytics =
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
           )?.thread;
           if (invocation !== undefined && "errorCode" in outcome) {
-            (yield* ToolFailures.ToolFailures).note(
+            failures.note(
               invocation.threadId,
               tool,
               outcome.errorCode,
@@ -1894,5 +1895,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+    Layer.provide(ToolFailures.layer),
+  ),
 );
