@@ -10,14 +10,19 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, SlackChannelId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, SlackChannelId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../../test/render";
-import { DraftId, useComposerDraftStore, useComposerThreadDraft } from "~/composerDraftStore";
+import {
+  DraftId,
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+} from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { makeThreadFixture } from "~/test-fixtures";
@@ -28,6 +33,10 @@ import {
   SlackConversationActions,
   type SlackConversationActionsPlacement,
 } from "../SlackConversationActions";
+
+const activeQueuedRunEditDraftId = vi.hoisted(() => vi.fn<() => DraftId | null>(() => null));
+
+vi.mock(import("~/components/chat/useQueuedRunEdit"), () => ({ activeQueuedRunEditDraftId }));
 
 vi.mock(import("~/state/threads"), async (original) => {
   const actual = await original();
@@ -89,6 +98,7 @@ function setup({
   href?: string | null;
   sortOrder?: SidebarThreadSortOrder;
 } = {}) {
+  activeQueuedRunEditDraftId.mockImplementation(() => null);
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadSortOrder: sortOrder });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   const registry = AtomRegistry.make();
@@ -244,6 +254,20 @@ it.each(["updated_at", "created_at"] as const)(
     await expect.element(success).not.toBeInTheDocument();
   },
 );
+
+it("adds to the queued-edit draft of the latest thread, leaving the thread draft empty", async () => {
+  const { app, seedThreads } = setup({ path: "/slack", placement: "header" });
+  const editDraft = queuedRunEditDraftId(target, RunId.make("queued-run"));
+  activeQueuedRunEditDraftId.mockImplementation(() => editDraft);
+  seedThreads([makeThreadFixture({ environmentId, id: threadId, title: "Deploy review" })]);
+  // The success action needs a matching destination route.
+  await using screen = await render(app, { router: false });
+  await screen.getByRole("button", { name: label }).click();
+  expect(useComposerDraftStore.getState().getComposerDraft(editDraft)?.slackContexts).toEqual([
+    expectedRecord,
+  ]);
+  expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
+});
 
 it.each(["empty", "ineligible"] as const)(
   "warns and leaves every draft unchanged when the thread list is %s",

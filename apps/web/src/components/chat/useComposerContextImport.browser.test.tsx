@@ -364,6 +364,12 @@ it.each([
     records: 1,
     reusesAttached: true,
   },
+  {
+    name: "an id that an attached thread already holds",
+    pasted: { contextId: "thread_shared", channelId: "C0000000002" },
+    records: 2,
+    reusesAttached: false,
+  },
 ])("imports Slack context pasted with $name", async ({ pasted, records, reusesAttached }) => {
   const target = DraftId.make(`slack-identity-${pasted.contextId}`);
   const store = useComposerDraftStore.getState();
@@ -377,6 +383,14 @@ it.each([
     threadTs: SlackTs.make("1764400000.123456"),
   } as const;
   store.addSlackContexts(target, [attached]);
+  const thread = {
+    ...threadContextRecord(
+      { environmentId: EnvironmentId.make("clipboard-target"), threadId: ThreadId.make("held") },
+      "Held",
+    ),
+    contextId: ComposerContextId.make("thread_shared"),
+  };
+  store.addThreadContexts(target, [thread], { appendReference: false });
   const incoming = {
     ...attached,
     contextId: ComposerContextId.make(pasted.contextId),
@@ -424,4 +438,6 @@ it.each([
     threadTs: attached.threadTs,
   });
   expect(mappedId === attached.contextId).toBe(reusesAttached);
+  const ids = [thread.contextId, ...slacks.map((slack) => slack.contextId)];
+  expect(new Set(ids).size).toBe(ids.length);
 });

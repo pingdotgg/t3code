@@ -10,15 +10,17 @@ import { useGT } from "gt-react";
 import { useContext } from "react";
 
 import { activeQueuedRunEditDraftId } from "~/components/chat/useQueuedRunEdit";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { slackContextRecord } from "~/lib/composerContextRecords";
-import { environmentThreadShells } from "~/state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "~/state/threads";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import {
+  isAnsweringQuestion,
   latestMentionTargetThread,
   mentionComposerTarget,
   slackMentionLabel,
@@ -51,6 +53,19 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
     });
     const record = slackContextRecord({ ref: conversation, label, permalink });
     if (routeTarget !== null) {
+      if (
+        routeTarget.kind === "server" &&
+        isAnsweringQuestion(
+          appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(routeTarget.threadRef))
+            ?.projection ?? null,
+        )
+      ) {
+        toastManager.add({
+          type: "warning",
+          title: gt("Answer the agent's question before mentioning a Slack conversation"),
+        });
+        return;
+      }
       addSlackContexts(
         mentionComposerTarget(
           routeTarget,
@@ -76,7 +91,13 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
     }
 
     const target = scopeThreadRef(thread.environmentId, thread.id);
-    addSlackContexts(target, [record]);
+    addSlackContexts(
+      mentionComposerTarget(
+        { kind: "server", threadRef: target },
+        activeQueuedRunEditDraftId(target),
+      ),
+      [record],
+    );
     const toastId = toastManager.add({
       type: "success",
       title: gt("Added to composer in {thread}", { thread: thread.title }),

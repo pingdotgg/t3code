@@ -69,8 +69,13 @@ export function parseComposerContextHref(
   return { kind, contextId: contextId as ComposerContextId };
 }
 
+/** Slack labels are other people's channel and person names, so they must not carry markup. */
+function neutralizeMarkup(label: string): string {
+  return label.replace(/</g, "\uFF1C").replace(/>/g, "\uFF1E");
+}
+
 export function sanitizeComposerContextLabel(label: string, kind: ComposerContextKind): string {
-  const normalized = label
+  const normalized = (kind === "slack" ? neutralizeMarkup(label) : label)
     .replace(/[[\]\\\r\n]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -236,7 +241,7 @@ function formatComposerContextProviderMarker(
   label: string,
   contextId: ComposerContextId,
 ): string {
-  const cleanLabel = label
+  const cleanLabel = (kind === "slack" ? neutralizeMarkup(label) : label)
     .replace(/[\r\n;\]]/g, " ")
     .replace(/\s+/g, " ")
     .trim();

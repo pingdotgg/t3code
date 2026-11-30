@@ -578,6 +578,7 @@
   "2fa72e77ae1d6bca": "{settled} de {total} ondas mescladas, {budget}",
   "3b2cfd10c01017fb": "Mencionar no compositor",
   "7484f5d1d8cc590b": "thread",
+  "4b60df372bbf21de": "Responda à pergunta do agente antes de mencionar uma conversa do Slack",
   "b6a33c175e68ac6e": "Inicie uma thread nesta máquina para mencionar esta conversa",
   "5b5e047bf62cb446": "Adicionado ao compositor de “{thread}”",
   "c6196d99000642b4": "Abrir thread",

@@ -26,6 +26,7 @@ import {
   ThreadContextRecord,
   EnvironmentContextRecord,
   SlackContextRecord,
+  slackConversationKey,
   type ServerProvider,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -4327,14 +4328,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         addSlackContexts: (threadRef, records, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
-          const existingIds = new Set(
-            (get().draftsByThreadKey[threadKey]?.slackContexts ?? []).map(
-              (record) => record.contextId,
-            ),
-          );
+          const attached = get().draftsByThreadKey[threadKey]?.slackContexts ?? [];
+          const ids = new Set(attached.map((record) => record.contextId));
+          const conversations = new Set(attached.map(slackConversationKey));
           const incoming = records.filter((record) => {
-            if (existingIds.has(record.contextId)) return false;
-            existingIds.add(record.contextId);
+            const conversation = slackConversationKey(record);
+            if (ids.has(record.contextId) || conversations.has(conversation)) return false;
+            ids.add(record.contextId);
+            conversations.add(conversation);
             return true;
           });
           if (incoming.length === 0) return;
@@ -4345,8 +4346,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             (contextInsertionHandlers.get(threadKey)?.(references) ?? false);
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
-            const known = new Set(existing.slackContexts.map((record) => record.contextId));
-            const accepted = incoming.filter((record) => !known.has(record.contextId));
+            const knownIds = new Set(existing.slackContexts.map((record) => record.contextId));
+            const knownConversations = new Set(existing.slackContexts.map(slackConversationKey));
+            const accepted = incoming.filter(
+              (record) =>
+                !knownIds.has(record.contextId) &&
+                !knownConversations.has(slackConversationKey(record)),
+            );
             if (accepted.length === 0) return state;
             return {
               draftsByThreadKey: {

@@ -29,6 +29,7 @@ import {
   RunId,
   ComposerContextId,
   SlackChannelId,
+  SlackTs,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
@@ -901,13 +902,37 @@ describe("composerDraftStore Slack contexts", () => {
   it("keeps one record and one chip, with the first label, across duplicate additions", () => {
     const store = useComposerDraftStore.getState();
     const renamed = { ...slack, label: "Renamed" };
-    store.addSlackContexts(target, [slack, renamed]);
-    store.addSlackContexts(target, [renamed]);
+    const alias = { ...renamed, contextId: ComposerContextId.make("slack_alias") };
+    store.addSlackContexts(target, [slack, renamed, alias]);
+    store.addSlackContexts(target, [renamed, alias]);
 
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toMatchObject({
       prompt: `${chip} `,
       slackContexts: [slack],
     });
+  });
+
+  it("reuses an attached record under another id when the same conversation is added again", () => {
+    const store = useComposerDraftStore.getState();
+    const alias = { ...slack, contextId: ComposerContextId.make("slack_alias") };
+    store.addSlackContexts(target, [alias]);
+    store.addSlackContexts(target, [slack]);
+
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toMatchObject({
+      prompt: "[#deploys](t3-context://v1/slack/slack_alias) ",
+      slackContexts: [alias],
+    });
+  });
+
+  it("keeps a thread of a conversation apart from the conversation itself", () => {
+    const store = useComposerDraftStore.getState();
+    const threaded = {
+      ...slack,
+      contextId: ComposerContextId.make("slack_C0000000001_thread"),
+      threadTs: SlackTs.make("1764400000.123456"),
+    };
+    store.addSlackContexts(target, [slack, threaded]);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.slackContexts).toEqual([slack, threaded]);
   });
 
   it("counts a Slack record as user content before its inline reference is inserted", () => {

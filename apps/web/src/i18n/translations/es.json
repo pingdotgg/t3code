@@ -578,6 +578,7 @@
   "2fa72e77ae1d6bca": "{settled} de {total} oleadas fusionadas, {budget}",
   "3b2cfd10c01017fb": "Mencionar en el compositor",
   "7484f5d1d8cc590b": "hilo",
+  "4b60df372bbf21de": "Responde a la pregunta del agente antes de mencionar una conversación de Slack",
   "b6a33c175e68ac6e": "Inicia un hilo en este equipo para mencionar esta conversación",
   "5b5e047bf62cb446": "Añadido al compositor de «{thread}»",
   "c6196d99000642b4": "Abrir hilo",

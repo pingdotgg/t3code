@@ -435,17 +435,25 @@ export function useComposerContextImport(input: {
           if (questionAttachmentTarget !== null) break;
           // A conversation keeps one chip, and a pasted reference must resolve to the
           // conversation it was copied from, whatever id the source gave it.
-          const slacks = getComposerDraft(composerDraftTarget)?.slackContexts ?? [];
+          const draft = getComposerDraft(composerDraftTarget);
+          const slacks = draft?.slackContexts ?? [];
           const attached = slacks.find(
             (slack) => slack.channelId === record.channelId && slack.threadTs === record.threadTs,
           );
+          const takenIds = new Set<string>([
+            ...composerContextRecords.keys(),
+            ...rewritten.values(),
+            ...slacks.map((slack) => slack.contextId),
+            ...(draft?.threadContexts ?? []).map((thread) => thread.contextId),
+            ...(draft?.environmentContexts ?? []).map((machine) => machine.contextId),
+          ]);
           const canonicalId = toKindScopedComposerContextId("slack", slackConversationKey(record));
           const imported =
             attached ??
-            (slacks.some((slack) => slack.contextId === record.contextId)
+            (takenIds.has(record.contextId)
               ? {
                   ...record,
-                  contextId: slacks.some((slack) => slack.contextId === canonicalId)
+                  contextId: takenIds.has(canonicalId)
                     ? toKindScopedComposerContextId("slack", randomUUID())
                     : canonicalId,
                 }

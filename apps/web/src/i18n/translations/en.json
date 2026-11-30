@@ -578,6 +578,7 @@
   "2fa72e77ae1d6bca": "{settled} of {total} waves merged, {budget}",
   "3b2cfd10c01017fb": "Mention in composer",
   "7484f5d1d8cc590b": "thread",
+  "4b60df372bbf21de": "Answer the agent's question before mentioning a Slack conversation",
   "b6a33c175e68ac6e": "Start a thread on this machine to mention this conversation",
   "5b5e047bf62cb446": "Added to composer in {thread}",
   "c6196d99000642b4": "Open thread",

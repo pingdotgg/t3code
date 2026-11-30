@@ -1,4 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -77,4 +79,11 @@ export function mentionComposerTarget(
 ): ComposerThreadTarget {
   if (routeTarget.kind === "draft") return routeTarget.draftId;
   return queuedEditDraftId ?? routeTarget.threadRef;
+}
+
+/** A composer with a pending question shows the answer box, whose text never carries a Slack record. */
+export function isAnsweringQuestion(
+  projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems"> | null,
+): boolean {
+  return projection !== null && derivePendingThreadRequests(projection).userInputs.length > 0;
 }
