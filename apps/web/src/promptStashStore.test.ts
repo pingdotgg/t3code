@@ -374,9 +374,14 @@ it("keeps a pending queue move unavailable to a second tab until it is published
     });
     vi.resetModules();
     const { usePromptStashStore: secondTab } = await import("./promptStashStore");
+    secondTab.getState().stashEntry({
+      ...makeEntry({ id: "other-edit" }),
+      queuedMove: { threadKey: "local-thread", runId: "queued-run", pending: true },
+    });
     expect(secondTab.getState().takeEntry("queued-edit").entry).toBeNull();
     expect(secondTab.getState().settleQueuedMove("queued-edit").written).toBe(true);
     expect(firstTab.getState().takeEntry("queued-edit").entry?.prompt).toBe("prompt queued-edit");
+    expect(firstTab.getState().takeEntry("other-edit").entry).toBeNull();
   } finally {
     vi.unstubAllGlobals();
     vi.resetModules();

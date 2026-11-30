@@ -495,7 +495,7 @@ export interface ChatComposerProps {
   onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
   editingQueuedRunId?: RunId | null | undefined;
   canMoveEditingQueuedMessageToStash?: boolean | undefined;
-  onMoveEditingQueuedMessageToStash?: (() => Promise<boolean>) | undefined;
+  onMoveEditingQueuedMessageToStash?: ((entryId: string) => Promise<boolean>) | undefined;
 
   onCompactContext: () => void;
   onSend: (

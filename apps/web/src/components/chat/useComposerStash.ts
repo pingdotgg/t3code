@@ -27,6 +27,7 @@ import {
   type PromptStashEntry,
   partitionStashAttachments,
   usePromptStashStore,
+  withQueuedMoveLock,
 } from "../../promptStashStore";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
@@ -111,7 +112,7 @@ export function useComposerStash(input: {
     /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
     /** Removes the queued message and closes the edit on success. */
-    readonly removeQueuedMessage: () => Promise<boolean>;
+    readonly removeQueuedMessage: (entryId: string) => Promise<boolean>;
   } | null;
 }) {
   const {
@@ -681,8 +682,9 @@ export function useComposerStash(input: {
         });
       }
 
-      const removed = movedQueuedMessage ? await movedQueuedMessage.removeQueuedMessage() : false;
-      if (removed) usePromptStashStore.getState().settleQueuedMove(entryId);
+      const removed = movedQueuedMessage
+        ? await movedQueuedMessage.removeQueuedMessage(entryId)
+        : false;
       if (!movedQueuedMessage) {
         promptRef.current = "";
         clearComposerDraftPromptAndImages(stashTarget);
@@ -765,7 +767,10 @@ export function useComposerStash(input: {
         });
       }
     };
-    await stashAndEncode().finally(() => stashInFlightRef.current.delete(snapshotKey));
+    const stash = movedQueuedMessage
+      ? withQueuedMoveLock(entryId, stashAndEncode)
+      : stashAndEncode();
+    await stash.finally(() => stashInFlightRef.current.delete(snapshotKey));
   };
   const stashCurrentPromptStable = useStableCallback(stashCurrentPrompt);
 

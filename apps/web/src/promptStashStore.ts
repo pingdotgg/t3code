@@ -88,7 +88,8 @@ function resolveBaseStorage(): { storage: StateStorage; durable: boolean } {
 
 const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStorage();
 
-const unpersistedFinalizedEntryIds = new Set<string>();
+const unpersistedEntryIds = new Set<string>();
+const unpersistedDiscardedMoveIds = new Set<string>();
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
 function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
@@ -103,7 +104,8 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
         state: { entries },
       }),
     );
-    unpersistedFinalizedEntryIds.clear();
+    unpersistedEntryIds.clear();
+    unpersistedDiscardedMoveIds.clear();
     return { written: true, durable: storageIsDurable };
   } catch (error) {
     console.error("[PROMPT-STASH] Could not persist stash (storage quota?).", error);
@@ -136,22 +138,22 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
   const stored = readStoredEntries();
   if (!stored) return memory;
   const storedIds = new Set(stored.map((entry) => entry.id));
-  for (const id of unpersistedFinalizedEntryIds) {
-    if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
+  for (const id of unpersistedEntryIds) {
+    if (!storedIds.has(id)) unpersistedEntryIds.delete(id);
   }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
-  return stored.map((entry) => {
-    const local = memoryById.get(entry.id);
-    if (
-      local &&
-      (local.pendingImageCount ||
-        entry.pendingImageCount ||
-        unpersistedFinalizedEntryIds.has(entry.id))
-    ) {
-      return local;
-    }
-    return clearOrphanedPendingImages(entry);
-  });
+  return stored
+    .filter((entry) => !unpersistedDiscardedMoveIds.has(entry.id))
+    .map((entry) => {
+      const local = memoryById.get(entry.id);
+      if (
+        local &&
+        (local.pendingImageCount || entry.pendingImageCount || unpersistedEntryIds.has(entry.id))
+      ) {
+        return local;
+      }
+      return clearOrphanedPendingImages(entry);
+    });
 }
 
 interface PromptStashStoreState {
@@ -181,15 +183,12 @@ interface PromptStashStoreState {
 export const usePromptStashStore = create<PromptStashStoreState>()((set, get) => ({
   entries: [],
   stashEntry: (entry) => {
-    const currentEntries = latestEntries(get().entries).filter(
-      (candidate) =>
-        !entry.queuedMove ||
-        !candidate.queuedMove?.pending ||
-        candidate.queuedMove.threadKey !== entry.queuedMove.threadKey ||
-        candidate.queuedMove.runId !== entry.queuedMove.runId,
-    );
-    // Never discard a stashed prompt to make room; the user decides what to remove.
-    if (currentEntries.length >= MAX_STASH_ENTRIES) {
+    const currentEntries = latestEntries(get().entries);
+    // Pending moves are hidden and must not consume the user's visible stash capacity.
+    if (
+      currentEntries.filter((candidate) => !candidate.queuedMove?.pending).length >=
+      MAX_STASH_ENTRIES
+    ) {
       return { full: true, written: false, durable: false };
     }
     const nextEntries = [entry, ...currentEntries];
@@ -216,7 +215,11 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
           );
 
     const { written } = persistEntries(nextEntries);
-    if (written) set({ entries: nextEntries });
+    if (!written) {
+      if (outcome === "discard") unpersistedDiscardedMoveIds.add(entryId);
+      else unpersistedEntryIds.add(entryId);
+    }
+    set({ entries: nextEntries });
     return { written };
   },
   takeEntry: (entryId) => {
@@ -225,7 +228,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     if (!entry || entry.queuedMove?.pending) return { entry: null, durable: true };
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
     const { durable } = persistEntries(nextEntries);
-    unpersistedFinalizedEntryIds.delete(entryId);
+    unpersistedEntryIds.delete(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
   },
@@ -243,7 +246,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       pendingImageCount: 0,
     };
     const { written, durable } = persistEntries(nextEntries);
-    if (!written) unpersistedFinalizedEntryIds.add(entryId);
+    if (!written) unpersistedEntryIds.add(entryId);
     set(() => ({ entries: nextEntries }));
     return { attached: true, durable };
   },
@@ -264,6 +267,18 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       usePromptStashStore.setState((state) => ({ entries: latestEntries(state.entries) }));
     });
   }
+}
+
+/** Reconciliation can settle a persisted move only after the tab that started it releases it. */
+export async function withQueuedMoveLock(entryId: string, settle: () => Promise<void> | void) {
+  if (!navigator.locks) return settle();
+  await navigator.locks.request(
+    `t3code:queued-stash:${entryId}`,
+    { ifAvailable: true },
+    async (lock) => {
+      if (lock) await settle();
+    },
+  );
 }
 
 export function writePromptStashStorageForTest(raw: string): void {

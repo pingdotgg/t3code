@@ -435,7 +435,7 @@ describe("useQueuedRunEdit", () => {
     });
   });
 
-  it.each(["removed", "left-queue"] as const)(
+  it.each(["removed", "left-queue", "rejected"] as const)(
     "keeps stashed file uploads when the edited run is %s",
     async (outcome) => {
       const { hook } = setup();
@@ -476,7 +476,11 @@ describe("useQueuedRunEdit", () => {
         droppedImageNames: [],
         queuedMove: { threadKey: scopedThreadKey(THREAD_A), runId: RUN, pending: true },
       });
-      const moved = requireHook(hook).removeEditedRun();
+      const moved = requireHook(hook).removeEditedRun(entryId);
+      if (outcome === "rejected") {
+        await act(() => requireHook(hook).cancelEdit());
+        expect(requireHook(hook).isEditing).toBe(true);
+      }
       if (outcome === "left-queue") {
         await act(() => useComposerDraftStore.getState().setPrompt(THREAD_A, "Other draft"));
         await act(() => setRuns(THREAD_A, "running"));
@@ -486,6 +490,14 @@ describe("useQueuedRunEdit", () => {
         await moved;
       });
 
+      if (outcome === "rejected") {
+        expect(usePromptStashStore.getState().entries.some((entry) => entry.id === entryId)).toBe(
+          false,
+        );
+        await act(() => useComposerDraftStore.getState().setPrompt(target, "Newer edit"));
+        await act(() => setRuns(THREAD_A, "running"));
+        expect(promptOf(THREAD_A)).toBe("Newer edit");
+      }
       expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
       expect(readAttachmentUpload(file.id)).toEqual(upload);
       if (outcome === "left-queue") {
