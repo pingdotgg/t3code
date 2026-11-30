@@ -531,15 +531,13 @@
       "types": "./src/codexAuthHandoff.ts",
       "import": "./src/codexAuthHandoff.ts"
     },
-<<<<<<< HEAD
     "./codexExecRun": {
       "types": "./src/codexExecRun.ts",
       "import": "./src/codexExecRun.ts"
-=======
+    },
     "./oauthCallback": {
       "types": "./src/oauthCallback.ts",
       "import": "./src/oauthCallback.ts"
->>>>>>> 163c174803
     },
     "./codexArtifactTemplates": {
       "types": "./src/codexArtifactTemplates.ts",
@@ -649,7 +647,6 @@
       "types": "./src/pinOrderKey.ts",
       "import": "./src/pinOrderKey.ts"
     },
-<<<<<<< HEAD
     "./commandViews": {
       "types": "./src/commandViews/registry.ts",
       "import": "./src/commandViews/registry.ts"
@@ -657,7 +654,7 @@
     "./commandViews/types": {
       "types": "./src/commandViews/types.ts",
       "import": "./src/commandViews/types.ts"
-=======
+    },
     "./usageLimitsCopy": {
       "types": "./src/usageLimitsCopy.ts",
       "import": "./src/usageLimitsCopy.ts"
@@ -713,7 +710,6 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
->>>>>>> 163c174803
     }
   },
   "scripts": {
