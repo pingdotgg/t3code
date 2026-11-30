@@ -5607,7 +5607,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Załącz merge request po adresie URL lub numerze} cr {Załącz zgłoszenie zmiany po adresie URL lub numerze} other {Załącz pull request po adresie URL lub numerze}}",
   "a7ae53d702ca2548": "Usuń z tego wątku",
   "ae76dd262f9f5a43": "Repozytorium pozostaje śledzone przez projekt",
-  "518ca475a032d313": "Powiązane {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Odśwież status repozytorium",
   "94662355bd93e456": "To nie jest repozytorium Git",
