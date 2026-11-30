@@ -1,6 +1,6 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ClientSettings } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -72,7 +72,16 @@ vi.mock(import("./office/WordDocument"), async () => {
   };
 });
 
-import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  getClientSettings,
+  updateClientSettings,
+} from "~/hooks/useSettings";
+import { I18nProvider } from "~/i18n/I18nProvider";
+import { initializeI18n } from "~/i18n/initializeI18n";
+import { startI18n, whenLocaleReady } from "~/i18n/runtime";
+import { ensureLocalApi } from "~/localApi";
 import { refreshTheme, setAppearanceMode } from "~/hooks/useTheme";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "~/themePalette";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
@@ -226,16 +235,7 @@ describe("bounded binary previews", () => {
         bytes: unresolved.buffer,
       });
       if (skipped.type !== "archive") throw new Error("Expected archive");
-      expect(skipped.entries.map((entry) => entry.path)).toEqual([
-        "later.txt",
-        "folder/",
-        "replaced.txt",
-      ]);
-      expect(await request({ type: "entry", path: "replaced.txt" })).toEqual({
-        type: "error",
-        code: "archive-entry-unavailable",
-        message: "archive-entry-unavailable",
-      });
+      expect(skipped.entries.map((entry) => entry.path)).toEqual(["later.txt", "folder/"]);
     } finally {
       worker.terminate();
     }
@@ -685,6 +685,83 @@ describe("bounded binary previews", () => {
       }
     }
   });
+
+  it("formats archive and SQLite counts and dates in the app language, not the browser's", async () => {
+    const { persistence } = ensureLocalApi();
+    let savedSettings: ClientSettings | null = null;
+    using _readSettings = vi
+      .spyOn(persistence, "getClientSettings")
+      .mockImplementation(async () => savedSettings);
+    using _writeSettings = vi
+      .spyOn(persistence, "setClientSettings")
+      .mockImplementation(async (settings) => {
+        savedSettings = settings;
+      });
+    __resetClientSettingsPersistenceForTests();
+    const setLanguage = async (language: string) => {
+      await act(async () => {
+        await updateClientSettings({ language });
+        await whenLocaleReady();
+      });
+    };
+    const zip = new JSZip();
+    const date = new Date("2026-11-25T12:00:00Z");
+    for (let i = 0; i < 1000; i++) {
+      zip.file(`items/f-${i}.txt`, "", { createFolders: false, date });
+    }
+    const archiveSrc = URL.createObjectURL(
+      new Blob([await zip.generateAsync({ type: "arraybuffer", compression: "STORE" })]),
+    );
+    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
+      import("sql.js"),
+      import("sql.js/dist/sql-wasm.wasm?url"),
+    ]);
+    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+    const database = new SQL.Database();
+    database.run(
+      "CREATE TABLE items (id INTEGER); WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1050) INSERT INTO items SELECT x FROM cnt;",
+    );
+    const sqliteSrc = URL.createObjectURL(new Blob([new Uint8Array(database.export())]));
+    database.close();
+    try {
+      startI18n();
+      await setLanguage("de");
+      {
+        await using screen = await render(
+          <I18nProvider>
+            <BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />
+          </I18nProvider>,
+        );
+        await vi.waitFor(() => {
+          expect(screen.container.textContent).toContain("1.000 Einträge");
+          expect(
+            [...screen.container.querySelectorAll("tbody td")].map((cell) =>
+              cell.textContent?.trim(),
+            ),
+          ).toContain("25.11.2026");
+        }, 10_000);
+      }
+      {
+        await using screen = await render(
+          <I18nProvider>
+            <BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />
+          </I18nProvider>,
+        );
+        await vi.waitFor(() => {
+          expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
+          expect(screen.container.textContent).toContain("1–50 von 1.050");
+          expect(screen.container.textContent).toContain("1.050 Zeilen · 1 Spalte");
+        }, 10_000);
+      }
+    } finally {
+      URL.revokeObjectURL(archiveSrc);
+      URL.revokeObjectURL(sqliteSrc);
+      await setLanguage("en");
+      __resetClientSettingsPersistenceForTests();
+      // Restore the GT fallback locale for tests that render without an I18nProvider.
+      initializeI18n(() => {});
+    }
+  });
 });
 
 describe("large text preview recovery", () => {
@@ -949,6 +1026,32 @@ describe("large text preview recovery", () => {
     } finally {
       URL.revokeObjectURL(src);
     }
+  });
+
+  it("labels rows and columns with their sheet positions when some are hidden", async () => {
+    await using screen = await render(
+      <div style={{ display: "flex", height: 400, width: 600 }}>
+        <VirtualTablePreview
+          name="staff.ods"
+          count={2}
+          columns={2}
+          rowIndexes={[0, 4]}
+          columnIndexes={[0, 2]}
+          getRows={() => [
+            ["Name", "Team"],
+            ["Cy", "East"],
+          ]}
+        />
+      </div>,
+    );
+    await vi.waitFor(() => {
+      const text = (role: string) =>
+        Array.from(screen.container.querySelectorAll(`[role="${role}"]`), (node) =>
+          node.textContent?.trim(),
+        );
+      expect(text("columnheader")).toEqual(["A", "C"]);
+      expect(text("rowheader")).toEqual(["1", "5"]);
+    });
   });
 
   it("fills the horizontal viewport using measured column widths", async () => {
@@ -1233,6 +1336,42 @@ describe("large text preview recovery", () => {
     },
   );
 
+  it("formats the line count in the app language, not the browser's", async () => {
+    const { persistence } = ensureLocalApi();
+    let savedSettings: ClientSettings | null = null;
+    using _readSettings = vi
+      .spyOn(persistence, "getClientSettings")
+      .mockImplementation(async () => savedSettings);
+    using _writeSettings = vi
+      .spyOn(persistence, "setClientSettings")
+      .mockImplementation(async (settings) => {
+        savedSettings = settings;
+      });
+    __resetClientSettingsPersistenceForTests();
+    const setLanguage = async (language: string) => {
+      await act(async () => {
+        await updateClientSettings({ language });
+        await whenLocaleReady();
+      });
+    };
+    try {
+      startI18n();
+      await setLanguage("de");
+      await using screen = await render(
+        <I18nProvider>
+          <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />
+        </I18nProvider>,
+      );
+      const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+      await vi.waitFor(() => expect(status()).toMatch(/^1\.234 Zeilen/), 10_000);
+    } finally {
+      await setLanguage("en");
+      __resetClientSettingsPersistenceForTests();
+      // Restore the GT fallback locale for tests that render without an I18nProvider.
+      initializeI18n(() => {});
+    }
+  });
+
   it("reloads a partial page when the indexed row count grows", async () => {
     const load = vi.fn();
     const rows = [["first"]];
@@ -1496,17 +1635,25 @@ describe("document output sanitization", () => {
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
     const html = sanitizeDocumentHtml(
-      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5"><li value="4">Step</li></ol><a href="https://example.com">Results</a>`,
+      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" type="i"><li value="4">Step</li></ol><a href="https://example.com">Results</a>`,
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
-    expect(doc.querySelector("ol")?.outerHTML).toBe('<ol start="5"><li value="4">Step</li></ol>');
+    expect(doc.querySelector("ol")?.outerHTML).toBe(
+      '<ol start="5" type="i"><li value="4">Step</li></ol>',
+    );
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,iVBORw0KGgo=",
       wrapped.trim(),
     ]);
     expect(doc.querySelector("script,style,iframe,a,[onerror]")).toBeNull();
     expect(html).not.toContain("https://");
+  });
+
+  it("keeps ruby readings above their base text", () => {
+    expect(
+      sanitizeDocumentHtml("<p><ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby></p>"),
+    ).toBe("<p><ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby></p>");
   });
 });
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
@@ -1528,6 +1675,48 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
     expect(refresh).toHaveBeenCalledTimes(1);
   } finally {
     URL.revokeObjectURL(url);
+  }
+});
+
+it("groups a truncated attachment's byte count in the app language, not the browser's", async () => {
+  const { persistence } = ensureLocalApi();
+  let savedSettings: ClientSettings | null = null;
+  using _readSettings = vi
+    .spyOn(persistence, "getClientSettings")
+    .mockImplementation(async () => savedSettings);
+  using _writeSettings = vi
+    .spyOn(persistence, "setClientSettings")
+    .mockImplementation(async (settings) => {
+      savedSettings = settings;
+    });
+  __resetClientSettingsPersistenceForTests();
+  const setLanguage = async (language: string) => {
+    await act(async () => {
+      await updateClientSettings({ language });
+      await whenLocaleReady();
+    });
+  };
+  try {
+    startI18n();
+    await setLanguage("de");
+    const file = new Blob(["a".repeat(2_345_678)], { type: "text/markdown" });
+    await using screen = await render(
+      <I18nProvider>
+        <AttachmentFilePreview
+          name="notes.md"
+          mimeType="text/markdown"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </I18nProvider>,
+    );
+    const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
+    await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"), 10_000);
+  } finally {
+    await setLanguage("en");
+    __resetClientSettingsPersistenceForTests();
+    // Restore the GT fallback locale for tests that render without an I18nProvider.
+    initializeI18n(() => {});
   }
 });
 
@@ -1582,7 +1771,11 @@ it.each(["draft", "thread"] as const)(
 it("refreshes authorization and retries a failed streamed attachment", async () => {
   const bad = URL.createObjectURL(new Blob(["invalid\0text"]));
   const good = URL.createObjectURL(new Blob(["recovered text\n"]));
-  refresh.mockReset().mockResolvedValueOnce(bad).mockResolvedValue(good);
+  refresh
+    .mockReset()
+    .mockRejectedValueOnce(new Error("The attachment is unavailable."))
+    .mockResolvedValueOnce(bad)
+    .mockResolvedValue(good);
   try {
     await using screen = await render(
       <AttachmentFilePreview
@@ -1592,6 +1785,12 @@ it("refreshes authorization and retries a failed streamed attachment", async () 
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
       />,
     );
+    await expect
+      .element(screen.getByText("The attachment is unavailable.", { exact: true }))
+      .toBeVisible();
+    expect(screen.container.querySelector('button[aria-label="Copy contents"]')).toBeNull();
+
+    await screen.getByRole("button", { name: "Try again" }).click();
     // A cold large-text worker can take longer than waitFor's default to boot on CI.
     await vi.waitFor(
       () => expect(screen.container.textContent).toContain("This file contains binary data."),
@@ -1601,7 +1800,8 @@ it("refreshes authorization and retries a failed streamed attachment", async () 
       screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
     );
     await vi.waitFor(() => expect(screen.container.textContent).toContain("recovered text"));
-    expect(refresh).toHaveBeenCalledTimes(2);
+    await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
+    expect(refresh).toHaveBeenCalledTimes(3);
   } finally {
     URL.revokeObjectURL(bad);
     URL.revokeObjectURL(good);
@@ -2387,6 +2587,53 @@ it("opens each spreadsheet sheet at its own reading position", async () => {
   await vi.waitFor(() => expect(firstVisibleRow()).toBe(saved));
 });
 
+it("labels a blank OpenDocument sheet name with its numbered fallback", async () => {
+  const sheet = (name: string) =>
+    `<table:table table:name="${name}"><table:table-row><table:table-cell><text:p>${name}</text:p></table:table-cell></table:table-row></table:table>`;
+  const file = await new JSZip()
+    .file("content.xml", `<office:document>${sheet("   ")}${sheet("Second")}</office:document>`)
+    .generateAsync({ type: "blob" });
+  await using screen = await render(
+    <div style={{ display: "flex", height: 400, width: 600 }}>
+      <AttachmentFilePreview
+        name="book.ods"
+        mimeType="application/octet-stream"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  const picker = screen.getByRole("combobox", { name: "Sheet" });
+  await expect.element(picker, { timeout: 10_000 }).toHaveTextContent("Sheet 1");
+  await picker.click();
+  await expect.element(page.getByRole("option", { name: "Sheet 1" })).toBeVisible();
+  await page.getByRole("option", { name: "Second" }).click();
+  await expect.element(picker).toHaveTextContent("Second");
+});
+
+it("labels a blank OpenDocument slide name with its numbered fallback", async () => {
+  const file = await new JSZip()
+    .file(
+      "content.xml",
+      '<office:document><draw:page draw:name="   "><text:p>Intro</text:p></draw:page></office:document>',
+    )
+    .generateAsync({ type: "blob" });
+  await using screen = await render(
+    <div style={{ display: "flex", height: 400, width: 600 }}>
+      <AttachmentFilePreview
+        name="deck.odp"
+        mimeType="application/octet-stream"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  await vi.waitFor(
+    () => expect(screen.container.querySelector("iframe")?.title).toBe("deck.odp: Page 1"),
+    { timeout: 10_000 },
+  );
+});
+
 it("renders EPUB publisher styles and follows an anchored link to a fixed-layout section", async () => {
   const archive = new JSZip()
     .file("META-INF/container.xml", '<container><rootfile full-path="OPS/book.opf"/></container>')
@@ -2824,3 +3071,30 @@ it.each([
     await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
   },
 );
+
+it("selects only rendered Markdown attachment content on Cmd/Ctrl+A", async () => {
+  const file = new Blob(["# Heading\n\nRendered attachment body.\n"], { type: "text/markdown" });
+  await using screen = await render(
+    <>
+      <p>Surrounding chat thread.</p>
+      <div className="flex h-80 flex-col">
+        <AttachmentFilePreview
+          name="notes.md"
+          mimeType="text/markdown"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </div>
+    </>,
+  );
+  const body = screen.getByText("Rendered attachment body.");
+  await expect.element(body).toBeVisible();
+
+  await userEvent.click(body);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+
+  const selection = window.getSelection()?.toString() ?? "";
+  expect(selection).toContain("Rendered attachment body.");
+  expect(selection).not.toContain("Surrounding chat thread.");
+  expect(selection).not.toContain("notes.md");
+});
