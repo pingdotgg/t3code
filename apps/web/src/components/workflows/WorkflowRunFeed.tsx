@@ -955,6 +955,7 @@ function WorkflowTimeline({
   readonly paused: boolean;
   /** The selectable closing row, when the run has a distinct result or did not complete. */
   readonly end: string | null;
+  /** What it ended with, in a few words. */
   /** The question a step waits on a person for, answered right under it. */
   readonly question: (beat: WorkflowBeat) => WorkflowQuestion | null;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
