@@ -191,7 +191,7 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
 }
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
-function setup() {
+function setup(pathname = "/") {
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
   registry = AtomRegistry.make();
@@ -218,7 +218,7 @@ function setup() {
   const routeListeners = new Set<() => void>();
   const route = { params: {} as Record<string, string> };
   const router = {
-    state: { matches: [route] },
+    state: { matches: [route], location: { pathname } },
     navigate: state.navigate,
     subscribe: (_event: string, listener: () => void) => {
       routeListeners.add(listener);
@@ -280,19 +280,27 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   },
 );
 
-it("presents completion notifications and sound as soon as the shell completes", async () => {
-  await using app = setup();
-  state.mode = "notifications-and-sound";
-  app.start();
-  state.shells.set(
-    "one",
-    shell({
-      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
-    }),
-  );
-  expect(TestNotification.sent.map((sent) => sent.title)).toEqual(["Thread completed"]);
-  expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
-});
+it.each(["/", "/tv/settings"])(
+  "presents desktop completion and sound only outside TV (%s)",
+  async (pathname) => {
+    await using app = setup(pathname);
+    state.mode = "notifications-and-sound";
+    app.start();
+    state.shells.set(
+      "one",
+      shell({
+        latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+      }),
+    );
+    if (pathname === "/") {
+      expect(TestNotification.sent.map((sent) => sent.title)).toEqual(["Thread completed"]);
+      expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
+    } else {
+      expect(TestNotification.sent).toEqual([]);
+      expect(state.sound).not.toHaveBeenCalled();
+    }
+  },
+);
 
 it.each([
   { client: "desktop app", when: "at startup", bridge: {}, beforeGesture: 1 },

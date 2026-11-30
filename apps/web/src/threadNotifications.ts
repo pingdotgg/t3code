@@ -102,14 +102,21 @@ function loadNotificationBuffer(context: AudioContext, url: string): Promise<Aud
 }
 
 /** Called from a gesture so browsers allow later background playback. */
-export function unlockNotificationAudio() {
-  const firstUnlock = audioContext === undefined;
-  audioContext ??= new AudioContext();
-  void audioContext.resume().catch(() => undefined);
-  if (!firstUnlock) return;
-  // Fetch and decode during interaction so the first alert is ready when the thread finishes.
-  for (const url of [completionUrl, inputUrl]) {
-    void loadNotificationBuffer(audioContext, url).catch(() => undefined);
+export async function unlockNotificationAudio() {
+  if (typeof AudioContext !== "function") return;
+  try {
+    const firstUnlock = audioContext === undefined;
+    audioContext ??= new AudioContext();
+    const ready = audioContext.state === "running" ? undefined : audioContext.resume();
+    if (firstUnlock) {
+      // Decode during interaction so the first alert is ready when the thread finishes.
+      for (const url of [completionUrl, inputUrl]) {
+        void loadNotificationBuffer(audioContext, url).catch(() => undefined);
+      }
+    }
+    await ready;
+  } catch {
+    // Unsupported or blocked audio is safe to retry from the next gesture.
   }
 }
 

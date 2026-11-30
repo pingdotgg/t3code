@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   deadlineStore,
+  lastServerRoundTripMs,
   observeServerTime,
   recordServerClock,
   secondTick,
@@ -176,6 +177,14 @@ describe("server clock", () => {
       requestedAtMs: 1_000,
       receivedAtMs: 9_000,
     });
+    expect(toServerClock(environmentId, 12_345)).toBe(12_345);
+    expect(lastServerRoundTripMs(environmentId)).toBe(8_000);
+    recordServerClock(environmentId, {
+      serverTimeMs: undefined,
+      requestedAtMs: 10_000,
+      receivedAtMs: 10_050,
+    });
+    expect(lastServerRoundTripMs(environmentId)).toBe(50);
     expect(toServerClock(environmentId, 12_345)).toBe(12_345);
   });
 

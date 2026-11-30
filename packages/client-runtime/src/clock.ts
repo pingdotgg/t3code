@@ -75,6 +75,11 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
+const serverRoundTrips = new Map<EnvironmentId, number>();
+
+export function lastServerRoundTripMs(environmentId: EnvironmentId): number | null {
+  return serverRoundTrips.get(environmentId) ?? null;
+}
 
 /**
  * The host stamped `serverTimeMs` between the request and its reply, so the
@@ -90,7 +95,15 @@ export function recordServerClock(
   },
 ): void {
   const { serverTimeMs, requestedAtMs, receivedAtMs } = sample;
-  if (serverTimeMs === undefined || !Number.isFinite(serverTimeMs)) {
+  const roundTrip = receivedAtMs - requestedAtMs;
+  if (Number.isFinite(roundTrip) && roundTrip >= 0) serverRoundTrips.set(environmentId, roundTrip);
+  else serverRoundTrips.delete(environmentId);
+  if (
+    !Number.isFinite(roundTrip) ||
+    roundTrip < 0 ||
+    serverTimeMs === undefined ||
+    !Number.isFinite(serverTimeMs)
+  ) {
     serverClockOffsets.delete(environmentId);
     return;
   }

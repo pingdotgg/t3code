@@ -626,6 +626,37 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("writeFile", () => {
+    it.effect("checks the original file bytes before a conditional overwrite", () =>
+      Effect.gen(function* () {
+        const workspace = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = { cwd, relativePath: "draft.txt", includeSha256: true };
+        const fullPath = path.join(cwd, file.relativePath);
+        const external = "\uFEFFexternal edit";
+        yield* writeTextFile(cwd, file.relativePath, "original");
+        const initial = yield* workspace.readFile(file);
+        expect(initial.sha256).toMatch(/^[0-9a-f]{64}$/);
+        const pending = { ...file, contents: "save", expectedSha256: initial.sha256! };
+        yield* writeTextFile(cwd, file.relativePath, external);
+        expect(yield* workspace.writeFile(pending).pipe(Effect.flip)).toMatchObject({
+          _tag: "ProjectWriteFileConflictError",
+          relativePath: file.relativePath,
+        });
+        expect(yield* fileSystem.readFile(fullPath)).toEqual(Buffer.from(external));
+
+        const latest = yield* workspace.readFile(file);
+        yield* workspace.writeFile({ ...pending, expectedSha256: latest.sha256! });
+        expect(yield* fileSystem.readFile(fullPath)).toEqual(Buffer.from("\uFEFFsave"));
+        yield* fileSystem.remove(fullPath);
+        expect(yield* workspace.writeFile(pending).pipe(Effect.flip)).toMatchObject({
+          _tag: "ProjectWriteFileConflictError",
+        });
+        expect(yield* fileSystem.exists(fullPath)).toBe(false);
+      }),
+    );
+
     it.effect("rejects writes outside a known workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

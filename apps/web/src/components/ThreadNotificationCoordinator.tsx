@@ -135,6 +135,8 @@ export function startThreadNotifications(
     state: NotificationState,
     kind: ThreadNotificationKind,
   ) => {
+    const pathname = router.state.location.pathname;
+    if (pathname === "/tv" || pathname.startsWith("/tv/")) return;
     const { thread, status } = state;
     if (
       registry
@@ -409,7 +411,7 @@ export function startThreadNotifications(
     }
     if (hasNotificationSound(nextMode)) {
       // Electron's default autoplay policy needs no gesture, unlike browsers.
-      if (window.desktopBridge) unlockNotificationAudio();
+      if (window.desktopBridge) void unlockNotificationAudio();
       document.addEventListener("pointerdown", unlockNotificationAudio);
       document.addEventListener("keydown", unlockNotificationAudio);
       stops.push(() => {

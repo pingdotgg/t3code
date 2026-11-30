@@ -130,6 +130,7 @@ import { resolveDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
+import type { ThemeAppearance } from "../themePalette";
 import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
   isLocalEditorFileHref,
@@ -239,6 +240,7 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
   renderInsights?: boolean;
+  appearance?: ThemeAppearance;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -579,6 +581,7 @@ function useChatMarkdownState(
   {
     text,
     inline = false,
+    appearance,
     cwd,
     agentDirectories,
     threadRef,
@@ -601,7 +604,8 @@ function useChatMarkdownState(
 ) {
   const gt = useGT();
   const messages = useMessages();
-  const resolvedTheme = useRenderedAppearance();
+  const appAppearance = useRenderedAppearance();
+  const resolvedTheme = appearance ?? appAppearance;
   const markdownRef = useRef<HTMLElement>(null);
   const mediaRequestId = useRef(0);
   const mediaScopeKey = [

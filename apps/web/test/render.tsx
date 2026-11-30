@@ -33,8 +33,8 @@ export interface RenderOptions {
    * The screen owns it from then on and removes it on dispose.
    */
   readonly container?: HTMLElement;
-  /** Initial location of the test router, or `false` to render without one. */
-  readonly router?: string | false;
+  /** Initial location or history of the test router, or `false` to render without one. */
+  readonly router?: string | AnyRouter["history"] | false;
 }
 
 /** Queries are scoped to the container; use `page` for portals such as menus and dialogs. */
@@ -54,10 +54,11 @@ function RoutedUiOutlet() {
 }
 
 // Links and navigation hooks need a router even when the test is not about routing.
-function createTestRouter(path: string): AnyRouter {
+function createTestRouter(location: string | AnyRouter["history"]): AnyRouter {
   return createRouter({
     routeTree: createRootRoute({ component: RoutedUiOutlet }),
-    history: createMemoryHistory({ initialEntries: [path] }),
+    history:
+      typeof location === "string" ? createMemoryHistory({ initialEntries: [location] }) : location,
     // The router's error UI would otherwise turn a crash into a passing negative assertion.
     disableGlobalCatchBoundary: true,
   });

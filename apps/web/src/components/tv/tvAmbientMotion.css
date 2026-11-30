@@ -1,0 +1,92 @@
+[data-tv-ambient] {
+  --tv-ambient-frame-bg:
+    radial-gradient(ellipse at 6% 0%, #412242, transparent 46%),
+    radial-gradient(ellipse at 88% 0%, #271b52, transparent 49%),
+    radial-gradient(ellipse at 99% 100%, #1b373f, transparent 49%),
+    linear-gradient(#100c1c, #0d0b17);
+  --tv-ambient-panel: #1b1629ed;
+  --tv-ambient-hero-bg: radial-gradient(ellipse at 20% 45%, #6b3d7250, transparent 78%);
+  --tv-ambient-model-bg: radial-gradient(ellipse at 18% 60%, #61467650, transparent 72%);
+  --tv-ambient-prompt: #c589c919;
+  --tv-ambient-quota-bg: linear-gradient(120deg, #21473d52, transparent 75%);
+  --tv-ambient-quota-edge: #a9ffd11a;
+  --tv-ambient-quota-tile: #0d241d45;
+  --tv-ambient-bar-base: #854fc6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-tv-ambient-motion="progress"] {
+    animation: tv-ambient-progress linear both;
+  }
+
+  [data-tv-ambient-motion="enter"] {
+    animation: tv-ambient-enter 320ms ease-out both;
+  }
+
+  [data-tv-ambient-motion="draw"] {
+    animation: tv-ambient-draw 850ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+
+  [data-tv-ambient-motion="arc"] {
+    animation: tv-ambient-arc 850ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+
+  [data-tv-ambient-motion="peak"] {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: tv-ambient-peak 950ms ease-in-out 350ms 2;
+  }
+
+  [data-tv-ambient-motion="bar"] {
+    animation: tv-ambient-bar 550ms cubic-bezier(0.23, 1, 0.32, 1) both;
+    transition: transform 350ms ease-out;
+  }
+
+  [data-tv-ambient-quota] [data-lit] {
+    animation: tv-ambient-enter 300ms ease-out both;
+  }
+}
+
+[data-tv-ambient-motion="bar"] {
+  transform: scaleY(var(--tv-ambient-bar-height));
+}
+
+@keyframes tv-ambient-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes tv-ambient-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes tv-ambient-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+}
+
+@keyframes tv-ambient-arc {
+  from {
+    stroke-dasharray: 0 100;
+  }
+}
+
+@keyframes tv-ambient-peak {
+  50% {
+    transform: scale(1.6);
+    opacity: 0.42;
+  }
+}
+
+@keyframes tv-ambient-bar {
+  from {
+    transform: scaleY(0);
+  }
+}

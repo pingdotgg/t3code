@@ -19,6 +19,21 @@ export const environmentProjects = createEnvironmentProjectAtoms({
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
   projectAtom: environmentProjects.projectAtom,
 });
+const TV_ENTRIES_TTL_MS = 5 * 60_000;
+export const tvWorkbenchEntries = {
+  listEntries: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:tv:list-entries",
+    tag: WS_METHODS.projectsListEntries,
+    staleTimeMs: TV_ENTRIES_TTL_MS,
+    idleTtlMs: TV_ENTRIES_TTL_MS,
+  }),
+  searchEntries: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:tv:search-entries",
+    tag: WS_METHODS.projectsSearchEntries,
+    staleTimeMs: TV_ENTRIES_TTL_MS,
+    idleTtlMs: TV_ENTRIES_TTL_MS,
+  }),
+};
 export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:projects:search-contents",
   tag: WS_METHODS.projectsSearchContents,
