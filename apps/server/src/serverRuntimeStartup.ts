@@ -206,32 +206,32 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     (cwd) =>
       Effect.gen(function* () {
         // Startup checks once, so it waits for the fetch rather than reading the old references.
+        // The working-tree read is the costly part, so it runs only once there is something to pull.
         const status = yield* git
-          .statusDetails(cwd)
+          .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
-        if (
-          !status.isRepo ||
-          !status.isDefaultBranch ||
-          !status.hasUpstream ||
-          status.hasWorkingTreeChanges ||
-          status.aheadCount > 0
-        ) {
+        const skipReason = !status.isRepo
+          ? "not-a-repository"
+          : !status.isDefaultBranch
+            ? "not-on-default-branch"
+            : !status.hasUpstream
+              ? "no-upstream"
+              : status.aheadCount > 0
+                ? "local-commits"
+                : null;
+        if (skipReason !== null) {
+          yield* Effect.logDebug("Skipped automatic project pull", { cwd, reason: skipReason });
+          return;
+        }
+        if (status.behindCount <= 0) return;
+        const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
+        if (local.hasWorkingTreeChanges) {
           yield* Effect.logDebug("Skipped automatic project pull", {
             cwd,
-            reason: !status.isRepo
-              ? "not-a-repository"
-              : !status.isDefaultBranch
-                ? "not-on-default-branch"
-                : !status.hasUpstream
-                  ? "no-upstream"
-                  : status.hasWorkingTreeChanges
-                    ? "working-tree-changes"
-                    : "local-commits",
+            reason: "working-tree-changes",
           });
           return;
         }
-
-        if (status.behindCount <= 0) return;
 
         const result = yield* git.pullCurrentBranch(cwd);
         yield* Effect.logDebug("Automatic project pull completed", {

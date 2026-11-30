@@ -307,15 +307,16 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
   Effect.gen(function* () {
     const pulled: string[] = [];
     const git = {
-      statusDetails: (cwd: string) =>
+      statusDetailsRemote: (cwd: string) =>
         Effect.succeed({
           isRepo: true,
           isDefaultBranch: cwd !== "/feature",
           hasUpstream: true,
-          hasWorkingTreeChanges: cwd === "/dirty",
           aheadCount: cwd === "/ahead" ? 1 : 0,
           behindCount: cwd === "/current" ? 0 : 1,
         } as never),
+      statusDetailsLocal: (cwd: string) =>
+        Effect.succeed({ hasWorkingTreeChanges: cwd === "/dirty" } as never),
       pullCurrentBranch: (cwd: string) =>
         Effect.sync(() => {
           pulled.push(cwd);
