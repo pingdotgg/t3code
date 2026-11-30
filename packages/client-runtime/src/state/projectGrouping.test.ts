@@ -15,6 +15,7 @@ import {
   resolveScratchProjectScopeKey,
   sortProjectsByGroupOrder,
   suggestCheckoutLinks,
+  checkoutLinkTargetKey,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -538,6 +539,22 @@ describe("buildProjectGroups", () => {
     ).toHaveLength(2);
   });
 
+  it("finds a project's copies through the identity the sidebar groups it by", () => {
+    const linux = EnvironmentId.make("linux");
+    const identified = makeProject("old", "/repo", {
+      updatedAt: "2026-06-01T00:00:00.000Z",
+    });
+    const freshWithoutIdentity = makeProject("new", "/repo", { repositoryIdentity: null });
+    const clone = makeProject("clone", "/local/repo", { environmentId: linux });
+    const roots = projectPathOwnershipRoots({
+      project: freshWithoutIdentity,
+      projects: [identified, freshWithoutIdentity, clone],
+      settings: settings("repository"),
+      worktreePath: null,
+    });
+    expect(roots.map((entry) => entry.root)).toEqual(["/repo", "/local/repo"]);
+  });
+
   it("maps a repository subfolder's paths through the outer checkout", () => {
     const linux = EnvironmentId.make("linux");
     const root = makeProject("root", "/repo", {
@@ -778,5 +795,27 @@ describe("suggestCheckoutLinks", () => {
     expect(suggestCheckoutLinks({ members: [member], projects: [member, sameMachine] })).toEqual(
       [],
     );
+  });
+});
+
+describe("checkoutLinkTargetKey", () => {
+  const folder = makeProject("folder", "/work/folder", { repositoryIdentity: null });
+  const repo = makeProject("repo", "/work/repo");
+
+  it("links a folder without a repository by its own path, under every grouping rule", () => {
+    for (const mode of ["repository", "repository_path", "separate"] as const) {
+      const key = deriveLogicalProjectKeyFromSettings(folder, settings(mode));
+      expect(checkoutLinkTargetKey(key, [folder])).toBe(derivePhysicalProjectKey(folder));
+    }
+  });
+
+  it("offers no link for a repository group, which joins machines by its remote", () => {
+    expect(
+      checkoutLinkTargetKey(deriveLogicalProjectKeyFromSettings(repo, settings("repository")), [
+        repo,
+      ]),
+    ).toBeNull();
+    // Kept separate, its key would change once grouping is turned back on.
+    expect(checkoutLinkTargetKey(derivePhysicalProjectKey(repo), [repo])).toBeNull();
   });
 });

@@ -69,6 +69,14 @@ describe("resolveOpenInTarget", () => {
       { environmentId: linux, path: linuxRoot },
     ],
     [
+      "a folder on a third machine opens nowhere",
+      resolveFrom([
+        { environmentId: windows, root: String.raw`D:\other`, isCheckout: true },
+        { environmentId: EnvironmentId.make("mac"), root: windowsRoot, isCheckout: true },
+      ]),
+      { environmentId: windows, path: null },
+    ],
+    [
       "without a copy here it stays on the thread's machine",
       resolveFrom([{ environmentId: windows, root: windowsRoot, isCheckout: true }]),
       { environmentId: windows, path: windowsRoot },

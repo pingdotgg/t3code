@@ -264,6 +264,21 @@ export function resolveScratchProjectScopeKey(
     : key;
 }
 
+/**
+ * The key a checkout on another machine stores to join this group, or null when the group can't be
+ * linked. Only a folder without a repository keeps one key under every grouping rule (its own
+ * path); repository groups already join across machines by their remote.
+ */
+export function checkoutLinkTargetKey(
+  groupKey: string,
+  members: ReadonlyArray<
+    Pick<EnvironmentProject, "environmentId" | "workspaceRoot" | "repositoryIdentity" | "isScratch">
+  >,
+): string | null {
+  const anchor = members.find((member) => derivePhysicalProjectKey(member) === groupKey);
+  return anchor !== undefined && !anchor.isScratch && !anchor.repositoryIdentity ? groupKey : null;
+}
+
 // Only the folder's own name: a synced drive's root differs by machine ("My Drive", "Google Drive").
 function pathTail(path: string): string | null {
   const segments = path.split(/[/\\]+/).filter((segment) => segment.length > 0);
@@ -306,13 +321,15 @@ export function projectPathOwnershipRoots(input: {
   readonly settings: ProjectGroupingSettings;
   readonly worktreePath: string | null;
 }): PathOwnershipRoot<EnvironmentId>[] {
-  const groupKey = deriveLogicalProjectKeyFromSettings(input.project, input.settings);
-  const members = input.projects.filter(
+  // The sidebar's own grouping, so duplicate registrations resolve to the same group.
+  const group = buildProjectGroups({ projects: input.projects, settings: input.settings }).find(
     (candidate) =>
-      candidate === input.project ||
-      (!candidate.isScratch &&
-        deriveLogicalProjectKeyFromSettings(candidate, input.settings) === groupKey),
+      candidate.memberProjectRefs.some(
+        (ref) =>
+          ref.environmentId === input.project.environmentId && ref.projectId === input.project.id,
+      ),
   );
+  const members = group?.members.map((member) => member.project) ?? [input.project];
   const roots: PathOwnershipRoot<EnvironmentId>[] = [];
   const seen = new Set<string>();
   const add = (environmentId: EnvironmentId, root: string, isCheckout: boolean) => {

@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  checkoutLinkTargetKey,
   derivePhysicalProjectKey,
   suggestCheckoutLinks,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -121,14 +122,11 @@ export function ProjectCheckoutLinks({
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const selectedMachine = machines.find((environment) => environment.environmentId === machine);
 
-  if (group.isScratch) return null;
+  const targetKey = checkoutLinkTargetKey(group.projectKey, allMembers);
+  if (targetKey === null) return null;
 
   const link = (project: EnvironmentProject) =>
-    saveCheckoutLink(
-      derivePhysicalProjectKey(project),
-      group.projectKey,
-      gt("Could not link folder"),
-    );
+    saveCheckoutLink(derivePhysicalProjectKey(project), targetKey, gt("Could not link folder"));
 
   const linkFolder = async (environmentId: EnvironmentId, workspaceRoot: string) => {
     const failureTitle = gt("Could not link folder");
