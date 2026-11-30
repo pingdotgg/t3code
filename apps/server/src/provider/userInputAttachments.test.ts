@@ -2045,6 +2045,39 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
+          parts: {
+            "[Content_Types].xml":
+              '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/a.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+            "_rels/.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="root" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+            "xl/workbook.xml":
+              '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Rates" sheetId="1" r:id="a"/></sheets></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/a.xml"/><Relationship Id="b" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+            "xl/styles.xml":
+              '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="9" applyNumberFormat="1"/><xf numFmtId="10" applyNumberFormat="1"/></cellXfs></styleSheet>',
+            "xl/worksheets/a.xml":
+              '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:vendor="urn:test:spreadsheet-extension" mc:Ignorable="vendor"><cols><col min="2" max="3" style="1" vendor:min="8" vendor:max="8" vendor:style="0"/><vendor:col min="3" max="3" style="0"/><mc:AlternateContent><mc:Choice Requires="vendor"><col min="7" max="7" style="0"/></mc:Choice><mc:Fallback><col min="7" max="7" style="2"/></mc:Fallback></mc:AlternateContent></cols>' +
+              '<vendor:cols><vendor:col min="2" max="2" style="0"/></vendor:cols><cols xmlns=""><col min="3" max="3" style="0"/></cols>' +
+              '<mc:AlternateContent><mc:Choice Requires="vendor"><vendor:note>Unsupported</vendor:note><cols><col min="5" max="5" style="0"/></cols></mc:Choice>' +
+              '<mc:Fallback xmlns:s="http://purl.oclc.org/ooxml/spreadsheetml/main"><s:cols><s:col min="5" max="5" style="2"/></s:cols>' +
+              '<mc:AlternateContent><mc:Choice Requires="s"><s:cols><s:col min="6" max="6" style="1"/></s:cols></mc:Choice><mc:Fallback><cols><col min="6" max="6" style="0"/></cols></mc:Fallback></mc:AlternateContent>' +
+              "</mc:Fallback></mc:AlternateContent><sheetData>" +
+              '<row r="1" s="1" customFormat="1"><c r="A1"><v>0.25</v></c><c r="B1" s="0"><v>0.5</v></c></row>' +
+              '<row r="2" s="1" customFormat="0"><c r="A2"><v>0.75</v></c><c r="B2"><v>0.125</v></c></row>' +
+              '<row r="3" s="2" customFormat="true"><c r="B3"><v>0.625</v></c></row>' +
+              '<row r="4"><c r="B4"/><c><v>0.375</v></c><c r="D4"><v>0.875</v></c><c r="E4"><v>0.0625</v></c><c r="F4"><v>0.9375</v></c><c r="G4"><v>0.1875</v></c></row>' +
+              '</sheetData><extLst><ext uri="{F31BD25B-941E-41A7-AC6D-CC6D0F3F0C42}"><vendor:col xmlns:vendor="urn:test:spreadsheet-extension" min="2" max="2" style="0"/></ext></extLst></worksheet>',
+          },
+          expected: [],
+          exact:
+            "## Sheet: Rates\n0.25 [Excel numFmtId=9; date system 1900]\t0.5\n" +
+            "0.75\t0.125 [Excel numFmtId=9; date system 1900]\n" +
+            "\t0.625 [Excel numFmtId=10; date system 1900]\n" +
+            "\t\t0.375 [Excel numFmtId=9; date system 1900]\t0.875\t0.0625 [Excel numFmtId=10; date system 1900]\t0.9375 [Excel numFmtId=9; date system 1900]\t0.1875 [Excel numFmtId=10; date system 1900]",
+        },
+        {
+          ext: "xlsx",
           bounded: true,
           parts: {
             "_rels/.rels":
