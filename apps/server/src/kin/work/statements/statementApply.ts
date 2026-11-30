@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { mayActForAgentOwner } from "../../people/KinAccess.ts";
 import { KinRefreshObserver } from "../../chat/KinRefreshHub.ts";
 import { KinRecords, type Writer } from "../KinRecords.ts";
 import type { RecordRow } from "../recordRows.ts";
@@ -150,8 +151,12 @@ const ownersReview = Effect.fn("KinStatements.ownersReview")(function* (
   const stored = yield* statementRow(input.orgId, input.statementId);
   if (stored === undefined)
     return yield* new KinChatError({ reason: "not_found", message: "No such statement." });
-  if ((yield* ownerOf(input.orgId, stored.agentId)) !== personId)
-    return yield* new KinChatError({ reason: "not_allowed", message: `Only the owner ${what}.` });
+  const agentOwner = yield* ownerOf(input.orgId, stored.agentId);
+  if (!(yield* mayActForAgentOwner(input.orgId, personId, agentOwner)))
+    return yield* new KinChatError({
+      reason: "not_allowed",
+      message: `You can't ${what} for this agent.`,
+    });
   const review = stored.reviewJson === null ? undefined : reviewOf(stored.reviewJson);
   if (stored.status !== "read" || review === undefined || stored.reviewHash !== input.hash)
     return yield* changed;
@@ -213,7 +218,7 @@ const twinRows = Effect.fn("KinStatements.twinRows")(function* (
 const ownerOf = Effect.fn("KinStatements.applyOwner")(function* (orgId: KinOrgId, agentId: string) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{
-    personId: string;
+    personId: KinPersonId;
   }>`SELECT owner_person_id AS "personId" FROM kin_agents
     WHERE org_id = ${orgId} AND agent_id = ${agentId}`;
   return row?.personId;
@@ -230,7 +235,11 @@ export const applyStatement = Effect.fn("KinStatements.apply")(function* (
   const records = yield* KinRecords;
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const { stored, review } = yield* ownersReview(input, input.personId, "confirms a statement");
+      const { stored, review } = yield* ownersReview(
+        input,
+        input.personId,
+        "confirm this statement",
+      );
       if (stored.appliedAt !== null)
         return yield* new KinChatError({
           reason: "widget_changed",
@@ -836,10 +845,14 @@ export const undoStatement = Effect.fn("KinStatements.undo")(function* (input: {
       const stored = yield* statementRow(input.orgId, input.statementId);
       if (stored === undefined)
         return yield* new KinChatError({ reason: "not_found", message: "No such statement." });
-      if ((yield* ownerOf(input.orgId, stored.agentId)) !== input.personId)
+      const agentOwner = yield* ownerOf(input.orgId, stored.agentId);
+      if (
+        agentOwner === undefined ||
+        !(yield* mayActForAgentOwner(input.orgId, input.personId, agentOwner))
+      )
         return yield* new KinChatError({
           reason: "not_allowed",
-          message: "Only the owner undoes a statement.",
+          message: "You can't undo this statement for this agent.",
         });
       const writer: Writer = {
         actor: { _tag: "person", personId: input.personId },
@@ -1063,7 +1076,7 @@ export const undoStatement = Effect.fn("KinStatements.undo")(function* (input: {
         ].map((line) => line.slice(0, 300)),
       } satisfies KinStatementReviewCard;
       if (stored.reviewWidgetId !== null)
-        yield* updateCard(input.orgId, stored.reviewWidgetId, next, false, [input.personId]);
+        yield* updateCard(input.orgId, stored.reviewWidgetId, next, false, [agentOwner]);
       return { card: next };
     }),
   );
@@ -1076,7 +1089,7 @@ export const selectRows = Effect.fn("KinStatements.select")(function* (
   const sql = yield* SqlClient.SqlClient;
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const { stored, review } = yield* ownersReview(input, input.personId, "changes this card");
+      const { stored, review } = yield* ownersReview(input, input.personId, "change this card");
       if (stored.appliedAt !== null)
         return yield* new KinChatError({
           reason: "widget_changed",
@@ -1114,7 +1127,7 @@ export const selectRows = Effect.fn("KinStatements.select")(function* (
 export const statementRows = Effect.fn("KinStatements.rows")(function* (
   input: KinStatementRowsInput & { readonly personId: KinPersonId },
 ) {
-  const { review } = yield* ownersReview(input, input.personId, "reads this card");
+  const { review } = yield* ownersReview(input, input.personId, "read this card");
   return rowsOf(
     review,
     input.section,

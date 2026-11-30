@@ -7,6 +7,8 @@ import {
   AuthSessionId,
   KIN_DEVICE_LINKED_NOTICE,
   KIN_INVITE_DEFAULT_TTL_HOURS,
+  KinRpcs,
+  kinRpcAccess,
   KinAgentId,
   KinMessageId,
   KinOrgId,
@@ -16,6 +18,7 @@ import {
   type KinChatId,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -52,6 +55,11 @@ import { KinPushSender, type KinPushNotification } from "../push/KinPushSender.t
 import * as TasksKeys from "../tasksKey/TasksKeys.ts";
 import * as People from "./KinPeople.ts";
 import { MAILBOX_GONE } from "../connections/ConnectionsService.ts";
+import { authorizeRpc } from "../../auth/RpcAuthorization.ts";
+import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import type { Services } from "../KinServer.ts";
+import { admits } from "../rpcHandlers.ts";
+import * as MemoryChanges from "../memory/MemoryChanges.ts";
 
 const database = layerKinAuthTest("kin-people-");
 const identities = KinIdentity.layer.pipe(
@@ -248,6 +256,104 @@ it.effect(
         member.person.personId,
       );
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "new person links record pairing without granting any scope or widening the role gate",
+  () =>
+    Effect.gen(function* () {
+      const people = yield* People.KinPeople;
+      const identity = yield* KinIdentity;
+      const memory = yield* MemoryChanges.KinMemoryChanges;
+      const sessions = yield* SessionStore;
+      const sql = yield* SqlClient.SqlClient;
+      const { orgId } = identity.owner;
+      yield* pairSession(ownerSession.sessionId);
+      const book = {
+        text: "Use the silver ledger.",
+        revision: null,
+        changedAt: null,
+        changedBy: null,
+        lastSyncedAt: null,
+      };
+      yield* memory.attachWriter({
+        readRulesBook: () => Effect.succeed(book),
+        saveRulesBook: (input, check) =>
+          Effect.map(check, (changedBy) => ({ ...book, text: input.text, changedBy })),
+        undo: () => Effect.die("Unused"),
+        relabel: () => Effect.die("Unused"),
+        retire: () => Effect.die("Unused"),
+        restore: () => Effect.die("Unused"),
+        recordDecision: () => Effect.die("Unused"),
+        items: () => Effect.succeed([]),
+      });
+      const services = Option.some(
+        Context.make(KinIdentity, identity).pipe(
+          Context.add(SqlClient.SqlClient, sql),
+        ) as unknown as Context.Context<Services>,
+      );
+      const reach = (session: AuthenticatedSession) =>
+        Effect.forEach(KinRpcs, (method) =>
+          authorizeRpc(session.scopes, method._tag, {}).pipe(
+            Effect.andThen(admits(session, services, kinRpcAccess(method._tag))),
+            Effect.isSuccess,
+          ),
+        );
+      const invite = yield* people.createInvite(ownerSession, { orgId, displayName: "Meera" });
+      yield* sql`CREATE TEMP TRIGGER fail_pairing BEFORE INSERT ON kin_auth_paired_sessions
+        BEGIN SELECT RAISE(ABORT, 'fixture pairing failure'); END`;
+      assert.isTrue(yield* Effect.isFailure(people.accept({ secret: invite.secret })));
+      yield* sql`DROP TRIGGER fail_pairing`;
+      assert.deepStrictEqual(
+        yield* sql`SELECT consumed_at FROM kin_people_invites
+        WHERE invite_id = ${invite.inviteId}`,
+        [{ consumed_at: null }],
+      );
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM kin_session_bindings WHERE link_id = ${invite.inviteId}`,
+        0,
+      );
+      const first = yield* people.accept({ secret: invite.secret });
+      const original = yield* sessions.verify(first.accessToken);
+      const exercise = Effect.fn("PeopleTest.pairing")(function* (
+        session: AuthenticatedSession,
+        access: "member" | "co_owner",
+      ) {
+        assert.deepStrictEqual(session.scopes, [AuthKinChatScope]);
+        const [pairing] = yield* sql<{ via: string; createdAt: number }>`
+        SELECT via, created_at AS "createdAt" FROM kin_auth_paired_sessions WHERE session_id = ${session.sessionId}`;
+        assert.strictEqual(pairing?.via, "one-time-token");
+        const withRecord = yield* reach(session);
+        const read = memory.readRules(session, { orgId });
+        const save = memory.saveRules(session, { orgId, revision: null, text: "Keep the ledger." });
+        if (access === "co_owner") {
+          assert.deepStrictEqual(yield* read, book);
+          assert.strictEqual((yield* save).changedBy, "Meera");
+        } else {
+          assert.isTrue(yield* Effect.isFailure(read));
+          assert.isTrue(yield* Effect.isFailure(save));
+        }
+        yield* sql`DELETE FROM kin_auth_paired_sessions WHERE session_id = ${session.sessionId}`;
+        assert.deepStrictEqual(yield* reach(session), withRecord);
+        assert.isTrue(yield* Effect.isFailure(read));
+        assert.isTrue(yield* Effect.isFailure(save));
+      });
+
+      yield* exercise(original, "member");
+      assert.deepStrictEqual((yield* sessions.verify(first.accessToken)).scopes, original.scopes);
+      yield* people.setAccess(ownerSession, {
+        orgId,
+        personId: first.person.personId,
+        access: "co_owner",
+      });
+      assert.isTrue(yield* Effect.isFailure(memory.readRules(original, { orgId })));
+      const link = yield* people.linkDevice(original, { orgId });
+      const second = yield* people.accept({ secret: link.secret });
+      assert.strictEqual(second.person.personId, first.person.personId);
+      const paired = yield* sessions.verify(second.accessToken);
+      yield* exercise(paired, "co_owner");
+      assert.deepStrictEqual((yield* sessions.verify(second.accessToken)).scopes, paired.scopes);
+    }).pipe(Effect.provide(MemoryChanges.layer), Effect.provide(layer)),
 );
 
 it.effect("a teammate links, lists and removes only their own devices", () =>

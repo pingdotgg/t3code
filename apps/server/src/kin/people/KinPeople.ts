@@ -715,6 +715,10 @@ export const make = Effect.gen(function* () {
           VALUES (${issued.sessionId}, ${orgId}, ${personId}, ${now}, ${parent}, ${row.invite_id})`.pipe(
             Effect.mapError(toPersistenceSqlError("KinPeople.bind")),
           );
+          yield* sql`INSERT INTO kin_auth_paired_sessions (session_id, via, created_at)
+            VALUES (${issued.sessionId}, 'one-time-token', ${now})`.pipe(
+            Effect.mapError(toPersistenceSqlError("KinPeople.pair")),
+          );
           yield* refresh.touch(identity.owner.orgId, "people");
           // Said inside Kin too, so someone with no phone for notifications still hears of it:
           // in their chat with the Team agent, or, with none, in each of their own direct chats.

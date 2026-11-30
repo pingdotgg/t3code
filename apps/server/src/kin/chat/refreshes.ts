@@ -1,7 +1,7 @@
 import {
   KIN_STREAMS,
   KinChatError,
-  kinOwnerLevel,
+  kinAccessAllows,
   type KinPersonAccess,
   type KinRefreshes,
   type KinRefreshesAnnounceInput,
@@ -64,8 +64,7 @@ const same = (a: KinRefreshes, b: KinRefreshes) =>
   a.boot === b.boot;
 
 /**
- * The revisions this viewer may see. Owner-level people read every topic but the owner's own
- * recommendations. A member reads the time zone, profiles, Needs attention, the stop switch, their
+ * The revisions this viewer may see. Owner-level people read every topic. A member reads the time zone, profiles, Needs attention, the stop switch, their
  * lead list, work lists and their own connections (moved only when those views change) and, while
  * a new company waits on its country, the company topic.
  */
@@ -143,12 +142,10 @@ export const subscribeRefreshes = (
           Effect.gen(function* () {
             const reads = yield* readsOf(now);
             const access = yield* reads.kind;
-            if (kinOwnerLevel(access)) {
+            if (kinAccessAllows(access, "owner_level")) {
               heard = undefined;
-              // What Kin suggested is the owner's alone (`kin.recommendations.*`).
-              const { recommendations: _ownerOnly, ...shared } = now;
               return {
-                ...(access === "owner" ? now : shared),
+                ...now,
                 boot: hub.boot,
                 streams: KIN_STREAMS,
               } satisfies KinRefreshes;

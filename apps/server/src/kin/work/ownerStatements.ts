@@ -10,6 +10,7 @@ import {
   type KinStatementRereadInput,
   type KinStatementUndoInput,
   type KinStatementUnlockInput,
+  type KinPersonId,
   KinWidgetId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -360,12 +361,13 @@ export const apply = Effect.fn("KinStatements.applyRpc")(function* (
     personId: person.personId,
     now: yield* Clock.currentTimeMillis,
   });
-  yield* tellOutcome(input, "confirm", result.card.result ?? []);
+  yield* tellOutcome(input, person.personId, "confirm", result.card.result ?? []);
   return result;
 }, workFailure);
 
 const tellOutcome = Effect.fn("KinStatements.tellOutcome")(function* (
   input: { readonly orgId: KinStatementUndoInput["orgId"]; readonly statementId: string },
+  personId: KinPersonId,
   tap: "confirm" | "undo",
   result: ReadonlyArray<string>,
 ) {
@@ -375,6 +377,7 @@ const tellOutcome = Effect.fn("KinStatements.tellOutcome")(function* (
     orgId: input.orgId,
     statementId: input.statementId,
     widgetId: stored.reviewWidgetId,
+    personId,
     tap,
     outcome: result.join(" "),
   });
@@ -390,6 +393,6 @@ export const undo = Effect.fn("KinStatements.undoRpc")(function* (
     personId: person.personId,
     now: yield* Clock.currentTimeMillis,
   });
-  yield* tellOutcome(input, "undo", result.card.result ?? []);
+  yield* tellOutcome(input, person.personId, "undo", result.card.result ?? []);
   return result;
 }, workFailure);
