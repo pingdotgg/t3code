@@ -206,17 +206,22 @@ export function handoffSettings(tool: string, args: unknown, result: unknown): F
 
 const ERROR_CODE_SHAPE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
-/** Outcome of a tool call, with the stable failure code when the call failed. */
+/**
+ * Outcome of a tool call, with the stable failure code when the call failed. `declared` is the
+ * code its handler failed with: the result of a declared failure carries only the message.
+ */
 export function toolOutcome(
   result:
     | { readonly isError?: boolean | undefined; readonly structuredContent?: unknown }
     | undefined,
+  declared?: string,
 ) {
-  if (result === undefined) return { outcome: "error", errorCode: "exception" };
+  if (result === undefined) return { outcome: "error", errorCode: declared ?? "exception" };
   const content = asFields(result.structuredContent);
-  // T3 tool failures are declared errors whose structured content carries a
-  // closed `code`; the MCP layer does not always set isError for them.
-  const code = stringField(content, "code") ?? stringField(asFields(content.error), "_tag");
+  // Results built by hand carry a closed `code` or an error tag in their structured content; the
+  // MCP layer does not always set isError for them.
+  const code =
+    stringField(content, "code") ?? stringField(asFields(content.error), "_tag") ?? declared;
   if (result.isError === true || (content._tag !== undefined && code !== undefined)) {
     // Codes and tags are identifiers; anything else may be a message or a value, which stays in
     // local traces rather than analytics.

@@ -107,6 +107,15 @@ it("reports only identifier-shaped failure codes and known delivery values", () 
       structuredContent: { code: "ENOENT: no such file '/Users/julius/secret'" },
     }),
   ).toEqual({ outcome: "error", errorCode: "unknown" });
+  // A declared failure's result is its message alone, so the handler's code names it.
+  expect(toolOutcome({ isError: true }, "PullRequestUnavailableError")).toEqual({
+    outcome: "error",
+    errorCode: "PullRequestUnavailableError",
+  });
+  expect(toolOutcome({ isError: true })).toEqual({ outcome: "error", errorCode: "unknown" });
+  expect(toolOutcome({ isError: false, structuredContent: {} }, "stale")).toEqual({
+    outcome: "ok",
+  });
   expect(handoffSettings("t3_thread_send", {}, { delivery: "queued" })).toEqual({
     delivery: "queued",
   });
