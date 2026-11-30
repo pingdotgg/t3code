@@ -29,6 +29,12 @@ vi.mock(import("./projects"), async (original) => {
 import { render } from "../../test/render";
 import { useProjectPathSearch } from "./queries";
 
+function setup() {
+  searches.atoms.clear();
+  searches.requested.length = 0;
+  return AtomRegistry.make();
+}
+
 function searchAtom(query: string) {
   const atom = Atom.make<AsyncResult.AsyncResult<ProjectSearchEntriesResult, Error>>(
     AsyncResult.initial(true),
@@ -49,7 +55,7 @@ function Entries({ query }: { query: string }) {
 
 describe("useProjectPathSearch", () => {
   it("keeps the shown entries while a narrower search is pending", async () => {
-    const registry = AtomRegistry.make();
+    const registry = setup();
     const first = searchAtom("app");
     const narrower = searchAtom("appv");
     const ui = (query: string) => (
