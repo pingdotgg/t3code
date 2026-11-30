@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
   AccessibilityInfo,
   Platform,
@@ -18,6 +18,7 @@ import Animated, {
   ReduceMotion,
   runOnJS,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withTiming,
   type EntryAnimationsValues,
@@ -37,9 +38,13 @@ export type ToastProps = {
   readonly message: string;
   readonly description?: string;
   readonly singleLine?: boolean;
-  readonly tone?: "default" | "success" | "danger";
+  readonly tone?: "default" | "success" | "warning" | "danger";
   readonly busy?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
+  /** Details a chevron beside the message reveals below it while `expanded`. */
+  readonly children?: ReactNode;
+  readonly expanded?: boolean;
+  readonly onExpandedChange?: (expanded: boolean) => void;
 } & (
   | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
   | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
@@ -139,6 +144,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           "flex-row items-center gap-3",
           // Match the leading inset to the action label's, which sits inside the button's padding.
           Platform.OS === "ios" && inlineAction && action && "pl-5",
+          Platform.OS === "ios" && props.onExpandedChange && "pl-3",
         )}
         style={Platform.OS === "android" ? { gap: 12 * layoutScale } : undefined}
       >
@@ -146,10 +152,18 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           <AppActivityIndicator size={Platform.OS === "android" ? 20 * scale : "small"} />
         ) : (
           <SymbolView
-            name={props.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"}
+            name={
+              props.tone === "danger" || props.tone === "warning"
+                ? "exclamationmark.triangle"
+                : "checkmark.circle"
+            }
             size={20 * scale}
             tintColorClassName={
-              props.tone === "danger" ? "accent-danger-foreground" : "accent-icon"
+              props.tone === "danger"
+                ? "accent-danger-foreground"
+                : props.tone === "warning"
+                  ? "accent-warning-foreground"
+                  : "accent-icon"
             }
           />
         )}
@@ -177,6 +191,12 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           ) : null}
         </View>
         {inlineAction && action ? <View className="self-center">{action}</View> : null}
+        {props.onExpandedChange ? (
+          <Disclosure
+            expanded={props.expanded === true}
+            onExpandedChange={props.onExpandedChange}
+          />
+        ) : null}
         {props.onDismiss && props.dismissMode !== "swipe" ? (
           Platform.OS === "android" ? (
             <Pressable
@@ -205,6 +225,9 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           {action}
         </View>
       ) : null}
+      {props.children ? (
+        <ToastExpansion expanded={props.expanded === true}>{props.children}</ToastExpansion>
+      ) : null}
     </GlassSurface>
   );
   return Platform.OS === "ios" ? (
@@ -228,6 +251,37 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   );
 }
 
+function Disclosure(props: {
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+}) {
+  const gt = useGT();
+  const { expanded } = props;
+  const turn = useDerivedValue(() =>
+    withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING),
+  );
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${turn.value * 180}deg` }],
+  }));
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt("Details")}
+      accessibilityState={{ expanded }}
+      hitSlop={4}
+      onPress={() => props.onExpandedChange(!expanded)}
+      className={cn(
+        "items-center justify-center rounded-full bg-secondary active:opacity-70",
+        Platform.OS === "ios" ? "size-10" : "size-12",
+      )}
+    >
+      <Animated.View style={chevronStyle}>
+        <SymbolView name="chevron.up" size={16} tintColorClassName="accent-secondary-foreground" />
+      </Animated.View>
+    </Pressable>
+  );
+}
+
 const SWIPE_TIMING = { duration: 160, reduceMotion: ReduceMotion.System };
 const ENTER_TIMING = {
   duration: MOBILE_MOTION.enter,
@@ -235,6 +289,46 @@ const ENTER_TIMING = {
   reduceMotion: ReduceMotion.System,
 };
 const TOAST_EXITING = FadeOut.duration(MOBILE_MOTION.exit).reduceMotion(ReduceMotion.System);
+const COLLAPSE_TIMING = {
+  duration: MOBILE_MOTION.exit,
+  easing: Easing.out(Easing.cubic),
+  reduceMotion: ReduceMotion.System,
+};
+
+/**
+ * Animates the clip's height every frame so the glass grows with it; a layout transition on the
+ * content alone left the glass jumping to its final size. Content stays mounted until collapsed.
+ */
+function ToastExpansion(props: { readonly expanded: boolean; readonly children: ReactNode }) {
+  const { expanded } = props;
+  const [mounted, setMounted] = useState(expanded);
+  if (expanded && !mounted) setMounted(true);
+  const contentHeight = useSharedValue(0);
+  const progress = useDerivedValue(() =>
+    withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING, (finished) => {
+      if (finished && !expanded) runOnJS(setMounted)(false);
+    }),
+  );
+  const clipStyle = useAnimatedStyle(() => ({
+    height: contentHeight.value * progress.value,
+    opacity: progress.value,
+  }));
+  if (!mounted) return null;
+  return (
+    <Animated.View style={[{ overflow: "hidden" }, clipStyle]}>
+      {/* Absolute, so it lays out at its natural height inside the shorter clip. */}
+      <View
+        className={cn(
+          "absolute inset-x-0 top-0",
+          Platform.OS === "ios" ? "px-3 pt-1 pb-2" : "pt-3",
+        )}
+        onLayout={(event) => contentHeight.set(event.nativeEvent.layout.height)}
+      >
+        {props.children}
+      </View>
+    </Animated.View>
+  );
+}
 function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) {
   const gt = useGT();
   const [glassReady, setGlassReady] = useState(Platform.OS !== "ios");
