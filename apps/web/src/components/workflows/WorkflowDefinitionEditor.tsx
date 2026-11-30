@@ -10,7 +10,7 @@ import {
 import { useBlocker } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { FileCode2Icon, PlusIcon } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -92,7 +92,7 @@ function Surface({
   draft,
   offline,
   onDelete,
-  onClose,
+  isDeleted,
   actions,
 }: {
   readonly environmentId: EnvironmentId;
@@ -106,10 +106,10 @@ function Surface({
   readonly draft?: string;
   /** The environment is away: the draft stays, and nothing is sent until it is back. */
   readonly offline: boolean;
-  /** Take the file away, saying whether it went. Absent where that cannot be done. */
-  readonly onDelete?: (() => Promise<boolean>) | undefined;
-  /** Leave the file for the list. */
-  readonly onClose: () => void;
+  /** Take the file away. Absent where that cannot be done. */
+  readonly onDelete?: (() => Promise<void>) | undefined;
+  /** Whether this file was deleted while it was open. */
+  readonly isDeleted: () => boolean;
   /** Where in the page's header the file's status and its actions go. */
   readonly actions: HTMLElement | null;
 }) {
@@ -140,9 +140,6 @@ function Surface({
   const saving = savingText !== null;
   const [savedOnce, setSavedOnce] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const surfaceRef = useRef<HTMLDivElement | null>(null);
-  // Set once the file is deleted, so leaving it does not ask about a draft of a file that is gone.
-  const released = useRef(false);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
   const dirty = edited !== null && edited !== baseline;
@@ -198,26 +195,21 @@ function Surface({
     if (onDelete === undefined || deleting || saving) return;
     // Busy from the dialog on, so a save cannot slip in while it asks.
     setDeleting(true);
-    const gone = await onDelete();
-    // The reply can arrive after this editor has been replaced by another file.
-    if (surfaceRef.current === null) return;
+    await onDelete();
     setDeleting(false);
-    if (!gone) return;
-    released.current = true;
-    onClose();
   };
   // Leaving with an unsaved draft, by a link in the app or by closing the tab, asks first.
   useBlocker({
     shouldBlockFn: async () =>
       dirty &&
-      !released.current &&
+      !isDeleted() &&
       !(await (requestConfirmDialog(
         gt("Leave without saving? Your changes to this file are lost."),
         {
           variant: "destructive",
         },
       ) ?? Promise.resolve(false))),
-    enableBeforeUnload: () => dirty && !released.current,
+    enableBeforeUnload: () => dirty && !isDeleted(),
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor draws markers itself and takes them only through its own method
@@ -245,7 +237,7 @@ function Surface({
           : null;
 
   return (
-    <div ref={surfaceRef} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       {actions === null
         ? null
         : createPortal(
@@ -371,12 +363,29 @@ export default function WorkflowDefinitionEditor({
   });
   const gt = useGT();
   const [naming, setNaming] = useState<string | null>(null);
-  // What the last delete said, on the page it belongs to: the file, or the list once it is gone.
   const [refusal, setRefusal] = useState<{
-    readonly at: string | null;
+    readonly at: string;
     readonly problems: ReadonlyArray<WorkflowDefinitionProblem>;
-    readonly deleted: boolean;
   } | null>(null);
+  const [deleteWarning, setDeleteWarning] = useState<ReadonlyArray<WorkflowDefinitionProblem>>([]);
+  const openFile = useRef<{ file: string | null; deleted: boolean; onOpen: typeof onOpen } | null>(
+    null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- delete replies need the committed selection before navigating
+  useLayoutEffect(() => {
+    openFile.current = {
+      file,
+      deleted: openFile.current?.file === file && openFile.current.deleted,
+      onOpen,
+    };
+  }, [file, onOpen]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replies from an unmounted environment must not navigate
+  useLayoutEffect(
+    () => () => {
+      openFile.current = null;
+    },
+    [],
+  );
   // Data already read stays on screen through a failed refresh or a dropped connection.
   if (!query.data) {
     if (away !== null) {
@@ -403,6 +412,7 @@ export default function WorkflowDefinitionEditor({
   const { directory, single, files, problems, revision } = query.data;
   const open = (next: string | null) => {
     setRefusal(null);
+    setDeleteWarning([]);
     onOpen(next);
   };
   const begin = () => {
@@ -416,27 +426,33 @@ export default function WorkflowDefinitionEditor({
       gt("Delete {file}? The workflows it defines can no longer be started.", { file: target }),
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
-    if (!confirmed) return false;
+    if (!confirmed) return;
     const result = await remove({ environmentId, input: { name: target } });
+    const current = openFile.current;
+    if (current === null) return;
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
+      if (current.file === target && !isAtomCommandInterrupted(result)) {
         setRefusal({
           at: target,
           problems: [{ message: String(squashAtomCommandFailure(result)) }],
-          deleted: false,
         });
       }
-      return false;
+      return;
     }
-    const { changed } = result.value;
-    setRefusal(
-      result.value.problems.length === 0
-        ? null
-        : { at: changed ? null : target, problems: result.value.problems, deleted: changed },
-    );
-    return changed;
+    const { changed, problems } = result.value;
+    if (changed) {
+      if (problems.length > 0 || current.file === target) setDeleteWarning(problems);
+      if (current.file === target) {
+        current.deleted = true;
+        setRefusal(null);
+        current.onOpen(null);
+      }
+    } else if (current.file === target) {
+      setRefusal(problems.length === 0 ? null : { at: target, problems });
+    }
   };
-  const refused = refusal !== null && refusal.at === file ? refusal : null;
+  const refused = refusal?.at === file ? refusal : null;
+  const warning = file === null && deleteWarning.length > 0 ? deleteWarning : null;
   const between = (
     <>
       {away === null ? null : (
@@ -452,16 +468,16 @@ export default function WorkflowDefinitionEditor({
           problems={[{ message: query.error }]}
         />
       )}
-      {problems.length === 0 && refused === null ? null : (
+      {problems.length === 0 && refused === null && warning === null ? null : (
         <ProblemList
           title={
-            refused !== null
-              ? refused.deleted
-                ? gt("Deleted, but what runs has not caught up yet.")
-                : gt("Not deleted. Nothing changed on the server.")
-              : gt("These files do not fit together. What ran before keeps running.")
+            warning !== null
+              ? gt("Deleted, but what runs has not caught up yet.")
+              : refused !== null
+                ? gt("Not deleted. Nothing changed on the server.")
+                : gt("These files do not fit together. What ran before keeps running.")
           }
-          problems={refused !== null ? refused.problems : problems}
+          problems={warning ?? refused?.problems ?? problems}
         />
       )}
     </>
@@ -484,7 +500,7 @@ export default function WorkflowDefinitionEditor({
             {...(shown === null ? { draft: NEW_FILE } : {})}
             offline={away !== null}
             onDelete={single || shown === null ? undefined : () => removeFile(file)}
-            onClose={() => onOpen(null)}
+            isDeleted={() => openFile.current?.file === file && openFile.current.deleted}
             actions={actions}
           />
         </DiffWorkerPoolProvider>
