@@ -500,16 +500,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     freshSessionArmed !== true
       ? promptSuggestion
       : null;
+  // The latest render's offer, read after an await instead of the one the tap's render captured.
+  const currentPromptSuggestionOffer = useEffectEvent(() => ({
+    suggestion: offeredPromptSuggestion,
+    draftKey: composerDraftKey,
+  }));
   const acceptPromptSuggestion = async () => {
     const suggestion = offeredPromptSuggestion;
+    const draftKey = composerDraftKey;
     if (suggestion === null) return;
-    // The tap can commit a pending autocorrection; text it leaves in the draft wins. Write the
-    // draft checked here: a queued edit can become the active draft during the flush, and /clear
-    // can arm a fresh session that can't see what the suggestion refers to.
+    // The tap can commit a pending autocorrection, and an approval, a queued edit or /clear can
+    // take the composer during the flush. Insert only if the composer still offers this suggestion
+    // in the same draft, and that draft is still empty.
     await inputRef.current?.flushPendingInput();
-    const draft = getComposerDraftSnapshot(composerDraftKey);
+    const offer = currentPromptSuggestionOffer();
+    if (offer.suggestion !== suggestion || offer.draftKey !== draftKey) return;
+    const draft = getComposerDraftSnapshot(draftKey);
     if (draft.text !== "" || draft.freshContext === true) return;
-    setComposerDraftText(composerDraftKey, suggestion);
+    setComposerDraftText(draftKey, suggestion);
     composerMenu.onSelectionChange({ start: suggestion.length, end: suggestion.length });
   };
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
