@@ -563,7 +563,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   // No file defines anything yet, though runs kept from before may still be read.
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
-  // Watch the folder for file saves, including editors that replace files by renaming.
+  // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
   let warned = false;
   const watchFolder = Stream.unwrap(
     Effect.gen(function* () {
