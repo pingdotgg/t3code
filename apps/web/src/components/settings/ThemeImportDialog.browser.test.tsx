@@ -349,8 +349,9 @@ it.each([
     `e${"\u0301".repeat(50)}.json`,
     "Dusk (1)",
   ],
+  ["a reserved theme ID", theme("Dusk"), theme("Dusk", "#336699"), "dark.json", "Dusk (1)"],
 ])(
-  "does not split a grapheme cluster when naming a kept copy after its file (%s)",
+  "names a kept copy after its file (%s)",
   async (_caseName, installed, imported, fileName, expectedLabel) => {
     using _themes = isolateThemes();
     const original = installCustomTheme(parseThemeFile(installed));
