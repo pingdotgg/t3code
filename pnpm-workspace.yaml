@@ -106,6 +106,7 @@ overrides:
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2
+  "@react-native/normalize-colors": 0.88.1
   "@exodus/bytes": 1.15.1
   mdast-util-math: 3.0.0
   micromark-extension-llm-math: 3.1.0
@@ -308,6 +309,17 @@ patchedDependencies:
   "@vitest/browser@5.1.1": patches/@vitest__browser@5.1.1.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
+  # Every translated string reparsed its message and re-resolved its locale on each render, which
+  # crosses JNI on Android and stalled taps for seconds; cache both per locale.
+  "@generaltranslation/icu@0.1.2": patches/@generaltranslation__icu@0.1.2.patch
+  # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
+  # SVG icons on Hermes.
+  "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
+  # knip --cache: plugins reading one config file overwrote each other's cached result, so warm
+  # runs reported setup files and their packages unused, and a cached config ignored edits to
+  # the files it imports. Config files are now loaded on every run. The cache also re-added each
+  # package import on every warm run and grew without bound.
+  knip@6.34.0: patches/knip@6.34.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.

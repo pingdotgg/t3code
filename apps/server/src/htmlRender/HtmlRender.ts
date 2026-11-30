@@ -1,6 +1,7 @@
 import type { ThreadId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { isNetworkPath } from "@t3tools/shared/path";
 import {
   clampHtmlRenderHeight,
@@ -35,7 +36,9 @@ import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
+import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
@@ -203,6 +206,7 @@ export class HtmlRender extends Context.Service<
     >;
     readonly preview: (
       input: HtmlRenderSource & {
+        readonly threadId?: ThreadId | undefined;
         readonly width?: number | undefined;
         readonly appearance?: ThemeAppearance | undefined;
       },
@@ -244,8 +248,11 @@ const HTML_COMMENT_CONTEXT = new RegExp(
   "gi",
 );
 
-const findLocalImages = (html: string) =>
-  Array.from(
+// A path in text content between tags is visible text, never an image reference.
+const findLocalImages = (html: string) => {
+  const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
+  let context = contexts.next().value;
+  return Array.from(
     // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
     html
       .replace(HTML_COMMENT_CONTEXT, (source) =>
@@ -256,12 +263,34 @@ const findLocalImages = (html: string) =>
       .matchAll(LOCAL_IMAGE_PATTERN),
   ).flatMap((match) => {
     const span = match.indices?.[2] ?? match.indices?.[3];
-    return span ? [{ start: span[0], end: span[1], path: html.slice(span[0], span[1]) }] : [];
+    if (!span) return [];
+    const [start, end] = span;
+    const rawPath = html.slice(start, end);
+    while (context && context.index + context[0].length <= start) context = contexts.next().value;
+    if (!context || start < context.index) return [];
+    const [source, rawText] = context;
+    const path =
+      !rawText &&
+      /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source) &&
+      end <= context.index + source.length
+        ? decodeHtmlAttribute(rawPath, true)
+        : rawPath;
+    return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
   });
+};
 
 // Inside a JS string literal a Windows path's backslashes are escaped.
 const filePathFor = (reference: string) =>
   /^[a-z]:/i.test(reference) ? reference.replaceAll("\\\\", "\\") : reference;
+
+// Try the literal path first so raw filesystem strings keep working, then percent-decode URL paths.
+const filePathCandidatesFor = (reference: string) => {
+  const literal = filePathFor(reference);
+  const decoded = safeDecodeURIComponent(literal);
+  return decoded !== literal && !decoded.includes("\0") && !isNetworkPath(decoded)
+    ? [literal, decoded]
+    : [literal];
+};
 
 const dataUriPrefix = (path: string) =>
   `data:${IMAGE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
@@ -328,13 +357,15 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
   const files = yield* Effect.forEach(
     [...new Set(references.map((reference) => reference.path))],
     (path) =>
-      fileSystem.stat(filePathFor(path)).pipe(
-        Effect.map((info) => ({
-          path,
-          size: info.type === "File" ? Number(info.size) : undefined,
-        })),
-        Effect.orElseSucceed(() => ({ path, size: undefined })),
-      ),
+      Effect.gen(function* () {
+        for (const candidate of filePathCandidatesFor(path)) {
+          const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
+          if (Option.isSome(info) && info.value.type === "File") {
+            return { path, filePath: candidate, size: Number(info.value.size) };
+          }
+        }
+        return { path, filePath: undefined, size: undefined };
+      }),
     { concurrency: 8 },
   );
   const oversized = files.find((file) => file.size !== undefined && file.size > MAX_IMAGE_BYTES);
@@ -352,7 +383,7 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
       : total +
           dataUriPrefix(reference.path).length +
           Math.ceil(size / 3) * 4 -
-          Buffer.byteLength(reference.path);
+          Buffer.byteLength(html.slice(reference.start, reference.end));
   }, Buffer.byteLength(html));
   if (pageBytes > MAX_PAGE_BYTES) {
     return yield* new HtmlRenderPageTooLargeError({ sizeBytes: pageBytes });
@@ -363,8 +394,9 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
     files.filter((file) => file.size !== undefined),
     (file) =>
       Effect.gen(function* () {
+        if (file.filePath === undefined) return [];
         const read = yield* fileSystem
-          .stream(filePathFor(file.path), { bytesToRead: MAX_IMAGE_BYTES + 1 })
+          .stream(file.filePath, { bytesToRead: MAX_IMAGE_BYTES + 1 })
           .pipe(Stream.mkUint8Array, Effect.option);
         if (Option.isNone(read) || !isImageBytes(read.value)) return [];
         const bytes = read.value;
@@ -426,6 +458,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
+  const threadViewers = yield* ThreadViewers.ThreadViewers;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
@@ -616,6 +649,7 @@ const make = Effect.gen(function* () {
 
   const preview = Effect.fn("HtmlRender.preview")(function* (
     input: HtmlRenderSource & {
+      readonly threadId?: ThreadId | undefined;
       readonly width?: number | undefined;
       readonly appearance?: ThemeAppearance | undefined;
     },
@@ -624,16 +658,32 @@ const make = Effect.gen(function* () {
       MAX_PREVIEW_WIDTH,
       Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
     );
-    const appearance = input.appearance ?? "dark";
+    const viewerTheme =
+      input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
+    const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
     const inlined = yield* inline(source);
     const executable = yield* previewBrowser.executable;
-    const theme = htmlRenderTheme(
+    const baseTheme = htmlRenderTheme(
       appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,
       appearance,
       HTML_RENDER_MEASURE_FONTS,
     );
+    const theme =
+      viewerTheme?.appearance === appearance
+        ? {
+            appearance,
+            variables: Object.fromEntries(
+              Object.entries(baseTheme.variables).map(([key, value]) => [
+                key,
+                key === "--radius" || key.startsWith("--font-")
+                  ? value
+                  : (viewerTheme.colors[key] ?? value),
+              ]),
+            ),
+          }
+        : baseTheme;
     const screenshot = yield* launching(executable, (noSandbox) =>
       HeadlessChrome.captureHtmlScreenshot({
         executable,
