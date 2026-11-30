@@ -381,9 +381,7 @@ export function KinWorkTaskList(
               choices={within === undefined ? props.choices : null}
               records={records}
               everyone={within === undefined}
-              scope={
-                within === undefined ? kinTasksScopeTotals(unnarrowed, names.me, counts) : null
-              }
+              scope={within === undefined ? kinTasksScopeTotals(unnarrowed, counts) : null}
               shown={listState.total}
               of={
                 unnarrowed.chips.find(

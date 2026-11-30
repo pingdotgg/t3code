@@ -913,17 +913,11 @@ describe("kinTaskFilter and Mine | Team", () => {
       row("M2", { owner: zoya, alsoOn: [rhea], state: "done" }),
       row("M3", { owner: rhea }),
     ];
-    const onMine = kinTasksOnCount(onIt, names.me);
-    expect(onMine).toBe(1);
+    expect(kinTasksOnCount(onIt, names.me)).toBe(1);
+    const unnarrowed = kinWorkOverview(summary, KIN_WORK_DEFAULT_FILTER, names);
+    // Mine says how many tasks its groups show, from the by-move read's counts.
     expect(
-      kinTasksScopeTotals(
-        kinWorkOverview(summary, KIN_WORK_DEFAULT_FILTER, names, onMine),
-        names.me,
-      ),
-    ).toEqual({ mine: 7, team: 9 });
-    // Once the by-move read counts Mine's groups, Mine says how many tasks it shows.
-    expect(
-      kinTasksScopeTotals(kinWorkOverview(summary, KIN_WORK_DEFAULT_FILTER, names), names.me, {
+      kinTasksScopeTotals(unnarrowed, {
         needsYou: 2,
         waiting: 1,
         rest: 4,
@@ -932,10 +926,8 @@ describe("kinTaskFilter and Mine | Team", () => {
         comingUp: 2,
       }),
     ).toEqual({ mine: 6, team: 9 });
-    // Before the reader is known there is no Mine total.
-    expect(
-      kinTasksScopeTotals(kinWorkOverview(summary, KIN_WORK_DEFAULT_FILTER, names), null),
-    ).toEqual({ mine: null, team: 9 });
+    // On Team there is no by-move read, so Mine shows no number rather than a different one.
+    expect(kinTasksScopeTotals(unnarrowed, null)).toEqual({ mine: null, team: 9 });
   });
 });
 

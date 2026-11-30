@@ -128,23 +128,19 @@ export const kinTasksScoped = (filter: KinWorkFilter, scope: KinTasksScope): Kin
     : { ...filter, groupBy: scope === "mine" ? "me" : "person" };
 
 /**
- * The totals beside Mine and Team, from the host's counts of what the reader can already see:
- * Mine is every task in its groups (`counts`, the by-move read's), else what the reader holds or
- * is on; Team every open task. `overview` is read unnarrowed.
+ * The totals beside Mine and Team: Mine is every task in its groups, from the by-move read's
+ * `counts`, so it has no number while Team shows or an older host answers; Team is every open task
+ * the reader can see. `overview` is read unnarrowed.
  */
 export function kinTasksScopeTotals(
   overview: KinWorkOverview,
-  me: KinWorkNames["me"],
-  counts: KinWorkMoveCounts | null = null,
+  counts: KinWorkMoveCounts | null,
 ): Record<KinTasksScope, number | null> {
   const team = overview.chips.find((one) => one.id === "open")?.count ?? null;
   const mine =
-    counts !== null
-      ? counts.needsYou + counts.waiting + (counts.noDate ?? 0) + (counts.comingUp ?? 0)
-      : team === null || me === null
-        ? null
-        : (overview.owners.find((one) => one.owner._tag === "person" && one.owner.personId === me)
-            ?.open ?? 0);
+    counts === null
+      ? null
+      : counts.needsYou + counts.waiting + (counts.noDate ?? 0) + (counts.comingUp ?? 0);
   return { mine, team };
 }
 
