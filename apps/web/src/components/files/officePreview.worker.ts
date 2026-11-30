@@ -1,7 +1,6 @@
 import { isCompoundOfficeFile } from "./officeEncryptedStreams";
 import { previewUnlock } from "./previewUnlock";
 import { boundedArchive, prepareOffice } from "./officeArchive";
-import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import type { openEpub } from "./epubPreview";
 import { PreviewError, previewFailure } from "./previewFailure";
@@ -10,7 +9,6 @@ let epub: Awaited<ReturnType<typeof openEpub>> | undefined;
 let pendingEpubPage: number | undefined;
 let renderingEpub = false;
 let epubAssets: string[] = [];
-let workbook: string[][][] = [];
 function reply(result: OfficeWorkerResult) {
   self.postMessage(result, { transfer: "bytes" in result ? [result.bytes] : [] });
 }
@@ -48,17 +46,6 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     }
     return;
   }
-  if (input.type === "sheet-page") {
-    const rows = workbook[input.sheet];
-    if (!rows) throw new PreviewError({ code: "sheet-unavailable" });
-    reply({
-      type: "sheet-page",
-      sheet: input.sheet,
-      index: input.index,
-      rows: rows.slice(input.index * PREVIEW_PAGE_ROWS, (input.index + 1) * PREVIEW_PAGE_ROWS),
-    });
-    return;
-  }
   if (input.kind === "docx" || input.kind === "xlsx" || input.kind === "pptx") {
     const bytes = isCompoundOfficeFile(input.bytes)
       ? (await import("./officeEncryption")).decryptOffice(input.bytes, password)
@@ -82,17 +69,7 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
   const { archive } = await boundedArchive(input, password);
   const { unlockOpenDocument } = await import("./openDocumentEncryption");
   await unlockOpenDocument(archive, password);
-  const result = await openDocument(archive, input.kind);
-  if (result.type === "ods") {
-    workbook = result.sheets.map((sheet) => sheet.rows);
-    reply({
-      ...result,
-      sheets: result.sheets.map((sheet) => ({
-        ...sheet,
-        rows: sheet.rows.slice(0, PREVIEW_PAGE_ROWS),
-      })),
-    });
-  } else reply(result);
+  reply(await openDocument(archive, input.kind));
 }
 const receive = previewUnlock(handle, reply, "parse-failed");
 self.addEventListener("message", (event: MessageEvent<OfficeWorkerRequest>) => {

@@ -1,4 +1,5 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
+import { toTsv } from "@betteroffice/xlsx/headless";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -10,6 +11,7 @@ import { m } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import VirtualTablePreview from "./VirtualTablePreview";
+import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
 
 import {
@@ -87,8 +89,6 @@ function ExtendedOfficeViewer(props: {
   > | null>(null);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
-  const pendingPages = useRef(new Set<string>());
   const [previewDocument, setDocument] = useState<Extract<
     OfficeWorkerResult,
     { type: "document" }
@@ -159,15 +159,6 @@ function ExtendedOfficeViewer(props: {
         if (timerRef.current) clearTimeout(timerRef.current);
         setWorkbook(result);
         setCount(result.sheets.length);
-      } else if (result.type === "sheet-page") {
-        const key = `${result.sheet}:${result.index}`;
-        pendingPages.current.delete(key);
-        setSheetPages((old) => {
-          const next = new Map(old);
-          next.set(key, result.rows);
-          if (next.size > 12) next.delete(next.keys().next().value!);
-          return next;
-        });
       }
     });
     void readOfficeFile(props.src, controller.signal)
@@ -369,13 +360,19 @@ function ExtendedOfficeViewer(props: {
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
-                onCopyAll={(clipboard) => clipboard.setData("text/plain", sheet.copyText)}
-                getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
-                loadPage={(index) => {
-                  const key = `${page}:${index}`;
-                  if (pendingPages.current.has(key)) return;
-                  pendingPages.current.add(key);
-                  workerRef.current?.postMessage({ type: "sheet-page", sheet: page, index });
+                onCopyAll={(clipboard) => {
+                  const cells = sheet.rows.map((row, index) => {
+                    const signedColumns = sheet.signedNumberColumns[index];
+                    return row.map((input, column) => ({
+                      input,
+                      isFormula: signedColumns?.includes(column) ?? false,
+                    }));
+                  });
+                  clipboard.setData("text/plain", toTsv(cells));
+                }}
+                getRows={(index) => {
+                  const start = index * PREVIEW_PAGE_ROWS;
+                  return sheet.rows.slice(start, start + PREVIEW_PAGE_ROWS);
                 }}
               />
             </PreviewPositionKey>
