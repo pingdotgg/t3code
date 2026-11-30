@@ -99,6 +99,10 @@ jobs:
       - name: Build JS bundle
         run: vp run build:desktop
 
+      # Hidden files are excluded from the upload. The desktop workflow restores this path.
+      - name: Stage web asset manifest
+        run: mv apps/server/dist/client/.vite/manifest.json apps/server/dist/client/vite-manifest.release.json
+
       # Same layout as release.yml's js-bundle so release-desktop.yml can
       # package it unchanged.
       - name: Upload JS bundle
