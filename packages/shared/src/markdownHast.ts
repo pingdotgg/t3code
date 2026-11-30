@@ -124,7 +124,7 @@ export function rehypePreserveImageSourceMeta() {
 const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
 
 // The sanitizer compares schemes case-sensitively, so lowercase accepted file link schemes first.
-function normalizeLocalFileHref(href: string): string {
+function normalizeLocalFileHref(href: string): string | undefined {
   if (/^obsidian:/i.test(href)) return parseObsidianNavigationHref(href) ?? undefined;
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
