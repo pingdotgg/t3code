@@ -97,7 +97,10 @@ let binary = option("--binary");
 if (binary === undefined) {
   const env = cargoBuildEnv(NodePath.join(work, "cargo"));
   if (TARGET.endsWith("-musl")) env.CC_x86_64_unknown_linux_musl ??= "musl-gcc";
-  run("cargo", ["build", "--locked", "--release", "--target", TARGET, "-p", "conn-server"], { cwd: repo, env });
+  const args = TARGET === "x86_64-unknown-linux-musl"
+    ? ["build-musl-release"]
+    : ["build", "--locked", "--release", "--target", TARGET, "-p", "conn-server"];
+  run("cargo", args, { cwd: repo, env });
   const targetDir = process.env.CARGO_TARGET_DIR ? NodePath.resolve(repo, process.env.CARGO_TARGET_DIR) : NodePath.join(repo, "target");
   binary = NodePath.join(targetDir, TARGET, "release", "conn-server");
 }

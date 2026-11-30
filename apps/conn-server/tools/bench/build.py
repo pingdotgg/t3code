@@ -15,10 +15,10 @@ if target.exists() and any(target.iterdir()):
 
 root = Path(__file__).resolve().parents[2]
 triple = "x86_64-unknown-linux-musl"
-env = dict(os.environ, CARGO_TARGET_DIR=str(target), CC_x86_64_unknown_linux_musl="musl-gcc")
+env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_JOBS="4", CC_x86_64_unknown_linux_musl="musl-gcc")
 start = time.monotonic()
 subprocess.run(
-    ["cargo", "build", "--locked", "--release", "-j4", "--target", triple, "-p", "conn-server"],
+    ["cargo", "build-musl-release"],
     cwd=root, env=env, check=True,
 )
 elapsed = time.monotonic() - start

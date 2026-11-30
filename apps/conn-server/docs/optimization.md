@@ -60,6 +60,21 @@ cannot establish a small relative change in latency or build time.
 | conn-vcs | 15181 |
 | conn-wire | 478 |
 
+## Linux release packaging
+
+On the Git selector source, packing relative relocations reduced the shipped
+x86-64 musl binary from 36,665,624 to 33,720,672 bytes (8.03%). Both Linux
+tarballs passed the packaging smoke check. Their sizes were 14,892,931 and
+14,265,675 bytes, saving 627,256 bytes (4.21%). The packed tarball contained
+the exact executable produced by the clean build. It retained static PIE, a
+non-executable stack and RELRO. The packed relative relocation table occupied
+26,440 bytes. The four-job clean production build took 521.62 seconds on
+shared Beast. Ten fresh starts had median RSS of 22,650 KiB, anonymous PSS
+of 4,498 KiB, and readiness of 52.76 ms. The release completed ten recorded
+turns and 600 RPCs. RSS / anonymous PSS were 31.1 / 10.9 MiB after load and
+24.7 / 6.5 MiB after 120 idle seconds. File-backed pages can be reclaimed
+under host pressure. All 39 provider authentication comparison checks passed.
+
 ## Ranked experiments
 
 1. **Main listener, conn-server.** A visit took 1.35 ms to acknowledge but

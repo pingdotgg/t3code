@@ -109,7 +109,7 @@ jobs:
           restore-keys: conn-server-musl-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
 
       - name: Build
-        run: cargo build --locked --release --target x86_64-unknown-linux-musl -p conn-server
+        run: cargo build-musl-release
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
 

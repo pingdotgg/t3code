@@ -5,3 +5,10 @@
 # tools/check.sh sets one for the canary.
 [target.'cfg(all())']
 runner = "tools/cargo-runner"
+
+[alias]
+# Pack the relocation table in the shipped static PIE.
+build-musl-release = [
+    "rustc", "--locked", "--release", "--target", "x86_64-unknown-linux-musl",
+    "-p", "conn-server", "--bin", "conn-server", "--", "-C", "link-arg=-Wl,-z,pack-relative-relocs",
+]
