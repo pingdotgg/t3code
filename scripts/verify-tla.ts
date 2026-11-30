@@ -77,13 +77,13 @@ function main() {
       continue;
     }
 
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     const run = NodeChildProcess.spawnSync(
       binary,
       ["-workers", "auto", "-json", "-config", cfgPath, tlaPath],
       { encoding: "utf8", cwd: repoRoot },
     );
-    const elapsedMs = Date.now() - startedAt;
+    const elapsedMs = Math.round(performance.now() - startedAt);
 
     let parsed: EverystateJsonResult = {};
     try {
