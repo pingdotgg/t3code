@@ -73,6 +73,12 @@ const browserArchive = makeZip([
   { name: `${ROOT}locales/en-US.pak`, data: "strings", mode: 0o100644 },
 ]);
 
+const chromeName = hostPlatform === "win32" ? "chrome.exe" : "chrome";
+const chromeArchive = makeZip([
+  { name: "chrome-fixture/", mode: 0o40755 },
+  { name: `chrome-fixture/${chromeName}`, data: "#!/bin/sh\n", mode: 0o100755 },
+]);
+
 const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
   options: {
     readonly version?: string;
@@ -81,6 +87,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
     readonly body?: Stream.Stream<Uint8Array>;
     readonly wait?: Duration.Input;
     readonly unsupported?: boolean;
+    readonly chrome?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -102,6 +109,15 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
           bytes: archive.byteLength,
           sha256,
         },
+    chromeRelease: options.chrome
+      ? {
+          version: "1.2.3",
+          platform: "fixture",
+          url: "https://storage.googleapis.com/chrome-fixture.zip",
+          bytes: chromeArchive.byteLength,
+          sha256: Hex.encode(yield* digest.digest(Digest.sha256, chromeArchive).pipe(Effect.orDie)),
+        }
+      : null,
     ...(options.wait === undefined ? {} : { wait: options.wait }),
   }).pipe(
     Effect.provideService(HostProcess.Platform, hostPlatform),
@@ -113,7 +129,9 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
           requests.push(request.url);
           const response = HttpClientResponse.fromWeb(request, new Response(null));
           return Object.defineProperty(response, "stream", {
-            value: options.body ?? Stream.make(archive.subarray(0, 40), archive.subarray(40)),
+            value: request.url.endsWith("/chrome-fixture.zip")
+              ? Stream.make(chromeArchive)
+              : (options.body ?? Stream.make(archive.subarray(0, 40), archive.subarray(40))),
           });
         }),
       ),
@@ -124,6 +142,24 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser", (it) => {
+  it.effect("installs full Chrome for profiles next to the headless shell", () =>
+    Effect.gen(function* () {
+      const { browser, path, baseDir, installRoot } = yield* makeHarness({ chrome: true });
+      expect(yield* browser.chrome).toBe(
+        path.join(baseDir, "tools", "chrome", "fixture", "1.2.3", chromeName),
+      );
+      expect(yield* browser.executable).toBe(path.join(installRoot, "1.2.3", executableName));
+    }),
+  );
+
+  it.effect("serves the headless shell for profiles where no full Chrome is published", () =>
+    Effect.gen(function* () {
+      const { browser, requests } = yield* makeHarness();
+      expect(yield* browser.chrome).toBe(yield* browser.executable);
+      expect(requests).toHaveLength(1);
+    }),
+  );
+
   it.effect.each(["0.8.0", "1.2.3"])("retains another version when installing %s", (current) =>
     Effect.gen(function* () {
       const { browser, fs, path, installRoot, requests } = yield* makeHarness({ version: current });

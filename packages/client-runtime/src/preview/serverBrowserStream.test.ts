@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import {
+  createPreviewStreamClient,
+  createPreviewStreamFling,
+  type PreviewStreamControl,
+} from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -221,5 +225,66 @@ describe("preview stream agent pointer", () => {
       y: 50,
       sequence: 2,
     });
+  });
+});
+
+describe("createPreviewStreamFling", () => {
+  const manualFrames = () => {
+    const queue = new Map<number, (time: number) => void>();
+    let next = 0;
+    return {
+      frames: {
+        request: (callback: (time: number) => void) => {
+          queue.set(++next, callback);
+          return next;
+        },
+        cancel: (handle: number) => void queue.delete(handle),
+      },
+      run(time: number) {
+        const pending = [...queue.values()];
+        queue.clear();
+        for (const callback of pending) callback(time);
+      },
+      get pending() {
+        return queue.size;
+      },
+    };
+  };
+
+  it("keeps a fast swipe scrolling in its direction and slows to a stop", () => {
+    const clock = manualFrames();
+    const scrolled: Array<number> = [];
+    const fling = createPreviewStreamFling((_x, y) => scrolled.push(y), clock.frames);
+    fling.track(0, 20, 0);
+    fling.track(0, 20, 16);
+    fling.track(0, 20, 32);
+    fling.release(40);
+    for (let time = 56; clock.pending > 0 && time < 10_000; time += 16) clock.run(time);
+    expect(scrolled.length).toBeGreaterThan(10);
+    expect(scrolled.every((y) => y > 0)).toBe(true);
+    expect(scrolled.at(-1)!).toBeLessThan(scrolled[0]!);
+  });
+
+  it("does not continue a swipe that stopped before the finger lifted", () => {
+    const clock = manualFrames();
+    const fling = createPreviewStreamFling(() => {}, clock.frames);
+    fling.track(0, 30, 0);
+    fling.track(0, 30, 16);
+    fling.release(400);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("stops when the finger touches the page again", () => {
+    const clock = manualFrames();
+    const scrolled: Array<number> = [];
+    const fling = createPreviewStreamFling((_x, y) => scrolled.push(y), clock.frames);
+    fling.track(0, 40, 0);
+    fling.track(0, 40, 16);
+    fling.release(20);
+    clock.run(36);
+    fling.cancel();
+    clock.run(52);
+    expect(scrolled).toHaveLength(1);
+    expect(clock.pending).toBe(0);
   });
 });

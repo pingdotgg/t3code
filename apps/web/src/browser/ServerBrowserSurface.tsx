@@ -1,12 +1,15 @@
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
+  createPreviewStreamFling,
+  previewStreamClaimsOnTap,
   previewStreamControlLabel,
   previewStreamModifiers,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
+  type PreviewStreamFling,
   uploadPreviewStreamFiles,
   type PreviewStreamInput,
   type PreviewStreamMouseButton,
@@ -224,6 +227,9 @@ export function ServerBrowserSurface(props: {
     count: number;
   } | null>(null);
   const touchRef = useRef<TouchGesture | null>(null);
+  const flingRef = useRef<PreviewStreamFling | null>(null);
+  const flingPointRef = useRef<PagePoint | null>(null);
+  const claimTapRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
@@ -242,6 +248,8 @@ export function ServerBrowserSurface(props: {
   };
 
   const clearInput = () => {
+    flingRef.current?.cancel();
+    claimTapRef.current = null;
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
@@ -280,6 +288,17 @@ export function ServerBrowserSurface(props: {
       modifiers,
     };
     scheduleFlush();
+  };
+
+  // Scrolls whatever the finger last moved, so nested scrollers keep their momentum.
+  const fling = () => {
+    if (!flingRef.current) {
+      flingRef.current = createPreviewStreamFling((deltaX, deltaY) => {
+        const point = flingPointRef.current;
+        if (point && controlRef.current?.controller === "you") queueWheel(point, deltaX, deltaY, 0);
+      });
+    }
+    return flingRef.current;
   };
 
   const pagePoint = (clientX: number, clientY: number, clamp: boolean): PagePoint | null => {
@@ -527,12 +546,38 @@ export function ServerBrowserSurface(props: {
   useEffect(
     () => () => {
       if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+      flingRef.current?.cancel();
     },
     [],
   );
 
+  // The first tap on a page nobody else drives takes control instead of clicking.
+  const claimByTap = (event: PointerEvent<HTMLCanvasElement>) => {
+    const { type, pointerId, clientX, clientY } = event;
+    if (type === "pointerdown") {
+      claimTapRef.current =
+        event.isPrimary && previewStreamClaimsOnTap(controlRef.current)
+          ? { pointerId, x: clientX, y: clientY }
+          : null;
+      return;
+    }
+    const claim = claimTapRef.current;
+    if (type === "pointermove" || claim?.pointerId !== pointerId) return;
+    claimTapRef.current = null;
+    if (
+      type === "pointerup" &&
+      Math.hypot(clientX - claim.x, clientY - claim.y) < TAP_SLOP_PX &&
+      previewStreamClaimsOnTap(controlRef.current)
+    ) {
+      send({ type: "takeControl" });
+    }
+  };
+
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (controlRef.current?.controller !== "you") return;
+    if (controlRef.current?.controller !== "you") {
+      claimByTap(event);
+      return;
+    }
     // Thumb buttons drive this tab's history in handleMouseUp, never the page.
     if (historyDeltaOf(event.button) !== null) return;
     const { type, pointerId, clientX, clientY } = event;
@@ -546,6 +591,7 @@ export function ServerBrowserSurface(props: {
       const point = pagePoint(clientX, clientY, type === "pointermove");
       if (type === "pointerdown") {
         if (!event.isPrimary) return;
+        fling().cancel();
         touchRef.current = {
           pointerId,
           startX: clientX,
@@ -580,13 +626,13 @@ export function ServerBrowserSurface(props: {
         )
           return;
         touch.panning = true;
-        if (point)
-          queueWheel(
-            point,
-            (touch.lastX - clientX) * point.scale,
-            (touch.lastY - clientY) * point.scale,
-            0,
-          );
+        if (point) {
+          const deltaX = (touch.lastX - clientX) * point.scale;
+          const deltaY = (touch.lastY - clientY) * point.scale;
+          queueWheel(point, deltaX, deltaY, 0);
+          flingPointRef.current = point;
+          fling().track(deltaX, deltaY, event.timeStamp);
+        }
         touch.lastX = clientX;
         touch.lastY = clientY;
         return;
@@ -595,6 +641,7 @@ export function ServerBrowserSurface(props: {
       const probe = probeRef.current;
       if (touch.panning) {
         probeRef.current = null;
+        fling().release(event.timeStamp);
         return;
       }
       if (!point) return;

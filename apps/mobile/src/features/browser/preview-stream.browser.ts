@@ -1,6 +1,8 @@
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
+  createPreviewStreamFling,
+  previewStreamClaimsOnTap,
   previewStreamModifiers,
   type PreviewStreamClient,
   type PreviewStreamControl,
@@ -142,6 +144,8 @@ export function start(configuration: PreviewStreamConfiguration) {
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
   const clearInput = () => {
+    fling.cancel();
+    claimTap = null;
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
     wheelFrame = mouseFrame = null;
@@ -336,6 +340,14 @@ export function start(configuration: PreviewStreamConfiguration) {
     wheelFrame ??= requestAnimationFrame(flushWheel);
   };
 
+  // Scrolls whatever the finger last moved, so nested scrollers keep their momentum.
+  let flingPoint: { readonly x: number; readonly y: number } | null = null;
+  const fling = createPreviewStreamFling((deltaX, deltaY) => {
+    if (flingPoint && control?.controller === "you") queueWheel(flingPoint, deltaX, deltaY);
+  });
+  let claimTap: { readonly pointerId: number; readonly x: number; readonly y: number } | null =
+    null;
+
   const flushMouse = () => {
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
     mouseFrame = null;
@@ -372,9 +384,15 @@ export function start(configuration: PreviewStreamConfiguration) {
     modifiers: previewStreamModifiers(event),
   });
   const onPointerDown = (event: PointerEvent) => {
-    if (control?.controller !== "you") return;
     if (!event.isPrimary) return;
+    if (control?.controller !== "you") {
+      claimTap = previewStreamClaimsOnTap(control)
+        ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+        : null;
+      return;
+    }
     event.preventDefault();
+    fling.cancel();
     if (event.pointerType !== "touch") {
       const point = pagePoint(event.clientX, event.clientY, false);
       if (!point) return;
@@ -451,11 +469,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     touch.panning = true;
     const point = pagePoint(event.clientX, event.clientY, true);
     if (point) {
-      queueWheel(
-        point,
-        (touch.last.clientX - event.clientX) * point.scale,
-        (touch.last.clientY - event.clientY) * point.scale,
-      );
+      const deltaX = (touch.last.clientX - event.clientX) * point.scale;
+      const deltaY = (touch.last.clientY - event.clientY) * point.scale;
+      queueWheel(point, deltaX, deltaY);
+      flingPoint = point;
+      fling.track(deltaX, deltaY, event.timeStamp);
     }
     touch.last = event;
   };
@@ -476,6 +494,18 @@ export function start(configuration: PreviewStreamConfiguration) {
   };
   const onPointerEnd = (event: PointerEvent) => {
     const cancelled = event.type === "pointercancel";
+    const claim = claimTap;
+    if (claim?.pointerId === event.pointerId) {
+      claimTap = null;
+      if (
+        !cancelled &&
+        Math.hypot(event.clientX - claim.x, event.clientY - claim.y) < TAP_SLOP_PX &&
+        previewStreamClaimsOnTap(control)
+      ) {
+        send({ type: "takeControl" });
+      }
+      return;
+    }
     if (event.pointerType !== "touch") {
       releaseMouse(event, cancelled);
       return;
@@ -486,6 +516,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     const answered = probe;
     if (cancelled || ended.panning) {
       if (answered) answered.end = "panned";
+      if (!cancelled) fling.release(event.timeStamp);
       return;
     }
     const point = pagePoint(event.clientX, event.clientY, false);

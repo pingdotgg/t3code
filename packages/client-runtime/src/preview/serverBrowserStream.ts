@@ -46,6 +46,82 @@ export const previewStreamControlLabel = (
                 msg("Watching", { $context: "preview stream status, viewing without control" }),
               );
 
+/** A tap on the page takes control when nobody else is driving it. */
+export const previewStreamClaimsOnTap = (control: PreviewStreamControl | null): boolean =>
+  control !== null &&
+  control.canOperate &&
+  (control.controller === "agent" || control.controller === "unclaimed");
+
+const FLING_SAMPLE_MS = 100;
+const FLING_MIN_SPEED = 0.3;
+const FLING_MAX_SPEED = 8;
+const FLING_STOP_SPEED = 0.02;
+const FLING_TIME_CONSTANT_MS = 325;
+
+export interface PreviewStreamFling {
+  /** Records page pixels a finger scrolled at `time` (an event timeStamp). */
+  readonly track: (deltaX: number, deltaY: number, time: number) => void;
+  /** Keeps a fast swipe scrolling after the finger lifts, slowing down like a native list. */
+  readonly release: (time: number) => void;
+  readonly cancel: () => void;
+}
+
+export function createPreviewStreamFling(
+  scroll: (deltaX: number, deltaY: number) => void,
+  frames: {
+    readonly request: (callback: (time: number) => void) => number;
+    readonly cancel: (handle: number) => void;
+  } = {
+    request: (callback) => requestAnimationFrame(callback),
+    cancel: (handle) => cancelAnimationFrame(handle),
+  },
+): PreviewStreamFling {
+  let samples: Array<{ readonly x: number; readonly y: number; readonly time: number }> = [];
+  let frame: number | null = null;
+  const stop = () => {
+    if (frame !== null) frames.cancel(frame);
+    frame = null;
+  };
+  return {
+    track: (x, y, time) => {
+      stop();
+      samples = [
+        ...samples.filter((sample) => time - sample.time <= FLING_SAMPLE_MS),
+        { x, y, time },
+      ];
+    },
+    release: (time) => {
+      const recent = samples.filter((sample) => time - sample.time <= FLING_SAMPLE_MS);
+      samples = [];
+      const first = recent[0];
+      if (!first || recent.length < 2) return;
+      const span = Math.max(time - first.time, 16);
+      let speedX = recent.reduce((sum, sample) => sum + sample.x, 0) / span;
+      let speedY = recent.reduce((sum, sample) => sum + sample.y, 0) / span;
+      const speed = Math.hypot(speedX, speedY);
+      if (speed < FLING_MIN_SPEED) return;
+      const clamp = Math.min(1, FLING_MAX_SPEED / speed);
+      speedX *= clamp;
+      speedY *= clamp;
+      let last: number | null = null;
+      const step = (now: number) => {
+        const elapsed = last === null ? 16 : Math.min(now - last, 50);
+        last = now;
+        scroll(speedX * elapsed, speedY * elapsed);
+        const decay = Math.exp(-elapsed / FLING_TIME_CONSTANT_MS);
+        speedX *= decay;
+        speedY *= decay;
+        frame = Math.hypot(speedX, speedY) < FLING_STOP_SPEED ? null : frames.request(step);
+      };
+      frame = frames.request(step);
+    },
+    cancel: () => {
+      stop();
+      samples = [];
+    },
+  };
+}
+
 const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
   value === null ||
   (typeof value === "object" &&
