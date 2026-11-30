@@ -128,6 +128,52 @@ it.effect("finds Android Studio Java for a non-interactive SSH session", () =>
   }),
 );
 
+const javaFromSshEnvironment = (javaPath: string, pathPrefix = "") =>
+  Effect.promise(async () => {
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-java-"));
+    try {
+      await executable(NodePath.join(home, javaPath), "echo test-java");
+      await executable(
+        NodePath.join(home, "launcher/java"),
+        'echo "Unable to locate a Java Runtime." >&2; exit 1',
+      );
+      const result = await exec(
+        "/bin/sh",
+        ["-c", `${remoteDeviceEnvironment}\njava 2>/dev/null || echo no-java`],
+        {
+          env: {
+            HOME: home,
+            PATH: `${pathPrefix ? NodePath.join(home, pathPrefix) + ":" : ""}/nonexistent`,
+            JAVA_HOME: "",
+          },
+        },
+      );
+      return result.stdout.trim();
+    } finally {
+      await NodeFSP.rm(home, { recursive: true, force: true });
+    }
+  });
+
+it.effect("finds the macOS Android Studio Java under Contents/jbr/Contents/Home", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    expect(
+      yield* javaFromSshEnvironment(
+        "Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/java",
+      ),
+    ).toBe("test-java");
+  }),
+);
+
+it.effect("finds Android Studio Java when PATH only has a java launcher with no runtime", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    expect(
+      yield* javaFromSshEnvironment(".local/opt/android-studio/jbr/bin/java", "launcher"),
+    ).toBe("test-java");
+  }),
+);
+
 it.effect("preserves shell metacharacters and newlines in remote arguments", () =>
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
