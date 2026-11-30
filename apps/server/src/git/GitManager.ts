@@ -605,8 +605,11 @@ function shortenSha(sha: string | undefined): string | null {
 
 // Never cut a combining mark off its letter, or leave the first half of an emoji.
 function cutText(value: string, end: number): string {
-  while (end > 0 && /\p{M}/u.test(value.charAt(end))) end -= 1;
   let cut = value.slice(0, end).replace(/[\uD800-\uDBFF]$/u, "");
+  // Read one code point: a mark outside the BMP is two code units.
+  while (cut && /^\p{M}/u.test(value.slice(cut.length, cut.length + 2))) {
+    cut = Array.from(cut).slice(0, -1).join("");
+  }
   // Regional indicators pair up from the start of their run, so an odd count
   // before the cut means it would split a flag.
   const next = value.codePointAt(cut.length);
