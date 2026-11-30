@@ -4,7 +4,9 @@ import {
   actualSpan,
   addDays,
   daysBetween,
+  draggedDates,
   draggedSpan,
+  outsidePlan,
   placeSpan,
   planSpan,
   timelineWindow,
@@ -63,5 +65,36 @@ describe("timeline dates", () => {
     expect(draggedSpan(span, "move", 2)).toEqual({ start: "2026-11-22", end: "2026-11-27" });
     expect(draggedSpan(span, "end", -9)).toEqual({ start: "2026-11-20", end: "2026-11-20" });
     expect(draggedSpan(span, "start", 1)).toEqual({ start: "2026-11-21", end: "2026-11-25" });
+  });
+
+  it("keeps a due-date-only card due-date-only when it is moved", () => {
+    const dueOnly = { startDate: null, dueDate: "2026-11-25" };
+    expect(draggedDates(dueOnly, "move", 2)).toEqual({ dueDate: "2026-11-27" });
+    expect(draggedDates({ startDate: "2026-11-20", dueDate: null }, "move", -1)).toEqual({
+      startDate: "2026-11-19",
+    });
+    // Pulling an edge draws a span, so both dates are set.
+    expect(draggedDates({ startDate: "2026-11-20", dueDate: null }, "end", 2)).toEqual({
+      startDate: "2026-11-20",
+      dueDate: "2026-11-22",
+    });
+    expect(draggedDates({ startDate: null, dueDate: null }, "move", 1)).toBeNull();
+  });
+
+  it("flags a task planned outside its requirement", () => {
+    const requirement = { startDate: "2026-11-20", dueDate: "2026-11-25" };
+    expect(outsidePlan({ startDate: "2026-11-21", dueDate: "2026-11-24" }, requirement)).toBe(
+      false,
+    );
+    expect(outsidePlan({ startDate: null, dueDate: "2026-11-26" }, requirement)).toBe(true);
+    expect(outsidePlan({ startDate: "2026-11-19", dueDate: null }, requirement)).toBe(true);
+    // A requirement with only a due date bounds only the end.
+    expect(
+      outsidePlan(
+        { startDate: "2026-11-01", dueDate: "2026-11-24" },
+        { startDate: null, dueDate: "2026-11-25" },
+      ),
+    ).toBe(false);
+    expect(outsidePlan({ startDate: null, dueDate: null }, requirement)).toBe(false);
   });
 });

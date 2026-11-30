@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { BoardCardId, type OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import {
+  BoardCardId,
+  type BoardTaskStep,
+  type OrchestrationV2ThreadShell,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -734,6 +739,7 @@ it("picks the agent tasks an auto-advancing requirement starts", () => {
     moduleId: null,
     originCardId: null,
     addedByAgent: false,
+    steps: [] as Array<BoardTaskStep>,
   };
   const cards = [
     { ...base, id: cardId("req"), parentCardId: null, column: "doing" as const, autoAdvance: true },
@@ -770,6 +776,100 @@ it("picks the agent tasks an auto-advancing requirement starts", () => {
     card.id === cardId("running") ? { ...card, column: "doing" as const } : card,
   );
   assert.deepStrictEqual(autoAdvanceReady(oneRunning as never), []);
+});
+
+it.layer(layer)("BoardService steps", (it) => {
+  it.effect("keeps an agent's steps for a task, and never drops a finished one", () =>
+    Effect.gen(function* () {
+      const board = yield* BoardService.BoardService;
+      yield* board.mutate({ type: "card.create", cardId: cardId("form"), title: "Form" });
+      const stepsOf = board
+        .list()
+        .pipe(
+          Effect.map(({ cards }) =>
+            (cards.find((card) => card.id === cardId("form"))?.steps ?? []).map(
+              (step) => `${step.text}:${step.status}`,
+            ),
+          ),
+        );
+      assert.deepStrictEqual(yield* stepsOf, []);
+
+      yield* board.setSteps(cardId("form"), [
+        { text: "Read the page", status: "done" },
+        { text: "Embed the form", status: "running" },
+        { text: "Run tests", status: "pending" },
+      ]);
+      assert.deepStrictEqual(yield* stepsOf, [
+        "Read the page:done",
+        "Embed the form:running",
+        "Run tests:pending",
+      ]);
+
+      // Sent back: the agent lists what is left and adds to it. The finished step stays.
+      const kept = yield* board.setSteps(cardId("form"), [
+        { text: "Embed the form", status: "done" },
+        { text: "Show card errors inline", status: "running" },
+        { text: "Run tests", status: "pending" },
+      ]);
+      assert.deepStrictEqual(
+        kept.map((step) => step.text),
+        ["Read the page", "Embed the form", "Show card errors inline", "Run tests"],
+      );
+      assert.deepStrictEqual((yield* stepsOf).length, 4);
+
+      // A step is known by its text: listed twice, it shows once.
+      const twice = yield* board.setSteps(cardId("form"), [
+        { text: "Run tests", status: "running" },
+        { text: "Run tests", status: "pending" },
+      ]);
+      assert.deepStrictEqual(
+        twice.map((step) => `${step.text}:${step.status}`),
+        ["Read the page:done", "Embed the form:done", "Run tests:running"],
+      );
+
+      // One step is under way at a time.
+      const one = yield* board.setSteps(cardId("form"), [
+        { text: "Run tests", status: "running" },
+        { text: "Commit", status: "running" },
+      ]);
+      assert.deepStrictEqual(
+        one.slice(-2).map((step) => `${step.text}:${step.status}`),
+        ["Run tests:running", "Commit:pending"],
+      );
+
+      // Two finished steps are kept from above; 28 more fill the task, which then refuses more
+      // rather than drop finished ones.
+      const many = Array.from({ length: 28 }, (_, index) => ({
+        text: `Step ${index}`,
+        status: "done" as const,
+      }));
+      yield* board.setSteps(cardId("form"), many);
+      const tooMany = yield* board
+        .setSteps(cardId("form"), [
+          { text: "Step 27", status: "done" },
+          { text: "One more", status: "running" },
+        ])
+        .pipe(Effect.flip);
+      assert.include(tooMany.message, "at most 30 steps");
+      const full = (yield* board.list()).cards.find((card) => card.id === cardId("form"));
+      assert.strictEqual(full?.steps.length, 30);
+
+      yield* board.mutate({ type: "card.archive", cardId: cardId("form") });
+      const refused = yield* board.setSteps(cardId("form"), []).pipe(Effect.flip);
+      assert.include(refused.message, "archived");
+
+      // A card split into tasks hands its steps to the first task, with its thread.
+      yield* board.mutate({ type: "card.create", cardId: cardId("lone"), title: "Lone" });
+      yield* board.setSteps(cardId("lone"), [{ text: "Read", status: "running" }]);
+      const first = yield* board.upgradeToRequirement(cardId("lone"));
+      const after = (yield* board.list()).cards;
+      assert.deepStrictEqual(after.find((card) => card.id === cardId("lone"))?.steps, []);
+      assert.deepStrictEqual(
+        after.find((card) => card.id === first)?.steps.map((step) => step.text),
+        ["Read"],
+      );
+    }),
+  );
 });
 
 it.layer(layer)("BoardService claims", (it) => {

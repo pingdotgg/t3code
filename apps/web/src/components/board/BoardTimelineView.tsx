@@ -1,8 +1,14 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { useGT, useLocale } from "gt-react";
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { type PointerEvent as ReactPointerEvent, useState } from "react";
+import {
+  CalendarPlusIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
@@ -12,20 +18,25 @@ import {
   mutateBoard,
 } from "../../state/board";
 import { Button } from "../ui/button";
-import { ProjectDot } from "./BoardCardItem";
-import { requirementProgress, taskState, tasksOf } from "./boardTasks.logic";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { dayKey } from "./board.logic";
+import { ProjectDot, TaskStateMark } from "./BoardCardItem";
+import { ExecutorIcon, WAITING_SWATCH } from "./boardMarks";
+import { requirementProgress, stepProgress, taskState, tasksOf } from "./boardTasks.logic";
 import {
   TIMELINE_SCALES,
   type TimelineScale,
   actualSpan,
   addDays,
   daysBetween,
+  draggedDates,
   draggedSpan,
+  outsidePlan,
   placeSpan,
   planSpan,
   timelineWindow,
 } from "./boardTimeline.logic";
-import { cardKeyString } from "./boardUiStore";
+import { cardKeyString, useBoardUiStore } from "./boardUiStore";
 
 const ScaleSchema = Schema.Literals(["week", "month"]);
 const LABEL_WIDTH = "14rem";
@@ -41,8 +52,9 @@ interface Drag {
 
 /**
  * When things happen: one row per requirement or card, its planned span from start to due date,
- * filled as its tasks get done. Opened up, a requirement shows when each task really ran. Drag a
- * bar to move its dates, an end to move one date; click an empty row to plan an undated card.
+ * filled as its tasks get done. Opened up, a requirement shows each task's own plan and, under it,
+ * when the task really ran. Drag a bar to move its dates, an end to move one date; click an empty
+ * row to plan an undated card. Moving a requirement leaves its tasks' dates alone.
  */
 export function BoardTimelineView({
   modules,
@@ -58,6 +70,7 @@ export function BoardTimelineView({
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
 }) {
   const gt = useGT();
+  const setExpandedTask = useBoardUiStore((state) => state.setExpandedTask);
   const locale = useLocale();
   const [scale, setScale] = useLocalStorage<TimelineScale, TimelineScale>(
     "t3code:board:timeline-scale",
@@ -106,12 +119,16 @@ export function BoardTimelineView({
     groups.set(key, group);
   }
 
-  const save = (card: EnvironmentBoardCard, span: { start: string; end: string }) =>
+  const save = (card: EnvironmentBoardCard, dates: { startDate?: string; dueDate?: string }) =>
     void mutateBoard(
       card.environmentId,
-      { type: "card.update", cardId: card.id, startDate: span.start, dueDate: span.end },
+      { type: "card.update", cardId: card.id, ...dates },
       failure,
     );
+  const saveDrag = (card: EnvironmentBoardCard, mode: DragMode, days: number) => {
+    const dates = draggedDates(card, mode, days);
+    if (dates !== null) save(card, dates);
+  };
 
   const beginDrag = (event: ReactPointerEvent, card: EnvironmentBoardCard, mode: DragMode) => {
     if (event.button !== 0) return;
@@ -124,13 +141,59 @@ export function BoardTimelineView({
     const days = Math.round((event.clientX - drag.x) / dayWidth);
     if (days !== drag.days) setDrag({ ...drag, days });
   };
-  const endDrag = (card: EnvironmentBoardCard, span: { start: string; end: string }) => {
+  const endDrag = (card: EnvironmentBoardCard, open: () => void) => {
     if (drag === null) return;
     const moved = drag.days;
     setDrag(null);
     // A press that did not move is a click: it opens the card.
-    if (moved === 0) onOpenCard(card);
-    else save(card, draggedSpan(span, drag.mode, moved));
+    if (moved === 0) open();
+    else saveDrag(card, drag.mode, moved);
+  };
+
+  /** A task opens inside its requirement, expanded there. */
+  const openTask = (task: EnvironmentBoardCard) => {
+    const requirement = sameBoard(task).find((entry) => entry.id === task.parentCardId);
+    if (requirement === undefined) return onOpenCard(task);
+    setExpandedTask(keyOf(requirement), task.id);
+    onOpenCard(requirement);
+  };
+
+  /** When a task really ran, as times and how long it took, for the hover on its mark. */
+  const workedLabel = (task: EnvironmentBoardCard) => {
+    if (task.startedAt === null) return "";
+    const from = new Date(task.startedAt);
+    const to =
+      task.column === "done" && task.completedAt !== null ? new Date(task.completedAt) : null;
+    const end = to ?? new Date();
+    const time = (date: Date) =>
+      date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+    const dateTime = (date: Date) =>
+      date.toLocaleString(locale, {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    const sameDay = dayKey(from) === dayKey(end);
+    const minutes = Math.max(1, Math.round((end.getTime() - from.getTime()) / 60_000));
+    const [value, unit] =
+      minutes < 60
+        ? [minutes, "minute"]
+        : minutes < 48 * 60
+          ? [Math.round(minutes / 60), "hour"]
+          : [Math.round(minutes / 1440), "day"];
+    const length = new Intl.NumberFormat(locale, {
+      style: "unit",
+      unit,
+      unitDisplay: "long",
+    }).format(value);
+    return `${dateTime(from)} – ${
+      to === null
+        ? gt("now", { $context: "a task still being worked on" })
+        : sameDay
+          ? time(to)
+          : dateTime(to)
+    } · ${length}`;
   };
 
   const todayColumn = daysBetween(range.start, today);
@@ -138,21 +201,35 @@ export function BoardTimelineView({
   const label = (day: string, options: Intl.DateTimeFormatOptions) =>
     new Date(`${day}T12:00:00`).toLocaleDateString(locale, options);
 
-  const planBar = (card: EnvironmentBoardCard) => {
+  /**
+   * A card's planned span. A requirement's bar carries its title and fills as its tasks get done;
+   * a task's is a slimmer bar above the line of when it really ran. With no dates, the row is a
+   * target: click a day to plan it from there.
+   */
+  const planBar = (card: EnvironmentBoardCard, hint?: ReactNode) => {
+    const isTask = card.parentCardId !== null;
     const saved = planSpan(card);
     if (saved === null) {
+      if (card.column === "done") return null;
       return (
         <button
           type="button"
           aria-label={gt("Plan “{title}” from this day", { title: card.title })}
           className="absolute inset-0 cursor-copy outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           onClick={(event) => {
+            // A key press has no pointer: it plans from today, or the window's first day.
             const rect = event.currentTarget.getBoundingClientRect();
-            const column = Math.floor((event.clientX - rect.left) / dayWidth);
+            const column =
+              event.detail === 0
+                ? Math.min(range.days - 1, todayColumn)
+                : Math.floor((event.clientX - rect.left) / dayWidth);
             const start = addDays(range.start, Math.max(0, column));
-            save(card, { start, end: addDays(start, scale === "week" ? 4 : 13) });
+            const days = isTask ? (scale === "week" ? 1 : 6) : scale === "week" ? 4 : 13;
+            save(card, { startDate: start, dueDate: addDays(start, days) });
           }}
-        />
+        >
+          {hint}
+        </button>
       );
     }
     const key = keyOf(card);
@@ -172,10 +249,12 @@ export function BoardTimelineView({
     const done = card.column === "done";
     const overdue = !done && card.dueDate !== null && card.dueDate < today;
     const single = span.start === span.end && card.startDate === null;
+    const open = () => (isTask ? openTask(card) : onOpenCard(card));
     return (
       <div
         className={cn(
-          "absolute top-1.5 bottom-1.5 flex touch-none items-stretch overflow-hidden rounded-md border select-none",
+          "absolute flex touch-none items-stretch overflow-hidden rounded-md border select-none",
+          isTask ? "top-0.75 h-3.5" : "top-1.5 bottom-1.5",
           done
             ? "border-border bg-muted"
             : overdue
@@ -189,7 +268,7 @@ export function BoardTimelineView({
             ? {
                 left: placed.from * dayWidth + dayWidth / 2 - 7,
                 width: 14,
-                top: "calc(50% - 7px)",
+                top: isTask ? 3 : "calc(50% - 7px)",
                 bottom: "auto",
                 height: 14,
               }
@@ -216,19 +295,21 @@ export function BoardTimelineView({
           className="relative min-w-0 flex-1 cursor-grab truncate px-1.5 text-left text-2xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:cursor-grabbing"
           onPointerDown={(event) => beginDrag(event, card, "move")}
           onPointerMove={moveDrag}
-          onPointerUp={() => endDrag(card, saved)}
+          onPointerUp={() => endDrag(card, open)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onOpenCard(card);
+            if (event.key === "Enter") open();
             const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
             if (step !== 0) {
               event.preventDefault();
-              save(card, draggedSpan(saved, event.shiftKey ? "end" : "move", step));
+              saveDrag(card, event.shiftKey && !single ? "end" : "move", step);
             }
           }}
         >
-          {single || placed.length * dayWidth < 48 ? null : card.title}
+          {/* A task's name is in its row's label already. */}
+          {single || isTask || placed.length * dayWidth < 48 ? null : card.title}
         </button>
-        {single
+        {/* A bar too short for edges and a middle only moves; its dates change in the card. */}
+        {single || placed.length * dayWidth < 24
           ? null
           : (["start", "end"] as const).map((mode) => (
               <span
@@ -240,63 +321,109 @@ export function BoardTimelineView({
                 )}
                 onPointerDown={(event) => beginDrag(event, card, mode)}
                 onPointerMove={moveDrag}
-                onPointerUp={() => endDrag(card, saved)}
+                onPointerUp={() => endDrag(card, open)}
               />
             ))}
       </div>
     );
   };
 
-  const taskRow = (task: EnvironmentBoardCard, board: ReadonlyArray<EnvironmentBoardCard>) => {
+  const taskRow = (
+    task: EnvironmentBoardCard,
+    requirement: EnvironmentBoardCard,
+    board: ReadonlyArray<EnvironmentBoardCard>,
+  ) => {
     const byId = new Map(board.map((entry) => [entry.id, entry]));
     const state = taskState(task, byId);
+    const planned = planSpan(task) !== null;
     const span = actualSpan(task, today);
     const placed = span === null ? null : placeSpan(span, range);
+    const steps = state === "done" ? null : stepProgress(task.steps);
+    const outside = state !== "done" && outsidePlan(task, requirement);
     const waitingOn = task.blockedBy
       .map((id) => byId.get(id))
       .filter((entry) => entry !== undefined && entry.column !== "done")
       .map((entry) => entry?.title ?? "");
+    // What an unplanned task is waiting for, next to the mark that says it has no dates; after
+    // today's column once work began, so the line of that work stays clear.
+    const hint = (
+      <span
+        className="pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center gap-1.5 text-2xs whitespace-nowrap text-muted-foreground"
+        style={{ left: (Math.max(0, todayColumn) + (span === null ? 0 : 1)) * dayWidth + 4 }}
+      >
+        <span className="flex items-center gap-1 rounded-full border border-dashed border-border px-1.5">
+          <CalendarPlusIcon className="size-3" />
+          {gt("Not scheduled", { $context: "a task with no planned dates" })}
+        </span>
+        {state === "ready"
+          ? task.executor === "human"
+            ? gt("Ready for you")
+            : gt("Ready to start")
+          : state === "waiting"
+            ? gt("Waits on {titles}", { titles: waitingOn.join(", ") })
+            : null}
+      </span>
+    );
     return (
       <div key={keyOf(task)} className="contents">
         <button
           type="button"
-          onClick={() => onOpenCard(task)}
-          className="flex min-w-0 items-center gap-1.5 py-1 pr-2 pl-7 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
+          onClick={() => openTask(task)}
+          className="sticky left-0 z-10 flex min-w-0 items-center gap-1.5 bg-card py-1 pr-2 pl-7 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
         >
-          <span className="truncate">{task.title}</span>
-        </button>
-        <div className="relative h-6" style={{ width: trackWidth }}>
-          {placed !== null ? (
-            task.executor === "human" && task.column === "done" ? (
-              <span
-                className="absolute top-1/2 size-2.5 -translate-y-1/2 rotate-45 bg-success"
-                style={{ left: (placed.from + placed.length - 1) * dayWidth + dayWidth / 2 - 5 }}
-              />
-            ) : (
-              <span
-                className={cn(
-                  "absolute top-2 h-2 rounded-full",
-                  state === "done" ? "bg-success/60" : "bg-info/60",
-                )}
-                // A task often runs for minutes; it stays visible at any scale.
-                style={{
-                  left: placed.from * dayWidth,
-                  width: Math.max(6, placed.length * dayWidth),
-                }}
-              />
-            )
-          ) : (
-            <span
-              className="absolute top-1/2 -translate-y-1/2 truncate text-2xs text-muted-foreground"
-              style={{ left: Math.max(0, todayColumn) * dayWidth + 4 }}
-            >
-              {state === "ready"
-                ? task.executor === "human"
-                  ? gt("Ready for you")
-                  : gt("Ready to start")
-                : gt("Waits on {titles}", { titles: waitingOn.join(", ") })}
+          <TaskStateMark state={state} />
+          <span className="min-w-0 flex-1 truncate">{task.title}</span>
+          {outside ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    role="img"
+                    aria-label={gt("Outside the requirement's plan")}
+                    className="shrink-0 text-warning-foreground"
+                  />
+                }
+              >
+                <TriangleAlertIcon aria-hidden className="size-3" />
+              </TooltipTrigger>
+              <TooltipPopup side="top">{gt("Outside the requirement's plan")}</TooltipPopup>
+            </Tooltip>
+          ) : null}
+          {steps !== null ? (
+            <span className="shrink-0 text-2xs tabular-nums">
+              {gt("{done}/{total} steps", { done: steps.done, total: steps.total })}
             </span>
-          )}
+          ) : null}
+          <ExecutorIcon executor={task.executor} />
+        </button>
+        <div className="relative h-7" style={{ width: trackWidth }}>
+          {planBar(task, hint)}
+          {placed !== null && span !== null ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    role="img"
+                    aria-label={workedLabel(task)}
+                    className={cn(
+                      "absolute rounded-full",
+                      state === "done" ? "bg-success/70" : "bg-info/70",
+                      planned ? "top-5 h-1" : "top-1/2 h-1.5 -translate-y-1/2",
+                      // Work that began and ended on one day is a point in time, not a day's span.
+                      span.start === span.end && "size-2",
+                      span.start === span.end && planned && "top-4.5",
+                    )}
+                    style={
+                      span.start === span.end
+                        ? { left: placed.from * dayWidth + dayWidth / 2 - 4 }
+                        : { left: placed.from * dayWidth, width: placed.length * dayWidth }
+                    }
+                  />
+                }
+              />
+              <TooltipPopup side="top">{workedLabel(task)}</TooltipPopup>
+            </Tooltip>
+          ) : null}
         </div>
       </div>
     );
@@ -324,7 +451,7 @@ export function BoardTimelineView({
         >
           <ChevronRightIcon />
         </Button>
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span className="text-sm font-medium tabular-nums">
           {label(range.start, { month: "short", day: "numeric" })} –{" "}
           {label(addDays(range.start, range.days - 1), { month: "short", day: "numeric" })}
         </span>
@@ -430,6 +557,13 @@ export function BoardTimelineView({
                       ) : (
                         <span className="w-3.5 shrink-0" />
                       )}
+                      {card.column !== "done" && card.dueDate !== null && card.dueDate < today ? (
+                        <TriangleAlertIcon
+                          role="img"
+                          aria-label={gt("Overdue")}
+                          className="size-3 shrink-0 text-destructive-foreground"
+                        />
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => onOpenCard(card)}
@@ -452,7 +586,7 @@ export function BoardTimelineView({
                     >
                       {planBar(card)}
                     </div>
-                    {expanded ? tasks.map((task) => taskRow(task, board)) : null}
+                    {expanded ? tasks.map((task) => taskRow(task, card, board)) : null}
                   </div>
                 );
               })}
@@ -468,6 +602,31 @@ export function BoardTimelineView({
             />
           ) : null}
         </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-0.5 text-2xs text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          <span
+            aria-hidden
+            className="h-2.5 w-5 rounded-sm border border-primary/50 bg-primary/12"
+          />
+          {gt("Planned", { $context: "timeline legend: a requirement's planned span" })}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span aria-hidden className="h-1.5 w-5 rounded-full bg-info/60" />
+          {gt("Worked on", { $context: "timeline legend: when a task was actually worked on" })}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span aria-hidden className="size-2 rotate-45 border border-primary/50 bg-primary/12" />
+          {gt("Due date only", { $context: "timeline legend" })}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span aria-hidden className={cn("size-2 rounded-full", WAITING_SWATCH)} />
+          {gt("Not started", { $context: "timeline legend" })}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span aria-hidden className="h-3 w-px bg-destructive/70" />
+          {gt("Today", { $context: "timeline legend: the line marking today" })}
+        </span>
       </div>
     </div>
   );

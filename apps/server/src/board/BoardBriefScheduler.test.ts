@@ -34,6 +34,7 @@ const card = (name: string, fields: Partial<BoardCard> = {}): BoardCard => ({
   moduleId: null,
   originCardId: null,
   addedByAgent: false,
+  steps: [],
   ...fields,
 });
 

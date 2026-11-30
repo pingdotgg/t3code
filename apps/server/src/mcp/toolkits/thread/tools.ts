@@ -39,6 +39,8 @@ import {
   BoardCardAcceptance,
   BoardDecision,
   BoardExecutor,
+  BoardTaskStep,
+  MAX_TASK_STEPS,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -435,6 +437,21 @@ const BoardStartTaskTool = Tool.make("board_start_task", {
   .annotate(Tool.Title, "Start a task")
   .annotate(Tool.Destructive, false);
 
+const BoardSetStepsTool = Tool.make("board_set_steps", {
+  description:
+    "Show the user how far this thread's board task is: your steps for it, in order, each `pending`, `running` (the one you are on) or `done`. List them before you start, then call again with the whole list whenever a step starts or finishes, or when steps change or more work turns up. Steps already done stay on the board even if left out. Without `cardId`, updates this thread's card. A step is part of this task; work to be delivered on its own goes to board_add_task instead.",
+  parameters: Schema.Struct({
+    cardId: Schema.optional(BoardCardId),
+    steps: Schema.Array(BoardTaskStep).check(Schema.isMaxLength(MAX_TASK_STEPS)),
+  }),
+  success: Schema.Struct({ cardId: BoardCardId, steps: Schema.Array(BoardTaskStep) }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, BoardService.BoardService],
+})
+  .annotate(Tool.Title, "Update task steps")
+  .annotate(Tool.Destructive, false);
+
 const BoardCompleteTaskTool = Tool.make("board_complete_task", {
   description:
     "Finish the board task this thread is on and leave its summary, so the user can later see what was done and why. Call it once the task's work is done, not for progress along the way. Without `cardId`, finishes this thread's card. `decisions` are the choices you made, each with its reason. List the files you produced in `outputs`, marking documents `doc: true`. The board records the branch, commits and time itself. When later tasks start in worktrees of their own, they only see what is committed: the call is refused while this checkout has uncommitted changes, so commit this task's work first. Returns the tasks of the requirement that can start now.",
@@ -493,6 +510,7 @@ export const ThreadToolkit = Toolkit.make(
   BoardProposePlanTool,
   BoardAddTaskTool,
   BoardStartTaskTool,
+  BoardSetStepsTool,
   BoardCompleteTaskTool,
   PendingRequestTool,
   QueueTool,

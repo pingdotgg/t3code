@@ -40,7 +40,7 @@ import {
 } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import { BOARD_COLUMN_ORDER, checklistProgress } from "./board.logic";
+import { BOARD_COLUMN_ORDER, checklistProgress, dayKey } from "./board.logic";
 import {
   AcceptanceSection,
   CompleteCard,
@@ -48,13 +48,15 @@ import {
   SendBackCard,
   SummariesSection,
   TaskFields,
+  TaskSteps,
 } from "./BoardCardTasks";
 import { ProjectDot } from "./BoardCardItem";
-import { tasksOf } from "./boardTasks.logic";
+import { DueChip, ExecutorIcon, ProgressBar } from "./boardMarks";
+import { requirementProgress, tasksOf } from "./boardTasks.logic";
 import { useStartCardThread } from "./useStartCardThread";
 import { BoardThreadRow } from "./BoardThreadRow";
 import { CardDocLink } from "./BoardDocsControls";
-import { useBoardColumnLabels } from "./useBoardColumnLabels";
+import { BOARD_COLUMN_DOT, useBoardColumnLabels } from "./useBoardColumnLabels";
 
 const MAX_LINKABLE_THREADS = 20;
 
@@ -62,18 +64,23 @@ const MAX_LINKABLE_THREADS = 20;
 export function BoardCardDetail({
   card,
   projects,
+  backTo,
+  onBack,
   onClose,
   onOpenCard,
   onOpenThread,
-  closeLabel,
 }: {
   readonly card: EnvironmentBoardCard;
   readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly onClose: () => void;
+  /** What back returns to, named on its button; null shows no back button. */
+  readonly backTo: string | null;
+  /** Back one step: to the card this one was opened from, else to the board. */
+  readonly onBack: () => void;
+  /** Closes the card altogether, where it sits over the board; null where back does that. */
+  readonly onClose: (() => void) | null;
   /** Opens another card in this place: a task's requirement, or a requirement's task. */
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
-  readonly closeLabel: "back" | "close";
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -82,12 +89,12 @@ export function BoardCardDetail({
   const board = useBoard();
   const shells = useThreadShells();
   const isTask = card.parentCardId !== null;
-  const isRequirement =
-    !isTask &&
-    tasksOf(
-      board.cards.filter((entry) => entry.environmentId === card.environmentId),
-      card.id,
-    ).length > 0;
+  const sameBoard = board.cards.filter((entry) => entry.environmentId === card.environmentId);
+  const ownTasks = isTask ? [] : tasksOf(sameBoard, card.id);
+  const isRequirement = ownTasks.length > 0;
+  const taskProgress = isRequirement
+    ? requirementProgress(ownTasks, new Map(sameBoard.map((entry) => [entry.id, entry])))
+    : null;
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [detailsDraft, setDetailsDraft] = useState<string | null>(null);
   // A saved edit shows at once; the card catches up when the server echoes it.
@@ -149,7 +156,7 @@ export function BoardCardDetail({
 
   const archive = async () => {
     await mutate({ type: "card.archive", cardId: card.id });
-    onClose();
+    onBack();
   };
   const deleteForever = async () => {
     const confirmed = await requestConfirmDialog(
@@ -157,22 +164,31 @@ export function BoardCardDetail({
       { variant: "destructive" },
     );
     if (confirmed !== true) return;
-    if (await mutate({ type: "card.delete", cardId: card.id })) onClose();
+    if (await mutate({ type: "card.delete", cardId: card.id })) onBack();
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={closeLabel === "back" ? gt("Back to board") : gt("Close card")}
-          onClick={onClose}
-        >
-          {closeLabel === "back" ? <ArrowLeftIcon /> : <XIcon />}
-        </Button>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {card.archivedAt !== null ? gt("Archived card") : columnLabels[card.column]}
+        {backTo === null ? null : (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="max-w-[55%] shrink-0"
+            aria-label={gt("Back to {name}", { name: backTo })}
+            onClick={onBack}
+          >
+            <ArrowLeftIcon />
+            <span className="truncate">{backTo}</span>
+          </Button>
+        )}
+        {/* What this card is; where it stands is right under its title. */}
+        <span className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground">
+          {isTask
+            ? gt("Task", { $context: "kind of board card" })
+            : isRequirement
+              ? gt("Requirement", { $context: "kind of board card" })
+              : gt("Card", { $context: "kind of board card" })}
         </span>
         <Button
           size="icon-sm"
@@ -209,6 +225,11 @@ export function BoardCardDetail({
             )}
           </MenuPopup>
         </Menu>
+        {onClose === null ? null : (
+          <Button size="icon-sm" variant="ghost" aria-label={gt("Close card")} onClick={onClose}>
+            <XIcon />
+          </Button>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
@@ -227,6 +248,50 @@ export function BoardCardDetail({
           }}
           className="field-sizing-content w-full resize-none bg-transparent text-base leading-6 font-semibold text-foreground outline-none"
         />
+
+        {/* Where the card stands and what to do next come first; its fields follow. */}
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-muted-foreground">
+            <span
+              aria-hidden
+              className={cn("size-2 rounded-full", BOARD_COLUMN_DOT[card.column])}
+            />
+            {card.archivedAt !== null ? gt("Archived card") : columnLabels[card.column]}
+          </span>
+          {card.dueDate !== null && card.column !== "done" ? (
+            <DueChip dueDate={card.dueDate} today={dayKey()} />
+          ) : null}
+          {isTask ? <ExecutorIcon executor={card.executor} /> : null}
+          {taskProgress !== null ? (
+            <span className="flex min-w-24 flex-1 items-center gap-2">
+              <ProgressBar progress={taskProgress} className="max-w-40" />
+              <span className="text-2xs text-muted-foreground tabular-nums">
+                {taskProgress.done}/{taskProgress.total}
+              </span>
+            </span>
+          ) : null}
+        </div>
+        {/* A requirement is accepted once its tasks are done, which puts it in review. */}
+        {card.column !== "done" &&
+        card.archivedAt === null &&
+        (!isRequirement || card.column === "review") ? (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <CompleteCard card={card} isRequirement={isRequirement} />
+            {/* Work an agent stopped on can go back to its thread with what is missing. */}
+            {!isRequirement && card.column === "review" && card.threadIds.length > 0 ? (
+              <SendBackCard card={card} />
+            ) : null}
+          </div>
+        ) : null}
+        {/* An agent that called its work done moves the task to done itself; it can still go back. */}
+        {!isRequirement &&
+        card.column === "done" &&
+        card.archivedAt === null &&
+        card.threadIds.length > 0 ? (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <SendBackCard card={card} />
+          </div>
+        ) : null}
 
         <div className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-xs">
           <span className="text-muted-foreground">{gt("Column")}</span>
@@ -421,28 +486,6 @@ export function BoardCardDetail({
           )}
         </div>
 
-        {/* A requirement is accepted once its tasks are done, which puts it in review. */}
-        {card.column !== "done" &&
-        card.archivedAt === null &&
-        (!isRequirement || card.column === "review") ? (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            <CompleteCard card={card} isRequirement={isRequirement} />
-            {/* Work an agent stopped on can go back to its thread with what is missing. */}
-            {!isRequirement && card.column === "review" && card.threadIds.length > 0 ? (
-              <SendBackCard card={card} />
-            ) : null}
-          </div>
-        ) : null}
-        {/* An agent that called its work done moves the task to done itself; it can still go back. */}
-        {!isRequirement &&
-        card.column === "done" &&
-        card.archivedAt === null &&
-        card.threadIds.length > 0 ? (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            <SendBackCard card={card} />
-          </div>
-        ) : null}
-
         <section className="mt-4" aria-labelledby="board-card-details-heading">
           <div className="mb-1 flex items-center gap-2">
             <h3
@@ -515,12 +558,24 @@ export function BoardCardDetail({
         </section>
 
         {isRequirement ? null : <AcceptanceSection card={card} />}
+        {card.steps.length > 0 ? (
+          <section className="mt-5" aria-labelledby="board-card-steps-heading">
+            <h3
+              id="board-card-steps-heading"
+              className="mb-1.5 text-xs font-medium text-muted-foreground"
+            >
+              {gt("Steps")}
+            </h3>
+            <TaskSteps steps={card.steps} finished={card.column === "done"} />
+          </section>
+        ) : null}
         {isTask ? null : (
           <RequirementTasks
             card={card}
             cards={board.cards}
             template={cardModule?.archivedAt === null ? cardModule.template : "general"}
             onOpenCard={onOpenCard}
+            onOpenThread={onOpenThread}
           />
         )}
         <div className="mt-4">

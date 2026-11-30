@@ -17,6 +17,8 @@ import {
   BoardSummaryFacts,
   BoardSummaryOutput,
   boardTaskPrompt,
+  BoardTaskStep,
+  MAX_TASK_STEPS,
   type BoardTaskPromptOptions,
   type OrchestrationV2ThreadShell,
   type ProjectId,
@@ -121,6 +123,14 @@ export class BoardService extends Context.Service<
     readonly claimTask: (cardId: BoardCardId) => Effect.Effect<boolean, BoardError>;
     /** Gives back a claimed task whose launch did not happen, if no thread got on it since. */
     readonly releaseTask: (cardId: BoardCardId) => Effect.Effect<void, BoardError>;
+    /**
+     * Replaces a card's steps with the agent's latest list. Steps already done stay even when
+     * the new list leaves them out, so finished work never drops off the board.
+     */
+    readonly setSteps: (
+      cardId: BoardCardId,
+      steps: ReadonlyArray<BoardTaskStep>,
+    ) => Effect.Effect<ReadonlyArray<BoardTaskStep>, BoardError>;
   }
 >()("t3/board/BoardService") {}
 
@@ -151,6 +161,7 @@ interface CardRow {
   readonly module_id: string | null;
   readonly origin_card_id: string | null;
   readonly added_by: string | null;
+  readonly steps: string | null;
 }
 
 interface ModuleRow {
@@ -281,6 +292,14 @@ const decodeOutputs = (json: string | null): Array<BoardSummaryOutput> => {
   const result = decodeOutputsJson(json);
   return result._tag === "Success" ? [...result.value] : [];
 };
+const StepsJson = Schema.fromJsonString(Schema.Array(BoardTaskStep));
+const encodeSteps = Schema.encodeEffect(StepsJson);
+const decodeStepsJson = Schema.decodeExit(StepsJson);
+const decodeSteps = (json: string | null): Array<BoardTaskStep> => {
+  if (json === null) return [];
+  const result = decodeStepsJson(json);
+  return result._tag === "Success" ? [...result.value] : [];
+};
 const decodeFacts = (json: string | null): BoardSummaryFacts | null => {
   if (json === null) return null;
   const result = decodeFactsJson(json);
@@ -388,6 +407,7 @@ const toCard = (
   moduleId: row.module_id,
   originCardId: row.origin_card_id === null ? null : BoardCardId.make(row.origin_card_id),
   addedByAgent: row.added_by === "agent",
+  steps: decodeSteps(row.steps),
 });
 
 const boardError = (message: string, options?: { cardId?: string; cause?: unknown }) =>
@@ -451,7 +471,7 @@ const make = Effect.gen(function* () {
       SELECT card_id, title, details, column_key, project_id, due_date, pinned, sort_order,
         side_task_id, created_at, updated_at, completed_at, archived_at, parent_card_id, executor,
         acceptance, summary_headline, auto_advance, task_workspace, doc_path, start_date,
-        started_at, draft, module_id, origin_card_id, added_by
+        started_at, draft, module_id, origin_card_id, added_by, steps
       FROM board_cards
       ORDER BY archived_at IS NOT NULL, created_at DESC, rowid DESC
       LIMIT ${LIST_LIMIT}
@@ -525,7 +545,7 @@ const make = Effect.gen(function* () {
       SELECT card_id, title, details, column_key, project_id, due_date, pinned, sort_order,
         side_task_id, created_at, updated_at, completed_at, archived_at, parent_card_id, executor,
         acceptance, summary_headline, auto_advance, task_workspace, doc_path, start_date,
-        started_at, draft, module_id, origin_card_id, added_by
+        started_at, draft, module_id, origin_card_id, added_by, steps
       FROM board_cards WHERE card_id = ${cardId}
     `.pipe(Effect.map((rows) => rows[0] ?? null));
 
@@ -1053,13 +1073,13 @@ const make = Effect.gen(function* () {
         yield* sql`
           UPDATE board_cards
           SET started_at = ${row.started_at}, completed_at = ${row.completed_at},
-            summary_headline = ${row.summary_headline}
+            summary_headline = ${row.summary_headline}, steps = ${row.steps}
           WHERE card_id = ${taskId}
         `;
         yield* sql`UPDATE board_card_threads SET card_id = ${taskId} WHERE card_id = ${cardId}`;
         yield* sql`UPDATE board_card_summaries SET card_id = ${taskId} WHERE card_id = ${cardId}`;
         yield* sql`
-          UPDATE board_cards SET summary_headline = NULL, updated_at = ${now}
+          UPDATE board_cards SET summary_headline = NULL, steps = NULL, updated_at = ${now}
           WHERE card_id = ${cardId}
         `;
         yield* rollup(cardId, now);
@@ -1131,6 +1151,47 @@ const make = Effect.gen(function* () {
           if ((yield* otherLiveThreads(cardId, null)).length > 0) return;
           yield* setColumn(cardId, "todo", now);
           yield* rollup(row.parent_card_id, now);
+        }),
+      );
+    },
+  );
+
+  const setSteps: BoardService["Service"]["setSteps"] = Effect.fn("BoardService.setSteps")(
+    function* (cardId, steps) {
+      return yield* write(
+        Effect.gen(function* () {
+          const row = yield* requireCard(cardId);
+          if (row.archived_at !== null) {
+            return yield* boardError("That card is archived.", { cardId });
+          }
+          // A step is known by its text, so a repeated one counts once; and one step is under
+          // way at a time, so every view names the same one.
+          const unique = steps
+            .filter((step, index) => steps.findIndex((other) => other.text === step.text) === index)
+            .map((step, index, list) =>
+              step.status === "running" &&
+              list.findIndex((other) => other.status === "running") !== index
+                ? { ...step, status: "pending" as const }
+                : step,
+            );
+          const texts = new Set(unique.map((step) => step.text));
+          const kept = decodeSteps(row.steps).filter(
+            (step) => step.status === "done" && !texts.has(step.text),
+          );
+          // Finished steps the list left out stay; none is dropped to make room.
+          if (kept.length + unique.length > MAX_TASK_STEPS) {
+            return yield* boardError(
+              `A task holds at most ${MAX_TASK_STEPS} steps, and ${kept.length} finished ones are kept besides this list. Merge steps, or add the rest as a task with board_add_task.`,
+              { cardId },
+            );
+          }
+          const next = [...kept, ...unique];
+          const encoded = yield* encodeSteps(next).pipe(
+            Effect.mapError((cause) => boardError("Could not save the steps.", { cardId, cause })),
+          );
+          // Progress, not an edit: updated_at stays, so the document library does not rewrite.
+          yield* sql`UPDATE board_cards SET steps = ${encoded} WHERE card_id = ${cardId}`;
+          return next;
         }),
       );
     },
@@ -1566,6 +1627,7 @@ const make = Effect.gen(function* () {
     startTask,
     claimTask,
     releaseTask,
+    setSteps,
     taskPrompt,
   });
 });

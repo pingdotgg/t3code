@@ -1,14 +1,23 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   BoardCardId,
   BoardCardSummary,
   BoardModuleTemplate,
   BoardSummaryInput,
+  BoardTaskStep,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   CheckIcon,
   ChevronRightIcon,
+  ClockIcon,
+  FileDiffIcon,
+  GitBranchIcon,
+  GitCommitHorizontalIcon,
   ListPlusIcon,
+  MessageSquareIcon,
+  PencilIcon,
   PlusIcon,
   Undo2Icon,
   UserIcon,
@@ -30,10 +39,19 @@ import {
   MenuRadioItem,
   MenuTrigger,
 } from "../ui/menu";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Textarea } from "../ui/textarea";
 import { TaskStateMark } from "./BoardCardItem";
-import { parseDecisionLines, requirementProgress, taskState, tasksOf } from "./boardTasks.logic";
-import { ProgressBar } from "./BoardTodayView";
+import {
+  expandedTaskOf,
+  parseDecisionLines,
+  requirementProgress,
+  stepProgress,
+  taskState,
+  tasksOf,
+} from "./boardTasks.logic";
+import { ExecutorIcon, ProgressBar, StepDots } from "./boardMarks";
+import { cardKeyString, useBoardUiStore } from "./boardUiStore";
 import { applyTemplate, useTemplateLabels, useTemplateSteps } from "./boardTemplates";
 
 const sameBoard = (cards: ReadonlyArray<EnvironmentBoardCard>, card: EnvironmentBoardCard) =>
@@ -45,14 +63,18 @@ export function RequirementTasks({
   cards,
   template = "general",
   onOpenCard,
+  onOpenThread,
 }: {
   readonly card: EnvironmentBoardCard;
   readonly cards: ReadonlyArray<EnvironmentBoardCard>;
   /** The card's module's usual split, offered while it has no tasks. */
   readonly template?: BoardModuleTemplate;
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
+  readonly onOpenThread: (ref: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
+  const ui = useBoardUiStore();
+  const requirementKey = cardKeyString({ environmentId: card.environmentId, cardId: card.id });
   const templateLabels = useTemplateLabels();
   const templateSteps = useTemplateSteps();
   const [applying, setApplying] = useState(false);
@@ -62,6 +84,7 @@ export function RequirementTasks({
   const tasks = tasksOf(board, card.id);
   const byId = new Map(board.map((entry) => [entry.id, entry]));
   const progress = tasks.length > 0 ? requirementProgress(tasks, byId) : null;
+  const expanded = expandedTaskOf(tasks, ui.expandedTasks[requirementKey]);
 
   const add = async () => {
     const next = title.trim().slice(0, 200);
@@ -131,66 +154,80 @@ export function RequirementTasks({
             // An agent's addition can be taken back until someone starts it.
             const undoable =
               task.addedByAgent && task.column === "todo" && task.threadIds.length === 0;
+            const steps = stepProgress(task.steps);
+            const open = expanded === task.id;
             return (
-              <div key={task.id} className="flex min-w-0 items-center hover:bg-accent/50">
-                <button
-                  type="button"
-                  onClick={() => onOpenCard(task)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                >
-                  <TaskStateMark state={state} />
-                  <span className="min-w-0 flex-1">
-                    <span
+              <div key={task.id} className="flex min-w-0 flex-col">
+                <div className="flex min-w-0 items-center hover:bg-accent/50">
+                  {/* The row opens in place; the task's full card is one click further, from it. */}
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => ui.setExpandedTask(requirementKey, open ? null : task.id)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  >
+                    <ChevronRightIcon
                       className={cn(
-                        "block truncate",
-                        state === "done" && "text-muted-foreground line-through",
+                        "size-3.5 shrink-0 text-muted-foreground/60 transition-transform",
+                        open && "rotate-90",
                       )}
-                    >
-                      {task.title}
-                    </span>
-                    {state === "done" && task.summaryHeadline !== null ? (
-                      <span className="block truncate text-2xs text-muted-foreground">
-                        “{task.summaryHeadline}”
+                      aria-hidden
+                    />
+                    <TaskStateMark state={state} />
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={cn(
+                          "block truncate",
+                          state === "done" && "text-muted-foreground line-through",
+                        )}
+                      >
+                        {task.title}
                       </span>
-                    ) : waitingOn.length > 0 ? (
-                      <span className="block truncate text-2xs text-muted-foreground">
-                        {gt("Waits on {titles}", {
-                          titles: waitingOn.map((blocker) => `“${blocker?.title}”`).join(", "),
-                        })}
+                      {state === "done" && task.summaryHeadline !== null ? (
+                        <span className="block truncate text-2xs text-muted-foreground">
+                          “{task.summaryHeadline}”
+                        </span>
+                      ) : !open && state === "doing" && steps?.current != null ? (
+                        <span className="block truncate text-2xs text-info-foreground">
+                          {gt("Now: {step}", { step: steps.current })}
+                        </span>
+                      ) : waitingOn.length > 0 ? (
+                        <span className="block truncate text-2xs text-muted-foreground">
+                          {gt("Waits on {titles}", {
+                            titles: waitingOn.map((blocker) => `“${blocker?.title}”`).join(", "),
+                          })}
+                        </span>
+                      ) : null}
+                    </span>
+                    {/* Open, the steps below say it all; closed, the dots stand in for them. */}
+                    {!open && state !== "done" ? <StepDots steps={task.steps} /> : null}
+                    <ExecutorIcon executor={task.executor} />
+                    {task.addedByAgent ? (
+                      <span className="rounded bg-info/14 px-1 text-2xs text-info-foreground">
+                        {gt("Added by AI")}
                       </span>
                     ) : null}
-                  </span>
-                  {task.executor === "human" ? (
-                    <span className="rounded bg-warning/14 px-1 text-2xs text-warning-foreground">
-                      {gt("You", { $context: "a task the user does themselves" })}
-                    </span>
+                  </button>
+                  {undoable ? (
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      className="mr-1"
+                      aria-label={gt("Take back “{title}”", { title: task.title })}
+                      onClick={() =>
+                        void mutateBoard(
+                          task.environmentId,
+                          { type: "card.undoAdd", cardId: task.id },
+                          gt("Could not take the task back"),
+                        )
+                      }
+                    >
+                      <Undo2Icon />
+                    </Button>
                   ) : null}
-                  {task.addedByAgent ? (
-                    <span className="rounded bg-info/14 px-1 text-2xs text-info-foreground">
-                      {gt("Added by AI")}
-                    </span>
-                  ) : null}
-                  <ChevronRightIcon
-                    className="size-3.5 shrink-0 text-muted-foreground/60"
-                    aria-hidden
-                  />
-                </button>
-                {undoable ? (
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    className="mr-1"
-                    aria-label={gt("Take back “{title}”", { title: task.title })}
-                    onClick={() =>
-                      void mutateBoard(
-                        task.environmentId,
-                        { type: "card.undoAdd", cardId: task.id },
-                        gt("Could not take the task back"),
-                      )
-                    }
-                  >
-                    <Undo2Icon />
-                  </Button>
+                </div>
+                {open ? (
+                  <TaskInPlace task={task} onOpenCard={onOpenCard} onOpenThread={onOpenThread} />
                 ) : null}
               </div>
             );
@@ -225,6 +262,110 @@ export function RequirementTasks({
         </Button>
       </form>
     </section>
+  );
+}
+
+/** An agent's steps for a task, the one it is on picked out. */
+export function TaskSteps({
+  steps,
+  finished,
+}: {
+  readonly steps: ReadonlyArray<BoardTaskStep>;
+  /** The task is done: no step is under way any more, whatever the agent last said. */
+  readonly finished: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <ol className="flex flex-col" aria-label={gt("Steps")}>
+      {steps.map((entry, index) => {
+        const step =
+          finished && entry.status === "running" ? { ...entry, status: "pending" as const } : entry;
+        return (
+          <li key={step.text} className="relative flex min-w-0 items-start gap-2 pb-1.5 text-xs">
+            {index < steps.length - 1 ? (
+              <span aria-hidden className="absolute top-4 bottom-0 left-[5.5px] w-px bg-border" />
+            ) : null}
+            <span className="mt-0.5">
+              <TaskStateMark
+                state={
+                  step.status === "done" ? "done" : step.status === "running" ? "doing" : "waiting"
+                }
+              />
+            </span>
+            <span
+              className={cn(
+                "min-w-0",
+                step.status === "done" && "text-muted-foreground line-through",
+                step.status === "running" && "font-medium text-info-foreground",
+              )}
+            >
+              {/* The mark and the strike-through say this only to the eye. */}
+              {step.status === "running" ? null : (
+                <span className="sr-only">
+                  {step.status === "done"
+                    ? gt("Done:", { $context: "before a finished step's text" })
+                    : gt("To do:", { $context: "before a step not started yet" })}{" "}
+                </span>
+              )}
+              {step.status === "running" ? gt("Now: {step}", { step: step.text }) : step.text}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** A task opened in its requirement's list: how far it is, what done means, and what to do next. */
+function TaskInPlace({
+  task,
+  onOpenCard,
+  onOpenThread,
+}: {
+  readonly task: EnvironmentBoardCard;
+  readonly onOpenCard: (card: EnvironmentBoardCard) => void;
+  readonly onOpenThread: (ref: ScopedThreadRef) => void;
+}) {
+  const gt = useGT();
+  const thread = task.threadIds.at(-1);
+  return (
+    <div className="mx-2 mb-1.5 ml-7 flex flex-col gap-2 rounded-md bg-secondary/60 px-3 py-2">
+      {task.steps.length > 0 ? (
+        <TaskSteps steps={task.steps} finished={task.column === "done"} />
+      ) : thread !== undefined && task.column !== "done" ? (
+        <p className="text-xs text-muted-foreground">
+          {gt("The agent has not listed its steps yet.")}
+        </p>
+      ) : null}
+      {task.acceptance.trim().length > 0 ? (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-2xs font-medium text-muted-foreground">{gt("Done when")}</span>
+          <div className="text-xs">
+            <ChatMarkdown text={task.acceptance} cwd={undefined} lineBreaks />
+          </div>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {thread !== undefined ? (
+          <Button
+            size="xs"
+            onClick={() => onOpenThread(scopeThreadRef(task.environmentId, thread))}
+          >
+            <MessageSquareIcon />
+            {gt("Open thread")}
+          </Button>
+        ) : null}
+        {(task.column === "review" || task.column === "done") &&
+        task.archivedAt === null &&
+        thread !== undefined ? (
+          <SendBackCard card={task} />
+        ) : null}
+        <Button size="xs" variant="ghost" onClick={() => onOpenCard(task)}>
+          <PencilIcon />
+          {gt("Edit task")}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -517,6 +658,9 @@ export function SummariesSection({
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
 }) {
   const gt = useGT();
+  // Each summary is a line until opened; with many tasks the full text would bury the card.
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [shown, setShown] = useState(false);
   const query = useEnvironmentQuery(
     serverEnvironment.boardCardSummaries({
       environmentId: card.environmentId,
@@ -527,23 +671,44 @@ export function SummariesSection({
   if (summaries.length === 0) return null;
   const board = sameBoard(cards, card);
   // What the board saw when the card was finished, in one line.
-  const factsText = (facts: NonNullable<BoardCardSummary["facts"]>) => {
+  const factPieces = (facts: NonNullable<BoardCardSummary["facts"]>) => {
     const minutes = facts.durationMs === null ? null : Math.round(facts.durationMs / 60_000);
     return [
-      facts.branch === null ? null : gt("Branch {branch}", { branch: facts.branch }),
-      facts.commits.length === 0 ? null : gt("{count} commits", { count: facts.commits.length }),
+      facts.branch === null
+        ? null
+        : {
+            key: "branch",
+            icon: GitBranchIcon,
+            text: facts.branch,
+            label: gt("Branch {branch}", { branch: facts.branch }),
+          },
+      facts.commits.length === 0
+        ? null
+        : {
+            key: "commits",
+            icon: GitCommitHorizontalIcon,
+            text: gt("{count} commits", { count: facts.commits.length }),
+          },
       facts.diffStat === null
         ? null
-        : gt("{files} files +{added} −{removed}", {
-            files: facts.diffStat.files,
-            added: facts.diffStat.added,
-            removed: facts.diffStat.removed,
-          }),
-      ...facts.pullRequests.map((pr) => `PR #${pr.number}`),
-      minutes === null ? null : gt("{count} min", { count: minutes }),
-    ]
-      .filter((part) => part !== null)
-      .join(" · ");
+        : {
+            key: "diff",
+            icon: FileDiffIcon,
+            text: gt("{files} files +{added} −{removed}", {
+              files: facts.diffStat.files,
+              added: facts.diffStat.added,
+              removed: facts.diffStat.removed,
+            }),
+          },
+      ...facts.pullRequests.map((pr) => ({
+        key: `pr-${pr.number}`,
+        icon: PullRequestGlyph.pullRequest,
+        text: gt("PR #{number}", { number: pr.number }),
+      })),
+      minutes === null
+        ? null
+        : { key: "time", icon: ClockIcon, text: gt("{count} min", { count: minutes }) },
+    ].filter((piece) => piece !== null);
   };
   const authorLabel = (author: "agent" | "user" | "system") =>
     author === "agent"
@@ -553,105 +718,155 @@ export function SummariesSection({
         : gt("by you");
   return (
     <section className="mt-5" aria-labelledby="board-card-summaries-heading">
-      <h3
-        id="board-card-summaries-heading"
-        className="mb-1.5 text-xs font-medium text-muted-foreground"
-      >
-        {gt("Summaries")}
+      <h3 id="board-card-summaries-heading" className="mb-1.5 text-xs font-medium">
+        <button
+          type="button"
+          aria-expanded={shown}
+          onClick={() => setShown(!shown)}
+          className="flex cursor-pointer items-center gap-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          <ChevronRightIcon
+            aria-hidden
+            className={cn("size-3.5 transition-transform", shown && "rotate-90")}
+          />
+          {gt("Summaries ({count})", { count: summaries.length })}
+        </button>
       </h3>
-      <div className="flex flex-col gap-2">
-        {summaries.map((summary) => {
-          const own = summary.cardId === card.id;
-          const source = own ? null : board.find((entry) => entry.id === summary.cardId);
-          return (
-            <article
-              key={summary.summaryId}
-              className="flex flex-col gap-1.5 rounded-lg border border-border bg-card px-3 py-2"
-            >
-              <div className="flex min-w-0 items-baseline gap-2">
-                <span className="min-w-0 flex-1 text-sm font-medium">{summary.headline}</span>
-                <span className="shrink-0 text-2xs text-muted-foreground">
-                  {new Date(summary.createdAt).toLocaleDateString()}
-                </span>
-              </div>
-              <span className="text-2xs text-muted-foreground">
-                {source ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCard(source)}
-                    className="cursor-pointer text-primary outline-none hover:underline focus-visible:underline"
-                  >
-                    {source.title}
-                  </button>
-                ) : null}
-                {source ? " · " : null}
-                {authorLabel(summary.author)}
-              </span>
-              {summary.did.trim().length > 0 ? (
-                <div className="text-sm">
-                  <ChatMarkdown text={summary.did} cwd={undefined} lineBreaks />
-                </div>
-              ) : null}
-              {summary.decisions.length > 0 ? (
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-2xs font-medium text-muted-foreground">
-                    {gt("Decisions")}
+      {shown ? (
+        <div className="flex flex-col gap-2">
+          {summaries.map((summary) => {
+            const own = summary.cardId === card.id;
+            const source = own ? null : board.find((entry) => entry.id === summary.cardId);
+            const expanded = open.has(summary.summaryId);
+            return (
+              <article
+                key={summary.summaryId}
+                className="flex flex-col gap-1.5 rounded-lg border border-border bg-card px-3 py-2"
+              >
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => {
+                    const next = new Set(open);
+                    if (expanded) next.delete(summary.summaryId);
+                    else next.add(summary.summaryId);
+                    setOpen(next);
+                  }}
+                  className="flex min-w-0 cursor-pointer items-baseline gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 self-center text-muted-foreground/60 transition-transform",
+                      expanded && "rotate-90",
+                    )}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className={cn("block text-sm font-medium", !expanded && "truncate")}>
+                      {summary.headline}
+                    </span>
+                    {source && !expanded ? (
+                      <span className="block truncate text-2xs text-muted-foreground">
+                        {source.title}
+                      </span>
+                    ) : null}
                   </span>
-                  <ul className="flex flex-col gap-0.5 text-sm">
-                    {summary.decisions.map((entry) => (
-                      <li key={`${entry.decision}\u0000${entry.reason}`}>
-                        {entry.decision}
-                        {entry.reason.length > 0 ? (
-                          <span className="block text-xs text-muted-foreground">
-                            {entry.reason}
-                          </span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-              {summary.outputs.length > 0 ? (
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-2xs font-medium text-muted-foreground">
-                    {gt("Outputs")}
+                  <span className="shrink-0 text-2xs text-muted-foreground">
+                    {new Date(summary.createdAt).toLocaleDateString()}
                   </span>
-                  <ul className="flex flex-col gap-0.5 text-xs">
-                    {summary.outputs.map((output) => (
-                      <li key={output.path} className="flex min-w-0 items-baseline gap-1.5">
-                        <span className="shrink-0">{output.title}</span>
-                        <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
-                          {output.path}
+                </button>
+                {expanded ? (
+                  <>
+                    <span className="text-2xs text-muted-foreground">
+                      {source ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCard(source)}
+                          className="cursor-pointer text-primary outline-none hover:underline focus-visible:underline"
+                        >
+                          {source.title}
+                        </button>
+                      ) : null}
+                      {source ? " · " : null}
+                      {authorLabel(summary.author)}
+                    </span>
+                    {summary.did.trim().length > 0 ? (
+                      <div className="text-sm">
+                        <ChatMarkdown text={summary.did} cwd={undefined} lineBreaks />
+                      </div>
+                    ) : null}
+                    {summary.decisions.length > 0 ? (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-2xs font-medium text-muted-foreground">
+                          {gt("Decisions")}
                         </span>
-                        {output.exists ? null : (
-                          <span className="shrink-0 text-2xs text-destructive-foreground">
-                            {gt("not found")}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-              {summary.facts !== null ? (
-                <span className="text-2xs text-muted-foreground tabular-nums">
-                  {factsText(summary.facts)}
-                </span>
-              ) : null}
-              {summary.openItems.trim().length > 0 ? (
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-2xs font-medium text-muted-foreground">
-                    {gt("Left open")}
-                  </span>
-                  <div className="text-sm">
-                    <ChatMarkdown text={summary.openItems} cwd={undefined} lineBreaks />
-                  </div>
-                </div>
-              ) : null}
-            </article>
-          );
-        })}
-      </div>
+                        <ul className="flex flex-col gap-0.5 text-sm">
+                          {summary.decisions.map((entry) => (
+                            <li key={`${entry.decision}\u0000${entry.reason}`}>
+                              {entry.decision}
+                              {entry.reason.length > 0 ? (
+                                <span className="block text-xs text-muted-foreground">
+                                  {entry.reason}
+                                </span>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {summary.outputs.length > 0 ? (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-2xs font-medium text-muted-foreground">
+                          {gt("Outputs")}
+                        </span>
+                        <ul className="flex flex-col gap-0.5 text-xs">
+                          {summary.outputs.map((output) => (
+                            <li key={output.path} className="flex min-w-0 items-baseline gap-1.5">
+                              <span className="shrink-0">{output.title}</span>
+                              <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
+                                {output.path}
+                              </span>
+                              {output.exists ? null : (
+                                <span className="shrink-0 text-2xs text-destructive-foreground">
+                                  {gt("not found")}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {summary.facts !== null ? (
+                      <ul className="flex flex-wrap gap-1.5">
+                        {factPieces(summary.facts).map((piece) => (
+                          <li
+                            key={piece.key}
+                            aria-label={"label" in piece ? piece.label : undefined}
+                            className="flex max-w-full min-w-0 items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-2xs text-muted-foreground tabular-nums"
+                          >
+                            <piece.icon aria-hidden className="size-3 shrink-0" />
+                            <span className="truncate">{piece.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {summary.openItems.trim().length > 0 ? (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-2xs font-medium text-muted-foreground">
+                          {gt("Left open")}
+                        </span>
+                        <div className="text-sm">
+                          <ChatMarkdown text={summary.openItems} cwd={undefined} lineBreaks />
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      ) : null}
     </section>
   );
 }

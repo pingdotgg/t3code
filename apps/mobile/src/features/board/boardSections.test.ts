@@ -34,6 +34,7 @@ const card = (name: string, fields: Partial<BoardCard> = {}): BoardCard => ({
   moduleId: null,
   originCardId: null,
   addedByAgent: false,
+  steps: [],
   ...fields,
 });
 
@@ -48,7 +49,12 @@ describe("board on the phone", () => {
           column: "done",
           completedAt: "2026-11-25T10:00:00.000Z",
         }),
-        card("confirm", { parentCardId: id("pay"), executor: "human", blockedBy: [id("design")] }),
+        card("confirm", {
+          parentCardId: id("pay"),
+          executor: "human",
+          blockedBy: [id("design")],
+          createdAt: "2026-11-01T00:00:01.000Z",
+        }),
         card("ci", { column: "review" }),
         card("plan", { draft: true }),
         card("plan-step", { draft: true, parentCardId: id("plan") }),
@@ -63,6 +69,24 @@ describe("board on the phone", () => {
     expect(
       sections.requirements.map((entry) => [entry.requirement.title, entry.done, entry.total]),
     ).toEqual([["pay", 1, 2]]);
+    expect(sections.requirements[0]?.tasks.map((task) => task.title)).toEqual([
+      "design",
+      "confirm",
+    ]);
     expect(sections.finished.map((entry) => entry.title)).toEqual(["design"]);
+  });
+
+  it("lists tasks planned together in the order they were planned", () => {
+    const at = "2026-11-30T03:00:00.000Z";
+    // The board lists newest first: the second of the batch comes before the first.
+    const sections = boardMobileSections(
+      [
+        card("req", { column: "doing" }),
+        card("then", { parentCardId: id("req"), createdAt: at }),
+        card("first", { parentCardId: id("req"), createdAt: at }),
+      ],
+      Date.parse("2026-11-30T12:00:00.000Z"),
+    );
+    expect(sections.requirements[0]?.tasks.map((task) => task.title)).toEqual(["first", "then"]);
   });
 });

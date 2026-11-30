@@ -118,31 +118,53 @@ export function BoardModulesDialog({
                         failure,
                       ),
                   )}
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={
-                      module.archivedAt === null ? gt("Archive module") : gt("Restore module")
-                    }
-                    onClick={() =>
-                      void mutateBoard(
-                        environmentId,
-                        {
-                          type: module.archivedAt === null ? "module.archive" : "module.restore",
-                          moduleId: module.id,
-                        },
-                        failure,
-                      )
-                    }
-                  >
-                    {module.archivedAt === null ? <ArchiveIcon /> : <ArchiveRestoreIcon />}
-                  </Button>
+                  {module.archivedAt === null ? (
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={gt("Archive module")}
+                      onClick={() =>
+                        void mutateBoard(
+                          environmentId,
+                          { type: "module.archive", moduleId: module.id },
+                          failure,
+                        )
+                      }
+                    >
+                      <ArchiveIcon />
+                    </Button>
+                  ) : (
+                    // An archived module says so, and how to bring it back.
+                    <>
+                      <span className="shrink-0 rounded-full bg-secondary px-1.5 text-2xs text-muted-foreground">
+                        {gt("Archived", { $context: "a module that was archived" })}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        aria-label={gt("Restore module")}
+                        onClick={() =>
+                          void mutateBoard(
+                            environmentId,
+                            { type: "module.restore", moduleId: module.id },
+                            failure,
+                          )
+                        }
+                      >
+                        <ArchiveRestoreIcon />
+                        {gt("Restore")}
+                      </Button>
+                    </>
+                  )}
                 </li>
               ))}
               {own.length === 0 ? (
                 <li className="text-xs text-muted-foreground">{gt("No modules yet.")}</li>
               ) : null}
             </ul>
+            <span className="-mb-1.5 text-xs font-medium text-muted-foreground">
+              {gt("Add a module")}
+            </span>
             <form
               className="flex items-center gap-2"
               onSubmit={(event) => {

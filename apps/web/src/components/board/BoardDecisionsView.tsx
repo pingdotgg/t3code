@@ -1,13 +1,14 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { MessageSquareIcon, SearchIcon } from "lucide-react";
+import { CalendarDaysIcon, MessageSquareIcon, SearchIcon, SignpostIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import type { EnvironmentBoardCard } from "../../state/board";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { matchDecisions } from "./boardTasks.logic";
+import { dayKey } from "./board.logic";
+import { groupDecisions, matchDecisions } from "./boardTasks.logic";
 
 /**
  * Why things were done the way they were: every decision in the cards' newest summaries, newest
@@ -28,20 +29,35 @@ export function BoardDecisionsView({
   const [query, setQuery] = useState("");
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-6">
-      <InputGroup className="max-w-md">
-        <InputGroupAddon>
-          <SearchIcon />
-        </InputGroupAddon>
-        <InputGroupInput
-          type="text"
-          role="searchbox"
-          size="sm"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={gt("Search decisions, reasons and cards")}
-          aria-label={gt("Search decisions")}
-        />
-      </InputGroup>
+      {/* Stays at the top while the list scrolls, so the next search is one click away. */}
+      <div className="sticky top-0 z-10 bg-background pb-1">
+        <InputGroup className="max-w-md">
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="text"
+            role="searchbox"
+            size="sm"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={gt("Search decisions, reasons and cards")}
+            aria-label={gt("Search decisions")}
+          />
+          {query.length > 0 ? (
+            <InputGroupAddon align="inline-end">
+              <button
+                type="button"
+                aria-label={gt("Clear the search")}
+                onClick={() => setQuery("")}
+                className="cursor-pointer rounded p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                <XIcon className="size-3.5" />
+              </button>
+            </InputGroupAddon>
+          ) : null}
+        </InputGroup>
+      </div>
       {environmentIds.map((environmentId) => (
         <EnvironmentDecisions
           key={environmentId}
@@ -90,43 +106,71 @@ function EnvironmentDecisions({
       </p>
     );
   }
+  // By day, then by the card each was made on: a card that decided several things is named once.
+  const groups = groupDecisions(rows, (iso) => dayKey(new Date(iso)));
   return (
-    <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
-      {rows.map(({ entry, card, requirement }) => {
-        const threadId = entry.threadId;
-        return (
-          <li
-            key={`${entry.summaryId}\u0000${entry.decision}`}
-            className="flex items-start gap-3 px-3 py-2"
-          >
-            <button
-              type="button"
-              onClick={() => onOpenCard(card)}
-              className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            >
-              <span className="text-sm font-medium">{entry.decision}</span>
-              {entry.reason.trim().length > 0 ? (
-                <span className="text-xs text-muted-foreground">{entry.reason}</span>
-              ) : null}
-              <span className="truncate text-2xs text-muted-foreground">
-                {requirement === null ? card.title : `${requirement.title} › ${card.title}`}
-                {" · "}
-                {new Date(entry.createdAt).toLocaleDateString()}
-              </span>
-            </button>
-            {threadId === null ? null : (
-              <button
-                type="button"
-                onClick={() => onOpenThread({ environmentId, threadId })}
-                aria-label={gt("Open the thread that decided this")}
-                className="mt-0.5 shrink-0 cursor-pointer rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-              >
-                <MessageSquareIcon className="size-3.5" />
-              </button>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <div className="flex flex-col gap-4">
+      {groups.map((group) => (
+        <section key={group.day} className="flex flex-col gap-1.5">
+          <h3 className="flex items-center gap-1.5 px-0.5 text-xs font-medium text-muted-foreground">
+            <CalendarDaysIcon aria-hidden className="size-3.5" />
+            {new Date(`${group.day}T12:00:00`).toLocaleDateString()}
+          </h3>
+          <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
+            {group.sources.map(({ card, requirement, rows: made }) => {
+              const threadId =
+                made.find((row) => row.entry.threadId !== null)?.entry.threadId ?? null;
+              return (
+                <div
+                  key={`${card.id}\u0000${made[0]?.entry.summaryId}`}
+                  className="flex flex-col gap-1.5 px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenCard(card)}
+                      className="min-w-0 flex-1 cursor-pointer truncate text-left text-2xs text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:underline"
+                    >
+                      {requirement === null ? card.title : `${requirement.title} › ${card.title}`}
+                    </button>
+                    {threadId === null ? null : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenThread({ environmentId, threadId })}
+                        aria-label={gt("Open the thread that decided this")}
+                        className="shrink-0 cursor-pointer rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                      >
+                        <MessageSquareIcon className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <ul className="flex flex-col gap-1.5">
+                    {made.map(({ entry }) => (
+                      <li
+                        key={`${entry.summaryId}\u0000${entry.decision}`}
+                        className="flex items-start gap-2"
+                      >
+                        <SignpostIcon
+                          aria-hidden
+                          className="mt-0.5 size-3.5 shrink-0 text-primary"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium">{entry.decision}</span>
+                          {entry.reason.trim().length > 0 ? (
+                            <span className="block text-xs text-muted-foreground">
+                              {entry.reason}
+                            </span>
+                          ) : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+    </div>
   );
 }

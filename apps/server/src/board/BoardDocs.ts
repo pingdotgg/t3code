@@ -76,6 +76,8 @@ export function tasksInOrder<T extends DocCard>(cards: ReadonlyArray<T>, require
     .filter(
       (card) => card.parentCardId === requirementId && card.archivedAt === null && !card.draft,
     )
+    // The board lists newest first; turned around, tasks planned together keep their plan order.
+    .toReversed()
     .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
   const ids = new Set(tasks.map((task) => task.id));
   const placed = new Set<string>();

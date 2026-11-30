@@ -119,6 +119,13 @@ it("orders a requirement's tasks by what they wait on", () => {
     BoardDocs.tasksInOrder([later, first], "card:req").map((task) => task.title),
     ["first", "later"],
   );
+  // Planned together, so one time: the board lists them newest first, and the plan order holds.
+  const a = card("a", { parentCardId: id("req") });
+  const b = card("b", { parentCardId: id("req") });
+  assert.deepStrictEqual(
+    BoardDocs.tasksInOrder([b, a], "card:req").map((task) => task.title),
+    ["a", "b"],
+  );
 });
 
 it("files weeks under their Monday and reports what each finished", () => {
@@ -144,6 +151,7 @@ it("files weeks under their Monday and reports what each finished", () => {
       startedAt: null,
       originCardId: null,
       addedByAgent: false,
+      steps: [],
       ...fields,
     }) as BoardCard;
   const report = boardWeeklyReport({

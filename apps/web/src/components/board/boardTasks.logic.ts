@@ -4,6 +4,7 @@ import {
   type BoardDecision,
   type BoardDecisionEntry,
   boardTaskPrompt,
+  type BoardTaskStep,
 } from "@t3tools/contracts";
 
 import { daysUntil } from "./board.logic";
@@ -41,9 +42,17 @@ export function tasksOf<T extends Pick<BoardCard, "parentCardId" | "archivedAt" 
   cards: ReadonlyArray<T>,
   parentId: BoardCardId,
 ): Array<T> {
-  return cards
-    .filter((card) => card.parentCardId === parentId && card.archivedAt === null)
-    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return inPlanOrder(
+    cards.filter((card) => card.parentCardId === parentId && card.archivedAt === null),
+  );
+}
+
+/**
+ * Oldest first. Tasks planned together share one time, and the board lists newest first, so
+ * the list is turned around before sorting to keep them in the order they were planned.
+ */
+function inPlanOrder<T extends Pick<BoardCard, "createdAt">>(cards: ReadonlyArray<T>): Array<T> {
+  return cards.toReversed().toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export interface RequirementProgress {
@@ -294,6 +303,32 @@ export function taskPrompt(
   );
 }
 
+/** How far an agent is through its steps for a task, and the step it is on; null without steps. */
+export function stepProgress(steps: ReadonlyArray<BoardTaskStep>): {
+  readonly done: number;
+  readonly total: number;
+  readonly current: string | null;
+} | null {
+  if (steps.length === 0) return null;
+  return {
+    done: steps.filter((step) => step.status === "done").length,
+    total: steps.length,
+    current: steps.find((step) => step.status === "running")?.text ?? null,
+  };
+}
+
+/**
+ * The task a requirement's list opens with: the one the user last opened (or none, once they
+ * closed it), else the first under way.
+ */
+export function expandedTaskOf(
+  tasks: ReadonlyArray<Pick<BoardCard, "id" | "column">>,
+  chosen: string | null | undefined,
+): string | null {
+  if (chosen !== undefined) return chosen;
+  return tasks.find((task) => task.column === "doing")?.id ?? null;
+}
+
 /** "Decision — reason" per line; a line without a dash is a decision with no reason given. */
 export function parseDecisionLines(text: string): Array<BoardDecision> {
   return text
@@ -316,6 +351,39 @@ export interface DecisionRow<T> {
   readonly entry: BoardDecisionEntry;
   readonly card: T;
   readonly requirement: T | null;
+}
+
+/**
+ * Decisions by the day they were made, and within a day by the card they were made on, so a card
+ * that decided several things is named once. Keeps the rows' order.
+ */
+export function groupDecisions<T extends Pick<BoardCard, "id">>(
+  rows: ReadonlyArray<DecisionRow<T>>,
+  dayOf: (iso: string) => string,
+): Array<{
+  readonly day: string;
+  readonly sources: Array<{
+    readonly card: T;
+    readonly requirement: T | null;
+    readonly rows: Array<DecisionRow<T>>;
+  }>;
+}> {
+  const days: Array<{
+    day: string;
+    sources: Array<{ card: T; requirement: T | null; rows: Array<DecisionRow<T>> }>;
+  }> = [];
+  for (const row of rows) {
+    const day = dayOf(row.entry.createdAt);
+    let group = days.at(-1);
+    if (group === undefined || group.day !== day) {
+      group = { day, sources: [] };
+      days.push(group);
+    }
+    const source = group.sources.at(-1);
+    if (source !== undefined && source.card.id === row.card.id) source.rows.push(row);
+    else group.sources.push({ card: row.card, requirement: row.requirement, rows: [row] });
+  }
+  return days;
 }
 
 /**
@@ -431,6 +499,7 @@ export function draftPlans<
       isNew: requirement.draft,
       tasks: drafts
         .filter((task) => same(task, requirement) && task.parentCardId === requirement.id)
+        .toReversed()
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
     }))
     .filter((plan) => plan.tasks.length > 0 || plan.isNew)

@@ -43,7 +43,16 @@ import { THREAD_CONTEXT_DROP_EVENT, threadContextDropTargetProps } from "../chat
 import type { ThreadContextDropRef } from "../chat/threadContextDrop.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import {
   BOARD_COLUMN_ORDER,
   columnOrderAfterDrop,
@@ -64,7 +73,7 @@ import { BoardSuggestions } from "./BoardSuggestions";
 import { BoardTodayView } from "./BoardTodayView";
 import { tasksOf } from "./boardTasks.logic";
 import { dropThreadsOnBoardColumn } from "./boardThreadDrop";
-import { cardKeyString, sameCardKey, useBoardUiStore } from "./boardUiStore";
+import { boardPathKey, cardKeyString, sameCardKey, useBoardUiStore } from "./boardUiStore";
 import { BOARD_COLUMN_DOT, useBoardColumnLabels } from "./useBoardColumnLabels";
 
 const projectKey = (environmentId: string, projectId: string) => `${environmentId}:${projectId}`;
@@ -154,9 +163,12 @@ function ColumnDropArea({
  */
 export function BoardView({
   layout,
+  thread = null,
   onOpenThread,
 }: {
   readonly layout: "page" | "panel";
+  /** The thread a panel sits beside: its open card is its own, starting on the thread's card. */
+  readonly thread?: ScopedThreadRef | null;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
@@ -372,29 +384,57 @@ export function BoardView({
     );
   };
 
-  const openCard = ui.openCard
-    ? (board.cards.find((card) =>
-        sameCardKey(ui.openCard, { environmentId: card.environmentId, cardId: card.id }),
-      ) ?? null)
-    : null;
-  const openCardView = (card: EnvironmentBoardCard) =>
-    ui.openCardDetail({ environmentId: card.environmentId, cardId: card.id });
+  const keyOf = (card: EnvironmentBoardCard) => ({
+    environmentId: card.environmentId,
+    cardId: card.id,
+  });
+  const pathKey = boardPathKey(layout === "panel" ? thread : null);
+  // A thread's panel opens on the card the thread works on, until the user opens another or
+  // goes back to the board.
+  const threadCard =
+    layout === "panel" && thread !== null
+      ? board.cards.find(
+          (card) =>
+            card.environmentId === thread.environmentId &&
+            card.archivedAt === null &&
+            card.threadIds.includes(thread.threadId),
+        )
+      : undefined;
+  const fallbackPath = threadCard === undefined ? [] : [keyOf(threadCard)];
+  // The cards opened one from another; one deleted since drops out, so back skips it.
+  const cardPath = (ui.cardPaths[pathKey] ?? fallbackPath).flatMap((key) => {
+    const found = board.cards.find((card) => sameCardKey(key, keyOf(card)));
+    return found === undefined ? [] : [found];
+  });
+  const openCard = cardPath.at(-1) ?? null;
+  const previousCard = cardPath.at(-2) ?? null;
+  const openCardView = (card: EnvironmentBoardCard) => ui.openCardDetail(pathKey, keyOf(card));
 
   const detail = openCard ? (
     <BoardCardDetail
-      key={cardKeyString({ environmentId: openCard.environmentId, cardId: openCard.id })}
+      key={cardKeyString(keyOf(openCard))}
       card={openCard}
       projects={projects}
-      closeLabel={layout === "panel" ? "back" : "close"}
-      onClose={() => ui.openCardDetail(null)}
-      onOpenCard={openCardView}
+      // The page's drawer closes at its first card; the panel goes back to the board from it.
+      backTo={
+        previousCard !== null
+          ? previousCard.title
+          : layout === "panel"
+            ? gt("Board", { $context: "go back to the board from a card" })
+            : null
+      }
+      onBack={() =>
+        ui.backFromCard(
+          pathKey,
+          (key) => board.cards.some((card) => sameCardKey(key, keyOf(card))),
+          fallbackPath,
+        )
+      }
+      onClose={layout === "page" ? () => ui.openCardDetail(pathKey, null) : null}
+      onOpenCard={(card) => ui.followCard(pathKey, keyOf(card), fallbackPath)}
       onOpenThread={onOpenThread}
     />
   ) : null;
-
-  if (layout === "panel" && detail) {
-    return <div className="flex h-full min-h-0 flex-col">{detail}</div>;
-  }
 
   const viewTabs = (
     <div
@@ -417,7 +457,9 @@ export function BoardView({
           )}
         >
           {entry === "today"
-            ? gt("Today", { $context: "board tab with today's work" })
+            ? gt("Overview", {
+                $context: "board tab with today's work, agents at work and how requirements stand",
+              })
             : entry === "board"
               ? gt("Board", { $context: "board tab with the columns" })
               : entry === "timeline"
@@ -497,52 +539,64 @@ export function BoardView({
               <MoreHorizontalIcon />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuCheckboxItem
-                checked={board.autoFlow}
-                onCheckedChange={(checked) => {
-                  for (const environmentId of board.environmentIds) {
-                    void mutateBoard(
-                      environmentId,
-                      { type: "board.setAutoFlow", enabled: checked },
-                      gt("Could not update the board"),
-                    );
-                  }
-                }}
-              >
-                {gt("Move cards with their threads")}
-              </MenuCheckboxItem>
-              <MenuCheckboxItem
-                checked={board.briefEnabled}
-                onCheckedChange={(checked) => {
-                  for (const environmentId of board.environmentIds) {
-                    void mutateBoard(
-                      environmentId,
-                      { type: "board.setBrief", enabled: checked },
-                      gt("Could not update the board"),
-                    );
-                  }
-                }}
-              >
-                {gt("Let AI order today's list")}
-              </MenuCheckboxItem>
-              {board.briefEnabled ? (
-                <MenuItem onClick={() => setBriefTimeOpen(true)}>
-                  <AlarmClockIcon />
-                  {gt("Brief written daily at {time}…", { time: board.briefTime ?? "08:30" })}
-                </MenuItem>
-              ) : null}
+              <MenuGroup>
+                <MenuGroupLabel>
+                  {gt("Automation", { $context: "board options group" })}
+                </MenuGroupLabel>
+                <MenuCheckboxItem
+                  checked={board.autoFlow}
+                  onCheckedChange={(checked) => {
+                    for (const environmentId of board.environmentIds) {
+                      void mutateBoard(
+                        environmentId,
+                        { type: "board.setAutoFlow", enabled: checked },
+                        gt("Could not update the board"),
+                      );
+                    }
+                  }}
+                >
+                  {gt("Move cards with their threads")}
+                </MenuCheckboxItem>
+                <MenuCheckboxItem
+                  checked={board.briefEnabled}
+                  onCheckedChange={(checked) => {
+                    for (const environmentId of board.environmentIds) {
+                      void mutateBoard(
+                        environmentId,
+                        { type: "board.setBrief", enabled: checked },
+                        gt("Could not update the board"),
+                      );
+                    }
+                  }}
+                >
+                  {gt("Let AI order today's list")}
+                </MenuCheckboxItem>
+                {board.briefEnabled ? (
+                  <MenuItem onClick={() => setBriefTimeOpen(true)}>
+                    <AlarmClockIcon />
+                    {gt("Brief written daily at {time}…", { time: board.briefTime ?? "08:30" })}
+                  </MenuItem>
+                ) : null}
+              </MenuGroup>
               {primaryDocsEnvironment === null ? null : (
-                <MenuItem onClick={() => setModulesOpen(true)}>
-                  <ShapesIcon />
-                  {gt("Modules…")}
-                </MenuItem>
+                <>
+                  <MenuSeparator />
+                  <MenuGroup>
+                    <MenuGroupLabel>
+                      {gt("Modules and documents", { $context: "board options group" })}
+                    </MenuGroupLabel>
+                    <MenuItem onClick={() => setModulesOpen(true)}>
+                      <ShapesIcon />
+                      {gt("Modules…")}
+                    </MenuItem>
+                    <MenuItem onClick={() => setDocsOpen(true)}>
+                      <BookOpenIcon />
+                      {gt("Document library…")}
+                    </MenuItem>
+                  </MenuGroup>
+                </>
               )}
-              {primaryDocsEnvironment === null ? null : (
-                <MenuItem onClick={() => setDocsOpen(true)}>
-                  <BookOpenIcon />
-                  {gt("Document library…")}
-                </MenuItem>
-              )}
+              <MenuSeparator />
               <MenuItem onClick={() => ui.setShowArchive(!ui.showArchive)}>
                 <ArchiveIcon />
                 {ui.showArchive
@@ -613,7 +667,14 @@ export function BoardView({
           projectName={projectNameOf(card)}
           today={today}
           onOpen={() => openCardView(card)}
-          onOpenTask={openCardView}
+          // A task opens in its requirement's list, so it is seen with the work around it.
+          onOpenTask={(task) => {
+            ui.setExpandedTask(
+              cardKeyString({ environmentId: card.environmentId, cardId: card.id }),
+              task.id,
+            );
+            openCardView(card);
+          }}
           onOpenThread={onOpenThread}
         />
       </DraggableCard>
@@ -624,11 +685,16 @@ export function BoardView({
     <div className="flex min-w-0 items-center gap-1.5 px-0.5 text-xs font-medium whitespace-nowrap">
       <span aria-hidden className={cn("size-2 shrink-0 rounded-full", BOARD_COLUMN_DOT[column])} />
       {columnLabels[column]}
-      <span className="truncate font-normal text-muted-foreground tabular-nums">
+      <span className="rounded-full bg-secondary px-1.5 text-2xs font-normal text-muted-foreground tabular-nums">
         {column === "done" && !ui.showOlderDone
-          ? gt("last 7 days · {count}", { count: recentDone.length })
+          ? recentDone.length
           : (columns.get(column) ?? []).length}
       </span>
+      {column === "done" && !ui.showOlderDone ? (
+        <span className="truncate text-2xs font-normal text-muted-foreground/70">
+          {gt("last 7 days", { $context: "the done column shows only recent cards" })}
+        </span>
+      ) : null}
     </div>
   );
 
@@ -653,7 +719,15 @@ export function BoardView({
 
   const emptyHint = (column: BoardColumn) =>
     (columns.get(column) ?? []).length === 0 && !(column === "todo" && suggestions.length > 0) ? (
-      <p className="px-1 py-2 text-2xs text-muted-foreground/70">{gt("Drop cards here")}</p>
+      <p className="px-1 py-2 text-2xs text-muted-foreground/70">
+        {column === "todo"
+          ? gt("Nothing to do yet")
+          : column === "doing"
+            ? gt("Nothing in progress")
+            : column === "review"
+              ? gt("Nothing waits for a check")
+              : gt("Nothing finished in the last 7 days")}
+      </p>
     ) : null;
 
   const archiveView = (
@@ -817,19 +891,28 @@ export function BoardView({
           ) : null}
         </div>
       ) : (
-        <div className="flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto p-3">
-          {viewTabs}
-          {toolbar}
-          {planDrafts}
-          {view === "board" || ui.showArchive ? (
-            <>
-              {calendar}
-              {quickAdd}
-              {dayFilter}
-            </>
-          ) : null}
-          {body}
-        </div>
+        <>
+          {/* Kept underneath an open card, so back finds the tab, filters and scroll as left. */}
+          <div
+            className={cn(
+              "flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto p-3",
+              detail && "hidden",
+            )}
+          >
+            {viewTabs}
+            {toolbar}
+            {planDrafts}
+            {view === "board" || ui.showArchive ? (
+              <>
+                {calendar}
+                {quickAdd}
+                {dayFilter}
+              </>
+            ) : null}
+            {body}
+          </div>
+          {detail ? <div className="flex h-full min-h-0 flex-col">{detail}</div> : null}
+        </>
       )}
       {briefTimeOpen ? (
         <BriefTimeDialog

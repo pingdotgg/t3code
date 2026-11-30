@@ -6,6 +6,8 @@ import {
   applyBrief,
   briefHint,
   draftPlans,
+  expandedTaskOf,
+  groupDecisions,
   joinDocPath,
   lastSevenDays,
   matchDecisions,
@@ -13,8 +15,10 @@ import {
   parseDecisionLines,
   planToday,
   requirementProgress,
+  stepProgress,
   taskPrompt,
   taskState,
+  tasksOf,
   upcomingDue,
 } from "./boardTasks.logic";
 
@@ -52,6 +56,7 @@ const card = (name: string, fields: Partial<BoardCard> = {}): Card => ({
   moduleId: null,
   originCardId: null,
   addedByAgent: false,
+  steps: [],
   ...fields,
 });
 
@@ -200,6 +205,7 @@ describe("handing work over", () => {
         "Embed it in checkout.",
         "Done when:\n- [ ] Errors show inline",
         "Finished before this:\n- Design doc: Use the hosted element",
+        "If you have the board_set_steps tool, list your steps for this task with it before you start, and call it again as you go: mark the step you are on running and finished ones done, and add steps when more work turns up (a send-back, or something the user asks for). Work that should be delivered on its own is not a step: add it to the requirement with board_add_task.",
         "When this task is done, call board_complete_task with a summary of what you did and decided.",
       ].join("\n\n"),
     );
@@ -254,6 +260,48 @@ describe("decisions", () => {
     const [first] = matchDecisions(entries, cards, "payments hosted");
     expect([first?.card.id, first?.requirement?.id]).toEqual([design.id, pay.id]);
     expect(matchDecisions(entries, cards, "refund")).toEqual([]);
+  });
+
+  it("groups decisions by day, naming each card once for the decisions in a row on it", () => {
+    const form = card("Form");
+    const api = card("Api");
+    const row = (on: typeof form, decision: string, createdAt: string) => ({
+      entry: {
+        summaryId: `summary:${decision}`,
+        cardId: on.id,
+        threadId: null,
+        author: "agent" as const,
+        decision,
+        reason: "",
+        createdAt,
+      },
+      card: on,
+      requirement: null,
+    });
+    const groups = groupDecisions(
+      [
+        row(form, "Hosted element", "2026-11-30T10:00:00.000Z"),
+        row(form, "Inline errors", "2026-11-30T09:00:00.000Z"),
+        row(api, "Cursor paging", "2026-11-30T08:00:00.000Z"),
+        row(form, "No retries", "2026-11-29T08:00:00.000Z"),
+      ],
+      (iso) => iso.slice(0, 10),
+    );
+    expect(
+      groups.map((group) => [
+        group.day,
+        group.sources.map((source) => [source.card.title, source.rows.length]),
+      ]),
+    ).toEqual([
+      [
+        "2026-11-30",
+        [
+          ["Form", 2],
+          ["Api", 1],
+        ],
+      ],
+      ["2026-11-29", [["Form", 1]]],
+    ]);
   });
 });
 
@@ -316,6 +364,44 @@ describe("proposed plans", () => {
     ).toEqual([
       ["fresh", true, ["step"]],
       ["lone", false, ["split"]],
+    ]);
+  });
+});
+
+describe("a task's steps", () => {
+  it("counts the agent's steps and names the one it is on", () => {
+    expect(stepProgress([])).toBeNull();
+    expect(
+      stepProgress([
+        { text: "Read the page", status: "done" },
+        { text: "Embed the form", status: "running" },
+        { text: "Run tests", status: "pending" },
+      ]),
+    ).toEqual({ done: 1, total: 3, current: "Embed the form" });
+  });
+
+  it("opens the task under way until the user picks one or closes it", () => {
+    const tasks = [card("a", { column: "done" }), card("b", { column: "doing" })];
+    expect(expandedTaskOf(tasks, undefined)).toBe(tasks[1]?.id);
+    expect(expandedTaskOf(tasks, tasks[0]?.id)).toBe(tasks[0]?.id);
+    expect(expandedTaskOf(tasks, null)).toBeNull();
+    expect(expandedTaskOf([card("c")], undefined)).toBeNull();
+  });
+});
+
+describe("plan order", () => {
+  it("keeps tasks planned together in the order they were planned", () => {
+    const at = "2026-11-30T03:00:00.000Z";
+    // The board lists newest first: the second of a batch comes before the first.
+    const listed = [
+      card("then", { parentCardId: id("req"), createdAt: at }),
+      card("first", { parentCardId: id("req"), createdAt: at }),
+      card("older", { parentCardId: id("req"), createdAt: "2026-11-29T00:00:00.000Z" }),
+    ];
+    expect(tasksOf(listed, id("req")).map((task) => task.title)).toEqual([
+      "older",
+      "first",
+      "then",
     ]);
   });
 });

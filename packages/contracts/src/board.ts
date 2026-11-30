@@ -70,6 +70,17 @@ export const BoardCardAcceptance = Schema.String.check(Schema.isMaxLength(10_000
 const MAX_BLOCKERS = 50;
 
 /**
+ * One step of the agent's own plan for a task, kept on the task so the board shows how far the
+ * work is. Steps are not cards: they are not started, waited on or summarized on their own.
+ */
+export const BoardTaskStep = Schema.Struct({
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  status: Schema.Literals(["pending", "running", "done"]),
+});
+export type BoardTaskStep = typeof BoardTaskStep.Type;
+export const MAX_TASK_STEPS = 30;
+
+/**
  * A note on the board. Threads are optional attachments; a thread sits on at most one card.
  *
  * Cards nest one level: a requirement is a top-level card with tasks under it (`parentCardId`).
@@ -133,6 +144,8 @@ export const BoardCard = Schema.Struct({
   ),
   /** An agent added it; until it is started, the user can take it back. */
   addedByAgent: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /** The agent's steps for this task, in order, as it last reported them. */
+  steps: Schema.Array(BoardTaskStep).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 export type BoardCard = typeof BoardCard.Type;
 
@@ -503,6 +516,9 @@ export function boardTaskPrompt(
     );
   }
   if (requirement !== null) {
+    parts.push(
+      "If you have the board_set_steps tool, list your steps for this task with it before you start, and call it again as you go: mark the step you are on running and finished ones done, and add steps when more work turns up (a send-back, or something the user asks for). Work that should be delivered on its own is not a step: add it to the requirement with board_add_task.",
+    );
     parts.push(
       options.commitFirst === true
         ? "When this task is done, commit your changes on this branch (the tasks after it start from it), then call board_complete_task with a summary of what you did and decided."

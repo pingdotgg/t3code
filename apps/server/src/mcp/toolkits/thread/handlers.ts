@@ -169,21 +169,27 @@ const refuseSideChat = Effect.fn("mcp.boardRefuseSideChat")(function* (
 /** A requirement's tasks that can start now, in plan order. */
 function readyTasks(cards: ReadonlyArray<BoardCard>, requirementId: BoardCardId) {
   const byId = new Map(cards.map((card) => [card.id, card]));
-  return cards
-    .filter(
-      (card) =>
-        card.parentCardId === requirementId &&
-        card.archivedAt === null &&
-        !card.draft &&
-        card.column === "todo" &&
-        card.threadIds.length === 0 &&
-        card.blockedBy.every((id) => {
-          const blocker = byId.get(id);
-          return blocker === undefined || blocker.archivedAt !== null || blocker.column === "done";
-        }),
-    )
-    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .map((card) => ({ cardId: card.id, title: card.title, executor: card.executor }));
+  return (
+    cards
+      .filter(
+        (card) =>
+          card.parentCardId === requirementId &&
+          card.archivedAt === null &&
+          !card.draft &&
+          card.column === "todo" &&
+          card.threadIds.length === 0 &&
+          card.blockedBy.every((id) => {
+            const blocker = byId.get(id);
+            return (
+              blocker === undefined || blocker.archivedAt !== null || blocker.column === "done"
+            );
+          }),
+      )
+      // The board lists newest first; turned around, tasks planned together keep their plan order.
+      .toReversed()
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((card) => ({ cardId: card.id, title: card.title, executor: card.executor }))
+  );
 }
 
 const required = <A>(value: A | undefined, name: string) =>
@@ -860,6 +866,39 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const brief = yield* board.taskPrompt(cardId).pipe(Effect.mapError(boardFailure));
         const title = cards.find((card) => card.id === cardId)?.title ?? "";
         return { cardId, title, brief };
+      }),
+  ),
+  board_set_steps: McpToolAccess.writesThreads(
+    () => [undefined],
+    (input) =>
+      Effect.gen(function* () {
+        const { threadId, board } = yield* boardThread("board_set_steps");
+        yield* refuseSideChat(threadId, "board_set_steps");
+        const card =
+          input.cardId === undefined
+            ? yield* board.cardForThread(threadId).pipe(Effect.mapError(boardFailure))
+            : null;
+        const cardId = input.cardId ?? card?.id ?? null;
+        if (cardId === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "This thread is on no board card; pass `cardId`.",
+          });
+        }
+        // Only the task this thread works on: steps are its own account of its work.
+        if (card === null) {
+          const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+          if (!cards.some((entry) => entry.id === cardId && entry.threadIds.includes(threadId))) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Set steps on the task this thread works on.",
+            });
+          }
+        }
+        const steps = yield* board
+          .setSteps(cardId, input.steps)
+          .pipe(Effect.mapError(boardFailure));
+        return { cardId, steps };
       }),
   ),
   board_complete_task: McpToolAccess.writesThreads(

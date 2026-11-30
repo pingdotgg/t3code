@@ -7,7 +7,8 @@ import { cn } from "../../lib/utils";
 import { projectIconColorClassName } from "../../projectIconColors";
 import { deriveProjectIdentity } from "../../projectIdentity";
 import type { EnvironmentBoardCard } from "../../state/board";
-import { checklistProgress, daysUntil, dueState } from "./board.logic";
+import { checklistProgress } from "./board.logic";
+import { DueChip, ExecutorIcon, ProgressBar, StepDots } from "./boardMarks";
 import { requirementProgress, type TaskState, taskState } from "./boardTasks.logic";
 import { BoardThreadRow } from "./BoardThreadRow";
 
@@ -33,19 +34,7 @@ export function TaskStateMark({ state }: { readonly state: TaskState }) {
 }
 
 /** Most tasks a card face lists; the rest are in the card. */
-const MAX_TASK_ROWS = 6;
-
-function useDueLabel() {
-  const gt = useGT();
-  return (dueDate: string, today: string) => {
-    const days = daysUntil(dueDate, today);
-    if (days === 0) return gt("Today", { $context: "due date label" });
-    if (days === 1) return gt("Tomorrow", { $context: "due date label" });
-    if (days < 0) return gt("{count} days overdue", { count: -days });
-    const [, month, day] = dueDate.split("-");
-    return gt("{month}/{day}", { month: Number(month), day: Number(day) });
-  };
-}
+const MAX_TASK_ROWS = 2;
 
 export function ProjectDot({ name, className }: { name: string | null; className?: string }) {
   return (
@@ -84,13 +73,22 @@ export function BoardCardItem({
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
-  const dueLabel = useDueLabel();
-  const due = dueState(card, today);
   const progress = checklistProgress(card.details);
   const hasDetails = card.details.trim().length > 0;
   const done = card.column === "done";
   const taskById = new Map(tasks.map((task) => [task.id, task]));
   const taskProgress = tasks.length > 0 ? requirementProgress(tasks, taskById) : null;
+  // The face shows what matters now: work under way and the user's own ready tasks first, then
+  // what can start, then what waits. Finished tasks are in the bar.
+  const rank = { doing: 0, ready: 1, waiting: 2, done: 3 } as const;
+  const shownTasks = tasks
+    .filter((task) => taskState(task, taskById) !== "done")
+    .toSorted(
+      (a, b) =>
+        rank[taskState(a, taskById)] - rank[taskState(b, taskById)] ||
+        Number(b.executor === "human") - Number(a.executor === "human"),
+    )
+    .slice(0, MAX_TASK_ROWS);
   return (
     <div
       role="button"
@@ -129,20 +127,13 @@ export function BoardCardItem({
       </div>
       {card.dueDate !== null || projectName !== null || progress !== null ? (
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-          {card.dueDate !== null ? (
-            <span
-              className={cn(
-                "rounded px-1.5 tabular-nums",
-                due === "overdue"
-                  ? "bg-destructive/12 text-destructive-foreground"
-                  : due === "today"
-                    ? "bg-warning/14 text-warning-foreground"
-                    : "bg-secondary",
-              )}
-            >
-              {done ? card.dueDate.slice(5).replace("-", "/") : dueLabel(card.dueDate, today)}
+          {card.dueDate === null ? null : done ? (
+            <span className="rounded bg-secondary px-1.5 tabular-nums">
+              {card.dueDate.slice(5).replace("-", "/")}
             </span>
-          ) : null}
+          ) : (
+            <DueChip dueDate={card.dueDate} today={today} />
+          )}
           {projectName !== null ? (
             <span className="flex min-w-0 items-center gap-1">
               <ProjectDot name={projectName} />
@@ -163,19 +154,12 @@ export function BoardCardItem({
       ) : null}
       {taskProgress !== null ? (
         <div className="flex flex-col gap-1">
-          <span className="flex h-1 gap-px overflow-hidden rounded-full bg-secondary">
-            <span className="bg-success" style={{ flexGrow: taskProgress.done, flexBasis: 0 }} />
-            <span className="bg-info" style={{ flexGrow: taskProgress.doing, flexBasis: 0 }} />
-            <span
-              style={{
-                flexGrow: taskProgress.total - taskProgress.done - taskProgress.doing,
-                flexBasis: 0,
-              }}
-            />
+          <span className="flex items-center">
+            <ProgressBar progress={taskProgress} />
           </span>
           {done ? null : (
             <div className="flex flex-col">
-              {tasks.slice(0, MAX_TASK_ROWS).map((task) => {
+              {shownTasks.map((task) => {
                 const state = taskState(task, taskById);
                 return (
                   <button
@@ -200,21 +184,14 @@ export function BoardCardItem({
                     >
                       {task.title}
                     </span>
-                    {task.executor === "human" && state !== "done" ? (
-                      <span className="rounded bg-warning/14 px-1 text-2xs text-warning-foreground">
-                        {gt("You", { $context: "a task the user does themselves" })}
-                      </span>
-                    ) : state === "ready" ? (
-                      <span className="text-2xs text-info-foreground">
-                        {gt("Ready", { $context: "a task that can start" })}
-                      </span>
-                    ) : null}
+                    {state === "doing" ? <StepDots steps={task.steps} /> : null}
+                    <ExecutorIcon executor={task.executor} />
                   </button>
                 );
               })}
-              {tasks.length > MAX_TASK_ROWS ? (
+              {shownTasks.length > 0 && tasks.length > shownTasks.length ? (
                 <span className="pl-4.5 text-2xs text-muted-foreground">
-                  {gt("{count} more", { count: tasks.length - MAX_TASK_ROWS })}
+                  {gt("All {count} tasks", { count: tasks.length })}
                 </span>
               ) : null}
             </div>

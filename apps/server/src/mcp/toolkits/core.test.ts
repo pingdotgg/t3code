@@ -309,6 +309,7 @@ const boardCard = (id: string, fields: Partial<BoardCard> = {}): BoardCard => ({
   moduleId: null,
   originCardId: null,
   addedByAgent: false,
+  steps: [],
   ...fields,
 });
 
@@ -418,6 +419,18 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
       ),
     ).toMatchObject({ code: "invalid_request" });
 
+    // Steps land on the thread's card; the board keeps whatever the service returns.
+    const steps = [
+      { text: "Read the form", status: "done" },
+      { text: "Wire the button", status: "running" },
+    ];
+    const stepped = yield* call("board_set_steps", { steps });
+    expect(stepped.structuredContent).toEqual({ cardId: "card:design", steps });
+    // Another task's steps are not this thread's to report.
+    expect(
+      declaredFailure(yield* call("board_set_steps", { cardId: "card:build", steps })),
+    ).toMatchObject({ code: "invalid_request" });
+
     expect(calls).toEqual([
       {
         addTasks: "card:req",
@@ -465,6 +478,7 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
         },
       },
       { startTask: "card:build", threadId },
+      { setSteps: "card:design", steps },
     ]);
   }).pipe(
     Effect.provide(
@@ -533,6 +547,11 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
                 };
               }),
             taskPrompt: (cardId) => Effect.succeed(`brief for ${cardId}`),
+            setSteps: (cardId, steps) =>
+              Effect.sync(() => {
+                calls.push({ setSteps: cardId, steps });
+                return steps;
+              }),
           }),
         ),
       ),

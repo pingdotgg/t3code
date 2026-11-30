@@ -31,7 +31,7 @@ import {
 import { mutateThreadSideTasks, useThreadSideTasks } from "../../state/threadSideTasks";
 import { mutateBoard, useBoard } from "../../state/board";
 import { BOARD_COLUMN_ORDER, checklistProgress } from "../board/board.logic";
-import { useBoardUiStore } from "../board/boardUiStore";
+import { boardPathKey, useBoardUiStore } from "../board/boardUiStore";
 import { BOARD_COLUMN_DOT, useBoardColumnLabels } from "../board/useBoardColumnLabels";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
@@ -116,7 +116,9 @@ export function ThreadBoardSection({ threadRef }: { readonly threadRef: ScopedTh
   // it starts.
   const found = sameBoard.filter((entry) => entry.originCardId === card.id && entry.addedByAgent);
   const openCard = (cardId: typeof card.id) => {
-    useBoardUiStore.getState().openCardDetail({ environmentId: card.environmentId, cardId });
+    useBoardUiStore
+      .getState()
+      .openCardDetail(boardPathKey(threadRef), { environmentId: card.environmentId, cardId });
     useRightPanelStore.getState().open(threadRef, "board");
   };
   return (

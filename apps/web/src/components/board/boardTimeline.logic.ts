@@ -107,3 +107,35 @@ export function draggedSpan(
   const end = addDays(span.end, days);
   return end >= span.start ? { start: span.start, end } : { start: span.start, end: span.start };
 }
+
+/**
+ * The dates a drag writes. Moving keeps the dates the card has, so one with only a due date keeps
+ * only a due date; pulling an edge sets both, since that draws a span.
+ */
+export function draggedDates(
+  card: Pick<BoardCard, "startDate" | "dueDate">,
+  mode: "move" | "start" | "end",
+  days: number,
+): { readonly startDate?: string; readonly dueDate?: string } | null {
+  const span = planSpan(card);
+  if (span === null) return null;
+  const next = draggedSpan(span, mode, days);
+  if (mode !== "move") return { startDate: next.start, dueDate: next.end };
+  return {
+    ...(card.startDate === null ? {} : { startDate: next.start }),
+    ...(card.dueDate === null ? {} : { dueDate: next.end }),
+  };
+}
+
+/** Whether a task's plan starts before its requirement's start or ends after its due date. */
+export function outsidePlan(
+  task: Pick<BoardCard, "startDate" | "dueDate">,
+  requirement: Pick<BoardCard, "startDate" | "dueDate">,
+): boolean {
+  const span = planSpan(task);
+  if (span === null) return false;
+  return (
+    (requirement.startDate !== null && span.start < requirement.startDate) ||
+    (requirement.dueDate !== null && span.end > requirement.dueDate)
+  );
+}

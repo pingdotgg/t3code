@@ -3,12 +3,24 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { boardWeeklyReport } from "@t3tools/contracts";
-import { CheckIcon, CopyIcon, ListOrderedIcon, PlayIcon, RefreshCwIcon } from "lucide-react";
+import {
+  BotIcon,
+  CheckIcon,
+  ClipboardCheckIcon,
+  CopyIcon,
+  ListOrderedIcon,
+  MessageSquareIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  ReplyIcon,
+  StepForwardIcon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { displayThreadTitle } from "../../lib/threadTitle";
 import { cn } from "../../lib/utils";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import type { EnvironmentBoardCard, EnvironmentBoardModule } from "../../state/board";
@@ -19,7 +31,6 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { dayKey, daysUntil } from "./board.logic";
 import {
-  type RequirementProgress,
   type TodayAction,
   type TodayItem,
   type TodayMemory,
@@ -34,7 +45,14 @@ import {
   upcomingDue,
 } from "./boardTasks.logic";
 import { ProjectDot } from "./BoardCardItem";
-import { BoardThreadRow } from "./BoardThreadRow";
+import {
+  ACTION_ICON,
+  ACTION_TINT,
+  DueChip,
+  ProgressBar,
+  StepDots,
+  WAITING_SWATCH,
+} from "./boardMarks";
 import { weekStart as weekStartOf } from "./boardTimeline.logic";
 import { cardKeyString } from "./boardUiStore";
 import { useStartCardThread } from "./useStartCardThread";
@@ -42,9 +60,6 @@ import { useStartCardThread } from "./useStartCardThread";
 type KeyedCard = EnvironmentBoardCard & { readonly key: string };
 
 const TodayViewSchema = Schema.Literals(["today", "week"]);
-
-/** Tasks waiting on others: an outline only, the same dashed mark as on the card. */
-const WAITING_SWATCH = "border border-dashed border-muted-foreground/60";
 
 const TodayMemorySchema = Schema.NullOr(
   Schema.Struct({
@@ -95,66 +110,6 @@ function Section({
   );
 }
 
-/** A requirement's tasks as one thin bar: done, doing, ready, then waiting. */
-export function ProgressBar({
-  progress,
-  className,
-}: {
-  readonly progress: RequirementProgress;
-  readonly className?: string;
-}) {
-  const gt = useGT();
-  const parts = [
-    {
-      key: "done",
-      count: progress.done,
-      className: "bg-success",
-      label: gt("{count} done", { count: progress.done }),
-    },
-    {
-      key: "doing",
-      count: progress.doing,
-      className: "bg-info",
-      label: gt("{count} in progress", { count: progress.doing }),
-    },
-    {
-      key: "ready",
-      count: progress.ready,
-      className: "bg-info/40",
-      label: gt("{count} ready to start", { count: progress.ready }),
-    },
-    {
-      key: "waiting",
-      count: progress.waiting,
-      className: WAITING_SWATCH,
-      label: gt("{count} waiting on others", { count: progress.waiting }),
-    },
-  ];
-  const shown = parts.filter((part) => part.count > 0);
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="img"
-            aria-label={shown.map((part) => part.label).join(", ")}
-            className={cn("flex h-1.5 min-w-0 flex-1 gap-0.5", className)}
-          />
-        }
-      >
-        {shown.map((part) => (
-          <span
-            key={part.key}
-            className={cn("h-full rounded-full", part.className)}
-            style={{ flexGrow: part.count, flexBasis: 0 }}
-          />
-        ))}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{shown.map((part) => part.label).join(" · ")}</TooltipPopup>
-    </Tooltip>
-  );
-}
-
 /**
  * The board's first page: what to do today. The list on the left is the day's work in order, each
  * with its own button, ticked off as it gets done; agents at work sit under it. Requirements and
@@ -182,6 +137,7 @@ export function BoardTodayView({
   readonly now: Date;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const locale = useLocale();
   const shells = useThreadShells();
   const startCardThread = useStartCardThread();
@@ -296,29 +252,6 @@ export function BoardTodayView({
       dayKey(new Date(card.completedAt)) === today,
   ).length;
 
-  const dueLabel = (dueDate: string) => {
-    const days = daysUntil(dueDate, today);
-    if (days < 0) return gt("{count} days overdue", { count: -days });
-    if (days === 0) return gt("Today", { $context: "due date label" });
-    if (days === 1) return gt("Tomorrow", { $context: "due date label" });
-    const [, month, day] = dueDate.split("-");
-    return gt("{month}/{day}", { month: Number(month), day: Number(day) });
-  };
-
-  const actionTitle = (action: TodayAction, title: string) => {
-    switch (action) {
-      case "review":
-        return gt("Check “{title}”", { title });
-      case "answer":
-        return gt("Answer the question in “{title}”", { title });
-      case "do":
-        return gt("Do “{title}”", { title });
-      case "start":
-        return gt("Start “{title}”", { title });
-      case "continue":
-        return gt("Pick up “{title}”", { title });
-    }
-  };
   const handledLabel = (action: TodayAction, card: EnvironmentBoardCard) => {
     // However it got handled, a finished card reads as done.
     if (card.column === "done") return gt("Done", { $context: "a task the user finished today" });
@@ -397,12 +330,14 @@ export function BoardTodayView({
       case "review":
         return (
           <Button size="xs" variant={variant} onClick={() => act(item)}>
+            <ClipboardCheckIcon />
             {gt("Check")}
           </Button>
         );
       case "answer":
         return (
           <Button size="xs" variant={variant} onClick={() => act(item)}>
+            <ReplyIcon />
             {gt("Answer")}
           </Button>
         );
@@ -422,7 +357,7 @@ export function BoardTodayView({
       case "continue":
         return (
           <Button size="xs" variant={variant} onClick={() => act(item)}>
-            <PlayIcon />
+            <StepForwardIcon />
             {gt("Pick up")}
           </Button>
         );
@@ -471,22 +406,34 @@ export function BoardTodayView({
             {merged.entries.map((entry, index) => {
               const { card } = entry.item;
               const parent = parentOf(card);
-              const reason = reasonText(entry.item);
+              const { reason: why } = entry.item;
+              // A due date shows as its chip; any other reason is a line under the title.
+              const dueDate =
+                why.kind === "overdue" || why.kind === "dueSoon"
+                  ? (card.dueDate ?? parent?.dueDate ?? null)
+                  : null;
+              const reason = dueDate === null ? reasonText(entry.item) : null;
+              const ActionIcon = ACTION_ICON[entry.item.action];
               return (
                 <li
                   key={card.key}
                   className={cn(
-                    "grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2.5 px-2 py-2",
+                    "grid grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] items-center gap-x-2.5 px-2 py-2",
                     index > 0 && "border-t border-primary/12",
                   )}
                 >
                   {entry.handled ? (
-                    <span className="grid size-5 place-items-center rounded-full bg-success text-background">
-                      <CheckIcon className="size-3" strokeWidth={3} />
+                    <span className="grid size-6 place-items-center rounded-lg bg-success/15 text-success">
+                      <CheckIcon className="size-3.5" strokeWidth={3} />
                     </span>
                   ) : (
-                    <span className="grid size-5 place-items-center rounded-full bg-primary text-2xs font-semibold text-primary-foreground tabular-nums">
-                      {index + 1}
+                    <span
+                      className={cn(
+                        "grid size-6 place-items-center rounded-lg",
+                        ACTION_TINT[entry.item.action],
+                      )}
+                    >
+                      <ActionIcon aria-hidden className="size-3.5" />
                     </span>
                   )}
                   <button
@@ -500,7 +447,7 @@ export function BoardTodayView({
                         entry.handled && "font-normal text-muted-foreground line-through",
                       )}
                     >
-                      {actionTitle(entry.item.action, card.title)}
+                      {card.title}
                     </span>
                     {entry.handled ? null : parent !== null || reason !== null ? (
                       <span className="block truncate text-xs text-muted-foreground">
@@ -510,6 +457,11 @@ export function BoardTodayView({
                       </span>
                     ) : null}
                   </button>
+                  {dueDate !== null && !entry.handled ? (
+                    <DueChip dueDate={dueDate} today={today} />
+                  ) : (
+                    <span />
+                  )}
                   {entry.handled ? (
                     <span className="text-xs text-muted-foreground">
                       {handledLabel(entry.item.action, card)}
@@ -562,32 +514,51 @@ export function BoardTodayView({
         <div className="flex flex-col divide-y divide-border rounded-xl border border-border bg-card">
           {running.map((card) => {
             const parent = parentOf(card);
+            const current = card.steps.find((step) => step.status === "running")?.text ?? null;
+            // Each thread at work on the card gets its own way in.
+            const working = card.threadIds.filter(
+              (id) => threadActivityOf(shellByKey.get(`${card.environmentId}|${id}`)) === "working",
+            );
+            const threadIds = working.length > 0 ? working : card.threadIds.slice(0, 1);
             return (
-              <div key={card.key} className="flex min-w-0 flex-col gap-1 px-3 py-2">
+              <div key={card.key} className="flex min-w-0 items-center gap-2.5 px-3 py-2">
+                <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-info/14 text-info-foreground">
+                  <BotIcon aria-hidden className="size-3.5" />
+                </span>
                 <button
                   type="button"
                   onClick={() => onOpenCard(card)}
-                  className="min-w-0 cursor-pointer truncate text-left text-sm font-medium outline-none hover:underline focus-visible:underline"
+                  className="min-w-0 flex-1 cursor-pointer text-left outline-none focus-visible:underline"
                 >
-                  {card.title}
-                  {parent !== null ? (
-                    <span className="font-normal text-muted-foreground"> · {parent.title}</span>
+                  <span className="block truncate text-sm font-medium hover:underline">
+                    {card.title}
+                    {parent !== null ? (
+                      <span className="font-normal text-muted-foreground"> · {parent.title}</span>
+                    ) : null}
+                  </span>
+                  {current !== null ? (
+                    <span className="block truncate text-xs text-info-foreground">
+                      {gt("Now: {step}", { step: current })}
+                    </span>
                   ) : null}
                 </button>
-                {card.threadIds
-                  .filter(
-                    (threadId) =>
-                      threadActivityOf(shellByKey.get(`${card.environmentId}|${threadId}`)) ===
-                      "working",
-                  )
-                  .map((threadId) => (
-                    <BoardThreadRow
-                      key={threadId}
-                      environmentId={card.environmentId}
-                      threadId={threadId}
-                      onOpen={() => onOpenThread(scopeThreadRef(card.environmentId, threadId))}
-                    />
-                  ))}
+                <StepDots steps={card.steps} />
+                {threadIds.map((threadId) => (
+                  <Button
+                    key={threadId}
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("Open thread “{title}”", {
+                      title: displayThreadTitle(
+                        shellByKey.get(`${card.environmentId}|${threadId}`)?.title ?? "",
+                        messages,
+                      ),
+                    })}
+                    onClick={() => onOpenThread(scopeThreadRef(card.environmentId, threadId))}
+                  >
+                    <MessageSquareIcon />
+                  </Button>
+                ))}
               </div>
             );
           })}
@@ -615,7 +586,6 @@ export function BoardTodayView({
                 .map((entry) => [entry.id, entry]),
             );
             const progress = requirementProgress(tasks, byId);
-            const days = card.dueDate === null ? null : daysUntil(card.dueDate, today);
             return (
               <button
                 key={card.key}
@@ -626,16 +596,7 @@ export function BoardTodayView({
                 <span className="flex min-w-0 items-center gap-1.5 text-sm">
                   <ProjectDot name={projectOf(card)?.title ?? null} className="size-2" />
                   <span className="min-w-0 flex-1 truncate font-medium">{card.title}</span>
-                  {card.dueDate !== null ? (
-                    <span
-                      className={cn(
-                        "shrink-0 text-2xs text-muted-foreground tabular-nums",
-                        days !== null && days <= 1 && "text-destructive-foreground",
-                      )}
-                    >
-                      {dueLabel(card.dueDate)}
-                    </span>
-                  ) : null}
+                  {card.dueDate !== null ? <DueChip dueDate={card.dueDate} today={today} /> : null}
                 </span>
                 <span className="flex items-center gap-2">
                   <ProgressBar progress={progress} />
@@ -694,14 +655,7 @@ export function BoardTodayView({
                   className={cn("size-2", days < 0 && "bg-destructive text-destructive")}
                 />
                 <span className="min-w-0 flex-1 truncate">{card.title}</span>
-                <span
-                  className={cn(
-                    "shrink-0 text-xs text-muted-foreground tabular-nums",
-                    days <= 1 && "text-destructive-foreground",
-                  )}
-                >
-                  {dueLabel(card.dueDate ?? today)}
-                </span>
+                <DueChip dueDate={card.dueDate ?? today} today={today} />
               </button>
             );
           })}
@@ -891,16 +845,6 @@ export function BoardTodayView({
               {copied ? gt("Copied") : gt("Copy this week's report")}
             </Button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => setView("week")}
-            className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
-          >
-            <span className="grid size-3.5 place-items-center rounded-full bg-success text-background">
-              <CheckIcon className="size-2.5" strokeWidth={3} />
-            </span>
-            {gt("Done today {count}", { count: doneToday })}
-          </button>
           <div className="flex rounded-lg bg-secondary p-0.5" role="tablist">
             {(["today", "week"] as const).map((entry) => (
               <button
@@ -916,11 +860,36 @@ export function BoardTodayView({
               >
                 {entry === "today"
                   ? gt("Today", { $context: "switch to today's work" })
-                  : gt("This week", { $context: "switch to looking back at the week" })}
+                  : gt("Review", { $context: "switch to looking back at recent work" })}
               </button>
             ))}
           </div>
         </div>
+        {view === "today" ? (
+          // Where the day stands, in three numbers: what waits on the user, what agents are on,
+          // and what got done.
+          <div className="grid grid-cols-3 gap-2">
+            <StatTile
+              icon={<ClipboardCheckIcon />}
+              tint="bg-warning/16 text-warning-foreground"
+              count={leftCount}
+              label={gt("To do today")}
+            />
+            <StatTile
+              icon={<BotIcon />}
+              tint="bg-info/14 text-info-foreground"
+              count={running.length}
+              label={gt("AI at work")}
+            />
+            <StatTile
+              icon={<CheckIcon />}
+              tint="bg-success/15 text-success"
+              count={doneToday}
+              label={gt("Done today", { $context: "count of cards finished today" })}
+              onClick={() => setView("week")}
+            />
+          </div>
+        ) : null}
         {view === "today" ? (
           <div className="grid gap-5 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @3xl:items-start">
             <div className="flex min-w-0 flex-col gap-5">
@@ -940,6 +909,50 @@ export function BoardTodayView({
         )}
       </div>
     </div>
+  );
+}
+
+function StatTile({
+  icon,
+  tint,
+  count,
+  label,
+  onClick,
+}: {
+  readonly icon: ReactNode;
+  readonly tint: string;
+  readonly count: number;
+  readonly label: string;
+  readonly onClick?: () => void;
+}) {
+  const body = (
+    <>
+      <span
+        className={cn("grid size-7 shrink-0 place-items-center rounded-lg [&_svg]:size-4", tint)}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-lg leading-tight font-semibold tabular-nums">{count}</span>
+        <span className="block truncate text-2xs text-muted-foreground">{label}</span>
+      </span>
+    </>
+  );
+  const className =
+    "flex min-w-0 items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2 text-left";
+  return onClick === undefined ? (
+    <div className={className}>{body}</div>
+  ) : (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        className,
+        "cursor-pointer outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+      )}
+    >
+      {body}
+    </button>
   );
 }
 

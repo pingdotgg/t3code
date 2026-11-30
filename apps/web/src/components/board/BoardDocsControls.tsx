@@ -152,7 +152,7 @@ export function BoardDocsDialog({
 }) {
   const gt = useGT();
   const show = useShowOnServer();
-  const [dir, setDir] = useState(docsDir ?? "");
+  const [dir, setDir] = useState("");
   const [saving, setSaving] = useState(false);
   const failure = gt("Could not update the document library");
   const run = async (mutation: Parameters<typeof mutateBoard>[1]) => {
@@ -184,41 +184,51 @@ export function BoardDocsDialog({
             <DialogTitle>{gt("Document library")}</DialogTitle>
             <DialogDescription>
               {gt(
-                "Every requirement, task and finished card is written here as Markdown, so you and other AI clients can read what was done and why. Only the Notes section at the end of a file is kept when it is written again.",
+                "Every requirement, task and finished card is written here as Markdown, so you and other AI clients can read what was done and why.",
               )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
-            <div className="flex flex-col gap-3">
-              <label className="flex flex-col gap-1.5 text-sm">
-                <span className="text-muted-foreground">{gt("Folder")}</span>
+            {/* Where it is now, with what acts on it; where to move it is a field of its own. */}
+            <div className="flex flex-col gap-4 text-sm">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-muted-foreground">{gt("Current folder")}</span>
+                <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border bg-secondary/50 px-2.5 py-1.5">
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                    {docsDir ?? gt("Not set", { $context: "no document folder chosen" })}
+                  </span>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("Open the folder")}
+                    disabled={docsDir === null}
+                    onClick={() => docsDir !== null && void show(environmentId, docsDir, false)}
+                  >
+                    <FolderOpenIcon />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("Copy path")}
+                    disabled={docsDir === null}
+                    onClick={() => docsDir !== null && copyPath(docsDir)}
+                  >
+                    <CopyIcon />
+                  </Button>
+                </div>
+              </div>
+              <label className="flex flex-col gap-1.5">
+                <span className="text-muted-foreground">{gt("Move to")}</span>
                 <Input
                   value={dir}
+                  placeholder={docsDir ?? ""}
                   onChange={(event) => setDir(event.target.value)}
-                  aria-label={gt("Folder")}
+                  aria-label={gt("Move to")}
                 />
               </label>
-              <div className="flex flex-wrap gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={docsDir === null}
-                  onClick={() => docsDir !== null && void show(environmentId, docsDir, false)}
-                >
-                  <FolderOpenIcon />
-                  {gt("Open the folder")}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={docsDir === null}
-                  onClick={() => docsDir !== null && copyPath(docsDir)}
-                >
-                  <CopyIcon />
-                  {gt("Copy path")}
-                </Button>
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   size="sm"
@@ -229,6 +239,9 @@ export function BoardDocsDialog({
                   <RefreshCwIcon />
                   {gt("Write everything again")}
                 </Button>
+                <span className="text-xs text-muted-foreground">
+                  {gt("Only the Notes section at the end of each file is kept.")}
+                </span>
               </div>
             </div>
           </DialogPanel>

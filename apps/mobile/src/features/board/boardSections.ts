@@ -12,7 +12,13 @@ export interface BoardPlanDraft {
 export interface BoardRequirementProgress {
   readonly requirement: BoardCard;
   readonly done: number;
+  /** Under way: in progress or waiting for a check. */
+  readonly doing: number;
+  /** Not started, and nothing it waits on is left. */
+  readonly ready: number;
   readonly total: number;
+  /** Its tasks in plan order, opened from the requirement's row. */
+  readonly tasks: ReadonlyArray<BoardCard>;
 }
 
 /**
@@ -31,9 +37,12 @@ export function boardMobileSections(
   const live = cards.filter((card) => card.archivedAt === null);
   const byId = new Map(live.map((card) => [card.id, card]));
   const onBoard = live.filter((card) => !card.draft);
+  // Tasks planned together share one time, and the board lists newest first: turning the list
+  // around before sorting keeps them in the order they were planned.
   const tasksOf = (id: string, pool: ReadonlyArray<BoardCard>) =>
     pool
       .filter((card) => card.parentCardId === id)
+      .reverse()
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const draftTasks = live.filter((card) => card.draft && card.parentCardId !== null);
   const draftHeads = [
@@ -68,7 +77,10 @@ export function boardMobileSections(
       return {
         requirement,
         done: tasks.filter((task) => task.column === "done").length,
+        doing: tasks.filter((task) => task.column === "doing" || task.column === "review").length,
+        ready: tasks.filter(ready).length,
         total: tasks.length,
+        tasks,
       };
     })
     .sort((a, b) =>
