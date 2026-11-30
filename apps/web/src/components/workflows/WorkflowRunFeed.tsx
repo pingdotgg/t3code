@@ -579,7 +579,7 @@ export function WorkflowRunFeed({
               onPick={pick}
               loose={loose}
               paused={pausedApart}
-              end={ended ? endWord : null}
+              end={ended && (run.status !== "completed" || resultSaysMore) ? endWord : null}
               question={questionOf}
               onOpenThread={onOpenThread}
               openedAtMs={openedAtMs}
@@ -953,9 +953,8 @@ function WorkflowTimeline({
   readonly loose: ReadonlyArray<WorkflowQuestion>;
   /** The run is paused, and not at a step that failed. */
   readonly paused: boolean;
-  /** How the run ended, once it has. */
+  /** The selectable closing row, when the run has a distinct result or did not complete. */
   readonly end: string | null;
-  /** What it ended with, in a few words. */
   /** The question a step waits on a person for, answered right under it. */
   readonly question: (beat: WorkflowBeat) => WorkflowQuestion | null;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
@@ -1004,7 +1003,7 @@ function WorkflowTimeline({
       const itemKey = row.steps[0]?.name ?? key;
       const names = row.steps.map((step) => step.name);
       items.push({
-        key: itemKey,
+        key: `step:${itemKey}`,
         body: (
           <TimelineRow
             tone="done"
@@ -1046,7 +1045,7 @@ function WorkflowTimeline({
       const endMs = Math.max(...row.beats.map((beat) => beat.endMs));
       const first = row.beats[0];
       items.push({
-        key: first?.name ?? "together",
+        key: `step:${first?.name ?? "together"}`,
         branch: true,
         body: (
           <>
@@ -1115,7 +1114,7 @@ function WorkflowTimeline({
     }
     const asked = question(row);
     items.push({
-      key: row.name,
+      key: `step:${row.name}`,
       body: (
         <>
           {beatRow(row)}
@@ -1127,7 +1126,7 @@ function WorkflowTimeline({
   for (const asked of loose) {
     // Keyed like its step's row, which replaces it once the step arrives, so it does not arrive twice.
     items.push({
-      key: asked.name,
+      key: `step:${asked.name}`,
       body: (
         <>
           <TimelineRow
@@ -1163,14 +1162,13 @@ function WorkflowTimeline({
       ),
     });
   }
-  // A finished run needs no closing row: the header says so, and the last step is the end.
-  if (end !== null && !completed) {
+  if (end !== null) {
     const endedMs = Date.parse(node.run.endedAt ?? node.run.updatedAt);
     items.push({
       key: "end",
       body: (
         <TimelineRow
-          tone="ended"
+          tone={completed ? "done" : "ended"}
           enters={endedMs > openedAtMs}
           draw={false}
           name={end}
@@ -1182,7 +1180,7 @@ function WorkflowTimeline({
       ),
     });
   }
-  const live = end === null;
+  const live = node.run.endedAt === null;
   return (
     <nav aria-label={gt("Steps so far")} className="w-full shrink-0 @2xl/feed:w-96">
       <ol>
