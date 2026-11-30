@@ -1055,6 +1055,23 @@ export function isSidebarThreadDone(thread: ThreadStatusInput & SidebarThreadSta
   return resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread);
 }
 
+export const SIDEBAR_STATUS_SHELVES = ["running", "waiting", "limited", "done"] as const;
+export type SidebarStatusShelf = (typeof SIDEBAR_STATUS_SHELVES)[number];
+
+/**
+ * The boring-sidebar status shelf that repeats a thread at the top, if any. A thread
+ * sits on at most one, and each shelf matches the status its row shows.
+ */
+export function resolveSidebarStatusShelf(
+  thread: ThreadStatusInput & SidebarThreadStatusInput,
+): SidebarStatusShelf | null {
+  const status = resolveSidebarRowStatus(thread);
+  if (status === "waiting") return "waiting";
+  if (status === "limited") return "limited";
+  if (threadRuntimeIsActive(thread.runtime)) return "running";
+  return status === "ready" && hasUnseenCompletion(thread) ? "done" : null;
+}
+
 /**
  * Keys the old per-project sidebar saved folder open state under, most
  * specific first, for `resolveProjectExpanded`. Boring folders read and write

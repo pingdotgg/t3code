@@ -48,7 +48,6 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
-  threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -204,6 +203,7 @@ import {
   planSidebarThreadDrop,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
+  resolveSidebarStatusShelf,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -212,7 +212,9 @@ import {
   searchSidebarThreads,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
+  resolveThreadLastVisitedAt,
   shouldNavigateAfterThreadPark,
+  SIDEBAR_STATUS_SHELVES,
   sidebarListItemId,
   sidebarThreadKeyAtY,
   sortInboxThreadsByReturn,
@@ -224,6 +226,7 @@ import {
   useThreadJumpHintsVisible,
   type SidebarListItem,
   type SidebarSection,
+  type SidebarStatusShelf,
 } from "./Sidebar.logic";
 import {
   createSidebarCollisionDetection,
@@ -308,9 +311,9 @@ import {
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
-  SIDEBAR_RUNNING_SHELF_ROW,
   SidebarDragBoundary,
-  SidebarRunningShelfHeader,
+  SidebarStatusShelfHeader,
+  sidebarStatusShelfRow,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
@@ -376,7 +379,8 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
-const RUNNING_SHELF_EXPANDED_KEY = "t3code:sidebar:running-expanded";
+const COLLAPSED_STATUS_SHELVES_KEY = "t3code:sidebar:collapsed-status-shelves";
+const CollapsedStatusShelves = Schema.Array(Schema.Literals(SIDEBAR_STATUS_SHELVES));
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -452,7 +456,7 @@ function resolveDraggedOrders(input: {
   };
 }
 
-/** Keeps each thread's first place, since running threads show in both the Running shelf and their folder. */
+/** Keeps each thread's first place, since status shelf threads show in both the shelf and their folder. */
 function uniqueThreads(threads: readonly EnvironmentThreadShell[]): EnvironmentThreadShell[] {
   const seen = new Set<string>();
   return threads.filter((thread) => {
@@ -531,11 +535,12 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
-  const [runningShelfExpanded, setRunningShelfExpanded] = useLocalStorage(
-    RUNNING_SHELF_EXPANDED_KEY,
-    true,
-    Schema.Boolean,
+  const [collapsedStatusShelves, setCollapsedStatusShelves] = useLocalStorage(
+    COLLAPSED_STATUS_SHELVES_KEY,
+    [],
+    CollapsedStatusShelves,
   );
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -597,16 +602,52 @@ function useSidebarThreads(input: {
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
   const topThreads = [...pinnedThreads, ...activeThreads];
-  // Boring mode repeats running threads in a Running shelf at the top; they stay in their folders too.
-  const runningThreads =
-    folderGroups === null
-      ? EMPTY_THREADS
-      : sortWorkingThreadsBySend(
-          topThreads.filter((thread) => threadRuntimeIsActive(thread.runtime)),
-        );
-  const visibleRunningThreads = runningShelfExpanded
-    ? runningThreads
-    : routeThreadOnly(runningThreads, routeRowThreadKey);
+  // Boring mode repeats threads in status shelves at the top; they stay in their folders too.
+  const shelfByThreadKey = new Map<string, SidebarStatusShelf | null>();
+  if (folderGroups !== null) {
+    for (const thread of topThreads) {
+      const key = threadShellKey(thread);
+      shelfByThreadKey.set(
+        key,
+        resolveSidebarStatusShelf({
+          ...thread,
+          lastVisitedAt: resolveThreadLastVisitedAt(
+            thread.lastVisitedAt,
+            localLastVisitedAtById[key],
+          ),
+        }),
+      );
+    }
+  }
+  // Opening a Done thread marks it read; it stays on Done while open so the shelf does not jump under the click.
+  const [doneRoute, setDoneRoute] = useState({ key: routeRowThreadKey, done: false });
+  const routeIsDone =
+    routeRowThreadKey !== null && shelfByThreadKey.get(routeRowThreadKey) === "done";
+  if (doneRoute.key !== routeRowThreadKey) {
+    setDoneRoute({ key: routeRowThreadKey, done: routeIsDone });
+  } else if (routeIsDone && !doneRoute.done) {
+    setDoneRoute({ key: routeRowThreadKey, done: true });
+  }
+  const shelfOf = (thread: EnvironmentThreadShell) => {
+    const key = threadShellKey(thread);
+    const shelf = shelfByThreadKey.get(key) ?? null;
+    return shelf === null && doneRoute.done && key === routeRowThreadKey ? "done" : shelf;
+  };
+  const statusShelves = SIDEBAR_STATUS_SHELVES.flatMap((shelf) => {
+    const shelfThreads = sortWorkingThreadsBySend(
+      topThreads.filter((thread) => shelfOf(thread) === shelf),
+    );
+    if (shelfThreads.length === 0) return [];
+    const expanded = !collapsedStatusShelves.includes(shelf);
+    return [
+      {
+        shelf,
+        threads: shelfThreads,
+        visibleThreads: expanded ? shelfThreads : routeThreadOnly(shelfThreads, routeRowThreadKey),
+        expanded,
+      },
+    ];
+  });
   // Pinned threads lead their own project's folder instead of a list-wide Pinned section.
   // A closed folder still shows the open thread, and hints at the rest.
   const foldThreads = (threads: readonly EnvironmentThreadShell[], collapsed: boolean) => ({
@@ -671,7 +712,7 @@ function useSidebarThreads(input: {
           };
         });
   const orderedThreads = uniqueThreads([
-    ...visibleRunningThreads,
+    ...statusShelves.flatMap((shelf) => shelf.visibleThreads),
     ...(projectFolders === null
       ? topThreads
       : projectFolders.flatMap((folder) => folder.rowThreads)),
@@ -715,10 +756,13 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
-    runningThreads,
-    visibleRunningThreads,
-    runningShelfExpanded,
-    toggleRunningShelf: () => setRunningShelfExpanded((value) => !value),
+    statusShelves,
+    toggleStatusShelf: (shelf: SidebarStatusShelf) =>
+      setCollapsedStatusShelves((current) =>
+        current.includes(shelf)
+          ? current.filter((collapsed) => collapsed !== shelf)
+          : [...current, shelf],
+      ),
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -1568,10 +1612,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
-    runningThreads,
-    visibleRunningThreads,
-    runningShelfExpanded,
-    toggleRunningShelf,
+    statusShelves,
+    toggleStatusShelf,
     projectFolders,
     toggleProjectFolder,
     toggleThreadFolder,
@@ -2336,7 +2378,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
-    visibleRunningThreads.map(threadShellKey).join("\n"),
+    statusShelves
+      .map((shelf) => `${shelf.shelf}:${shelf.visibleThreads.map(threadShellKey).join(",")}`)
+      .join("\n"),
     projectFolders
       ?.map(
         (folder) =>
@@ -3865,8 +3909,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         ? folderRowsMultiline
                           ? "folder-multiline"
                           : "folder"
-                        : shelfRow === SIDEBAR_RUNNING_SHELF_ROW
-                          ? "running"
+                        : shelfRow
+                          ? "shelf"
                           : isCard
                             ? "card"
                             : "slim";
@@ -3972,22 +4016,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [];
-                    if (runningThreads.length > 0) {
+                    for (const { shelf, threads, visibleThreads, expanded } of statusShelves) {
                       items.push(
-                        <SidebarRunningShelfHeader
-                          key="running-shelf-header"
-                          count={runningThreads.length}
-                          expanded={runningShelfExpanded}
-                          onToggle={toggleRunningShelf}
+                        <SidebarStatusShelfHeader
+                          key={`${shelf}-shelf-header`}
+                          shelf={shelf}
+                          count={threads.length}
+                          expanded={expanded}
+                          onToggle={() => toggleStatusShelf(shelf)}
                         />,
                       );
-                      for (const thread of visibleRunningThreads) {
+                      for (const thread of visibleThreads) {
                         items.push(
                           renderThreadRow(
                             thread,
                             thread.pinnedAt != null ? "pinned" : "active",
                             undefined,
-                            SIDEBAR_RUNNING_SHELF_ROW,
+                            sidebarStatusShelfRow(shelf),
                           ),
                         );
                       }

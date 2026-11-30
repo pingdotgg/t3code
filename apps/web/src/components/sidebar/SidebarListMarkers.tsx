@@ -3,10 +3,12 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
+import { msg, useMessages } from "gt-react";
 import {
   animateSidebarLayoutChanges,
   sidebarMarkerId,
   type SidebarListMarker,
+  type SidebarStatusShelf,
 } from "../Sidebar.logic";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
 
@@ -146,28 +148,39 @@ export function SidebarSectionHeader(props: {
   );
 }
 
-/** The Running shelf's tree row; its thread rows name it as their parent. */
-export const SIDEBAR_RUNNING_SHELF_ROW = "shelf:running";
+/** A status shelf's tree row; its thread rows name it as their parent. */
+export function sidebarStatusShelfRow(shelf: SidebarStatusShelf): string {
+  return `shelf:${shelf}`;
+}
+
+const STATUS_SHELF_LABELS = {
+  running: msg("Running", { $context: "sidebar shelf: threads with a run in progress" }),
+  waiting: msg("Waiting", { $context: "sidebar shelf: threads waiting on other work" }),
+  limited: msg("Limited", { $context: "sidebar shelf: threads stopped by a usage limit" }),
+  done: msg("Done", { $context: "sidebar shelf: threads that finished since last opened" }),
+} satisfies Record<SidebarStatusShelf, string>;
 
 /**
- * Heads the boring sidebar's Running shelf. Unlike the other shelves it is no drag
+ * Heads a boring-sidebar status shelf. Unlike the other shelves it is no drag
  * marker: its rows repeat rows that stay in their folders, which own dragging.
  */
-export function SidebarRunningShelfHeader(props: {
+export function SidebarStatusShelfHeader(props: {
+  shelf: SidebarStatusShelf;
   count: number;
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const m = useMessages();
   return (
     <li data-thread-selection-safe className="relative mx-0.5 h-8 list-none">
       <CollapsibleSectionHeader
-        data-sidebar-row={SIDEBAR_RUNNING_SHELF_ROW}
-        data-testid="sidebar-running-shelf-toggle"
+        data-sidebar-row={sidebarStatusShelfRow(props.shelf)}
+        data-testid={`sidebar-${props.shelf}-shelf-toggle`}
         onClick={props.onToggle}
         expanded={props.expanded}
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >
-        Running
+        {m(STATUS_SHELF_LABELS[props.shelf])}
       </CollapsibleSectionHeader>
     </li>
   );

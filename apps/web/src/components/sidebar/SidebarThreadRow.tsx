@@ -594,8 +594,8 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's environment and PR line under it;
-  // "running" is a one-line Running shelf row that keeps its project icon.
-  variant: "card" | "slim" | "folder" | "folder-multiline" | "running";
+  // "shelf" is a one-line status shelf row that keeps its project icon.
+  variant: "card" | "slim" | "folder" | "folder-multiline" | "shelf";
   /** A folder row inside a folder of its project folder. */
   nested?: boolean | undefined;
   /** Dims the row a boring-sidebar drag started from, as a dragged project folder dims. */
@@ -1354,7 +1354,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
     // Rows without a status line show their status in the time slot.
-    const statusInTimeSlot = inFolder || variant === "running";
+    const statusInTimeSlot = inFolder || variant === "shelf";
     return (
       <li
         data-thread-item={threadKey}

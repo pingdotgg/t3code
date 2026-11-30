@@ -19,6 +19,7 @@ import {
   resolveSidebarSweepKeys,
   resolveSidebarRowStatus,
   resolveSidebarThreadStatus,
+  resolveSidebarStatusShelf,
   resolveThreadStatusPill,
   resolveWindowTitleThreadStatus,
   resolveWorkingStartedAt,
@@ -1810,6 +1811,49 @@ describe("orderSidebarProjectFolders", () => {
         "env:gone",
       ]),
     ).toEqual(["newest", "legacy", "merged", "oldest", "middle"]);
+  });
+});
+
+describe("resolveSidebarStatusShelf", () => {
+  it("puts each thread on the one shelf its row status names", () => {
+    const idle = {
+      hasActionableProposedPlan: false,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      interactionMode: "default" as const,
+      latestRun: makeLatestRun(),
+      lastVisitedAt: "2026-03-09T10:06:00.000Z",
+      runtime: null,
+    };
+    const runtime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    };
+    const unread = { ...idle, lastVisitedAt: "2026-03-09T10:04:00.000Z" };
+
+    expect(resolveSidebarStatusShelf(idle)).toBeNull();
+    expect(resolveSidebarStatusShelf({ ...idle, runtime })).toBe("running");
+    // An agent asking for approval is still mid-run.
+    expect(resolveSidebarStatusShelf({ ...idle, runtime, hasPendingApprovals: true })).toBe(
+      "running",
+    );
+    expect(resolveSidebarStatusShelf({ ...idle, runtime, blockedOnThreadWait: true })).toBe(
+      "waiting",
+    );
+    expect(resolveSidebarStatusShelf({ ...unread, runtime: { ...runtime, status: "idle" } })).toBe(
+      "waiting",
+    );
+    expect(
+      resolveSidebarStatusShelf({
+        ...unread,
+        runtime: { ...runtime, status: "failed", lastErrorClass: "usage_limit" },
+      }),
+    ).toBe("limited");
+    expect(resolveSidebarStatusShelf(unread)).toBe("done");
   });
 });
 
