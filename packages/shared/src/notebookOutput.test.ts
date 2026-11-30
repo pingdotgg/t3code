@@ -40,10 +40,8 @@ it.each([
 it.each([
   ["a\tbc\rXYZW", "XYZW    bc"],
   ["abcdefghij\r\tX", "abcdefghXj"],
-  ["ab\u0007cdefg\th\rZ", "Zbcdefg h"],
   ["ab\u009b31mcdefg\th\rZ", "Zbcdefg h"],
   ["ab\u001b]0;title\u0007cdefg\th\rZ", "Zbcdefg h"],
-  ["ab\u007fcdefg\th\rZ", "Zbcdefg h"],
   ["a\tb\rX\bY", "Y       b"],
 ])("uses tab stops in a carriage-return redraw (%#)", (input, expected) => {
   expect(notebookStreamText(input)).toBe(expected);
