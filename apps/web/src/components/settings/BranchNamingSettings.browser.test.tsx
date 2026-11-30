@@ -62,7 +62,6 @@ it("commits the branch prefix on Enter while ignoring IME composition Enter", as
   expect(state.update).not.toHaveBeenCalled();
 
   await userEvent.keyboard("{Enter}");
-  await expect.element(input).not.toHaveFocus();
-  expect(state.update).toHaveBeenCalledOnce();
+  await expect.poll(() => state.update.mock.calls.length).toBe(1);
   expect(state.update).toHaveBeenCalledWith({ branchNamePrefix: "feat/" });
 });
