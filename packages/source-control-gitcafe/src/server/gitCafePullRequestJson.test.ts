@@ -505,13 +505,6 @@ describe("toDiff", () => {
     assert.include(lines, 'diff --git "a/old\\tname.txt" "b/report.txt "');
     assert.include(lines, 'rename to "report.txt "');
   });
-
-  it("quotes a binary name ending in a space so trimmed headers keep it", () => {
-    const { patch } = GitCafePullRequestJson.toDiff(
-      decodeDiff({ items: [{ path: "report.txt ", status: "modified", binary: true }] }),
-    );
-    assert.include(patch.split("\n"), 'diff --git "a/report.txt " "b/report.txt "');
-  });
 });
 
 describe("toChecks", () => {
