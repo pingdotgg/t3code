@@ -294,8 +294,10 @@ export function KinSettingsFold(props: {
         onClick={() => props.onOpenChange(!props.open)}
         className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-start text-sm outline-none ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
       >
-        <span className="text-foreground">{props.title}</span>
-        <span className="text-muted-foreground">{`· ${props.count}`}</span>
+        <span className="text-foreground">
+          {props.title}
+          <span className="text-muted-foreground">{` · ${props.count}`}</span>
+        </span>
         <Chevron aria-hidden className="ms-auto size-4 shrink-0 text-muted-foreground" />
       </button>
       {props.open ? (
