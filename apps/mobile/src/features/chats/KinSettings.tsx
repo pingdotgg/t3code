@@ -2,7 +2,7 @@ import { KIN_THIS_PHONE_COPY } from "@t3tools/client-runtime/kin/kinDevice";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { KinHost } from "@t3tools/client-runtime/kin/kinHost";
-import { KIN_PROFILE_COPY, kinRoleLine } from "@t3tools/client-runtime/kin/kinProfiles";
+import { KIN_PROFILE_COPY } from "@t3tools/client-runtime/kin/kinProfiles";
 import { KIN_MY_MAILBOX_COPY } from "@t3tools/client-runtime/kin/kinConnections";
 import {
   KIN_NOTIFICATIONS_OPENS,
@@ -164,7 +164,7 @@ export function KinSettings(props: {
                       labelWholeWords
                       icon="person.crop.circle"
                       label={mine.displayName}
-                      value={kinRoleLine(mine.roleTags) || KIN_PROFILE_COPY.mine}
+                      value={KIN_PROFILE_COPY.mine}
                       onPress={() =>
                         navigation.navigate("KinProfile", {
                           environmentId: host.environmentId,
@@ -216,32 +216,6 @@ export function KinSettings(props: {
               }
             })}
           </SettingsSection>
-          {host._tag !== "host" ||
-          orgId === null ||
-          profiles === null ||
-          myPersonId === null ? null : (
-            <>
-              <KinQuietHoursRows
-                environmentId={host.environmentId}
-                orgId={orgId}
-                profiles={profiles}
-                personId={myPersonId}
-              />
-              <KinChatsSettleRows
-                environmentId={host.environmentId}
-                orgId={orgId}
-                profiles={profiles}
-                personId={myPersonId}
-              />
-            </>
-          )}
-          {host._tag !== "host" || orgId === null ? null : (
-            <KinBriefsSection
-              environmentId={host.environmentId}
-              orgId={orgId}
-              checkIns={company !== null}
-            />
-          )}
           {here === null || rows.company.length === 0 ? null : (
             <SettingsSection title="Company">
               {rows.company.map((page) => {
@@ -268,6 +242,32 @@ export function KinSettings(props: {
                 {KIN_SET_UP_ON_COMPUTER.line}
               </Text>
             </>
+          )}
+          {host._tag !== "host" ||
+          orgId === null ||
+          profiles === null ||
+          myPersonId === null ? null : (
+            <>
+              <KinQuietHoursRows
+                environmentId={host.environmentId}
+                orgId={orgId}
+                profiles={profiles}
+                personId={myPersonId}
+              />
+              <KinChatsSettleRows
+                environmentId={host.environmentId}
+                orgId={orgId}
+                profiles={profiles}
+                personId={myPersonId}
+              />
+            </>
+          )}
+          {host._tag !== "host" || orgId === null ? null : (
+            <KinBriefsSection
+              environmentId={host.environmentId}
+              orgId={orgId}
+              checkIns={company !== null}
+            />
           )}
           <SettingsSection>
             <SettingsRow

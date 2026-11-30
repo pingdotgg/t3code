@@ -25,7 +25,7 @@ export const KIN_BRAND = {
   secondary: "Second colour",
   colorPlaceholder: "#RRGGBB",
   font: "Font",
-  defaultFont: "The template's own",
+  defaultFont: "Default",
   footer: "Footer line",
   sample: "Sample",
   edit: "Edit brand",
@@ -41,11 +41,11 @@ export const KIN_BRAND_SETTINGS = {
   logoNone: "Send the image to an agent in a chat",
   sendNew: "Send a new one",
   colours: "Colours",
-  /** "#1F4E79 and #0F766E"; the template's own where none is set. */
+  /** "#1F4E79 and #0F766E"; "Default" where none is set. */
   coloursLine: (main: string | null, second: string | null) =>
     main === null && second === null
       ? KIN_BRAND.defaultFont
-      : [main, second].map((one) => one ?? "the template's own").join(" and "),
+      : [main, second].map((one) => one ?? "default").join(" and "),
   none: "None",
   save: "Save brand",
 };

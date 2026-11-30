@@ -5,6 +5,7 @@ import {
   kinCheckInDraft,
   kinCheckInPipeline,
   kinCheckInLine,
+  kinCheckInsNameAgents,
   kinCoveredLine,
   kinCheckInProblem,
   type KinCheckInDraft,
@@ -111,7 +112,7 @@ export function KinCheckInsPage(props: KinWorkTarget) {
             <KinSettingsRow
               key={checkIn.scheduleId}
               title={checkIn.title}
-              detail={kinCheckInLine(checkIn)}
+              detail={kinCheckInLine(checkIn, kinCheckInsNameAgents(value.checkIns))}
               openLabel={`${KIN_CHECK_INS.edit}: ${checkIn.title}`}
               onOpen={() => setEditing(checkIn)}
               status={
@@ -306,7 +307,7 @@ export function CheckInDialog(props: {
             {(ids) => (
               <ToggleGroup
                 multiple
-                variant="outline"
+                variant="choice"
                 size="sm"
                 aria-labelledby={ids.label}
                 value={draft.days.map(String)}

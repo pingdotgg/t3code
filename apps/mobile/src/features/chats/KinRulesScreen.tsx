@@ -110,7 +110,7 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
   );
   // What was last read stays up while it is read again, and the draft stays over it.
   const read = kinRulesRead(result);
-  // The minute clock moves "Kin checked … ago" on while the screen sits, one render a minute.
+  // The minute clock moves "Changed just now" on while the screen sits, one render a minute.
   const now = new Date(useNowMinuteMs());
   const host = useKinHostAt(environmentId);
   // The name the host signs the owner's own changes with; a host too old to say keeps the name.
@@ -148,14 +148,13 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
         (view?.changed === null ? null : KIN_RULES_COPY.stale.title)
       }
       onBack={() => navigation.goBack()}
-      {...(view === null
+      {...(view === null || !(view.canSave || view.saving)
         ? {}
         : {
             confirm: {
               label: view.saving ? KIN_RULES_COPY.saving : view.saveLabel,
               onPress: () => void save(),
               loading: view.saving,
-              disabled: !view.canSave,
             },
           })}
     >

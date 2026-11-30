@@ -68,9 +68,14 @@ export function kinCheckInDays(days: ReadonlyArray<number>): string {
 }
 
 /** "Around 09:30 · Weekdays · Chief of staff": the row's one line. */
-export function kinCheckInLine(checkIn: KinCheckIn): string {
-  return `${checkIn.around === true ? "Around " : ""}${checkIn.at} · ${kinCheckInDays(checkIn.days)} · ${checkIn.agentName}`;
+export function kinCheckInLine(checkIn: KinCheckIn, withAgent = true): string {
+  const line = `${checkIn.around === true ? "Around " : ""}${checkIn.at} · ${kinCheckInDays(checkIn.days)}`;
+  return withAgent ? `${line} · ${checkIn.agentName}` : line;
 }
+
+/** Whether a list of check-ins names each one's agent: only when they aren't all one agent's. */
+export const kinCheckInsNameAgents = (checkIns: ReadonlyArray<Pick<KinCheckIn, "agentId">>) =>
+  new Set(checkIns.map((checkIn) => checkIn.agentId)).size > 1;
 
 const COVERED: Record<KinCoveringBrief, string> = {
   weekly: "The weekly brief covers it today.",
@@ -119,23 +124,26 @@ export function kinCheckInProblem(draft: KinCheckInDraft): string | null {
 
 /** A person's own briefs, under You in Settings: the seeded check-ins they receive. */
 export const KIN_BRIEFS = {
-  title: "Briefs",
-  detail: "When Kin sends you the day's briefs.",
+  // One name with Settings' Check-ins: these are the check-ins Kin sends this person.
+  title: "Your check-ins",
+  detail: "When Kin checks in with you.",
+  /** A brief that can't be turned off, where the others have their switch. */
+  alwaysOn: "Always on",
   titles: {
     morning: "Morning brief",
     afternoon: "Afternoon check-in",
     evening: "Evening summary",
     page: "Morning page",
   },
-  edit: "Edit brief",
+  edit: "Edit check-in",
   save: "Save",
-  saveBrief: "Save brief",
+  saveBrief: "Save check-in",
   time: "Time",
   days: "Days",
   on: "On",
   off: "Off",
-  loading: "Loading briefs",
-  failed: "Couldn't change your brief. It stays as it was.",
+  loading: "Loading your check-ins",
+  failed: "Couldn't change your check-in. It stays as it was.",
 } as const;
 
 /** "Around 09:30 · Every day", or "Off · Around 18:30 · Weekdays". */

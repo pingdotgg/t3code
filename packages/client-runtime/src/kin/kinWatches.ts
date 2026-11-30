@@ -135,7 +135,7 @@ export function kinWatchLine(
 }
 
 export const KIN_WATCH_LOG_TITLE = "What Kin checked";
-export const KIN_WATCH_LOG_INTRO = "Kin looks at open loops every 45 minutes, day and night.";
+export const KIN_WATCH_LOG_INTRO = "Kin checks unfinished work every 45 minutes, day and night.";
 
 /** The line's buttons, the log's paging, and what a failed tap or read says. */
 export const KIN_WATCH_COPY = {
@@ -162,17 +162,18 @@ export function kinWatchLimitFrom(rows: ReadonlyArray<KinWatchLogRow>): number |
   return from;
 }
 
-const KIN_WATCH_WHY_LABELS: Readonly<Record<KinWatchWhy, string>> = {
+// A routine check is the default, so only the other two reasons are said.
+const KIN_WATCH_WHY_LABELS: Readonly<Record<KinWatchWhy, string | null>> = {
   asked: "You asked",
-  again: "Worth another look",
-  routine: "Routine round",
+  again: "Second look",
+  routine: null,
 };
 
 const KIN_WATCH_DID_LABELS: Readonly<Record<KinWatchDid, string>> = {
-  problem: "Spotted a problem",
-  closed: "Closed a loop",
-  checked_work: "Checked work",
-  prepared: "Prepared for a decision",
+  problem: "Found a problem",
+  closed: "Done",
+  checked_work: "Checked the work",
+  prepared: "Got ready for a decision",
   nothing_new: "Nothing new",
 };
 
@@ -189,23 +190,50 @@ export function kinWatchLogDay(day: string, now: number, words: KinWatchWords = 
   });
 }
 
+/** One row of the log as it reads: what was checked, then when, what Kin did and what it found. */
+export interface KinWatchLogLine {
+  readonly row: KinWatchLogRow;
+  readonly title: string;
+  readonly detail: string;
+}
+
 /**
- * Each row of one day of the log, newest first, as it reads: a look is "time · why it ran · what it
- * did · what it was about: what it found" (a "Nothing new" look stops at what it was about); a fold of
- * nothing-new looks is "time · 9 more looks, nothing new" ("9 looks" on a day with nothing else).
+ * One day of the log, newest first. A look reads "what it was about", then "time · what it did:
+ * what it found"; a fold of nothing-new looks reads "9 more checks, nothing new" ("9 checks" on a
+ * day with nothing else). A look that says exactly what the one above it said is dropped.
  */
-export function kinWatchLogRows(
+export function kinWatchLogLines(
   rows: ReadonlyArray<KinWatchLogRow>,
   words: KinWatchWords = {},
-): ReadonlyArray<string> {
+): ReadonlyArray<KinWatchLogLine> {
   const zone = zoneOf(words);
   const time = (iso: string) => formatKinWhen(ms(iso), "time", { zone, locale: words.locale });
   const more = rows.some((row) => row._tag === "look") ? " more" : "";
-  return rows.map((row) =>
-    row._tag === "look"
-      ? `${time(row.look.at)} · ${KIN_WATCH_WHY_LABELS[row.look.why]} · ${KIN_WATCH_DID_LABELS[row.look.did]} · ${row.look.about}${row.look.did === "nothing_new" ? "" : `: ${row.look.line}`}`
-      : `${time(row.folded.at)} · ${row.folded.count}${more} looks, nothing new`,
-  );
+  const lines: Array<KinWatchLogLine> = [];
+  for (const row of rows) {
+    if (row._tag === "folded") {
+      lines.push({
+        row,
+        title: `${row.folded.count}${more} checks, nothing new`,
+        detail: time(row.folded.at),
+      });
+      continue;
+    }
+    const { look } = row;
+    const why = KIN_WATCH_WHY_LABELS[look.why];
+    const found = look.did === "nothing_new" ? "" : `: ${look.line}`;
+    const line: KinWatchLogLine = {
+      row,
+      title: look.about,
+      detail: [time(look.at), `${KIN_WATCH_DID_LABELS[look.did]}${found}`, why]
+        .filter((part) => part !== null)
+        .join(" · "),
+    };
+    const above = lines.at(-1);
+    if (above?.title === line.title && above.detail === line.detail) continue;
+    lines.push(line);
+  }
+  return lines;
 }
 
 /** The log's line where the Daily limit stopped the checks that need a model. */

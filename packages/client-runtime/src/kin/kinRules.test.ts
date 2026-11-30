@@ -83,12 +83,9 @@ function harness(read: KinRulesRead) {
 }
 
 describe("kinRulesView", () => {
-  it("says when the rules last changed and when Kin last checked the repository", () => {
+  it("says when the rules last changed, and nothing about an empty rulebook", () => {
     const view = kinRulesView(OPENED, KIN_RULES_NO_EDITS, { now: NOW });
-    expect(view.facts).toEqual([
-      expect.stringMatching(/^Changed today .+ by Mira Holt$/),
-      "Kin checked your memory repository 4 min ago",
-    ]);
+    expect(view.facts).toEqual([expect.stringMatching(/^Changed today .+ by Mira Holt$/)]);
     expect(view.empty).toBe(false);
     // The host signs the owner's own change with their display name; a name it can't match stays.
     expect(
@@ -99,8 +96,12 @@ describe("kinRulesView", () => {
     ).toMatch(/by Mira Holt$/);
     expect(kinRulesView(rules("  \n", null), KIN_RULES_NO_EDITS, { now: NOW })).toMatchObject({
       empty: true,
-      facts: ["Kin checked your memory repository 4 min ago"],
+      facts: [],
     });
+    // A rulebook of headings alone is empty too: the editor opens blank, on its examples.
+    expect(
+      kinRulesView(rules("# Rules\n\n", null), KIN_RULES_NO_EDITS, { now: NOW }),
+    ).toMatchObject({ empty: true, text: "", facts: [] });
   });
 
   it("holds Save while the text is above the limit and says by how much", () => {

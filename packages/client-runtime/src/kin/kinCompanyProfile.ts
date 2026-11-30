@@ -30,6 +30,8 @@ export const KIN_COMPANY = {
   cancel: "Cancel",
   saved: "Saved.",
   notSet: "Not set",
+  /** Under a section with a gap: what the gap blocks. */
+  invoicesNeed: "Invoices need what's marked Not set.",
   notRegistered: "Not registered for GST",
   timeZone: "Time zone",
   timeZoneUse: "Check-ins, due days and your agents' times follow it.",

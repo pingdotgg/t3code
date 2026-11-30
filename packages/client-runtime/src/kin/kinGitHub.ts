@@ -289,7 +289,7 @@ export const KIN_GITHUB_WATCH_COPY = {
 } as const;
 
 /** "just now", "4 min ago", "3 h ago", "2 d ago": how Kin says when it last checked something. */
-export const kinAgo = (at: number, now: number) => {
+const kinAgo = (at: number, now: number) => {
   const seconds = Math.max(0, Math.round((now - at) / 1000));
   if (seconds < 60) return "just now";
   if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;

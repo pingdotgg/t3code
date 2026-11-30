@@ -178,7 +178,7 @@ function KinDocsDockRow(props: { readonly held: Held; readonly shell: KinShell }
 
 /**
  * A section's switch alone on its own page (Settings › Deals), for the owner level only: what
- * turning it off does, that nothing is deleted, and that older phone apps keep the place. While off,
+ * turning it off does, and that nothing is deleted. While off,
  * a line says the settings below aren't used.
  */
 export function KinSectionSwitch(props: KinWorkTarget & { readonly id: KinSwitchableSection }) {
@@ -195,7 +195,7 @@ export function KinSectionSwitch(props: KinWorkTarget & { readonly id: KinSwitch
         held={held}
         shell={shell}
         titled="sentence"
-        footer={`${words.kept} ${words.olderPhones}`}
+        footer={words.kept}
       />
       {kinSectionOn(shell, props.id) ? null : (
         <Text textRole="footnote" className="px-2 text-foreground-muted">
@@ -206,7 +206,7 @@ export function KinSectionSwitch(props: KinWorkTarget & { readonly id: KinSwitch
   );
 }
 
-/** Clients' own name: "Call it…", and the way back to Kin's. */
+/** Clients' own name, and the way back to Kin's. */
 function KinSectionRename(props: { readonly held: Held; readonly shell: KinShell }) {
   const words = KIN_SECTIONS_PAGE.rename;
   const renamed = kinSectionRenamed(props.shell);
@@ -318,9 +318,6 @@ export function KinSectionsSettings(props: KinWorkTarget) {
       })}
       <KinDocsDockRow held={held} shell={shell} />
       <KinListSectionsSettings {...props} held={held} shell={shell} />
-      <Text textRole="footnote" className="px-2 text-foreground-muted">
-        {KIN_SECTIONS_PAGE.olderPhones}
-      </Text>
     </>
   );
 }

@@ -20,7 +20,7 @@ export const KIN_DEVICES_COPY = {
     "Each device stays signed in for 30 days from when it was linked. Then link it again here.",
   empty: "No devices linked yet.",
   link: "Link a device",
-  linkDetail: `Works once, for ${KIN_DEVICE_LINK_TTL_MINUTES} minutes. Making a new one cancels this one.`,
+  linkDetail: `Makes a one-time link that works for ${KIN_DEVICE_LINK_TTL_MINUTES} minutes.`,
   replaces: "Making a new one cancels this one.",
   renew: "Make a new link",
   dropped:

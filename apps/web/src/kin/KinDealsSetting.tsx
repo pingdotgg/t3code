@@ -55,7 +55,7 @@ export function KinDealStagesSettings(props: KinWorkTarget) {
   const searchId = searchableSetting("kin-deals").id;
   if (state._tag !== "ready")
     return (
-      <KinSettingsPage top={<KinSectionSwitch {...props} id="deals" />}>
+      <KinSettingsPage>
         <KinSectionInactive environmentId={props.environmentId} id="deals">
           <KinSettingsSection title={KIN_DEAL_STAGES.stages} searchId={searchId}>
             {state._tag === "loading" ? (
@@ -72,6 +72,7 @@ export function KinDealStagesSettings(props: KinWorkTarget) {
             )}
           </KinSettingsSection>
         </KinSectionInactive>
+        <KinSectionSwitch {...props} id="deals" />
       </KinSettingsPage>
     );
   return <Stages {...props} held={state.value} searchId={searchId} />;
@@ -88,7 +89,6 @@ function Stages(
   const canAdd = held.can && held.stages.length < 12;
   return (
     <KinSettingsPage
-      top={<KinSectionSwitch {...props} id="deals" />}
       purpose={held.can ? KIN_DEAL_STAGES.detail : KIN_DEAL_STAGES_SETTINGS.purposeReadOnly}
     >
       <KinSectionInactive environmentId={props.environmentId} id="deals">
@@ -137,6 +137,8 @@ function Stages(
         </KinSettingsSection>
         <QuietDays {...props} />
       </KinSectionInactive>
+      {/* Last: the page is for the stages; turning Deals off is the rare change. */}
+      <KinSectionSwitch {...props} id="deals" />
       {editing === null ? null : (
         <StageDialog
           {...props}

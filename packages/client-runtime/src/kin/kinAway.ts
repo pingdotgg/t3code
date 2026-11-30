@@ -8,7 +8,7 @@ import { kinSameTimeZone, kinZoneLabel } from "./kinTimeZone.ts";
 /** "Away until <day>" on a profile: what Kin holds meanwhile, and the way back. */
 export const KIN_AWAY = {
   label: "Away",
-  notAway: "Not set",
+  notAway: "Not away",
   set: "Set away…",
   change: "Change",
   back: "I'm back",

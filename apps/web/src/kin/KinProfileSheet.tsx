@@ -443,14 +443,22 @@ function KinProfileRows(props: {
     title: string,
     value: string,
     searchId?: KinProfileSearchId,
-  ) => (
-    <KinSettingsRow
-      title={title}
-      detail={value}
-      {...(searchId === undefined ? {} : found(searchId))}
-      {...opens(focus, title, value)}
-    />
-  );
+  ) => {
+    const open = opens(focus, title, value);
+    // An empty value this reader can fill says how, so the values that are set stand out.
+    const shown =
+      value === KIN_PROFILE_COPY.rowEmpty && "onOpen" in open
+        ? KIN_PROFILE_COPY.addOf(title)
+        : value;
+    return (
+      <KinSettingsRow
+        title={title}
+        detail={shown}
+        {...(searchId === undefined ? {} : found(searchId))}
+        {...open}
+      />
+    );
+  };
   const awayShows = mayEdit || kinAwayLine(profile, { mine }) !== null;
   return (
     <KinSettingsSection>

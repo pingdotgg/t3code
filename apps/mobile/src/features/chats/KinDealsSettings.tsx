@@ -3,6 +3,7 @@ import {
   KIN_DEALS,
   KIN_DEAL_QUIET,
   KIN_DEAL_STAGES,
+  KIN_DEAL_STAGES_SETTINGS,
   kinDealQuietProblem,
   kinDealStagesProblem,
 } from "@t3tools/client-runtime/kin/kinDeals";
@@ -17,6 +18,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { Notice } from "../../components/ui/Notice";
 import { KinLoadFailed } from "./components/KinLoadFailed";
@@ -53,7 +55,6 @@ function DealStages(props: KinWorkTarget) {
     return <StagesEditor key={state.value.rev} {...props} held={state.value} onRefresh={refresh} />;
   return (
     <KinWorkFrame title={KIN_DEAL_STAGES.title} onBack={() => navigation.goBack()}>
-      <KinSectionSwitch {...props} id="deals" />
       {state._tag === "loading" ? (
         <KinWorkLoading label="Loading stages" />
       ) : state._tag === "failed" ? (
@@ -65,6 +66,7 @@ function DealStages(props: KinWorkTarget) {
           detail={KIN_DEAL_STAGES.readOnly}
         />
       )}
+      <KinSectionSwitch {...props} id="deals" />
     </KinWorkFrame>
   );
 }
@@ -100,7 +102,6 @@ function StagesEditor(
         onBack={() => navigation.goBack()}
         refresh={{ accessibilityLabel: "Refresh", onPress: props.onRefresh }}
       >
-        <KinSectionSwitch {...props} id="deals" />
         <ListSection title={KIN_DEAL_STAGES.stages} footer={KIN_DEAL_STAGES.readOnly}>
           {held.stages.map((stage) => (
             <ListRowLayout key={stage.id} label={stage.name} />
@@ -108,6 +109,7 @@ function StagesEditor(
         </ListSection>
         <Ends environmentId={props.environmentId} />
         <QuietDays {...props} held={held} />
+        <KinSectionSwitch {...props} id="deals" />
       </KinWorkFrame>
     );
 
@@ -183,14 +185,18 @@ function StagesEditor(
     <KinWorkFrame
       title={KIN_DEAL_STAGES.title}
       onBack={() => navigation.goBack()}
-      confirm={{
-        label: KIN_DEAL_STAGES.save,
-        onPress: () => void submit(),
-        loading: busy,
-        disabled: busy || !dirty || invalid !== null,
-      }}
+      // Save shows only once a stage changed: an untouched page has nothing to save.
+      {...(dirty || busy
+        ? {
+            confirm: {
+              label: KIN_DEAL_STAGES.save,
+              onPress: () => void submit(),
+              loading: busy,
+              disabled: busy || invalid !== null,
+            },
+          }
+        : {})}
     >
-      <KinSectionSwitch {...props} id="deals" />
       <Text textRole="footnote" className="px-2 text-foreground-muted">
         {KIN_DEAL_STAGES.detail}
       </Text>
@@ -243,7 +249,16 @@ function StagesEditor(
             <View pointerEvents="none">
               <ListRowLayout
                 label={row.name}
-                {...(row.id === null ? {} : { detail: KIN_DEAL_STAGES.openDeals(openOf(row)) })}
+                {...(openOf(row) === 0 ? {} : { detail: KIN_DEAL_STAGES.openDeals(openOf(row)) })}
+                accessory={
+                  <SymbolView
+                    name="chevron.right"
+                    size={16}
+                    tintColorClassName="accent-chevron"
+                    type="monochrome"
+                    weight="semibold"
+                  />
+                }
               />
             </View>
           </Menu>
@@ -256,6 +271,7 @@ function StagesEditor(
       </ListSection>
       <Ends environmentId={props.environmentId} />
       <QuietDays {...props} held={held} />
+      <KinSectionSwitch {...props} id="deals" />
     </KinWorkFrame>
   );
 }
@@ -314,8 +330,12 @@ function Ends(props: { readonly environmentId: KinWorkTarget["environmentId"] })
   const named = useKinSectionNamed(props.environmentId);
   return (
     <ListSection title={KIN_DEAL_STAGES.ends}>
-      <ListRowLayout icon="star" label="Won" detail={named(KIN_DEAL_STAGES.wonHint)} />
-      <ListRowLayout icon="xmark" label="Lost" detail={KIN_DEAL_STAGES.lostHint} />
+      <ListRowLayout
+        icon="star"
+        label="Won"
+        description={named(KIN_DEAL_STAGES_SETTINGS.wonDetail)}
+      />
+      <ListRowLayout icon="xmark" label="Lost" description={KIN_DEAL_STAGES_SETTINGS.lostDetail} />
     </ListSection>
   );
 }
