@@ -7,7 +7,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { expect, vi } from "vite-plus/test";
+import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
   CheckpointId,
@@ -2816,9 +2816,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           })
           .pipe(Effect.match({ onFailure: (error) => error, onSuccess: () => ({}) }));
         const { runs, runtimeRequests } = yield* orchestrator.getThreadProjection(threadId);
-        expect(runs.length).toBe(0);
+        assert.lengthOf(runs, 0);
         assert.include(error, { _tag: "OrchestratorThreadMovedError", state, label: "Box" });
-        expect(runtimeRequests.find((request) => request.id === requestId)?.status).toBe("pending");
+        assert.strictEqual(
+          runtimeRequests.find((request) => request.id === requestId)?.status,
+          "pending",
+        );
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
