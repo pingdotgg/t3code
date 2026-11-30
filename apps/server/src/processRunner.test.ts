@@ -12,10 +12,11 @@ import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
@@ -456,6 +457,80 @@ describe("ProcessRunner.layer", () => {
         );
 
         expect(["gone", "Z"]).toContain(state);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  // External launches unref their command so it outlives the server's graceful shutdown.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "leaves an unreferenced command running when the server closes the helper",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
+          "node:child_process",
+        );
+        const spawn = childProcess.spawn;
+        let helper: NodeChildProcess.ChildProcess | undefined;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            childProcess.spawn = ((
+              command: string,
+              args: ReadonlyArray<string>,
+              ...rest: Array<never>
+            ) => {
+              if (helper !== undefined) return spawn(command, args, ...rest);
+              // Ends the helper right after its disconnect handlers, so its exit means they ran.
+              const preload =
+                "--import=data:text/javascript,process.on('disconnect',()=>setImmediate(()=>process.kill(process.pid,'SIGKILL')))";
+              helper = spawn(command, [preload, ...args], ...rest);
+              return helper;
+            }) as typeof spawn;
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              childProcess.spawn = spawn;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+        const scope = yield* Scope.make();
+        const context = yield* Layer.buildWithScope(ProcessLauncher.layerServer, scope);
+        const spawner = Context.get(context, ChildProcessSpawner.ChildProcessSpawner);
+        const pid = yield* spawner
+          .spawn(
+            ChildProcess.make("sleep", ["1000"], {
+              detached: true,
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          .pipe(
+            Effect.tap((handle) => handle.unref),
+            Effect.map((handle) => handle.pid),
+            Effect.scoped,
+          );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            try {
+              process.kill(pid, "SIGKILL");
+            } catch {}
+          }),
+        );
+        const launcher = helper;
+        if (launcher === undefined) return expect.fail("the helper was not started");
+        const exited = Effect.callback<void>((resume) => {
+          if (launcher.exitCode !== null || launcher.signalCode !== null) resume(Effect.void);
+          else launcher.once("exit", () => resume(Effect.void));
+        });
+        yield* Scope.close(scope, Exit.void);
+        yield* exited;
+        const state = yield* fs.readFileString(`/proc/${pid}/stat`).pipe(
+          Effect.map((stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]),
+          Effect.orElseSucceed(() => "gone"),
+        );
+
+        expect(state).toBe("S");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
