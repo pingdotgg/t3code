@@ -69,7 +69,7 @@ function applyLanguageSetting(): void {
   requestedLocale = resolveWebLocaleSelection(
     getClientSettings().language,
     navigator.languages,
-    window.desktopBridge?.getPreferredSystemLanguages?.(),
+    window.desktopBridge?.getPreferredSystemLanguages(),
   );
   void whenLocaleReady();
 }
