@@ -474,7 +474,7 @@ export function PullRequestDetailPanel({
   );
   const guideKey = guideRunKey(environmentId, reference);
   const pageTab = useGuideRunStore((state) =>
-    tabOnPage && state.pageDetailTab?.key === guideKey ? state.pageDetailTab.tab : null,
+    tabOnPage ? (state.pageDetailTabs[guideKey] ?? null) : null,
   );
   const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
   const isTabAvailable = (value: PullRequestDetailTab) =>
@@ -691,7 +691,7 @@ export function PullRequestDetailPanel({
   );
   const authorProfileUrl =
     detail?.author && repositoryUrl !== null
-      ? hostClient.authorProfileUrl(detail.author.login, repositoryUrl)
+      ? hostClient.authorProfileUrl(detail.author, repositoryUrl)
       : null;
   const checkoutCommand = handoffSummary
     ? pullRequestCheckoutCommand(

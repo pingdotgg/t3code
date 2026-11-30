@@ -134,13 +134,23 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["[(https://example.com/path)]", "https://example.com/path", 2],
+    ["[(https://example.com/wiki/Dune_(2021))]", "https://example.com/wiki/Dune_(2021)", 2],
+    ["{[(/tmp/docs)]}", "/tmp/docs", 3],
+  ])("trims mixed nested wrapper delimiters from %s", (raw, text, start) => {
+    expect(extractTerminalLinks(raw)).toEqual([
+      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["https://example.com/a(b)c)", "https://example.com/a(b)c"],
     ["https://example.com/(docs)", "https://example.com/(docs)"],
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
-    ["https://example.com/docs)}])", "https://example.com/docs)"],
+    ["https://example.com/docs)}])", "https://example.com/docs"],
     ["https://example.com/docs):", "https://example.com/docs):"],
     ["/tmp/a[b]c]", "/tmp/a[b]c"],
-    ["/tmp/docs)}])", "/tmp/docs)"],
+    ["/tmp/docs)}])", "/tmp/docs"],
     ["/tmp/docs):", "/tmp/docs"],
     ["/(60)", "/(60)"],
     ["/tmp/:[60]", "/tmp/:[60]"],
@@ -206,6 +216,11 @@ describe("extractTerminalLinks", () => {
       "/app/src/Program.cs(12,5): error CS1002: ; expected",
       "/app/src/Program.cs(12,5)",
       "/app/src/Program.cs:12:5",
+    ],
+    [
+      "src/Program.cs(12,5): error CS1002: ; expected",
+      "src/Program.cs(12,5)",
+      "src/Program.cs:12:5",
     ],
     [
       String.raw`C:\app\UnitTest1.cs(12): error VSTEST1: Assert.True() Failure`,
@@ -448,7 +463,7 @@ describe("resolvePathLinkTarget", () => {
     ["/tmp/report:[42,7]", "/tmp/report:[42,7]"],
     ["/tmp/notes:line 29", "/tmp/notes:line"],
     ["/tmp/ok.py(3)f()", "/tmp/ok.py(3)f()"],
-    ["src/Program.cs(3,10): error CS1002: x", "/repo/src/Program.cs"],
+    ["src/Program.cs(3,10): error CS1002: x", "/repo/src/Program.cs(3,10)"],
   ])("preserves existing path targets in %s", (line, target) => {
     const [link] = extractTerminalLinks(line);
     expect(resolveTerminalLinkTarget(link?.text ?? "", "/repo")).toBe(target);
