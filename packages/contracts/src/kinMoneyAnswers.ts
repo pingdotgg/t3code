@@ -266,7 +266,19 @@ export const KinMoneyBudget = Schema.Struct({
   notCounted: Schema.optional(
     Schema.Array(Schema.Struct({ currency: KinCurrency, spent: KinSignedMoney })),
   ),
-  about: Schema.optional(Schema.Struct({ total: KinSignedMoney, rateDays: Schema.Array(KinDay) })),
+  /**
+   * An estimate of all of it in the home currency. `rateDays` are only days the company was paid
+   * at; `typedDays` the days of rates a person typed, and `referenceDays` of the host's reference
+   * rates, each absent when none was used.
+   */
+  about: Schema.optional(
+    Schema.Struct({
+      total: KinSignedMoney,
+      rateDays: Schema.Array(KinDay),
+      typedDays: Schema.optional(Schema.Array(KinDay)),
+      referenceDays: Schema.optional(Schema.Array(KinDay)),
+    }),
+  ),
 });
 export type KinMoneyBudget = typeof KinMoneyBudget.Type;
 export const KinMoneyBudgets = Schema.Struct({

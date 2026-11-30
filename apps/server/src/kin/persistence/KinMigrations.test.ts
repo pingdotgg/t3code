@@ -341,7 +341,8 @@ describe("Kin migrations", () => {
           yield* sql`SELECT name FROM pragma_index_info('kin_client_builds_seen')`,
           [{ name: "last_seen_at" }],
         );
-        // Host sessions carry no org. The FTS5 tables are reached through kin_search_rows.
+        // Host sessions and the host's public reference rates carry no org. The FTS5 tables are
+        // reached through kin_search_rows.
         for (const { name } of before.filter(
           (row) =>
             ![
@@ -349,6 +350,8 @@ describe("Kin migrations", () => {
               "kin_auth_key_repairs",
               "kin_auth_paired_sessions",
               "kin_client_builds",
+              "kin_reference_rates",
+              "kin_reference_rate_status",
               "kin_search",
             ].includes(row.name) && !row.name.startsWith("kin_search_"),
         )) {
@@ -375,6 +378,11 @@ describe("Kin migrations", () => {
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM pragma_index_info('idx_kin_triggers_due') ORDER BY seqno`,
           ["next_run_at", "org_id", "trigger_id"].map((name) => ({ name })),
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT name FROM pragma_index_info('idx_kin_reference_rates_currency')
+            ORDER BY seqno`,
+          ["source", "currency", "day"].map((name) => ({ name })),
         );
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM pragma_index_info('kin_workers_owner_review') ORDER BY seqno`,
@@ -452,6 +460,7 @@ describe("Kin migrations", () => {
           { name: "idx_kin_records_repo" },
           { name: "idx_kin_records_state_due" },
           { name: "idx_kin_records_title" },
+          { name: "idx_kin_reference_rates_currency" },
           { name: "idx_kin_shadow_entries_promotion" },
           { name: "idx_kin_shadow_entries_review" },
           { name: "idx_kin_social_groups_party" },

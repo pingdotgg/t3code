@@ -27,17 +27,6 @@ export type KinSignedMoney = typeof KinSignedMoney.Type;
 /** One figure per currency, home first, then by code; an empty list is nothing. */
 export const KinMoneyTotals = Schema.Array(KinSignedMoney);
 export type KinMoneyTotals = typeof KinMoneyTotals.Type;
-/**
- * Totals in more than one currency as one figure in `home`, at the rates the owner set: an
- * estimate, never an exact figure. `missing` has no rate and is left out of `total`.
- */
-export const KinMoneyAbout = Schema.Struct({
-  home: KinCurrency,
-  total: KinSignedMoney,
-  missing: Schema.Array(KinCurrency),
-});
-export type KinMoneyAbout = typeof KinMoneyAbout.Type;
-
 /** A built-in list (`work`, `clients`, `expenses`) or one defined in chat. */
 export const KinListId = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{1,39}$/));
 export type KinListId = typeof KinListId.Type;
@@ -62,6 +51,20 @@ export const KinDay = Schema.String.check(
   Schema.makeFilter(isCalendarDay, { expected: "a real YYYY-MM-DD calendar date" }),
 );
 export type KinDay = typeof KinDay.Type;
+/**
+ * Totals in more than one currency as one figure in `home`: an estimate, never an exact figure.
+ * `missing` has no rate and is left out of `total`. Once the host holds reference rates for it,
+ * `basis` says whose rates it used (a person's, the reference's, or both) and `asOf` the oldest
+ * reference day among them; absent, every rate is one a person typed, as on older hosts.
+ */
+export const KinMoneyAbout = Schema.Struct({
+  home: KinCurrency,
+  total: KinSignedMoney,
+  missing: Schema.Array(KinCurrency),
+  basis: Schema.optional(Schema.Literals(["mine", "reference", "mixed"])),
+  asOf: Schema.optional(KinDay),
+});
+export type KinMoneyAbout = typeof KinMoneyAbout.Type;
 
 /**
  * When a repeating entry closes, Kin creates the next one, once: a month, a quarter or a year

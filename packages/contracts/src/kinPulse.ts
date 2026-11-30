@@ -376,7 +376,15 @@ export const KinGoal = Schema.Struct({
   notCounted: Schema.optional(
     Schema.Array(Schema.Struct({ currency: KinCurrency, received: KinMoney })),
   ),
-  about: Schema.optional(Schema.Struct({ total: KinMoney, rateDays: Schema.Array(KinDay) })),
+  /** As a budget's: `rateDays` are only days the company was paid at; the others name their source. */
+  about: Schema.optional(
+    Schema.Struct({
+      total: KinMoney,
+      rateDays: Schema.Array(KinDay),
+      typedDays: Schema.optional(Schema.Array(KinDay)),
+      referenceDays: Schema.optional(Schema.Array(KinDay)),
+    }),
+  ),
   /** Where a straight line from start to target stands today. */
   expected: Schema.Finite,
   startsOn: KinDay,

@@ -5,6 +5,7 @@ import * as KinGitHubAppSetupHttp from "./kin/github/appSetupHttp.ts";
 import * as KinGitHubHookHttp from "./kin/github/hookHttp.ts";
 import * as ProofKeySessions from "./kin/auth/ProofKeySessions.ts";
 import * as Kin from "./kin/layer.ts";
+import * as ReferenceRates from "./kin/work/referenceRates.ts";
 import * as BankAlertReader from "./kin/work/statements/BankAlertReader.ts";
 import * as ToolBlockStarts from "./kin/reply/ToolBlockStarts.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -1451,7 +1452,10 @@ const layerMakeServer = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       Layer.provideMerge(layerRuntimeServices),
-      Layer.provideMerge(layerKinRegistry),
+      // Only the running server fetches the daily reference rates; no test of Kin's layers does.
+      Layer.provideMerge(
+        layerKinRegistry.pipe(Layer.provide(Layer.succeed(ReferenceRates.HostFetches, true))),
+      ),
       Layer.provide(layerActivation),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
