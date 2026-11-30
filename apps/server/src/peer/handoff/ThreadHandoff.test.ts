@@ -14,6 +14,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -291,6 +293,7 @@ const makeLaptop = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
   lostImportReplies?: Ref.Ref<number>,
+  pauseFirstPack?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -338,9 +341,27 @@ const makeLaptop = (
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
+    const handoffGit =
+      pauseFirstPack === undefined
+        ? HandoffGit.layer
+        : Layer.effect(
+            HandoffGit.HandoffGit,
+            Effect.gen(function* () {
+              const git = yield* HandoffGit.HandoffGit;
+              const first = yield* Ref.make(true);
+              return HandoffGit.HandoffGit.of({
+                ...git,
+                pack: (input) =>
+                  Ref.getAndSet(first, false).pipe(
+                    Effect.flatMap((pause) => (pause ? pauseFirstPack : Effect.void)),
+                    Effect.andThen(git.pack(input)),
+                  ),
+              });
+            }),
+          ).pipe(Layer.provide(HandoffGit.layer));
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
-      Layer.provide(HandoffGit.layer),
+      Layer.provide(handoffGit),
       Layer.provide(
         layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
           Layer.provideMerge(RepositoryIdentityResolver.layer),
@@ -447,6 +468,51 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
         (run) => !["queued", "starting", "running", "waiting", "preparing"].includes(run.status),
       ),
   );
+
+it.live("finishes the original thread move after disconnecting during packaging", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const packaging = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        Deferred.succeed(packaging, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      const request = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(packaging);
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      // A WebSocket disconnect interrupts its outstanding request.
+      const disconnect = yield* Fiber.interrupt(request).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(disconnect);
+
+      const after = yield* until(
+        a.orchestrator,
+        threadId,
+        ({ thread }) => thread.handoff?.state === "departed",
+      );
+      expect(after.thread.handoff?.handoffId).toBe(source.thread.handoff?.handoffId);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
 
 it.live.each([0, 2])(
   "a thread moves with its conversation and work after %i lost import replies",
