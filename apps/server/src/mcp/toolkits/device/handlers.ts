@@ -234,8 +234,8 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   const holders: Array<string> = [];
   for (const claim of yield* devices.agentClaims(opened)) {
     let holder: string | undefined;
-    // Read under the device lifecycle lock right before release, so a holder that resumed while
-    // the release waited keeps its session. An unreadable thread is treated as running.
+    // Read once the device lifecycle lock is held, so a holder that resumed while the release
+    // queued for the lock keeps its session. An unreadable thread is treated as running.
     const idle = threads.getThreadShell(claim.threadId).pipe(
       Effect.option,
       Effect.map((shell) => {
@@ -261,7 +261,7 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
           ),
         ),
       );
-    // No holder means the check never ran: the claim had already retired or its host is reconnecting.
+    // No holder means the claim had already retired before the check.
     if (!released && holder) holders.push(holder);
   }
   return holders;

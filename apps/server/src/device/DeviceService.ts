@@ -276,8 +276,8 @@ export class DeviceService extends Context.Service<
       readonly deviceId: DeviceId;
     }) => Effect.Effect<ReadonlyArray<DeviceSession>>;
     /**
-     * Retires `claim` only if it is still live and `idle` still holds when checked under the
-     * lifecycle lock, right before release. Returns whether it did.
+     * Retires `claim` only if it is still live and `idle` holds when checked under the lifecycle
+     * lock. Returns whether it did. Run starts do not take this lock.
      */
     readonly releaseIdleClaim: (
       claim: DeviceSession,
@@ -1108,10 +1108,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         const { state } = yield* SynchronizedRef.get(stateRef);
         // Identity, not thread/host/device: a reopened session is a new claim.
         if (!state.sessions.includes(claim)) return false;
+        if (!(yield* idle)) return false;
         const host = yield* resolveHost(claim.hostId);
         const ready = yield* host.current;
         if (!ready && (yield* host.summary).kind === "ssh") return false;
-        if (!(yield* idle)) return false;
         if (ready?.releaseAgentSession) {
           const name = yield* agentDeviceSession(claim.threadId, claim.hostId, claim.deviceId).pipe(
             Effect.provideService(Digest.Digest, digest),
