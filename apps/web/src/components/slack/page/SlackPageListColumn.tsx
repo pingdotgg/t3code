@@ -25,7 +25,10 @@ import { Skeleton } from "../../ui/skeleton";
 import { Toggle, ToggleGroup } from "../../ui/toggle-group";
 import { SlackReconnectingBanner } from "../SlackConnectionStates";
 import { SlackRowList } from "../SlackRowList";
+import { SlackPageSearchStatus } from "./SlackPageSearchStatus";
 import {
+  groupSlackActivityRows,
+  slackHeldFreshKeys,
   slackRateLimit,
   slackSearchQuery,
   slackUnreadRowCount,
@@ -50,6 +53,23 @@ const PAGE_TABS: ReadonlyArray<SlackPageTab> = ["activity", "dms", "threads", "c
 
 function isPageTab(value: unknown): value is SlackPageTab {
   return PAGE_TABS.some((tab) => tab === value);
+}
+
+export function SlackPageSection({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <section aria-label={label} className="pb-1">
+      <h3 className="select-none px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+        {label}
+      </h3>
+      {children}
+    </section>
+  );
 }
 
 function SkeletonRow({ children }: { readonly children: ReactNode }) {
@@ -227,6 +247,17 @@ export function SlackPageListColumn({
     setDraft(query ?? "");
   }
 
+  const [held, setHeld] = useState(() => ({
+    conversationKey: selectedConversationKey,
+    rowKeys: slackHeldFreshKeys(activityRows, selectedConversationKey),
+  }));
+  if (held.conversationKey !== selectedConversationKey) {
+    setHeld({
+      conversationKey: selectedConversationKey,
+      rowKeys: slackHeldFreshKeys(activityRows, selectedConversationKey),
+    });
+  }
+
   const dms = useEnvironmentQuery(conversationsQuery(environmentId, "dms"));
   const threads = useEnvironmentQuery(conversationsQuery(environmentId, "threads"));
   const channels = useEnvironmentQuery(
@@ -261,23 +292,34 @@ export function SlackPageListColumn({
   if (query !== undefined) {
     body = searchResults;
   } else if (tab === "activity") {
-    body = (
-      <SlackRowList
-        environmentId={environmentId}
-        rows={activityRows}
-        grouping="new-earlier"
-        dismissible
-        selectedConversationKey={selectedConversationKey}
-        onOpenRow={onOpenRow}
-        empty={
-          <SlackPageEmpty
-            icon={<InboxIcon aria-hidden className="size-6 text-muted-foreground" />}
-            title={gt("You're all caught up")}
-            description={gt("Mentions, replies in your threads and direct messages show up here")}
+    const groups = groupSlackActivityRows(activityRows, held.rowKeys);
+    const section = (label: string, rows: ReadonlyArray<SlackRow>) =>
+      rows.length === 0 ? null : (
+        <SlackPageSection label={label}>
+          <SlackRowList
+            environmentId={environmentId}
+            rows={rows}
+            grouping="flat"
+            dismissible
+            selectedConversationKey={selectedConversationKey}
+            onOpenRow={onOpenRow}
+            empty={null}
           />
-        }
-      />
-    );
+        </SlackPageSection>
+      );
+    body =
+      activityRows.length === 0 ? (
+        <SlackPageEmpty
+          icon={<InboxIcon aria-hidden className="size-6 text-muted-foreground" />}
+          title={gt("You're all caught up")}
+          description={gt("Mentions, replies in your threads and direct messages show up here")}
+        />
+      ) : (
+        <>
+          {section(gt("New"), groups.fresh)}
+          {section(gt("Earlier"), groups.earlier)}
+        </>
+      );
   } else {
     body = (
       <SlackPageList
@@ -328,6 +370,7 @@ export function SlackPageListColumn({
             </InputGroupAddon>
           )}
         </InputGroup>
+        <SlackPageSearchStatus environmentId={environmentId} query={query} />
         <ToggleGroup
           aria-label={gt("Slack lists")}
           value={query === undefined ? [tab] : []}

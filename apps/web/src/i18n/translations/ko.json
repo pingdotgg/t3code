@@ -601,6 +601,8 @@
   "e089484bd1640bba": "단어 수를 줄이거나 in:#channel, from:@name 같은 Slack 필터를 사용해 보세요",
   "c7e5b46811730534": "오늘과 어제 · {count}",
   "39d2d64ca52775b2": "이전 · {count}",
+  "3d1e7ff5894d00dd": "결과 없음",
+  "58918185e131ba14": "검색 중…",
   "05a759732dd1cdba": "전체 {total}개 중 {settled}개",
   "a6fd277111c7cd66": "알 수 없음",
   "d2222ec5bed0be2c": "한도 {ceiling} 중 {value}",

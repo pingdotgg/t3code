@@ -167,14 +167,17 @@ export const make = Effect.gen(function* () {
   return SlackDirectory.of({ person, conversation, invalidateConversation });
 });
 
-/** Names for the unlabelled mentions in `mrkdwn`; an id Slack cannot name is left out. */
+/** A long message must not fan out into hundreds of profile lookups before its preview is cut. */
+const MAX_MENTION_LOOKUPS = 8;
+
+/** Names for the first few unlabelled mentions in `mrkdwn`; an id Slack cannot name is left out. */
 export const mentionNames = Effect.fn("SlackDirectory.mentionNames")(function* (
   directory: SlackDirectory["Service"],
   mrkdwn: string,
 ) {
   const names = new Map<string, string>();
   yield* Effect.forEach(
-    slackUnlabelledMentionIds(mrkdwn),
+    slackUnlabelledMentionIds(mrkdwn).slice(0, MAX_MENTION_LOOKUPS),
     (id) =>
       Option.match(decodeUserId(id), {
         onNone: () => Effect.void,

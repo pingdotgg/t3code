@@ -660,3 +660,25 @@ describe("SlackDirectory.conversation", () => {
     }),
   );
 });
+
+describe("SlackDirectory.mentionNames", () => {
+  it.effect("looks up at most eight distinct mentions, in order, and leaves the rest unnamed", () =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const directory = yield* makeDirectory({
+        slack_get_user_profile: ({ user_id }) =>
+          Effect.sync(() => {
+            requests.push(user_id);
+            return { profile: { display_name: `Name ${user_id}` } };
+          }),
+      });
+      const ids = Array.from({ length: 50 }, (_, index) => `U${String(index).padStart(10, "0")}`);
+      const names = yield* SlackDirectory.mentionNames(
+        directory,
+        ids.map((id) => `<@${id}>`).join(" "),
+      );
+      expect(requests.toSorted()).toStrictEqual(ids.slice(0, 8));
+      expect([...names.keys()]).toStrictEqual(ids.slice(0, 8));
+    }),
+  );
+});

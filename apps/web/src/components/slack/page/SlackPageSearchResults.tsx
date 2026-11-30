@@ -6,7 +6,7 @@ import { slackEnvironment } from "~/state/slack";
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../ui/empty";
 import { SlackRowList } from "../SlackRowList";
-import { SlackPageQueryBody } from "./SlackPageListColumn";
+import { SlackPageQueryBody, SlackPageSection } from "./SlackPageListColumn";
 import { groupSlackSearchRows } from "./slackPage.logic";
 
 interface SlackPageSearchResultsProps {
@@ -27,10 +27,7 @@ export function SlackPageSearchResults({
 
   const section = (label: string, rows: ReadonlyArray<SlackRow>) =>
     rows.length === 0 ? null : (
-      <section aria-label={label} className="pb-1">
-        <h3 className="select-none px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-          {label}
-        </h3>
+      <SlackPageSection label={label}>
         <SlackRowList
           environmentId={environmentId}
           rows={rows}
@@ -40,7 +37,7 @@ export function SlackPageSearchResults({
           onOpenRow={onOpenRow}
           empty={null}
         />
-      </section>
+      </SlackPageSection>
     );
 
   return (
@@ -58,9 +55,10 @@ export function SlackPageSearchResults({
             </Empty>
           );
         }
+        // A hit's unread flag is its whole conversation's, not the hit's own.
         // The answer's own time, so a re-render later in the day does not regroup the same hits.
         const groups = groupSlackSearchRows(
-          result.hits.map((hit) => hit.row),
+          result.hits.map((hit) => ({ ...hit.row, unread: false })),
           new Date(search.dataUpdatedAt),
         );
         return (

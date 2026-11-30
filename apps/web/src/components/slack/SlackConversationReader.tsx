@@ -13,6 +13,7 @@ import { ArrowLeftIcon, ExternalLinkIcon, MailIcon, PaperclipIcon } from "lucide
 import type { ReactNode } from "react";
 
 import { usePrimarySettings } from "~/hooks/useSettings";
+import { cn } from "~/lib/utils";
 import { formatShortTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
@@ -390,7 +391,12 @@ function SlackConversationReaderBody({
         onBack();
       }}
     >
-      <div className="flex h-11 shrink-0 items-center gap-1.5 px-2">
+      <div
+        className={cn(
+          "flex h-11 shrink-0 items-center gap-1.5",
+          placement === "page" ? "px-4" : "px-2",
+        )}
+      >
         {placement === "panel" && onBack !== undefined ? (
           <IconAction label={gt("Back")} onClick={onBack}>
             <ArrowLeftIcon aria-hidden className="size-3.5" />
@@ -414,7 +420,7 @@ function SlackConversationReaderBody({
       {placement === "page" && !isThread && !reader.isPending && topic ? (
         <Tooltip>
           <TooltipTrigger
-            render={<p className="shrink-0 truncate px-2 pb-2 text-xs text-muted-foreground" />}
+            render={<p className="shrink-0 truncate px-4 pb-2 text-xs text-muted-foreground" />}
           >
             {topic}
           </TooltipTrigger>

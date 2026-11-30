@@ -8,7 +8,7 @@ import {
   MoreHorizontalIcon,
   SettingsIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
@@ -35,6 +35,12 @@ export function SlackPage() {
   const environmentId = useSlackPageEnvironmentId();
   const { state, failed, retry } = useSlackActivity(environmentId);
   const [openedRow, setOpenedRow] = useState<SlackRow | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<{
+    readonly whenSelected: string | null;
+    readonly rowKey?: string;
+  } | null>(null);
 
   const conversation = slackPageConversation(search);
   const selectedKey = conversation === null ? null : slackConversationKey(conversation);
@@ -57,9 +63,29 @@ export function SlackPage() {
     void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const openRow = (row: SlackRow) => {
     setOpenedRow(row);
+    pendingFocus.current = { whenSelected: slackConversationKey(row.ref) };
     updateSearch({ channel: row.ref.channelId, thread: row.ref.threadTs });
   };
-  const closeConversation = () => updateSearch({ channel: undefined, thread: undefined });
+  const closeConversation = () => {
+    if (readerRow !== undefined) {
+      pendingFocus.current = { whenSelected: null, rowKey: readerRow.key };
+    }
+    updateSearch({ channel: undefined, thread: undefined });
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus once the URL change has swapped the narrow panes
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (target === null || target.whenSelected !== selectedKey) return;
+    pendingFocus.current = null;
+    if (target.rowKey === undefined) {
+      backRef.current?.focus();
+    } else {
+      listRef.current
+        ?.querySelector<HTMLElement>(`[data-slack-row-key="${CSS.escape(target.rowKey)}"] button`)
+        ?.focus();
+    }
+  }, [selectedKey]);
 
   let centred: ReactNode = null;
   if (environmentId === null || failed) {
@@ -161,6 +187,7 @@ export function SlackPage() {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="@container/slack-page flex min-h-0 flex-1 bg-background">
         <div
+          ref={listRef}
           className={cn(
             "flex min-h-0 w-full min-w-0 flex-col border-r border-border @3xl/slack-page:w-116 @3xl/slack-page:shrink-0",
             conversation !== null && "@max-3xl/slack-page:hidden",
@@ -207,7 +234,7 @@ export function SlackPage() {
           />
           {conversation === null ? null : (
             <WorkspacePageHeader electron={isElectron} className="@3xl/slack-page:hidden">
-              <Button size="sm" variant="ghost" onClick={closeConversation}>
+              <Button ref={backRef} size="sm" variant="ghost" onClick={closeConversation}>
                 <ArrowLeftIcon aria-hidden />
                 {gt("Back")}
               </Button>

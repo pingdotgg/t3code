@@ -601,6 +601,8 @@
   "e089484bd1640bba": "试试减少关键词，或使用 in:#channel、from:@name 等 Slack 筛选条件",
   "c7e5b46811730534": "今天和昨天 · {count}",
   "39d2d64ca52775b2": "更早 · {count}",
+  "3d1e7ff5894d00dd": "没有结果",
+  "58918185e131ba14": "正在搜索…",
   "05a759732dd1cdba": "{settled}/{total}",
   "a6fd277111c7cd66": "未知",
   "d2222ec5bed0be2c": "{value} / 上限 {ceiling}",

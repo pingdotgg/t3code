@@ -3,6 +3,7 @@ import {
   SlackError,
   SlackListTab,
   SlackTs,
+  slackConversationKey,
   type SlackConversationRef,
   type SlackRow,
 } from "@t3tools/contracts";
@@ -53,6 +54,30 @@ export function slackSearchQuery(input: string): string | null {
 
 export function slackUnreadRowCount(rows: ReadonlyArray<SlackRow>): number {
   return rows.reduce((count, row) => count + Number(row.unread), 0);
+}
+
+/** Keys of the open conversation's rows that are unread now, so they stay under New once seen. */
+export function slackHeldFreshKeys(
+  rows: ReadonlyArray<SlackRow>,
+  conversationKey: string | null,
+): ReadonlySet<string> {
+  if (conversationKey === null) return new Set();
+  return new Set(
+    rows
+      .filter((row) => row.unread && slackConversationKey(row.ref) === conversationKey)
+      .map((row) => row.key),
+  );
+}
+
+export function groupSlackActivityRows(
+  rows: ReadonlyArray<SlackRow>,
+  heldFreshKeys: ReadonlySet<string>,
+): { readonly fresh: ReadonlyArray<SlackRow>; readonly earlier: ReadonlyArray<SlackRow> } {
+  const isFresh = (row: SlackRow) => row.unread || heldFreshKeys.has(row.key);
+  return {
+    fresh: rows.filter(isFresh),
+    earlier: rows.filter((row) => !isFresh(row)),
+  };
 }
 
 export function groupSlackSearchRows(

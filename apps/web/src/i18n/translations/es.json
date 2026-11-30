@@ -601,6 +601,8 @@
   "e089484bd1640bba": "Prueba con menos palabras o con filtros de Slack como in:#channel o from:@name",
   "c7e5b46811730534": "Hoy y ayer · {count}",
   "39d2d64ca52775b2": "Anteriores · {count}",
+  "3d1e7ff5894d00dd": "Sin resultados",
+  "58918185e131ba14": "Buscando…",
   "05a759732dd1cdba": "{settled} de {total}",
   "a6fd277111c7cd66": "Desconocido",
   "d2222ec5bed0be2c": "{value} de {ceiling}",

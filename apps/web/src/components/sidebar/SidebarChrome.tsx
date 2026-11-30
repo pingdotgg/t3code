@@ -228,7 +228,11 @@ function SidebarUtilityItem({
               size={count ? "default" : "icon"}
             >
               {icon}
-              {count ? <span aria-hidden>{count.text}</span> : null}
+              {count ? (
+                <span aria-hidden className="text-xs tabular-nums">
+                  {count.text}
+                </span>
+              ) : null}
             </SidebarMenuButton>
           }
         />

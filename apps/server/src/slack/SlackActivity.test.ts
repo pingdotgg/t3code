@@ -7,6 +7,7 @@ import {
   type SlackListTab,
   type SlackStreamEvent,
   SlackTs,
+  slackUnseenCount,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -45,6 +46,8 @@ const INCIDENTS = SlackChannelId.make("C0000000003");
 const DM_ADA = SlackChannelId.make("D0000000001");
 const DM_SLACKBOT = SlackChannelId.make("D0000000009");
 const GROUP_DM = SlackChannelId.make("G0000000001");
+const GROUP_DM_C_ID = SlackChannelId.make("C0000000007");
+const PRIVATE_G_ID = SlackChannelId.make("G0000000002");
 const TS_A = SlackTs.make("1799999000.000100");
 const TS_B = SlackTs.make("1799999100.000200");
 const TS_C = SlackTs.make("1799999200.000300");
@@ -520,7 +523,10 @@ describe("SlackActivity live triggers", () => {
           readable: false,
           preview: "",
           author: { id: "USLACKBOT", isBot: true },
+          unread: false,
+          unreadCount: null,
         });
+        expect(slackUnseenCount(state)).toBe(0);
       }),
   );
 });
@@ -615,6 +621,8 @@ describe("SlackActivity unread state", () => {
                     id: channel_id,
                     name: "deploys",
                     ...(channel_id === DM_ADA ? { is_im: true, user: ADA } : {}),
+                    ...(channel_id === GROUP_DM_C_ID ? { is_mpim: true } : {}),
+                    ...(channel_id === PRIVATE_G_ID ? { is_private: true } : {}),
                     last_read: TS_A,
                     latest: { ts: TS_B },
                     unread_count_display: channel_id === DM_ADA ? 3 : 4,
@@ -629,17 +637,25 @@ describe("SlackActivity unread state", () => {
         trigger("Ev1", { channel: DM_ADA, ts: TS_B, reasons: ["dm"] }),
         trigger("Ev2", { channel: GROUP_DM, ts: TS_B, reasons: ["dm"] }),
         trigger("Ev3", { channel: DEPLOYS, ts: TS_B, reasons: ["mention"] }),
+        trigger("Ev4", { channel: GROUP_DM_C_ID, ts: TS_B, reasons: ["dm"] }),
+        trigger("Ev5", { channel: PRIVATE_G_ID, ts: TS_B, reasons: ["mention"] }),
       ]);
       const state = yield* subscription.until(
         (current) =>
-          current.rows.length === 3 &&
-          current.listsVersion.dms === 2 &&
-          current.listsVersion.channels === 1,
+          current.rows.length === 5 &&
+          current.listsVersion.dms === 3 &&
+          current.listsVersion.channels === 2,
       );
       const countOf = (channelId: SlackChannelId) =>
         state.rows.find((row) => row.ref.channelId === channelId)?.unreadCount;
 
-      expect([countOf(DM_ADA), countOf(GROUP_DM), countOf(DEPLOYS)]).toEqual([3, null, null]);
+      expect([DM_ADA, GROUP_DM, DEPLOYS, GROUP_DM_C_ID, PRIVATE_G_ID].map(countOf)).toEqual([
+        3,
+        null,
+        null,
+        4,
+        null,
+      ]);
 
       yield* slack.activity.markSeen({ channelId: DM_ADA, ts: TS_B });
       expect(yield* subscription.next).toMatchObject({
@@ -653,6 +669,64 @@ describe("SlackActivity unread state", () => {
         _tag: "activity-upsert",
         row: { ref: { channelId: DM_ADA }, unread: true, unreadCount: 3 },
       });
+    }),
+  );
+
+  it.effect("gives every row of a DM the newest count, also after it is seen and unseen", () =>
+    Effect.gen(function* () {
+      let counts = 0;
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_info: ({ channel_id }) =>
+            Effect.succeed({
+              channel: {
+                id: channel_id,
+                is_im: true,
+                user: ADA,
+                last_read: "1799998000.000000",
+                latest: { ts: TS_B },
+                unread_count_display: 3 + counts++,
+              },
+            }),
+          slack_get_channel_history: () =>
+            Effect.succeed(
+              history([
+                { ts: TS_A, text: "a" },
+                { ts: TS_B, text: "b" },
+              ]),
+            ),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      const connection = yield* slack.nextConnection;
+      const countsByTs = (state: SlackActivityState) =>
+        Object.fromEntries(state.rows.map((row) => [row.ts, row.unreadCount]));
+      yield* slack.play(connection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DM_ADA, ts: TS_A, reasons: ["dm"] }),
+      ]);
+      yield* subscription.until((current) => current.rows.length === 1);
+      yield* slack.play(connection, [
+        trigger("Ev2", { channel: DM_ADA, ts: TS_B, reasons: ["dm"] }),
+      ]);
+      expect(countsByTs(yield* subscription.until((current) => current.rows.length === 2))).toEqual(
+        {
+          [TS_A]: 4,
+          [TS_B]: 4,
+        },
+      );
+
+      yield* slack.activity.markSeen({ channelId: DM_ADA, ts: TS_B });
+      expect(
+        countsByTs(
+          yield* subscription.until((current) => current.rows.every((row) => !row.unread)),
+        ),
+      ).toEqual({ [TS_A]: 0, [TS_B]: 0 });
+
+      yield* slack.activity.markUnseen({ channelId: DM_ADA });
+      expect(
+        countsByTs(yield* subscription.until((current) => current.rows.every((row) => row.unread))),
+      ).toEqual({ [TS_A]: 4, [TS_B]: 4 });
     }),
   );
 });

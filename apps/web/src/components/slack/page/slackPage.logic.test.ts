@@ -10,7 +10,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   SLACK_SEARCH_QUERY_MAX_CHARS,
+  groupSlackActivityRows,
   groupSlackSearchRows,
+  slackHeldFreshKeys,
   slackPageConversation,
   slackPageSearchFromUrl,
   slackRateLimit,
@@ -198,6 +200,49 @@ describe("slackUnreadRowCount", () => {
 
   it("counts duplicate unread rows and skips read rows in a mixed list", () => {
     expect(slackUnreadRowCount([unread, read, unread])).toBe(2);
+  });
+});
+
+describe("slackHeldFreshKeys and groupSlackActivityRows", () => {
+  const otherChannel = SlackChannelId.make("C0000000002");
+  const inOther = (key: string, unread: boolean): SlackRow => ({
+    ...row(key, threadTs, unread),
+    ref: { channelId: otherChannel },
+  });
+  const open = row("open", threadTs, true);
+  const openThread = { ...row("open thread", threadTs, true), ref: { channelId, threadTs } };
+  const openRead = row("open read", threadTs, false);
+  const elsewhere = inOther("elsewhere", true);
+  const readElsewhere = inOther("read elsewhere", false);
+  const rows = [open, elsewhere, openThread, openRead, readElsewhere];
+
+  it("holds only the unread rows of the selected conversation, none without a selection", () => {
+    expect(slackHeldFreshKeys(rows, "C0000000001")).toStrictEqual(new Set(["open"]));
+    expect(slackHeldFreshKeys(rows, "C0000000001/1700000000.000100")).toStrictEqual(
+      new Set(["open thread"]),
+    );
+    expect(slackHeldFreshKeys(rows, null)).toStrictEqual(new Set());
+  });
+
+  it("groups by unread alone when nothing is held", () => {
+    expect(groupSlackActivityRows(rows, new Set())).toStrictEqual({
+      fresh: [open, elsewhere, openThread],
+      earlier: [openRead, readElsewhere],
+    });
+  });
+
+  it("keeps a held row under New and in place after it is seen", () => {
+    const seen = { ...open, unread: false };
+    expect(
+      groupSlackActivityRows([seen, elsewhere, readElsewhere], new Set(["open"])),
+    ).toStrictEqual({
+      fresh: [seen, elsewhere],
+      earlier: [readElsewhere],
+    });
+    expect(groupSlackActivityRows([seen, elsewhere, readElsewhere], new Set())).toStrictEqual({
+      fresh: [elsewhere],
+      earlier: [seen, readElsewhere],
+    });
   });
 });
 

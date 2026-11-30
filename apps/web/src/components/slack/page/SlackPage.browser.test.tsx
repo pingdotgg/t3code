@@ -513,9 +513,11 @@ it("searches once on Enter with the trimmed text, never while typing, and groups
   await expect
     .element(screen.getByRole("region", { name: "Today and yesterday · 1" }))
     .toBeVisible();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("3 results");
   const older = screen.getByRole("region", { name: "Older · 2" });
   expect(older.element().textContent).toContain("Kofi Mensah");
   expect(older.element().textContent).toContain("Alex Moreau");
+  expect(screen.container.textContent).not.toContain("Unread");
   expect(state.searchReads).toEqual(["readiness"]);
   expect(screen.router.state.location.search).toMatchObject({ q: "readiness" });
   expect(pressedTabs(screen)).toEqual([]);
@@ -531,9 +533,21 @@ it("shows No messages match with a filter hint when a search finds nothing", asy
   state.searches.nothing = searchResult("nothing", []);
   await using screen = await renderPage(registry, { path: "/slack?q=nothing" });
   await expect.element(screen.getByText("No messages match")).toBeVisible();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("No results");
   await expect
     .element(screen.getByText("Try fewer words, or Slack filters like in:#channel or from:@name"))
     .toBeVisible();
+});
+
+it("announces Searching… while a search is pending, then the result count", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, { path: "/slack?q=deploys" });
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Searching…");
+
+  state.searches.deploys = searchResult("deploys", [dana]);
+  await act(() => registry.refresh(state.atoms!.search("deploys") as Atom.Atom<Result<unknown>>));
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1 result");
+  expect(screen.getByRole("status").element().textContent).not.toContain("Searching");
 });
 
 it("says Slack is busy for a rate-limited search", async () => {
@@ -547,7 +561,8 @@ it("says Couldn't search Slack after a dropped connection, and Try again re-runs
   const { registry } = setup();
   state.searches.deploys = dropped();
   await using screen = await renderPage(registry, { path: "/slack?q=deploys" });
-  await expect.element(screen.getByText("Couldn't search Slack")).toBeVisible();
+  await expect.element(screen.getByText("Couldn't search Slack").last()).toBeVisible();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Couldn't search Slack");
 
   state.searches.deploys = searchResult("deploys", [dana]);
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -606,6 +621,30 @@ it("opens the reader for a channel and thread named in the URL", async () => {
     .toHaveTextContent(`page ${priya.ref.channelId}/${priya.ref.threadTs}`);
 });
 
+it("keeps the open Activity row under New until another row is opened", async () => {
+  const { registry, setActivity } = setup();
+  await using screen = await renderPage(registry);
+  await userEvent.click(listItem(screen, "Dana Okafor").querySelector("button")!);
+  const readDana = { ...dana, unread: false };
+  await setActivity(activity([readDana, marcus, priya]));
+  const fresh = screen.getByRole("region", { name: "New" });
+  const earlier = screen.getByRole("region", { name: "Earlier" });
+  expect(fresh.element().textContent).toContain("Dana Okafor");
+  expect(earlier.element().textContent).not.toContain("Dana Okafor");
+
+  await userEvent.click(listItem(screen, "Marcus Lindqvist").querySelector("button")!);
+  await setActivity(activity([readDana, { ...marcus, unread: false }, priya]));
+  expect(screen.getByRole("region", { name: "New" }).element().textContent).toContain(
+    "Marcus Lindqvist",
+  );
+  expect(screen.getByRole("region", { name: "New" }).element().textContent).not.toContain(
+    "Dana Okafor",
+  );
+  expect(screen.getByRole("region", { name: "Earlier" }).element().textContent).toContain(
+    "Dana Okafor",
+  );
+});
+
 it("dismisses an Activity row with Undo, and offers no Dismiss on list rows", async () => {
   const { registry } = setup();
   await using screen = await renderPage(registry);
@@ -629,12 +668,15 @@ it("shows the list or the reader on a narrow page, and Back returns to the list"
   await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
   await expect.element(screen.getByText("Pick a conversation to read it here")).not.toBeVisible();
 
-  await userEvent.click(listItem(screen, "Dana Okafor").querySelector("button")!);
+  const danaButton = listItem(screen, "Dana Okafor").querySelector("button")!;
+  await userEvent.click(danaButton);
   await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
   await expect.element(screen.getByText("Dana Okafor wrote this")).not.toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Back" })).toHaveFocus();
 
   await userEvent.click(screen.getByRole("button", { name: "Back" }));
   await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(page.elementLocator(danaButton)).toHaveFocus();
   expect(screen.router.state.location.search).not.toHaveProperty("channel");
   await expect.element(screen.getByTestId("slack-reader")).not.toBeInTheDocument();
 });
