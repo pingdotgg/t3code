@@ -100,3 +100,159 @@ conn-server out of 22,659,287 bytes of musl executable text. Cargo llvm-lines
 on the conn-server library counted 3,177,966 lines of release IR. The largest
 specialization accounted for 5,627 lines (0.18%); it deserializes the thread
 shell. Neither number by itself establishes removable binary size.
+
+### Rejected experiment: TCP_NODELAY on the main listener
+
+A one-line listener change reduced command-to-both-streams p50 from 43.03–47.11 ms
+in three baseline runs to 7.52 ms in the first candidate run. Both stripped
+binaries were 36,669,720 bytes. The candidate retained 34.2 MiB RSS after
+120 seconds idle.
+
+The socket change also increased CPU per reply when the client pipelined requests.
+On loopback an authenticated client sent batches of 64 Effect RPC Ping frames,
+waited for all 64 Pong frames, and repeated. After 12 warmup batches it timed
+100 batches. The test alternated binaries in ABBA order twice. Linux process
+CPU (user + system, 100 ticks/s) was 6–7 ticks for every baseline run and
+9–11 ticks for every candidate run. At 600 batches (38,400 replies), the two
+baselines used 39 and 40 ticks, and the candidates used 58 and 65 ticks.
+The candidate completed the bursts faster, but the per-reply CPU regression
+exceeded the variation between repeats. Reverted before committing production code.
+
+### Follow-up allocation measurements
+
+The profile of the repository harness attributed 99,373 allocations to the
+inherited Git selector scan, including 87,818 allocating parsed environment
+entries. In an isolated GNU DHAT check with 32 environment variables, one
+selector set and 1,000 fresh Git commands, scanning allocated 86,012 blocks.
+Looking up the six names allocated 6,012. The full process workload must
+establish the saving before accepting the change.
+
+Three JSON constructions also warrant a combined experiment in conn-engine.
+A GNU DHAT probe replayed 390 stored domain events and 208 shell updates from
+the ten-thread load. Each pair used the same input and wrote byte-identical
+serialized output, verified with cmp. The only difference was moving the
+already-owned JSON value into the object after creating its metadata.
+
+| Object construction | Original allocations | Move allocations | Difference |
+| --- | ---: | ---: | ---: |
+| Stream event envelope, 390 events | 34,132 | 18,832 | −15,300 |
+| Persisted domain event payload, 390 events | 32,564 | 22,804 | −9,760 |
+| Persisted shell update, 208 updates | 44,697 | 23,919 | −20,778 |
+
+Together that is 45,838 fewer allocations in the probes, about 2.85% of the
+baseline count if each construction runs once per input. The stream can
+coalesce updates, so the production saving needs a new workload profile.
+Test this before changing SQLite reads. Moving owned JSON preserves the store
+schema and avoids introducing a cache or parsing partial projections.
+
+### Duplicate methods and types
+
+An additional Rust syntax-tree scan compared function bodies without whitespace,
+comments or function names. Across production files it found 16 groups of exact
+matches with at least five lines and 30 tokens, excluding generated functions.
+Comparing field names and types found 13 groups of structs in different files
+with at least three fields and at least one non-generated definition. These are
+candidate counts. Identical tokens in separate modules can call different code.
+
+The largest verified method pair is the 49-line CLI argument tokenizer in
+conn-provider-claude/src/launch_args.rs and conn-provider-codex/src/launch.rs.
+Both T3 adapters use the same tokenizeCliArgs from @t3tools/shared. Both Rust
+crates already use conn-provider-support. Moving the tokenizer there would
+remove one complete copy while preserving quoting, escaping and empty arguments.
+Check both providers' recorded argv before accepting it.
+
+Other matches include the bearer extractor in three conn-server modules, and
+JSON-to-pull-request key conversion in conn-engine and conn-mcp. Some struct
+matches need separate representations. For example, the OAuth request structs
+implement Default for omitted fields, whereas the generated contract types
+provide different derives. Check actual decoding, defaults and error handling
+before treating a matching field list as a replaceable type.
+
+### Git selector candidate
+
+The production workload on Beast reported 1,513,606 allocations, down from
+1,610,525 (−96,919, 6.02%). Total allocated bytes fell from 392,587,423 to
+376,938,690. Peak live heap was 8,936,095 bytes versus 8,906,248 (+0.34%).
+The musl binary shrank from 36,669,720 to 36,665,624 bytes, and conn-vcs
+went from 15,181 to 15,175 physical Rust lines.
+
+The first candidate run retained 34.3 MiB RSS and 11.0 MiB Pss_Anon after
+120 seconds idle. As a separate parity check, both production binaries answered
+vcs.listRefs against the same kind of single-branch fixture with all six Git
+selectors set in the server environment. Three had empty values and three had
+invalid UTF-8 in their paths. Both returned only the fixture branch, marked
+current, and its correct worktree root. Caller-supplied Git variables are
+still applied after the inherited selectors are removed.
+
+Three alternating pairs ran the same musl workload on Beast. The table shows
+the median of the three per-run percentiles, in milliseconds. Beast also ran
+other jobs during the measurements. These timings describe the workload and
+host. The allocation count above is the acceptance metric.
+
+| Operation | Baseline p50 | Candidate p50 | Baseline p99 | Candidate p99 |
+| --- | ---: | ---: | ---: | ---: |
+| orchestration.dispatchCommand | 3.06 | 2.74 | 47.70 | 15.52 |
+| Visit to both event streams | 45.46 | 44.34 | 104.56 | 61.64 |
+| terminal.write | 0.26 | 0.22 | 9.92 | 4.82 |
+| server.reportClientActivity | 0.19 | 0.17 | 7.54 | 5.79 |
+| vcs.listRefs | 27.37 | 20.42 | 186.48 | 80.50 |
+| review.getDiffPreview | 31.85 | 26.30 | 274.33 | 108.30 |
+
+### Fixed input rule tables
+
+A separate allocator probe parsed the shipped RPC and MCP schemas using
+`conn_support::input::Rules::parse`. Changing the three immutable vectors
+(fields, members and checks) to boxed slices reduced retained RPC storage
+from 326,416 to 234,096 bytes. For MCP the figures were 220,087 and 142,519
+bytes. The combined saving is 169,888 bytes if both tables are initialized.
+Initial allocation counts stayed at 4,818 and 2,567. Reallocations rose from
+551 to 837 for RPC and from 334 to 487 for MCP. The probe used the system
+allocator and counted retained bytes as allocated minus deallocated bytes.
+Measure startup and which tables the workload initializes before adopting this.
+
+### Parity audit observations
+
+The Codex comparison with the checked-in T3 server found 47 frame and result
+differences in six rollback scenarios. The other 41 scenarios had zero open
+differences. The untouched baseline reproduced all 47 in the same order by
+scenario, frame or result, and field. The three named rollback cases had 6,
+9 and 6 differences. Their recorded counterparts had 7, 11 and 8.
+The Rust provider source is identical in the baseline and Git selector builds.
+Before the optimization baseline, commit `deb8a3d85c` ported upstream
+`fd9b7e83ec` to make a retry stop at the kept native turn. Its first page
+asks for one more turn to include that boundary. The checked-in TypeScript
+server still requests the number of turns to drop. With a single recorded
+turn per page, Rust follows a cursor for which the stub has no reply.
+The comparison records the discrepancy and retains the original expectation.
+
+The Claude model catalog check also reports that the generated catalog is out
+of date on both the untouched baseline and the selector build.
+The baseline and candidate status probes produced identical differences.
+In the Claude disabled, missing-cli, version-fails and version-hangs cases,
+the only changed JSON field was the third model's additional `fastMode`
+option in Rust. In the Codex models-hang case, Rust's stub recorded SIGTERM
+and T3's recorded no signal. The selector change preserves both behaviors.
+
+The selector workspace passed 2,314 tests with 19 ignored across 54 targets,
+both in CI and locally. The successful local serial run used a fresh PID
+namespace with a child reaper. Earlier shared-host runs hit timeouts and
+a GitHub fixture failure. The Orbit flow passed after its release replay
+binary was built, and the Claude T3 recorded-session check passed.
+The full BeautifulRust lint configuration completed with warnings elsewhere
+in the workspace and none on the changed Git selector lines. The standard
+workspace Clippy run with warnings denied passed. The direct Claude adapter
+comparison also passed, including its additional login-shell environments.
+
+The selector and baseline engine replays each passed 73 of 164 fixture
+variants. Both reported the same three unexpected Codex rollback failures.
+The standalone Grok ACP comparison matched all 17 scenarios. The two
+Antigravity cases reported the same initialization identity differences on
+baseline and candidate. The Grok status comparator varied across runs on
+shared Beast. Running both Rust probe executables on one retained plan gave
+identical status entries in all 14 cases. Provider authentication,
+text generation and the environment canary passed.
+
+A repeat GNU selector profile measured 1,524,398 allocations and 8,270,127
+peak bytes. The first alternating clean builds took 735.31 seconds for the
+baseline and 509.85 for the selector on the shared host. The optimization
+claims no change in build speed.

@@ -405,29 +405,16 @@ const REPOSITORY_SELECTORS: [&str; 6] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 ];
 
-/// `unsetInheritedRepositoryEnv`: the repository selectors among `inherited`, such as a Git
-/// hook's `GIT_DIR`, so that Git finds the repository from its working folder. A command's own
-/// variables, set after, may still name them.
-pub fn inherited_repository_selectors<'a>(
-    inherited: impl IntoIterator<Item = &'a std::ffi::OsStr>,
-) -> Vec<&'static str> {
-    let mut found: Vec<&'static str> = Vec::new();
-    for name in inherited {
-        if let Some(selector) = REPOSITORY_SELECTORS.iter().find(|s| name == **s)
-            && !found.contains(selector)
-        {
-            found.push(selector);
-        }
-    }
-    found
+/// Remove inherited Git selectors before applying the command's own environment.
+pub fn unset_inherited_repository_env(command: &mut Command) {
+    unset_repository_selectors(command, |name| std::env::var_os(name).is_some());
 }
 
-/// Removes the repository selectors the server inherited from a `git` child's environment.
-pub fn unset_inherited_repository_env(command: &mut Command) {
-    let names: Vec<std::ffi::OsString> = std::env::vars_os().map(|(name, _)| name).collect();
-    for selector in inherited_repository_selectors(names.iter().map(std::ffi::OsString::as_os_str))
-    {
-        command.env_remove(selector);
+fn unset_repository_selectors(command: &mut Command, inherited: impl Fn(&str) -> bool) {
+    for name in REPOSITORY_SELECTORS {
+        if inherited(name) {
+            command.env_remove(name);
+        }
     }
 }
 
@@ -520,13 +507,20 @@ mod tests {
             "GIT_ALTERNATE_OBJECT_DIRECTORIES",
             "GIT_CONFIG_COUNT",
         ];
-        let found = super::inherited_repository_selectors(names.iter().map(std::ffi::OsStr::new));
+        let mut git = tokio::process::Command::new("git");
+        super::unset_repository_selectors(&mut git, |name| names.contains(&name));
+        let mut found: Vec<_> = git
+            .as_std()
+            .get_envs()
+            .filter_map(|(key, value)| value.is_none().then_some(key))
+            .collect();
+        found.sort_unstable();
         assert_eq!(
             found,
             [
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
                 "GIT_DIR",
-                "GIT_WORK_TREE",
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+                "GIT_WORK_TREE"
             ]
         );
     }
