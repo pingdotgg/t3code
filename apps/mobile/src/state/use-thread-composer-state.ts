@@ -229,7 +229,7 @@ export function useThreadComposerState(input: {
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ) => Promise<boolean>;
-  readonly detailStatus?: EnvironmentThreadStatus;
+  readonly detailStatus: EnvironmentThreadStatus;
 }) {
   const {
     selectedThread: selectedThreadShell,
@@ -376,7 +376,6 @@ export function useThreadComposerState(input: {
   // running turn after the live shell has already settled.
   const detailRuntimeStale =
     selectedThreadShell !== null &&
-    input.detailStatus !== undefined &&
     input.detailStatus !== "live" &&
     (selectedThreadDetailBehindShell ||
       detailRuntime?.status !== selectedThreadShell.runtime?.status ||
