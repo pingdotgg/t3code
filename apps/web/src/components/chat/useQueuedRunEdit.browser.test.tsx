@@ -601,6 +601,35 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
+  it("saves the reply and image of an edit whose text is deleted", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const image = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("image-1"),
+      name: "a.png",
+      mimeType: "image/png",
+      sizeBytes: 10,
+    };
+    const messageId = MessageId.make("message-1");
+    const text = `${REPLY_REFERENCE} Look at this`;
+    const messages = [{ id: messageId, text, context: { version: 1, records: [REPLY] } }];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() =>
+      requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [image] }),
+    );
+    await act(() => useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, ""));
+    await requireHook(hook).saveEdit(
+      { ...savedContent(`${REPLY_REFERENCE} `), replyTo: REPLY },
+      () => {},
+    );
+
+    const edit = { attachments: [image], context: { version: 1, records: [REPLY] } };
+    expect(mocks.editQueuedRun.mock.calls).toMatchObject([
+      [{ input: { text: REPLY_REFERENCE, edit } }],
+    ]);
+  });
+
   it("opens an edit with only the thread and machine records its text still mentions", async () => {
     const { hook } = setup();
     const thread = threadContextRecord(THREAD_B, "Support Any File Uploads");
