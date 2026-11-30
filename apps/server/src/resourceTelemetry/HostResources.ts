@@ -149,13 +149,16 @@ function grade(
   return holds("elevated", elevated) ? "elevated" : "none";
 }
 
-/** Load counts as CPU overload only while the CPUs are nearly all busy, with the same hysteresis. */
-function loadLevel(
+/**
+ * Waiting work counts as CPU overload only while the CPUs are nearly all busy, with the same
+ * hysteresis: load counts disk waits, and host PSI counts a cgroup held at its own cpu.max.
+ */
+function whileCpusBusy(
   previous: HostPressureLevel,
-  loadPerCpu: number,
-  idle: number,
+  level: HostPressureLevel,
+  idle: number | null,
 ): HostPressureLevel {
-  const level = grade(previous, loadPerCpu, 1.5, 3);
+  if (idle === null) return level;
   const busy = (at: HostPressureLevel) =>
     idle < (RANK[previous] >= RANK[at] ? SATURATED_CPU_IDLE / EXIT_RATIO : SATURATED_CPU_IDLE);
   if (level === "severe" && busy("severe")) return "severe";
@@ -206,9 +209,13 @@ export function nextPressureLevels(
     : previous.memory;
   const cpu =
     sample.cpuSome !== null
-      ? grade(previous.cpu, sample.cpuSome, 25, 60)
+      ? whileCpusBusy(previous.cpu, grade(previous.cpu, sample.cpuSome, 25, 60), sample.cpuIdle)
       : sample.loadPerCpu !== null && sample.cpuIdle !== null
-        ? loadLevel(previous.cpu, sample.loadPerCpu, sample.cpuIdle)
+        ? whileCpusBusy(
+            previous.cpu,
+            grade(previous.cpu, sample.loadPerCpu, 1.5, 3),
+            sample.cpuIdle,
+          )
         : previous.cpu;
   const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
   const disk =
@@ -351,9 +358,10 @@ const make = Effect.fn("makeHostResources")(function* () {
         ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
         : null;
     // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
-    // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
+    // at 85% idle), and host PSI counts a cgroup throttled by its own cpu.max, so either means
+    // work waits for a CPU only while the CPUs are nearly all busy.
     const hostCpu =
-      loadPerCpu === null ? null : { ...readCpu(), at: yield* Clock.currentTimeMillis };
+      linux || loadPerCpu !== null ? { ...readCpu(), at: yield* Clock.currentTimeMillis } : null;
     const lastCpu = yield* Ref.getAndSet(lastHostCpu, hostCpu);
     const cpuIdle =
       hostCpu !== null &&

@@ -512,7 +512,7 @@ describe("HostResources pressure on Linux", () => {
 
   it.effect("names the agents using the most CPU while work waits for one", () =>
     Effect.gen(function* () {
-      setup();
+      setup(1);
       const hostResources = yield* HostResources.HostResources;
       const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
         Stream.runCollect,
@@ -531,7 +531,7 @@ describe("HostResources pressure on Linux", () => {
 
   it.effect("stamps when each severe episode began, so a new one is told apart", () =>
     Effect.gen(function* () {
-      setup();
+      setup(1);
       const hostResources = yield* HostResources.HostResources;
       const starts: Array<number | undefined> = [];
       for (let sample = 0; sample < 4; sample++) {
