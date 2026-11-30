@@ -208,37 +208,40 @@ export function ProjectCheckoutLinks({
                 .finally(() => setIsLinking(false));
             }}
           >
-            <Select
-              disabled={isLinking}
-              value={selectedMachine?.environmentId ?? null}
-              onValueChange={(value) => setMachine(value as EnvironmentId | null)}
-            >
-              <SelectTrigger size="sm" aria-label={gt("Machine")} className="sm:w-48">
-                <SelectValue>
-                  {selectedMachine ? selectedMachine.label : gt("Choose a machine")}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="start" alignItemWithTrigger={false}>
-                {machines.map((environment) => (
-                  <SelectItem
-                    hideIndicator
-                    key={environment.environmentId}
-                    value={environment.environmentId}
-                  >
-                    {environment.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            <Input
-              disabled={isLinking}
-              size="sm"
-              className="min-w-0 flex-1"
-              value={path}
-              onChange={(event) => setPath(event.target.value)}
-              placeholder={gt("Folder path on that machine")}
-              aria-label={gt("Folder path on that machine")}
-            />
+            <div className="sm:w-48">
+              <Select
+                disabled={isLinking}
+                value={selectedMachine?.environmentId ?? null}
+                onValueChange={(value) => setMachine(value as EnvironmentId | null)}
+              >
+                <SelectTrigger size="sm" aria-label={gt("Machine")}>
+                  <SelectValue>
+                    {selectedMachine ? selectedMachine.label : gt("Choose a machine")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {machines.map((environment) => (
+                    <SelectItem
+                      hideIndicator
+                      key={environment.environmentId}
+                      value={environment.environmentId}
+                    >
+                      {environment.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <div className="min-w-0 flex-1">
+              <Input
+                disabled={isLinking}
+                size="sm"
+                value={path}
+                onChange={(event) => setPath(event.target.value)}
+                placeholder={gt("Folder path on that machine")}
+                aria-label={gt("Folder path on that machine")}
+              />
+            </div>
             <Button
               size="sm"
               type="submit"

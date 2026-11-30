@@ -10,6 +10,7 @@ import {
   buildSidebarProjectSnapshots,
   resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
+  withCheckoutLink,
 } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -340,5 +341,21 @@ describe("environment grouping", () => {
       preferredProjectRef: { environmentId: current.environmentId, projectId: current.id },
     });
     expect(entries.map((entry) => entry.group.displayName)).toEqual(["current", "pinned", "other"]);
+  });
+});
+
+describe("withCheckoutLink", () => {
+  it.each([
+    ["links a checkout", {}, "b", "a", { b: "a" }],
+    ["unlinks a checkout and leaves the rest", { b: "a", c: "a" }, "b", null, { c: "a" }],
+    [
+      "moves the links that joined a checkout's group along with it",
+      { b: "a" },
+      "a",
+      "c",
+      { a: "c", b: "c" },
+    ],
+  ] as const)("%s", (_name, links, checkoutKey, groupKey, expected) => {
+    expect(withCheckoutLink(links, checkoutKey, groupKey)).toEqual(expected);
   });
 });

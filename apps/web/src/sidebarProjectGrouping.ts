@@ -33,15 +33,24 @@ export function withProjectGroupingOverride(
   return next;
 }
 
-/** Joins a checkout to a project group, or with `null` parts it again. */
+/**
+ * Joins a checkout to a project group, or with `null` parts it again. Links that joined this
+ * checkout's own group follow it into the new one, so none is left keyed by a group that's gone.
+ */
 export function withCheckoutLink(
   links: Readonly<Record<string, string>> | undefined,
   checkoutKey: string,
   groupKey: string | null,
 ): Record<string, string> {
   const next = { ...links };
-  if (groupKey === null) delete next[checkoutKey];
-  else next[checkoutKey] = groupKey;
+  if (groupKey === null) {
+    delete next[checkoutKey];
+    return next;
+  }
+  for (const [linkedKey, target] of Object.entries(next)) {
+    if (target === checkoutKey) next[linkedKey] = groupKey;
+  }
+  next[checkoutKey] = groupKey;
   return next;
 }
 
