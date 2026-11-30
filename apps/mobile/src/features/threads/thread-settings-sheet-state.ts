@@ -43,7 +43,14 @@ export function favoriteCatalogModels(
     return [];
   }
   return providerGroups.flatMap((group) =>
-    group.models.filter((model) => favoriteKeys.has(model.key)),
+    group.models.filter(
+      (model) =>
+        favoriteKeys.has(model.key) &&
+        !group.subProviders?.some(
+          (subProvider) =>
+            subProvider.name === model.subtitle && subProvider.unavailableReason !== undefined,
+        ),
+    ),
   );
 }
 

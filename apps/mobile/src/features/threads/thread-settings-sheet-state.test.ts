@@ -186,6 +186,15 @@ describe("thread settings sheet state", () => {
   it("collects favorites across providers in catalog order", () => {
     const codexFav = modelOption("gpt-6.2-sol");
     const codexOther = modelOption("gpt-6-luna");
+    const unavailableFav: ModelOption = {
+      ...modelOption("grok-build"),
+      key: "fx:grok-build",
+      subtitle: "Grok subscription",
+      providerKey: "fx",
+      providerLabel: "fx",
+      providerDriver: "fx",
+      selection: { instanceId: ProviderInstanceId.make("fx"), model: "grok-build" },
+    };
     const claudeFav: ModelOption = {
       ...modelOption("claude-opus-5-5"),
       key: "claude:claude-opus-5-5",
@@ -203,8 +212,14 @@ describe("thread settings sheet state", () => {
     const providerGroups = [
       { providerKey: "codex", providerLabel: "Codex", models: [codexOther, codexFav] },
       { providerKey: "claude", providerLabel: "Claude", models: [claudeFav] },
+      {
+        providerKey: "fx",
+        providerLabel: "fx",
+        models: [unavailableFav],
+        subProviders: [{ name: "Grok subscription", unavailableReason: "Signed out." }],
+      },
     ];
-    const favoriteKeys = new Set([codexFav.key, claudeFav.key]);
+    const favoriteKeys = new Set([codexFav.key, claudeFav.key, unavailableFav.key]);
 
     expect(favoriteCatalogModels(providerGroups, favoriteKeys).map((model) => model.key)).toEqual([
       codexFav.key,
