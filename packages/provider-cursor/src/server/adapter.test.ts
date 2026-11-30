@@ -3588,7 +3588,7 @@ describe("CursorAdapterV2", () => {
           JSON.stringify({ mcpServers: { plain: { command: "node", args: ["server.mjs"] } } }),
         );
         yield* fileSystem.remove(path.join(home, ".cursor", "mcp.json"));
-        assert.deepEqual(yield* loadServers(), {});
+        assert.deepEqual((yield* loadServers()).servers, {});
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -3624,7 +3624,7 @@ describe("CursorAdapterV2", () => {
           yield* writeConfig(workspace, "server.js");
           yield* fileSystem.makeDirectory(cwd);
           yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
-          const servers = yield* cursorWorkspaceMcpServers(cwd, {}, { includeProject: true });
+          const { servers } = yield* cursorWorkspaceMcpServers(cwd, {}, { includeProject: true });
           assert.deepEqual(servers, {
             demo: { command: "node", args: [`${workspace}/server.js`], cwd: workspace },
           });

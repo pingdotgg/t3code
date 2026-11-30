@@ -146,6 +146,8 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
 
   const seen = new Set<string>();
   const servers: Record<string, McpServerConfig> = {};
+  const sources = new Map<string, string>();
+  const decodedFiles = new Map<string, ReadonlySet<string>>();
   for (const file of [
     ...(options.includeProject ? [path.join(projectRoot, ".cursor", "mcp.json")] : []),
     path.join(userHome, ".cursor", "mcp.json"),
@@ -154,6 +156,7 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
     // Like the SDK, expand before validating, so `"type": "${env:TYPE}"` is valid.
     const config = decodeCursorMcpFile(expand(contents, resolve));
     if (Option.isNone(config)) continue;
+    decodedFiles.set(file, new Set(Object.keys(config.value.mcpServers)));
     const rawServers = (
       contents as {
         readonly mcpServers: Record<string, unknown>;
@@ -171,8 +174,9 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
         disabled ??= yield* loadDisabled;
         if (disabled.has(name)) continue;
         servers[name] = { ...server, cwd: server.cwd ?? projectRoot } as McpServerConfig;
+        sources.set(name, file);
       }
     }
   }
-  return servers;
+  return { servers, sources, decodedFiles };
 });

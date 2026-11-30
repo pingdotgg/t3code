@@ -33,6 +33,7 @@ const ENDPOINT = "http://127.0.0.1:43123/mcp";
  */
 const policyHarness = Effect.fnUntraced(function* (options: {
   readonly blockBuiltIn: boolean;
+  readonly runtimeMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"];
   readonly sessionServers?: ReadonlyArray<{ readonly name: string; readonly url: string }>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -67,7 +68,7 @@ const policyHarness = Effect.fnUntraced(function* (options: {
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
     cwd: workspace,
     interactionMode: "default",
-    runtimeMode: "full-access",
+    runtimeMode: options.runtimeMode ?? "full-access",
   });
   const started: Array<{
     readonly servers: Record<string, unknown>;
@@ -154,7 +155,7 @@ const policyHarness = Effect.fnUntraced(function* (options: {
           title: "Cursor MCP policy",
           providerInstanceId: instanceId,
           modelSelection,
-          runtimeMode: "full-access",
+          runtimeMode: runtimePolicy.runtimeMode,
           interactionMode: "default",
           branch: null,
           worktreePath: null,
@@ -299,11 +300,49 @@ describe("Cursor team MCP policy", () => {
         yield* cursor.setProjectServers(servers);
         assert.deepEqual((yield* cursor.turn()).servers, []);
 
+        yield* fs.remove(configPath);
+        yield* cursor.turn();
+        yield* cursor.setProjectServers(servers);
+        assert.deepEqual((yield* cursor.turn()).servers, []);
+
+        for (const invalid of ['{"mcpServers":', '{"mcpServers":{"docs":{"command":42}}}']) {
+          yield* fs.writeFileString(configPath, invalid);
+          yield* cursor.turn();
+          yield* cursor.setProjectServers(servers);
+          assert.deepEqual((yield* cursor.turn()).servers, []);
+        }
+
         yield* cursor.setProjectServers({});
         assert.deepEqual((yield* cursor.turn()).servers, []);
         yield* cursor.setProjectServers(servers);
         assert.deepEqual((yield* cursor.turn()).servers, ["docs"]);
       }).pipe(Effect.scoped, Effect.provide(policyLayer)),
+  );
+
+  it.effect("checks a restored user MCP server in supervised mode", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cursor = yield* policyHarness({
+        blockBuiltIn: false,
+        runtimeMode: "approval-required",
+      });
+      const configDir = `${cursor.workspace}/home/.cursor`;
+      const configPath = `${configDir}/mcp.json`;
+      const config = JSON.stringify({
+        mcpServers: { docs: { command: "${workspaceFolder}/blocked-docs" } },
+      });
+      yield* fs.makeDirectory(configDir, { recursive: true });
+      yield* fs.writeFileString(configPath, config);
+      const blocked = yield* cursor.turn();
+      assert.deepEqual(blocked.servers, []);
+      assert.lengthOf(blocked.notices, 1);
+      yield* cursor.allowDocs;
+
+      yield* fs.writeFileString(configPath, '{"mcpServers":{}}');
+      assert.deepEqual((yield* cursor.turn()).servers, []);
+      yield* fs.writeFileString(configPath, config);
+      assert.deepEqual((yield* cursor.turn()).servers, ["docs"]);
+    }).pipe(Effect.scoped, Effect.provide(policyLayer)),
   );
 
   it.effect("checks a project server named t3-code apart from the built-in server", () =>

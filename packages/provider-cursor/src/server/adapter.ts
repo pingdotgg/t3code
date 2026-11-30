@@ -1147,10 +1147,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly runtime: string | undefined;
         } | null>(null);
         // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
-        // A user definition counts until it is edited; the built-in one's credentials rotate on their own.
+        // A user definition counts until it is edited or removed; built-in credentials rotate on their own.
         const blockedMcpServers = yield* Ref.make<{
           readonly builtIn: boolean;
-          readonly definitions: ReadonlyMap<string, McpServerConfig>;
+          readonly definitions: ReadonlyMap<
+            string,
+            { readonly config: McpServerConfig; readonly file: string | undefined }
+          >;
         }>({ builtIn: false, definitions: new Map() });
         // Cursor drops a run cancelled before its first checkpoint, so the next message carries its prompt.
         const interruptedPrompt = yield* Ref.make<{
@@ -3130,10 +3133,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               turnInput.runtimePolicy.cwd,
               includeProject,
             );
-            const canConfirmRemoval = includeProject && workspaceMcpServers !== undefined;
             const sessionMcpServers = cursorMcpServers(mcpSession);
             const configuredServers: Record<string, McpServerConfig> = {
-              ...workspaceMcpServers,
+              ...workspaceMcpServers?.servers,
               ...sessionMcpServers,
             };
             const isBuiltIn = (name: string) =>
@@ -3144,13 +3146,19 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 : {
                     builtIn: previous.builtIn,
                     definitions: new Map(
-                      [...previous.definitions].filter(
-                        ([name, config]) =>
-                          isBuiltIn(name) ||
-                          (Object.hasOwn(configuredServers, name)
-                            ? Equal.equals(config, configuredServers[name])
-                            : !canConfirmRemoval),
-                      ),
+                      [...previous.definitions].filter(([name, { config, file }]) => {
+                        // A missing file can be an atomic save in progress. Only a decoded file confirms removal.
+                        if (
+                          file !== undefined &&
+                          workspaceMcpServers?.decodedFiles.get(file)?.has(name) === false
+                        ) {
+                          return false;
+                        }
+                        if (isBuiltIn(name)) return true;
+                        return Object.hasOwn(configuredServers, name)
+                          ? Equal.equals(config, configuredServers[name])
+                          : file !== undefined;
+                      }),
                     ),
                   },
             );
@@ -3266,8 +3274,15 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       definitions: new Map([
                         ...previous.definitions,
                         ...others.flatMap((name) => {
-                          const config = offered.servers[name];
-                          return config === undefined ? [] : [[name, config] as const];
+                          const config = Object.hasOwn(offered.servers, name)
+                            ? offered.servers[name]
+                            : undefined;
+                          if (config === undefined) return [];
+                          const file =
+                            sessionMcpServers && Object.hasOwn(sessionMcpServers, name)
+                              ? undefined
+                              : workspaceMcpServers?.sources.get(name);
+                          return [[name, { config, file }] as const];
                         }),
                       ]),
                     })).pipe(
