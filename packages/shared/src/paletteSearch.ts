@@ -5,6 +5,10 @@ import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts";
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
+// A vowel sign or accent; variation selectors follow emoji ("⚠️"), not letters.
+const LETTER_MARK = /(?![\uFE00-\uFE0F\u{E0100}-\u{E01EF}])[\p{Mn}\p{Mc}]/u;
+// Thai, Lao, Myanmar and Khmer have no spaces, so a letter after a mark stays their only word start.
+const SPACELESS = /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF]/;
 const LOWERCASE = /\p{Ll}/u;
 const UPPERCASE = /\p{Lu}/u;
 const DIGIT = /\p{N}/u;
@@ -78,6 +82,14 @@ function hasCjkWord(token: string): boolean {
   });
 }
 
+// "ताब" is not a word in "किताब": the vowel sign continues the letter before it.
+function continuesWord(previous: string, character: string): boolean {
+  return (
+    ALPHANUMERIC.test(previous) ||
+    (LETTER_MARK.test(previous) && ALPHANUMERIC.test(character) && !SPACELESS.test(character))
+  );
+}
+
 /**
  * Whether `character` starts a word after `previous` and `beforePrevious`
  * ("" at the start): after a non-letter, at a camelCase or digit boundary, or
@@ -95,7 +107,7 @@ function isWordStart(
     (ALPHANUMERIC.test(character) || SYMBOL.test(character)) &&
     !afterApostrophe &&
     (previous === "" ||
-      !ALPHANUMERIC.test(previous) ||
+      !continuesWord(previous, character) ||
       (LOWERCASE.test(previous) && UPPERCASE.test(character)) ||
       // The last capital of an acronym starts the next word: "JSONSchema".
       (UPPERCASE.test(previous) && UPPERCASE.test(character) && LOWERCASE.test(next)) ||
@@ -152,11 +164,15 @@ function isExactQuery(query: string): boolean {
   return trimmed.length > 2 && DOUBLE_QUOTE.test(trimmed[0]!) && DOUBLE_QUOTE.test(trimmed.at(-1)!);
 }
 
-function foldQueryWords(query: string): string {
-  return foldInPlace(unwrapQuery(query).normalize("NFC"))
+function foldWords(text: string): string {
+  return foldInPlace(text.normalize("NFC"))
     .split(/\s+/)
     .filter((token) => token.length > 0)
     .join(" ");
+}
+
+function foldQueryWords(query: string): string {
+  return foldWords(unwrapQuery(query));
 }
 
 /**
@@ -753,12 +769,14 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       let found = findMessageToken(text, plain, token, tokens.length === 1);
       // Accents typed or left out: "cafe" finds "Café", also after "cafeteria".
       if (found?.quality !== 1 && foldedToken.length > 0 && (nonAscii || NON_ASCII.test(text))) {
-        found = findMessageToken(
-          text,
-          (folded ??= foldInPlace(text)),
-          foldedToken,
-          tokens.length === 1,
-        );
+        // Folding keeps Thai and Indic vowel signs in the text, so the bare token can miss there.
+        found =
+          findMessageToken(
+            text,
+            (folded ??= foldInPlace(text)),
+            foldedToken,
+            tokens.length === 1,
+          ) ?? found;
       }
       if (found === null) return null;
       if (found.quality === MID_WORD && mustStartWord) return null;
@@ -853,22 +871,14 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
         ranges.push(found);
       }
     }
-    // Overlaps go, longest first; touching matches stay apart, so find opens
-    // on the first one alone.
-    const kept: SearchRange[] = [];
-    for (const range of ranges.sort(
-      (left, right) => left.start - right.start || right.end - left.end,
-    )) {
-      if (range.start >= (kept.at(-1)?.end ?? 0)) kept.push(range);
-    }
-    return kept;
+    return separateExactRanges(ranges);
   }
   // Each folded token, and whether it must start a word; a spelling any token
   // allows mid-word lights up mid-word.
   const tokens = new Map<string, boolean>();
   for (const token of long) {
     const short = Array.from(token).length < MESSAGE_WORD_START_LENGTH;
-    const word = foldQueryWords(token);
+    const word = foldWords(token);
     for (const key of [word, undotted(word)]) {
       // Some tokens fold to nothing ("´´´"), which would match everywhere.
       if (key.length > 0) tokens.set(key, short && (tokens.get(key) ?? true));
@@ -893,7 +903,19 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
       index = field.text.indexOf(token, index + token.length);
     }
   }
-  return mergeRanges(ranges);
+  return exact ? separateExactRanges(ranges) : mergeRanges(ranges);
+}
+
+// Overlaps go, longest first; touching exact matches stay apart, so find opens
+// on the first one alone.
+function separateExactRanges(ranges: SearchRange[]): SearchRange[] {
+  const kept: SearchRange[] = [];
+  for (const range of ranges.sort(
+    (left, right) => left.start - right.start || right.end - left.end,
+  )) {
+    if (range.start >= (kept.at(-1)?.end ?? 0)) kept.push(range);
+  }
+  return kept;
 }
 
 export interface SearchTextPart {
