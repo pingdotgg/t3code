@@ -33,7 +33,7 @@ const usage = {
 const complete: ThreadCost = {
   status: "complete",
   usage,
-  scope: { threads: 2, remoteTasks: 0, inferredTasks: 0 },
+  scope: { threads: 2, remoteTasks: 0, inferredTasks: 0, activeThreadIds: [], unreadThreads: 0 },
   gaps: [],
   unpricedShare: 0,
 };
@@ -43,7 +43,7 @@ const partial: ThreadCost = {
     ...usage,
     models: [...usage.models, model("model-unpriced", 0, 1)],
   },
-  scope: { threads: 2, remoteTasks: 1, inferredTasks: 0 },
+  scope: { threads: 2, remoteTasks: 1, inferredTasks: 0, activeThreadIds: [], unreadThreads: 0 },
   gaps: ["remoteTasks", "unpriced"],
   unpricedShare: 0.2,
 };

@@ -310,7 +310,13 @@ describe("makeTurnEndRefresh", () => {
 });
 
 describe("resolveThreadCost", () => {
-  const scope: UsageThreadScope = { threads: 1, remoteTasks: 0, inferredTasks: 0 };
+  const scope: UsageThreadScope = {
+    threads: 1,
+    remoteTasks: 0,
+    inferredTasks: 0,
+    activeThreadIds: [],
+    unreadThreads: 0,
+  };
   const usageFor = (buckets: readonly UsageBucket[]) =>
     mergeUsage(
       [

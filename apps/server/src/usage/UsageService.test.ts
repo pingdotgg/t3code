@@ -3579,7 +3579,14 @@ describe("UsageService", () => {
         const getThreadRecords = (() =>
           Effect.succeed({
             thread: { createdAt: DateTime.makeUnsafe("2026-08-01T09:00:00Z") },
-            runs: [],
+            runs: [
+              {
+                id: RunId.make("usage-no-sessions-run"),
+                providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                startedAt: DateTime.makeUnsafe("2026-08-01T09:30:00Z"),
+                completedAt: DateTime.makeUnsafe("2026-08-01T09:45:00Z"),
+              },
+            ],
             providerThreads: [],
             subagents: [],
             attempts: [],
@@ -3598,6 +3605,8 @@ describe("UsageService", () => {
             threads: 1,
             remoteTasks: 0,
             inferredTasks: 0,
+            activeThreadIds: [],
+            unreadThreads: 0,
           });
           assert.isFalse(
             readdir.mock.calls.some(([path]) => typeof path === "string" && path.startsWith(home)),
@@ -3642,11 +3651,13 @@ describe("UsageService", () => {
         providerThreadId: ProviderThreadId,
         startedAt: string,
         userMessageId: string,
+        providerInstanceId: ProviderInstanceId,
         delegatedTaskId?: NodeId,
       ) => ({
         id,
         threadId,
         providerThreadId,
+        providerInstanceId,
         userMessageId: MessageId.make(userMessageId),
         requestedAt: time(startedAt),
         startedAt: time(startedAt),
@@ -3659,6 +3670,7 @@ describe("UsageService", () => {
         rootProviderThreadId,
         "2026-08-01T10:00:00Z",
         "usage-root-message",
+        ProviderInstanceId.make("claudeAgent"),
       );
       const delegatedRun = run(
         delegatedRunId,
@@ -3666,6 +3678,7 @@ describe("UsageService", () => {
         childProviderThreadId,
         "2026-08-01T10:01:00Z",
         "usage-delegated-message",
+        ProviderInstanceId.make("claude-work"),
         delegatedTaskId,
       );
       const manualRun = run(
@@ -3674,6 +3687,7 @@ describe("UsageService", () => {
         childProviderThreadId,
         "2026-08-01T10:02:00Z",
         "usage-manual-message",
+        ProviderInstanceId.make("claude-work"),
       );
       const records = new Map<ThreadId, unknown>([
         [
@@ -3707,6 +3721,20 @@ describe("UsageService", () => {
           },
         ],
       ]);
+      const scopedSettings = {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [ProviderInstanceId.make("claudeAgent")]: {
+            ...settings.providerInstances[ProviderInstanceId.make("claudeAgent")],
+            usageAccess: "allowed" as const,
+          },
+          [ProviderInstanceId.make("claude-work")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            usageAccess: "denied" as const,
+          },
+        },
+      };
       const getThreadRecords = ((threadId: ThreadId) => {
         const threadRecords = records.get(threadId);
         return threadRecords === undefined
@@ -3733,13 +3761,15 @@ describe("UsageService", () => {
         );
         assert.strictEqual(outputTokens, 8);
         assert.strictEqual(summary.threadScope?.threads, 2);
+        assert.deepStrictEqual(summary.threadScope?.activeThreadIds, [childThreadId]);
+        assert.strictEqual(summary.threadScope?.unreadThreads, 1);
       }).pipe(
         Effect.scoped,
         Effect.provide(
           layerService({
             prefix: "usage-service-delegated-scope-test",
             home,
-            settings,
+            settings: scopedSettings,
             projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
           }),
         ),

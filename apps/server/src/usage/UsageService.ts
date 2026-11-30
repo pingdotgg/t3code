@@ -1396,6 +1396,18 @@ export const make = Effect.gen(function* () {
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
+    let unreadThreads = 0;
+    if (threadScope !== undefined) {
+      const readableInstanceIds = new Set<ProviderInstanceId>();
+      for (const { driver } of transcriptReaders) {
+        for (const instance of yield* usageInstances(driver, settings)) {
+          readableInstanceIds.add(instance.instanceId);
+        }
+      }
+      unreadThreads = [...threadScope.instancesByThread.values()].filter((instanceIds) =>
+        [...instanceIds].some((instanceId) => !readableInstanceIds.has(instanceId)),
+      ).length;
+    }
     const provisional = input.provisional === true && input.awaitRefresh !== true;
     const key = scanKey(input, settings, provisional, sessions);
     const deferred = yield* Effect.uninterruptible(
@@ -1429,6 +1441,8 @@ export const make = Effect.gen(function* () {
             threads: threadScope.threads,
             remoteTasks: threadScope.remoteTasks,
             inferredTasks: threadScope.inferredTasks,
+            activeThreadIds: threadScope.activeThreadIds,
+            unreadThreads,
           },
         };
   });

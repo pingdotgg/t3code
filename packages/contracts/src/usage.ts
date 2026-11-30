@@ -147,6 +147,10 @@ export const UsageThreadScope = Schema.Struct({
   remoteTasks: NonNegativeInt,
   /** Tasks recorded before runs named their task; counted as the child's first run. */
   inferredTasks: NonNegativeInt,
+  /** Other threads with counted work still running; re-read when they finish. */
+  activeThreadIds: Schema.Array(ThreadId),
+  /** Counted threads that used a provider whose usage this server can't read. */
+  unreadThreads: NonNegativeInt,
 });
 export type UsageThreadScope = typeof UsageThreadScope.Type;
 
