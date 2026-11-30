@@ -410,38 +410,36 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  // Stashes only once the run left the queue. True means the edit moved into the stash.
-  const removeEditedRun = useStableCallback(async (stash: () => boolean) => {
+  // Resolves whether the run left the queue. A failure can be a lost response to a cancel that
+  // committed, so the stash keeps its copy either way and the edit follows its exit watch.
+  const removeEditedRun = useStableCallback(async () => {
     if (editing === null) return false;
     const finishSave = queuedRunEdits.startSave(editKey);
     if (finishSave === null) return false;
     const { threadId, runId } = editing;
     const target = draftTarget;
     const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
-    if (result._tag === "Success" && stash()) {
-      finishSave(true);
+    const removed = result._tag === "Success";
+    if (finishSave(removed) && !removed) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(
+            msg(
+              "Couldn't remove the queued message. Your edit stays open, and a copy is in the stash.",
+            ),
+          ),
+        }),
+      );
+    }
+    if (removed) {
       // The stash holds the edit's file uploads now, so clear the draft without releasing them.
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
       focusComposerSoon();
-      return true;
     }
-    // A removed run the stash could not hold goes to the exit watch like any run that left.
-    const editOpen = finishSave(false);
-    if (result._tag === "Success") return false;
-    if (editOpen) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: m(msg("Couldn't remove the queued message. Your edit stays open.")),
-        }),
-      );
-    } else {
-      // The run left the queue some other way (it started) or the edit ended: keep the text.
-      stash();
-    }
-    return false;
+    return removed;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(

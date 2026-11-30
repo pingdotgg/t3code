@@ -427,9 +427,7 @@ describe("useQueuedRunEdit", () => {
     await beginChangedEdit(hook);
     const editTarget = requireHook(hook).draftTarget;
 
-    const stash = vi.fn(() => true);
-    await expect(act(() => requireHook(hook).removeEditedRun(stash))).resolves.toBe(removed);
-    expect(stash).toHaveBeenCalledTimes(removed ? 1 : 0);
+    await expect(act(() => requireHook(hook).removeEditedRun())).resolves.toBe(removed);
 
     expect(requireHook(hook).isEditing).toBe(!removed);
     expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
