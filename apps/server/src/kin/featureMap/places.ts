@@ -623,7 +623,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "The owner and co-owners can open Standing rules from their own paired device. Co-owners with an older link need to link their device again. Also in the web command palette. A save checks the revision opened: if the rules changed, the draft stays and the current rules show above it until the next Save. Emptying them asks first. Agents use saved rules from their next turn.",
+    "note": "The owner and co-owners can open Standing rules from their own paired device. Co-owners with an older link need to link their device again. Also in the web command palette. The rules show one per row: a pencil writes one in place, Add rule adds one, and a company with none sees examples to add from. Past twenty rules the list has a search. A save checks the revision opened: if the rules changed, the draft stays and the current rules show above it until the next Save. Emptying them asks first. Agents use saved rules from their next reply.",
     "form": false
   },
   {

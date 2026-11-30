@@ -139,7 +139,15 @@ export function useKinWorkLiftWhileTyping(
 export function KinWorkFrame(
   props: Pick<
     Bar,
-    "title" | "onBack" | "guardBack" | "onClose" | "confirm" | "actions" | "menus" | "refresh"
+    | "title"
+    | "onBack"
+    | "guardBack"
+    | "onClose"
+    | "confirm"
+    | "actions"
+    | "menus"
+    | "refresh"
+    | "search"
   > & {
     /** A form: taps reach its buttons while the keyboard is up. */
     readonly form?: boolean;
