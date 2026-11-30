@@ -4,7 +4,9 @@ import type {
   ThreadId,
   UsageModelFilter,
   UsageSummaryInput,
+  UsageThreadScope,
 } from "@t3tools/contracts";
+import type { MergedUsage } from "@t3tools/shared/usageMerge";
 import { makeWindow } from "@t3tools/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
@@ -18,6 +20,44 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { createEnvironmentPresentationAtoms } from "./presentation.ts";
 import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
+
+export type ThreadCostUnavailableReason =
+  | "noAccess"
+  | "unsupportedServer"
+  | "readFailed"
+  | "noUsage"
+  | "unpriced";
+export type ThreadCostGap = "remoteTasks" | "inferredTasks" | "unpriced";
+export type ThreadCost =
+  | { readonly status: "unavailable"; readonly reason: ThreadCostUnavailableReason }
+  | {
+      readonly status: "complete" | "partial";
+      readonly usage: MergedUsage;
+      readonly scope: UsageThreadScope;
+      readonly gaps: ReadonlyArray<ThreadCostGap>;
+      readonly unpricedShare: number;
+    };
+
+export function resolveThreadCost(
+  usage: MergedUsage,
+  scope: UsageThreadScope | undefined,
+): ThreadCost {
+  if (scope === undefined) return { status: "unavailable", reason: "unsupportedServer" };
+  if (usage.records === 0) return { status: "unavailable", reason: "noUsage" };
+  const unpricedShare = usage.costQuality.unpricedShare;
+  if (unpricedShare >= 1) return { status: "unavailable", reason: "unpriced" };
+  const gaps: ThreadCostGap[] = [];
+  if (scope.remoteTasks > 0) gaps.push("remoteTasks");
+  if (scope.inferredTasks > 0) gaps.push("inferredTasks");
+  if (unpricedShare > 0) gaps.push("unpriced");
+  return {
+    status: gaps.length > 0 ? "partial" : "complete",
+    usage,
+    scope,
+    gaps,
+    unpricedShare,
+  };
+}
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 

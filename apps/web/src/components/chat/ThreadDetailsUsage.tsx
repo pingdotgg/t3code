@@ -9,6 +9,7 @@ import {
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import { formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
+import type { MergedUsage } from "@t3tools/shared/usageMerge";
 import {
   type LimitPace,
   type LimitPoolWindow,
@@ -27,7 +28,7 @@ import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
-import { useThreadUsage } from "../../state/usage";
+import { useThreadCost } from "../../state/usage";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -260,8 +261,9 @@ export function ThreadDetailsCost({
   readonly threadId: ThreadId;
 }) {
   const gt = useGT();
-  const usage = useThreadUsage({ environmentId, threadId });
-  if (usage === null || usage.records === 0) return null;
+  const cost = useThreadCost({ environmentId, threadId });
+  if (cost === null || cost.status === "unavailable") return null;
+  const usage = cost.usage;
   return (
     <ThreadDetailsSection
       headingId="thread-details-cost-heading"
@@ -275,7 +277,7 @@ export function ThreadDetailsCost({
   );
 }
 
-function CostRow({ usage }: { readonly usage: NonNullable<ReturnType<typeof useThreadUsage>> }) {
+function CostRow({ usage }: { readonly usage: MergedUsage }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();

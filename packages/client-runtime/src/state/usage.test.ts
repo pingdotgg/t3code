@@ -3,12 +3,15 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   ThreadId,
+  type UsageBucket,
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
+  type UsageThreadScope,
 } from "@t3tools/contracts";
+import { mergeUsage } from "@t3tools/shared/usageMerge";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,6 +24,7 @@ import {
   makeTurnEndRefresh,
   refreshUsage,
   refreshUsageLimits,
+  resolveThreadCost,
   resetCreditFailureText,
   threadUsageSummaryInput,
 } from "./usage.ts";
@@ -302,5 +306,118 @@ describe("makeTurnEndRefresh", () => {
     expect(shouldRefresh(200, true)).toBe(false);
     expect(shouldRefresh(200, false)).toBe(true);
     expect(shouldRefresh(200, false)).toBe(false);
+  });
+});
+
+describe("resolveThreadCost", () => {
+  const scope: UsageThreadScope = { threads: 1, remoteTasks: 0, inferredTasks: 0 };
+  const usageFor = (buckets: readonly UsageBucket[]) =>
+    mergeUsage(
+      [
+        {
+          environmentId: EnvironmentId.make("thread-cost"),
+          label: "",
+          summary: {
+            ...summary,
+            buckets,
+            sources: [
+              {
+                fingerprint: {
+                  hostId: "thread-cost",
+                  provider: "claude",
+                  resolvedHomePath: "/thread-cost",
+                  volumeId: "thread-cost-volume",
+                },
+                status: "ok",
+                scannedFiles: 1,
+                skippedFiles: 0,
+                malformedRecords: 0,
+                distinctSessions: 1,
+                message: null,
+              },
+            ],
+          },
+        },
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+  const bucket = (overrides: Partial<UsageBucket> = {}): UsageBucket => ({
+    day: UsageDay.make("2026-09-05"),
+    provider: "claude",
+    model: "claude-test",
+    totals: {
+      uncachedInputTokens: 100,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 10,
+      reasoningTokens: 0,
+    },
+    costUsd: 1,
+    cacheSavingsUsd: 0,
+    costSource: "modelPriced",
+    records: 1,
+    unpricedRecords: 0,
+    sessions: 1,
+    ...overrides,
+  });
+
+  it("marks a missing scope unsupported", () => {
+    expect(resolveThreadCost(usageFor([bucket()]), undefined)).toEqual({
+      status: "unavailable",
+      reason: "unsupportedServer",
+    });
+  });
+
+  it("marks an empty thread as having no usage", () => {
+    expect(resolveThreadCost(usageFor([]), scope)).toEqual({
+      status: "unavailable",
+      reason: "noUsage",
+    });
+  });
+
+  it("marks wholly unpriced usage unavailable", () => {
+    expect(
+      resolveThreadCost(
+        usageFor([bucket({ costUsd: 0, costSource: "unpriced", unpricedRecords: 1 })]),
+        scope,
+      ),
+    ).toEqual({ status: "unavailable", reason: "unpriced" });
+  });
+
+  it("reports full coverage when all usage is priced and scoped", () => {
+    const usage = usageFor([bucket()]);
+    expect(resolveThreadCost(usage, scope)).toEqual({
+      status: "complete",
+      usage,
+      scope,
+      gaps: [],
+      unpricedShare: 0,
+    });
+  });
+
+  it("reports remote task coverage gaps", () => {
+    expect(resolveThreadCost(usageFor([bucket()]), { ...scope, remoteTasks: 1 })).toMatchObject({
+      status: "partial",
+      gaps: ["remoteTasks"],
+    });
+  });
+
+  it("reports inferred task coverage gaps", () => {
+    expect(resolveThreadCost(usageFor([bucket()]), { ...scope, inferredTasks: 1 })).toMatchObject({
+      status: "partial",
+      gaps: ["inferredTasks"],
+    });
+  });
+
+  it("reports a partial unpriced share", () => {
+    const usage = usageFor([
+      bucket(),
+      bucket({ costUsd: 0, costSource: "unpriced", unpricedRecords: 1 }),
+    ]);
+    expect(resolveThreadCost(usage, scope)).toMatchObject({
+      status: "partial",
+      gaps: ["unpriced"],
+      unpricedShare: 0.5,
+    });
   });
 });
