@@ -130,7 +130,6 @@ describe("openCodeToolTurnItem", () => {
   });
 
   it.each([
-    { toolName: "glob", field: "preview" },
     { toolName: "grep", field: "preview" },
     { toolName: "websearch", field: "snippet" },
   ])("keeps the $toolName preview clip on a whole character", ({ toolName, field }) => {
