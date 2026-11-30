@@ -408,6 +408,16 @@ describe("summarizeToolGroup read counts", () => {
       ]).summary,
     ).toBe("Read 2 files");
   });
+
+  it("counts filenames that differ only by trailing whitespace as separate files", () => {
+    expect(
+      summarizeToolGroup([
+        read("a", "report.txt"),
+        read("b", "report.txt "),
+        read("c", "report.txt "),
+      ]).summary,
+    ).toBe("Read 2 files");
+  });
 });
 
 describe("summarizeToolGroup approvals", () => {
