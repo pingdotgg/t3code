@@ -1081,3 +1081,33 @@ it.live("a restart does not settle turns that ended before it", () =>
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.live("settling a thread with no move reads no runs or messages", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { laptopRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      yield* Queue.offer(releases, undefined);
+      yield* seedThread(a, laptopRepo);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBe(undefined);
+
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      // Every turn that ends settles its thread; a thread with no move should only read its shell.
+      yield* a.handoff.settle(threadId).pipe(Effect.withTracer(tracer));
+      const queries = spans
+        .map((span) => span.attributes.get("db.query.text"))
+        .filter((query): query is string => typeof query === "string");
+      expect(queries.length).toBeGreaterThan(0);
+      expect(queries.filter((query) => /projection_(runs|messages)\b/.test(query))).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
