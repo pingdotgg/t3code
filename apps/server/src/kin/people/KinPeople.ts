@@ -1145,6 +1145,7 @@ export const make = Effect.gen(function* () {
           // Read here, so a demotion or removal that lands first counts.
           const caller = yield* owner(session, input.orgId);
           yield* mayActOn(caller, input.orgId, input.personId);
+          if (caller.personId === input.personId) return yield* ownerOnly;
           const now = (yield* DateTime.now).epochMilliseconds;
           const gone = yield* person(input.orgId, input.personId);
           const [earlier] = yield* sql<{ removedAt: number | null }>`SELECT

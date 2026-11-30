@@ -1292,6 +1292,31 @@ it.effect(
         personId: meera.person.personId,
       });
       yield* service.revokeInvite(raviSession, { orgId, inviteId: link.inviteId });
+      const selfRemove = yield* service
+        .removeAccess(raviSession, { orgId, personId: ravi.person.personId })
+        .pipe(Effect.flip);
+      assert.include(selfRemove, {
+        reason: "not_allowed",
+        message: "Only the owner changes who is a co-owner.",
+      });
+      const ownLink = yield* service.linkDevice(raviSession, { orgId });
+      const ownLinked = yield* service.accept({ secret: ownLink.secret });
+      const ownDevice = yield* sessions.verify(ownLinked.accessToken);
+      assert.isTrue(
+        (yield* service.revokeDevice(raviSession, {
+          orgId,
+          personId: ravi.person.personId,
+          sessionId: ownDevice.sessionId,
+        })).revoked,
+      );
+      const removable = yield* service.createInvite(raviSession, { orgId, displayName: "Zoya" });
+      const memberToRemove = (yield* service.accept({ secret: removable.secret })).person;
+      assert.isTrue(
+        (yield* service.removeAccess(raviSession, {
+          orgId,
+          personId: memberToRemove.personId,
+        })).revoked,
+      );
       // ...but changes nobody's kind, their own included, and never acts on the owner.
       for (const change of [
         { personId: meera.person.personId, access: "co_owner" as const },
@@ -1317,12 +1342,29 @@ it.effect(
         "not_allowed",
       );
 
+      assert.propertyVal(
+        yield* service
+          .setOwnerName(raviSession, { orgId, displayName: "Not the owner" })
+          .pipe(Effect.flip),
+        "reason",
+        "not_allowed",
+      );
+
       // A removed co-owner comes back a co-owner, so only the owner's link brings her back.
       yield* service.setAccess(ownerSession, {
         orgId,
         personId: meera.person.personId,
         access: "co_owner",
       });
+      for (const action of [
+        service.removeAccess(raviSession, { orgId, personId: meera.person.personId }),
+        service.revokeDevice(raviSession, {
+          orgId,
+          personId: meera.person.personId,
+          sessionId: meeraSession.sessionId,
+        }),
+      ])
+        assert.propertyVal(yield* action.pipe(Effect.flip), "reason", "not_allowed");
       yield* service.removeAccess(ownerSession, { orgId, personId: meera.person.personId });
       assert.propertyVal(
         yield* service
