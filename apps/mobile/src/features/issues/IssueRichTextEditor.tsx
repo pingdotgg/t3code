@@ -3,7 +3,11 @@ import {
   issueEditorExpand,
   sanitizeIssueEditorHtml,
 } from "@t3tools/client-runtime/issue-editor";
-import { ISSUE_BODY_MAX_LENGTH, ISSUE_HTML_BODY_MAX_LENGTH } from "@t3tools/contracts";
+import {
+  ISSUE_BODY_MAX_LENGTH,
+  ISSUE_HTML_BODY_MAX_LENGTH,
+  type IssueCommentAudience,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { View } from "react-native";
@@ -18,10 +22,15 @@ interface IssueRichTextDraft {
   readonly changed: boolean;
 }
 
+interface IssueRichTextSubmission {
+  readonly audience: IssueCommentAudience | undefined;
+  readonly fromButton: boolean;
+}
+
 export interface IssueRichTextEditorHandle {
   clearIfUnchanged: (html: string) => void;
   insert: (text: string) => void;
-  submit: () => void;
+  submit: (audience?: IssueCommentAudience) => void;
 }
 
 const literal = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
@@ -29,19 +38,22 @@ const EDITOR_SCRIPT = String.raw`
   const field = document.getElementById("editor");
   const toolbar = document.getElementById("toolbar");
   let tools = configuration.tools;
+  let disabled = configuration.disabled;
+  let readOnly = configuration.readOnly;
+  let keyboardAudience = configuration.audience;
   field.innerHTML = configuration.html;
   const initialHtml = field.innerHTML;
   const send = (event) => window.ReactNativeWebView.postMessage(JSON.stringify(event));
   const tooLong = (html, text) =>
     html.length > configuration.maxHtmlLength || text.length > configuration.maxTextLength;
-  const report = (kind = "change") => {
+  const report = (kind = "change", submission) => {
     const html = field.innerHTML;
     const text = field.textContent;
     const changed = html !== initialHtml;
     if (kind === "submit" && !changed) return;
     send(tooLong(html, text)
       ? { kind: "tooLong" }
-      : { kind, html, empty: !text.trim(), changed });
+      : { kind, html, empty: !text.trim(), changed, ...submission });
   };
   let selection = null;
   const formats = [];
@@ -50,13 +62,21 @@ const EDITOR_SCRIPT = String.raw`
       button.setAttribute("aria-pressed", String(document.queryCommandState(command)));
     });
   };
-  document.addEventListener("selectionchange", () => {
+  const rememberSelection = () => {
     const current = document.getSelection();
     if (current.rangeCount && field.contains(current.anchorNode)) {
       selection = current.getRangeAt(0).cloneRange();
       updateFormats();
     }
+  };
+  document.addEventListener("selectionchange", () => {
+    if (!readOnly) rememberSelection();
   });
+  const rangeText = (range) => {
+    const fragment = range.cloneContents();
+    fragment.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+    return fragment.textContent;
+  };
   const spaceTranscript = (text, selection) => {
     if (!selection.rangeCount || !selection.isCollapsed || !field.contains(selection.anchorNode)) return text;
     const range = selection.getRangeAt(0);
@@ -68,19 +88,20 @@ const EDITOR_SCRIPT = String.raw`
     const after = range.cloneRange();
     before.setStart(container, 0);
     after.setEnd(container, container.childNodes.length);
-    const left = before.toString();
-    const right = after.toString();
+    const left = rangeText(before);
+    const right = rangeText(after);
     const leading = /^[\p{Script=Latin}\p{N}]/u.test(text)
-      && /[\p{Script=Latin}\p{N}.!?,:;)\]}'"]$/u.test(left)
+      && /(?:(?:\p{Script=Latin}|\p{N})\p{M}*|[.!?,:;)\]}'"])$/u.test(left)
       && (!right || /^\s/u.test(right));
-    const trailing = /[\p{Script=Latin}\p{N}]$/u.test(text)
+    const trailing = /(?:\p{Script=Latin}|\p{N})\p{M}*$/u.test(text)
       && /^[\p{Script=Latin}\p{N}([{'"]/u.test(right)
       && (!left || /\s$/u.test(left));
     return (leading ? " " : "") + text + (trailing ? " " : "");
   };
   const apply = (command, value, dictated = false) => {
-    if (!field.isContentEditable) return;
-    const restoreSelection = document.activeElement !== field;
+    if (disabled || (readOnly && !dictated)) return;
+    const restoreSelection = dictated || document.activeElement !== field;
+    if (readOnly) field.contentEditable = "true";
     field.focus();
     const current = document.getSelection();
     if (restoreSelection && selection && field.contains(selection.commonAncestorContainer)) {
@@ -93,17 +114,24 @@ const EDITOR_SCRIPT = String.raw`
         summary.removeAttribute("contenteditable");
       });
     }
-    updateFormats();
+    rememberSelection();
+    if (readOnly) field.contentEditable = "false";
     report();
   };
   window.t3IssueEditor = {
-    setDisabled: (disabled) => {
-      field.contentEditable = !disabled;
+    setEditingState: (state) => {
+      disabled = state.disabled;
+      readOnly = state.readOnly;
+      keyboardAudience = state.audience;
+      field.contentEditable = !disabled && !readOnly;
       field.setAttribute("aria-disabled", String(disabled));
-      document.querySelectorAll("button").forEach((button) => button.disabled = disabled);
+      field.setAttribute("aria-readonly", String(readOnly));
+      toolbar.querySelectorAll("button").forEach((button) => button.disabled = disabled || readOnly);
     },
     insert: (text) => apply("insertText", text, true),
-    submit: () => { if (field.isContentEditable) report("submit"); },
+    submit: (audience = keyboardAudience, fromButton = false) => {
+      if (field.isContentEditable) report("submit", { audience, fromButton });
+    },
     clearIfUnchanged: (submittedHtml) => {
       if (field.innerHTML !== submittedHtml) return;
       field.replaceChildren();
@@ -140,6 +168,7 @@ const EDITOR_SCRIPT = String.raw`
   field.addEventListener("blur", () => send({ kind: "focus", focused: false }));
   field.addEventListener("paste", (event) => {
     event.preventDefault();
+    if (!field.isContentEditable) return;
     document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
     report();
   });
@@ -154,7 +183,7 @@ const EDITOR_SCRIPT = String.raw`
       if (!event.repeat) t3IssueEditor.submit();
     }
   });
-  t3IssueEditor.setDisabled(configuration.disabled);
+  t3IssueEditor.setEditingState(configuration);
   t3IssueEditor.setColors(configuration.colors);
   t3IssueEditor.setLabels(configuration);
   if (configuration.autofocus) field.focus();
@@ -195,6 +224,8 @@ export function IssueRichTextEditor({
   label,
   placeholder = "",
   disabled,
+  readOnly = false,
+  audience,
   autofocus = false,
   editorRef,
   onChange,
@@ -206,11 +237,17 @@ export function IssueRichTextEditor({
   readonly label: string;
   readonly placeholder?: string;
   readonly disabled: boolean;
+  readonly readOnly?: boolean;
+  readonly audience?: IssueCommentAudience | undefined;
   readonly autofocus?: boolean;
   readonly editorRef?: Ref<IssueRichTextEditorHandle>;
   readonly onChange: (draft: IssueRichTextDraft | null) => void;
   readonly onFocusChange?: (focused: boolean) => void;
-  readonly onSubmit: (draft: IssueRichTextDraft, revision: string | undefined) => void;
+  readonly onSubmit: (
+    draft: IssueRichTextDraft,
+    revision: string | undefined,
+    submission: IssueRichTextSubmission,
+  ) => void;
 }) {
   const gt = useGT();
   const { themeVariables } = useAppearancePreferences();
@@ -223,6 +260,7 @@ export function IssueRichTextEditor({
   const webView = useRef<WebView<object>>(null);
   const [height, setHeight] = useState(96);
   const [tooLong, setTooLong] = useState(false);
+  const editingState = { disabled, readOnly, audience };
   const labels = {
     label,
     placeholder,
@@ -247,7 +285,7 @@ export function IssueRichTextEditor({
       html: sanitizeIssueEditorHtml(initialHtml),
       maxHtmlLength: ISSUE_HTML_BODY_MAX_LENGTH,
       maxTextLength: ISSUE_BODY_MAX_LENGTH,
-      disabled,
+      ...editingState,
       autofocus,
       colors,
       ...labels,
@@ -267,7 +305,7 @@ export function IssueRichTextEditor({
     };
   });
   const updateSettings = `window.t3IssueEditor?.setColors(${literal(colors)});
-    window.t3IssueEditor?.setDisabled(${disabled});
+    window.t3IssueEditor?.setEditingState(${literal(editingState)});
     window.t3IssueEditor?.setLabels(${literal(labels)}); true;`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs settings into the mounted WebView without replacing the draft or selection
   useEffect(() => {
@@ -281,7 +319,10 @@ export function IssueRichTextEditor({
       ),
     insert: (text) =>
       webView.current?.injectJavaScript(`window.t3IssueEditor?.insert(${literal(text)}); true;`),
-    submit: () => webView.current?.injectJavaScript("window.t3IssueEditor?.submit(); true;"),
+    submit: (audience) =>
+      webView.current?.injectJavaScript(
+        `window.t3IssueEditor?.submit(${literal(audience ?? null)}, true); true;`,
+      ),
   }));
 
   return (
@@ -314,7 +355,16 @@ export function IssueRichTextEditor({
               };
               setTooLong(false);
               onChange(draft);
-              if (message.kind === "submit") onSubmit(draft, seedRevision);
+              if (message.kind === "submit") {
+                onSubmit(draft, seedRevision, {
+                  audience:
+                    "audience" in message &&
+                    (message.audience === "internal" || message.audience === "public")
+                      ? message.audience
+                      : undefined,
+                  fromButton: "fromButton" in message && message.fromButton === true,
+                });
+              }
             } else if (message.kind === "tooLong") {
               setTooLong(true);
               onChange(null);

@@ -26,6 +26,12 @@ export interface IssueRichTextEditorHandle {
   insertTranscript: (text: string) => void;
 }
 
+function rangeText(range: Range): string {
+  const fragment = range.cloneContents();
+  fragment.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+  return fragment.textContent ?? "";
+}
+
 function spaceTranscriptAtCaret(field: HTMLElement, selection: Selection | null, text: string) {
   if (!selection?.rangeCount || !selection.isCollapsed || !field.contains(selection.anchorNode)) {
     return text;
@@ -39,12 +45,7 @@ function spaceTranscriptAtCaret(field: HTMLElement, selection: Selection | null,
   const after = range.cloneRange();
   before.setStart(container, 0);
   after.setEnd(container, container.childNodes.length);
-  return spaceVoiceTranscript(
-    text,
-    before.toString().slice(-2),
-    after.toString().slice(0, 2),
-    "auto",
-  );
+  return spaceVoiceTranscript(text, rangeText(before), rangeText(after), "auto");
 }
 
 export function IssueRichTextEditor({

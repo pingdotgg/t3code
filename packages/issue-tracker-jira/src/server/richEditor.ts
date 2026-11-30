@@ -1,5 +1,6 @@
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
+import { ISSUE_HTML_MAX_COLUMN_SPAN, ISSUE_HTML_MAX_ROW_SPAN } from "@t3tools/contracts";
 import * as NodeUtil from "node:util";
 
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
@@ -229,6 +230,33 @@ const htmlBlocks = new Set([
 const withParagraph = (content: AdfNode[]) =>
   content.length > 0 ? content : [{ type: "paragraph" }];
 
+function nestedExpandBlocks(node: AdfNode): AdfNode[] {
+  switch (node.type) {
+    case "paragraph":
+    case "heading":
+      return [node];
+    case "codeBlock":
+      return [{ type: "paragraph", content: children(node) }];
+    case "nestedExpand": {
+      const title = attr(node, "title");
+      return [
+        ...(title ? [{ type: "paragraph", content: [{ type: "text", text: title }] }] : []),
+        ...children(node).flatMap(nestedExpandBlocks),
+      ];
+    }
+    default:
+      return children(node).flatMap(nestedExpandBlocks);
+  }
+}
+
+function tableSpan(cell: Element, name: "colspan" | "rowspan", rowsRemaining: number) {
+  const value = htmlAttr(cell, name);
+  const span = value !== undefined && /^\d+$/u.test(value) ? Number(value) : NaN;
+  if (name === "rowspan" && span === 0) return rowsRemaining;
+  const max = name === "colspan" ? ISSUE_HTML_MAX_COLUMN_SPAN : ISSUE_HTML_MAX_ROW_SPAN;
+  return Number.isSafeInteger(span) && span > 0 && span <= max ? span : undefined;
+}
+
 function readBlocks(
   nodes: ReadonlyArray<HtmlNode>,
   position: Position,
@@ -334,38 +362,39 @@ function readBlocks(
         break;
       }
       case "table": {
-        const rows = elements(content)
-          .flatMap((section) =>
-            ["thead", "tbody", "tfoot"].includes(section.tagName)
-              ? elements(section.childNodes)
-              : [section],
-          )
-          .filter((row) => row.tagName === "tr")
-          .map((row) =>
-            keepAttributes(row, {
-              type: "tableRow",
-              content: elements(row.childNodes)
-                .filter((cell) => cell.tagName === "td" || cell.tagName === "th")
-                .map((cell): AdfNode => {
-                  const attrs = Object.fromEntries(
-                    ["colspan", "rowspan"].flatMap((name) => {
-                      const span = Number(htmlAttr(cell, name));
-                      return Number.isSafeInteger(span) && span > 0 && span <= 100
-                        ? [[name, span]]
-                        : [];
-                    }),
-                  );
-                  return keepAttributes(
-                    cell,
-                    {
-                      type: cell.tagName === "td" ? "tableCell" : "tableHeader",
-                      ...(Object.keys(attrs).length ? { attrs } : {}),
-                      content: withParagraph(readBlocks(cell.childNodes, "cell", metadata)),
-                    },
-                    ["colspan", "rowspan"],
-                  );
-                }),
-            }),
+        const groups = elements(content).map((section) =>
+          ["thead", "tbody", "tfoot"].includes(section.tagName)
+            ? elements(section.childNodes).filter((row) => row.tagName === "tr")
+            : section.tagName === "tr"
+              ? [section]
+              : [],
+        );
+        const rows = groups
+          .flatMap((group) =>
+            group.map((row, index) =>
+              keepAttributes(row, {
+                type: "tableRow",
+                content: elements(row.childNodes)
+                  .filter((cell) => cell.tagName === "td" || cell.tagName === "th")
+                  .map((cell): AdfNode => {
+                    const attrs = Object.fromEntries(
+                      (["colspan", "rowspan"] as const).flatMap((name) => {
+                        const span = tableSpan(cell, name, group.length - index);
+                        return span === undefined ? [] : [[name, span]];
+                      }),
+                    );
+                    return keepAttributes(
+                      cell,
+                      {
+                        type: cell.tagName === "td" ? "tableCell" : "tableHeader",
+                        ...(Object.keys(attrs).length ? { attrs } : {}),
+                        content: withParagraph(readBlocks(cell.childNodes, "cell", metadata)),
+                      },
+                      ["colspan", "rowspan"],
+                    );
+                  }),
+              }),
+            ),
           )
           .filter((row) => children(row).length);
         if (rows.length) {
@@ -385,10 +414,13 @@ function readBlocks(
           blocks.push(...readBlocks(body, position, metadata));
           break;
         }
+        const expanded = readBlocks(body, "expand", metadata);
         push({
           type: position === "cell" ? "nestedExpand" : "expand",
           attrs: { title: title ? textOf(title) : "" },
-          content: withParagraph(readBlocks(body, "expand", metadata)),
+          content: withParagraph(
+            position === "cell" ? expanded.flatMap(nestedExpandBlocks) : expanded,
+          ),
         });
         break;
       }

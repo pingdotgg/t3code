@@ -182,4 +182,27 @@ describe("Jira visual editing", () => {
       { type: "paragraph", content: [{ type: "text", text: "Plain text" }] },
     ]);
   });
+
+  it("resolves a zero rowspan against its own group and preserves wide spans", () => {
+    const table = editorDocument(
+      '<table><tbody><tr><th rowspan="0" colspan="101">Header</th><td>First</td></tr>' +
+        "<tr><td>Second</td></tr></tbody><tfoot><tr><td>Footer</td></tr></tfoot></table>",
+    )?.content?.[0];
+    expect(table?.content).toHaveLength(3);
+    expect(table?.content?.[0]?.content?.[0]?.attrs).toEqual({ colspan: 101, rowspan: 2 });
+    expect(table?.content?.[2]?.content?.[0]?.attrs).toBeUndefined();
+  });
+
+  it("keeps a table in a top-level expand and flattens it inside a cell expand", () => {
+    const expanded =
+      "<details><summary>Details</summary><table><tr><td>Cell text</td></tr></table></details>";
+    const [root, table] =
+      editorDocument(`${expanded}<table><tr><td>${expanded}</td></tr></table>`)?.content ?? [];
+    expect(root?.content?.[0]?.type).toBe("table");
+    expect(table?.content?.[0]?.content?.[0]?.content?.[0]).toEqual({
+      type: "nestedExpand",
+      attrs: { title: "Details" },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Cell text" }] }],
+    });
+  });
 });

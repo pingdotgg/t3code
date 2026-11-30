@@ -1,4 +1,10 @@
-import type { EnvironmentId, IssueRef, IssueRichBlock, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  canRenderIssueTableGrid,
+  type EnvironmentId,
+  type IssueRef,
+  type IssueRichBlock,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -119,17 +125,25 @@ function IssueBodyBlock({
         </blockquote>
       );
     case "list": {
-      const List = block.start === null ? "ul" : "ol";
+      const start = block.start;
+      const List = start === null ? "ul" : "ol";
+      const manualMarkers = start !== null && start + block.items.length - 1 > 2_147_483_647;
       return (
         <List
-          start={block.start ?? undefined}
+          start={manualMarkers ? undefined : (start ?? undefined)}
+          role={manualMarkers ? "list" : undefined}
           className={
-            block.start === null ? "ms-5 list-disc space-y-2" : "ms-5 list-decimal space-y-2"
+            manualMarkers
+              ? "space-y-2"
+              : start === null
+                ? "ms-5 list-disc space-y-2"
+                : "ms-5 list-decimal space-y-2"
           }
         >
           {block.items.map((item, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- Jira list items are identified by document position
-            <li key={index}>
+            <li key={index} className={manualMarkers ? "flex items-baseline gap-2" : undefined}>
+              {manualMarkers ? <span>{`${BigInt(start) + BigInt(index)}.`}</span> : null}
               <IssueRichBody blocks={item} context={context} />
             </li>
           ))}
@@ -137,6 +151,14 @@ function IssueBodyBlock({
       );
     }
     case "table":
+      if (!canRenderIssueTableGrid(block)) {
+        return (
+          <IssueRichBody
+            blocks={block.rows.flatMap((row) => row.flatMap((cell) => cell.blocks))}
+            context={context}
+          />
+        );
+      }
       return (
         <div className="max-w-full overflow-x-auto rounded-md border border-border/60">
           <table className="w-full border-collapse text-sm">

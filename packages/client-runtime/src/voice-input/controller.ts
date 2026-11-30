@@ -144,7 +144,7 @@ export function spaceVoiceTranscript(
   if (WORD_SPACELESS_LANGUAGES.has(language)) return replacement;
   const auto = language === "auto";
   const leftEdge = auto
-    ? /(?:\p{Script=Latin}|\p{N}|[.!?,:;)\]}'"])$/u
+    ? /(?:(?:\p{Script=Latin}|\p{N})\p{M}*|[.!?,:;)\]}'"])$/u
     : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$/u;
   const rightEdge = auto ? /^(?:\p{Script=Latin}|\p{N}|[([{'"])/u : /^[\p{L}\p{M}\p{N}([{'"]/u;
   const leftNeedsBoundary =
@@ -152,7 +152,7 @@ export function spaceVoiceTranscript(
     leftEdge.test(left) &&
     (!right || /^\s/.test(right));
   const rightNeedsBoundary =
-    (!auto || /(?:\p{Script=Latin}|\p{N})$/u.test(replacement)) &&
+    (!auto || /(?:\p{Script=Latin}|\p{N})\p{M}*$/u.test(replacement)) &&
     rightEdge.test(right) &&
     (!left || /\s$/.test(left));
   return `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
@@ -212,7 +212,7 @@ export function resolveTranscriptCommit(
     start === end
       ? spaceVoiceTranscript(
           replacement,
-          text.slice(Math.max(0, start - 2), start),
+          text.slice(0, start),
           text.slice(start, start + 2),
           locale,
         )

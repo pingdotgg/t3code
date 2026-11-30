@@ -107,20 +107,23 @@ export function IssueCommentComposer(props: {
     props.blocked === null && !locked && (props.richText ? !richEmpty : draft.trim().length > 0);
 
   const sending = useRef(false);
-  const flushAndSubmit = async (html?: string) => {
+  const flushAndSubmit = async (
+    html: string | undefined,
+    submittedAudience: IssueCommentAudience,
+  ) => {
     if (html === undefined) await editorRef.current?.flushPendingInput();
     const submitted = html ?? latestDraft.current;
     if (submitted.trim().length === 0) return;
-    const sent = await props.onSubmit(submitted, props.audiences ? audience : undefined);
+    const sent = await props.onSubmit(submitted, props.audiences ? submittedAudience : undefined);
     if (sent) setAudience("internal");
     if (sent && props.richText) richEditor.current?.clearIfUnchanged(submitted);
     if (sent && !props.richText && latestDraft.current === submitted) changeDraft("");
   };
-  const send = (html?: string) => {
+  const send = (html?: string, submittedAudience = audience) => {
     if (props.blocked !== null || locked || sending.current) return Promise.resolve();
     sending.current = true;
     // `finally` on the promise: the React Compiler does not compile a `try` without a `catch`.
-    return flushAndSubmit(html).finally(() => {
+    return flushAndSubmit(html, submittedAudience).finally(() => {
       sending.current = false;
     });
   };
@@ -132,7 +135,7 @@ export function IssueCommentComposer(props: {
       variant="primary"
       disabled={!canSend}
       onPress={() => {
-        if (props.richText) richEditor.current?.submit();
+        if (props.richText) richEditor.current?.submit(props.audiences ? audience : undefined);
         else void send();
       }}
     />
@@ -143,11 +146,23 @@ export function IssueCommentComposer(props: {
       label={gt("Add a comment")}
       placeholder={gt("Leave a comment")}
       disabled={props.posting || props.blocked !== null}
+      readOnly={voiceInput.freezesEditor}
+      audience={props.audiences ? audience : undefined}
       editorRef={richEditor}
       onChange={(change) => setRichEmpty(change?.empty ?? true)}
       onFocusChange={props.onFocusChange}
-      onSubmit={({ html, empty }) => {
-        if (!empty) void send(html);
+      onSubmit={({ html, empty }, _revision, submission) => {
+        if (empty) return;
+        if (props.audiences) {
+          // A keyboard shortcut on an editor with stale settings must never post to the old audience.
+          if (
+            !submission.audience ||
+            (!submission.fromButton && submission.audience !== audience)
+          ) {
+            return;
+          }
+        }
+        void send(html, submission.audience);
       }}
     />
   ) : (
