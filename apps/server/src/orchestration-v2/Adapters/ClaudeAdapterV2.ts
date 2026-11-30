@@ -5893,7 +5893,12 @@ interface ClaudeLiveQueryContext {
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
   // Subagents this process still ran when a replacement took over; only its exit can end them.
-  handedOffSubagents: ReadonlySet<ActiveClaudeSubagent>;
+  handoff:
+    | {
+        readonly subagents: ReadonlyMap<string, ActiveClaudeSubagent>;
+        readonly buffered: ReadonlyArray<SDKMessage> | undefined;
+      }
+    | undefined;
   // The SDK's model ledger at the last result; only a fresh session starts at zero.
   modelLedger: ClaudeModelLedger | undefined;
   // Per process, not per session: a relative temp dir follows the cwd this CLI
@@ -7345,17 +7350,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
           if (liveQuery === null || !(yield* stillStalled)) return;
           // The CLI did not confirm the stop; settle the turn without it.
-          const ownedLiveQuery = yield* Ref.modify(queryContext, (current) =>
-            current?.query === liveQuery.query ? [true, null] : [false, current],
-          );
+          const ownedLiveQuery = yield* detachQuery(liveQuery);
           if (!ownedLiveQuery) return;
           liveQuery.stopping = true;
           yield* liveQuery.query.close.pipe(
             Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
             Effect.ignore,
           );
-          yield* finalizeActiveTurnAfterQueryExit(liveQuery);
-          yield* endSubagentCallsOfClosedQuery(liveQuery.nativeThreadId, "interrupted");
+          yield* finalizeActiveTurnAfterQueryExit(liveQuery, ownedLiveQuery);
           yield* Deferred.succeed(liveQuery.closed, undefined);
         });
 
@@ -10256,23 +10258,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
           }
         });
-        const endSubagentCallsOfClosedQuery = Effect.fnUntraced(function* (
-          nativeThreadId: string,
-          status: "interrupted" | "failed",
-        ) {
-          const settled = settledTurnByNativeThread.get(nativeThreadId);
-          if (settled === undefined || subagentToolCalls.size === 0) {
-            return;
-          }
-          yield* endToolCalls({
-            context: settled,
-            toolCalls: [...subagentToolCalls.values()],
-            status,
-            completedAt: yield* DateTime.now,
-          });
-          subagentToolCalls.clear();
-        });
-
         const emitSteerStatus = (
           context: ActiveClaudeTurnContext,
           messageId: MessageId,
@@ -10827,7 +10812,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           for (const [taskId, subagent] of input.subagents) {
             if (
               subagent.task.status !== "running" ||
-              input.closedQuery.subagentsFromEarlierProcesses.has(subagent)
+              input.closedQuery.subagentsFromEarlierProcesses.has(subagent) ||
+              Ref.getUnsafe(sessionSubagentsByTaskId).get(taskId) !== subagent
             )
               continue;
             const latestLifecycle = input.buffered?.findLast(
@@ -10867,6 +10853,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         });
 
+        const captureQueryExit = (query: ClaudeLiveQueryContext) => ({
+          subagents: Ref.getUnsafe(sessionSubagentsByTaskId),
+          buffered: Ref.getUnsafe(wakeBuffers).get(query.nativeThreadId)?.messages,
+          settled: settledTurnByNativeThread.get(query.nativeThreadId),
+          toolCalls: [...subagentToolCalls.values()],
+        });
+
+        const detachQuery = (query: ClaudeLiveQueryContext) =>
+          Ref.modify(queryContext, (current) =>
+            current === query ? [captureQueryExit(query), null] : [undefined, current],
+          );
+
         const closeForkedSkillTranscripts = Effect.fnUntraced(function* (
           query: ClaudeLiveQueryContext,
         ) {
@@ -10888,14 +10886,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ) {
           yield* closeForkedSkillTranscripts(closedQuery);
           const context = closedQuery.lastTurn;
-          if (context === null) return;
+          const handoff = closedQuery.handoff;
+          if (context === null || handoff === undefined) return;
           yield* endSubagentsOfClosedQuery({
             closedQuery,
             context,
-            subagents: [...(yield* Ref.get(sessionSubagentsByTaskId))].filter(([, subagent]) =>
-              closedQuery.handedOffSubagents.has(subagent),
-            ),
-            buffered: (yield* Ref.get(wakeBuffers)).get(closedQuery.nativeThreadId)?.messages,
+            subagents: handoff.subagents,
+            buffered: handoff.buffered,
             interrupted:
               closedQuery.stopping ||
               (yield* Ref.get(interruptedTurns)).has(context.providerTurnId),
@@ -10904,6 +10901,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const finalizeActiveTurnAfterQueryExit = Effect.fnUntraced(function* (
           closedQuery: ClaudeLiveQueryContext,
+          exit: ReturnType<typeof captureQueryExit>,
           cause?: Cause.Cause<ClaudeAgentSdkQueryRunnerError>,
         ) {
           yield* closeForkedSkillTranscripts(closedQuery);
@@ -10914,9 +10912,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (context === null) return;
           const interrupted =
             closedQuery.stopping || (yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
-          // Finalization can yield to a replacement process; capture ownership and outcomes first.
-          const subagents = yield* Ref.get(sessionSubagentsByTaskId);
-          const buffered = (yield* Ref.get(wakeBuffers)).get(closedQuery.nativeThreadId)?.messages;
           if (current === context) {
             yield* finalizeActiveTurn({
               context,
@@ -10933,18 +10928,42 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }),
             });
           } else {
-            yield* resetBackgroundTaskStateForNativeThreadProcess(closedQuery.nativeThreadId, {
-              exitedUnexpectedly: !interrupted,
-            });
+            yield* sdkMessageLock.withPermits(1)(
+              Effect.suspend(() =>
+                Ref.getUnsafe(queryContext) === null
+                  ? resetBackgroundTaskStateForNativeThreadProcess(closedQuery.nativeThreadId, {
+                      exitedUnexpectedly: !interrupted,
+                    })
+                  : Effect.void,
+              ),
+            );
           }
           // Preserve buffered outcomes before Stop clears the wake buffer.
           yield* endSubagentsOfClosedQuery({
             closedQuery,
             context,
-            subagents,
-            buffered,
+            subagents: exit.subagents,
+            buffered: exit.buffered,
             interrupted,
           });
+          if (exit.settled !== undefined) {
+            const settled = exit.settled;
+            yield* sdkMessageLock.withPermits(1)(
+              Effect.gen(function* () {
+                const toolCalls = exit.toolCalls.filter((call) => {
+                  if (subagentToolCalls.get(call.nativeItemId) !== call) return false;
+                  subagentToolCalls.delete(call.nativeItemId);
+                  return true;
+                });
+                yield* endToolCalls({
+                  context: settled,
+                  toolCalls,
+                  status: closedQuery.stopping ? "interrupted" : "failed",
+                  completedAt: yield* DateTime.now,
+                });
+              }),
+            );
+          }
           yield* Ref.update(interruptedTurns, (current) => {
             const next = new Set(current);
             next.delete(context.providerTurnId);
@@ -13417,6 +13436,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (input.message.type !== "system" && isClaudeRootTurnFrame(input.message));
           for (const [toolUseId, notification] of liveQuery.heldForkedSkillNotifications) {
             if (!forkFramesDone) break;
+            const transcript = liveQuery.forkedSkillTranscripts.get(toolUseId);
+            if (transcript !== undefined) yield* Fiber.await(transcript.fiber);
+            if (Ref.getUnsafe(queryContext) !== liveQuery) return;
             liveQuery.heldForkedSkillNotifications.delete(toolUseId);
             liveQuery.forkedSkillTranscripts.delete(toolUseId);
             yield* routeSdkMessage({ query: input.query, message: notification });
@@ -13430,22 +13452,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !liveQuery.heldForkedSkillNotifications.has(forkedSkillToolUseId)
             ) {
               liveQuery.heldForkedSkillNotifications.set(forkedSkillToolUseId, input.message);
-              // Read the rest of the transcript, including the report, before the fork can settle.
+              // Start the final read without blocking consecutive task notifications.
               const transcript = liveQuery.forkedSkillTranscripts.get(forkedSkillToolUseId);
               if (transcript !== undefined) {
                 yield* Deferred.succeed(transcript.finish, undefined);
-                yield* Fiber.await(transcript.fiber);
               }
               return;
             }
           }
-          const uuid = text(field(input.message, "uuid"));
-          if (
-            typeof parentToolUseId === "string" &&
-            uuid !== undefined &&
-            liveQuery.forkedSkillTranscripts.get(parentToolUseId)?.shownUuids.has(uuid) === true
-          ) {
-            return;
+          if (typeof parentToolUseId === "string") {
+            const transcript = liveQuery.forkedSkillTranscripts.get(parentToolUseId);
+            if (transcript !== undefined) {
+              if (liveQuery.heldForkedSkillNotifications.has(parentToolUseId)) {
+                yield* Fiber.await(transcript.fiber);
+                if (Ref.getUnsafe(queryContext) !== liveQuery) return;
+              }
+              const uuid = text(field(input.message, "uuid"));
+              if (uuid !== undefined && transcript.shownUuids.has(uuid)) return;
+            }
           }
           yield* routeSdkMessage(input);
         });
@@ -14651,7 +14675,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             permissionMode: queryOptions.permissionMode,
             stopping: false,
             exitCause: undefined,
-            handedOffSubagents: new Set(),
+            handoff: undefined,
             subagentsFromEarlierProcesses: new Set(
               [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].filter(
                 (subagent) => subagent.task.status === "running",
@@ -14670,11 +14694,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // One step, so the replaced process cannot exit between the install and the handoff.
           const replacedQuery = yield* Ref.getAndUpdate(queryContext, (replaced) => {
             if (replaced !== null) {
-              replaced.handedOffSubagents = new Set(
-                [...context.subagentsFromEarlierProcesses].filter(
-                  (subagent) => !replaced.subagentsFromEarlierProcesses.has(subagent),
-                ),
-              );
+              replaced.handoff = {
+                subagents: Ref.getUnsafe(sessionSubagentsByTaskId),
+                buffered: Ref.getUnsafe(wakeBuffers).get(replaced.nativeThreadId)?.messages,
+              };
             }
             return context;
           });
@@ -14803,17 +14826,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ) {
                   yield* releaseHeldRootFrames(heldContext);
                 }
-                const ownsLiveQuery = yield* Ref.modify(queryContext, (current) =>
-                  current?.query === querySession ? [true, null] : [false, current],
-                );
+                const ownsLiveQuery = yield* detachQuery(context);
                 if (ownsLiveQuery) {
                   yield* finalizeActiveTurnAfterQueryExit(
                     context,
+                    ownsLiveQuery,
                     exit._tag === "Failure" ? exit.cause : undefined,
-                  );
-                  yield* endSubagentCallsOfClosedQuery(
-                    context.nativeThreadId,
-                    context.stopping ? "interrupted" : "failed",
                   );
                 } else {
                   yield* endSubagentsOfReplacedQuery(context);
@@ -15654,12 +15672,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             providerSessionId: input.providerSessionId,
             nativeThreadId,
           });
-          const ownedLiveQuery = yield* Ref.modify(queryContext, (current) =>
-            current?.query === existing.query ? [true, null] : [false, current],
-          );
+          const ownedLiveQuery = yield* detachQuery(existing);
           if (ownedLiveQuery) {
-            yield* finalizeActiveTurnAfterQueryExit(existing);
-            yield* endSubagentCallsOfClosedQuery(existing.nativeThreadId, "interrupted");
+            yield* finalizeActiveTurnAfterQueryExit(existing, ownedLiveQuery);
           } else {
             yield* endSubagentsOfReplacedQuery(existing);
           }
