@@ -373,11 +373,7 @@ export function WorkflowRunFeed({
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
   const resultSaysMore =
     resultLines.length > 0 &&
-    !(
-      resultLines.length === 1 &&
-      resultLines[0]?.label === null &&
-      resultLines[0].value === answered?.choice
-    );
+    !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
   const latest = (found: ReadonlyArray<WorkflowBeat>) =>
     found.reduce<WorkflowBeat | undefined>(
       (best, beat) => (best === undefined || beat.endMs >= best.endMs ? beat : best),
