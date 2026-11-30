@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  type ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskUpsertInput,
   ThreadId,
@@ -12,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -20,7 +22,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import { ScheduledTaskPlacement } from "./ScheduledTaskPlacement.ts";
+import { ScheduledTaskPlacement, type RunActivity } from "./ScheduledTaskPlacement.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownSync(ScheduledTaskUpsertInput);
@@ -88,6 +90,7 @@ const serviceWith = (input: {
                     ),
               ),
             ),
+          readPlacedRun: () => Effect.succeedNone,
         }),
       ),
     ),
@@ -197,5 +200,106 @@ it.effect("fails a balanced fire that may have started elsewhere instead of star
       );
       assert.deepEqual(yield* Ref.get(launchedHere), []);
     }).pipe(Effect.provide(serviceWith({ launchedHere, placed, elsewhere: "uncertain" })));
+  }),
+);
+
+it.effect("a fire waits on the previous run's chat on the machine it was placed on", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-30T09:00:00.000Z"));
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const placedThreads = yield* Ref.make<ReadonlyArray<string>>([]);
+    const reads = yield* Ref.make<ReadonlyArray<{ environmentId: string; threadId: string }>>([]);
+    const peerAnswer = yield* Ref.make<Option.Option<RunActivity>>(Option.none());
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          NodeCrypto.layer,
+          Layer.mock(Scheduler.Scheduler)({
+            register: (name, work) =>
+              name !== "scheduled-tasks"
+                ? Effect.void
+                : Effect.context<Effect.Services<typeof work>>().pipe(
+                    Effect.flatMap((context) =>
+                      Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                    ),
+                  ),
+          }),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(false),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          ManagedPolicy.layerTest(),
+          Layer.succeed(ScheduledTaskPlacement, {
+            launchElsewhere: () =>
+              Ref.modify(placedThreads, (threads) => {
+                const threadId = ThreadId.make(`thread-there-${threads.length + 1}`);
+                return [threadId, [...threads, threadId]];
+              }).pipe(
+                Effect.map((threadId) =>
+                  Option.some({
+                    environmentId: EnvironmentId.make("environment-box-2"),
+                    label: "box 2",
+                    threadId,
+                  }),
+                ),
+              ),
+            readPlacedRun: ({ environmentId, threadId }) =>
+              Ref.update(reads, (calls) => [...calls, { environmentId, threadId }]).pipe(
+                Effect.andThen(Ref.get(peerAnswer)),
+              ),
+          }),
+        ),
+      ),
+      Layer.provide(SqlitePersistence.layerMemory),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(taskInput("balanced", { loadBalance: true }));
+      // A balanced fire runs beside the poll, so wait for what it writes.
+      const until = (predicate: (listed: ScheduledTask) => boolean) =>
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((listed) => listed.id === task.id)),
+          Stream.filter((listed) => listed !== undefined && predicate(listed)),
+          Stream.runHead,
+          Effect.map(Option.getOrUndefined),
+        );
+      const pollAt = (iso: string) =>
+        TestClock.setTime(Date.parse(iso)).pipe(
+          Effect.andThen(Effect.flatten(Ref.get(runDueWork))),
+        );
+
+      yield* pollAt("2026-11-30T10:00:00.000Z");
+      yield* until((listed) => listed.runCount === 1);
+
+      yield* Ref.set(
+        peerAnswer,
+        Option.some({
+          closed: false,
+          running: true,
+          lastActivityAtMs: Date.parse("2026-11-30T10:00:00.000Z"),
+        }),
+      );
+      yield* pollAt("2026-11-30T11:00:00.000Z");
+      const waiting = yield* until((listed) => listed.lastRunError !== null);
+      assert.equal(
+        waiting?.lastRunError,
+        "Waiting for the previous run to finish (chat thread-there-1 on environment-box-2). Settle or archive that chat to start the next run.",
+      );
+      assert.deepEqual(yield* Ref.get(reads), [
+        { environmentId: "environment-box-2", threadId: "thread-there-1" },
+      ]);
+      assert.deepEqual(yield* Ref.get(placedThreads), ["thread-there-1"]);
+
+      // That machine stopped answering, so its run is dead and the next recheck fires.
+      yield* Ref.set(peerAnswer, Option.none());
+      yield* pollAt("2026-11-30T11:10:00.000Z");
+      yield* until((listed) => listed.runCount === 2);
+      assert.deepEqual(yield* Ref.get(placedThreads), ["thread-there-1", "thread-there-2"]);
+    }).pipe(Effect.provide(layer));
   }),
 );
