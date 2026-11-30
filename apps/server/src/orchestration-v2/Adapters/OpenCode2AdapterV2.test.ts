@@ -1,3 +1,4 @@
+import { expect } from "vite-plus/test";
 import * as NodeURL from "node:url";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -35,6 +36,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
@@ -339,6 +341,7 @@ const resumed = (
     readonly supervised?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly shellLog?: { readonly start: number; readonly bytes: Buffer };
     readonly borrowers?: { current: number };
     readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;
@@ -382,6 +385,7 @@ const resumed = (
         ...(options?.borrowers === undefined ? {} : { borrowers: options.borrowers }),
         ...(options?.fileSystem === undefined ? {} : { fileSystem: options.fileSystem }),
         ...(options?.onPrompt === undefined ? {} : { onPrompt: options.onPrompt }),
+        ...(options?.shellLog === undefined ? {} : { shellLog: options.shellLog }),
         ...(options?.external === undefined ? {} : { external: options.external }),
         ...(options?.processExit === undefined ? {} : { processExit: options.processExit }),
         ...(options?.beforeResponse === undefined
@@ -1271,6 +1275,95 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         assert.isFalse(items.some((i) => i.type === "subagent"));
       }),
   );
+
+  const checkTail = ([offset, text, want, bad]: readonly [number, string, string, boolean]) =>
+    Effect.gen(function* () {
+      const shellID = "sh_background";
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+      const gate = makeProviderReplayGate(["shell-exit"]);
+      const pageBytes = 65536;
+      const prefix = "started\n";
+      const jump = prefix.length + 2 * pageBytes;
+      const log = Buffer.from(
+        prefix + "a".repeat(jump - Buffer.byteLength(prefix) - offset) + text,
+      );
+      if (bad) log[jump + 8] = 0xff;
+      // OpenCode 2.2.5 decodes each requested range of bytes independently.
+      const page = (cursor: number, size: number) => {
+        const end = Math.min(size, cursor + pageBytes);
+        return [
+          out("shell.output", { cursor: String(cursor) }),
+          reply("shell.output", {
+            location: { directory: WORK },
+            data: {
+              output: log.subarray(cursor, end).toString("utf8"),
+              cursor: end,
+              size,
+              truncated: false,
+            },
+          }),
+        ];
+      };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.started", { sessionID: SESSION }),
+          event("session.tool.input.started", { ...tool, name: "shell" }),
+          event("session.tool.called", {
+            ...tool,
+            name: "shell",
+            input: { command: "./build.sh", background: true },
+            executed: false,
+          }),
+          event(
+            "session.tool.success",
+            {
+              ...tool,
+              content: [{ type: "text", text: "Launched" }],
+              metadata: { shellID },
+              executed: false,
+            },
+            undefined,
+            2,
+          ),
+          ...page(0, prefix.length),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          event("shell.exited", { id: shellID, exit: 0, status: "exited" }, "shell-exit"),
+          ...[
+            prefix.length,
+            jump,
+            jump + pageBytes,
+            jump + 2 * pageBytes,
+            jump + 3 * pageBytes,
+          ].flatMap((cursor) => page(cursor, log.length)),
+        ],
+        { replayGate: gate, version: "2.2.5", shellLog: { start: jump - 3, bytes: log } },
+      );
+      const foreground = yield* watchBackgroundTurn(runtime);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* foreground.terminal;
+      const completedLog = yield* runtime.events.pipe(
+        Stream.filterMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "command_execution" &&
+          event.turnItem.status === "completed"
+            ? Result.succeed(event.turnItem.output)
+            : Result.failVoid,
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      gate.release("shell-exit");
+      const output = Option.getOrUndefined(yield* Fiber.join(completedLog));
+      expect(output?.slice(0, 3)).toBe(want);
+      if (text.startsWith("😀")) expect(output?.slice(65530, 65532)).toBe("😀");
+    });
+  it.effect.each([
+    [1, "😀" + "b".repeat(65530) + "😀" + "b".repeat(196607), "bbb", false],
+    [1, "界" + "b".repeat(65532) + "界" + "b".repeat(196607), "bbb", false],
+    [0, "\uFFFD" + "b".repeat(262141), "\uFFFDbb", true],
+  ] as const)("keeps retained shell text intact at the jump (offset %s)", checkTail);
 
   it.effect.each([
     "shell",
