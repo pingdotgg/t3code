@@ -13,7 +13,6 @@ import {
   kinWaitingNow,
   kinWaitingRows,
   kinWaitingRunGoing,
-  kinWaitingStopped,
   type KinWaitingChat,
   type KinWaitingRow,
   type KinWaitingState,
@@ -108,10 +107,10 @@ export function useKinWaiting(
     add: async (body) => {
       if (key === null || view === null) return "notOffered";
       const message = { id: store.makeId(), body, createdAt: new Date(kinNowMs()).toISOString() };
-      return store.add(key, message.id, (current) => kinWaitingAdd(current, view, message));
+      return watcher.add(key, message.id, (current) => kinWaitingAdd(current, view, message));
     },
     stopped: (wakeupId) => {
-      if (key !== null) store.write(key, kinWaitingStopped(store.read(key), session, wakeupId));
+      if (key !== null) void watcher.stopped(key, wakeupId);
     },
     sendNow: async (id) => {
       if (key !== null) await watcher.sendNow(key, id);

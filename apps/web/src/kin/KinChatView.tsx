@@ -1676,7 +1676,9 @@ function KinComposer(props: {
       if (files.count > 0 || appAtomRegistry.get(pendingAtom) !== null)
         return setRefused({ text: drafted, why: KIN_WAITING_COPY.onlyText });
       if (body.length === 0) return;
-      const added = await props.waiting.add(body);
+      // The same guard as Send: a second press while this one saves does nothing.
+      setSending(true);
+      const added = await props.waiting.add(body).finally(() => setSending(false));
       // Not saved in this browser: the text stays as typed, and the notice line says so.
       if (added === "notSaved") return setRefused({ text: drafted, why: KIN_WAITING_COPY.notKept });
       if (added === "added") {

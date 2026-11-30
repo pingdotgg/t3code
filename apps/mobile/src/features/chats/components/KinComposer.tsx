@@ -400,7 +400,11 @@ export function KinComposer({
       // A kept message is text only: uploads and doc links are the host's, not this phone's.
       if (snapshot.attachments.length > 0 || appAtomRegistry.get(pendingAtom) !== null)
         return setRefused({ text: snapshot.text, why: KIN_WAITING_COPY.onlyText });
-      const added = body.length > 0 ? await props.waiting.add(body) : "notOffered";
+      // The same guard as Send: a second press while this one saves does nothing.
+      setSending(true);
+      const added = await (
+        body.length > 0 ? props.waiting.add(body) : Promise.resolve("notOffered" as const)
+      ).finally(() => setSending(false));
       // Not saved on this phone: the text stays as typed, and the hint line says so.
       if (added === "notSaved")
         return setRefused({ text: snapshot.text, why: KIN_WAITING_COPY.notKept });

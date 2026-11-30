@@ -135,8 +135,17 @@ export function createKinWaiting(options: {
   const listeners = new Set<() => void>();
   // Taken out to send: storage keeps them, claimed, until the send settles.
   const sending = new Set<string>();
+  // Settles storage refused: read as done here, and written by the next save that succeeds.
+  const owed = new Map<string, Op>();
   let loaded: Promise<void> | null = null;
   let writes: Promise<unknown> = Promise.resolve();
+  // This window's one line of actions on waiting messages: each starts once the last has ended.
+  let actions: Promise<unknown> = Promise.resolve();
+  const line = <T>(action: () => Promise<T> | T): Promise<T> => {
+    const next = actions.then(action, action);
+    actions = next.catch((error) => warn("[kin-waiting] action failed", error));
+    return next;
+  };
 
   const readFile = async (): Promise<Array<WaitingRecord>> => {
     const payload = await storage.load().catch(() => null);
@@ -178,21 +187,6 @@ export function createKinWaiting(options: {
       return { ...rest, held: "sendUnknown" };
     });
 
-  /** Runs after every queued write, alone among the windows sharing storage. */
-  const queue = <T>(
-    work: (records: Array<WaitingRecord>, isOpen: (other: string) => boolean) => Promise<T>,
-  ): Promise<T> => {
-    const run = () =>
-      exclusive(async () => {
-        const records = await readFile();
-        const isOpen = await openTest(records);
-        return work(orphansHeld(records, isOpen), isOpen);
-      });
-    const next = writes.then(run, run);
-    writes = next.catch((error) => warn("[kin-waiting] save failed", error));
-    return next;
-  };
-
   // Another window is sending it: it is theirs until that send settles.
   const ours = (record: WaitingRecord) =>
     record.claimedBy === undefined || record.claimedBy === session;
@@ -216,9 +210,37 @@ export function createKinWaiting(options: {
     return next;
   };
 
+  /** Runs after every queued write, alone among the windows sharing storage. */
+  const queue = <T>(
+    work: (
+      records: Array<WaitingRecord>,
+      isOpen: (other: string) => boolean,
+      save: (records: ReadonlyArray<WaitingRecord>) => Promise<void>,
+    ) => Promise<T>,
+  ): Promise<T> => {
+    const run = () =>
+      exclusive(async () => {
+        const stored = await readFile();
+        const isOpen = await openTest(stored);
+        const settled = [...owed];
+        const save = async (records: ReadonlyArray<WaitingRecord>) => {
+          await writeFile(records);
+          for (const [id, op] of settled) if (owed.get(id) === op) owed.delete(id);
+        };
+        const records = apply(
+          orphansHeld(stored, isOpen),
+          settled.map(([, op]) => op),
+        );
+        return work(records, isOpen, save);
+      });
+    const next = writes.then(run, run);
+    writes = next.catch((error) => warn("[kin-waiting] save failed", error));
+    return next;
+  };
+
   const persist = (ops: ReadonlyArray<Op>) =>
-    queue(async (records) => {
-      await writeFile(apply(records, ops));
+    queue(async (records, _isOpen, save) => {
+      await save(apply(records, ops));
     });
 
   const publish = (id: string, key: KinWaitingChatKey) => {
@@ -297,8 +319,10 @@ export function createKinWaiting(options: {
   const adopt = (records: ReadonlyArray<WaitingRecord>, isOpen: (other: string) => boolean) => {
     const byChat = new Map<string, { key: KinWaitingChatKey; items: Array<KinWaitingItem> }>();
     for (const record of records) {
+      // This window's claim with no send behind it: in sight here, held, for a tap.
+      const stale = record.claimedBy === session && !sending.has(record.id);
       // A claimed one is on its way, from this window or another that is still open.
-      if (record.claimedBy !== undefined) {
+      if (record.claimedBy !== undefined && !stale) {
         follow(record.claimedBy);
         continue;
       }
@@ -316,7 +340,13 @@ export function createKinWaiting(options: {
       };
       const id = keyOf(key);
       const entry = byChat.get(id) ?? { key, items: [] };
-      entry.items.push(elsewhere ? { ...toItem(record), elsewhere: true } : toItem(record));
+      entry.items.push(
+        elsewhere
+          ? { ...toItem(record), elsewhere: true }
+          : stale
+            ? { ...toItem(record), held: "sendUnknown" }
+            : toItem(record),
+      );
       byChat.set(id, entry);
     }
     for (const id of new Set([...chats.keys(), ...byChat.keys()])) {
@@ -332,10 +362,13 @@ export function createKinWaiting(options: {
     notify();
   };
 
+  // One waiting is enough: it reads storage when it runs.
+  let reloading: Promise<void> | null = null;
   const reload = () =>
-    queue(async (records, isOpen) => adopt(records, isOpen)).catch((error) =>
-      warn("[kin-waiting] load failed", error),
-    );
+    (reloading ??= line(() => {
+      reloading = null;
+      return queue(async (records, isOpen) => adopt(records, isOpen));
+    }).catch((error) => warn("[kin-waiting] load failed", error)));
 
   const load = (): Promise<void> =>
     (loaded ??= (async () => {
@@ -344,15 +377,16 @@ export function createKinWaiting(options: {
       await reload();
     })());
 
-  const dropWhere = (matches: (key: KinWaitingChatKey) => boolean) => {
-    for (const [id, { key }] of chats) {
-      if (!matches(key)) continue;
-      chats.delete(id);
-      publish(id, key);
-    }
-    notify();
-    return persist([{ kind: "drop", matches }]);
-  };
+  const dropWhere = (matches: (key: KinWaitingChatKey) => boolean) =>
+    line(() => {
+      for (const [id, { key }] of chats) {
+        if (!matches(key)) continue;
+        chats.delete(id);
+        publish(id, key);
+      }
+      notify();
+      return persist([{ kind: "drop", matches }]);
+    });
   const kept = new Map<string, string | null>();
 
   return {
@@ -364,31 +398,38 @@ export function createKinWaiting(options: {
     countAtom: (row: { readonly environmentId: string; readonly chatId: string }) =>
       countAtom(rowKeyOf(row)),
     read,
+    /**
+     * Runs an action on waiting messages once every earlier one in this window has ended. Hold,
+     * edit, remove, claim, send and settle happen inside one, after reading the message again.
+     */
+    line,
+    /** Replaces a chat's state; inside `line`. */
     write,
     /**
-     * Sets a message to wait only once storage holds it: `place` puts it into the chat's state as
-     * it is then. "notSaved" leaves nothing behind, so the composer keeps the text.
+     * Sets a message to wait only once storage holds it, on the line: `place` puts it into the
+     * chat's state as it is then. "notSaved" leaves nothing behind, so the composer keeps the text.
      */
-    add: async (
+    add: (
       key: KinWaitingChatKey,
       id: string,
       place: (current: KinWaitingState) => KinWaitingState | null,
-    ): Promise<"added" | "notOffered" | "notSaved"> => {
-      const planned = place(read(key))?.items.find((item) => item.id === id);
-      if (planned === undefined) return "notOffered";
-      try {
-        await persist([{ kind: "add", record: recordOf(key, planned) }]);
-      } catch {
-        return "notSaved";
-      }
-      const next = place(read(key));
-      if (next === null) {
-        await persist([{ kind: "remove", id }]).catch(() => undefined);
-        return "notOffered";
-      }
-      commit(key, next);
-      return "added";
-    },
+    ) =>
+      line(async (): Promise<"added" | "notOffered" | "notSaved"> => {
+        const planned = place(read(key))?.items.find((item) => item.id === id);
+        if (planned === undefined) return "notOffered";
+        try {
+          await persist([{ kind: "add", record: recordOf(key, planned) }]);
+        } catch {
+          return "notSaved";
+        }
+        const next = place(read(key));
+        if (next === null) {
+          await persist([{ kind: "remove", id }]).catch(() => undefined);
+          return "notOffered";
+        }
+        commit(key, next);
+        return "added";
+      }),
     /** Every chat holding messages, with its key. */
     chats: () =>
       [...chats.values()].filter(
@@ -400,20 +441,21 @@ export function createKinWaiting(options: {
       return () => void listeners.delete(listener);
     },
     /**
-     * Takes the message for this session to send, in storage first: false when it is gone or
-     * another window has it, and then this one does nothing. Call before taking it out of `items`.
+     * Takes the message for this session to send, in storage first: "lost" when it is gone or
+     * already taken, by another window or this one, and then the caller does nothing. Inside
+     * `line`, before taking it out of `items`.
      */
     claim: (key: KinWaitingChatKey, id: string): Promise<KinWaitingClaim> => {
+      if (sending.has(id)) return Promise.resolve("lost");
       sending.add(id);
-      return queue(async (records, isOpen): Promise<KinWaitingClaim> => {
+      return queue(async (records, isOpen, save): Promise<KinWaitingClaim> => {
         const record = records.find((one) => one.id === id && keyOf(one) === keyOf(key));
-        if (record === undefined || !ours(record)) return "lost";
+        // Claimed already, here too: one send, or one draft, per message.
+        if (record === undefined || record.claimedBy !== undefined) return "lost";
         // Still waiting in the open window that set it: that window sends it.
         if (record.held === null && record.session !== session && isOpen(record.session))
           return "lost";
-        await writeFile(
-          records.map((one) => (one === record ? { ...one, claimedBy: session } : one)),
-        );
+        await save(records.map((one) => (one === record ? { ...one, claimedBy: session } : one)));
         return "won";
       })
         .catch((): KinWaitingClaim => "failed")
@@ -424,13 +466,17 @@ export function createKinWaiting(options: {
           return claim;
         });
     },
-    /** A claimed message's send ended: gone when sent, back as held with the refusal otherwise. */
+    /**
+     * A claimed message's send ended, inside `line`: gone when sent, back as held with the refusal
+     * otherwise. Not written: this window reads it as settled, and its next save writes it.
+     */
     settle: (key: KinWaitingChatKey, item: KinWaitingItem, sent: boolean) => {
+      const op: Op = sent
+        ? { kind: "remove", id: item.id }
+        : { kind: "update", record: recordOf(key, item) };
+      owed.set(item.id, op);
       sending.delete(item.id);
-      // A refused one is already back in sight here; a sent one is gone either way.
-      return persist([
-        sent ? { kind: "remove", id: item.id } : { kind: "update", record: recordOf(key, item) },
-      ]).catch(() => undefined);
+      return persist([]).catch(() => undefined);
     },
     /** The chat was cleared: what waited in it goes. */
     clearChat: (environmentId: string, chatId: string) =>
@@ -451,8 +497,8 @@ export function createKinWaiting(options: {
       kept.set(environmentId, personId);
       return dropWhere((key) => key.environmentId === environmentId && key.personId !== personId);
     },
-    /** Resolves once every queued save has reached storage. */
-    flushWrites: () => writes.then(() => undefined),
+    /** Resolves once every action on the line, and every save it queued, has ended. */
+    flushWrites: () => actions.then(() => writes).then(() => undefined),
   };
 }
 

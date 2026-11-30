@@ -15,8 +15,10 @@ import {
   kinWaitingNow,
   kinWaitingSendFailed,
   kinWaitingStep,
+  kinWaitingStopped,
   type KinWaitingChat,
   type KinWaitingItem,
+  type KinWaitingState,
   type KinWaitingView,
 } from "./kinWaiting.ts";
 import type { KinWaitingChatKey, KinWaitingClaim, KinWaitingStore } from "./kinWaitingStore.ts";
@@ -128,13 +130,14 @@ export function createKinWaitingWatcher(options: {
     }
     if (claim === "lost") return;
     const refused = refusal(await options.send(key, item.body));
-    if (refused === null) return void store.settle(key, item, true);
+    if (refused === null) return store.settle(key, item, true);
     const failed = { ...item, held: "sendFailed" as const, error: refused };
     store.write(key, kinWaitingSendFailed(store.read(key), session, item, refused));
-    void store.settle(key, failed, false);
+    await store.settle(key, failed, false);
   };
 
-  const step = (id: string) => {
+  /** Judges a chat's waiting messages against what this window has seen; on the line. */
+  const judge = async (id: string) => {
     const key = keyFor(id);
     if (key === undefined || !foreground) return;
     const current = store.read(key);
@@ -160,18 +163,21 @@ export function createKinWaitingWatcher(options: {
     const next = kinWaitingStep(current, view);
     clearTimeout(timers.get(id));
     timers.delete(id);
-    if (next.send !== null) {
-      // Claimed in storage before it leaves `items`, so no other window can take it too.
-      const claimed = store.claim(key, next.send.id);
-      store.write(key, next.state);
-      void deliver(key, next.send, claimed);
-    } else if (next.state !== current) store.write(key, next.state);
     if (next.wakeAt !== null)
       timers.set(
         id,
         setTimeout(() => step(id), Math.max(0, next.wakeAt - kinNowMs())),
       );
+    if (next.send !== null) {
+      // Claimed in storage before it leaves `items`, so no other window can take it too.
+      const claimed = store.claim(key, next.send.id);
+      store.write(key, next.state);
+      await deliver(key, next.send, claimed);
+    } else if (next.state !== current) store.write(key, next.state);
   };
+
+  // Not merged with a look already queued: one queued before a save would run before it.
+  const step = (id: string) => void store.line(() => judge(id));
 
   const stepHost = (environmentId: string) => {
     for (const { key } of store.chats())
@@ -212,15 +218,20 @@ export function createKinWaitingWatcher(options: {
    * Takes a message out for Edit or Remove: the same claim a send takes comes first, so nothing on
    * screen changes until it is won. Lost, or not recorded: nothing happens here.
    */
-  const takeOut = async (key: KinWaitingChatKey, id: string) => {
-    const item = store.read(key).items.find((one) => one.id === id);
-    if (item === undefined || item.elsewhere === true) return null;
-    if ((await store.claim(key, id)) !== "won") return null;
-    const now = store.read(key);
-    store.write(key, { ...now, items: now.items.filter((one) => one.id !== id) });
-    await store.settle(key, item, true);
-    return item;
-  };
+  const takeOut = (key: KinWaitingChatKey, id: string) =>
+    store.line(async () => {
+      const item = store.read(key).items.find((one) => one.id === id);
+      if (item === undefined || item.elsewhere === true) return null;
+      if ((await store.claim(key, id)) !== "won") return null;
+      const now = store.read(key);
+      store.write(key, { ...now, items: now.items.filter((one) => one.id !== id) });
+      await store.settle(key, item, true);
+      return item;
+    });
+
+  /** Replaces a chat's state with what `change` makes of it when its turn on the line comes. */
+  const change = (key: KinWaitingChatKey, next: (current: KinWaitingState) => KinWaitingState) =>
+    store.line(() => store.write(key, next(store.read(key))));
 
   const stopTimers = () => {
     for (const timer of timers.values()) clearTimeout(timer);
@@ -231,7 +242,7 @@ export function createKinWaitingWatcher(options: {
     if (!foreground) return;
     foreground = false;
     stopTimers();
-    for (const { key, state } of store.chats()) store.write(key, kinWaitingAway(state));
+    for (const { key } of store.chats()) void change(key, kinWaitingAway);
     followHosts();
   };
   const resume = () => {
@@ -289,38 +300,55 @@ export function createKinWaitingWatcher(options: {
       }
       await store.forgetPerson(environmentId, personId);
     },
-    /** The person's Send now: claimed in storage first, then the ordinary send. */
-    sendNow: async (key: KinWaitingChatKey, id: string) => {
-      const current = store.read(key);
-      const index = current.items.findIndex((item) => item.id === id);
-      if (index < 0) return false;
-      const item = current.items[index]!;
-      // Another open window set it to wait: that window sends it.
-      if (item.elsewhere === true) return false;
-      const claimed = store.claim(key, id);
-      store.write(key, { ...current, items: current.items.filter((one) => one.id !== id) });
-      const claim = await claimed;
-      if (claim === "failed") putBack(key, item, index);
-      if (claim !== "won") return false;
-      const refused = refusal(await options.send(key, item.body));
-      if (refused === null) {
-        await store.settle(key, item, true);
-        return true;
-      }
-      const failed = { ...item, held: "sendFailed" as const, error: refused };
-      const now = store.read(key);
-      const items = [...now.items];
-      items.splice(Math.min(index, items.length), 0, failed);
-      store.write(key, { ...now, items });
-      await store.settle(key, failed, false);
-      return false;
+    /**
+     * Sets a message to wait, then judges it at once against what this window has already seen:
+     * a reply that landed while it was being saved sends it or holds it now.
+     */
+    add: async (
+      key: KinWaitingChatKey,
+      id: string,
+      place: (current: KinWaitingState) => KinWaitingState | null,
+    ) => {
+      const added = await store.add(key, id, place);
+      if (added === "added") step(idOf(key));
+      return added;
     },
+    /** Stop was pressed on that wake-up: what waited behind it is held. */
+    stopped: (key: KinWaitingChatKey, wakeupId: string) =>
+      change(key, (current) => kinWaitingStopped(current, session, wakeupId)),
+    /** The person's Send now: claimed in storage first, then the ordinary send. */
+    sendNow: (key: KinWaitingChatKey, id: string) =>
+      store.line(async () => {
+        const current = store.read(key);
+        const index = current.items.findIndex((item) => item.id === id);
+        if (index < 0) return false;
+        const item = current.items[index]!;
+        // Another open window set it to wait: that window sends it.
+        if (item.elsewhere === true) return false;
+        const claimed = store.claim(key, id);
+        store.write(key, { ...current, items: current.items.filter((one) => one.id !== id) });
+        const claim = await claimed;
+        if (claim === "failed") putBack(key, item, index);
+        if (claim !== "won") return false;
+        const refused = refusal(await options.send(key, item.body));
+        if (refused === null) {
+          await store.settle(key, item, true);
+          return true;
+        }
+        const failed = { ...item, held: "sendFailed" as const, error: refused };
+        const now = store.read(key);
+        const items = [...now.items];
+        items.splice(Math.min(index, items.length), 0, failed);
+        store.write(key, { ...now, items });
+        await store.settle(key, failed, false);
+        return false;
+      }),
     /** Edit: the message's text for the composer once it is this window's, else null. */
     take: async (key: KinWaitingChatKey, id: string) => (await takeOut(key, id))?.body ?? null,
     /** Remove: true once this window had it and it is gone. */
     remove: async (key: KinWaitingChatKey, id: string) => (await takeOut(key, id)) !== null,
     /** Empties a chat that is no longer one to wait in. */
-    clear: (key: KinWaitingChatKey) => store.write(key, KIN_WAITING_EMPTY),
+    clear: (key: KinWaitingChatKey) => change(key, () => KIN_WAITING_EMPTY),
   };
 }
 

@@ -160,6 +160,8 @@ describe("createKinWaiting", () => {
     // Both see its run land at once, and both try.
     const won = await Promise.all([left.claim(ada, "a"), right.claim(ada, "a")]);
     expect(won).toEqual(["won", "lost"]);
+    // Already claimed here is not a fresh win either.
+    expect(await left.claim(ada, "a")).toBe("lost");
     // The winner sends it; the loser's view drops it while it is on its way, and after.
     await right.flushWrites();
     expect(right.read(ada).items).toEqual([]);
@@ -227,7 +229,12 @@ describe("one sender", () => {
   } as unknown as KinMessage;
   const direct = { kind: "direct", agentId: "agent-finn" } as const;
 
-  const tab = (storage: ReturnType<ReturnType<typeof browser>["tab"]>, session: string) => {
+  const tab = (
+    storage: ReturnType<ReturnType<typeof browser>["tab"]>,
+    session: string,
+    /** The outbox's answer for a body; "queued" when left out. */
+    answer: (body: string) => "queued" | "full" = () => "queued",
+  ) => {
     const registry = AtomRegistry.make();
     const store = createKinWaiting({ registry, storage, session, makeId: () => "id" });
     const sent: Array<string> = [];
@@ -244,8 +251,9 @@ describe("one sender", () => {
         ),
       connected: () => Atom.make(true),
       send: async (_key, body) => {
-        sent.push(body);
-        return "queued";
+        const result = answer(body);
+        if (result === "queued") sent.push(body);
+        return result;
       },
     });
     return { store, watcher, sent, registry };
@@ -481,5 +489,194 @@ describe("one sender", () => {
     ).rejects.toThrow("offline");
     expect(side.store.read(ada).items.map((item) => item.id)).toEqual(["a"]);
     expect(JSON.parse(storage.raw()!).records).toHaveLength(1);
+  });
+});
+
+describe("one action at a time on a waiting message, in one window", () => {
+  const T = (second: number) => `2026-12-01T09:00:${String(second).padStart(2, "0")}.000Z`;
+  const working = {
+    agentId: "agent-finn",
+    wakeupId: "w-1",
+    state: "working",
+    label: null,
+    startedAt: T(10),
+    since: T(10),
+  } as KinPresence;
+  const reply = {
+    messageId: "m-15",
+    status: "posted",
+    author: { _tag: "agent", agentId: "agent-finn" },
+    createdAt: T(15),
+  } as unknown as KinMessage;
+  const direct = { kind: "direct", agentId: "agent-finn" } as const;
+  const thinking = kinWaitingChatView({
+    session: "s-1",
+    live: true,
+    agentId: "agent-finn",
+    presence: [working],
+    messages: [],
+    now: 20_000,
+  });
+
+  const side = (
+    storage: Parameters<typeof createKinWaiting>[0]["storage"],
+    session: string,
+    answer: (body: string) => "queued" | "full" = () => "queued",
+  ) => {
+    const registry = AtomRegistry.make();
+    const store = createKinWaiting({ registry, storage, session, makeId: () => "id" });
+    const sent: Array<string> = [];
+    const watcher = createKinWaitingWatcher({
+      store,
+      registry,
+      inbox: () =>
+        Atom.make(
+          AsyncResult.success({
+            value: { chats: [], waiting: [] },
+            live: true,
+            savedAt: null,
+          }) as never,
+        ),
+      connected: () => Atom.make(true),
+      send: async (_key, body) => {
+        const result = answer(body);
+        if (result === "queued") sent.push(body);
+        return result;
+      },
+    });
+    return { store, watcher, sent };
+  };
+  const held = (id: string) => ({ ...one(id).items[0]!, held: "stopped" as const });
+  const stored = (storage: { readonly raw: () => string | null }) =>
+    JSON.parse(storage.raw()!).records as Array<Record<string, unknown>>;
+
+  it("a row either sends or becomes a draft, never both, while the first action is pending", async () => {
+    for (const [first, second] of [
+      ["edit", "send"],
+      ["remove", "send"],
+      ["send", "send"],
+      ["send", "edit"],
+    ] as const) {
+      const shared = browser();
+      const storage = shared.tab();
+      const { store, watcher, sent } = side(storage, "s-1");
+      await store.load();
+      store.write(ada, { ...KIN_WAITING_EMPTY, items: [held("a")] });
+      await store.flushWrites();
+
+      const act = (action: "edit" | "remove" | "send") =>
+        action === "edit"
+          ? watcher.take(ada, "a")
+          : action === "remove"
+            ? watcher.remove(ada, "a")
+            : watcher.sendNow(ada, "a");
+      // Storage is busy (a slow disk, another tab mid-write): both taps land while it is.
+      const release = shared.hold();
+      const results = [act(first), act(second)];
+      release();
+      const [won, lost] = await Promise.all(results);
+      await store.flushWrites();
+
+      const label = `${first} then ${second}`;
+      expect(won, label).toBe(first === "edit" ? "body a" : true);
+      expect(lost, label).toBe(second === "edit" ? null : false);
+      expect(sent, label).toEqual(first === "send" ? ["body a"] : []);
+      expect(store.read(ada).items, label).toEqual([]);
+      expect(stored(storage), label).toEqual([]);
+    }
+  });
+
+  it("a refused send whose settle couldn't be saved stays in sight, held, through another tab's write", async () => {
+    const shared = browser();
+    const inner = shared.tab();
+    const control = { failing: false, refusing: true };
+    const leftStorage = {
+      ...inner,
+      save: async (payload: string) => {
+        if (control.failing) throw new Error("QuotaExceededError");
+        await inner.save(payload);
+      },
+    };
+    const left = side(leftStorage, "s-1", () => {
+      if (!control.refusing) return "queued";
+      // The outbox refuses it, and then storage refuses to record that.
+      control.failing = true;
+      return "full";
+    });
+    const right = side(shared.tab(), "s-2");
+    await Promise.all([left.store.load(), right.store.load()]);
+    left.store.write(ada, { ...KIN_WAITING_EMPTY, items: [held("a"), held("b")] });
+    await left.store.flushWrites();
+    await right.store.flushWrites();
+
+    expect(await left.watcher.sendNow(ada, "a")).toBe(false);
+    control.failing = false;
+    const rows = () =>
+      kinWaitingRows(left.store.read(ada).items, "s-1").map((row) => [row.id, row.status]);
+    expect(rows()).toEqual([
+      ["a", "Not sent"],
+      ["b", "Stopped"],
+    ]);
+
+    // Another tab removes the other one: this tab's refused message stays, still held.
+    expect(await right.watcher.remove(ada, "b")).toBe(true);
+    await right.store.flushWrites();
+    await left.store.flushWrites();
+    expect(rows()).toEqual([["a", "Not sent"]]);
+    // Still this tab's while it is open: the other tab follows the stored record.
+    expect(right.store.read(ada).items).toEqual([]);
+
+    // This tab's next save writes the settle that was refused: no claim is left behind.
+    left.store.write(other, one("c"));
+    await left.store.flushWrites();
+    expect(
+      stored(inner).map(({ id, held: reason, claimedBy }) => [id, reason, claimedBy ?? null]),
+    ).toEqual([
+      ["a", "sendFailed", null],
+      ["c", null, null],
+    ]);
+    // Send now on it is a fresh tap: it goes, once.
+    control.refusing = false;
+    expect(await left.watcher.sendNow(ada, "a")).toBe(true);
+    await left.store.flushWrites();
+    expect(left.sent).toEqual(["body a"]);
+    expect(stored(inner).map(({ id }) => id)).toEqual(["c"]);
+  });
+
+  it("a wait saved after the reply landed is judged at once: it goes, without a navigation", async () => {
+    const shared = browser();
+    const storage = shared.tab();
+    const { store, watcher, sent } = side(storage, "s-1");
+    await store.load();
+    watcher.show(ada, { chat: direct, live: true, presence: [working], messages: [] });
+    const message = { id: "a", body: "first", createdAt: T(12) };
+
+    // The save is slow; the reply lands on screen before it is done.
+    const release = shared.hold();
+    const added = store.add(ada, message.id, (current) =>
+      kinWaitingAdd(current, thinking, message),
+    );
+    watcher.show(ada, { chat: direct, live: true, presence: [], messages: [reply] });
+    release();
+    expect(await added).toBe("added");
+    await store.flushWrites();
+    expect(sent).toEqual(["first"]);
+    expect(store.read(ada).items).toEqual([]);
+  });
+
+  it("a wait placed from a screen a step behind is judged against what this window has seen", async () => {
+    const storage = memory();
+    const { store, watcher, sent } = side(storage, "s-1");
+    await store.load();
+    // The reply is already in this window; the composer's view of the run is a render behind.
+    watcher.show(ada, { chat: direct, live: true, presence: [], messages: [reply] });
+    await store.flushWrites();
+    const message = { id: "a", body: "first", createdAt: T(14) };
+    expect(
+      await watcher.add(ada, message.id, (current) => kinWaitingAdd(current, thinking, message)),
+    ).toBe("added");
+    await store.flushWrites();
+    expect(sent).toEqual(["first"]);
+    expect(store.read(ada).items).toEqual([]);
   });
 });

@@ -18,6 +18,7 @@ const WORKING: Readonly<Record<string, ReadonlyArray<string>>> = vi.hoisted(() =
   "chat-hold": ["agent-ada"],
   // Direct chats with Finn, where a message can wait for the reply.
   "direct-full": ["agent-finn"],
+  "direct-twice": ["agent-finn"],
 }));
 
 vi.mock(import("./useKinHost"), async (importOriginal) => ({
@@ -343,6 +344,40 @@ describe("a message set to wait for the reply", () => {
       .toBeVisible();
     await expect.element(box).toHaveValue("Invented: also bring the ladder");
     expect(page.getByText("Waiting", { exact: true }).query()).toBeNull();
+    expect(host.sends).toEqual([]);
+  });
+
+  it("makes one waiting message of one draft, however often the shortcut is pressed while it saves", async () => {
+    setup(null);
+    window.localStorage.removeItem("t3code:kin:waiting");
+    await using _screen = await screen("direct-twice");
+    const box = page.getByRole("textbox");
+    await userEvent.type(box, "Invented: also bring the ladder");
+    // Another tab is mid-write: this one's save waits for it.
+    let release = () => {};
+    await new Promise<void>((granted) => {
+      void navigator.locks.request(
+        "t3code:kin:waiting",
+        () =>
+          new Promise<void>((done) => {
+            release = done;
+            granted();
+          }),
+      );
+    });
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    try {
+      await userEvent.keyboard(`{${mod}>}{Enter}{Enter}{/${mod}}`);
+    } finally {
+      release();
+    }
+
+    await expect.element(box).toHaveValue("");
+    await expect.element(page.getByText("Waiting", { exact: true })).toBeVisible();
+    const stored = JSON.parse(window.localStorage.getItem("t3code:kin:waiting")!);
+    expect(stored.records.map((record: { body: string }) => record.body)).toEqual([
+      "Invented: also bring the ladder",
+    ]);
     expect(host.sends).toEqual([]);
   });
 });
