@@ -76,8 +76,11 @@ export function pullRequestCompletionKey(
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query"> | null,
 ): string | null {
   if (trigger === null) return null;
-  // Composed first so both accent spellings truncate alike and share one search.
-  const query = trigger.query.normalize("NFC");
+  // Only an oversized query is composed: some hosts route on a short query's UTF-16 length.
+  const query =
+    trigger.query.length > MAX_COMPLETION_SEARCH_UNITS
+      ? trigger.query.normalize("NFC")
+      : trigger.query;
   let end = MAX_COMPLETION_SEARCH_UNITS;
   const before = query.charCodeAt(end - 1);
   const after = query.charCodeAt(end);

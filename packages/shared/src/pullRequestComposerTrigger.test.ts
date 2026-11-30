@@ -107,6 +107,10 @@ describe("pullRequestCompletionKey", () => {
     expect(pullRequestCompletionKey({ sigil: "#", query: `${prefix}\u00e9` })).toBe(key);
     expect(pullRequestCompletionKey({ sigil: "#", query: `${prefix}e\u0301` })).toBe(key);
   });
+
+  it("sends a query within the cap as typed", () => {
+    expect(pullRequestCompletionKey({ sigil: "@", query: "e\u0301" })).toBe("@e\u0301");
+  });
 });
 
 describe("debouncedPullRequestCompletionSearch", () => {
