@@ -190,6 +190,28 @@ describe("forkChangedPaths", () => {
       "later.ts",
     ]);
   });
+
+  it("keeps a file whose only change is the executable bit", () => {
+    using repo = createRepo();
+    repo.commit("chore: initial import", { "scripts/run.sh": "#!/bin/sh\n" });
+    repo.git("branch", "fork");
+    repo.git("switch", "fork");
+    NodeFS.chmodSync(NodePath.join(repo.dir, "scripts/run.sh"), 0o755);
+    repo.git("add", "-A");
+    repo.git("commit", "-m", "chore: make the script executable");
+    expect(forkChangedPaths({ cwd: repo.dir, upstream: "upstream" })).toEqual(["scripts/run.sh"]);
+  });
+
+  it("keeps a file the rebrand never rewrites even when only the product name differs", () => {
+    using repo = createRepo();
+    repo.commit("chore: initial import", { ".github/notes.md": "Welcome to T3 Code\n" });
+    repo.git("branch", "fork");
+    repo.git("switch", "fork");
+    repo.commit("docs: rename in a path the rebrand skips", {
+      ".github/notes.md": "Welcome to RuCode\n",
+    });
+    expect(forkChangedPaths({ cwd: repo.dir, upstream: "upstream" })).toEqual([".github/notes.md"]);
+  });
 });
 
 describe("unregisteredPaths", () => {
@@ -221,6 +243,28 @@ describe("unregisteredPaths", () => {
 
   it("matches a path covered only by a row's second glob", () => {
     expect(unregisteredPaths(rows, ["docs/setup.md"])).toEqual([]);
+  });
+
+  describe("dotfiles", () => {
+    it.each([
+      [".gitignore", ".gitignore"],
+      [".gitignore", ".*"],
+      ["docs/.hidden", "docs/.hidden"],
+      ["docs/.hidden", "docs/.*"],
+    ])("%s is registered by the explicit glob %s", (path, glob) => {
+      const dotRows = parseRegister(registerText(row("Dot", [glob])));
+      expect(unregisteredPaths(dotRows, [path])).toEqual([]);
+    });
+
+    it.each([
+      [".gitignore", "*"],
+      [".gitignore", "**"],
+      ["docs/.hidden", "docs/**"],
+      ["docs/.hidden", "docs/*"],
+    ])("%s is not registered by the wildcard glob %s", (path, glob) => {
+      const wildRows = parseRegister(registerText(row("Wild", [glob])));
+      expect(unregisteredPaths(wildRows, [path])).toEqual([path]);
+    });
   });
 });
 
@@ -361,6 +405,28 @@ describe("register.ts check", () => {
     ]);
   });
 
+  it("exits 3 and lists a path whose only change is the executable bit", () => {
+    using repo = createRepo();
+    repo.commit("chore: initial import", { "scripts/run.sh": "#!/bin/sh\n", "other/a.txt": "a\n" });
+    repo.git("branch", "fork");
+    repo.git("switch", "fork");
+    NodeFS.chmodSync(NodePath.join(repo.dir, "scripts/run.sh"), 0o755);
+    repo.git("add", "-A");
+    repo.git("commit", "-m", "chore: make the script executable");
+    const register = NodePath.join(repo.dir, "register.md");
+    NodeFS.writeFileSync(register, registerText(row("Other", ["other/**"])));
+    const result = NodeChildProcess.spawnSync(
+      "node",
+      [SCRIPT, "check", "--upstream", "upstream", "--register", register],
+      { cwd: repo.dir, encoding: "utf8", env: GIT_ENV },
+    );
+    expect(result.status).toBe(3);
+    expect(outputLines(result.stdout)).toEqual([
+      "scripts/run.sh",
+      "1 of 1 fork-changed path(s) match no register row",
+    ]);
+  });
+
   it("finds the default register under the repository top from a subdirectory", () => {
     using fixture = createFixture();
     withRegister(fixture, registerText(WEB, SERVER, MOBILE, REST, MISC));
@@ -380,6 +446,11 @@ describe("register.ts check", () => {
       /line 5.*unknown decision/,
     ],
     ["no header row", "# Features\n", /no header row/],
+    [
+      "a row whose Paths cell is empty",
+      registerText(WEB, "| Web | a reason |  | an upstream feature | keep ours | 2026-11-28 | - |"),
+      /line 6:.*at least one backticked path/,
+    ],
   ])("exits 2 for a register with %s", (_name, text, message) => {
     using fixture = createFixture();
     const register = withRegister(fixture, text);
