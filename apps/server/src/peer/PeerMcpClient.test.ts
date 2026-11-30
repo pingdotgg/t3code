@@ -488,12 +488,12 @@ it.effect.each([
   {
     name: "a session that never starts",
     answers: ["drop"],
-    says: [/did not start a session/, /Nothing was sent/, /Retry once/],
+    says: [/did not start a session/, /The call did not run there/, /Retry once/],
   },
   {
     name: "a gateway error before the session starts",
     answers: [502],
-    says: [/answered HTTP 502 instead of T3 Code/, /Nothing was sent/, /Retry once/],
+    says: [/answered HTTP 502 instead of T3 Code/, /The call did not run there/, /Retry once/],
   },
   {
     name: "a reply lost after the tool request left",

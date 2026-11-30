@@ -74,9 +74,9 @@ const decodeFailure = Schema.decodeUnknownOption(
 );
 
 const NOTHING_SENT =
-  "Nothing was sent. Retry once in a moment; if it fails again, tell the user instead of retrying.";
+  "The call did not run there. Retry once in a moment; if it fails again, tell the user instead of retrying.";
 const OUTCOME_UNKNOWN =
-  "The call may still have run there. Retry a read once. Before repeating a send or launch, read the thread there to see whether it arrived.";
+  "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
 /** Never stored as the link's last error: listing checks again whether the peer answers. */
 const lostTransports = new WeakSet<object>();
@@ -95,7 +95,7 @@ export const transportFailure = {
   /** No address answered as this peer, so the token never left. */
   unreachable: (didNotAnswer: string) =>
     transient(
-      `${didNotAnswer} It is probably offline or asleep, and nothing was sent. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
+      `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
     ),
   /** The peer answered the reachability check, then no session started. */
   sessionNotStarted: transient(
