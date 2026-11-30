@@ -56,7 +56,7 @@ function setup(searchTargetId: string | null) {
   };
 }
 
-async function dispatchEscape(input: HTMLElement) {
+async function dispatchEscape(input: Element) {
   const event = new KeyboardEvent("keydown", {
     key: "Escape",
     bubbles: true,
