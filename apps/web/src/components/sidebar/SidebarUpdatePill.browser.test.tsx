@@ -168,68 +168,47 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(row.getByRole("cell", { name: "Claude", exact: true })).toBeVisible();
   });
 
-  it("opens the update dialog during a desktop update when remote servers are skipped", async () => {
-    setup(nightlyUpdate([]), {
-      hasUpdates: false,
-      rows: [
-        { environmentId: null, label: "This app", app: "this-app", skipped: null, providers: [] },
-        {
-          environmentId: EnvironmentId.make("codespaces"),
-          label: "codespaces-123ad6",
-          app: null,
-          skipped: "on the stable channel",
-          providers: [],
-        },
-      ],
-    });
-    await using screen = await render(<SidebarUpdatePill />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Update 0.0.50-nightly.2 ready to download" }),
-    );
+  it("opens the update dialog during a desktop update only when remote servers are skipped", async () => {
+    const appRow: UpdateEverythingRow = {
+      environmentId: null,
+      label: "This app",
+      app: "this-app",
+      skipped: null,
+      providers: [],
+    };
+    const skippedRow: UpdateEverythingRow = {
+      environmentId: EnvironmentId.make("codespaces"),
+      label: "codespaces-123ad6",
+      app: null,
+      skipped: "on the stable channel",
+      providers: [],
+    };
+    const updateLabel = "Update 0.0.50-nightly.2 ready to download";
 
-    const dialog = page.getByRole("alertdialog");
-    await expect.element(dialog).toBeVisible();
-    await expect.element(dialog.getByText("Update 1 machine?")).toBeVisible();
-
-    await userEvent.click(dialog.getByRole("button", { name: "1 skipped" }));
-    await expect.element(dialog.getByText("codespaces-123ad6")).toBeVisible();
-    await expect.element(dialog.getByText("on the stable channel")).toBeVisible();
-  });
-
-  it("does not open the update dialog without skipped servers or a local desktop update", async () => {
-    setup(nightlyUpdate([]), {
-      hasUpdates: false,
-      rows: [
-        { environmentId: null, label: "This app", app: "this-app", skipped: null, providers: [] },
-      ],
-    });
+    setup(nightlyUpdate([]), { rows: [appRow] });
     {
       await using screen = await render(<SidebarUpdatePill />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Update 0.0.50-nightly.2 ready to download" }),
-      );
+      await userEvent.click(screen.getByRole("button", { name: updateLabel }));
       expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     }
 
     setup(
       { ...nightlyUpdate([]), status: "up-to-date", availableVersion: null },
-      {
-        hasUpdates: false,
-        rows: [
-          {
-            environmentId: EnvironmentId.make("codespaces"),
-            label: "codespaces-123ad6",
-            app: null,
-            skipped: "on the stable channel",
-            providers: [],
-          },
-        ],
-      },
+      { rows: [skippedRow] },
     );
     {
       await using screen = await render(<SidebarUpdatePill />);
       await userEvent.click(screen.getByRole("button", { name: "Check for updates" }));
       expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     }
+
+    setup(nightlyUpdate([]), { rows: [appRow, skippedRow] });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: updateLabel }));
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText("Update 1 machine?")).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "1 skipped" }));
+    await expect.element(dialog.getByText("codespaces-123ad6")).toBeVisible();
+    await expect.element(dialog.getByText("on the stable channel")).toBeVisible();
   });
 });
