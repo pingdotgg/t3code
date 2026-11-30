@@ -1,0 +1,32 @@
+{
+  "ok": true,
+  "has_more": true,
+  "response_metadata": {
+    "next_cursor": "example-history-cursor"
+  },
+  "messages": [
+    {
+      "ts": "1700000003.000000",
+      "user": "UEXAMPLE1",
+      "author_name": "<untrusted source=\"slack:conversations.history\">Example Person 1</untrusted>",
+      "text": "<untrusted source=\"slack:conversations.history\">Hello, <@UEXAMPLE2>!</untrusted>",
+      "text_resolved": "<untrusted source=\"slack:conversations.history\">Hello, @Example Person 2!</untrusted>"
+    },
+    {
+      "ts": "1700000002.000000",
+      "bot_id": "BEXAMPLE1",
+      "author_name": "<untrusted source=\"slack:conversations.history\">Example Bot 1</untrusted>",
+      "text": "<untrusted source=\"slack:conversations.history\">Example update.</untrusted>"
+    },
+    {
+      "ts": "1700000001.000000",
+      "thread_ts": "1700000001.000000",
+      "user": "UEXAMPLE2",
+      "author_name": "<untrusted source=\"slack:conversations.history\">Example Person 2</untrusted>",
+      "text": "<untrusted source=\"slack:conversations.history\">Example first</untrusted> and <untrusted source=\"slack:conversations.history\">example second</untrusted>",
+      "reply_count": 2,
+      "latest_reply": "1700000004.000000",
+      "last_read": "1700000001.000000"
+    }
+  ]
+}

@@ -227,10 +227,15 @@ describe("SlackReads.listConversations dms", () => {
       });
       expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([adaRow]);
       const before = calls.length;
+      yield* TestClock.adjust("61 seconds");
+      yield* localState.markSeen("DADA", SlackTs.make("19.999999"));
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([adaRow]);
       yield* localState.markSeen("DADA", SlackTs.make("20.000000"));
       const list = yield* reads.listConversations({ tab: "dms" });
       expect(list.rows).toStrictEqual([{ ...adaRow, unread: false, unreadCount: 0 }]);
       expect(list.degraded).toBe(false);
+      yield* localState.clearSeen("DADA");
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([adaRow]);
       expect(calls.length).toBe(before);
     }),
   );
@@ -239,29 +244,53 @@ describe("SlackReads.listConversations dms", () => {
 describe("SlackReads.listConversations cache", () => {
   it.effect("serves a fresh cache, refetches after invalidation and at five minutes", () =>
     Effect.gen(function* () {
-      const { reads, argsOf } = yield* setup({
+      let unreadCount = 1;
+      const { reads, argsOf, calls } = yield* setup({
         ...directoryHandlers,
+        slack_get_channel_info: () =>
+          Effect.succeed({
+            channel: {
+              id: "DADA",
+              is_im: true,
+              user: "UADA",
+              last_read: "10.000000",
+              unread_count_display: unreadCount,
+            },
+          }),
         slack_search: () => Effect.succeed({ results: { messages: [adaLunch] } }),
       });
       const searches = () => argsOf("slack_search").length;
       yield* reads.listConversations({ tab: "dms" });
+      const before = calls.length;
+      unreadCount = 2;
       yield* TestClock.adjust("299999 millis");
       expect((yield* reads.listConversations({ tab: "dms" })).fetchedAt).toBe(epoch);
       yield* reads.invalidate(["threads", "channels"]);
-      yield* reads.listConversations({ tab: "dms" });
-      expect(searches()).toBe(1);
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([adaRow]);
+      expect(calls.length).toBe(before);
 
       yield* reads.invalidate(["dms"]);
       const refetched = yield* reads.listConversations({ tab: "dms" });
       expect(searches()).toBe(2);
       expect(refetched.fetchedAt).toBe("1970-01-01T00:04:59.999Z");
+      expect(refetched.rows).toStrictEqual([{ ...adaRow, unreadCount: 2 }]);
+      expect(argsOf("slack_get_channel_info")).toStrictEqual([
+        { channel_id: "DADA" },
+        { channel_id: "DADA" },
+      ]);
 
+      unreadCount = 3;
       yield* TestClock.adjust("299999 millis");
-      yield* reads.listConversations({ tab: "dms" });
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([
+        { ...adaRow, unreadCount: 2 },
+      ]);
       expect(searches()).toBe(2);
       yield* TestClock.adjust("1 millis");
-      yield* reads.listConversations({ tab: "dms" });
+      expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([
+        { ...adaRow, unreadCount: 3 },
+      ]);
       expect(searches()).toBe(3);
+      expect(argsOf("slack_get_channel_info")).toHaveLength(3);
     }),
   );
 
@@ -294,25 +323,40 @@ describe("SlackReads.listConversations cache", () => {
     }),
   );
 
-  it.effect("shares one fetch between concurrent requests for a tab", () =>
-    Effect.gen(function* () {
-      const release = yield* Deferred.make<void>();
-      const { reads, argsOf } = yield* setup({
-        ...directoryHandlers,
-        slack_search: () =>
-          Deferred.await(release).pipe(Effect.as({ results: { messages: [adaLunch] } })),
-      });
-      const first = yield* reads
-        .listConversations({ tab: "dms" })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      const second = yield* reads
-        .listConversations({ tab: "dms" })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.succeed(release, undefined);
-      expect((yield* Fiber.join(first)).rows).toStrictEqual([adaRow]);
-      expect((yield* Fiber.join(second)).rows).toStrictEqual([adaRow]);
-      expect(argsOf("slack_search")).toHaveLength(1);
-    }),
+  it.effect.each([
+    { infoUnavailable: false, name: "Ada Park", unreadCount: 1 },
+    { infoUnavailable: true, name: null, unreadCount: null },
+  ])(
+    "shares one search and row preparation between concurrent list requests with info unavailable: $infoUnavailable",
+    ({ infoUnavailable, name, unreadCount }) =>
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        const unavailable = new SlackError({ reason: "unavailable", message: "offline" });
+        const { reads, argsOf } = yield* setup({
+          ...directoryHandlers,
+          ...(infoUnavailable && { slack_get_channel_info: () => Effect.fail(unavailable) }),
+          slack_search: () =>
+            Deferred.await(release).pipe(Effect.as({ results: { messages: [adaLunch] } })),
+        });
+        const first = yield* reads
+          .listConversations({ tab: "dms" })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const second = yield* reads
+          .listConversations({ tab: "dms" })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+        const expected = {
+          tab: "dms",
+          rows: [{ ...adaRow, conversation: { ...adaRow.conversation, name }, unreadCount }],
+          fetchedAt: epoch,
+          stale: false,
+          degraded: infoUnavailable,
+        };
+        expect(yield* Fiber.join(first)).toStrictEqual(expected);
+        expect(yield* Fiber.join(second)).toStrictEqual(expected);
+        expect(argsOf("slack_search")).toHaveLength(1);
+        expect(argsOf("slack_get_channel_info")).toStrictEqual([{ channel_id: "DADA" }]);
+      }),
   );
 
   it.effect("refetches when invalidated while a fetch was in flight", () =>
@@ -405,47 +449,93 @@ describe("SlackReads.listConversations cache", () => {
       steps: [{ userId: me, teamId: undefined }],
       cleared: false,
     },
+    {
+      name: "another team after the team was temporarily unknown",
+      steps: [
+        { userId: me, teamId: undefined },
+        { userId: me, teamId: otherTeam },
+      ],
+      cleared: true,
+    },
   ] as const)(
-    "serves another identity's cache only when it is $name: cleared $cleared",
+    "resets a prepared list when the next identity is $name: $cleared",
     ({ steps, cleared }) =>
       Effect.gen(function* () {
-        const { reads, budget } = yield* setup({
+        const { reads, budget, argsOf } = yield* setup({
           ...directoryHandlers,
           slack_search: () => Effect.succeed({ results: { messages: [adaLunch] } }),
         });
         yield* reads.setIdentity(ident);
-        yield* reads.listConversations({ tab: "dms" });
+        expect((yield* reads.listConversations({ tab: "dms" })).rows).toStrictEqual([
+          { ...adaRow, conversation: { ...adaRow.conversation, teamId: team } },
+        ]);
         yield* Effect.forEach(steps, (step) => reads.setIdentity(step));
         yield* spend(budget, 9);
         const result = yield* Effect.result(reads.listConversations({ tab: "dms" }));
         if (cleared) {
-          expect(result._tag === "Failure" ? result.failure.reason : "success").toBe(
-            "rate-limited",
-          );
+          expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "rate-limited" } });
         } else {
-          expect(result._tag === "Success" ? result.success.stale : undefined).toBe(false);
+          expect(result._tag === "Success" ? result.success : undefined).toStrictEqual({
+            tab: "dms",
+            stale: false,
+            degraded: false,
+            fetchedAt: epoch,
+            rows: [
+              steps.at(-1)?.teamId === undefined
+                ? adaRow
+                : { ...adaRow, conversation: { ...adaRow.conversation, teamId: team } },
+            ],
+          });
         }
+        expect(argsOf("slack_search")).toHaveLength(1);
       }),
   );
 
-  it.effect("does not store a list fetched under the identity it was started with", () =>
-    Effect.gen(function* () {
-      const release = yield* Deferred.make<void>();
-      const { reads, argsOf } = yield* setup({
-        ...directoryHandlers,
-        slack_search: () =>
-          Deferred.await(release).pipe(Effect.as({ results: { messages: [adaLunch] } })),
-      });
-      yield* reads.setIdentity(ident);
-      const pending = yield* reads
-        .listConversations({ tab: "dms" })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* reads.setIdentity({ userId: otherUser, teamId: team });
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(pending);
-      yield* reads.listConversations({ tab: "dms" });
-      expect(argsOf("slack_search")).toHaveLength(2);
-    }),
+  it.effect.each(["search", "channel info"] as const)(
+    "discards a list when the account changes during %s",
+    (stage) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const hold = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
+        let switched = false;
+        const { reads, argsOf } = yield* setup({
+          ...directoryHandlers,
+          slack_search: () =>
+            (stage === "search" && !switched ? hold : Effect.void).pipe(
+              Effect.as({ results: { messages: [switched ? adaMorning : adaLunch] } }),
+            ),
+          slack_get_channel_info: () =>
+            (stage === "channel info" && !switched ? hold : Effect.void).pipe(
+              Effect.as({ channel: { id: "DADA", is_im: true } }),
+            ),
+        });
+        yield* reads.setIdentity(ident);
+        const pending = yield* reads
+          .listConversations({ tab: "dms" })
+          .pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(started);
+        const queued = yield* reads
+          .listConversations({ tab: "dms" })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* reads.setIdentity({ userId: otherUser, teamId: otherTeam });
+        switched = true;
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* Fiber.join(pending)).toMatchObject({
+          _tag: "Failure",
+          failure: { reason: "unavailable" },
+        });
+        expect((yield* Fiber.join(queued)).rows).toMatchObject([
+          {
+            key: "DADA@10.000000",
+            conversation: { teamId: otherTeam },
+            preview: "Morning",
+          },
+        ]);
+        expect(argsOf("slack_search")).toHaveLength(2);
+      }),
   );
 
   it.effect("fails instead of serving the cache when Slack is unavailable", () =>
@@ -466,6 +556,54 @@ describe("SlackReads.listConversations cache", () => {
 });
 
 describe("SlackReads.listConversations threads", () => {
+  it.effect("resolves the new thread reply author and mention on refetch", () =>
+    Effect.gen(function* () {
+      let updated = false;
+      const thread = hit("CDEPLOYS", "101.000000", "Starting", ada, "100.000000");
+      const names: Readonly<Record<string, string>> = {
+        UADA: "Ada",
+        UBEN: "Ben",
+        UCASEY: "Casey",
+        UDREW: "Drew",
+      };
+      const { reads, argsOf } = yield* setup({
+        ...directoryHandlers,
+        slack_search: () => Effect.succeed({ results: { messages: [thread] } }),
+        slack_get_thread_replies: ({ oldest }) =>
+          Effect.succeed({
+            messages:
+              oldest === undefined
+                ? [{ ts: "100.000000", latest_reply: "102.000000", reply_count: 2 }]
+                : [
+                    {
+                      ts: "102.000000",
+                      user: updated ? "UCASEY" : "UADA",
+                      text: updated ? "Thanks <@UDREW>" : "Thanks <@UBEN>",
+                    },
+                  ],
+          }),
+        slack_get_user_profile: ({ user_id }) =>
+          Effect.succeed({
+            profile: { display_name: names[user_id] },
+          }),
+      });
+      expect((yield* reads.listConversations({ tab: "threads" })).rows).toMatchObject([
+        { author: { id: "UADA", name: "Ada" }, preview: "Thanks @Ben", replyCount: 2 },
+      ]);
+      updated = true;
+      yield* reads.invalidate(["threads"]);
+      expect((yield* reads.listConversations({ tab: "threads" })).rows).toMatchObject([
+        { author: { id: "UCASEY", name: "Casey" }, preview: "Thanks @Drew", replyCount: 2 },
+      ]);
+      expect(argsOf("slack_get_user_profile")).toStrictEqual([
+        { user_id: "UADA" },
+        { user_id: "UBEN" },
+        { user_id: "UCASEY" },
+        { user_id: "UDREW" },
+      ]);
+    }),
+  );
+
   it.effect("shows each thread's last reply and reads it at most twice", () =>
     Effect.gen(function* () {
       const mine = { id: "UME", name: "me" };
@@ -474,6 +612,7 @@ describe("SlackReads.listConversations threads", () => {
       const incidentReply = hit("CINCIDENTS", "201.000000", "Fixed it", mine, "200.000000");
       const { reads, localState, argsOf } = yield* setup({
         ...directoryHandlers,
+        slack_get_user_profile: () => Effect.fail(missingScope),
         slack_search: () =>
           Effect.succeed({ results: { messages: [incidentReply, deployReply, deployStart] } }),
         slack_get_thread_replies: ({ channel_id, oldest }) => {
@@ -499,6 +638,8 @@ describe("SlackReads.listConversations threads", () => {
                   ts: "102.000000",
                   thread_ts: "100.000000",
                   user: "UBEN",
+                  author_name: "  Ben Ortiz  ",
+                  bot_id: "BBEN",
                   text: "Shipped <@UADA|ada>",
                 },
               ],
@@ -537,7 +678,7 @@ describe("SlackReads.listConversations threads", () => {
           key: "CDEPLOYS@102.000000",
           ref: { channelId: "CDEPLOYS", threadTs: "100.000000" },
           conversation: { id: "CDEPLOYS", kind: "channel", name: "cdeploys" },
-          author: ben,
+          author: { id: "UBEN", name: "Ben Ortiz", isBot: true },
           ts: "102.000000",
           preview: "Shipped @ada",
           unread: true,
@@ -595,6 +736,7 @@ describe("SlackReads.listConversations threads", () => {
         ["CDEPLOYS@102.000000", false],
       ]);
       expect(argsOf("slack_get_thread_replies")).toHaveLength(3);
+      expect(argsOf("slack_get_user_profile")).toStrictEqual([]);
     }),
   );
 
@@ -834,6 +976,7 @@ describe("SlackReads.search", () => {
       expect(full.query).toBe("deploy in:#deploys");
       expect(full.nextCursor).toBe("page2");
       expect(full.hits.map((hit) => hit.text)).toStrictEqual([longText, "Deploy failed"]);
+      expect(full.hits.map(({ row }) => row.author)).toStrictEqual([ada, ben]);
       expect(full.hits[0]?.row.ref).toStrictEqual({
         channelId: "CDEPLOYS",
         threadTs: "40.000000",
@@ -844,6 +987,7 @@ describe("SlackReads.search", () => {
       const summary = yield* reads.search({ query: "deploy" });
       expect(summary.hits).toHaveLength(2);
       for (const searchHit of summary.hits) expect(searchHit).not.toHaveProperty("text");
+      expect(argsOf("slack_get_user_profile")).toStrictEqual([]);
       expect(argsOf("slack_search")).toStrictEqual([
         {
           query: "deploy in:#deploys",
@@ -949,15 +1093,36 @@ describe("SlackReads.readConversation", () => {
 
   it.effect("returns a channel oldest first with resolved authors and the older-page cursor", () =>
     Effect.gen(function* () {
-      const { reads, argsOf } = yield* setup(readHandlers);
+      const { reads, argsOf } = yield* setup({
+        ...readHandlers,
+        slack_get_channel_history: () =>
+          Effect.succeed({
+            messages: [
+              { ts: "30.000000", user: "UBEN", author_name: "  Ben Ortiz  ", text: "third" },
+              { ts: "20.000000", user: "UGHOST", text: "second" },
+              { ts: "10.000000", user: "UADA", text: "first" },
+            ],
+            has_more: true,
+            response_metadata: { next_cursor: "older" },
+          }),
+        slack_get_user_profile: ({ user_id }) =>
+          user_id === "UADA"
+            ? Effect.succeed({ profile: { display_name: "Ada Park", real_name: "Ada Legal" } })
+            : Effect.fail(missingScope),
+      });
       const page = yield* reads.readConversation({ channelId: deploys, limit: 3, cursor: "c1" });
       expect(page).toStrictEqual({
         ref: { channelId: "CDEPLOYS" },
         conversation: { id: "CDEPLOYS", kind: "channel", name: "deploys" },
         messages: [
           { ts: "10.000000", author: ada, text: "first", files: [] },
-          { ts: "20.000000", author: ada, text: "second", files: [] },
-          { ts: "30.000000", author: ada, text: "third", files: [] },
+          {
+            ts: "20.000000",
+            author: { id: "UGHOST", name: null, isBot: false },
+            text: "second",
+            files: [],
+          },
+          { ts: "30.000000", author: ben, text: "third", files: [] },
         ],
         nextCursor: "older",
         unread: true,
@@ -967,6 +1132,74 @@ describe("SlackReads.readConversation", () => {
       expect(argsOf("slack_get_channel_history")).toStrictEqual([
         { channel_id: "CDEPLOYS", limit: 3, resolve_names: true, cursor: "c1" },
       ]);
+      expect(argsOf("slack_get_user_profile")).toHaveLength(2);
+      expect(argsOf("slack_get_user_profile")).toContainEqual({ user_id: "UADA" });
+      expect(argsOf("slack_get_user_profile")).toContainEqual({ user_id: "UGHOST" });
+    }),
+  );
+
+  it.effect.each([
+    {
+      label: "a one-character inline name without a user id",
+      message: { author_name: "Q", bot_id: "BBOT" },
+      author: { name: "Q", isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "an inline name with a malformed user id",
+      message: { author_name: "  Guest  ", user: "invalid" },
+      author: { name: "Guest", isBot: false },
+      profileCalls: [],
+    },
+    {
+      label: "an empty inline name with a user id",
+      message: { author_name: "", user: "UADA" },
+      author: { id: "UADA", name: "Ada Legal", isBot: false },
+      profileCalls: [{ user_id: "UADA" }],
+    },
+    {
+      label: "a whitespace-only inline name with a user id",
+      message: { author_name: " \t\n", user: "UADA" },
+      author: { id: "UADA", name: "Ada Legal", isBot: false },
+      profileCalls: [{ user_id: "UADA" }],
+    },
+    {
+      label: "a bot id without a user id or inline name",
+      message: { bot_id: "BBOT" },
+      author: { name: null, isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "a bot id with a whitespace-only name and an empty user id",
+      message: { author_name: " \t", user: "", bot_id: "BBOT" },
+      author: { name: null, isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "no author fields",
+      message: {},
+      author: null,
+      profileCalls: [],
+    },
+    {
+      label: "an empty inline name and a malformed user id",
+      message: { author_name: "", user: "invalid" },
+      author: null,
+      profileCalls: [],
+    },
+  ])("returns the author for $label", ({ message, author, profileCalls }) =>
+    Effect.gen(function* () {
+      const { reads, argsOf } = yield* setup({
+        ...readHandlers,
+        slack_get_channel_history: () =>
+          Effect.succeed({ messages: [{ ts: "10.000000", ...message }] }),
+        slack_get_user_profile: () =>
+          Effect.succeed({ profile: { display_name: " ", real_name: "Ada Legal" } }),
+      });
+      const page = yield* reads.readConversation({ channelId: deploys });
+
+      expect(page.messages.map((message) => message.author)).toStrictEqual([author]);
+      expect(argsOf("slack_get_user_profile")).toStrictEqual(profileCalls);
     }),
   );
 

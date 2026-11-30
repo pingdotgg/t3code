@@ -26,6 +26,7 @@ import {
   slackReadMarker,
 } from "./slackPresentation.logic";
 import { useSlackActivity } from "./useSlackActivity";
+import { useSlackLoadDeadline } from "./useSlackLoadDeadline";
 
 const SLACK_CONVERSATION_PAGE_SIZE = 50;
 const SLACK_CONVERSATION_REFRESH_MS = 30_000;
@@ -87,6 +88,10 @@ export function useSlackConversation(
   );
 
   const conversation = query.data;
+  const deadline = useSlackLoadDeadline({
+    waiting: conversation === null && query.error === null && query.isPending,
+    refresh: query.refresh,
+  });
   if (conversation !== null && openingMarker === null) {
     setOpeningMarker({ ts: slackReadMarker(conversation) });
   }
@@ -256,7 +261,8 @@ export function useSlackConversation(
     loadMore,
     isPending: query.isPending,
     failure: conversation === null && query.error !== null ? slackFailure(query.failure) : null,
-    retry: query.refresh,
+    slow: deadline.expired,
+    retry: deadline.retry,
     activity,
     canMarkUnseen:
       canMarkUnseenGrant &&

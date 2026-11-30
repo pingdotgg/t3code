@@ -207,17 +207,16 @@ describe("SlackActivity live triggers", () => {
       const slack = yield* start({
         handlers: {
           slack_get_user_profile: ({ user_id }) =>
-            user_id === STRANGER
+            user_id === STRANGER || user_id === ADA
               ? Effect.fail(new SlackError({ reason: "not-found", message: "user_not_found" }))
-              : Effect.succeed({
-                  profile: { display_name: user_id === BEN ? "Ben Ortiz" : "Ada Park" },
-                }),
+              : Effect.succeed({ profile: { display_name: "Ben Ortiz" } }),
           slack_get_channel_history: () =>
             Effect.succeed(
               history([
                 {
                   ts: TS_A,
                   user: ADA,
+                  author_name: "  Ada Park  ",
                   text: `deploy? <@U0000000001|me> <@${BEN}> <@${BEN}> <@${STRANGER}>`,
                 },
               ]),
@@ -255,7 +254,7 @@ describe("SlackActivity live triggers", () => {
           .callsTo("slack_get_user_profile")
           .map((args) => (args as { readonly user_id: string }).user_id)
           .sort(),
-      ).toEqual([ADA, BEN, STRANGER]);
+      ).toEqual([BEN, STRANGER]);
       expect(yield* Queue.take(slack.invalidations)).toEqual(["channels"]);
     }),
   );
@@ -339,6 +338,7 @@ describe("SlackActivity live triggers", () => {
       expect(byTs[TS_B]).toMatchObject({
         reason: "thread",
         ref: { channelId: DEPLOYS, threadTs: TS_A },
+        author: { id: ADA, name: "Ada Park", isBot: false },
         unread: true,
       });
       expect(byTs[replyRead]).toMatchObject({ reason: "thread", unread: false });
@@ -761,8 +761,12 @@ describe("SlackActivity concurrent reads", () => {
       const slow = yield* heldRead();
       const slack = yield* start({
         handlers: {
+          slack_get_user_profile: () =>
+            Effect.fail(new SlackError({ reason: "not-found", message: "user_not_found" })),
           slack_get_channel_history: ({ channel_id }) =>
-            channel_id === DEPLOYS ? slow.hold(messageIn(TS_A)) : Effect.succeed(messageIn(TS_B)),
+            channel_id === DEPLOYS
+              ? slow.hold(history([{ ts: TS_A, user: ADA, author_name: "Ada Park" }]))
+              : Effect.succeed(history([{ ts: TS_B, user: ADA, author_name: "Ada P." }])),
         },
       });
       const subscription = yield* slack.subscribe();
@@ -774,9 +778,14 @@ describe("SlackActivity concurrent reads", () => {
       ]);
       yield* subscription.until((current) => current.rows.length === 1);
       yield* Deferred.succeed(slow.open, undefined);
-      yield* subscription.until((current) => current.rows.length === 2);
+      const state = yield* subscription.until((current) => current.rows.length === 2);
 
       expect(slack.callsTo("slack_get_channel_history")).toHaveLength(2);
+      expect(slack.callsTo("slack_get_user_profile")).toStrictEqual([]);
+      expect(state.rows.map(({ ts, author }) => [ts, author])).toStrictEqual([
+        [TS_B, { id: ADA, name: "Ada P.", isBot: false }],
+        [TS_A, { id: ADA, name: "Ada Park", isBot: false }],
+      ]);
     }),
   );
 
@@ -1033,13 +1042,25 @@ describe("SlackActivity catch-up", () => {
         cursor: { lastEventId: "e1", lastFrameAt: gapStart },
         dismissed: [dismissedKey],
         handlers: {
+          slack_get_user_profile: () =>
+            Effect.fail(new SlackError({ reason: "not-found", message: "user_not_found" })),
           slack_search: () =>
             Effect.succeed({
               results: {
                 messages: [
                   searchMessage(INCIDENTS, TS_C),
-                  searchMessage(DEPLOYS, TS_A),
-                  searchMessage(DM_ADA, TS_B),
+                  {
+                    ...searchMessage(DEPLOYS, TS_A),
+                    content: `<@${ME}|me> look`,
+                    author_name: "  Deploy Bot  ",
+                    is_author_bot: true,
+                  },
+                  {
+                    channel_id: DM_ADA,
+                    message_ts: TS_B,
+                    content: "Hello",
+                    author_name: "Q",
+                  },
                 ],
               },
             }),
@@ -1049,6 +1070,7 @@ describe("SlackActivity catch-up", () => {
       yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
       yield* subscription.until((current) => current.rows.length === 2);
 
+      expect(slack.callsTo("slack_get_user_profile")).toStrictEqual([]);
       expect(slack.callsTo("slack_search")).toEqual([
         {
           query: "<@U0000000001>",
@@ -1063,12 +1085,79 @@ describe("SlackActivity catch-up", () => {
       expect(snapshot._tag).toBe("snapshot");
       expect(
         snapshot._tag === "snapshot"
-          ? snapshot.activity.map((row) => [row.key, row.reason])
+          ? snapshot.activity.map((row) => [row.key, row.reason, row.author])
           : undefined,
-      ).toEqual([
-        ["D0000000001@1799999100.000200", "dm"],
-        ["C0000000001@1799999000.000100", "mention"],
+      ).toStrictEqual([
+        ["D0000000001@1799999100.000200", "dm", { name: "Q", isBot: false }],
+        ["C0000000001@1799999000.000100", "mention", { id: ADA, name: "Deploy Bot", isBot: true }],
       ]);
+    }),
+  );
+
+  it.effect.each([
+    {
+      label: "an inline name with a malformed user id",
+      hit: { author_name: "  Guest  ", author_user_id: "invalid" },
+      author: { name: "Guest", isBot: false },
+      profileCalls: [],
+    },
+    {
+      label: "an empty inline name with a user id",
+      hit: { author_name: "", author_user_id: ADA },
+      author: { id: ADA, name: "Ada Legal", isBot: false },
+      profileCalls: [{ user_id: ADA }],
+    },
+    {
+      label: "a whitespace-only inline name and a failed lookup",
+      hit: { author_name: " \t\n", author_user_id: STRANGER },
+      author: { id: STRANGER, name: null, isBot: false },
+      profileCalls: [{ user_id: STRANGER }],
+    },
+    {
+      label: "a bot with a whitespace-only name and an empty user id",
+      hit: { author_name: " \t", author_user_id: "", is_author_bot: true },
+      author: { name: null, isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "a bot without a user id or an inline name",
+      hit: { is_author_bot: true },
+      author: { name: null, isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "no author fields",
+      hit: {},
+      author: null,
+      profileCalls: [],
+    },
+    {
+      label: "an empty inline name and a malformed user id",
+      hit: { author_name: "", author_user_id: "invalid" },
+      author: null,
+      profileCalls: [],
+    },
+  ])("sets the catch-up author for $label", ({ hit, author, profileCalls }) =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        cursor: { lastEventId: "e1", lastFrameAt: NOW - 2 * HOUR },
+        handlers: {
+          slack_search: () =>
+            Effect.succeed({
+              results: { messages: [{ channel_id: DEPLOYS, message_ts: TS_A, ...hit }] },
+            }),
+          slack_get_user_profile: ({ user_id }) =>
+            user_id === STRANGER
+              ? Effect.fail(new SlackError({ reason: "not-found", message: "user_not_found" }))
+              : Effect.succeed({ profile: { display_name: " ", real_name: "Ada Legal" } }),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+      const state = yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(state.rows.map((row) => row.author)).toStrictEqual([author]);
+      expect(slack.callsTo("slack_get_user_profile")).toStrictEqual(profileCalls);
     }),
   );
 
@@ -1473,24 +1562,37 @@ describe("SlackActivity seen and dismiss", () => {
       const { slack, subscription } = yield* withOneRow();
       const read = (yield* subscription.until(() => true)).rows[0];
       expect(read?.unread).toBe(true);
-      const allTabs = { _tag: "lists-invalidated", tabs: ["dms", "threads", "channels"] };
+      const channels = { _tag: "lists-invalidated", tabs: ["channels"] };
+      const other = yield* slack.subscribe();
+      yield* other.until((current) => current.rows.length === 1);
 
       yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_A });
-      expect(yield* subscription.next).toEqual(allTabs);
+      expect(yield* subscription.next).toEqual(channels);
+      expect(yield* other.next).toEqual(channels);
 
       yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_B });
       expect(yield* subscription.next).toMatchObject({
         _tag: "activity-upsert",
         row: { key: rowKey, unread: false },
       });
-      expect(yield* subscription.next).toEqual(allTabs);
+      expect(yield* subscription.next).toEqual(channels);
+      expect(yield* other.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { key: rowKey, unread: false },
+      });
+      expect(yield* other.next).toEqual(channels);
 
       yield* slack.activity.markUnseen({ channelId: DEPLOYS });
       expect(yield* subscription.next).toMatchObject({
         _tag: "activity-upsert",
         row: { key: rowKey, unread: true },
       });
-      expect(yield* subscription.next).toEqual(allTabs);
+      expect(yield* subscription.next).toEqual(channels);
+      expect(yield* other.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { key: rowKey, unread: true },
+      });
+      expect(yield* other.next).toEqual(channels);
     }),
   );
 
@@ -1512,14 +1614,56 @@ describe("SlackActivity seen and dismiss", () => {
       );
 
       yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_C });
-      expect((yield* subscription.next)._tag).toBe("lists-invalidated");
+      expect(yield* subscription.next).toEqual({ _tag: "lists-invalidated", tabs: ["channels"] });
       yield* slack.activity.markSeen({ channelId: DEPLOYS, threadTs: TS_A, ts: TS_B });
       expect(yield* subscription.next).toMatchObject({
         _tag: "activity-upsert",
         row: { unread: false },
       });
+      expect(yield* subscription.next).toEqual({ _tag: "lists-invalidated", tabs: ["threads"] });
     }),
   );
+
+  it.effect.each([
+    { ref: { channelId: DM_ADA }, tabs: ["dms"] },
+    { ref: { channelId: DEPLOYS }, tabs: ["channels"] },
+    { ref: { channelId: GROUP_DM }, tabs: ["dms", "channels"] },
+    { ref: { channelId: GROUP_DM, threadTs: TS_A }, tabs: ["threads"] },
+  ])("invalidates exactly $tabs for each seen or unseen call on $ref", ({ ref, tabs }) =>
+    Effect.gen(function* () {
+      const slack = yield* start({});
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+      yield* subscription.until((current) => current.status._tag === "connected");
+
+      yield* slack.activity.markSeen({ ...ref, ts: TS_B });
+      yield* slack.activity.markSeen({ ...ref, ts: TS_B });
+      yield* slack.activity.markSeen({ ...ref, ts: TS_A });
+      yield* slack.activity.markUnseen(ref);
+      yield* slack.activity.markUnseen(ref);
+      yield* Effect.all(
+        [slack.activity.markSeen({ ...ref, ts: TS_B }), slack.activity.markUnseen(ref)],
+        { concurrency: 2 },
+      );
+      yield* slack.activity.markUnseen({ channelId: PRIVATE_G_ID, threadTs: TS_A });
+      yield* slack.activity.markUnseen({ channelId: PRIVATE_G_ID });
+
+      const event = { _tag: "lists-invalidated", tabs };
+      const expected = [
+        event,
+        event,
+        event,
+        event,
+        event,
+        event,
+        event,
+        { _tag: "lists-invalidated", tabs: ["threads"] },
+        { _tag: "lists-invalidated", tabs: ["dms", "channels"] },
+      ];
+      expect(yield* Effect.forEach(expected, () => subscription.next)).toStrictEqual(expected);
+    }),
+  );
+
   it.effect("updates only the rows of the marked conversation that actually changed", () =>
     Effect.gen(function* () {
       const slack = yield* start({

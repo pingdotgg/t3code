@@ -14,7 +14,9 @@ import {
   groupSlackSearchRows,
   slackHeldFreshKeys,
   slackHoldFreshRows,
+  slackKnownUnread,
   slackPageConversation,
+  slackPageListTab,
   slackPageSearchFromUrl,
   slackRateLimit,
   slackSearchQuery,
@@ -181,6 +183,50 @@ describe("slackSearchQuery", () => {
   it("trims whitespace exposed at the end by truncation", () => {
     const prefix = "x".repeat(499);
     expect(slackSearchQuery(` ${prefix}\ty `)).toBe(prefix);
+  });
+});
+
+describe("slackPageListTab", () => {
+  it.each([
+    ["activity", undefined, null],
+    ["dms", undefined, "dms"],
+    ["threads", undefined, "threads"],
+    ["channels", undefined, "channels"],
+    ["activity", "release", null],
+    ["dms", "release", null],
+    ["threads", "release", null],
+    ["channels", "release", null],
+  ] as const)("selects the list for %s with query %j", (tab, query, expected) => {
+    expect(slackPageListTab(tab, query)).toBe(expected);
+  });
+
+  it.each([[""], [" \t\n"], [null], [{ text: "release" }]])(
+    "loads DMs when the URL's query %j does not open a search",
+    (q) => {
+      expect(slackPageListTab("dms", slackPageSearchFromUrl({ q }).q)).toBe("dms");
+    },
+  );
+});
+
+describe("slackKnownUnread", () => {
+  const read = row("read", threadTs, false, 9);
+  const unread = row("unread", threadTs, true, 0);
+
+  it.each([
+    ["records only the open tab", {}, "dms", [read, unread, unread], { dms: 2 }],
+    ["adds a tab while preserving others", { dms: 2 }, "threads", [unread], { dms: 2, threads: 1 }],
+    ["replaces a larger count", { dms: 2, threads: 1 }, "dms", [unread], { dms: 1, threads: 1 }],
+    ["records zero for a newly opened empty list", {}, "dms", [], { dms: 0 }],
+    ["clears a count when the list becomes empty", { threads: 1 }, "threads", [], { threads: 0 }],
+  ] as const)("%s", (_, known, tab, rows, expected) => {
+    expect(slackKnownUnread(Object.freeze(known), tab, rows)).toStrictEqual(expected);
+  });
+
+  it.each([
+    [{ dms: 1, threads: 2 }, "dms", [read, unread]],
+    [{ threads: 0 }, "threads", []],
+  ] as const)("keeps the same object for %j when the count is unchanged", (known, tab, rows) => {
+    expect(slackKnownUnread(known, tab, rows)).toBe(known);
   });
 });
 
