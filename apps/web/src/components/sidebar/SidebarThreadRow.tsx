@@ -1424,7 +1424,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     );
   const sessionIndicators = (
     <span className="inline-flex h-4 min-w-0 items-center gap-1 overflow-x-clip whitespace-nowrap text-secondary-label text-xs">
-      {contextMeter}
+      {props.environmentLabel === null ? contextMeter : null}
       <SessionUsageBadge
         environmentId={thread.environmentId}
         threadId={thread.id}
@@ -1587,16 +1587,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "environment":
         if (props.environmentLabel === null) return null;
         return token.form === "compact" ? (
-          compactEnvironment
+          <span className="inline-flex shrink-0 items-center gap-1">
+            {compactEnvironment}
+            {contextMeter}
+          </span>
         ) : (
           <span
             className={cn(
-              "flex items-center text-secondary-label text-xs",
+              "flex items-center gap-1 text-secondary-label text-xs",
               sidebarRowItemFlexClassName(token, titleStretches),
               "min-w-3.5",
             )}
           >
             {remoteMachineIcon}
+            {contextMeter}
           </span>
         );
       case "branch":
