@@ -17,16 +17,14 @@ export function notebookStreamText(
   // out of the replay so a saved stream cannot overwrite previous rows.
   const lines = text.split(/(\r?\n)/u);
   for (let index = 0; index < lines.length; index += 2) {
-    const line = lines[index]!;
-    if (!ERASE_IN_LINE.test(line)) {
-      lines[index] = stripControls(line);
-      continue;
-    }
+    let line = lines[index]!;
     // Drop NUL padding from erase commands before replaying the saved line.
-    const replay = line.includes("\0")
-      ? line.replaceAll(ERASES_IN_LINE, (erase) => erase.replaceAll("\0", ""))
-      : line;
-    lines[index] = terminalOutputReplayLineEdits(replay) ?? stripControls(replay);
+    if (line.includes("\0")) {
+      line = line.replaceAll(ERASES_IN_LINE, (erase) => erase.replaceAll("\0", ""));
+    }
+    lines[index] = ERASE_IN_LINE.test(line)
+      ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
+      : stripControls(line);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
 }
