@@ -230,7 +230,12 @@ const decodeFxModels = Schema.decodeUnknownOption(FxModels);
 const parseFxListedModels = (
   decoded: Schema.Schema.Type<typeof FxModels>,
 ): ReadonlyArray<FxListedModel> => {
-  const metadataById = new Map((decoded.models ?? []).map((entry) => [entry.id, entry]));
+  const metadataById = new Map(
+    (decoded.models ?? []).flatMap((entry) => {
+      const id = nonEmptyTrimmed(entry.id);
+      return id === undefined ? [] : ([[id, entry]] as const);
+    }),
+  );
   return [...new Set(decoded.ids.flatMap((id) => nonEmptyTrimmed(id) ?? []))].map((id) => {
     const metadata = metadataById.get(id);
     return {
