@@ -20086,6 +20086,101 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("does not replay an older wake rate limit after a successful user turn", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const startTurn = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-claude-stale-wake-${ordinal}`),
+              providerTurnOrdinal: ordinal,
+              text: ordinal === 3 ? "Background task completed." : "How is the build going?",
+              attachments: [],
+              ...(ordinal === 3
+                ? { messageCreatedBy: "agent", messageCreationSource: "provider" }
+                : {}),
+            }),
+          );
+        });
+
+      yield* startTurn(1);
+      yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* harness.awaitTerminal(1);
+
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.offerAndWait(wakeTurnInit);
+      const now = yield* DateTime.now;
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "rate_limit_event",
+          rate_limit_info: {
+            status: "rejected",
+            rateLimitType: "five_hour",
+            resetsAt: DateTime.toEpochMillis(now) / 1_000 + 3_600,
+          },
+          uuid: "00000000-0000-4000-8000-000000000636",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      const rejectedText = "You've hit your session limit";
+      yield* harness.offerAndWait(
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000639",
+          error: "rate_limit",
+          text: rejectedText,
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000637",
+          result: rejectedText,
+          isError: true,
+          apiErrorStatus: 429,
+          terminalReason: "api_error",
+          origin: { kind: "task-notification" },
+        }),
+      );
+      yield* harness.awaitContinuation(1);
+
+      yield* TestClock.adjust("1 second");
+      yield* startTurn(2);
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000638",
+          result: "The build passed.",
+        }),
+      );
+      yield* harness.awaitTerminal(2);
+      assert.equal(harness.terminalEvents()[1]?.status, "completed");
+
+      yield* startTurn(3);
+      yield* harness.awaitTerminal(3);
+      assert.equal(harness.terminalEvents()[2]?.status, "completed");
+      assert.lengthOf(harness.offeredMessages, 2);
+      assert.isFalse(
+        harness.events.some(
+          (event) =>
+            (event.type === "turn_item.updated" && event.turnItem.type === "system_notice") ||
+            (event.type === "message.updated" && event.message.text === rejectedText),
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("leaves buffered wake messages for the continuation queued behind a user turn", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
