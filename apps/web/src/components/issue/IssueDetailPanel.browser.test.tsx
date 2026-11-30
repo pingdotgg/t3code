@@ -259,11 +259,16 @@ describe("IssueDetailPanel", () => {
     );
     const field = page.getByRole("textbox", { name: "Add a comment" });
     const send = page.getByRole("button", { name: "Comment", exact: true });
+    // The composer is a popover that closes once a comment is posted.
+    const openComposer = () => page.getByRole("button", { name: "Add a comment" }).click();
 
+    await openComposer();
     await page.getByRole("button", { name: "Internal note" }).click();
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
     await userEvent.fill(field, "We have shipped a fix.");
     await send.click();
+    await expect.element(field).not.toBeInTheDocument();
+    await openComposer();
     await expect.element(page.getByRole("button", { name: "Internal note" })).toBeInTheDocument();
     await userEvent.fill(field, "Customer confirmed on a call.");
     await send.click();
