@@ -52,9 +52,9 @@ export const KIN_BILL_SENDERS = {
   empty:
     "No billing senders yet. When Kin sees mail that looks like a bill from a new address, a card in chat asks whether to read its bills.",
   groups: {
-    waiting: "Waiting for an answer",
-    approved: "Approved",
-    declined: "Declined",
+    waiting: "Waiting for you",
+    approved: "Reading bills",
+    declined: "Not reading",
   } satisfies Readonly<Record<KinBillSenderState, string>>,
   action: {
     approve: "Approve",
@@ -112,6 +112,8 @@ export const KIN_BILL_SENDERS = {
     day: "Since",
     submit: "Read bills",
     working: "Looking through mail…",
+    /** Under the row while Kin reads, and after: where what it finds shows up. */
+    reading: "Reading its bills. Suggestions appear in Money.",
     failed: "Couldn't read this sender's mail.",
     choices: {
       lastMonth: "First of last month",
@@ -275,18 +277,45 @@ export function kinBillSenderRowView(
 
 const GROUP_ORDER: ReadonlyArray<KinBillSenderState> = ["waiting", "approved", "declined"];
 
-/** Waiting for an answer, then Approved, then Declined; empty groups left out; by address within. */
+/** The list's search, its end line, and the fold the senders not read sit behind. */
+export const KIN_BILL_SENDER_LIST = {
+  search: "Search senders",
+  /** A search box only once the list is long enough to need one. */
+  searchFrom: 10,
+  hide: "Hide",
+  noMatch: (query: string) => `No sender matches “${query}”.`,
+  end: (count: number) =>
+    count === 1 ? "1 sender. That's everything." : `${count} senders. That's everything.`,
+  matched: (shown: number, count: number) => `${shown} of ${count} senders match.`,
+} as const;
+
+/** Every word typed appears in the address, in any order. */
+const kinBillSenderMatches = (address: string, query: string) => {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const text = address.toLowerCase();
+  return words.every((word) => text.includes(word));
+};
+
+/**
+ * Waiting for you, then Reading bills, then Not reading (folded where it's drawn); empty groups
+ * left out; by address within; only senders matching `query` when one is typed.
+ */
 export function kinBillSenderGroups(
   rows: ReadonlyArray<KinBillSenderRow>,
-  options: { readonly now: number; readonly words?: KinBillSenderWords | undefined },
+  options: {
+    readonly now: number;
+    readonly words?: KinBillSenderWords | undefined;
+    readonly query?: string | undefined;
+  },
 ): ReadonlyArray<{
   readonly state: KinBillSenderState;
   readonly title: string;
   readonly rows: ReadonlyArray<KinBillSenderRowView>;
 }> {
+  const query = options.query ?? "";
   return GROUP_ORDER.flatMap((state) => {
     const inGroup = rows
-      .filter((row) => row.state === state)
+      .filter((row) => row.state === state && kinBillSenderMatches(row.address, query))
       .sort((a, b) => a.address.localeCompare(b.address))
       .map((row) => kinBillSenderRowView(row, options));
     return inGroup.length === 0

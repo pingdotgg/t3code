@@ -1,3 +1,4 @@
+import { KIN_JOINED } from "@t3tools/client-runtime/kin/kinJoin";
 import { KIN_MONEY } from "@t3tools/client-runtime/kin/kinMoney";
 import { KIN_PEOPLE_CHAT } from "@t3tools/client-runtime/kin/kinPeopleChat";
 import { LegendList } from "@legendapp/list/react-native";
@@ -288,11 +289,11 @@ function KinJoinedName(props: {
     <View className="px-4 pb-2 pt-2">
       <Notice
         icon="person.crop.circle"
-        message={`You joined as ${mine.displayName}. Is that your name?`}
-        dismissLabel="Keep this name"
+        message={KIN_JOINED.banner(mine.displayName)}
+        dismissLabel={KIN_JOINED.keep}
         onDismiss={() => setJoined(null)}
         action={{
-          label: "Change it",
+          label: KIN_JOINED.change,
           onPress: () => {
             setJoined(null);
             navigation.navigate("KinProfileEdit", {
@@ -313,8 +314,11 @@ function KinWhatKinIs(props: { readonly environmentId: EnvironmentId; readonly p
   const dismissed = useAtomValue(kinIntroDismissedAtom);
   const dismiss = useAtomSet(dismissKinIntroAtom);
   const [gone, setGone] = useState(false);
+  // Right after joining, the joined banner is the one banner; this line waits until it goes.
+  const joinedHere = useAtomValue(kinJoinedNameAtom) === props.environmentId;
   // Hidden until the saved answer loads, so a dismissed line never flashes back.
-  if (gone || !AsyncResult.isSuccess(dismissed) || dismissed.value.has(person)) return null;
+  if (joinedHere || gone || !AsyncResult.isSuccess(dismissed) || dismissed.value.has(person))
+    return null;
   return (
     <View className="px-4 pb-2 pt-2">
       <Notice

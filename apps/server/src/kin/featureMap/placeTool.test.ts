@@ -14,12 +14,8 @@ describe("kin_place", () => {
   ])("points to personal then company mail, not a social account (%s)", (about) => {
     const { matches } = findPlaces(about, "owner");
     expect(matches.map(({ id, say, phone }) => [id, say, phone])).toEqual([
-      ["own-mailbox", "Settings › Connections › Your mailboxes", settingsGear],
-      [
-        "connection-add",
-        "Settings › Connections › Company mail and calendar › Add company account",
-        settingsGear,
-      ],
+      ["own-mailbox", "Settings › Connections › Your own mail", settingsGear],
+      ["connection-add", "Settings › Connections › Company mail › Add company mail", settingsGear],
     ]);
   });
 

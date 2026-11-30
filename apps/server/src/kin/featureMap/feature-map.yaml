@@ -1298,7 +1298,13 @@ features:
   - id: bank-alert-addresses
     name: Bank alert addresses
     tab: settings
-    web: [settings, section:Company details, dialog:Add bank alert address]
+    web:
+      [
+        settings,
+        section:Connections,
+        section:What agents do with company mail,
+        dialog:Add bank alert address,
+      ]
     phone: [SettingsKin, KinCompany, KinBankSenderAdd]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
@@ -1315,14 +1321,21 @@ features:
   - id: billing-senders
     name: Billing senders
     tab: settings
-    web: [settings, section:Company details, dialog:Add a billing sender]
+    web:
+      [
+        settings,
+        section:Connections,
+        section:What agents do with company mail,
+        dialog:Add a billing sender,
+      ]
     phone: [SettingsKin, KinCompany, KinBillSenderAdd]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
-      Every address whose mailed bills Kin may read, in three groups: waiting for an answer
-      (Approve, Decline), approved (Remove) and declined (Add back), each with mails seen and who
-      decided when. Approve and Add ask first with what reading means; only an owner's or a
+      Every address whose mailed bills Kin may read, in three groups: Waiting for you (Approve,
+      Decline), Reading bills (Remove) and Not reading (Add back, folded at the end), each with
+      mails seen and who decided when; a search once the list is long, and how many there are at
+      the end. Connections says how many wait on its Billing senders row. Approve and Add ask first with what reading means; only an owner's or a
       co-owner's tap changes the list, here or on the card "Read bills from {address}?" in chat.
       An approved row's "Read this sender's bills since…" reads its past mail from a picked day
       and shows the host's sentence under the row; pressing again continues. Teammates do not see
@@ -1478,15 +1491,18 @@ features:
   - id: mail-rules
     name: Mail rules, a lead acting when mail like this arrives in a company mailbox
     tab: settings
-    web: [settings, section:Connections, section:Company mail and calendar, section:Rules]
+    web:
+      [settings, section:Connections, section:What agents do with company mail, section:Mail rules]
     phone: [SettingsKin, KinMailRules, KinMailRule]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     tools: [mail_rule]
     note: >-
       A lead proposes a rule as a card in the asker's direct chat; only that person's Turn on makes
-      it. Its runs post in that chat, and Settings lists each rule under its mailbox with Pause,
-      Resume, Remove, Preview, Run now, Change limit and its last 30 days, and rules removed in the
-      last 30 days read-only. A teammate sees none of it.
+      it. Its runs post in that chat. Connections' Mail rules row says how many wait and opens every
+      company mailbox's rules: waiting, turned on, and paused folded, searchable once long, with
+      Pause, Resume, Remove, Preview, Run now, Change limit and its last 30 days, and rules removed
+      in the last 30 days read-only. A mailbox's own page lists its rules too. A teammate sees
+      none of it.
     proof:
       - apps/server/src/kin/arrivals/KinMailRules.test.ts
       - apps/server/src/kin/connections/MailEndToEnd.test.ts
@@ -1497,7 +1513,7 @@ features:
     name: Connect your own mailbox
     synonyms: [Connect a mailbox, Add a mailbox]
     tab: settings
-    web: [settings, section:Connections, section:Your mailboxes]
+    web: [settings, section:Connections, section:Your own mail]
     phone: [SettingsKin, KinMyMailbox]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
@@ -1513,7 +1529,7 @@ features:
     name: Social accounts, our own and each client's
     tab: settings
     web: [settings, section:Connections, section:Social accounts]
-    phone: [KinConnections]
+    phone: [KinConnections, KinConnectionService]
     roles: { owner: web, co_owner: web, lead: none, member: none }
     note: One key per group, limited to one profile at the service; a broken connection says why.
     proof:
@@ -1525,7 +1541,7 @@ features:
     name: A picture service and its monthly limit
     tab: settings
     web: [settings, section:Connections, section:Pictures]
-    phone: [SettingsKin, KinConnections]
+    phone: [SettingsKin, KinConnections, KinConnectionService]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: One key, kept on the host and never shown again; the count is kept with No limit too.
     proof:
@@ -1537,7 +1553,7 @@ features:
     name: Connect social accounts with a profile key
     tab: settings
     web: [settings, section:Connections, section:Social accounts, dialog:Connect social accounts]
-    phone: [KinConnections, KinSocialConnect]
+    phone: [KinConnections, KinConnectionService, KinSocialConnect]
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
     proof:
@@ -1548,7 +1564,7 @@ features:
     name: Send a connect link for an account
     tab: settings
     web: [settings, section:Connections, section:Social accounts, button:Send a connect link]
-    phone: [KinConnections, KinSocialLink]
+    phone: [KinConnections, KinConnectionService, KinSocialLink]
     roles: { owner: web, co_owner: web, lead: none, member: none }
     proof: [apps/server/src/kin/social/Social.test.ts]
 
@@ -1556,8 +1572,7 @@ features:
     name: Connect a company mailbox
     synonyms: [Connect a mailbox, Add a mailbox]
     tab: settings
-    web:
-      [settings, section:Connections, section:Company mail and calendar, button:Add company account]
+    web: [settings, section:Connections, section:Company mail, button:Add company mail]
     phone: [KinConnections, KinConnectionAdd]
     roles: { owner: web, co_owner: web, lead: none, member: none }
     proof:
@@ -1580,14 +1595,16 @@ features:
     phone: [KinConnections, KinConnection, KinConnectionEdit]
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
-    note: A mail account's dialog reads Rename account.
+    note: >-
+      A mail account's dialog reads Name in Kin; its page says when its sign-in stopped, and Sign
+      in again asks first, naming what it keeps. Connections shows a stopped sign-in first.
     proof: [apps/server/src/kin/connections/ConnectionsService.test.ts]
 
   - id: github-login
     name: Connect GitHub as the owner, and see who agents work as
     tab: settings
     web: [settings, section:Connections, dialog:Connect GitHub]
-    phone: [KinConnections, KinGitHubConnect]
+    phone: [KinConnections, KinConnectionService, KinGitHubConnect]
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
     tools: [kin_connection_offer]
@@ -1688,6 +1705,10 @@ features:
     phone: [SettingsKin, KinTeam]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     tools: [people_read]
+    note: >-
+      Each row says who someone is one way ("Co-owner · Design"). Invites nobody has opened fold
+      into "Invited, not joined yet" after the people, each opening its page with Make a new link
+      and Cancel invite. A new company's Team is one Add teammate button and two lines.
     proof:
       - apps/server/src/kin/people/KinPeople.test.ts
       - packages/client-runtime/src/kin/kinTeam.test.ts
@@ -1701,9 +1722,10 @@ features:
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
-      With the name, the owner or a co-owner chooses what the new person will see (Money, Clients,
-      Docs), kept with the invite and given when they join; a name that matches someone already on
-      the team or an open invite is a warning, never a block.
+      It asks the name; what the new person will see (Money, Clients, Docs) starts at the usual
+      and sits behind More, whose line says it. The owner or a co-owner can change it there; it is
+      kept with the invite and given when they join. A name that matches someone already on the
+      team or an open invite is a warning, never a block.
     proof:
       - apps/server/src/kin/people/http.test.ts
       - apps/server/src/kin/people/KinPeople.test.ts
@@ -1955,6 +1977,9 @@ features:
     web: [invite]
     phone: [KinJoin]
     roles: { owner: none, co_owner: both, lead: both, member: both }
+    note: >-
+      On the phone a used or expired link says so and offers "I have a new link", back to the
+      paste field. Chats then opens with one banner, "Joined as {name}", with Change name.
     proof:
       - apps/server/src/kin/people/http.test.ts
       - packages/client-runtime/src/kin/kinJoin.test.ts

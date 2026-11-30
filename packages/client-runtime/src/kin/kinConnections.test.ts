@@ -20,13 +20,17 @@ import {
   KIN_MY_MAILBOX_COPY,
   kinConnectionAddCheck,
   kinConnectionDraft,
+  kinCompanyMail,
+  kinCompanyMailLine,
   kinConnectionStatus,
+  kinMailNeedingSignIn,
+  kinServicesToAdd,
+  kinWaitingCount,
   KIN_OWNER_CLIENT_SETUP,
   kinSignInCheck,
   kinSignInClientCheck,
   kinSuggestedModes,
   kinMailModes,
-  kinMailPermission,
   kinUseRow,
   kinToolRows,
   kinToolMark,
@@ -395,7 +399,7 @@ describe("createKinConnectionActions", () => {
   });
 });
 
-describe("mail and calendar, said once", () => {
+describe("one account's mail permissions", () => {
   const mail = (
     name: string,
     mode: KinConnectionTool["mode"],
@@ -415,51 +419,6 @@ describe("mail and calendar, said once", () => {
     mail("mail_reply", send),
     mail("calendar_save_event", "ask"),
   ];
-
-  it.each([
-    {
-      case: "every account the same",
-      accounts: [account("read", "ask"), account("read", "ask")],
-      read: "read",
-      send: "ask",
-      differs: [false, false],
-    },
-    {
-      case: "every account off",
-      accounts: [account("off", "off"), account("off", "off")],
-      read: "off",
-      send: "off",
-      differs: [false, false],
-    },
-    {
-      case: "one account differs",
-      accounts: [account("read", "ask"), account("read", "ask"), account("off", "ask")],
-      read: null,
-      send: "ask",
-      differs: [false, false, true],
-    },
-    {
-      case: "mixed inside every account",
-      accounts: [
-        [mail("mail_search", "read"), mail("calendar_get_event", "off")],
-        [mail("mail_search", "read"), mail("calendar_get_event", "off")],
-      ],
-      read: null,
-      send: undefined,
-      differs: [false, false],
-    },
-  ] as const)("$case", ({ accounts, read, send, differs }) => {
-    const readRow = kinMailPermission(accounts, "read");
-    expect(readRow?.value).toBe(read);
-    expect(accounts.map((tools) => readRow?.differs(tools))).toEqual(differs);
-    // With no account that sends, the row is not shown.
-    expect(kinMailPermission(accounts, "send")?.value).toBe(send);
-  });
-
-  it("hides every row with no mail account", () => {
-    expect(kinMailPermission([], "read")).toBeNull();
-    expect(kinMailPermission([[tool({ name: "query", mode: "read" })]], "read")).toBeNull();
-  });
 
   it("writes only the tools that differ, at the digest shown", () => {
     expect(kinMailModes(account("off", "ask"), "read", "read")).toEqual([
@@ -547,5 +506,55 @@ describe("KIN_MY_MAILBOX_COPY.notReady", () => {
     expect(KIN_MY_MAILBOX_COPY.notReady("Google", { connectionsInSettings: false })).toBe(
       "Google isn't set up for this company yet. The owner sets it up once in Kin on a computer, under Settings → Connections.",
     );
+  });
+});
+
+describe("Connections, grouped", () => {
+  const account = (id: string, address: string, overrides: Partial<KinConnection> = {}) =>
+    connection({
+      connectionId: KinConnectionId.make(id),
+      kind: "builtin",
+      preset: "google",
+      label: address,
+      accountLabel: address,
+      auth: "oauth",
+      readTools: 3,
+      ...overrides,
+    });
+  const broken = account("c2", "zed@studio.example", {
+    preset: "microsoft",
+    state: "needs_sign_in",
+  });
+  const fine = account("c1", "accounts@studio.example");
+  const paused = account("c3", "hello@studio.example", { state: "needs_sign_in", paused: true });
+  const posthog = connection();
+
+  it("says a stopped sign-in first and keeps it in Company mail, first", () => {
+    const all = [fine, posthog, broken, paused];
+    expect(kinMailNeedingSignIn(all).map((one) => one.connectionId)).toEqual(["c2"]);
+    expect(kinCompanyMail(all).map((one) => one.connectionId)).toEqual(["c2", "c1", "c3"]);
+    expect(kinCompanyMailLine(broken)).toEqual({
+      text: "Microsoft · needs sign-in",
+      problem: true,
+    });
+    expect(kinCompanyMailLine(fine)).toEqual({ text: "Google", problem: false });
+    expect(kinCompanyMailLine(paused)).toEqual({ text: "Google · paused", problem: false });
+  });
+
+  it("offers only the services not connected yet, mail left out, the custom server last", () => {
+    expect(kinServicesToAdd(services, [posthog]).map((one) => one.service)).toEqual([
+      "sentry",
+      "zoho_books",
+      "custom",
+    ]);
+    expect(
+      kinServicesToAdd(services, [posthog, { preset: null }, { preset: null }]).at(-1)?.service,
+    ).toBe("custom");
+  });
+
+  it("counts what waits only once the list is loaded", () => {
+    const rows = [{ state: "waiting" }, { state: "approved" }, { state: "waiting" }];
+    expect(kinWaitingCount(rows, (row) => row.state === "waiting")).toBe(2);
+    expect(kinWaitingCount(null, () => true)).toBeNull();
   });
 });

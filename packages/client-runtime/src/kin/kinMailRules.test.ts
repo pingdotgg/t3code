@@ -40,6 +40,7 @@ import {
   kinMailRulesRead,
   kinMailRuleState,
   kinMailRuleWhatShort,
+  kinMailRuleList,
 } from "./kinMailRules.ts";
 
 const ORG = "org_01JDCX7M4T3F9QZ8N2RVK6WB5H" as KinOrgId;
@@ -1551,4 +1552,34 @@ describe("createKinMailRuleCardActions: a tap posts once, through the card's act
       expect(turnedOn).toEqual([]);
     },
   );
+});
+
+describe("kinMailRuleList: every mailbox's rules as one list", () => {
+  const rules = [
+    makeRule({ ruleId: "r1", state: "on", what: "Draft a reply with the press kit" }),
+    makeRule({ ruleId: "r2", state: "paused" }),
+    makeRule({ ruleId: "r3", state: "proposed" }),
+    makeRule({ ruleId: "r4", state: "on", connectionId: "box_2" }),
+  ];
+  const ids = (list: ReadonlyArray<KinMailRule>) => list.map((rule) => rule.ruleId);
+  const mailboxName = (id: string) =>
+    id === "box_2" ? "press@studio.example" : "hello@studio.example";
+
+  it("puts what waits first, then what runs, then what is paused", () => {
+    const list = kinMailRuleList(rules, { query: "", leads: LEADS, mailboxName });
+    expect([ids(list.waiting), ids(list.on), ids(list.paused), list.shown]).toEqual([
+      ["r3"],
+      ["r1", "r4"],
+      ["r2"],
+      4,
+    ]);
+  });
+
+  it("keeps only rules with every typed word, in what they ask or their mailbox", () => {
+    expect(
+      ids(kinMailRuleList(rules, { query: "PRESS kit", leads: LEADS, mailboxName }).on),
+    ).toEqual(["r1"]);
+    const byMailbox = kinMailRuleList(rules, { query: "press@", leads: LEADS, mailboxName });
+    expect([ids(byMailbox.on), byMailbox.shown]).toEqual([["r4"], 1]);
+  });
 });

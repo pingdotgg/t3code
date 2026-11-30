@@ -111,14 +111,14 @@ export const KIN_SETTINGS_SEARCH_ITEMS = [
     id: "kin-bank-senders",
     kinOnly: true,
     title: KIN_BANK_SENDERS.title,
-    to: "/settings/company",
+    to: "/settings/kin-connections",
     searchTerms: ["kin bank alert address sender email mail transactions account"],
   },
   {
     id: "kin-bill-senders",
     kinOnly: true,
     title: KIN_BILL_SENDERS.title,
-    to: "/settings/company",
+    to: "/settings/kin-connections",
     searchTerms: ["kin billing sender bills email mail address subscription expenses approve"],
   },
   {

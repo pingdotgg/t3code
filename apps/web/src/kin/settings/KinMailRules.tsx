@@ -15,7 +15,9 @@ import {
   kinMailRuleRowView,
   kinMailRuleRunNowAnswer,
   kinMailRuleSetLimitSend,
+  kinMailRuleList,
   kinMailRulesRead,
+  KIN_MAIL_RULE_LIST as LIST,
   type KinMailRuleLead,
   type KinMailRuleLineView,
 } from "@t3tools/client-runtime/kin/kinMailRules";
@@ -49,7 +51,9 @@ import { useNowMinuteMs } from "../useKinClock";
 import { kinHostConnected } from "../useKinHost";
 import {
   KinSettingsEmpty,
+  KinSettingsEnd,
   KinSettingsFacts,
+  KinSettingsFold,
   KinSettingsLoadFailed,
   KinSettingsLoading,
   KinSettingsPage,
@@ -79,18 +83,6 @@ function useMailRulePermissions(environmentId: EnvironmentId) {
     setLimit: useAtomValue(kinClient.mailRuleSetLimit.permissionAtom(environmentId)),
   });
   return { list, can };
-}
-
-/** The mailbox a search for mail rules opens with several company mailboxes: its first rule's. */
-export function useKinMailRulesLanding(target: Target, wanted: boolean): string | null {
-  const { environmentId, orgId } = target;
-  const list = useAtomValue(kinClient.mailRulesList.permissionStateAtom(environmentId));
-  const result = useAtomValue(
-    wanted && list === "granted"
-      ? kinClient.mailRules({ environmentId, input: { orgId } })
-      : KIN_MAIL_RULES_IDLE,
-  );
-  return Option.getOrNull(AsyncResult.value(result))?.rules[0]?.connectionId ?? null;
 }
 
 /** Every lead, retired ones too, for names; only the owner level reads it, as here. */
@@ -254,26 +246,32 @@ function Lines(props: { readonly lines: ReadonlyArray<string | null> }) {
 }
 
 /**
- * Settings → Connections → a company mailbox → Rules: one line per rule, with Pause, Resume and
- * Remove, for the owner level only. Absent for a teammate and on a host that predates rules.
+ * Settings → Connections → Rules: one line per rule, with Pause, Resume and Remove, for the owner
+ * level only. With a mailbox, its rules on its page; without, every company mailbox's rules as
+ * the whole page: what waits, what runs, what is paused folded, searchable once it's long.
+ * Absent for a teammate and on a host that predates rules.
  */
 export function KinMailRulesBlock(
   props: Target & {
-    readonly connectionId: string;
-    readonly onOpen: (ruleId: string, removed: boolean) => void;
+    readonly connectionId?: string;
+    /** Every mailbox's rules say whose each is. */
+    readonly mailboxName?: (connectionId: string) => string;
+    readonly onOpen: (ruleId: string, removed: boolean, connectionId: string) => void;
   },
 ) {
   const { environmentId, orgId, connectionId } = props;
+  const all = connectionId === undefined;
+  const scope = all ? { orgId } : { orgId, connectionId };
   const searchId = useSearchableSetting()("kin-mail-rules").id;
   const { list, can } = useMailRulePermissions(environmentId);
-  const listAtom = kinClient.mailRules({ environmentId, input: { orgId, connectionId } });
+  const listAtom = kinClient.mailRules({ environmentId, input: scope });
   const result = useAtomValue(can.ready ? listAtom : KIN_MAIL_RULES_IDLE);
   const reloadList = useAtomRefresh(listAtom);
   // Removed rules are read only while their group is open, never on every page load.
   const [showRemoved, setShowRemoved] = useState(false);
   const removedAtom = kinClient.mailRules({
     environmentId,
-    input: { orgId, connectionId, removed: true },
+    input: { ...scope, removed: true },
   });
   const removedResult = useAtomValue(can.ready && showRemoved ? removedAtom : KIN_MAIL_RULES_IDLE);
   const reloadRemoved = useAtomRefresh(removedAtom);
@@ -285,14 +283,164 @@ export function KinMailRulesBlock(
   const leads = useMailRuleLeads(props, can.ready);
   const controls = useMailRuleControls(props, leads, reload);
   const now = useNowMinuteMs();
+  const [query, setQuery] = useState("");
+  const [pausedOpen, setPausedOpen] = useState(false);
   const block = kinMailRulesRead(list, result);
   if (block._tag === "absent") return null;
+  const mailboxName = props.mailboxName ?? (() => "");
+
+  const ruleRow = (rule: KinMailRule) => {
+    const row = kinMailRuleRowView(rule, { leads, now });
+    const actions = kinMailRuleActions(rule, can);
+    const busy = controls.busy !== null;
+    return (
+      <KinSettingsRow
+        key={rule.ruleId}
+        wrap
+        stack
+        title={<Breakable text={row.title} />}
+        detail={
+          <Lines
+            lines={[
+              all ? mailboxName(rule.connectionId) : null,
+              row.does,
+              row.state.detail,
+              row.counts,
+            ]}
+          />
+        }
+        status={statusOf(row.state.tone, row.state.label)}
+        openLabel={`${COPY.open}: ${row.title}`}
+        {...(actions.open
+          ? { onOpen: () => props.onOpen(rule.ruleId, false, rule.connectionId) }
+          : {})}
+        control={
+          actions.pause || actions.resume || actions.remove ? (
+            <>
+              {actions.pause ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => controls.pause(rule)}
+                >
+                  {COPY.pause}
+                </Button>
+              ) : null}
+              {actions.resume ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => controls.askResume(rule)}
+                >
+                  {COPY.resume}
+                </Button>
+              ) : null}
+              {actions.remove ? (
+                <Button
+                  size="xs"
+                  variant="destructive-outline"
+                  disabled={busy}
+                  onClick={() => controls.askRemove(rule)}
+                >
+                  {COPY.remove}
+                </Button>
+              ) : null}
+            </>
+          ) : undefined
+        }
+      />
+    );
+  };
+  const removedToggle =
+    block._tag === "ready" || block._tag === "empty" ? (
+      <div className="flex min-h-10 items-center px-2 py-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-expanded={showRemoved}
+          aria-controls={removedGroupId}
+          onClick={() => setShowRemoved((shown) => !shown)}
+        >
+          {showRemoved ? COPY.removedHide : COPY.removedShow}
+        </Button>
+      </div>
+    ) : null;
+  const removedGroup =
+    showRemoved && (block._tag === "ready" || block._tag === "empty") ? (
+      <div id={removedGroupId} className="contents">
+        <RemovedRules
+          block={kinMailRulesRead(list, removedResult)}
+          leads={leads}
+          now={now}
+          onRetry={reloadRemoved}
+          onOpen={(ruleId, ruleMailbox) => props.onOpen(ruleId, true, ruleMailbox)}
+        />
+      </div>
+    ) : null;
+
+  if (all && block._tag === "ready") {
+    const grouped = kinMailRuleList(block.rules, { query, leads, mailboxName });
+    const total = block.rules.length;
+    const searching = query.trim() !== "";
+    return (
+      <>
+        {total < LIST.searchFrom ? null : (
+          <Input
+            type="search"
+            value={query}
+            placeholder={LIST.search}
+            aria-label={LIST.search}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        )}
+        {grouped.waiting.length === 0 ? null : (
+          <KinSettingsSection
+            title={`${LIST.waiting} · ${grouped.waiting.length}`}
+            searchId={searchId}
+            problem={controls.problem}
+          >
+            {grouped.waiting.map(ruleRow)}
+          </KinSettingsSection>
+        )}
+        {grouped.on.length === 0 ? null : (
+          <KinSettingsSection
+            title={`${LIST.on} · ${grouped.on.length}`}
+            {...(grouped.waiting.length === 0 ? { searchId, problem: controls.problem } : {})}
+          >
+            {grouped.on.map(ruleRow)}
+          </KinSettingsSection>
+        )}
+        {grouped.paused.length === 0 ? null : (
+          <KinSettingsFold
+            title={LIST.paused}
+            count={grouped.paused.length}
+            open={pausedOpen || (searching && grouped.on.length + grouped.waiting.length === 0)}
+            onOpenChange={setPausedOpen}
+            hideLabel={LIST.hide}
+          >
+            {grouped.paused.map(ruleRow)}
+          </KinSettingsFold>
+        )}
+        <KinSettingsEnd>
+          {searching
+            ? grouped.shown === 0
+              ? LIST.noMatch(query.trim())
+              : LIST.matched(grouped.shown, total)
+            : LIST.end(total)}
+        </KinSettingsEnd>
+        <KinSettingsSection plain>{removedToggle}</KinSettingsSection>
+        {removedGroup}
+        {controls.dialogs}
+      </>
+    );
+  }
 
   return (
     <>
       <KinSettingsSection
-        title={COPY.title}
-        description={COPY.description}
+        {...(all ? {} : { title: COPY.title, description: COPY.description })}
         searchId={searchId}
         problem={controls.problem}
       >
@@ -303,85 +451,11 @@ export function KinMailRulesBlock(
         ) : block._tag === "empty" ? (
           <KinSettingsEmpty>{`${COPY.emptyTitle}. ${COPY.empty}`}</KinSettingsEmpty>
         ) : (
-          block.rules.map((rule) => {
-            const row = kinMailRuleRowView(rule, { leads, now });
-            const actions = kinMailRuleActions(rule, can);
-            const busy = controls.busy !== null;
-            return (
-              <KinSettingsRow
-                key={rule.ruleId}
-                wrap
-                stack
-                title={<Breakable text={row.title} />}
-                detail={<Lines lines={[row.does, row.state.detail, row.counts]} />}
-                status={statusOf(row.state.tone, row.state.label)}
-                openLabel={`${COPY.open}: ${row.title}`}
-                {...(actions.open ? { onOpen: () => props.onOpen(rule.ruleId, false) } : {})}
-                control={
-                  actions.pause || actions.resume || actions.remove ? (
-                    <>
-                      {actions.pause ? (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => controls.pause(rule)}
-                        >
-                          {COPY.pause}
-                        </Button>
-                      ) : null}
-                      {actions.resume ? (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => controls.askResume(rule)}
-                        >
-                          {COPY.resume}
-                        </Button>
-                      ) : null}
-                      {actions.remove ? (
-                        <Button
-                          size="xs"
-                          variant="destructive-outline"
-                          disabled={busy}
-                          onClick={() => controls.askRemove(rule)}
-                        >
-                          {COPY.remove}
-                        </Button>
-                      ) : null}
-                    </>
-                  ) : undefined
-                }
-              />
-            );
-          })
+          block.rules.map(ruleRow)
         )}
-        {block._tag === "ready" || block._tag === "empty" ? (
-          <div className="flex min-h-10 items-center px-2 py-1">
-            <Button
-              size="xs"
-              variant="ghost"
-              aria-expanded={showRemoved}
-              aria-controls={removedGroupId}
-              onClick={() => setShowRemoved((shown) => !shown)}
-            >
-              {showRemoved ? COPY.removedHide : COPY.removedShow}
-            </Button>
-          </div>
-        ) : null}
+        {removedToggle}
       </KinSettingsSection>
-      {showRemoved && (block._tag === "ready" || block._tag === "empty") ? (
-        <div id={removedGroupId} className="contents">
-          <RemovedRules
-            block={kinMailRulesRead(list, removedResult)}
-            leads={leads}
-            now={now}
-            onRetry={reloadRemoved}
-            onOpen={(ruleId) => props.onOpen(ruleId, true)}
-          />
-        </div>
-      ) : null}
+      {removedGroup}
       {controls.dialogs}
     </>
   );
@@ -393,7 +467,7 @@ function RemovedRules(props: {
   readonly leads: ReadonlyArray<KinMailRuleLead>;
   readonly now: number;
   readonly onRetry: () => void;
-  readonly onOpen: (ruleId: string) => void;
+  readonly onOpen: (ruleId: string, connectionId: string) => void;
 }) {
   const { block } = props;
   return (
@@ -413,7 +487,7 @@ function RemovedRules(props: {
               title={<Breakable text={row.title} />}
               detail={<Lines lines={[row.does, row.counts]} />}
               openLabel={`${COPY.open}: ${row.title}`}
-              onOpen={() => props.onOpen(rule.ruleId)}
+              onOpen={() => props.onOpen(rule.ruleId, rule.connectionId)}
             />
           );
         })

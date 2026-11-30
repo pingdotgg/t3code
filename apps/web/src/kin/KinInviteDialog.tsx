@@ -2,6 +2,7 @@ import {
   KIN_NEW_TEAMMATE_SEES,
   KIN_PLACE_SWITCHES,
   KIN_TEAM_COPY,
+  KIN_TEAM_GROUPS as GROUPS,
   KIN_INVITE_PHONE_NOTE,
   KIN_TEAMMATE_NAME_MAX,
   KIN_TEAM_ADD_COPY,
@@ -17,7 +18,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinTeam";
 import type { EnvironmentId, KinPersonPlaceSwitches } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { CheckIcon, CopyIcon, ShareIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CopyIcon, ShareIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Alert, AlertDescription } from "../components/ui/alert";
@@ -115,6 +116,8 @@ function NameForm(props: {
     readonly person: ReturnType<typeof kinRemovedNamesake>;
   } | null>(null);
   const [sees, setSees] = useState<KinPersonPlaceSwitches>(KIN_NEW_TEAMMATE_SEES);
+  // What they see starts at the usual and waits behind More, so adding someone is one field.
+  const [more, setMore] = useState(false);
   const nameId = useId();
   const checked = kinTeammateNameCheck(name);
   const match = kinTeammateNameMatch(props.list, name);
@@ -181,35 +184,64 @@ function NameForm(props: {
               <AlertDescription>{match}</AlertDescription>
             </Alert>
           )}
-          <fieldset className="flex flex-col gap-3">
-            <legend className="mb-2 text-sm font-medium text-foreground">
-              {KIN_TEAM_COPY.canSee}
-            </legend>
-            {KIN_PLACE_SWITCHES.map((entry) => {
-              const id = `${nameId}-${entry.place}`;
-              return (
-                <div key={entry.place} className="flex items-start justify-between gap-3">
-                  <label htmlFor={id} className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-sm text-foreground">{props.named(entry.label)}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {props.named(entry.detail)}
-                    </span>
-                  </label>
-                  <Switch
-                    id={id}
-                    checked={sees[entry.place]}
-                    disabled={busy}
-                    onCheckedChange={(on) => {
-                      const next = { ...sees, [entry.place]: on };
-                      setSees(next);
-                      props.onTyped(kinInviteTyped({ name, sees: next }));
-                    }}
-                  />
-                </div>
-              );
-            })}
-            <p className="text-xs text-muted-foreground">{KIN_TEAM_ADD_COPY.seesFooter}</p>
-          </fieldset>
+          {more ? null : (
+            <button
+              type="button"
+              aria-expanded={false}
+              onClick={() => setMore(true)}
+              className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
+            >
+              <span className="shrink-0 text-foreground">{GROUPS.more}</span>
+              <span className="min-w-0 truncate text-muted-foreground">
+                {props.named(GROUPS.seesDefault(sees))}
+              </span>
+              <ChevronDownIcon
+                aria-hidden
+                className="ms-auto size-4 shrink-0 text-muted-foreground"
+              />
+            </button>
+          )}
+          {!more ? null : (
+            <fieldset className="flex flex-col gap-3">
+              <legend className="mb-2 text-sm font-medium text-foreground">
+                {KIN_TEAM_COPY.canSee}
+              </legend>
+              {KIN_PLACE_SWITCHES.map((entry) => {
+                const id = `${nameId}-${entry.place}`;
+                return (
+                  <div key={entry.place} className="flex items-start justify-between gap-3">
+                    <label htmlFor={id} className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-sm text-foreground">{props.named(entry.label)}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {props.named(entry.detail)}
+                      </span>
+                    </label>
+                    <Switch
+                      id={id}
+                      checked={sees[entry.place]}
+                      disabled={busy}
+                      onCheckedChange={(on) => {
+                        const next = { ...sees, [entry.place]: on };
+                        setSees(next);
+                        props.onTyped(kinInviteTyped({ name, sees: next }));
+                      }}
+                    />
+                  </div>
+                );
+              })}
+              <p className="text-xs text-muted-foreground">{KIN_TEAM_ADD_COPY.seesFooter}</p>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="self-start"
+                aria-expanded
+                onClick={() => setMore(false)}
+              >
+                {GROUPS.less}
+              </Button>
+            </fieldset>
+          )}
           {problem === null ? null : (
             <Alert variant="error">
               <AlertDescription>{problem}</AlertDescription>

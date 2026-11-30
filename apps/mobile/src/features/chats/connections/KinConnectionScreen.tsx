@@ -3,8 +3,10 @@ import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  KIN_ACCOUNT_PAGE as ACCOUNT,
   KIN_CONNECTIONS_COPY as COPY,
   KIN_MY_MAILBOX_COPY as MINE,
+  kinConnectionProvider,
   kinTakesMailbox,
   kinAcceptAll,
   kinCallRow,
@@ -17,6 +19,7 @@ import {
   kinToolModeLabel,
   type KinToolRow,
 } from "@t3tools/client-runtime/kin/kinConnections";
+import { KIN_MAIL_RULES_IDLE } from "@t3tools/client-runtime/kin/kinMailRules";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -107,6 +110,18 @@ function ConnectionRecord(props: {
     setProblem(failed);
   };
 
+  const rulesListed =
+    useAtomValue(kinClient.mailRulesList.permissionStateAtom(environmentId)) === "granted";
+  const rules = Option.getOrNull(
+    AsyncResult.value(
+      useAtomValue(
+        rulesListed && detail !== null && kinIsMailConnection(detail.connection)
+          ? kinClient.mailRules({ environmentId, input: ref })
+          : KIN_MAIL_RULES_IDLE,
+      ),
+    ),
+  );
+
   if (detail === null)
     return (
       <View collapsable={false} className="flex-1 bg-screen">
@@ -130,6 +145,9 @@ function ConnectionRecord(props: {
 
   const { connection } = detail;
   const status = kinConnectionStatus(connection);
+  // A stopped sign-in says what it stopped and that the account's settings and rules are kept.
+  const stopped =
+    kinIsMailConnection(connection) && connection.state === "needs_sign_in" && !connection.paused;
   const rows = kinToolRows(detail.tools);
   const suggested = kinSuggestedModes(rows);
   const changed = rows.filter((row) => row.state === "changed");
@@ -138,6 +156,17 @@ function ConnectionRecord(props: {
     void run(`tool:${row.name}`, "change that tool", () =>
       setModes({ environmentId, input: { ...ref, modes: kinToolMark(row, mode) } }),
     );
+  };
+  const askSignInAgain = () => {
+    const provider = kinConnectionProvider(connection);
+    Dialog.confirm({
+      title: ACCOUNT.againTitle(connection.accountLabel ?? connection.label),
+      message: ACCOUNT.againDetail(
+        kinIsMailConnection(connection) ? (rules?.rules.length ?? null) : null,
+      ),
+      confirmText: ACCOUNT.againAction(provider ?? COPY.signIn),
+      onConfirm: () => void signInAgain(),
+    });
   };
   const signInAgain = async () => {
     if (busy !== null) return;
@@ -197,12 +226,20 @@ function ConnectionRecord(props: {
         >
           <ListSection>
             <View accessible className="bg-grouped-card">
-              <ListRowLayout
-                icon="link"
-                label={status.label}
-                description={status.detail}
-                detail={connection.urlHost}
-              />
+              {stopped ? (
+                <ListRowLayout
+                  icon="exclamationmark.triangle"
+                  label={ACCOUNT.stoppedTitle}
+                  description={ACCOUNT.stoppedDetail}
+                />
+              ) : (
+                <ListRowLayout
+                  icon="link"
+                  label={status.label}
+                  description={status.detail}
+                  detail={connection.urlHost}
+                />
+              )}
             </View>
           </ListSection>
           {problem === null ? null : <ErrorBanner message={problem} />}
@@ -375,7 +412,7 @@ function ConnectionRecord(props: {
           >
             <ListActionRow
               tone="accent"
-              label={COPY.rename}
+              label={kinIsMailConnection(connection) ? ACCOUNT.nameTitle : COPY.rename}
               onPress={() =>
                 navigation.navigate("KinConnectionEdit", { ...props.params, edit: "rename" })
               }
@@ -386,7 +423,7 @@ function ConnectionRecord(props: {
                 label={COPY.signInAgain}
                 loading={busy === "signIn"}
                 disabled={busy !== null}
-                onPress={() => void signInAgain()}
+                onPress={askSignInAgain}
               />
             ) : null}
             {connection.auth === "key" ? (

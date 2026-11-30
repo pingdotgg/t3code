@@ -221,7 +221,7 @@ function KeyDialog(props: {
   return (
     <KinSettingsFormDialog
       title={props.replacing ? rows.service : COPY.connectTitle}
-      description={props.replacing ? (rows.keyLine ?? undefined) : COPY.connectDetail(rows.service)}
+      description={props.replacing ? (rows.keyLine ?? undefined) : undefined}
       submitLabel={props.replacing ? COPY.saveKey : COPY.connect}
       busy={props.busy}
       notReady={key.trim() === "" ? COPY.noKey : null}
@@ -239,18 +239,23 @@ function KeyDialog(props: {
           </Button>
         ) : undefined
       }
-      secondary={
-        <Button
-          type="button"
-          variant="ghost"
-          render={<a href={rows.keyUrl} target="_blank" rel="noopener noreferrer" />}
-        >
-          {COPY.openService(rows.service)}
-        </Button>
-      }
+      {...(props.replacing
+        ? {
+            secondary: (
+              <Button
+                type="button"
+                variant="ghost"
+                render={<a href={rows.keyUrl} target="_blank" rel="noopener noreferrer" />}
+              >
+                {COPY.openService(rows.service)}
+              </Button>
+            ),
+          }
+        : {})}
       onSubmit={() => props.onSubmit(key, props.replacing ? rows.limit : limit)}
       onClose={props.onClose}
     >
+      {props.replacing ? null : <KeySteps service={rows.service} url={rows.keyUrl} />}
       <KinSettingsField
         label={props.replacing ? COPY.newKeyLabel : COPY.keyLabel}
         help={props.replacing ? COPY.connectDetail(rows.service) : undefined}
@@ -273,5 +278,26 @@ function KeyDialog(props: {
         </KinSettingsField>
       )}
     </KinSettingsFormDialog>
+  );
+}
+
+/** Where a key comes from: open the service, make and copy a key, paste it in the field below. */
+function KeySteps(props: { readonly service: string; readonly url: string }) {
+  const [open, make, paste] = COPY.steps(props.service);
+  return (
+    <ol className="flex list-decimal flex-col gap-1.5 ps-5 text-sm text-foreground marker:text-muted-foreground">
+      <li>
+        <a
+          href={props.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-primary underline-offset-4 hover:underline"
+        >
+          {open}
+        </a>
+      </li>
+      <li>{make}</li>
+      <li>{paste}</li>
+    </ol>
   );
 }

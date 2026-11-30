@@ -3,8 +3,12 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   KIN_CONNECTIONS_COPY as COPY,
+  KIN_CONNECTIONS_LIST as LIST,
   KIN_MAIL_COPY as MAIL,
-  KIN_MY_MAILBOX_COPY as MINE,
+  KIN_MY_MAILBOX_COPY,
+  kinCompanyMail,
+  kinCompanyMailLine,
+  kinMailNeedingSignIn,
   kinConnectionProvider,
   kinIsMailConnection,
   kinConnectionStatus,
@@ -31,9 +35,7 @@ import {
   type KinConnectionsTarget,
 } from "./kinConnectionTarget";
 import { KinVisualHosts } from "../KinVisualHosts";
-import { KinGitHubSection } from "./KinGitHubConnect";
-import { KinSocialSection } from "./KinSocialConnect";
-import { KinPicturesSection } from "./KinPicturesConnect";
+import { KinOtherConnections } from "./KinConnectionServiceScreen";
 
 /** Settings → Connections: the owner's connections; one opens as its record. */
 export function KinConnectionsScreen({ route }: StaticScreenProps<KinConnectionsParams>) {
@@ -68,11 +70,11 @@ function ConnectionRow(props: {
               : "link"
       }
       label={connection.accountLabel ?? connection.label}
-      description={[
-        kinConnectionProvider(connection),
-        ...(kinIsMailConnection(connection) ? [MINE.companys] : []),
-        status.detail,
-      ].join(" · ")}
+      description={
+        kinIsMailConnection(connection)
+          ? kinCompanyMailLine(connection).text
+          : [kinConnectionProvider(connection), status.detail].join(" · ")
+      }
       detail={status.label}
       onPress={props.onPress}
     />
@@ -98,8 +100,15 @@ function ConnectionsList(props: {
   const sorted = [...(view?.connections ?? [])].sort(
     (a, b) => needsLook(a) - needsLook(b) || a.label.localeCompare(b.label),
   );
-  const mail = sorted.filter(kinIsMailConnection);
+  const mail = kinCompanyMail(sorted);
+  const stopped = kinMailNeedingSignIn(mail);
+  const firstStopped = stopped[0];
   const others = sorted.filter((connection) => !kinIsMailConnection(connection));
+  const openConnection = (connection: KinConnection) =>
+    navigation.navigate("KinConnection", {
+      ...route.params,
+      connectionId: connection.connectionId,
+    });
 
   return (
     <View collapsable={false} className="flex-1 bg-screen">
@@ -110,6 +119,31 @@ function ConnectionsList(props: {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 20 }}
         >
+          {firstStopped === undefined ? null : (
+            <Notice
+              tone="danger"
+              message={
+                stopped.length === 1
+                  ? `${LIST.stopped(firstStopped.accountLabel ?? firstStopped.label)}. ${LIST.stoppedDetail}`
+                  : `${LIST.stoppedSeveral(stopped.length)}. ${LIST.stoppedSeveralDetail}`
+              }
+              {...(stopped.length === 1
+                ? {
+                    action: {
+                      label: COPY.signInAgain,
+                      onPress: () => openConnection(firstStopped),
+                    },
+                  }
+                : {})}
+            />
+          )}
+          <ListSection title={LIST.ownMail}>
+            <ListRow
+              icon="envelope"
+              label={KIN_MY_MAILBOX_COPY.title}
+              onPress={() => navigation.navigate("KinMyMailbox", route.params)}
+            />
+          </ListSection>
           {view === null ? (
             AsyncResult.isFailure(result) ? (
               <Notice
@@ -130,7 +164,7 @@ function ConnectionsList(props: {
           ) : (
             <>
               {[
-                { key: "mail", title: MAIL.section, list: mail },
+                { key: "mail", title: LIST.companyMail, list: mail },
                 { key: "other", title: MAIL.otherServices, list: others },
               ].map((group) =>
                 group.list.length === 0 ? null : (
@@ -142,12 +176,7 @@ function ConnectionsList(props: {
                       >
                         <ConnectionRow
                           connection={connection}
-                          onPress={() =>
-                            navigation.navigate("KinConnection", {
-                              ...route.params,
-                              connectionId: connection.connectionId,
-                            })
-                          }
+                          onPress={() => openConnection(connection)}
                         />
                       </View>
                     ))}
@@ -159,9 +188,7 @@ function ConnectionsList(props: {
               </ListSection>
             </>
           )}
-          <KinGitHubSection params={props.params} target={target} />
-          <KinSocialSection params={props.params} target={target} />
-          <KinPicturesSection target={target} />
+          <KinOtherConnections params={props.params} target={target} />
           <KinVisualHosts environmentId={target.environmentId} orgId={target.orgId} />
         </ScreenScrollView>
       </ScreenContent>

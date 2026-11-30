@@ -86,6 +86,24 @@ export const kinAccessEndedCopy = (device: "browser" | "phone", left = false) =>
         action: "Join with a new link",
       } as const);
 export const KIN_JOIN_UPDATE_APP = "Update this app to join your team's Kin, then try again.";
+
+/** After a join that the link itself refused (used or expired): the way back to pasting a new one. */
+export const KIN_JOIN_NEW_LINK = "I have a new link";
+
+/** Whether a failed join was the link's own refusal, so a new link is what helps. */
+export const kinJoinNeedsNewLink = (problem: string | null) =>
+  problem !== null &&
+  problem !== KIN_JOIN_NO_LINK &&
+  problem !== KIN_JOIN_UNREACHABLE &&
+  problem !== KIN_JOIN_UPDATE_APP &&
+  problem !== KIN_JOIN_FAILED;
+
+/** The one banner on Chats right after joining: the name the team gave, to keep or change. */
+export const KIN_JOINED = {
+  banner: (name: string) => `Joined as ${name}`,
+  keep: "Keep this name",
+  change: "Change name",
+} as const;
 export const KIN_JOIN_FAILED =
   "Couldn't join. Try again, or ask your team for a new link if it keeps happening.";
 

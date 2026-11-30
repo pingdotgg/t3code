@@ -6,6 +6,7 @@ import {
   kinTakesMailbox,
   KIN_MAIL_PERMISSIONS,
   kinAcceptAll,
+  kinConnectionProvider,
   kinConnectionStatus,
   kinIsMailConnection,
   kinMailAccountValue,
@@ -20,7 +21,10 @@ import {
   type KinConnectionActions,
   type KinMailPermission,
   type KinToolRow,
+  KIN_ACCOUNT_PAGE as ACCOUNT,
+  kinAccountName,
 } from "@t3tools/client-runtime/kin/kinConnections";
+import { KIN_MAIL_RULES_IDLE } from "@t3tools/client-runtime/kin/kinMailRules";
 import { kinAccessAtom } from "@t3tools/client-runtime/kin/kinAccess";
 import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { KIN_SETTINGS_COPY } from "@t3tools/client-runtime/kin/kinSettingsSpread";
@@ -29,7 +33,6 @@ import {
   type EnvironmentId,
   type KinConnection,
   type KinConnectionCallsInput,
-  type KinConnectionTool,
   type KinConnectionToolMode,
   type KinOrgId,
 } from "@t3tools/contracts";
@@ -38,6 +41,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Switch } from "../components/ui/switch";
@@ -70,15 +74,9 @@ type Editing = "rename" | "key" | "note";
 /** Which section the last instant change came from, so its failure shows under that card. */
 type Place = "permissions" | "tools" | "account" | "end";
 
-/** Whether this account's value for a mail permission differs from the rest, from the list. */
-export type KinMailDiffers = (
-  permission: KinMailPermission,
-  tools: ReadonlyArray<KinConnectionTool>,
-) => boolean;
-
 /**
  * One connection's own page: what agents may do in it, the account, each tool, recent use, and
- * Pause and Remove last. A mail account's three permissions say when they differ from the rest.
+ * Pause and Remove last. A mail account sets its own three permissions here.
  */
 export function KinConnectionPage(props: {
   readonly environmentId: EnvironmentId;
@@ -86,7 +84,8 @@ export function KinConnectionPage(props: {
   readonly connection: KinConnection;
   readonly actions: KinConnectionActions;
   readonly signInAddress: string;
-  readonly differs: KinMailDiffers;
+  /** Opened from Connections' Needs attention notice: the sign-in confirmation opens at once. */
+  readonly askSignIn?: boolean;
   readonly onRemoved: () => void;
   /** A company mailbox's Rules open one rule's page. */
   readonly onOpenRule?: (ruleId: string, removed: boolean) => void;
@@ -117,6 +116,7 @@ export function KinConnectionPage(props: {
   // Sign-in and Remove answer in their own words rather than through a command's result.
   const [aside, setAside] = useState<string | null>(null);
   const [earlierCalls, setEarlierCalls] = useState(0);
+  const [askingSignIn, setAskingSignIn] = useState(props.askSignIn === true);
 
   const connection = detail?.connection ?? props.connection;
   const mail = kinIsMailConnection(connection);
@@ -171,6 +171,19 @@ export function KinConnectionPage(props: {
     connection.auth === "oauth" &&
     (connection.state === "needs_sign_in" || connection.needsSignInToSend === true);
   const notFine = status.tone === "error" || status.tone === "attention";
+  // A stopped sign-in has its own notice; everything agents do here waits for it.
+  const stopped = mail && connection.state === "needs_sign_in" && !connection.paused;
+  const rulesListed =
+    useAtomValue(kinClient.mailRulesList.permissionStateAtom(environmentId)) === "granted";
+  const rules = Option.getOrNull(
+    AsyncResult.value(
+      useAtomValue(
+        mail && rulesListed
+          ? kinClient.mailRules({ environmentId, input: ref })
+          : KIN_MAIL_RULES_IDLE,
+      ),
+    ),
+  );
 
   const toolRows = rows.map((row) => {
     const copy = mail ? kinToolCopy(row) : { title: row.title, line: null };
@@ -219,10 +232,23 @@ export function KinConnectionPage(props: {
             : connection.urlHost
       }
     >
-      {notFine || waiting !== null ? (
+      {stopped ? (
+        <Alert variant="error">
+          <AlertTitle>{ACCOUNT.stoppedTitle}</AlertTitle>
+          <AlertDescription>{ACCOUNT.stoppedDetail}</AlertDescription>
+          {waiting === null ? (
+            <AlertAction>
+              <Button size="sm" disabled={save.busy !== null} onClick={() => setAskingSignIn(true)}>
+                {COPY.signInAgain}
+              </Button>
+            </AlertAction>
+          ) : null}
+        </Alert>
+      ) : null}
+      {(notFine && !stopped) || waiting !== null ? (
         // The row says what is wrong; a heading repeating the status said it twice.
         <KinSettingsSection>
-          {notFine ? (
+          {notFine && !stopped ? (
             <KinSettingsRow
               wrap
               title={signInNeeded ? MAIL.signInLapsed : status.detail}
@@ -231,7 +257,7 @@ export function KinConnectionPage(props: {
                   <Button
                     size="sm"
                     disabled={save.busy !== null}
-                    onClick={() => void signInAgain()}
+                    onClick={() => setAskingSignIn(true)}
                   >
                     {COPY.signInAgain}
                   </Button>
@@ -273,43 +299,39 @@ export function KinConnectionPage(props: {
       ) : null}
 
       {mail ? (
-        <KinSettingsSection
-          title={MAIL.agentsMay}
-          description={MAIL.accountDetail}
-          problem={problemAt("permissions")}
-        >
-          {detail === null ? (
-            <KinSettingsLoading rows={3} />
-          ) : (
-            KIN_MAIL_PERMISSIONS.map((one) => {
-              const value = kinMailAccountValue(tools, one.permission);
-              if (value === null) return null;
-              return (
-                <KinSettingsRow
-                  key={one.permission}
-                  wrap
-                  title={one.title}
-                  detail={
-                    value === "mixed"
-                      ? MAIL.differsByTool
-                      : props.differs(one.permission, tools)
-                        ? KIN_SETTINGS_COPY.differs("account")
-                        : undefined
-                  }
-                  control={
-                    <KinSettingsChoice
-                      label={one.title}
-                      value={value === "mixed" ? null : value}
-                      options={one.options}
-                      disabled={save.busy !== null}
-                      onChange={(mode) => markPermission(one.permission, mode)}
-                    />
-                  }
-                />
-              );
-            })
-          )}
-        </KinSettingsSection>
+        <div className={stopped ? "opacity-60" : undefined}>
+          <KinSettingsSection
+            title={MAIL.agentsMay}
+            description={stopped ? ACCOUNT.pausedUntil : MAIL.accountDetail}
+            problem={problemAt("permissions")}
+          >
+            {detail === null ? (
+              <KinSettingsLoading rows={3} />
+            ) : (
+              KIN_MAIL_PERMISSIONS.map((one) => {
+                const value = kinMailAccountValue(tools, one.permission);
+                if (value === null) return null;
+                return (
+                  <KinSettingsRow
+                    key={one.permission}
+                    wrap
+                    title={one.title}
+                    detail={value === "mixed" ? MAIL.differsByTool : undefined}
+                    control={
+                      <KinSettingsChoice
+                        label={one.title}
+                        value={value === "mixed" ? null : value}
+                        options={one.options}
+                        disabled={save.busy !== null || stopped}
+                        onChange={(mode) => markPermission(one.permission, mode)}
+                      />
+                    }
+                  />
+                );
+              })
+            )}
+          </KinSettingsSection>
+        </div>
       ) : null}
 
       {mail && props.onOpenRule !== undefined ? (
@@ -323,8 +345,8 @@ export function KinConnectionPage(props: {
 
       <KinSettingsSection title={MAIL.accountSection(mail)} problem={problemAt("account")}>
         <KinSettingsRow
-          title={MAIL.nameTitle}
-          detail={connection.label}
+          title={mail ? ACCOUNT.nameTitle : MAIL.nameTitle}
+          detail={mail ? (kinAccountName(connection) ?? ACCOUNT.addName) : connection.label}
           openLabel={COPY.renameTitle(mail)}
           onOpen={() => setEditing("rename")}
         />
@@ -363,7 +385,7 @@ export function KinConnectionPage(props: {
                 size="sm"
                 variant="outline"
                 disabled={save.busy !== null || waiting !== null}
-                onClick={() => void signInAgain()}
+                onClick={() => setAskingSignIn(true)}
               >
                 {COPY.signInAgain}
               </Button>
@@ -634,6 +656,19 @@ export function KinConnectionPage(props: {
         }}
         onClose={() => setTaking(false)}
       />
+      <KinConfirm
+        ask={
+          askingSignIn && waiting === null
+            ? {
+                title: ACCOUNT.againTitle(address),
+                detail: ACCOUNT.againDetail(mail ? (rules?.rules.length ?? null) : null),
+                action: ACCOUNT.againAction(kinConnectionProvider(connection)),
+              }
+            : null
+        }
+        onConfirm={() => void signInAgain()}
+        onClose={() => setAskingSignIn(false)}
+      />
     </KinSettingsPage>
   );
 }
@@ -681,7 +716,15 @@ function EditDialog(props: {
       onClose={props.onClose}
     >
       <KinSettingsField
-        label={rename ? COPY.nameLabel : note ? COPY.noteLabel : COPY.keyLabel}
+        label={
+          rename
+            ? props.mail
+              ? ACCOUNT.nameTitle
+              : COPY.nameLabel
+            : note
+              ? COPY.noteLabel
+              : COPY.keyLabel
+        }
         help={rename ? (props.mail ? COPY.renameHint : undefined) : note ? undefined : MAIL.keyHint}
       >
         {(ids) => (

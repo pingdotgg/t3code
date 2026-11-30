@@ -14,6 +14,7 @@ import { Linking, View } from "react-native";
 
 import * as Dialog from "../../../components/ui/Dialog";
 import { ErrorBanner } from "../../../components/ui/ErrorBanner";
+import { AppText as Text } from "../../../components/ui/AppText";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../../components/ui/ListChoiceRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
@@ -97,11 +98,20 @@ export function KinPicturesSection(props: { readonly target: KinConnectionsTarge
           </View>
         </ListSection>
       ) : (
-        <ListSection
-          title={COPY.title}
-          footer={`${COPY.intro} ${COPY.connectDetail(rows.service)}`}
-        >
-          <View className="px-4 py-3">
+        <ListSection title={COPY.title} footer={COPY.intro}>
+          {/* Where a key comes from, in the order it's done; the paste field is the third step. */}
+          <ListActionRow
+            tone="accent"
+            label={`1. ${COPY.steps(rows.service)[0]}`}
+            onPress={() => void Linking.openURL(rows.keyUrl)}
+          />
+          <View className="border-t border-border-subtle">
+            <ListRowLayout label={`2. ${COPY.steps(rows.service)[1]}`} />
+          </View>
+          <View className="gap-2 border-t border-border-subtle px-4 py-3">
+            <Text textRole="body" className="text-foreground">
+              {`3. ${COPY.steps(rows.service)[2]}`}
+            </Text>
             <SecretTextInput
               accessibilityLabel={COPY.keyLabel}
               placeholder={COPY.keyPlaceholder}
@@ -118,13 +128,6 @@ export function KinPicturesSection(props: { readonly target: KinConnectionsTarge
               loading={busy}
               disabled={busy || key.trim() === ""}
               onPress={() => connect()}
-            />
-          </View>
-          <View className="border-t border-border-subtle">
-            <ListActionRow
-              tone="accent"
-              label={COPY.openService(rows.service)}
-              onPress={() => void Linking.openURL(rows.keyUrl)}
             />
           </View>
         </ListSection>
