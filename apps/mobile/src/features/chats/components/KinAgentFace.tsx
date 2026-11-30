@@ -1,6 +1,7 @@
 import { Blobatar } from "@blobatar/react-native";
 import { AnimatedBlobatar } from "@blobatar/react-native/animated";
-import type { KinFaceState } from "@t3tools/client-runtime/kin/kinFaces";
+import type { KinFaceState, KinFaceTurn } from "@t3tools/client-runtime/kin/kinFaces";
+import type { KinMessage } from "@t3tools/contracts";
 import { useKinFaceDozing, useKinShownFace } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import type { Expression } from "blobatar";
 import { happy, idle, sad, sleepy, smug, thinking, unsure } from "blobatar/expression";
@@ -22,9 +23,16 @@ export interface KinFace {
   readonly live: boolean;
   /** When the chat last changed; a resting face dozes after a long quiet. */
   readonly quietSince?: string | null;
+  /** The turn the face watches and the chat's messages: the happy moment waits for its reply. */
+  readonly landing?: {
+    readonly turn: KinFaceTurn | null;
+    readonly messages: ReadonlyArray<KinMessage>;
+  };
 }
 
 type Pose = KinFaceState | "dozing";
+
+const NO_MESSAGES: ReadonlyArray<KinMessage> = [];
 
 const lookingDown: Expression = { ...idle, p: { ...idle.p, edy: 14, esy: 0.85 } };
 
@@ -53,7 +61,11 @@ export function KinAgentFace(props: {
   readonly size: number;
   readonly face: KinFace;
 }) {
-  const shown = useKinShownFace(props.face.state);
+  const shown = useKinShownFace(
+    props.face.state,
+    props.face.landing?.turn ?? null,
+    props.face.landing?.messages ?? NO_MESSAGES,
+  );
   const resting = shown === "idle";
   const dozing = useKinFaceDozing(resting && props.face.live, props.face.quietSince ?? null);
   const pose: Pose = resting && dozing ? "dozing" : shown;

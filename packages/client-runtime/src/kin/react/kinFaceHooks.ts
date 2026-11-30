@@ -1,34 +1,53 @@
 // @effect-diagnostics globalDate:off globalTimers:off - A face's one-shot timers run in React, outside an Effect runtime.
-import type { KinPresence } from "@t3tools/contracts";
+import type { KinMessage, KinPresence } from "@t3tools/contracts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { createKinLabelHold, type KinLabelHoldSnapshot } from "../kinLive.ts";
 import {
   KIN_FACE_DONE_MS,
   KIN_FACE_DOZE_AFTER_MS,
+  KIN_FACE_REST,
   kinEndedTurns,
-  kinFaceAfter,
+  kinFaceStep,
+  kinTurnLanded,
   type KinFaceState,
+  type KinFaceTurn,
 } from "../kinFaces.ts";
 
-/** The state a face shows: its own, with a short happy moment when a turn ends well. */
-export function useKinShownFace(state: KinFaceState): KinFaceState {
-  const [last, setLast] = useState(state);
-  const [shown, setShown] = useState(state);
-  if (last !== state) {
-    setLast(state);
-    setShown(kinFaceAfter(shown, state));
+/** How long a finished line waits for its reply to land before it gives up on the hop. */
+const LANDING_GRACE_MS = 3_000;
+
+const sameTurn = (a: KinFaceTurn | null, b: KinFaceTurn | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.agentId === b.agentId &&
+    a.wakeupId === b.wakeupId &&
+    a.startedAt === b.startedAt);
+
+/**
+ * The state a face shows: its own, with a short happy moment once a turn it watched has landed a
+ * reply. `turn` is its working line's turn while there is one; a stop or a failure just rests.
+ */
+export function useKinShownFace(
+  state: KinFaceState,
+  turn: KinFaceTurn | null,
+  messages: ReadonlyArray<KinMessage>,
+): KinFaceState {
+  const [memory, setMemory] = useState(KIN_FACE_REST);
+  const [hopping, setHopping] = useState(false);
+  const step = kinFaceStep(memory, { state, turn, messages });
+  if (!sameTurn(step.memory.turn, memory.turn) || step.memory.celebrated !== memory.celebrated) {
+    setMemory(step.memory);
+    if (step.done) setHopping(true);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the done moment on a timer
   useEffect(() => {
-    if (shown !== "done") return;
-    const timer = setTimeout(
-      () => setShown((now) => (now === "done" ? "idle" : now)),
-      KIN_FACE_DONE_MS,
-    );
+    if (!hopping) return;
+    const timer = setTimeout(() => setHopping(false), KIN_FACE_DONE_MS);
     return () => clearTimeout(timer);
-  }, [shown]);
-  return shown;
+  }, [hopping]);
+  return hopping && state === "idle" ? "done" : state;
 }
 
 /** True once a resting face has been quiet for `KIN_FACE_DOZE_AFTER_MS`: one timer, no polling. */
@@ -49,20 +68,41 @@ export function useKinFaceDozing(resting: boolean, quietSince: string | null): b
 }
 
 /**
- * Agents whose working line just went away after real work, each held for the done moment so
- * its face can take the reply in where the line stood.
+ * Agents whose working line ended and whose reply has landed, each held for the done moment so
+ * its face can take the reply in where the line stood. A line waits briefly for its reply; a
+ * turn that was stopped, failed or posted nothing never hops.
  */
 export function useKinDoneFaces(
   presence: ReadonlyArray<KinPresence>,
-  stopped: (wakeupId: string) => boolean,
+  messages: ReadonlyArray<KinMessage>,
 ): ReadonlyArray<string> {
   const [last, setLast] = useState(presence);
+  const [ended, setEnded] = useState<ReadonlyArray<KinFaceTurn>>([]);
   const [done, setDone] = useState<ReadonlyArray<string>>([]);
+  let waiting = ended;
   if (last !== presence) {
     setLast(presence);
-    const ended = kinEndedTurns(last, presence, stopped);
-    if (ended.length > 0) setDone([...done.filter((id) => !ended.includes(id)), ...ended]);
+    const active = new Set<string>(presence.map((one) => one.agentId));
+    waiting = [
+      ...ended.filter((one) => !active.has(one.agentId)),
+      ...kinEndedTurns(last, presence),
+    ];
+    setEnded(waiting);
   }
+  const landed = waiting.filter((one) => kinTurnLanded(messages, one));
+  if (landed.length > 0) {
+    setEnded(waiting.filter((one) => !landed.includes(one)));
+    setDone([
+      ...done.filter((agentId) => !landed.some((one) => one.agentId === agentId)),
+      ...landed.map((one) => one.agentId),
+    ]);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives up on a reply that hasn't landed
+  useEffect(() => {
+    if (ended.length === 0) return;
+    const timer = setTimeout(() => setEnded([]), LANDING_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [ended]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the done moment on a timer
   useEffect(() => {
     if (done.length === 0) return;

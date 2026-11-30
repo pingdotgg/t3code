@@ -180,6 +180,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinScreenState";
 import {
   kinAgentFaceState,
+  kinFaceTurn,
   kinLastTurnFailed,
   kinLiveFaces,
 } from "@t3tools/client-runtime/kin/kinFaces";
@@ -811,17 +812,16 @@ function KinChatPage(props: {
   const held = useKinLabelHold(presenceAll);
   // The face reads only the line's words, which no clock changes.
   const faceNow = useKinPresenceNow(false);
+  const headerRow = kinWorkingLines(presenceAll, faceNow, noStop, held).find(
+    (row) => kinAgentAvatar(row.presence.agentId).seed === avatar.seed,
+  );
   // A direct chat's agent: alive in the bar while the chat is on screen.
   const headerFace: KinFace | undefined =
     avatar.kind !== "agent" || props.direct !== true || messages === null
       ? undefined
       : {
-          state: kinAgentFaceState(
-            kinWorkingLines(presenceAll, faceNow, noStop, held).find(
-              (row) => kinAgentAvatar(row.presence.agentId).seed === avatar.seed,
-            ),
-            kinLastTurnFailed(messages),
-          ),
+          state: kinAgentFaceState(headerRow, kinLastTurnFailed(messages)),
+          landing: { turn: headerRow === undefined ? null : kinFaceTurn(headerRow), messages },
           live: pageFocused && kinLiveFaces({ direct: true, lines: [] }).header,
           quietSince: messages.at(-1)?.createdAt ?? null,
         };
@@ -2005,7 +2005,7 @@ function KinChatFeed(props: {
               presence={props.presence}
               held={props.held}
               direct={props.direct}
-              failed={kinLastTurnFailed(props.chat.value.messages)}
+              messages={props.chat.value.messages}
               visible={focused && followsEnd}
               showName={!props.direct}
               agentNames={props.viewer.agentNames}

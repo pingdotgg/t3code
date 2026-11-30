@@ -20,7 +20,7 @@ import { useKinDoneFaces } from "@t3tools/client-runtime/kin/react/kinFaceHooks"
 import { kinAgentAvatar } from "@t3tools/client-runtime/kin/kinScreenState";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
-import type { KinPresence } from "@t3tools/contracts";
+import type { KinMessage, KinPresence } from "@t3tools/contracts";
 
 import {
   KIN_PRESENCE_TICK_MS,
@@ -65,8 +65,8 @@ export function KinPresenceLines(props: {
   /** The chat's label hold, shared with the bar's face. */
   readonly held: KinLabelHoldSnapshot;
   readonly direct: boolean;
-  /** The chat's last turn ended without its reply: no happy moment for it. */
-  readonly failed: boolean;
+  /** The chat's messages: a finished line hops only once its reply has landed. */
+  readonly messages: ReadonlyArray<KinMessage>;
   /** The row is on screen: the chat is focused and its end shows. Motion stops otherwise. */
   readonly visible: boolean;
   readonly showName?: boolean;
@@ -75,11 +75,9 @@ export function KinPresenceLines(props: {
   readonly stops: ReadonlyMap<string, KinStopState>;
 }) {
   const now = useKinPresenceNow(props.presence.some(kinPresenceNeedsClock));
-  const done = useKinDoneFaces(props.presence, (wakeupId) => props.stops.has(wakeupId));
+  const done = useKinDoneFaces(props.presence, props.messages);
   const rows = kinWorkingLines(props.presence, now, noStop, props.held);
-  const finished = props.failed
-    ? []
-    : done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
+  const finished = done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
   const live = kinLiveFaces({
     direct: props.direct,
     lines: [...rows.map((row) => row.presence.agentId), ...finished],

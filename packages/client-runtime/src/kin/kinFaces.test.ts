@@ -7,7 +7,10 @@ import {
   KIN_FACE_DOZE_AFTER_MS,
   KIN_INITIALS_TONES,
   kinAgentFaceState,
-  kinFaceAfter,
+  KIN_FACE_REST,
+  kinFaceStep,
+  kinTurnLanded,
+  type KinFaceState,
   kinFaceBeat,
   kinEndedTurns,
   kinInitials,
@@ -140,40 +143,134 @@ describe("kinLastTurnFailed", () => {
   });
 });
 
-describe("kinFaceAfter", () => {
-  it("shows the done moment only when a busy turn ends", () => {
-    expect(kinFaceAfter("writing", "idle")).toBe("done");
-    expect(kinFaceAfter("reading", "idle")).toBe("done");
-    expect(kinFaceAfter("done", "idle")).toBe("done");
-    expect(kinFaceAfter("waiting", "idle")).toBe("idle");
-    expect(kinFaceAfter("writing", "failed")).toBe("failed");
-    expect(kinFaceAfter("idle", "thinking")).toBe("thinking");
-    expect(kinFaceAfter("idle", "idle")).toBe("idle");
+// The host's messages for one chat: an agent's reply, a progress update, the host's notices.
+const T = (minute: number) => `2026-11-30T09:${String(minute).padStart(2, "0")}:00.000Z`;
+const said = (agentId: string, minute: number, extra: { progress?: true; id?: string } = {}) => ({
+  messageId: (extra.id ?? `m-${agentId}-${minute}`) as KinMessageId,
+  status: "posted" as const,
+  author: {
+    _tag: "agent" as const,
+    agentId: agentId as KinAgentId,
+    memberId: `m-${agentId}` as never,
+    ownerPersonId: "p-me" as never,
+    threadId: "t-1" as never,
+  },
+  createdAt: T(minute),
+  ...(extra.progress === undefined ? {} : { progress: extra.progress }),
+});
+const notice = (id: string, minute: number) => ({
+  messageId: id as KinMessageId,
+  status: "posted" as const,
+  author: { _tag: "system" as const },
+  createdAt: T(minute),
+});
+const finnTurn = { agentId: "agent-finn", wakeupId: "w-1", startedAt: T(10) };
+
+describe("kinTurnLanded", () => {
+  it("lands only on a message from that agent since its turn began", () => {
+    expect(kinTurnLanded([said("agent-finn", 11)], finnTurn)).toBe(true);
+    // An older reply, another agent's, or a progress update is not this turn's reply.
+    expect(kinTurnLanded([said("agent-finn", 9)], finnTurn)).toBe(false);
+    expect(kinTurnLanded([said("agent-ada", 11)], finnTurn)).toBe(false);
+    expect(kinTurnLanded([said("agent-finn", 11, { progress: true })], finnTurn)).toBe(false);
+    expect(kinTurnLanded([], finnTurn)).toBe(false);
+  });
+
+  it("never lands a turn someone stopped or the host gave up on", () => {
+    expect(kinTurnLanded([said("agent-finn", 11), notice("kin-stopped:w-1", 12)], finnTurn)).toBe(
+      false,
+    );
+    for (const prefix of ["kin-no-reply", "kin-partway", "kin-failed"])
+      expect(kinTurnLanded([said("agent-finn", 11), notice(`${prefix}:w-1`, 12)], finnTurn)).toBe(
+        false,
+      );
+    // A retry that worked: its notice said "trying again", then the reply came.
+    expect(kinTurnLanded([notice("kin-retrying:w-1", 11), said("agent-finn", 12)], finnTurn)).toBe(
+      true,
+    );
+  });
+});
+
+describe("kinFaceStep", () => {
+  type Step = {
+    state: KinFaceState;
+    turn: typeof finnTurn | null;
+    messages: ReadonlyArray<ReturnType<typeof said> | ReturnType<typeof notice>>;
+  };
+  const run = (steps: ReadonlyArray<Step>) => {
+    let memory = KIN_FACE_REST;
+    return steps.map((step) => {
+      const next = kinFaceStep(memory, step);
+      memory = next.memory;
+      return next.done;
+    });
+  };
+  const working: Step = { state: "reading", turn: finnTurn, messages: [] };
+
+  it("hops once when the reply lands, before or after the line ends", () => {
+    const replied = [said("agent-finn", 11)];
+    expect(
+      run([
+        working,
+        { state: "idle", turn: null, messages: replied },
+        { state: "idle", turn: null, messages: replied },
+      ]),
+    ).toEqual([false, true, false]);
+    expect(
+      run([
+        working,
+        { state: "idle", turn: null, messages: [] },
+        { state: "idle", turn: null, messages: replied },
+      ]),
+    ).toEqual([false, false, true]);
+  });
+
+  it("rests without a hop when the turn was stopped, failed or posted nothing", () => {
+    expect(
+      run([working, { state: "idle", turn: null, messages: [notice("kin-stopped:w-1", 11)] }]),
+    ).toEqual([false, false]);
+    expect(
+      run([working, { state: "failed", turn: null, messages: [notice("kin-failed:w-1", 11)] }]),
+    ).toEqual([false, false]);
+    expect(run([working, { state: "idle", turn: null, messages: [] }])).toEqual([false, false]);
+  });
+
+  it("waits through a failed attempt and hops for the retry's reply", () => {
+    const retrying = [notice("kin-retrying:w-1", 11)];
+    expect(
+      run([
+        working,
+        { state: "idle", turn: null, messages: retrying },
+        { state: "thinking", turn: finnTurn, messages: retrying },
+        { state: "idle", turn: null, messages: [...retrying, said("agent-finn", 12)] },
+      ]),
+    ).toEqual([false, false, false, true]);
+  });
+
+  it("does not hop for a reply that was already there when the chat opened", () => {
+    expect(run([{ state: "idle", turn: null, messages: [said("agent-finn", 11)] }])).toEqual([
+      false,
+    ]);
   });
 });
 
 describe("kinEndedTurns", () => {
-  const turn = (agentId: string, state: KinPresence["state"], label: string | null = null) => ({
+  const line = (agentId: string, state: KinPresence["state"]) => ({
     agentId: agentId as KinAgentId,
     wakeupId: `w-${agentId}` as KinWakeupId,
     state,
-    label,
+    startedAt: T(10),
   });
 
-  it("names agents whose busy line went away, not held, stopped or continuing ones", () => {
-    const previous = [
-      turn("ada", "writing"),
-      turn("finance", "working", "Checking my notes"),
-      turn("ops", "paused"),
-      turn("sales", "thinking"),
-      turn("legal", "thinking"),
-    ];
-    const next = [turn("legal", "working", "Making a doc")];
-    expect(kinEndedTurns(previous, next, (wakeupId) => wakeupId === "w-sales")).toEqual([
-      "ada",
-      "finance",
+  it("names the turns whose line went away", () => {
+    const previous = [line("ada", "writing"), line("ops", "paused"), line("legal", "thinking")];
+    expect(kinEndedTurns(previous, [line("legal", "working")])).toEqual([
+      { agentId: "ada", wakeupId: "w-ada", startedAt: T(10) },
+      { agentId: "ops", wakeupId: "w-ops", startedAt: T(10) },
     ]);
-    expect(kinEndedTurns(previous, [turn("ada", "seen")], () => false)).toContain("ada");
+    expect(kinEndedTurns(previous, [line("ada", "seen")]).map((one) => one.agentId)).toContain(
+      "ada",
+    );
   });
 });
 

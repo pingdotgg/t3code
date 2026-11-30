@@ -71,6 +71,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinLive";
 import {
   kinAgentFaceState,
+  kinFaceTurn,
   kinLastTurnFailed,
   kinLiveFaces,
 } from "@t3tools/client-runtime/kin/kinFaces";
@@ -107,6 +108,7 @@ import {
   type KinChatPinsResult,
   type KinLeadsListResult,
   type KinMessageRef,
+  type KinMessage,
   type KinPresence,
   type KinReactionEmoji,
   type KinWakeupId,
@@ -328,17 +330,16 @@ export function KinChatView(props: {
   const tasks = state._tag === "ready" ? kinChatStatusLine(state.chat.value.widgets) : null;
   const messages = state._tag === "ready" ? state.chat.value.messages : null;
   const held = useKinLabelHold(presence);
+  const headerRow = kinWorkingLines(presence, nowMs, noStop, held).find(
+    (row) => avatar !== null && kinAgentAvatar(row.presence.agentId).seed === avatar.seed,
+  );
   // A direct chat's agent: alive in the header, showing what its turn does.
   const headerFace: KinFace | undefined =
     avatar?.kind !== "agent" || isGroup || messages === null
       ? undefined
       : {
-          state: kinAgentFaceState(
-            kinWorkingLines(presence, nowMs, noStop, held).find(
-              (row) => kinAgentAvatar(row.presence.agentId).seed === avatar.seed,
-            ),
-            kinLastTurnFailed(messages),
-          ),
+          state: kinAgentFaceState(headerRow, kinLastTurnFailed(messages)),
+          landing: { turn: headerRow === undefined ? null : kinFaceTurn(headerRow), messages },
           live: kinLiveFaces({ direct: true, lines: [] }).header,
           quietSince: messages.at(-1)?.createdAt ?? null,
         };
@@ -1283,7 +1284,7 @@ function KinChatFeed(props: {
             presence={props.presence}
             held={props.held}
             direct={props.direct}
-            failed={kinLastTurnFailed(props.chat.value.messages)}
+            messages={props.chat.value.messages}
             showName={!props.direct}
             stops={stops}
             agentNames={props.viewer.agentNames}
@@ -1373,18 +1374,16 @@ function KinPresenceLines(props: {
   readonly presence: ReadonlyArray<KinPresence>;
   readonly held: KinLabelHoldSnapshot;
   readonly direct: boolean;
-  /** The chat's last turn ended without its reply: no happy moment for it. */
-  readonly failed: boolean;
+  /** The chat's messages: a finished line hops only once its reply has landed. */
+  readonly messages: ReadonlyArray<KinMessage>;
   readonly showName: boolean;
   readonly stops: ReadonlyMap<string, KinStopState>;
   readonly agentNames: ReadonlyMap<string, string>;
 }) {
   const now = useKinPresenceNow(props.presence.some(kinPresenceNeedsClock));
-  const done = useKinDoneFaces(props.presence, (wakeupId) => props.stops.has(wakeupId));
+  const done = useKinDoneFaces(props.presence, props.messages);
   const rows = kinWorkingLines(props.presence, now, noStop, props.held);
-  const finished = props.failed
-    ? []
-    : done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
+  const finished = done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
   const live = kinLiveFaces({
     direct: props.direct,
     lines: [...rows.map((row) => row.presence.agentId), ...finished],

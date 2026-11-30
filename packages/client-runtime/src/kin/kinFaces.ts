@@ -76,15 +76,6 @@ export const KIN_FACE_DONE_MS = 1400;
 /** A direct chat with nothing new for this long: the face dozes, and its beats grow rare. */
 export const KIN_FACE_DOZE_AFTER_MS = 3 * 60_000;
 
-const BUSY: ReadonlySet<KinFaceState> = new Set(["thinking", "reading", "writing"]);
-const kinFaceBusy = (state: KinFaceState) => BUSY.has(state);
-const BUSY_PRESENCE: ReadonlySet<KinPresence["state"]> = new Set([
-  "starting",
-  "thinking",
-  "working",
-  "writing",
-]);
-
 // The line's words come from the host's fixed table ("Checking my notes", "Making a doc").
 const READS = /^(?:checking|reading|looking|searching|catching up|reviewing)\b/iu;
 const GENERIC = /^(?:thinking|working|starting)\b/iu;
@@ -125,28 +116,95 @@ export function kinLastTurnFailed(
   return last !== undefined && kinFailedTurnNotice(last);
 }
 
-/** The state a face moves to: a turn that just ended without failing shows `done` first. */
-export const kinFaceAfter = (previous: KinFaceState, next: KinFaceState): KinFaceState =>
-  next === "idle" && (kinFaceBusy(previous) || previous === "done") ? "done" : next;
+/** One agent turn, as its working line started it. */
+export interface KinFaceTurn {
+  readonly agentId: string;
+  readonly wakeupId: string | null;
+  readonly startedAt: string;
+}
+
+/** The turn a working line shows. */
+export const kinFaceTurn = (row: {
+  readonly presence: Pick<KinPresence, "agentId" | "wakeupId" | "startedAt">;
+}): KinFaceTurn => ({
+  agentId: row.presence.agentId,
+  wakeupId: row.presence.wakeupId,
+  startedAt: row.presence.startedAt,
+});
+
+type TurnMessage = Pick<KinMessage, "messageId" | "status" | "author" | "createdAt"> & {
+  readonly progress?: KinMessage["progress"];
+};
 
 /**
- * Agents whose working line just went away after real work, for the done moment where it stood.
- * A turn someone stopped, or one only held, ends without it.
+ * A turn landed when its agent posted something since it began, not a progress update, and the
+ * host neither stopped it nor gave up on it. Only that earns the happy moment.
  */
+export function kinTurnLanded(messages: ReadonlyArray<TurnMessage>, turn: KinFaceTurn): boolean {
+  const about = (message: TurnMessage) =>
+    turn.wakeupId !== null && message.messageId.endsWith(`:${turn.wakeupId}`);
+  let replied = false;
+  for (const message of messages) {
+    if (message.status !== "posted") continue;
+    if (
+      about(message) &&
+      (message.messageId.startsWith("kin-stopped:") || kinFailedTurnNotice(message))
+    )
+      return false;
+    if (
+      message.author._tag === "agent" &&
+      message.author.agentId === turn.agentId &&
+      message.progress !== true &&
+      message.createdAt >= turn.startedAt
+    )
+      replied = true;
+  }
+  return replied;
+}
+
+/** What a face remembers between renders: the last turn it saw, and the one it last hopped for. */
+export interface KinFaceMemory {
+  readonly turn: KinFaceTurn | null;
+  readonly celebrated: string | null;
+}
+export const KIN_FACE_REST: KinFaceMemory = { turn: null, celebrated: null };
+
+const turnKey = (turn: KinFaceTurn) => `${turn.wakeupId}:${turn.startedAt}`;
+
+/**
+ * One render of a face: `turn` is its working line's turn while there is one. It hops once, when
+ * a turn it watched has ended at rest and has landed, whichever of the two came last.
+ */
+export function kinFaceStep(
+  memory: KinFaceMemory,
+  input: {
+    readonly state: KinFaceState;
+    readonly turn: KinFaceTurn | null;
+    readonly messages: ReadonlyArray<TurnMessage>;
+  },
+): { readonly memory: KinFaceMemory; readonly done: boolean } {
+  const turn = input.turn ?? memory.turn;
+  const done =
+    input.turn === null &&
+    input.state === "idle" &&
+    turn !== null &&
+    memory.celebrated !== turnKey(turn) &&
+    kinTurnLanded(input.messages, turn);
+  return {
+    memory: { turn, celebrated: done && turn !== null ? turnKey(turn) : memory.celebrated },
+    done,
+  };
+}
+
+/** The turns whose working line just went away; each hops only if it lands. */
 export function kinEndedTurns(
-  previous: ReadonlyArray<Pick<KinPresence, "agentId" | "wakeupId" | "state">>,
+  previous: ReadonlyArray<Pick<KinPresence, "agentId" | "wakeupId" | "state" | "startedAt">>,
   next: ReadonlyArray<Pick<KinPresence, "agentId" | "state">>,
-  stopped: (wakeupId: string) => boolean,
-): ReadonlyArray<string> {
+): ReadonlyArray<KinFaceTurn> {
   const still = new Set(next.filter((one) => one.state !== "seen").map((one) => one.agentId));
   return previous
-    .filter(
-      (one) =>
-        !still.has(one.agentId) &&
-        BUSY_PRESENCE.has(one.state) &&
-        (one.wakeupId === null || !stopped(one.wakeupId)),
-    )
-    .map((one) => one.agentId);
+    .filter((one) => one.state !== "seen" && !still.has(one.agentId))
+    .map((one) => ({ agentId: one.agentId, wakeupId: one.wakeupId, startedAt: one.startedAt }));
 }
 
 // The idle rhythm: single beats with stillness between, never a loop
