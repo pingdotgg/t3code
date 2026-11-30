@@ -10392,6 +10392,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly failure?: OrchestrationV2ProviderFailure;
           readonly threadDisposition?: "reusable" | "broken";
           readonly result?: SDKResultMessage;
+          readonly usageResult?: SDKResultMessage;
         }) {
           // A turn stopped by the retry budget settles as failed with the retry's error.
           const retryBudgetFailure = requested.context.retryBudgetFailure;
@@ -10608,6 +10609,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const threadDisposition = input.threadDisposition ?? "reusable";
+          const usageResult = input.usageResult ?? input.result;
           const terminalEvent: ProviderAdapter.ProviderAdapterV2Event =
             input.status === "failed"
               ? {
@@ -10652,19 +10654,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     completedAt: input.completedAt,
                   }),
                   turnTokenUsage: normalizeClaudeTurnTokenUsage(
-                    input.result,
+                    usageResult,
                     input.context.subagentsByTaskId.size > 0 ||
                       input.context.subagentsByToolUseId.size > 0,
                     input.status,
                     input.context.steeredSegmentUsage,
                     {
                       rootModels: input.context.rootModels,
-                      ...(input.result === undefined
+                      ...(usageResult === undefined
                         ? {}
                         : {
                             ledger: addClaudeLedgerUsage(
                               input.context.steeredLedgerUsage,
-                              resultLedgerUsage.get(input.result),
+                              resultLedgerUsage.get(usageResult),
                             ),
                           }),
                     },
@@ -15256,7 +15258,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   (hasOpaqueTaskNotification && !context.nativeWakeStarted)
                 ) {
                   const completedAt = yield* DateTime.now;
-                  yield* finalizeActiveTurn({ context, status: "completed", completedAt });
+                  yield* finalizeActiveTurn({
+                    context,
+                    status: "completed",
+                    completedAt,
+                    // Keep metering from the 429 without using it as the turn's outcome.
+                    ...(wakeLimitRecovered ? { usageResult: lastResult } : {}),
+                  });
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                 } else if (!context.nativeWakeStarted && !turnInput.resume) {
                   yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE).pipe(

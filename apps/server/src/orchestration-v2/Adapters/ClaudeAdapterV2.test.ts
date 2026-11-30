@@ -20150,6 +20150,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             apiErrorStatus: 429,
             terminalReason: "api_error",
             origin: { kind: "task-notification" },
+            usage: {
+              input_tokens: 7,
+              output_tokens: 3,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
           }),
         );
         yield* harness.awaitContinuation(1);
@@ -20226,6 +20232,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.equal(terminal?.status, expectedStatus);
         if (terminal?.status === "failed") {
           assert.equal(terminal.failure.class, "usage_limit");
+        }
+        const settledWake = harness.events.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.id === terminal?.providerTurnId,
+        );
+        assert.equal(settledWake?.type, "provider_turn.updated");
+        if (settledWake?.type === "provider_turn.updated") {
+          assert.include(settledWake.providerTurn.turnTokenUsage, {
+            inputTokens: 7,
+            outputTokens: 3,
+          });
         }
         assert.lengthOf(harness.offeredMessages, promptCount);
         assert.equal(
