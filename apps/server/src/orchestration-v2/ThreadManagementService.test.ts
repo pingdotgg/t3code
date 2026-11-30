@@ -14,6 +14,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  TaskFolderError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -313,6 +314,19 @@ it.effect.each([
     );
     expect(dispatched).toEqual(running ? ["message.dispatch"] : []);
   }).pipe(Effect.provide(layerTest));
+});
+
+it("names the task folder checkout that blocks recreating a worktree", () => {
+  const detail =
+    "/worktrees/gone/site holds a checkout that is not a worktree of /project/site. Move it away to restore the thread's worktree.";
+  const error = new WorktreeRecreateError({
+    worktreePath: "/worktrees/gone",
+    branch: "t3/gone",
+    cause: new TaskFolderError({ operation: "create", detail }),
+  });
+  expect(error.message).toBe(
+    `Could not recreate the worktree for branch 't3/gone' at /worktrees/gone. ${detail}`,
+  );
 });
 
 it.effect("waitForThread follows a restart continuation instead of the cut run", () =>

@@ -3,6 +3,7 @@ import {
   type OrchestrationV2LinkOrigin,
   type Project,
   type ProjectId,
+  TaskFolderError,
   type TerminalCwdNotFoundError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -23,6 +24,8 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
+const isTaskFolderError = Schema.is(TaskFolderError);
+
 export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateError>()(
   "WorktreeRecreateError",
   {
@@ -32,7 +35,9 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   },
 ) {
   override get message(): string {
-    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
+    // Only a task folder's own detail is shown; a raw git diagnostic stays in the cause.
+    const detail = isTaskFolderError(this.cause) ? ` ${this.cause.detail}` : "";
+    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.${detail}`;
   }
 }
 
