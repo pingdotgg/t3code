@@ -3697,6 +3697,110 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("does not join a thread scan after counted-run activity changes", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const threadId = ThreadId.make("usage-activity-scan-race");
+      const startedAt = DateTime.makeUnsafe("2026-08-01T09:00:00Z");
+      const run = {
+        id: RunId.make("usage-activity-scan-race-run"),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        startedAt,
+        completedAt: null as DateTime.Utc | null,
+      };
+      const runs = [run];
+      const getThreadRecords = (() =>
+        Effect.succeed({
+          thread: { createdAt: startedAt },
+          runs,
+          providerThreads: [{ appThreadId: threadId, nativeThreadRef: { nativeId: "session-1" } }],
+          subagents: [],
+          attempts: [],
+          contextTransfers: [],
+        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+      const firstReadCaptured = Promise.withResolvers<void>();
+      const releaseFirstRead = Promise.withResolvers<void>();
+      const sameRevisionResolved = yield* Deferred.make<void>();
+      const changedRevisionResolved = yield* Deferred.make<void>();
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+
+      yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        let settingsReads = 0;
+        const service = yield* UsageService.make.pipe(
+          Effect.provideService(ServerSettings.ServerSettingsService, {
+            ...settingsService,
+            getSettings: Effect.suspend(() => {
+              settingsReads += 1;
+              const signal =
+                settingsReads === 2
+                  ? sameRevisionResolved
+                  : settingsReads === 3
+                    ? changedRevisionResolved
+                    : undefined;
+              return (
+                signal === undefined ? Effect.void : Deferred.succeed(signal, undefined)
+              ).pipe(Effect.andThen(settingsService.getSettings));
+            }),
+          }),
+        );
+        const originalOpen = yield* Effect.promise(
+          async () =>
+            (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).open,
+        );
+        const open = vi.mocked(NodeFSP.open);
+        let transcriptOpens = 0;
+        open.mockImplementation(async (...args) => {
+          const handle = await originalOpen(...args);
+          if (args[0] !== transcript || ++transcriptOpens !== 1) return handle;
+          const read = handle.read.bind(handle);
+          Object.defineProperty(handle, "read", {
+            value: async (...readArgs: Parameters<typeof handle.read>) => {
+              const result = await read(...readArgs);
+              firstReadCaptured.resolve();
+              await releaseFirstRead.promise;
+              return result;
+            },
+          });
+          return handle;
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => open.mockImplementation(originalOpen)));
+
+        const input = { ...WINDOW, threadId };
+        const first = yield* service.readSummary(input).pipe(Effect.forkChild);
+        yield* Effect.promise(() => firstReadCaptured.promise);
+        const sameRevision = yield* service.readSummary(input).pipe(Effect.forkChild);
+        yield* Deferred.await(sameRevisionResolved);
+
+        run.completedAt = DateTime.makeUnsafe("2026-08-01T11:00:00Z");
+        yield* replaceFile(transcript, claudeLine(1, 12));
+        const changedRevision = yield* service.readSummary(input).pipe(Effect.forkChild);
+        yield* Deferred.await(changedRevisionResolved);
+        releaseFirstRead.resolve();
+
+        const [firstSummary, sameSummary, changedSummary] = yield* Effect.all(
+          [Fiber.join(first), Fiber.join(sameRevision), Fiber.join(changedRevision)],
+          { concurrency: "unbounded" },
+        );
+        assert.strictEqual(totalOutputTokens(firstSummary), 5);
+        assert.strictEqual(totalOutputTokens(sameSummary), 5);
+        assert.strictEqual(totalOutputTokens(changedSummary), 12);
+        assert.strictEqual(transcriptOpens, 2);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-activity-scan-race",
+            home,
+            settings,
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("includes delegated usage only during the delegated run's window", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

@@ -1478,7 +1478,11 @@ export const make = Effect.gen(function* () {
       ).length;
     }
     const provisional = input.provisional === true && input.awaitRefresh !== true;
-    const key = scanKey(input, settings, provisional, sessions);
+    const scanIdentity = scanKey(input, settings, provisional, sessions);
+    const key =
+      threadScope === undefined
+        ? scanIdentity
+        : JSON.stringify([scanIdentity, threadScope.activityMs]);
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = inflightScans.get(key);
