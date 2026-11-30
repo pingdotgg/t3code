@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import { EnvironmentId, type DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -166,5 +166,70 @@ describe("SidebarUpdatePill update everything", () => {
     const row = table.getByRole("row", { name: new RegExp(label) });
     await expect.element(row.getByRole("cell", { name: label, exact: true })).toBeVisible();
     await expect.element(row.getByRole("cell", { name: "Claude", exact: true })).toBeVisible();
+  });
+
+  it("opens the update dialog during a desktop update when remote servers are skipped", async () => {
+    setup(nightlyUpdate([]), {
+      hasUpdates: false,
+      rows: [
+        { environmentId: null, label: "This app", app: "this-app", skipped: null, providers: [] },
+        {
+          environmentId: EnvironmentId.make("codespaces"),
+          label: "codespaces-123ad6",
+          app: null,
+          skipped: "on the stable channel",
+          providers: [],
+        },
+      ],
+    });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Update 0.0.50-nightly.2 ready to download" }),
+    );
+
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog).toBeVisible();
+    await expect.element(dialog.getByText("Update 1 machine?")).toBeVisible();
+
+    await userEvent.click(dialog.getByRole("button", { name: "1 skipped" }));
+    await expect.element(dialog.getByText("codespaces-123ad6")).toBeVisible();
+    await expect.element(dialog.getByText("on the stable channel")).toBeVisible();
+  });
+
+  it("does not open the update dialog without skipped servers or a local desktop update", async () => {
+    setup(nightlyUpdate([]), {
+      hasUpdates: false,
+      rows: [
+        { environmentId: null, label: "This app", app: "this-app", skipped: null, providers: [] },
+      ],
+    });
+    {
+      await using screen = await render(<SidebarUpdatePill />);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Update 0.0.50-nightly.2 ready to download" }),
+      );
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    }
+
+    setup(
+      { ...nightlyUpdate([]), status: "up-to-date", availableVersion: null },
+      {
+        hasUpdates: false,
+        rows: [
+          {
+            environmentId: EnvironmentId.make("codespaces"),
+            label: "codespaces-123ad6",
+            app: null,
+            skipped: "on the stable channel",
+            providers: [],
+          },
+        ],
+      },
+    );
+    {
+      await using screen = await render(<SidebarUpdatePill />);
+      await userEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    }
   });
 });
