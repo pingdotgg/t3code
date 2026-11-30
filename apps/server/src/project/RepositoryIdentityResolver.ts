@@ -427,7 +427,16 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
           (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
         ),
       ),
-    { capacity: cacheCapacity, timeToLive },
+    {
+      capacity: cacheCapacity,
+      // An SSH host no integration could place may be claimed once its CLI signs in.
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) &&
+        exit.value?.provider === "unknown" &&
+        isSshRemoteUrl(exit.value.locator.remoteUrl)
+          ? DEFAULT_NEGATIVE_CACHE_TTL
+          : timeToLive(exit),
+    },
   );
 
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(

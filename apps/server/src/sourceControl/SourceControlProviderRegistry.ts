@@ -381,9 +381,9 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
         Effect.tap((items) => {
           const fingerprint = discoveryFingerprint(items);
           if (fingerprint === lastDiscovery) return Effect.void;
-          const changed = lastDiscovery !== undefined;
+          // The first discovery counts: a remote may have been asked about before the sign-in.
           lastDiscovery = fingerprint;
-          return changed ? Cache.invalidateAll(unknownRemoteCache) : Effect.void;
+          return Cache.invalidateAll(unknownRemoteCache);
         }),
       ),
     });
