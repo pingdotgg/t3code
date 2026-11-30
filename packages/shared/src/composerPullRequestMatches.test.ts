@@ -203,7 +203,7 @@ describe("linked pull requests", () => {
     ).toEqual([7]);
   });
 
-  it("offers a linked Greek-titled pull request when the query uses medial sigma", () => {
+  it.each(["έλεγχοσ", "ΣΎΝΔΕΣ"])("matches a linked Greek title for query %s", (query) => {
     const review = link("owner/other", 7);
     const linked = composerPullRequestsFromLinks(
       [{ ...review, snapshot: { ...review.snapshot!, title: "Έλεγχος σύνδεσης" } }],
@@ -215,7 +215,7 @@ describe("linked pull requests", () => {
         keyOf,
         matches: [],
         linked,
-        query: "έλεγχοσ",
+        query,
         limit: 10,
       }).map((match) => match.title),
     ).toEqual(["Έλεγχος σύνδεσης"]);
