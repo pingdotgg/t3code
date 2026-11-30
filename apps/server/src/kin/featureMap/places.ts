@@ -2113,7 +2113,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "The line sits under a watched record's header (invoices and other entries, tasks, clients, deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate sees only watches on their own things, never money; their log says when there are none.",
+    "note": "The line sits under a watched record's header (invoices and other entries, tasks, clients, deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate sees only watches on their own things, never money; their log says when there are none. The log shows today in full; Earlier adds each day before as one counted row that opens in place. When Kin's computer doesn't answer, the last list this device had stays, with when it is from and Try again.",
     "form": false
   },
   {
