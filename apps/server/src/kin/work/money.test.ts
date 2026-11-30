@@ -12,6 +12,7 @@ import {
   KinAgentId,
   KinListDefinition,
   KinListField,
+  type KinNamedFigure,
   KinOrgId,
   KinPersonId,
   KinRecordKey,
@@ -7731,8 +7732,10 @@ describe("money answers", () => {
         VALUES (${orgId}, ${id}, 'inbox', ${id}, ${sentAt}, 'recorded', ${bank}, ${account},
           ${currency}, ${minor}, ${sentAt})`;
     });
-  const named = (cash: Effect.Success<ReturnType<typeof OwnerMoneyAnswers.cash>>, name: string) =>
-    (cash.figures ?? []).filter((one) => one.name === name);
+  const named = (
+    cash: Effect.Success<ReturnType<typeof OwnerMoneyAnswers.cash>>,
+    name: string,
+  ): ReadonlyArray<KinNamedFigure> => (cash.figures ?? []).filter((one) => one.name === name);
   const hdfc = (to: string, closing: number) =>
     statement(`st_${to}`, {
       bank: "HDFC Bank",
@@ -8011,6 +8014,54 @@ describe("money answers", () => {
       assert.deepStrictEqual(beside.accounts[0]?.alert?.balance, {
         minor: 12_000_00,
         currency: "INR",
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("an alert that may be a statement's account withholds the total, saying why", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const now = yield* Clock.currentTimeMillis;
+      // A statement with no digits, and a later alert for ••4821: one account or two.
+      yield* statement("st_nodigits", {
+        bank: "HDFC Bank",
+        account: null,
+        currency: "INR",
+        from: "2026-10-01",
+        to: "2026-11-09",
+        closing: 10_000_00,
+      });
+      yield* bankAlert("later", "4821", 12_000_00, now - 3_600_000);
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(named(cash, "cash.balance"), [
+        {
+          name: "cash.balance",
+          label: "INR accounts",
+          values: [],
+          asOf: null,
+          basis: "bank",
+          source: "bank",
+          line: "No total: Kin can't tell whether HDFC Bank ••4821 is an account a statement already has",
+          parts: [
+            { label: "HDFC Bank Account", values: [inr(10_000)] },
+            { label: "HDFC Bank ••4821", values: [inr(12_000)] },
+          ],
+          tone: "look",
+        },
+      ]);
+      assert.deepStrictEqual(named(cash, "cash.estimate"), []);
+      assert.deepStrictEqual(named(cash, "cash.moved_since"), []);
+      // The old fields are as they were.
+      assert.deepStrictEqual(cash.byCurrency[0]?.total, inr(10_000));
+      // The agent gives no total either, and says why.
+      const answer = cashAnswer(yield* cashPosition(orgId, now));
+      if (!answer.known) return assert.fail(answer.note);
+      assert.notProperty(answer.byCurrency[0], "totalOfTheseAccounts");
+      assert.deepInclude(answer.byCurrency[0], {
+        currency: "INR",
+        accounts: 2,
+        totalWithheld:
+          "Kin can't tell whether the bank alert of HDFC Bank ••4821 is of an account a statement already gives, so INR has no total. A statement with that account's last four digits would tell.",
       });
     }).pipe(Effect.provide(layer)),
   );

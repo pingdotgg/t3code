@@ -1,4 +1,9 @@
-import { formatKinWhen, type KinMoney, type KinOrgId } from "@t3tools/contracts";
+import {
+  formatKinWhen,
+  type KinMoney,
+  type KinNamedFigure,
+  type KinOrgId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -270,7 +275,8 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
 
   const held = accounts.filter((one) => one.kind === "account");
   const currencies = [...new Set(held.map((one) => one.currency))].toSorted();
-  // An alert on its own counts as its own account, unless it could be one a statement has.
+  // An alert on its own is its own account, unless it could be one a statement has: then Kin
+  // can't tell one account from two, and gives no total.
   const couldBe = (alert: AlertBalance) =>
     held.some(
       (one) =>
@@ -279,6 +285,7 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
         (one.bank === null || one.bank.toLowerCase() === alert.bank.toLowerCase()),
     );
   const alertOnly = alerts.alone.filter((one) => !couldBe(one));
+  const unsure = alerts.alone.filter(couldBe);
   const partOf = (one: (typeof held)[number]): BankPart =>
     one.alert === undefined
       ? {
@@ -329,6 +336,15 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
           .filter((one) => one.currency === currency)
           .map((one) => alertPart(alertLabel(one), one)),
       ];
+      const maybeSame = unsure.filter((one) => one.currency === currency);
+      if (maybeSame.length > 0)
+        return [
+          {
+            currency,
+            withheld: [...parts, ...maybeSame.map((one) => alertPart(alertLabel(one), one))],
+            unsure: maybeSame.map(alertLabel),
+          },
+        ];
       const oldest = Math.min(...parts.map((one) => one.at));
       const newest = Math.max(...parts.map((one) => one.at));
       const day = dayIn(oldest, zone);
@@ -351,6 +367,7 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
       return [
         {
           currency,
+          withheld: undefined,
           balance: {
             minor,
             at: oldest,
@@ -400,8 +417,18 @@ const alertPart = (label: string, alert: AlertBalance): BankPart => ({
   at: alert.sentAt,
   from: "bank alert",
 });
-type BankFigures = {
+type BankFigures =
+  | {
+      readonly currency: string;
+      /** No total: what the bank said of each account, one of which may be another's. */
+      readonly withheld: ReadonlyArray<BankPart>;
+      /** The alerts that may be an account a statement has. */
+      readonly unsure: ReadonlyArray<string>;
+    }
+  | BankTotal;
+type BankTotal = {
   readonly currency: string;
+  readonly withheld: undefined;
   /** Every account's newest bank figure, summed; as old as the oldest of them. */
   readonly balance: {
     readonly minor: bigint;
@@ -488,16 +515,21 @@ export const cashAnswer = (cash: CashPosition) => {
     ...notOfRecord,
     ...fromAlerts,
     byCurrency: cash.byCurrency.map((one) => {
-      const figures = cash.bankFigures.find((each) => each.currency === one.currency);
-      const accounts = figures?.balance.parts.length ?? one.accounts;
+      const named = cash.bankFigures.find((each) => each.currency === one.currency);
+      const figures = named?.withheld === undefined ? named : undefined;
+      const accounts = figures?.balance.parts.length ?? named?.withheld?.length ?? one.accounts;
       return {
         currency: one.currency,
         accounts,
-        ...(figures === undefined
-          ? {
-              totalWithheld: `Kin can't tell apart balances that may be one account's, so ${one.currency} has no total. A statement that opens on another's closing balance links them.`,
-            }
-          : { totalOfTheseAccounts: formatMinor(figures.balance.minor, one.currency) }),
+        ...(figures !== undefined
+          ? { totalOfTheseAccounts: formatMinor(figures.balance.minor, one.currency) }
+          : named?.withheld !== undefined
+            ? {
+                totalWithheld: `Kin can't tell whether the bank alert of ${named.unsure.join(" or ")} is of an account a statement already gives, so ${one.currency} has no total. A statement with that account's last four digits would tell.`,
+              }
+            : {
+                totalWithheld: `Kin can't tell apart balances that may be one account's, so ${one.currency} has no total. A statement that opens on another's closing balance links them.`,
+              }),
         recordedSince: {
           since: figures?.moved.day ?? one.since,
           account: "not known" as const,
@@ -543,8 +575,27 @@ export const bankFiguresShown = (
   bankList: string | undefined,
   locale: string,
 ) =>
-  cash.bankFigures.flatMap(({ currency, balance, moved, estimate }) => {
+  cash.bankFigures.flatMap((figures): ReadonlyArray<KinNamedFigure> => {
+    const { currency } = figures;
     const values = (minor: bigint) => [{ minor: Number(minor), currency }];
+    const list =
+      bankList === undefined ? {} : { behind: { _tag: "list" as const, list: bankList } };
+    if (figures.withheld !== undefined)
+      return [
+        {
+          name: "cash.balance",
+          label: `${currency} accounts`,
+          values: [],
+          asOf: null,
+          basis: "bank" as const,
+          source: "bank",
+          line: `No total: Kin can't tell whether ${figures.unsure.join(" or ")} is an account a statement already has`,
+          parts: figures.withheld.map((one) => ({ label: one.label, values: values(one.minor) })),
+          ...list,
+          tone: "look" as const,
+        },
+      ];
+    const { balance, moved, estimate } = figures;
     const label =
       balance.parts.length === 1
         ? balance.parts[0]!.label
@@ -563,7 +614,7 @@ export const bankFiguresShown = (
         basis: "bank" as const,
         source: balance.source,
         parts: balance.parts.map((one) => ({ label: one.label, values: values(one.minor) })),
-        ...(bankList === undefined ? {} : { behind: { _tag: "list" as const, list: bankList } }),
+        ...list,
       },
       ...(moved.entries.length === 0
         ? []
