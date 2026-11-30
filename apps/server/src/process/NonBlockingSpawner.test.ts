@@ -262,21 +262,34 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
     }).pipe(Effect.scoped, Effect.provide(wrapped)),
   );
 
-  it.live("skips a check canceled while waiting for a global slot", () =>
+  it.live("lets a retry queue when the preceding launch was canceled in the global queue", () =>
     Effect.gen(function* () {
-      const hung = ["/t3code-hung/a/tool", "/t3code-hung/b/tool"];
-      const access = yield* holdAccess(hung);
+      const hung = ["/t3code-hung/a/tool", "/t3code-hung/b/tool"] as const;
+      const retryPath = "/bin/echo";
+      const laterPath = "/t3code-hung/d/tool";
+      const access = yield* holdAccess([...hung, retryPath, laterPath]);
       for (const path of hung) {
         yield* launch(path);
         yield* access.started(path);
       }
-      const canceled = yield* launch("/t3code-hung/c/canceled");
+      const canceled = yield* launch("/bin/canceled");
       yield* nextTurn;
       yield* Fiber.interrupt(canceled);
-      const healthy = yield* launch("/bin/echo", ["ready"]);
-      access.release("/t3code-hung/a/tool");
-      expect(yield* Fiber.join(healthy)).toEqual({ output: "ready\n" });
-      expect(access.checked).toEqual([...hung, "/bin/echo"]);
+      const retry = yield* launch(retryPath, ["ready"]);
+      yield* nextTurn;
+      yield* launch(laterPath);
+      yield* nextTurn;
+      expect(access.checked).toEqual(hung);
+      access.release(hung[0]);
+
+      const nextCheck = yield* Effect.raceFirst(
+        access.started(retryPath).pipe(Effect.as(retryPath)),
+        access.started(laterPath).pipe(Effect.as(laterPath)),
+      );
+      expect(nextCheck).toBe(retryPath);
+      expect(access.checked).toEqual([...hung, retryPath]);
+      access.release(retryPath);
+      expect(yield* Fiber.join(retry)).toEqual({ output: "ready\n" });
     }).pipe(Effect.scoped, Effect.provide(wrapped)),
   );
 });

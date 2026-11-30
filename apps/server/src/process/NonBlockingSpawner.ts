@@ -21,16 +21,31 @@ const DEFAULT_PATH = "/usr/bin:/bin";
 // per directory and two at a time overall; the rest wait without holding a thread.
 const CHECK_LIMIT = 2;
 const directoryTails = new Map<string, Promise<unknown>>();
-const waiting: Array<() => void> = [];
+const waiting = new Set<() => void>();
 let running = 0;
 
 const access = async (path: string, mode: number, signal: AbortSignal) => {
   // A canceled directory waiter would hold up the next check in that directory.
   if (signal.aborted) return undefined;
-  if (running < CHECK_LIMIT) running++;
-  else await new Promise<void>((resume) => waiting.push(resume));
+  if (running < CHECK_LIMIT) {
+    running++;
+  } else {
+    const acquired = await new Promise<boolean>((resolve) => {
+      const grant = () => {
+        signal.removeEventListener("abort", cancel);
+        resolve(true);
+      };
+      const cancel = () => {
+        waiting.delete(grant);
+        resolve(false);
+      };
+      waiting.add(grant);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+    if (!acquired) return undefined;
+  }
   try {
-    // A launch canceled while it queued hands its slot on without checking.
+    // Cancellation can land after the slot is granted, before this continuation runs.
     if (signal.aborted) return undefined;
     await NodeFSP.access(path, mode);
     // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
@@ -42,9 +57,13 @@ const access = async (path: string, mode: number, signal: AbortSignal) => {
     return error as NodeJS.ErrnoException;
   } finally {
     // A waiter takes over the slot.
-    const next = waiting.shift();
-    if (next === undefined) running--;
-    else next();
+    const next = waiting.values().next().value;
+    if (next === undefined) {
+      running--;
+    } else {
+      waiting.delete(next);
+      next();
+    }
   }
 };
 
