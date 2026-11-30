@@ -2830,6 +2830,51 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("matches a GitCafe PR to its branch through a percent-escaped HTTPS origin", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://git.cafe/%74eam/project.git",
+        originDir,
+      );
+      const fake = createFakeSourceControlProvider({
+        kind: "gitcafe",
+        headBranchProbe: null,
+        prListOtherwise: [
+          {
+            number: 7,
+            title: "Feature",
+            url: "https://git.cafe/team/project/pulls/7",
+            baseRefName: "main",
+            headRefName: "feature",
+            isCrossRepository: false,
+            headRepositoryNameWithOwner: "team/project",
+            headRepositoryOwnerLogin: "team",
+          },
+        ],
+      });
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...fake.service,
+          repositoryNameFromRemoteUrl: (url) =>
+            decodeURIComponent(url.replace(/^https:\/\/git\.cafe\/(.+)\.git$/u, "$1")),
+        },
+      });
+
+      expect(yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature" })).toMatchObject({
+        number: 7,
+      });
+    }),
+  );
+
   it.effect(
     "status ignores unrelated fork PRs when the current branch tracks the same repository",
     () =>
@@ -3764,6 +3809,104 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(generated.commit.subject).toBe("a".repeat(71));
         expect(generated.toast.description).toBe("a".repeat(71));
       }),
+  );
+
+  it.effect(
+    "truncates toast descriptions and hook output without cutting a combining mark off its letter",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.mkdirSync(NodePath.join(repoDir, ".git", "hooks"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(repoDir, ".git", "hooks", "pre-commit"),
+          `#!/bin/sh\nprintf '%s\\n' '${"a".repeat(499)}e\u0301bbbb'\n`,
+          { mode: 0o755 },
+        );
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split mark\n");
+        const { manager } = yield* makeManager();
+        const events: GitActionProgressEvent[] = [];
+
+        const result = yield* runStackedAction(
+          manager,
+          {
+            cwd: repoDir,
+            action: "commit",
+            commitMessage: `${"a".repeat(68)}e\u0301bbbb`,
+          },
+          {
+            actionId: "action-mark-toast",
+            progressReporter: {
+              publish: (event) =>
+                Effect.sync(() => {
+                  events.push(event);
+                }),
+            },
+          },
+        );
+
+        expect(result.toast.description).toBe(`${"a".repeat(68)}...`);
+        const hookLines = events
+          .filter(
+            (event): event is Extract<GitActionProgressEvent, { kind: "hook_output" }> =>
+              event.kind === "hook_output",
+          )
+          .map((event) => event.text);
+        expect(hookLines).toContain("a".repeat(499));
+      }),
+  );
+
+  it.effect("truncates a typed commit subject and hook output without splitting a flag", () =>
+    Effect.gen(function* () {
+      const flag = "\uD83C\uDDEF\uD83C\uDDF5";
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      NodeFS.mkdirSync(NodePath.join(repoDir, ".git", "hooks"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(repoDir, ".git", "hooks", "pre-commit"),
+        `#!/bin/sh\nprintf '%s\\n' '${"a".repeat(498)}${flag}bbbb'\n`,
+        { mode: 0o755 },
+      );
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split flag\n");
+      const { manager } = yield* makeManager();
+      const events: GitActionProgressEvent[] = [];
+
+      const split = yield* runStackedAction(
+        manager,
+        {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: `${"a".repeat(67)}${flag}bbbb`,
+        },
+        {
+          actionId: "action-flag-toast",
+          progressReporter: {
+            publish: (event) =>
+              Effect.sync(() => {
+                events.push(event);
+              }),
+          },
+        },
+      );
+
+      expect(split.toast.description).toBe(`${"a".repeat(67)}...`);
+      const hookLines = events
+        .filter(
+          (event): event is Extract<GitActionProgressEvent, { kind: "hook_output" }> =>
+            event.kind === "hook_output",
+        )
+        .map((event) => event.text);
+      expect(hookLines).toContain("a".repeat(498));
+
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "whole flag\n");
+      const intact = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit",
+        commitMessage: `${"a".repeat(65)}${flag}bbbb`,
+      });
+
+      expect(intact.toast.description).toBe(`${"a".repeat(65)}${flag}...`);
+    }),
   );
 
   it.effect("lowercases a capitalized Conventional Commits description", () =>
@@ -4790,6 +4933,36 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             isCrossRepository: true,
             headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
             headRepositoryOwnerLogin: "pingdotgg",
+          },
+          headContext,
+        ),
+      ).toBe(true);
+    }),
+  );
+
+  it.effect("matches a same-repo PR when the remote URL still uses a renamed repository slug", () =>
+    Effect.sync(() => {
+      // origin is https://github.com/octo/old-name; GitHub lists the PR under the current name.
+      const headContext = {
+        headBranch: "feature/renamed",
+        headRepositoryNameWithOwner: "octo/old-name",
+        headRepositoryOwnerLogin: "octo",
+        isCrossRepository: false,
+      };
+
+      expect(
+        GitManager.matchesBranchHeadContext(
+          {
+            number: 169,
+            title: "Draft PR",
+            url: "https://github.com/octo/new-name/pull/169",
+            baseRefName: "main",
+            headRefName: "feature/renamed",
+            state: "open",
+            updatedAt: Option.none(),
+            isCrossRepository: false,
+            headRepositoryNameWithOwner: "octo/new-name",
+            headRepositoryOwnerLogin: "octo",
           },
           headContext,
         ),

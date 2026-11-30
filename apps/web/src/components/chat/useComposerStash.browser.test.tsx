@@ -157,7 +157,7 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
 function queuedEditInput(
   target: ReturnType<typeof DraftId.make>,
   promptRef: { current: string },
-  editingQueuedMessage: NonNullable<StashInput["editingQueuedMessage"]>,
+  editingQueuedMessage?: StashInput["editingQueuedMessage"],
 ): StashInput {
   const environmentId = EnvironmentId.make("stash-env");
   return {
@@ -185,7 +185,7 @@ function queuedEditInput(
     setComposerTrigger: vi.fn(),
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
-    editingQueuedMessage,
+    ...(editingQueuedMessage ? { editingQueuedMessage } : {}),
   };
 }
 
@@ -250,4 +250,32 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
   expect(usePromptStashStore.getState().entries).toEqual([]);
   expect(onMovedToStash).not.toHaveBeenCalled();
   expect(promptRef.current).toBe("Queued follow-up with a screenshot");
+});
+
+it("restores a stashed code fragment with its first-line indentation", async () => {
+  const target = DraftId.make("stash-leading-indent");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const original = '    if ready:\n        print("go")';
+  const promptRef = { current: original };
+  await using _screen = await render(<Harness input={queuedEditInput(target, promptRef)} />);
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([original]);
+  });
+  expect(promptRef.current).toBe("");
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  expect(promptRef.current).toBe(original);
 });
