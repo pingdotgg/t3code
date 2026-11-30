@@ -440,8 +440,9 @@ export type IssueListResult = typeof IssueListResult.Type;
 const IssueTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(1024));
 // Not trimmed: a body is markdown, where leading spaces open a code block. The bound keeps
 // oversized payloads off the wire; the service rejects a comment that is only whitespace.
-const IssueBody = Schema.String.check(Schema.isMaxLength(65_536));
-const CommentBody = Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(65_536));
+export const ISSUE_BODY_MAX_LENGTH = 65_536;
+const IssueBody = Schema.String.check(Schema.isMaxLength(ISSUE_BODY_MAX_LENGTH));
+const CommentBody = IssueBody.check(Schema.isNonEmpty());
 
 export const IssueCreateInput = Schema.Struct({
   ...IssueScopeRef.fields,

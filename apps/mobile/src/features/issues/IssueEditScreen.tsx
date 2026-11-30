@@ -8,7 +8,7 @@ import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestSheetContent } from "../pull-requests/PullRequestSheetContent";
-import { IssueRichTextEditor } from "./IssueRichTextEditor";
+import { IssueRichTextEditor, type IssueRichTextEditorHandle } from "./IssueRichTextEditor";
 import { issueTarget, type IssueParams } from "./issueParams";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
@@ -33,6 +33,8 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         : detail.bodyEditorHtml
     : null;
   const [draft, setDraft] = useState<string | null>(null);
+  const [richTooLong, setRichTooLong] = useState(false);
+  const richEditor = useRef<IssueRichTextEditorHandle>(null);
   const value = draft ?? original ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,8 +42,8 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
-  const save = async () => {
-    if (!allowed || unchanged || invalid || inFlight.current) return;
+  const save = async (body = value) => {
+    if (!allowed || original === null || body === original || invalid || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -50,7 +52,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         ...target,
         input: {
           ...target.input,
-          ...(isTitle ? { title: value.trim() } : { body: value }),
+          ...(isTitle ? { title: body.trim() } : { body }),
           ...(useRichText ? { bodyFormat: "html" as const } : {}),
         },
       }),
@@ -75,8 +77,11 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
           tone="contrast"
           label={busy ? gt`Saving…` : gt`Save`}
           loading={busy}
-          disabled={!allowed || unchanged || invalid || original === null}
-          onPress={() => void save()}
+          disabled={!allowed || unchanged || invalid || richTooLong || original === null}
+          onPress={() => {
+            if (useRichText) richEditor.current?.submit();
+            else void save();
+          }}
         />
       }
     >
@@ -86,8 +91,12 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
           label={gt("Issue description")}
           disabled={busy || !allowed}
           autofocus
-          onChange={setDraft}
-          onSubmit={() => void save()}
+          editorRef={richEditor}
+          onChange={(change) => {
+            setRichTooLong(change === null);
+            setDraft(change?.changed ? change.html : null);
+          }}
+          onSubmit={({ html }) => void save(html)}
         />
       ) : (
         <TextInput

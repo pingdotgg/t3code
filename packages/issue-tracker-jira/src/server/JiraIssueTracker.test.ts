@@ -170,8 +170,16 @@ describe("JiraIssueTracker", () => {
               content: [{ type: "media", attrs: { id: "media-one", type: "file" } }],
             },
             {
-              type: "mediaSingle",
-              content: [{ type: "media", attrs: { id: "media-two", type: "file" } }],
+              type: "blockquote",
+              content: [
+                paragraph("First quoted paragraph"),
+                paragraph("Second quoted paragraph"),
+                {
+                  type: "mediaSingle",
+                  content: [{ type: "media", attrs: { id: "media-two", type: "file" } }],
+                },
+                paragraph("Still quoting"),
+              ],
             },
           ],
         },
@@ -222,7 +230,9 @@ describe("JiraIssueTracker", () => {
         internal: true,
         richBody: [
           { kind: "image", attachmentId: "11", alt: "First" },
+          { kind: "markdown", text: "> First quoted paragraph\n>\n> Second quoted paragraph" },
           { kind: "image", attachmentId: "12", alt: "Second" },
+          { kind: "markdown", text: "> Still quoting" },
         ],
       });
       expect(yield* api.getImage!({ ...ref, attachmentId: "11" })).toBeNull();
