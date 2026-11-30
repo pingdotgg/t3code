@@ -66,6 +66,13 @@ describe("projectMonogram", () => {
     expect(projectMonogram("AI助手")).toBe("A手");
   });
 
+  it("keeps Malayalam conjuncts intact but leaves chillu sequences alone", () => {
+    expect(projectMonogram("പ്രോജക്റ്റ്")).toBe("പ്രോക്റ്റ്");
+    expect(projectMonogram("ക്ഷേമം")).toBe("ക്ഷേമം");
+    expect(projectMonogram("ഓർമ")).toBe("ഓമ");
+    expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
+  });
+
   it("falls back when the name has no letters or digits", () => {
     expect(projectMonogram("")).toBe("PR");
     expect(projectMonogram("—")).toBe("PR");
