@@ -1188,6 +1188,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ).pipe(Effect.ignore);
   });
 
+  /** A step in flight cannot be interrupted, so the agent it waits on is stopped instead. */
   const stopSteps = Effect.fn("WorkflowEngine.stopSteps")(function* (
     runId: string,
     expired: boolean,
@@ -1257,7 +1258,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const engine = byTag.get(row.engine_tag);
       cancelling.add(runId);
       const cancelled = yield* Effect.gen(function* () {
-        // The run's outcome and parent notification must survive an interrupted request.
+        // Ended first, so nothing the run still does can be recorded as its outcome. A run that
+        // finished in the meantime keeps its own ending, and its cleanup is its own. Not cut off
+        // midway: the engine would go on with a cancelled run, or its parent wait forever.
         const endedNow = yield* Effect.uninterruptible(
           Effect.gen(function* () {
             if (!(yield* store.runEnded(runId, "cancelled", reason ?? null, null))) return false;
@@ -1277,13 +1280,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         (child) => Effect.ignore(cancel(child.run_id, reason)),
         { discard: true },
       );
-      // Cleanup can outlive the caller, and the sweep finishes one that is cut short.
+      // Waited for briefly, so the caller usually hears of a run that is cleaned up. A cleanup
+      // can take minutes; it goes on by itself, and the sweep finishes one that is cut short.
       const cleanup = yield* Effect.forkIn(endCancelled({ ...row, detail: reason ?? null }), scope);
       yield* Fiber.join(cleanup).pipe(Effect.timeoutOption(CANCEL_WAITS));
     },
   );
 
-  // Slow peers must not hold up schedules, watches, or cleanup for other runs.
+  // With nothing registered there is nothing to resume, end or start: only history to read.
+  // Stops run in a loop of their own, so a slow peer does not hold up the rest of the sweep.
   if (registered.length > 0) {
     for (const work of [sweep, recoverCancels]) {
       yield* work.pipe(
