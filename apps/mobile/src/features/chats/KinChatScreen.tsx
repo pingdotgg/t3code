@@ -1698,7 +1698,8 @@ function KinChatFeed(props: {
         ref={composerRef}
         mentionable={props.mentionable}
         stop={
-          onStop === null
+          // Offline a Stop can't reach the host, and the working state may be stale.
+          onStop === null || !props.connected
             ? null
             : {
                 presence: props.presence,

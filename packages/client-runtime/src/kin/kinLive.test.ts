@@ -187,11 +187,15 @@ describe("kinComposerAction", () => {
         { agentId: finance, wakeupId: "w2" },
       ],
       stopping: false,
+      several: true,
     });
+    // One already stopping: the other is still asked for by name, never stopped by a bare tap.
     expect(action(two, group, false, new Map([["w1", "stopping"]]))).toMatchObject({
       targets: [{ agentId: finance }],
       stopping: false,
+      several: true,
     });
+    expect(action([presence()], group)).toMatchObject({ several: false });
     expect(
       action(
         two,
@@ -202,7 +206,7 @@ describe("kinComposerAction", () => {
           ["w2", "stopping"],
         ]),
       ),
-    ).toEqual({ kind: "stop", targets: [], stopping: true });
+    ).toEqual({ kind: "stop", targets: [], stopping: true, several: true });
     expect(action(two, group, false, new Map([["w1", "failed"]]))).toMatchObject({
       targets: [{ agentId: ada }, { agentId: finance }],
     });

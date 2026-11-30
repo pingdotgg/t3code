@@ -572,7 +572,8 @@ const NO_PRESS = () => {};
 
 /**
  * The composer's Stop, the thread composer's red button: one agent stops at once, several open a
- * menu of each and Stop all. While every run is stopping it greys out, so a second tap does nothing.
+ * menu of each still running (and Stop all), so a second tap never stops another agent unasked.
+ * While every run is stopping it greys out, so a second tap does nothing.
  */
 function KinComposerStop(props: {
   readonly size: "regular" | "large";
@@ -593,7 +594,7 @@ function KinComposerStop(props: {
         onPress={NO_PRESS}
       />
     );
-  if (targets.length === 1)
+  if (!props.action.several)
     return (
       <ComposerActionButton
         size={props.size}
@@ -618,7 +619,9 @@ function KinComposerStop(props: {
           title: KIN_CHAT_COPY.stopAgent(name(target.agentId)),
           attributes: { destructive: true },
         })),
-        { id: STOP_ALL, title: KIN_CHAT_COPY.stopAll, attributes: { destructive: true } },
+        ...(targets.length > 1
+          ? [{ id: STOP_ALL, title: KIN_CHAT_COPY.stopAll, attributes: { destructive: true } }]
+          : []),
       ]}
       onPressAction={({ nativeEvent }) => {
         for (const target of targets)

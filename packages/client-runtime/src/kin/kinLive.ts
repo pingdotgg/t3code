@@ -635,7 +635,8 @@ export interface KinStopTarget {
 /**
  * The composer's action button, by the thread composer's rule: Stop while an agent here is working
  * that this person may stop and nothing is typed or attached; anything in the box makes it Send.
- * `targets` are the runs not already stopping, in start order; `stopping` when every one is.
+ * `targets` are the runs not already stopping, in start order; `stopping` when every one is;
+ * `several` while more than one run here can be stopped, stopping or not, so a tap asks which.
  */
 export function kinComposerAction(input: {
   readonly presence: ReadonlyArray<KinPresence>;
@@ -648,6 +649,7 @@ export function kinComposerAction(input: {
       readonly kind: "stop";
       readonly targets: ReadonlyArray<KinStopTarget>;
       readonly stopping: boolean;
+      readonly several: boolean;
     } {
   if (input.hasContent) return { kind: "send" };
   const stoppable = input.presence
@@ -661,5 +663,10 @@ export function kinComposerAction(input: {
   const targets = stoppable
     .filter((entry) => input.stops.get(entry.wakeupId) !== "stopping")
     .map(({ agentId, wakeupId }) => ({ agentId, wakeupId }));
-  return { kind: "stop", targets, stopping: targets.length === 0 };
+  return {
+    kind: "stop",
+    targets,
+    stopping: targets.length === 0,
+    several: stoppable.length > 1,
+  };
 }
