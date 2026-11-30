@@ -45,12 +45,12 @@ case "${1:-}" in
     tar -xJf "$temporary/node.tar.xz" --strip-components=1 -C /usr/local
     # Match MeGPT's env-lib.sh CPU selection, npm archive pins, and bunx alias.
     target=bun-linux-x64
-    checksum=efd069d474e6addceede0dc9c0981b4421cf35ceb3348e4b83462053a177281f
+    checksum=0c72edca57b0cbf0a07a242daf0ea8ea96711827f042b80a1c383ce1cc51c771
     if ! grep -qs avx2 /proc/cpuinfo; then
       target=bun-linux-x64-baseline
-      checksum=1a81395cfbd4c36573ef9b2d51da5231b63b2d0ad0e2a8ed2b075dada0de6dfb
+      checksum=c18ff4130882eaa8209f0b3e66a202abd1e07a137f38a254d0b7431bc6a03827
     fi
-    download "https://registry.npmjs.org/@oven/$target/-/$target-1.4.3.tgz" \
+    download "https://registry.npmjs.org/@oven/$target/-/$target-1.4.5.tgz" \
       "$temporary/bun.tgz" "$checksum"
     tar -xzf "$temporary/bun.tgz" -C "$temporary" package/bin/bun
     install -m 755 "$temporary/package/bin/bun" /usr/local/bin/bun
@@ -58,7 +58,7 @@ case "${1:-}" in
     ln -sfn /usr/local/bin/bun /home/user/.bun/bin/bun
     ln -sfn bun /home/user/.bun/bin/bunx
     test "$(node --version)" = v24.21.0
-    test "$(bun --version)" = 1.4.3
+    test "$(bun --version)" = 1.4.5
     ;;
   tools)
     test "$HOME" = /home/user
@@ -130,7 +130,7 @@ case "${1:-}" in
       command -v "$tool"
     done
     test "$(node --version)" = v24.21.0
-    test "$(bun --version)" = 1.4.3
+    test "$(bun --version)" = 1.4.5
     codex --version
     claude --version
     agent --version
