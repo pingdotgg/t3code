@@ -1961,24 +1961,43 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       let { cursor, output } = snapshot;
       let jumpedToTail = false;
-      // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
-      for (let page = 0; page < (settled ? 5 : 4); page++) {
-        const { data } = yield* client.shell.output({
+      const readPage = (cursor: number, limit: number) =>
+        client.shell.output({
           id: Shell.ID.make(id),
           location: { directory: snapshot.directory },
           cursor,
-          limit: 65536,
+          limit,
         });
+      // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
+      for (let page = 0; page < (settled ? 5 : 4); page++) {
+        const { data } = yield* readPage(cursor, 65536);
         let pageOutput = data.output;
-        if (jumpedToTail) {
-          // Independent UTF-8 decoding expands each stray continuation byte into a
-          // three-byte replacement character. A split at the page end can add up to two bytes.
-          const endExpansion = data.cursor < data.size && pageOutput.endsWith("\uFFFD") ? 2 : 0;
-          const extraBytes = Buffer.byteLength(pageOutput) - (data.cursor - cursor) - endExpansion;
-          const leadingReplacements = pageOutput.match(/^\uFFFD{1,3}/u)?.[0].length ?? 0;
-          pageOutput = pageOutput.slice(
-            Math.max(0, Math.min(Math.floor(extraBytes / 2), leadingReplacements)),
-          );
+        if (jumpedToTail && pageOutput.startsWith("\uFFFD")) {
+          // Include enough preceding bytes to decode any character crossing the jump.
+          // Decoding the same prefix alone tells us where to cut the overlapping text.
+          const contextStart = Math.max(0, cursor - 3);
+          const context = yield* Effect.all([
+            readPage(contextStart, cursor - contextStart),
+            readPage(contextStart, data.cursor - contextStart),
+          ]).pipe(Effect.option);
+          if (Option.isSome(context)) {
+            const [{ data: prefix }, { data: overlap }] = context.value;
+            const cut = prefix.output.length;
+            const aligned = overlap.output.slice(
+              splitsSurrogatePair(overlap.output, cut) ? cut + 1 : cut,
+            );
+            const removed = pageOutput.length - aligned.length;
+            if (
+              prefix.cursor === cursor &&
+              overlap.cursor === data.cursor &&
+              removed > 0 &&
+              removed <= 3 &&
+              pageOutput.startsWith("\uFFFD".repeat(removed)) &&
+              pageOutput.slice(removed) === aligned
+            ) {
+              pageOutput = aligned;
+            }
+          }
         }
         jumpedToTail = false;
         output += pageOutput;

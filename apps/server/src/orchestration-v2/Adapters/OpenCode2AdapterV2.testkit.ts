@@ -154,6 +154,7 @@ const replayHttpClient = (
   replayGate: ProviderReplayGate | undefined,
   onPrompt: ((input: unknown) => void) | undefined,
   beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
+  shellLog: ShellLogFixture | undefined,
 ) =>
   HttpClient.make((request, url) =>
     Effect.tryPromise({
@@ -166,6 +167,30 @@ const replayHttpClient = (
             ? new TextDecoder().decode(request.body.body)
             : undefined;
         const query = UrlParams.toRecord(UrlParams.fromInput(url.searchParams));
+        if (
+          shellLog &&
+          request.method === "GET" &&
+          url.pathname.startsWith("/api/shell/") &&
+          url.pathname.endsWith("/output") &&
+          Number(query.cursor) === shellLog.start
+        ) {
+          const { start, bytes } = shellLog;
+          const cursor = Math.min(bytes.length, start + Number(query.limit));
+          return new Response(
+            encodeJson({
+              location: { directory: query["location[directory]"] },
+              data: {
+                output: bytes.subarray(start, cursor).toString("utf8"),
+                cursor,
+                size: bytes.length,
+                truncated: false,
+              },
+            }),
+            {
+              headers: { "content-type": "application/json" },
+            },
+          );
+        }
         const operation = operationOf(
           request.method,
           url.pathname,
@@ -218,12 +243,15 @@ const replayHttpClient = (
     ),
   );
 
+type ShellLogFixture = { readonly start: number; readonly bytes: Buffer };
+
 export const replayServer = (
   transcript: ProviderReplayTranscript,
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly shellLog?: ShellLogFixture;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -245,6 +273,7 @@ export const replayServer = (
           options?.replayGate,
           options?.onPrompt,
           options?.beforeResponse,
+          options?.shellLog,
         ),
       ),
     );
@@ -281,6 +310,7 @@ const makeReplayAdapter = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly shellLog?: ShellLogFixture;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -336,6 +366,7 @@ export const openCode2ReplayRuntime = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly shellLog?: ShellLogFixture;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;
     readonly borrowers?: { current: number };
