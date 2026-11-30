@@ -1,5 +1,5 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -2507,81 +2507,233 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
   );
 });
 
-it.effect("finds the fj login for a project whose identity still names its SSH alias host", () => {
-  const commands: string[] = [];
-  const requests: string[] = [];
-  return Effect.gen(function* () {
-    const cli = yield* ForgejoCli.make;
-    // An identity resolved before fj had a login keys issues by the alias hostname, without
-    // the port that fj's alias carries.
-    const result = yield* cli
-      .api({
-        cwd: "/repo",
-        repository: "owner/repo",
-        host: "alias.example",
-        path: "repos/owner/repo/issues",
-      })
-      .pipe(Effect.exit);
-    assert.deepStrictEqual(commands, ["git", "fj"]);
-    assert.isTrue(Exit.isSuccess(result));
-    assert.deepStrictEqual(requests, ["https://forge.example.com/api/v1/repos/owner/repo/issues"]);
-  }).pipe(
-    Effect.provideService(
-      FileSystem.FileSystem,
-      FileSystem.makeNoop({
-        exists: () => Effect.succeed(true),
-        readFileString: () =>
-          Effect.succeed(
-            encodeJson({
-              hosts: { "forge.example.com": { type: "Application", token: "test-token" } },
-              aliases: { "alias.example:2222": "forge.example.com" },
-            }),
-          ),
-      }),
-    ),
-    Effect.provideService(
-      HttpClient.HttpClient,
-      HttpClient.make((request) => {
-        requests.push(request.url);
-        assert.strictEqual(request.headers.authorization, "token test-token");
-        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("[]")));
-      }),
-    ),
-    Effect.provide(
-      TestSourceControlHost.layer({
-        process: {
-          run: (input) => {
-            commands.push(input.command);
-            if (input.command === "git") {
-              assert.deepStrictEqual(input.args, ["remote", "-v"]);
-              return Effect.succeed(
-                processOutput(
-                  "origin\tssh://git@alias.example:2222/owner/repo.git (fetch)\norigin\tssh://git@alias.example:2222/owner/repo.git (push)",
+describe("a project whose identity still names its SSH alias host", () => {
+  // An identity resolved before fj had a login keys issues by the alias hostname, without
+  // the port that fj's alias carries.
+  const origin = "origin\tssh://git@alias.example:2222/owner/repo.git";
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly remotes: string;
+    readonly fjHosts?: ReadonlyArray<string>;
+    readonly aliases: Record<string, string>;
+    readonly gtAccounts?: string;
+    readonly gtIsGraphite?: boolean;
+    readonly fjMissing?: boolean;
+    readonly repository?: string;
+    readonly path?: string;
+    readonly commands: ReadonlyArray<string>;
+    readonly request?: string;
+    readonly error?: string;
+  }> = [
+    {
+      name: "uses the fj login aliased to its SSH remote",
+      remotes: `${origin} (fetch)\n${origin} (push)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      commands: ["git", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
+    },
+    {
+      name: "finds the alias beside another SSH port on the same host",
+      remotes: `${origin} (fetch)\nmirror\tssh://git@alias.example:22/owner/repo.git (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      commands: ["git", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
+    },
+    {
+      name: "keeps a gt login on the requested host ahead of the fj alias",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtAccounts: JSON.stringify([{ host: "https://alias.example", user: "me", active: true }]),
+      commands: ["git", "gt", "gt"],
+    },
+    {
+      name: "refuses the fj alias when several gt logins are on the requested host",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtAccounts: JSON.stringify([
+        { host: "https://alias.example", user: "me", active: false },
+        { host: "https://alias.example", user: "bot", active: false },
+      ]),
+      commands: ["git", "gt"],
+    },
+    {
+      name: "uses the fj alias when gt is another program",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtIsGraphite: true,
+      commands: ["git", "gt", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
+    },
+    {
+      name: "ignores an fj login on the same host that has no alias for the SSH remote",
+      remotes: `${origin} (fetch)`,
+      fjHosts: ["alias.example:3000"],
+      aliases: {},
+      commands: ["git", "gt"],
+    },
+    {
+      name: "ignores an alias that only another repository's remote reaches",
+      remotes: `origin\tssh://git@alias.example:2200/owner/repo.git (fetch)\nupstream\tssh://git@alias.example:2222/other/repo.git (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      commands: ["git", "gt"],
+    },
+    {
+      name: "keeps the alias when another repository's remote maps elsewhere",
+      remotes: `${origin} (fetch)\nupstream\tssh://git@alias.example:2200/other/repo.git (fetch)`,
+      fjHosts: ["forge.example.com", "other.example.com"],
+      aliases: {
+        "alias.example:2222": "forge.example.com",
+        "alias.example:2200": "other.example.com",
+      },
+      commands: ["git", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
+    },
+    {
+      // The issue tracker asks who the viewer is with an empty scope.
+      name: "uses the alias for a lookup that names no repository",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      repository: "",
+      path: "user",
+      commands: ["git", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/user",
+    },
+    {
+      name: "uses the alias for another repository on the same host",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      repository: "other/thing",
+      commands: ["git", "gt", "fj"],
+      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
+    },
+    {
+      name: "refuses the alias when gt's account list is unreadable",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtAccounts: "not json",
+      commands: ["git", "gt"],
+      error: "could not read",
+    },
+    {
+      name: "keeps the install error when neither fj nor gt is installed",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      fjMissing: true,
+      commands: ["git", "gt", "fj"],
+      error: "Install Forgejo CLI",
+    },
+  ];
+
+  it.effect.each(cases)("$name", (testCase) => {
+    const commands: string[] = [];
+    const requests: string[] = [];
+    return Effect.gen(function* () {
+      const cli = yield* ForgejoCli.make;
+      const result = yield* cli
+        .api({
+          cwd: "/repo",
+          repository: testCase.repository ?? "owner/repo",
+          host: "alias.example",
+          path: testCase.path ?? "repos/owner/repo/issues",
+        })
+        .pipe(Effect.result);
+      assert.deepStrictEqual(commands, testCase.commands);
+      assert.deepStrictEqual(requests, testCase.request ? [testCase.request] : []);
+      // Rows that reach a server succeed; the rest are refused without a request.
+      assert.strictEqual(
+        result._tag === "Success",
+        testCase.error === undefined && testCase.commands.length > 2,
+      );
+      if (testCase.error !== undefined && result._tag === "Failure")
+        assert.include(result.failure.detail, testCase.error);
+    }).pipe(
+      Effect.provideService(
+        FileSystem.FileSystem,
+        FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          readFileString: () =>
+            Effect.succeed(
+              encodeJson({
+                hosts: Object.fromEntries(
+                  (testCase.fjHosts ?? ["forge.example.com"]).map((host) => [
+                    host,
+                    { type: "Application", token: "test-token" },
+                  ]),
                 ),
-              );
-            }
-            if (input.command === "fj") {
-              assert.deepStrictEqual(input.args, ["--host", "https://forge.example.com", "whoami"]);
-              return Effect.succeed(processOutput(""));
-            }
-            return Effect.fail(
-              new VcsProcessSpawnError({
-                operation: input.operation,
-                command: input.command,
-                cwd: input.cwd,
-                cause: PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "ChildProcess",
-                  method: "spawn",
-                  pathOrDescriptor: input.command,
-                }),
+                aliases: testCase.aliases,
               }),
-            );
+            ),
+        }),
+      ),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          requests.push(request.url);
+          assert.strictEqual(request.headers.authorization, "token test-token");
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(request.url.endsWith("/user") ? `{"login":"me"}` : "[]"),
+            ),
+          );
+        }),
+      ),
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) => {
+              commands.push(input.command);
+              if (input.command === "git") {
+                assert.deepStrictEqual(input.args, ["remote", "-v"]);
+                return Effect.succeed(processOutput(testCase.remotes));
+              }
+              if (input.command === "fj" && !testCase.fjMissing) {
+                assert.deepStrictEqual(input.args, [
+                  "--host",
+                  "https://forge.example.com",
+                  "whoami",
+                ]);
+                return Effect.succeed(processOutput(""));
+              }
+              if (input.command === "gt" && testCase.gtAccounts !== undefined) {
+                if (input.args[0] === "auth")
+                  return Effect.succeed(processOutput(testCase.gtAccounts));
+                assert.include(input.args, "https://alias.example/api/v1/repos/owner/repo/issues");
+                return Effect.succeed(processOutput("[]", { stderr: "HTTP/1.1 200 OK\n" }));
+              }
+              if (input.command === "gt" && testCase.gtIsGraphite) {
+                // Graphite's gt rejects both `auth status --json` and `version`.
+                return input.args[0] === "auth"
+                  ? Effect.succeed(processOutput("", { exitCode: ChildProcessSpawner.ExitCode(1) }))
+                  : Effect.fail(
+                      new VcsProcessExitError({
+                        operation: input.operation,
+                        command: input.command,
+                        cwd: input.cwd,
+                        exitCode: 1,
+                        detail: "Process exited with a non-zero status.",
+                      }),
+                    );
+              }
+              return Effect.fail(
+                new VcsProcessSpawnError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  cause: PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "ChildProcess",
+                    method: "spawn",
+                    pathOrDescriptor: input.command,
+                  }),
+                }),
+              );
+            },
           },
-        },
-      }),
-    ),
-  );
+        }),
+      ),
+    );
+  });
 });
 
 it.effect("loads later fj review pages when the server caps pages below the requested size", () => {

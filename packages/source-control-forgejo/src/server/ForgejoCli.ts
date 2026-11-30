@@ -462,6 +462,12 @@ export const make = Effect.gen(function* () {
           "The `gt` on this server's PATH is not the Gitea CLI. Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry.",
       });
     }
+    if (parseGtAccounts(accounts.stdout) === undefined)
+      return yield* new ForgejoCliError({
+        command: "gt",
+        cwd: input.cwd,
+        detail: "`gt auth status` printed accounts T3 Code could not read.",
+      });
     const logins = parseForgejoLogins(accounts.stdout);
     const remote = input.remoteUrl ? parseForgejoRemote(input.remoteUrl) : null;
     if (!remote?.ssh) return logins;
@@ -677,8 +683,9 @@ export const make = Effect.gen(function* () {
       referenceRemote ??
       (input.repository ? parseForgejoRemote(input.repository) : null) ??
       (input.context ? parseForgejoRemote(input.context.remoteUrl) : null);
-    // The checkout's one SSH server on the requested hostname, for a login fj aliases to it.
-    let aliasRemote: ReturnType<typeof parseForgejoRemote> = null;
+    // SSH servers the checkout reaches for this repository on the requested hostname, for a
+    // login fj aliases to one.
+    const aliasHosts = new Set<string>();
     if (!remote && (!input.repository || input.host)) {
       const result = yield* process
         .run({
@@ -714,14 +721,16 @@ export const make = Effect.gen(function* () {
           ),
         ];
         // An identity never refined to its web server names its SSH alias's bare hostname.
+        const host = input.host.toLowerCase();
         const sshRemotes = result.stdout.split("\n").flatMap((line) => {
           const url = /^\S+\s+(\S+)\s+\(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line.trim())?.[1];
           const parsed = url ? parseForgejoRemote(url) : null;
-          const host = input.host?.toLowerCase();
           return parsed?.ssh && (parsed.host === host || parsed.hostname === host) ? [parsed] : [];
         });
-        if (new Set(sshRemotes.map((ssh) => ssh.host)).size === 1)
-          aliasRemote = sshRemotes[0] ?? null;
+        // The repository's own remotes decide; another repository on the host uses them all.
+        const scope = input.repository?.toLowerCase().replace(/\.git$/, "");
+        const scoped = sshRemotes.filter((ssh) => ssh.path.toLowerCase() === scope);
+        for (const ssh of scoped.length > 0 ? scoped : sshRemotes) aliasHosts.add(ssh.host);
         const origins = [...new Set(matchingUrls.map((url) => new URL(url).origin))];
         remoteUrl =
           matchingUrls.length === 1
@@ -761,21 +770,22 @@ export const make = Effect.gen(function* () {
     });
     const requestedHost = input.host ?? input.context?.requestedHost;
     const matchHostOnly = hostOnly || (!!input.host && !remote?.path);
-    const matchRemote = (
-      logins: ReturnType<typeof parseForgejoLogins>,
-      target: NonNullable<typeof remote>,
-    ) =>
-      matchForgejoLogin(logins, target, target.ssh ? requestedHost : undefined, matchHostOnly) ??
-      (aliasRemote ? matchForgejoLogin(logins, aliasRemote) : undefined);
     const selectLogin = (logins: ReturnType<typeof parseForgejoLogins>) =>
       remote
-        ? matchRemote(logins, remote)
+        ? matchForgejoLogin(logins, remote, remote.ssh ? requestedHost : undefined, matchHostOnly)
         : new Set(logins.map((item) => item.url)).size === 1
           ? (logins.find((item) => item.default === "true") ?? logins[0])
           : undefined;
     let login = selectLogin(fjLogins);
     let command: "fj" | "gt" = "fj";
-    if (!login && fjLogins.some((item) => !remote || matchRemote([item], remote))) {
+    if (
+      !login &&
+      fjLogins.some(
+        (item) =>
+          !remote ||
+          matchForgejoLogin([item], remote, remote.ssh ? requestedHost : undefined, matchHostOnly),
+      )
+    ) {
       const available = yield* execute({ command: "fj", cwd: input.cwd, args: ["version"] }).pipe(
         Effect.result,
       );
@@ -796,13 +806,41 @@ export const make = Effect.gen(function* () {
       }
     }
     if (!login) {
+      // Only an fj login aliased to one of those SSH servers stands in for the requested host,
+      // and only when no gt login is on that host itself. A gt that is missing or another
+      // program of that name has no logins to weigh.
+      const aliased = fjLogins.filter(
+        (item) => item.ssh_host !== undefined && aliasHosts.has(item.ssh_host.toLowerCase()),
+      );
+      const aliasLogin =
+        new Set(aliased.map((item) => item.url)).size === 1 ? aliased[0] : undefined;
       command = "gt";
-      const gtLogins = yield* listLogins({
+      const gtResult = yield* listLogins({
         cwd: input.cwd,
         command: "gt",
         ...(remote?.ssh && remoteUrl ? { remoteUrl } : {}),
-      });
+      }).pipe(Effect.result);
+      if (
+        Result.isFailure(gtResult) &&
+        (aliasLogin === undefined ||
+          (gtResult.failure.reason !== "missing-cli" && gtResult.failure.reason !== "wrong-cli"))
+      )
+        return yield* gtResult.failure;
+      const gtLogins = Result.isSuccess(gtResult) ? gtResult.success : [];
       login = selectLogin(gtLogins);
+      const gtOnHost =
+        remote !== null &&
+        gtLogins.some((item) =>
+          matchForgejoLogin([item], remote, remote.ssh ? requestedHost : undefined, matchHostOnly),
+        );
+      if (!login && aliasLogin && !gtOnHost) {
+        const auth = yield* authenticateFj(input.cwd, aliasLogin).pipe(Effect.result);
+        if (Result.isSuccess(auth)) {
+          login = aliasLogin;
+          command = "fj";
+        } else if (auth.failure.reason !== "missing-cli") return yield* auth.failure;
+        else if (Result.isFailure(gtResult)) return yield* gtResult.failure;
+      }
       // Publishing a new repository names no server. One server answers for itself above;
       // with several, gt's default instance decides.
       if (!login && !remote && gtLogins.length > 0) {
