@@ -501,10 +501,14 @@ export interface PlaceRow {
   readonly state: "queued" | "returning";
 }
 
+// A definition reload can replace the workflow store while a caller still owns a stop.
+const stoppingTurnsByClient = new WeakMap<SqlClient.SqlClient, Set<string>>();
+
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.unbounded<string>();
-  const stoppingTurns = new Set<string>();
+  const stoppingTurns = stoppingTurnsByClient.get(sql) ?? new Set<string>();
+  stoppingTurnsByClient.set(sql, stoppingTurns);
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
