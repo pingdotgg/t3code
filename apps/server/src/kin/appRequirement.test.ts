@@ -5,9 +5,11 @@ import {
   AuthStandardClientScopes,
   type EnvironmentAuthorizationError,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -18,6 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import {
   gateFor,
+  gateKinFile,
   loadAppRequirement,
   recordClientBuild,
   TOO_OLD,
@@ -60,6 +63,34 @@ it("gates only a phone below the minimum, and nothing without one", () => {
   }
   assert.strictEqual(gateFor(undefined), "open");
 });
+
+it.effect("a gated phone gets no new URL for a Kin file, and other files are not Kin's", () =>
+  Effect.gen(function* () {
+    const kinFile = "kin-chat-0b7c4f2e-91d3-4a8b-b6f0-2c5e8d1a7f34-jpg";
+    const gated = atMinimum(3, { surface: "mobile", kinLevel: 2 });
+    for (const [connection, attachmentId, refused] of [
+      [gated, kinFile, true],
+      // Found by the same file name on a case-insensitive disk.
+      [gated, `./${kinFile.toUpperCase()}`, true],
+      [gated, "thread-1f6a-0b7c4f2e-91d3-4a8b-b6f0-2c5e8d1a7f34-png", false],
+      [atMinimum(3, { surface: "mobile", kinLevel: 3 }), kinFile, false],
+      [atMinimum(3, { surface: "web" }), kinFile, false],
+      [undefined, kinFile, false],
+    ] as const) {
+      const exit = yield* Effect.exit(
+        gateKinFile(connection, { _tag: "attachment", attachmentId }),
+      );
+      const label = JSON.stringify([connection?.client ?? null, attachmentId]);
+      if (!refused) {
+        assert.isTrue(Exit.isSuccess(exit), label);
+        continue;
+      }
+      assert.isTrue(Exit.isFailure(exit), label);
+      const refusal = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      assert.deepInclude(refusal, { _tag: "EnvironmentAuthorizationError", message: TOO_OLD });
+    }
+  }),
+);
 
 const session = {
   sessionId: AuthSessionId.make("phone-session"),

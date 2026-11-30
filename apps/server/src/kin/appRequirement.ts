@@ -3,6 +3,9 @@ import {
   KinAppRpcs,
   KinChatError,
   sessionGrantsScope,
+  authScopeRequiredResponse,
+  EnvironmentAuthorizationError,
+  type AssetResource,
   type ClientSurface,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -13,6 +16,7 @@ import * as Option from "effect/Option";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { isKinAttachmentId } from "../attachmentStore.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { KinIdentity } from "./chat/KinIdentity.ts";
 import * as ClientBuilds from "./clientBuilds.ts";
@@ -86,6 +90,20 @@ export const gateFor = (connection: KinAppConnection | undefined): "open" | "too
   const level = connection.client.kinLevel;
   return level === undefined || level < minimum ? "tooOld" : "open";
 };
+
+/** The refusal every Kin group, and a Kin file's URL, gives a gated phone. */
+export const tooOld = new EnvironmentAuthorizationError({
+  message: TOO_OLD,
+  ...authScopeRequiredResponse(AuthKinChatScope),
+});
+
+/** A gated phone gets no new URL for a Kin file either. Other files are not Kin's to gate. */
+export const gateKinFile = (connection: KinAppConnection | undefined, resource: AssetResource) =>
+  resource._tag === "attachment" &&
+  isKinAttachmentId(resource.attachmentId) &&
+  gateFor(connection) === "tooOld"
+    ? Effect.fail(tooOld)
+    : Effect.void;
 
 /** Answered to a gated phone too: `kin.app.requirement` tells it to update, `kin.orgs.list` finds its host. */
 export const NEVER_GATED: ReadonlySet<string> = new Set(["kin.app.requirement", "kin.orgs.list"]);

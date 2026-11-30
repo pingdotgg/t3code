@@ -26,7 +26,7 @@ import {
   gateFor,
   makeKinAppHandlers,
   NEVER_GATED,
-  TOO_OLD,
+  tooOld,
   type KinAppConnection,
 } from "./appRequirement.ts";
 import { KinIdentity } from "./chat/KinIdentity.ts";
@@ -62,7 +62,6 @@ const ownerOnly = refusal("Only the owner can do that.");
 const unavailable = refusal("Kin is unavailable.");
 // Says nothing of the payload's shape: who may not make the call never gets this far.
 const unreadable = refusal("Kin couldn't read that request.");
-const tooOld = refusal(TOO_OLD);
 
 /**
  * The socket's group with Kin's payloads passed through undecoded: the RPC server would turn a

@@ -1,6 +1,7 @@
 import { decodeKinAfterAccess, makeKinHandlers } from "./kin/rpcHandlers.ts";
 import { authorizeAttachmentReadOnHost } from "./kin/chat/attachmentAccess.ts";
 import {
+  gateKinFile,
   loadAppRequirement,
   recordClientBuild,
   type KinAppConnection,
@@ -3209,6 +3210,7 @@ export const layerWsRpc = (
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
             const path = yield* Path.Path;
+            yield* gateKinFile(kinApp, input.resource);
             if (input.resource._tag === "attachment")
               yield* authorizeAttachmentReadOnHost(currentSession, input.resource);
             if (
