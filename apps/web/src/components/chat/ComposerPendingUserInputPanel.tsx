@@ -186,7 +186,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   };
 
   const selectOptionFromShortcut = useEffectEvent(handleOptionSelection);
-  const addNoteFromShortcut = useEffectEvent(handleAddNote);
   const backgroundThread = use(BackgroundThreadContext);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a document keydown listener for digit shortcuts while a question is answerable
@@ -204,28 +203,18 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       ) {
         return;
       }
-      // Shift+digit adds a note where Shift changes the character; on AZERTY, Shift types the digit.
-      const noteDigit =
-        event.shiftKey && !/^[1-9]$/.test(event.key)
-          ? /^Digit([1-9])$/.exec(event.code)?.[1]
-          : undefined;
-      const digit = Number.parseInt(noteDigit ?? event.key, 10);
+      const digit = Number.parseInt(event.key, 10);
       if (Number.isNaN(digit) || digit < 1 || digit > 9) return;
-      if (noteDigit !== undefined && !offersNoteButton) return;
       const optionIndex = digit - 1;
       if (optionIndex >= activeQuestion.options.length) return;
       const option = activeQuestion.options[optionIndex];
       if (!option) return;
       event.preventDefault();
-      if (noteDigit !== undefined) {
-        addNoteFromShortcut(activeQuestion.id, option.value ?? option.label);
-        return;
-      }
       selectOptionFromShortcut(activeQuestion.id, option.value ?? option.label);
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [activeQuestion, backgroundThread, isCollapsed, offersNoteButton, responseDisabled]);
+  }, [activeQuestion, backgroundThread, isCollapsed, responseDisabled]);
 
   if (!activeQuestion) {
     return null;
@@ -404,11 +393,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         >
                           <MessageSquarePlusIcon className="size-3.5" />
                         </TooltipTrigger>
-                        <TooltipPopup side="top">
-                          {index < 9
-                            ? gt("Add a note · Shift+{key}", { key: index + 1 })
-                            : gt("Add a note")}
-                        </TooltipPopup>
+                        <TooltipPopup side="top">{gt("Add a note")}</TooltipPopup>
                       </Tooltip>
                     ) : null}
                     {option.preview ? (
