@@ -510,7 +510,7 @@
   "f5bf314f4bd18441": "Cet appareil attend une approbation sur l’hôte.",
   "94c2caab0a9d17a6": "L’environnement n’a pas pu autoriser la connexion.",
   "d084f7f88e5bf041": "{host} a été figé pendant {seconds} s",
-  "ca97b6934f016952": "Son processeur est surchargé (charge {load} sur {cpuCount} cœurs).",
+  "08b9f06856f3c309": "Son processeur est surchargé (charge {load} sur {cpuCount, plural, one {{cpuCount} cœur} other {{cpuCount} cœurs}}).",
   "93e37fedae7eaa5b": "T3 Code sur {host} était trop occupé pour répondre.",
   "5c5941732d5dfac6": "Les informations d’appairage ne sont pas valides.",
   "b8ca23ad7dda376e": "Cette adresse mène à {host}, une autre machine. Ajoutez-la plutôt comme environnement distinct.",
@@ -5859,5 +5859,9 @@
   "5aa50c97d1573919": "Impossible de lancer le clonage.",
   "38785e57e9d383b9": "Ajouter le projet et déplacer",
   "ebf7cdb4da8f6c59": "Aucun projet n’est disponible sur cette machine.",
-  "a0e0e2640219f1b0": "Choisir un projet"
+  "a0e0e2640219f1b0": "Choisir un projet",
+  "f8cfb0a4af931a49": "Favoris",
+  "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
 }
