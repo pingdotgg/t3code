@@ -7,11 +7,20 @@ export interface BaseRefChoice {
   readonly remote: VcsRef | null;
 }
 
-function remoteBranchName(ref: VcsRef): string {
+export function comparisonBranchRef(name: string | undefined, kind: "local" | "remote") {
+  if (name === undefined) return undefined;
+  if (kind === "local") {
+    // The server resolves slash-containing short names as remote refs first.
+    return name.includes("/") ? `refs/heads/${name}` : name;
+  }
+  return name.includes("/") && !name.startsWith("refs/") ? name : `refs/remotes/${name}`;
+}
+
+function remoteBranchName(ref: VcsRef): string | null {
   if (ref.remoteName && ref.name.startsWith(`${ref.remoteName}/`)) {
     return ref.name.slice(ref.remoteName.length + 1);
   }
-  return ref.name;
+  return null;
 }
 
 export function buildBaseRefChoices(

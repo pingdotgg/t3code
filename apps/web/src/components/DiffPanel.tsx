@@ -117,7 +117,11 @@ import { serverEnvironment } from "../state/server";
 import { reviewEnvironment } from "../state/review";
 import { filesystemEnvironment } from "../state/filesystem";
 import { vcsEnvironment } from "../state/vcs";
-import { buildBaseRefChoices, filterBaseRefChoices } from "../lib/baseRefChoices";
+import {
+  buildBaseRefChoices,
+  comparisonBranchRef,
+  filterBaseRefChoices,
+} from "../lib/baseRefChoices";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
 import { observeIntersection } from "~/lib/observeIntersection";
@@ -516,8 +520,7 @@ export default function DiffPanel({
     (gitRepository === null ? gitStatusQuery.data?.refName : null) ??
     "HEAD";
   const comparisonBaseRef =
-    selectedGitSource?.baseRef ??
-    selectedBaseRef ??
+    (selectedGitSource?.baseRef ?? selectedBaseRef)?.replace(/^refs\/(heads|remotes)\//, "") ??
     gt("Automatic", { $context: "compare against the default base ref" });
   const selectedCommitSubject =
     selectedCommitSha !== null && selectedGitSource?.headRef === selectedCommitSha
@@ -704,14 +707,20 @@ export default function DiffPanel({
     remoteBranchRefs.data?.refs ?? [],
   );
   const matchingBaseRefChoices = filterBaseRefChoices(baseRefChoices, baseRefQuery);
-  const valueForBaseRefChoice = (choice: (typeof baseRefChoices)[number]) =>
-    selectedBaseRef && selectedBaseRef === choice.remote?.name
-      ? selectedBaseRef
-      : (choice.local?.name ?? choice.remote?.name ?? choice.id);
+  const valueForBaseRefChoice = (choice: (typeof baseRefChoices)[number]) => {
+    const remoteRef = comparisonBranchRef(choice.remote?.name, "remote");
+    return selectedBaseRef === remoteRef
+      ? remoteRef
+      : (comparisonBranchRef(choice.local?.name, "local") ?? remoteRef ?? choice.id);
+  };
   const baseRefChoiceByItem = new Map(
     baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
   );
   const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoiceByItem.keys()];
+  const legacyLocalBaseRefChoice =
+    selectedBaseRef !== null && !baseRefChoiceByItem.has(selectedBaseRef)
+      ? baseRefChoices.find((choice) => choice.local?.name === selectedBaseRef)
+      : undefined;
   const filteredBaseRefItems = [
     ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
@@ -1342,7 +1351,11 @@ export default function DiffPanel({
             <Combobox
               items={baseRefItems}
               filteredItems={filteredBaseRefItems}
-              value={selectedBaseRef ?? AUTOMATIC_BASE_REF}
+              value={
+                legacyLocalBaseRefChoice
+                  ? valueForBaseRefChoice(legacyLocalBaseRefChoice)
+                  : (selectedBaseRef ?? AUTOMATIC_BASE_REF)
+              }
               onOpenChange={(open) => {
                 if (!open) setBaseRefQuery("");
               }}
@@ -1402,7 +1415,8 @@ export default function DiffPanel({
                     const choice = baseRefChoiceByItem.get(item);
                     if (!choice) return null;
                     const hasBoth = choice.local !== null && choice.remote !== null;
-                    const useRemote = choice.remote?.name === item;
+                    const remoteRef = comparisonBranchRef(choice.remote?.name, "remote");
+                    const useRemote = remoteRef === item;
                     return (
                       <ComboboxItem
                         key={choice.id}
@@ -1425,8 +1439,8 @@ export default function DiffPanel({
                                 className="[--thumb-size:--spacing(3)]"
                                 onCheckedChange={(checked) => {
                                   const nextRef = checked
-                                    ? choice.remote?.name
-                                    : choice.local?.name;
+                                    ? remoteRef
+                                    : comparisonBranchRef(choice.local?.name, "local");
                                   if (nextRef) selectBranchBaseRef(nextRef);
                                 }}
                               />
