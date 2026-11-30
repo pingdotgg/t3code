@@ -14,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { EgressRefused } from "../connections/EgressGuard.ts";
 import { DAY_MS, HOUR_MS } from "../durations.ts";
 import { typedRates } from "./companyProfile.ts";
+import { iso } from "./recordRows.ts";
 
 /**
  * The host's daily reference rates: the euro rates the ECB publishes each working day, fetched by
@@ -279,4 +280,40 @@ export const effectiveRate = Effect.fn("ReferenceRates.effectiveRate")(function*
 ) {
   const [found] = (yield* effectiveRates(orgId, home, [currency], day, monthEnded)).rates;
   return found;
+});
+
+/**
+ * What a company's profile shows of the reference rates: the newest day's rate into `home` for
+ * every other currency held, and how the host's fetch went. Nothing before the first try.
+ */
+export const referenceView = Effect.fn("ReferenceRates.view")(function* (home: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const [status] = yield* sql<{
+    lastDay: string | null;
+    lastSuccessAt: number | null;
+    failingSince: number | null;
+  }>`SELECT last_day AS "lastDay", last_success_at AS "lastSuccessAt",
+      failing_since AS "failingSince"
+    FROM kin_reference_rate_status WHERE source = ${SOURCE}`;
+  if (status === undefined) return {};
+  const rows = yield* sql<{ currency: string; day: string; other: string; home: string }>`
+    SELECT o.currency, o.day, o.per_eur AS other, h.per_eur AS home FROM kin_reference_rates o
+    JOIN kin_reference_rates h ON h.source = o.source AND h.day = o.day AND h.currency = ${home}
+    WHERE o.source = ${SOURCE} AND o.currency <> ${home} AND o.day = (
+      SELECT MAX(day) FROM kin_reference_rates WHERE source = ${SOURCE} AND currency = ${home})
+    ORDER BY o.currency`;
+  const referenceRates = rows.flatMap((row) => {
+    const rate = crossRate(row.home, row.other);
+    return rate === undefined
+      ? []
+      : [{ currency: row.currency, rate, day: row.day, source: SOURCE } as const];
+  });
+  return {
+    ...(referenceRates.length === 0 ? {} : { referenceRates }),
+    rateFetch: {
+      lastDay: status.lastDay,
+      lastSuccessAt: status.lastSuccessAt === null ? null : iso(status.lastSuccessAt),
+      failingSince: status.failingSince === null ? null : iso(status.failingSince),
+    },
+  };
 });

@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as EgressGuard from "../connections/EgressGuard.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
+import { readProfile } from "./companyProfile.ts";
 import * as ReferenceRates from "./referenceRates.ts";
 
 // Invented companies, people, amounts and rates only; no request leaves this test.
@@ -140,6 +141,16 @@ describe("reference rates", () => {
       const server = fakeServer(() => new Response("unavailable", { status: 500 }));
       yield* withTimer(server, (logged) => logged(FAILED));
       assert.strictEqual(server.requests.length, 1);
+      const profile = yield* readProfile(orgId);
+      assert.deepStrictEqual(profile.referenceRates, [
+        { currency: "EUR", rate: "90.5", day: YESTERDAY, source: "ECB" },
+        { currency: "USD", rate: "86.190476", day: YESTERDAY, source: "ECB" },
+      ]);
+      assert.deepStrictEqual(profile.rateFetch, {
+        lastDay: YESTERDAY,
+        lastSuccessAt: "2026-11-25T15:10:00.000Z",
+        failingSince: "2026-11-26T15:30:00.000Z",
+      });
       assert.strictEqual((yield* status)?.lastError, "http");
       assert.deepStrictEqual(
         yield* ReferenceRates.effectiveRate(orgId, "USD", "INR", "2026-11-26"),
@@ -165,6 +176,13 @@ describe("reference rates", () => {
       assert.deepStrictEqual(yield* status, {
         lastError: "refused",
         failingSince: AFTER_PUBLICATION,
+      });
+      const profile = yield* readProfile(orgId);
+      assert.notProperty(profile, "referenceRates");
+      assert.deepStrictEqual(profile.rateFetch, {
+        lastDay: null,
+        lastSuccessAt: null,
+        failingSince: "2026-11-26T15:30:00.000Z",
       });
     }).pipe(Effect.provide(layer)),
   );
@@ -205,6 +223,7 @@ describe("reference rates", () => {
       "effectiveRate",
       "effectiveRates",
       "layer",
+      "referenceView",
     ]);
   });
 
@@ -246,6 +265,10 @@ describe("reference rates", () => {
           { currency: "ZZZ", per_eur: "4.5600" },
         ],
       );
+      assert.deepStrictEqual((yield* readProfile(orgId)).referenceRates, [
+        { currency: "EUR", rate: "91.2", day: "2026-11-26", source: "ECB" },
+        { currency: "ZZZ", rate: "20", day: "2026-11-26", source: "ECB" },
+      ]);
       assert.deepStrictEqual(
         yield* ReferenceRates.effectiveRate(orgId, "ZZZ", "INR", "2026-11-26"),
         { currency: "ZZZ", rate: "20", asOf: "2026-11-26", basis: "reference" },

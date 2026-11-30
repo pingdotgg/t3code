@@ -615,9 +615,34 @@ const KinCompanyProfileFields = {
 };
 export const KinCompanyProfileData = Schema.Struct(KinCompanyProfileFields);
 export type KinCompanyProfileData = typeof KinCompanyProfileData.Type;
+/**
+ * A published rate as an estimate uses it: `rate` units of the home currency for one unit of
+ * `currency`, worked out from the euro rates the source published for `day`.
+ */
+export const KinReferenceRate = Schema.Struct({
+  currency: KinCurrency,
+  rate: KinCurrencyRate.fields.rate,
+  day: KinDay,
+  source: Schema.Literal("ECB"),
+});
+export type KinReferenceRate = typeof KinReferenceRate.Type;
+/** How the host's daily fetch of reference rates went: the newest day it holds, and any failing. */
+export const KinRateFetch = Schema.Struct({
+  lastDay: Schema.NullOr(KinDay),
+  lastSuccessAt: Schema.NullOr(IsoDateTime),
+  failingSince: Schema.NullOr(IsoDateTime),
+});
+export type KinRateFetch = typeof KinRateFetch.Type;
 /** The company's legal and bank details: sensitive, the owner's, read by agents only in his turns. */
 export const KinCompanyProfile = Schema.Struct({
   ...KinCompanyProfileFields,
+  /**
+   * The newest reference rates into the home currency, one per other currency the source
+   * publishes. Absent while `autoRates` is off or none is held for the home currency.
+   */
+  referenceRates: Schema.optional(Schema.Array(KinReferenceRate)),
+  /** Absent while `autoRates` is off or before the host first tried to fetch rates. */
+  rateFetch: Schema.optional(KinRateFetch),
   rev: NonNegativeInt,
   updatedAt: Schema.NullOr(IsoDateTime),
 });
@@ -677,6 +702,7 @@ export const KinCompanyProfileSetInput = Schema.Struct({
   homeCurrency: Schema.optional(KinCurrency),
   /** Replaces every rate; send the list without one to remove it. */
   rates: Schema.optional(KinCurrencyRates),
+  autoRates: Schema.optional(Schema.Boolean),
   /** A new country also brings its currency, year and tax for any of those not sent with it. */
   country: Schema.optional(Schema.NullOr(KinCountryCode)),
   financialYearStartMonth: Schema.optional(KinMonthNumber),
