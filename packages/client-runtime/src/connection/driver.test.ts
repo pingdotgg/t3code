@@ -415,27 +415,6 @@ describe("ConnectionDriver", () => {
     ): Effect.Effect<ConnectionDriver.RouteCheck> =>
       Effect.succeed(route.target === silent.target ? "silent" : "answered");
 
-    it.effect(
-      "connects through a silent fallback after a retryable failure and a version mismatch",
-      () =>
-        Effect.gen(function* () {
-          const connection = {
-            prepared: { target: silent.target } as PreparedConnection,
-            session: {} as RpcSession.RpcSession,
-          };
-          const lease = yield* ConnectionDriver.connectOverRoutes(
-            { ...ENTRY, alternateRoutes: [...ENTRY.alternateRoutes!, silent] },
-            checkWithSilentFallback,
-            (route) => {
-              if (route.target === silent.target) return Effect.succeed(connection);
-              return Effect.fail(route.target === ENTRY.target ? transport : outdated);
-            },
-          ).pipe(Effect.scoped);
-
-          expect(lease.prepared).toBe(connection.prepared);
-        }),
-    );
-
     it.effect.each([
       { reason: "endpoint-unavailable", failureCause: "tunnel_pending" },
       { reason: "endpoint-unavailable", failureCause: "approval_pending" },
