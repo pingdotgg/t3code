@@ -1,5 +1,5 @@
 import { kinAccessAtom } from "@t3tools/client-runtime/kin/kinAccess";
-import { kinFailureText, KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
+import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -32,7 +32,6 @@ import { ErrorBanner } from "../../../components/ui/ErrorBanner";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { ListSection } from "../../../components/ui/ListSection";
-import { Notice } from "../../../components/ui/Notice";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
@@ -50,6 +49,7 @@ import {
 } from "./kinConnectionTarget";
 import { KinWorkToggleRow } from "../components/KinWorkPieces";
 import { KinMailRulesSection } from "./KinMailRules";
+import { KinLoadFailed } from "../components/KinLoadFailed";
 
 /** One connection as its record: how it stands, its tools inline, recent use, and its controls. */
 export function KinConnectionScreen({ route }: StaticScreenProps<KinConnectionParams>) {
@@ -112,11 +112,12 @@ function ConnectionRecord(props: {
         <AppBar title={COPY.title} onBack={() => navigation.goBack()} />
         <ScreenContent surface="screen">
           <View className="p-4">
+            {/* A removed one says it is gone, with no Retry; Back is the list. */}
             {AsyncResult.isFailure(result) ? (
-              <Notice
-                tone="danger"
-                message="Couldn't load this connection"
-                action={{ label: KIN_RETRY, onPress: reload }}
+              <KinLoadFailed
+                title="Couldn't load this connection"
+                cause={result}
+                onRetry={reload}
               />
             ) : (
               <AppActivityIndicator />
