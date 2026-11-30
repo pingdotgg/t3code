@@ -1048,3 +1048,27 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("a write burst notifies the checkpoint worker per 50 ms window, not per statement", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-notify-" });
+    const filename = path.join(directory, "state.sqlite");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* sql`CREATE TABLE events(n INTEGER NOT NULL)`;
+      using notifications = vi.spyOn(checkpointWorkers.at(-1)!, "postMessage");
+      for (let transaction = 0; transaction < 188; transaction++) {
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            for (let row = 0; row < 16; row++) yield* sql`INSERT INTO events VALUES (${row})`;
+          }),
+        );
+      }
+      // 3,376 statements; one notification per 50 ms stays far below this unless the burst takes 5 s.
+      assert.isBelow(notifications.mock.calls.length, 100);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
