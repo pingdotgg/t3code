@@ -90,7 +90,7 @@ import {
   lastContacts,
   lastProjectDone,
   quietFor,
-  touchesOf,
+  touchesCounted,
 } from "./touches.ts";
 import { WEEK_MS } from "../durations.ts";
 import { ownerLevelSql } from "../people/KinAccess.ts";
@@ -1024,6 +1024,7 @@ export const partyPage = Effect.fn("KinCrm.partyPage")(function* (
       return from === undefined ? record : { ...record, from };
     }),
   });
+  const log = yield* touchesCounted(orgId, row.recordId, now, TOUCHES_SHOWN, viewer);
   const contract = yield* contractOf(orgId, row.recordId, viewer, now);
   const credit = yield* usableCredits(orgId, row.recordId, viewer);
   return {
@@ -1037,7 +1038,8 @@ export const partyPage = Effect.fn("KinCrm.partyPage")(function* (
     ...more("projectsTotal", projectRows.length, projectRows[0]?.matching ?? 0),
     weOwe: withFrom(weOwe),
     theyOwe: withFrom(theyOwe),
-    touches: yield* touchesOf(orgId, row.recordId, now, TOUCHES_SHOWN, viewer),
+    touches: log.touches,
+    ...more("touchesTotal", log.touches.length, log.total),
     ...(contract === undefined ? {} : { contract }),
     ...(viewer._tag === "ownerLevel" && row.sensitive === 0
       ? { privateHides: yield* privateHides(orgId, row.recordId) }

@@ -1222,7 +1222,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A member reaches Clients only with the Clients place on. On the phone a Mine / Everyone switch sits on the tab with each side's count, opening on Mine when it holds something.",
+    "note": "A member reaches Clients only with the Clients place on. On the phone a Mine / Everyone switch sits on the tab with each side's count, opening on Mine when it holds something. Each row leads with one fact: overdue money in red, a month without contact in amber, a late next step in red. The search box says how many clients it covers.",
     "form": false
   },
   {
@@ -1242,7 +1242,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Amounts, contacts and history are owner-level. Someone who can't open it is told so. Its Needs attention section, unfolded at the top, lists the client's late and due tasks.",
+    "note": "Amounts, contacts and history are owner-level. Someone who can't open it is told so. It opens short: who to call with Call and Email, what they owe to whoever sees Money, one Next list of both sides (five, then All N open tasks), a few projects (five on the web, three on the phone), then one counted row each for Contacts, Deals, Invoices and quotes, Files and Last contact. On the phone adding sits under the bar's Add and Edit under More.",
     "form": false
   },
   {
@@ -1263,7 +1263,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "",
+    "note": "A new client asks for its name, type and main contact; came from, tags, terms, address, tax and who sees it wait behind More details. Who sees it is the \"Visible to the team\" switch, off for a private client.",
     "form": true
   },
   {
@@ -1272,11 +1272,13 @@ export const KIN_PLACES = [
     "web": [
       "clients",
       "?client",
+      "sheet:Contacts",
       "dialog:Add contact"
     ],
     "phone": [
       "tab:clients",
       "KinClient",
+      "menu:Add",
       "KinContactForm"
     ],
     "roles": {
@@ -1299,6 +1301,7 @@ export const KIN_PLACES = [
     "phone": [
       "tab:clients",
       "KinClient",
+      "menu:Add",
       "KinTouchForm"
     ],
     "roles": {
@@ -1567,7 +1570,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A campaign is a project. Its results, lists and exports hold only what the reader sees in Clients; without Clients there are no results or tag lists, and a project's lead exports names.",
+    "note": "A campaign is a project. Its results, lists and exports hold only what the reader sees in Clients; without Clients there are no results or tag lists, and a project's lead exports names. On the web the owner level exports the clients list from the bar's Add menu (\"Export this list\", beside Import); a teammate keeps Export list under the list.",
     "form": false
   },
   {

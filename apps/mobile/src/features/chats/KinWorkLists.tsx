@@ -20,6 +20,7 @@ import {
   KIN_PROJECTS,
   KIN_PROJECT_VIEWS,
   kinClientRow,
+  kinClientsSearchLabel,
   kinClientsChosenAtom,
   kinClientsChosenKey,
   kinClientsQuery,
@@ -100,6 +101,9 @@ interface NamedRow {
   /** `next` says there is no next step: amber. */
   readonly noNext?: boolean;
   readonly late?: boolean;
+  /** A client's one urgent fact: red for overdue money, amber for a quiet month. */
+  readonly tone?: "bad" | "warn" | null;
+  readonly nextLate?: boolean;
   readonly health?: KinHealthView | null;
   readonly private: boolean;
   readonly accessibilityLabel: string;
@@ -140,7 +144,13 @@ export function KinWorkNamedRow(props: {
             <Text
               textRole="footnote"
               numberOfLines={kinLines(1, grows)}
-              className="text-foreground-muted"
+              className={
+                row.tone === "bad"
+                  ? "text-danger-foreground"
+                  : row.tone === "warn"
+                    ? "text-warning-foreground"
+                    : "text-foreground-muted"
+              }
             >
               {row.mark == null ? null : (
                 <Text textRole="footnote" className="font-t3-medium text-primary-text">
@@ -155,7 +165,13 @@ export function KinWorkNamedRow(props: {
             <Text
               textRole="footnote"
               numberOfLines={kinLines(1, grows)}
-              className={row.noNext ? "text-warning-foreground" : "text-foreground-muted"}
+              className={
+                row.nextLate === true
+                  ? "text-danger-foreground"
+                  : row.noNext
+                    ? "text-warning-foreground"
+                    : "text-foreground-muted"
+              }
             >
               {row.next}
             </Text>
@@ -733,7 +749,10 @@ function ClientsView(
         },
       }}
       extra={state}
-      search={{ text: filter.text, placeholder: KIN_CLIENTS.search }}
+      search={{
+        text: filter.text,
+        placeholder: kinClientsSearchLabel(KIN_CLIENTS.search, filter.text, state.total),
+      }}
       // Both sides search alike, so each count says where the matches are.
       onSearch={(text) => {
         props.mine?.list.setFilter({ ...props.mine.state.filter, text });

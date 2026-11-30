@@ -29,10 +29,15 @@ import {
   KIN_CLIENTS,
   KIN_CLIENTS_OLDER_HOST,
   KIN_PROJECTS,
+  KIN_CLIENTS_DEFAULT_FILTER,
+  kinClientsChosenAtom,
+  kinClientsChosenKey,
+  kinClientsQuery,
   kinClientsTabs,
   kinClientsTabShown,
   type KinClientsTab,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
+import { KIN_MARKETING, kinContactListOfClients } from "@t3tools/client-runtime/kin/kinMarketing";
 import { KIN_WORK_HOME } from "@t3tools/client-runtime/kin/kinWorkHome";
 import {
   KinOrgId,
@@ -59,6 +64,8 @@ import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { hasDesktopWindowChrome } from "./kinDesktopWindow";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { toastManager } from "../components/ui/toast";
+import { useKinExportList } from "./KinMarketing";
 import { KIN_CANVAS } from "@t3tools/client-runtime/kin/kinCanvasView";
 import { KinDocsMap } from "./canvas/KinDocsMap";
 import { KinDocPage } from "./KinDocPage";
@@ -573,6 +580,26 @@ export function KinPlaceView({
   // The map stands in for the list only with nothing open over it; a record opens from the list.
   const mapShown = place === "docs" && view === "map" && !opening;
 
+  const exporter = useKinExportList(props);
+  // The list as it is filtered now, as the clients list keeps it for this viewer.
+  const exportClients = async () => {
+    const chosen = appAtomRegistry.get(
+      kinClientsChosenAtom(kinClientsChosenKey(environmentId, directory.names.me)),
+    );
+    const failed = await exporter.run(
+      kinContactListOfClients(
+        kinClientsQuery(props.orgId, { ...(chosen ?? KIN_CLIENTS_DEFAULT_FILTER), text: "" }),
+      ),
+    );
+    if (failed !== null) toastManager.add({ type: "error", title: failed });
+  };
+  const clientsSwitch =
+    place === "clients" &&
+    ready &&
+    hostClients &&
+    !placeRefused &&
+    sectionOff === null &&
+    ((record === null && !taskPage) || wide);
   const header = (
     <WorkspacePageHeader electron={hasDesktopWindowChrome}>
       {/* A place is reached from the sidebar, so only a record has a Back. */}
@@ -588,7 +615,8 @@ export function KinPlaceView({
       )}
       <WorkspaceBreadcrumb ariaLabel={title}>
         <WorkspaceBreadcrumbItem current>
-          <h1 className="truncate">
+          {/* Clients' own switch already says where you are, so the title is for readers only. */}
+          <h1 className={clientsSwitch ? "sr-only" : "truncate"}>
             {record !== null && !wide && !taskPage && "dates" in record
               ? KIN_DATES.title
               : record !== null && !wide && !taskPage && "subscriptions" in record
@@ -599,12 +627,7 @@ export function KinPlaceView({
           </h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {place !== "clients" ||
-      !ready ||
-      !hostClients ||
-      placeRefused ||
-      sectionOff !== null ||
-      ((record !== null || taskPage) && !wide) ? null : (
+      {!clientsSwitch ? null : (
         <ToggleGroup
           aria-label={title}
           value={[tab]}
@@ -680,6 +703,14 @@ export function KinPlaceView({
                 <MenuItem onClick={addProject}>{KIN_PROJECTS.add}</MenuItem>
                 {ownerLevel ? (
                   <MenuItem onClick={() => onDialog("import")}>{KIN_IMPORT.entry}</MenuItem>
+                ) : null}
+                {ownerLevel && tab === "clients" ? (
+                  <MenuItem
+                    disabled={exporter.state === "busy"}
+                    onClick={() => void exportClients()}
+                  >
+                    {KIN_MARKETING.exportThisList}
+                  </MenuItem>
                 ) : null}
               </MenuPopup>
             </Menu>

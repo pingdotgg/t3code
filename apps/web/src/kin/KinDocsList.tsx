@@ -1,3 +1,4 @@
+import { KIN_CLIENT_PAGE, kinClientNewestFile } from "@t3tools/client-runtime/kin/kinWorkClients";
 import type { KinViewerScope } from "@t3tools/client-runtime/kin/kinViewerScope";
 import { kinNothingShown } from "@t3tools/client-runtime/kin/kinViewerScope";
 import { useKinViewerScope } from "./useKinOwnerLevel";
@@ -797,6 +798,8 @@ export function KinDocsUnder(
     readonly shown?: number;
     readonly onOpen: (key: KinRecordKey) => void;
     readonly onSeeAll: (under: KinDocsUnderOf) => void;
+    /** One counted row that opens Docs narrowed here, as a client's page shows its files. */
+    readonly row?: boolean;
   },
 ) {
   const now = new Date(useNowMinuteMs());
@@ -807,6 +810,18 @@ export function KinDocsUnder(
       : { project: props.under.project.key },
   );
   if (read === null || read.total === 0) return null;
+  if (props.row === true)
+    return (
+      <KinWorkSection
+        title={KIN_CLIENT_PAGE.files}
+        fold={{
+          summary: KIN_CLIENT_PAGE.filesSummary(read.total, kinClientNewestFile(read.docs, now)),
+          onOpen: () => props.onSeeAll(props.under),
+        }}
+      >
+        {null}
+      </KinWorkSection>
+    );
   const docs = props.shown === undefined ? read.docs : read.docs.slice(0, props.shown);
   return (
     <KinWorkSection title={`${KIN_DOCS.title} · ${read.total}`}>

@@ -440,6 +440,27 @@ export function KinClientDialog(
     vendor: COPY.party.kindVendor,
   };
   const newProspect = editing === null && draft.kind === "prospect";
+  // A new client asks for its name, type and main contact; the rest waits behind More details.
+  const [more, setMore] = useState(editing !== null);
+  const kindChoice = (
+    <div className="flex flex-col gap-1.5">
+      <Label>{COPY.party.kind}</Label>
+      <ToggleGroup
+        aria-label={COPY.party.kind}
+        value={[draft.kind]}
+        onValueChange={(value) => {
+          const kind = kinds.find((one) => one === value[0]);
+          if (kind !== undefined) form.edit({ kind });
+        }}
+      >
+        {kinds.map((kind) => (
+          <Toggle key={kind} value={kind}>
+            {kindLabel[kind]}
+          </Toggle>
+        ))}
+      </ToggleGroup>
+    </div>
+  );
   // Said on the field itself: on the owner's long form the problem line sits below the fold.
   const nameMissing = state.problem?.text === COPY.party.contactNameMissing;
   const marketing = useKinMarketing(props);
@@ -487,45 +508,7 @@ export function KinClientDialog(
           onChange={(event) => form.edit({ name: event.target.value })}
         />
       </Field>
-      {kinds.length === 0 ? null : (
-        <div className="flex flex-col gap-1.5">
-          <Label>{COPY.party.kind}</Label>
-          <ToggleGroup
-            aria-label={COPY.party.kind}
-            value={[draft.kind]}
-            onValueChange={(value) => {
-              const kind = kinds.find((one) => one === value[0]);
-              if (kind !== undefined) form.edit({ kind });
-            }}
-          >
-            {kinds.map((kind) => (
-              <Toggle key={kind} value={kind}>
-                {kindLabel[kind]}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-        </div>
-      )}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={ids.source} label={COPY.party.source} moved={moved.source}>
-          <KinCameFromField
-            id={ids.source}
-            value={draft.source}
-            choices={marketing.cameFrom}
-            placeholder={COPY.party.sourcePlaceholder}
-            onChange={(source) => form.edit({ source })}
-          />
-        </Field>
-        <Field id={ids.tags} label={COPY.party.tags} moved={moved.tags}>
-          <Input
-            id={ids.tags}
-            value={draft.tags}
-            placeholder={COPY.party.tagsPlaceholder}
-            autoComplete="off"
-            onChange={(event) => form.edit({ tags: event.target.value })}
-          />
-        </Field>
-      </div>
+      {kinds.length === 0 || editing !== null ? null : kindChoice}
       {editing !== null ? null : (
         <fieldset className="flex flex-col gap-4">
           <legend className="mb-1 text-base/4.5 font-medium text-foreground sm:text-sm/4">
@@ -578,7 +561,39 @@ export function KinClientDialog(
           <p className="-mt-2 text-xs text-muted-foreground">{COPY.contact.detailsHint}</p>
         </fieldset>
       )}
-      {member ? null : (
+      {more ? null : (
+        <div>
+          <Button type="button" size="xs" variant="ghost" onClick={() => setMore(true)}>
+            <PlusIcon />
+            {COPY.party.moreDetails}
+            <span className="text-muted-foreground">{COPY.party.moreDetailsSummary}</span>
+          </Button>
+        </div>
+      )}
+      {!more || kinds.length === 0 || editing === null ? null : kindChoice}
+      {!more ? null : (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field id={ids.source} label={COPY.party.source} moved={moved.source}>
+            <KinCameFromField
+              id={ids.source}
+              value={draft.source}
+              choices={marketing.cameFrom}
+              placeholder={COPY.party.sourcePlaceholder}
+              onChange={(source) => form.edit({ source })}
+            />
+          </Field>
+          <Field id={ids.tags} label={COPY.party.tags} moved={moved.tags}>
+            <Input
+              id={ids.tags}
+              value={draft.tags}
+              placeholder={COPY.party.tagsPlaceholder}
+              autoComplete="off"
+              onChange={(event) => form.edit({ tags: event.target.value })}
+            />
+          </Field>
+        </div>
+      )}
+      {member || !more ? null : (
         <>
           <Field
             id={ids.terms}
@@ -717,21 +732,23 @@ export function KinClientDialog(
           />
         </>
       )}
-      <Field id={ids.notes} label={COPY.party.notes} moved={moved.notes}>
-        <Textarea
-          id={ids.notes}
-          rows={3}
-          value={draft.notes}
-          maxLength={KIN_WORK_FORM_LIMITS.notes}
-          placeholder={COPY.party.notesPlaceholder}
-          onChange={(event) => form.edit({ notes: event.target.value })}
-        />
-      </Field>
+      {!more ? null : (
+        <Field id={ids.notes} label={COPY.party.notes} moved={moved.notes}>
+          <Textarea
+            id={ids.notes}
+            rows={3}
+            value={draft.notes}
+            maxLength={KIN_WORK_FORM_LIMITS.notes}
+            placeholder={COPY.party.notesPlaceholder}
+            onChange={(event) => form.edit({ notes: event.target.value })}
+          />
+        </Field>
+      )}
       {member ? (
         <p className="text-xs text-muted-foreground">{COPY.party.memberHint}</p>
-      ) : (
+      ) : !more ? null : (
         <PrivateSwitch
-          label={KIN_CLIENTS.privateLabel}
+          label={KIN_CLIENTS.visibleLabel}
           note={named(
             kinClientPrivateNote({
               private: draft.private,
@@ -739,9 +756,9 @@ export function KinClientDialog(
               hides: props.privateHides,
             }),
           )}
-          checked={draft.private}
+          checked={!draft.private}
           disabled={state.saving}
-          onChange={(checked) => form.edit({ private: checked })}
+          onChange={(visible) => form.edit({ private: !visible })}
         />
       )}
     </FormShell>

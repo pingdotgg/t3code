@@ -307,6 +307,17 @@ export const party = Effect.fn("KinWork.party")(function* (
  * The client page for a member with the Clients switch on: everything but its terms and tax
  * details, its work and Kin's own contact lines only as far as they see them.
  */
+/** The contacts a teammate sees, and the log's count less any of those they don't. */
+const touchesShown = (page: KinPartyPage, shown: ReadonlySet<string>) => {
+  const all = page.touches ?? [];
+  const touches = all.filter((one) => one.record === null || shown.has(one.record.recordId));
+  const total = (page.touchesTotal ?? 0) - (all.length - touches.length);
+  return {
+    touches,
+    ...(page.touchesTotal === undefined || total <= touches.length ? {} : { touchesTotal: total }),
+  };
+};
+
 const memberPage = Effect.fn("KinWork.crm.memberPage")(function* (
   page: KinPartyPage,
   personId: KinPersonId,
@@ -332,13 +343,7 @@ const memberPage = Effect.fn("KinWork.crm.memberPage")(function* (
     projects: page.projects.filter((one) => shown.has(one.recordId)),
     weOwe: owed(page.weOwe),
     theyOwe: owed(page.theyOwe),
-    ...(page.touches === undefined
-      ? {}
-      : {
-          touches: page.touches.filter(
-            (one) => one.record === null || shown.has(one.record.recordId),
-          ),
-        }),
+    ...(page.touches === undefined ? {} : touchesShown(page, shown)),
     can: {
       edit: looksAfter(row, personId),
       log: true,

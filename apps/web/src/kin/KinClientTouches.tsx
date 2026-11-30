@@ -3,6 +3,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import {
   KIN_CLIENTS,
+  KIN_CLIENT_PAGE,
   KIN_TOUCH_KINDS,
   kinLocalDay,
   kinTouchAt,
@@ -10,7 +11,7 @@ import {
   type KinTouchView,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
 import type { KinRecordKey, KinTouchKind } from "@t3tools/contracts";
-import { PlusIcon, XIcon } from "lucide-react";
+import { NotebookPenIcon, XIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Alert, AlertDescription } from "../components/ui/alert";
@@ -24,6 +25,13 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
+import {
+  Sheet,
+  SheetDescription,
+  SheetHeader,
+  SheetPopup,
+  SheetTitle,
+} from "../components/ui/sheet";
 import { Label } from "../components/ui/label";
 import { Textarea } from "../components/ui/textarea";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
@@ -33,17 +41,23 @@ import { KinWorkSection } from "./KinWorkParts";
 import { kinClient } from "./kinClient";
 import type { KinWorkTarget } from "./useKinWork";
 
-/** A client's last few contacts, with a way to log one by hand and take a logged one back. */
+/**
+ * A client's Last contact as one row that opens its last few contacts in a sheet, beside the way
+ * to log one by hand; a logged one can be taken back from the sheet.
+ */
 export function KinClientContact(
   props: KinWorkTarget & {
     readonly clientKey: KinRecordKey;
     readonly touches: ReadonlyArray<KinTouchView>;
     readonly lastContact: string | null;
+    /** How many the log holds, when that is more than `touches`. */
+    readonly total?: number;
     readonly canChange: boolean;
     readonly onChanged: () => void;
   },
 ) {
   const [adding, setAdding] = useState(false);
+  const [showing, setShowing] = useState(false);
   const remove = useAtomCommand(kinClient.workTouchRemove, { reportFailure: false });
   const [removing, setRemoving] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
@@ -61,60 +75,89 @@ export function KinClientContact(
     props.onChanged();
   };
   return (
-    <KinWorkSection
-      title={KIN_CLIENTS.recentContact}
-      fold={{
-        summary: props.lastContact,
-      }}
-      action={
-        props.canChange ? (
-          <Button size="xs" variant="ghost" onClick={() => setAdding(true)}>
-            <PlusIcon />
-            {KIN_CLIENTS.logContact}
-          </Button>
-        ) : undefined
-      }
-    >
-      {refused === null ? null : (
-        <Alert variant="error">
-          <AlertDescription>{refused}</AlertDescription>
-        </Alert>
-      )}
-      {props.touches.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{KIN_CLIENTS.noTouches}</p>
-      ) : (
-        <ul className="flex flex-col">
-          {props.touches.map((touch) => (
-            <li
-              key={touch.id}
-              className="flex items-start gap-3 border-b border-border/60 py-1.5 last:border-b-0"
-            >
-              <span className="w-16 shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums">
-                {touch.when}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-sm text-foreground">{touch.title}</span>
-                {touch.note === null ? null : (
-                  <span className="whitespace-pre-wrap text-xs text-muted-foreground">
-                    {touch.note}
-                  </span>
-                )}
-              </span>
-              {props.canChange && touch.removable ? (
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`${KIN_CLIENTS.touchRemove}: ${touch.title}, ${touch.when}`}
-                  disabled={removing === touch.id}
-                  onClick={() => void take(touch.id)}
-                >
-                  <XIcon />
+    <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <KinWorkSection
+          title={KIN_CLIENT_PAGE.lastContact}
+          fold={{
+            summary: KIN_CLIENT_PAGE.lastContactSummary(props.lastContact, props.total),
+            onOpen: () => setShowing(true),
+          }}
+        >
+          {null}
+        </KinWorkSection>
+      </div>
+      {props.canChange ? (
+        <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+          <NotebookPenIcon />
+          {KIN_CLIENTS.logContact}
+        </Button>
+      ) : null}
+      <Sheet open={showing} onOpenChange={setShowing}>
+        <SheetPopup side="right">
+          <SheetHeader>
+            <SheetTitle>{KIN_CLIENT_PAGE.lastContact}</SheetTitle>
+            {props.lastContact === null ? null : (
+              <SheetDescription>{props.lastContact}</SheetDescription>
+            )}
+          </SheetHeader>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 pb-6">
+            {refused === null ? null : (
+              <Alert variant="error">
+                <AlertDescription>{refused}</AlertDescription>
+              </Alert>
+            )}
+            {props.touches.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{KIN_CLIENTS.noTouches}</p>
+            ) : (
+              <ul className="flex flex-col">
+                {props.touches.map((touch) => (
+                  <li
+                    key={touch.id}
+                    className="flex items-start gap-3 border-b border-border/60 py-1.5 last:border-b-0"
+                  >
+                    <span className="w-16 shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums">
+                      {touch.when}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="text-sm text-foreground">{touch.title}</span>
+                      {touch.note === null ? null : (
+                        <span className="whitespace-pre-wrap text-xs text-muted-foreground">
+                          {touch.note}
+                        </span>
+                      )}
+                    </span>
+                    {props.canChange && touch.removable ? (
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={`${KIN_CLIENTS.touchRemove}: ${touch.title}, ${touch.when}`}
+                        disabled={removing === touch.id}
+                        onClick={() => void take(touch.id)}
+                      >
+                        <XIcon />
+                      </Button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {props.total === undefined ? null : (
+              <p className="text-xs text-muted-foreground">
+                {KIN_CLIENT_PAGE.newestOf(props.touches.length, props.total)}
+              </p>
+            )}
+            {props.canChange ? (
+              <div>
+                <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+                  <NotebookPenIcon />
+                  {KIN_CLIENTS.logContact}
                 </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
+              </div>
+            ) : null}
+          </div>
+        </SheetPopup>
+      </Sheet>
       {adding ? (
         <TouchDialog
           {...props}
@@ -125,7 +168,7 @@ export function KinClientContact(
           onClose={() => setAdding(false)}
         />
       ) : null}
-    </KinWorkSection>
+    </div>
   );
 }
 

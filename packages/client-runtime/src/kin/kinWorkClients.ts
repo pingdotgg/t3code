@@ -11,6 +11,7 @@ import {
 import type {
   KinAccessMeResult,
   KinClientTouch,
+  KinRecord,
   KinContact,
   KinContactListInput,
   KinDealsInput,
@@ -43,6 +44,7 @@ import {
   kinWorkAvatar,
   kinWorkPrincipalKey,
   kinWorkChangeText,
+  kinWorkDueDays,
   kinWorkDueText,
   kinWorkName,
   kinWorkPrivacy,
@@ -231,6 +233,8 @@ export const KIN_CLIENTS = {
   active: "Active",
   closed: "Closed",
   privateLabel: "Keep private",
+  /** The switch is on while the team sees it: off is what Keep private was. */
+  visibleLabel: "Visible to the team",
   privateOn: "Private. Only the owner and co-owners see this client, its projects and what's owed.",
   privateOff: "Your team will be able to see this client. Terms and contact details stay private.",
   kindProspect: "Prospect",
@@ -249,7 +253,7 @@ export const KIN_CLIENTS = {
   addNextStep: "Add one",
   nextStepTitle: "Next step",
   nextStepPlaceholder: "What happens next, if anything",
-  nextStepWhen: "By",
+  nextStepWhen: "Due",
   cameFrom: "Came from",
   tags: "Tags",
   makeClient: "Make it a client",
@@ -752,23 +756,49 @@ export interface KinClientRowView {
   readonly noNext: boolean;
   /** Something either side owes is past its date. */
   readonly late: boolean;
+  /** The line's one urgent fact: red for overdue money, amber for a month without contact. */
+  readonly tone: "bad" | "warn" | null;
+  /** The next step is late: said in red. */
+  readonly nextLate: boolean;
   readonly private: boolean;
   readonly closed: boolean;
   readonly accessibilityLabel: string;
 }
+
+/** Days without logged contact after which a client's row says so in amber. */
+const QUIET_DAYS = 30;
 
 export function kinClientRow(row: KinPartyRow, names: KinWorkNames, now: Date): KinClientRowView {
   const prospect = row.prospect === true;
   const who = kinWorkName(row.owner, names);
   // A teammate's row comes without counts (and without a contact day): it names, it doesn't count.
   const counted = row.lastContactAt !== undefined;
+  const overdue = row.owedOverdue ?? [];
+  const quiet =
+    row.lastContactAt == null ? null : daysBetween(row.lastContactAt, now) >= QUIET_DAYS;
+  // One fact the row leads with: overdue money, else a month or more without contact.
+  const tone: KinClientRowView["tone"] = !row.active
+    ? null
+    : overdue.length > 0
+      ? "bad"
+      : quiet === true && row.kind === "client" && !prospect
+        ? "warn"
+        : null;
   const line = [
     row.contact === undefined ? null : KIN_CLIENTS.foundContact(row.contact),
     row.kind === "vendor" ? KIN_CLIENTS.kindVendor : null,
     prospect && who !== "You" ? who : null,
-    !row.active ? KIN_CLIENTS.closed : prospect || !counted ? null : kinOwedLine(row),
-    row.active && row.kind === "client" && !prospect
-      ? kinLastContactLine(row.lastContactAt, now)
+    !row.active
+      ? KIN_CLIENTS.closed
+      : tone === "bad"
+        ? `${kinTotalsText(overdue)} overdue · ${kinCount(row.oldestOverdueDays ?? 0, "day")}`
+        : prospect || !counted
+          ? null
+          : kinOwedLine(row),
+    row.active && row.kind === "client" && !prospect && tone !== "bad"
+      ? tone === "warn"
+        ? `Last contact ${daysBetween(row.lastContactAt!, now)} days ago`
+        : kinLastContactLine(row.lastContactAt, now)
       : null,
   ]
     .filter((part) => part !== null)
@@ -792,12 +822,23 @@ export function kinClientRow(row: KinPartyRow, names: KinWorkNames, now: Date): 
     next,
     noNext,
     late,
+    tone,
+    nextLate: row.next?.late === true,
     private: row.sensitive,
     closed: !row.active,
     accessibilityLabel: [row.name, mark, line, next, row.sensitive ? "Private" : null]
       .filter((part) => part !== null && part !== "")
       .join(". "),
   };
+}
+
+/**
+ * "Search 150 clients": the box says how many it covers, from the total the list already has,
+ * once there are enough to search and while nothing is typed.
+ */
+export function kinClientsSearchLabel(label: string, text: string, total: number | null): string {
+  if (total === null || total < 2 || text !== "") return label;
+  return label.replace(/^Search (.+)$/, (_all, what: string) => `Search ${total} ${what}`);
 }
 
 /** Why the clients list shows nothing, and whether to offer a new client. */
@@ -1021,6 +1062,8 @@ export function kinClientPageView(
   shell?: KinShell | null,
   /** The company's country; undefined or "IN" shows India's GSTIN/state format. */
   country?: string | null,
+  /** How many projects show before "All N projects": the phone shows 3, the web 5. */
+  projectsShown: number = KIN_CLIENT_PAGE_SHOWN,
 ): KinClientPageView {
   const india = country === undefined || country === "IN";
   const { party } = page;
@@ -1081,10 +1124,9 @@ export function kinClientPageView(
     theyOwe: owed(page.theyOwe, theyOwe),
     contract: kinContractLine(page.contract),
     projects: page.projects
-      .slice(0, KIN_CLIENT_PAGE_SHOWN)
+      .slice(0, projectsShown)
       .map((row) => kinProjectRow(row, names, now, ref)),
-    projectsMore:
-      projectsTotal > KIN_CLIENT_PAGE_SHOWN ? KIN_CLIENTS.allProjects(projectsTotal) : null,
+    projectsMore: projectsTotal > projectsShown ? KIN_CLIENTS.allProjects(projectsTotal) : null,
     contacts: page.contacts.map(kinContactView),
     // Contacts are edited here, so all of them unfold in place; only past what came do they open
     // the client's contact list.
@@ -1141,7 +1183,7 @@ function kinClientNext(
   return {
     key: next.key,
     title: next.title,
-    line: [when, row?.holder ?? null, next.key].filter((part) => part !== null).join(" · "),
+    line: [when, row?.holder ?? null].filter((part) => part !== null).join(" · "),
     late: next.late,
   };
 }
@@ -1156,6 +1198,188 @@ export const kinClientPageKeys = (page: KinPartyPage): ReadonlySet<string> =>
     ...page.theyOwe.records.map((record) => record.key),
     ...(page.credit ?? []).map((one) => one.key),
   ]);
+
+// A client's page, opened short
+
+export const KIN_CLIENT_PAGE = {
+  next: "Next",
+  noNext: "Nothing open for them.",
+  addFirst: "Add a first step",
+  allOpen: (total: number) => `All ${kinCount(total, "open task")}`,
+  waitingOnThem: "Waiting on them",
+  asked: (days: number) =>
+    days === 0 ? "asked today" : days === 1 ? "asked yesterday" : `asked ${days} days ago`,
+  owes: (amount: string) => `Owes ${amount}`,
+  overdueBy: (amount: string, days: number) => `${amount} overdue by ${kinCount(days, "day")}`,
+  nothingOwed: "Nothing owed",
+  call: "Call",
+  email: "Email",
+  deals: "Deals",
+  invoices: "Invoices and quotes",
+  files: "Files",
+  lastContact: "Last contact",
+  detailsAndHistory: "Details and history",
+  contactsSummary: (names: ReadonlyArray<string>, total: number) => {
+    const shown = names.slice(0, 2);
+    const rest = total - shown.length;
+    const list = rest > 0 ? `${shown.join(", ")} and ${rest} more` : andList(shown);
+    return total <= 1 ? list : `${total} · ${list}`;
+  },
+  filesSummary: (total: number, newest: string | null) =>
+    newest === null ? String(total) : `${total} · newest: ${newest}`,
+  /** The Last contact row's line, which its title already starts: "Nov 21, 9 days ago: Call". */
+  lastContactSummary: (line: string | null, total?: number) => {
+    const shown =
+      line === null
+        ? null
+        : line.replace(/^Last contact (\S)/, (_all, first: string) => first.toUpperCase());
+    return total === undefined ? shown : [shown, `${total} logged`].filter(Boolean).join(" · ");
+  },
+  /** Under the last few contacts, when the log holds more: where the rest are. */
+  newestOf: (shown: number, total: number) =>
+    `The newest ${shown} of ${total}. The rest are in History.`,
+  /** "Booking app phase two · ₹6,40,000", then "and 2 more" past the first. */
+  dealsSummary: (first: { readonly title: string; readonly value: string | null }, count: number) =>
+    [first.title, first.value, count > 1 ? `and ${count - 1} more` : null]
+      .filter((part) => part !== null)
+      .join(" · "),
+};
+
+/** "Booking flow v4.pdf, today": the most recently changed of what came. */
+export function kinClientNewestFile(
+  docs: ReadonlyArray<{ readonly title: string; readonly updatedAt: string }>,
+  now: Date,
+): string | null {
+  const newest = docs.reduce<(typeof docs)[number] | null>(
+    (held, doc) => (held === null || doc.updatedAt > held.updatedAt ? doc : held),
+    null,
+  );
+  return newest === null
+    ? null
+    : `${newest.title}, ${formatKinTime(new Date(newest.updatedAt), now)}`;
+}
+
+/** How many of a client's next steps its page shows before "All N open tasks". */
+const KIN_CLIENT_NEXT_SHOWN = 5;
+/** How many projects a client's page shows: the phone keeps the folds on its second screen. */
+export const KIN_CLIENT_PROJECTS_SHOWN = { phone: 3, web: 5 } as const;
+
+export interface KinClientNextList {
+  /** Late first, then due today, then what waits on them (oldest ask first), then by date. */
+  readonly rows: ReadonlyArray<KinOwedRowView & { readonly theirs: boolean }>;
+  /** Every open task either way, as the host counts them. */
+  readonly total: number;
+  /** "All 20 open tasks"; null when every one shows. */
+  readonly more: string | null;
+}
+
+const rank = (record: KinRecord, names: KinWorkNames, now: Date) => {
+  if (record.late) return 0;
+  if (kinWorkDueDays(record, names, now) === 0) return 1;
+  return record.side === "theirs" ? 2 : 3;
+};
+
+/**
+ * One Next list for both sides of a client: what we do for them and what waits on them. A row
+ * waiting on them says so, and how long ago it was asked, where its holder would be.
+ */
+export function kinClientNextList(
+  page: Pick<KinPartyPage, "party" | "weOwe" | "theyOwe">,
+  names: KinWorkNames,
+  now: Date,
+  shown: number = KIN_CLIENT_NEXT_SHOWN,
+): KinClientNextList {
+  const ref = { key: page.party.key, title: page.party.name };
+  const due = (record: KinRecord) =>
+    record.dueAt === null ? Number.POSITIVE_INFINITY : Date.parse(record.dueAt);
+  const ordered = [...page.weOwe.records, ...page.theyOwe.records].sort(
+    (a, b) =>
+      rank(a, names, now) - rank(b, names, now) ||
+      (rank(a, names, now) === 2
+        ? Date.parse(a.createdAt) - Date.parse(b.createdAt)
+        : due(a) - due(b)) ||
+      a.key.localeCompare(b.key),
+  );
+  const total = page.weOwe.total + page.theyOwe.total;
+  return {
+    rows: ordered.slice(0, shown).map((record) => {
+      const row = kinWorkRow(record, names, now, { party: ref, project: null, sided: true });
+      const theirs = record.side === "theirs";
+      if (!theirs) return { ...row, promise: kinPromiseOf(record), theirs };
+      const asked = KIN_CLIENT_PAGE.asked(daysBetween(record.createdAt, now));
+      const detail = [asked, row.due].filter((part) => part !== null).join(" · ");
+      return {
+        ...row,
+        holder: KIN_CLIENT_PAGE.waitingOnThem,
+        detail,
+        line: `${KIN_CLIENT_PAGE.waitingOnThem} · ${detail}`,
+        promise: kinPromiseOf(record),
+        theirs,
+      };
+    }),
+    total,
+    more: total > shown ? KIN_CLIENT_PAGE.allOpen(total) : null,
+  };
+}
+
+/** Who to call first: the first contact still there; null with none. */
+export const kinClientMainContact = (
+  contacts: ReadonlyArray<KinContactView>,
+): KinContactView | null => contacts.find((contact) => !contact.closed) ?? null;
+
+export interface KinClientOwesView {
+  /** "Owes ₹2,48,000", or "Nothing owed". */
+  readonly line: string;
+  /** "₹96,000 overdue by 18 days", in red; null when nothing is overdue. */
+  readonly overdue: string | null;
+}
+
+/**
+ * What a client owes, from the figures its page already carries. Null for a vendor, or where the
+ * reader doesn't see Money: they get no line, not a "Nothing owed" that may not be true.
+ */
+export function kinClientOwes(
+  party: Pick<KinPartyPage["party"], "kind" | "owed" | "owedOverdue" | "oldestOverdueDays">,
+  seesMoney: boolean,
+): KinClientOwesView | null {
+  if (party.kind === "vendor" || !seesMoney) return null;
+  const owed = party.owed ?? [];
+  if (owed.length === 0) return { line: KIN_CLIENT_PAGE.nothingOwed, overdue: null };
+  const overdue = party.owedOverdue ?? [];
+  return {
+    line: KIN_CLIENT_PAGE.owes(kinTotalsText(owed)),
+    overdue:
+      overdue.length === 0
+        ? null
+        : KIN_CLIENT_PAGE.overdueBy(kinTotalsText(overdue), party.oldestOverdueDays ?? 0),
+  };
+}
+
+/**
+ * What closing a client leaves behind, said before it happens: what it still owes stays in Money,
+ * its open tasks stay in Tasks.
+ */
+export function kinClientCloseDetail(
+  owes: KinClientOwesView | null,
+  party: Pick<KinPartyPage["party"], "owed" | "owedOverdue">,
+  openTasks: number,
+): string {
+  const owed = party.owed ?? [];
+  const overdue = party.owedOverdue ?? [];
+  return [
+    owes === null || owed.length === 0
+      ? null
+      : overdue.length === 0
+        ? `It still owes ${kinTotalsText(owed)}; that stays in Money.`
+        : `It still owes ${kinTotalsText(owed)}, of which ${kinTotalsText(overdue)} is overdue; that stays in Money.`,
+    openTasks === 0
+      ? null
+      : `Its ${kinCount(openTasks, "open task")} ${openTasks === 1 ? "stays" : "stay"} in Tasks.`,
+    "You can reopen it from More.",
+  ]
+    .filter((part) => part !== null)
+    .join(" ");
+}
 
 // Projects
 
@@ -1917,7 +2141,7 @@ const SHORT_FORM_FIELDS = {
       address: "address",
       tax: "tax details",
       notes: "notes",
-      private: "keep private",
+      private: "who sees it",
     },
   },
   deal: {

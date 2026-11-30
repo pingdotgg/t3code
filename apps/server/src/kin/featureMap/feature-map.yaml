@@ -836,6 +836,8 @@ features:
     note: >-
       A member reaches Clients only with the Clients place on. On the phone a Mine / Everyone
       switch sits on the tab with each side's count, opening on Mine when it holds something.
+      Each row leads with one fact: overdue money in red, a month without contact in amber, a late
+      next step in red. The search box says how many clients it covers.
     tools: [client_read]
     proof:
       - apps/server/src/kin/work/crm.test.ts
@@ -848,11 +850,14 @@ features:
     phone: [tab:clients, KinClient]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
-      Amounts, contacts and history are owner-level. Someone who can't open it is told so. Its
-      Needs attention section, unfolded at the top, lists the client's late and due tasks.
+      Amounts, contacts and history are owner-level. Someone who can't open it is told so. It
+      opens short: who to call with Call and Email, what they owe to whoever sees Money, one Next
+      list of both sides (five, then All N open tasks), a few projects (five on the web, three on
+      the phone), then one counted row each for Contacts, Deals, Invoices and quotes, Files and
+      Last contact. On the phone adding sits under the bar's Add and Edit under More.
     proof:
       - apps/server/src/kin/work/crm.test.ts
-      - packages/client-runtime/src/kin/kinAttention.test.ts
+      - packages/client-runtime/src/kin/kinWorkClients.test.ts
       - .agents/skills/verify-kin/scripts/member-no-money.sh
       - .agents/skills/verify-kin/scripts/member-refused-client.sh
 
@@ -863,13 +868,17 @@ features:
     phone: [tab:clients, KinClientForm]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
+    note: >-
+      A new client asks for its name, type and main contact; came from, tags, terms, address, tax
+      and who sees it wait behind More details. Who sees it is the "Visible to the team" switch,
+      off for a private client.
     proof: [packages/client-runtime/src/kin/kinWorkClients.test.ts]
 
   - id: contact
     name: A client's contacts
     tab: clients
-    web: [clients, "?client", dialog:Add contact]
-    phone: [tab:clients, KinClient, KinContactForm]
+    web: [clients, "?client", sheet:Contacts, dialog:Add contact]
+    phone: [tab:clients, KinClient, menu:Add, KinContactForm]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     proof: [apps/server/src/kin/work/crm.test.ts]
@@ -878,7 +887,7 @@ features:
     name: Log a call or meeting with a client
     tab: clients
     web: [clients, "?client", dialog:Log contact]
-    phone: [tab:clients, KinClient, KinTouchForm]
+    phone: [tab:clients, KinClient, menu:Add, KinTouchForm]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     tools: [touch_log]
@@ -1070,6 +1079,8 @@ features:
     note: >-
       A campaign is a project. Its results, lists and exports hold only what the reader sees in
       Clients; without Clients there are no results or tag lists, and a project's lead exports names.
+      On the web the owner level exports the clients list from the bar's Add menu ("Export this
+      list", beside Import); a teammate keeps Export list under the list.
     proof:
       - apps/server/src/kin/work/crm.test.ts
       - packages/client-runtime/src/kin/kinMarketing.test.ts

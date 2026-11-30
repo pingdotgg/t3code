@@ -141,6 +141,25 @@ export const touchesOf = Effect.fn("KinTouches.of")(function* (
   return rows.map(toTouch);
 });
 
+/**
+ * A client's newest contacts, with how many its log holds for this viewer: counted in the same
+ * query as the rows, so the count is only ever of what this reader sees.
+ */
+export const touchesCounted = Effect.fn("KinTouches.counted")(function* (
+  orgId: KinOrgId,
+  partyId: string,
+  now: number,
+  limit: number,
+  viewer: KinViewer = KIN_OWNER_LEVEL,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<TouchSql & { readonly matching: number }>`SELECT *,
+      COUNT(*) OVER () AS matching
+    FROM (${touchUnion(sql, orgId, [partyId], now, viewer)})
+    ORDER BY at DESC, id LIMIT ${limit}`;
+  return { touches: rows.map(toTouch), total: rows[0]?.matching ?? 0 };
+});
+
 /** Each client's last contact and its kind; clients with none are absent. */
 const newestContacts = Effect.fn("KinTouches.newest")(function* (
   orgId: KinOrgId,
