@@ -161,9 +161,10 @@ export function KinMyMailbox(props: Target) {
                   size="xs"
                   variant="outline"
                   disabled={!service.ready || busy}
+                  aria-label={COPY.connect(service.label)}
                   onClick={() => void signIn(service.service)}
                 >
-                  {COPY.connect(service.label)}
+                  {COPY.connectShort}
                 </Button>
               }
             />

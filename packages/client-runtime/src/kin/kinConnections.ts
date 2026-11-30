@@ -815,13 +815,16 @@ export const kinIsMailConnection = (connection: Pick<KinConnection, "kind" | "pr
   (connection.preset === "google" || connection.preset === "microsoft");
 
 export const KIN_MAIL_COPY = {
-  section: "Mail and calendar",
+  section: "Company mail and calendar",
   providerAccounts: (preset: "google" | "microsoft") =>
     preset === "google" ? "Google accounts" : "Microsoft accounts",
   open: "Open",
-  sectionDetail: "For every account. Sending and calendar changes always wait for you.",
+  sectionDetail: "For every company account. Sending and calendar changes always wait for you.",
+  /** Under a choice the accounts, or one account's tools, don't share. */
+  differsByAccount: "Set differently on each account. Pick one to set them all.",
+  differsByTool: "Set differently for each tool below. Pick one to set them all.",
   accountDetail: "Sending and calendar changes always wait for you.",
-  add: "Add account",
+  add: "Add company account",
   addTitle: (provider: string) => `Add a ${provider} account`,
   empty: "Add a Google or Microsoft account and your agents can read mail and your calendar.",
   loadFailed: "Couldn't load your accounts.",
@@ -845,7 +848,7 @@ export const KIN_MAIL_COPY = {
   refreshDetail: "Ask the service for its current list.",
   check: "Check",
   callsFailed: "Couldn't load recent use.",
-  signInLapsed: "Its sign-in stopped working, so agents can't use it.",
+  signInLapsed: "This account's sign-in stopped working, so agents can't use it.",
   removeAccount: "Remove this account",
   removeService: "Remove this service",
   nameNeeded: "Give it a name.",
@@ -1023,6 +1026,8 @@ export const KIN_MY_MAILBOX_COPY = {
     `${address} needs signing in again before Kin can draft or send from it.`,
   several: "Kin drafts your follow-ups from these; only you confirm what goes from each.",
   connect: (label: string) => `Connect ${label}`,
+  /** On the web the row already names the provider. */
+  connectShort: "Connect",
   connectAnother: "Connect another mailbox",
   notReady: (label: string, options?: { readonly connectionsInSettings?: boolean }) =>
     `${label} isn't set up for this company yet. The owner sets it up once ${

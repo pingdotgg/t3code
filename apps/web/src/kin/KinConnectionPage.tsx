@@ -222,7 +222,8 @@ export function KinConnectionPage(props: {
       }
     >
       {notFine || waiting !== null ? (
-        <KinSettingsSection title={status.label}>
+        // The row says what is wrong; a heading repeating the status said it twice.
+        <KinSettingsSection>
           {notFine ? (
             <KinSettingsRow
               wrap
@@ -291,9 +292,11 @@ export function KinConnectionPage(props: {
                   wrap
                   title={one.title}
                   detail={
-                    props.differs(one.permission, tools)
-                      ? KIN_SETTINGS_COPY.differs("account")
-                      : undefined
+                    value === "mixed"
+                      ? MAIL.differsByTool
+                      : props.differs(one.permission, tools)
+                        ? KIN_SETTINGS_COPY.differs("account")
+                        : undefined
                   }
                   control={
                     <KinSettingsChoice
