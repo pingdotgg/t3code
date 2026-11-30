@@ -60,7 +60,18 @@ pub(super) struct DetailCallbacks<'a> {
     pub(super) on_set_tab: Rc<dyn Fn(TasksDetailTab, &mut Window, &mut App)>,
     pub(super) on_retry: Rc<dyn Fn(&mut Window, &mut App)>,
     pub(super) on_open_pr: Rc<dyn Fn(i64, String, &mut Window, &mut App)>,
-    pub(super) on_open_agent: Rc<dyn Fn(String, String, &mut Window, &mut App)>,
+    pub(super) on_open_agent: Rc<dyn Fn(AgentOpen, &mut Window, &mut App)>,
+}
+
+/// A task agent's conversation to show: where it runs and how its row names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AgentOpen {
+    pub(crate) environment_id: String,
+    pub(crate) thread_id: String,
+    /// The agent's assignment (its subtask's title, else the task's).
+    pub(crate) title: String,
+    /// Its role and model, as the row shows them (`Implementer · claude-opus-5-5`).
+    pub(crate) detail: String,
 }
 
 /// Renders the entire Task detail surface (breadcrumb nav + loading/error/content body).
@@ -1248,22 +1259,26 @@ fn render_agent_row(
                             .text_size(px(UI_TEXT_PX))
                             .line_height(px(19.0))
                             .text_color(muted)
-                            .child(detail),
+                            .child(detail.clone()),
                     )
                 }),
         )
         .child(render_agent_state(tokens, row.agent));
 
     if let Some(conv) = row.conversation {
-        let env_id = conv.environment_id.clone();
-        let thread_id = conv.thread_id.clone();
+        let open = AgentOpen {
+            environment_id: conv.environment_id.clone(),
+            thread_id: conv.thread_id.clone(),
+            title: title.to_owned(),
+            detail,
+        };
         let on_agent = Rc::clone(&callbacks.on_open_agent);
         el = el
             .tab_index(0)
             .cursor_pointer()
             .hover(move |s| s.bg(highlight))
             .on_click(move |_, window, cx| {
-                on_agent(env_id.clone(), thread_id.clone(), window, cx);
+                on_agent(open.clone(), window, cx);
             });
     }
 

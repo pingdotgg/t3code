@@ -1035,7 +1035,7 @@ impl Render for ChatView {
             .min_w_0()
             .relative()
             .child(div().absolute().inset_0().flex().flex_col().child(timeline))
-            .child(composer_lane)
+            .when(!self.read_only, |root| root.child(composer_lane))
             .when_some(link_menu, |root, menu| root.child(menu))
             .when_some(queue_menu, |root, menu| root.child(menu))
             .when_some(link_preview, |root, card| root.child(card))

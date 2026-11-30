@@ -2,6 +2,7 @@
 //! board settings, 2-row insight metrics with GPUI sparklines and expandable trend charts,
 //! status lanes, realtime invalidation updates, and full task/subtask detail navigation.
 
+mod agent_page;
 mod board;
 mod charts;
 mod detail;
@@ -42,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
 use self::board::{BoardCallbacks, render_board, render_notice};
+pub(crate) use self::detail::AgentOpen;
 use self::detail::{DetailCallbacks, DetailLoadState, render_task_detail};
 use self::format::now_epoch_ms;
 use super::color::to_hsla;
@@ -181,12 +183,22 @@ fn build_client() -> Result<OrbitTasksClient, String> {
 /// What the Tasks panel asks of the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TasksPanelEvent {
-    /// An agent row asked to open its conversation: `thread_id` on the environment
-    /// `environment_id` names (the Orbit environment the task's agent runs in).
-    OpenThread {
+    /// An agent row opened its conversation as a page of the panel: the shell holds that
+    /// thread (`thread_id` on the Orbit environment `environment_id`) open and draws it in the
+    /// chat it hands back with [`TasksPanel::set_agent_chat`].
+    OpenAgent {
         environment_id: String,
         thread_id: String,
     },
+    /// The agent page closed: the shell lets that thread (and its machine) go.
+    CloseAgent,
+}
+
+/// The task agent whose conversation the panel shows, and the task it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AgentPage {
+    task_id: i64,
+    open: AgentOpen,
 }
 
 impl gpui_kit::EventEmitter<TasksPanelEvent> for TasksPanel {}
@@ -206,6 +218,10 @@ pub(crate) struct TasksPanel {
     detail_state: DetailLoadState,
     detail_observer: Option<TaskObserver>,
     detail_notice: Option<String>,
+    /// The agent conversation shown as a page under the open task.
+    agent_page: Option<AgentPage>,
+    /// The read-only chat the shell draws that conversation in.
+    agent_chat: Option<Entity<crate::chat::ChatView>>,
     panel_state: TasksPanelState,
     board_settings: TasksBoardSettings,
     query: String,
@@ -273,6 +289,8 @@ impl TasksPanel {
             detail_state: DetailLoadState::Loading,
             detail_observer: None,
             detail_notice: None,
+            agent_page: None,
+            agent_chat: None,
             panel_state: TasksPanelState::default(),
             board_settings: load_board_settings(),
             query: String::new(),
@@ -577,6 +595,7 @@ impl TasksPanel {
         let now = now_epoch_ms().max(0) as u64;
         self.expanded_subtasks.clear();
         self.panel_state.open_task(&key, task_id, now);
+        self.close_agent(cx);
         self.settings_open = false;
         self.detail_notice = None;
         let needs_load = !matches!(
@@ -591,6 +610,7 @@ impl TasksPanel {
         let key = self.nav_key().to_owned();
         let now = now_epoch_ms().max(0) as u64;
         self.panel_state.show_board(&key, now);
+        self.close_agent(cx);
         self.detail_notice = None;
         cx.notify();
     }
@@ -603,6 +623,7 @@ impl TasksPanel {
     ) {
         let key = self.nav_key().to_owned();
         let now = now_epoch_ms().max(0) as u64;
+        self.close_agent(cx);
         if self.panel_state.open_subtask(&key, subtask_id, tab, now) {
             self.detail_notice = None;
             cx.notify();
@@ -627,18 +648,37 @@ impl TasksPanel {
         }
     }
 
-    fn open_agent_conversation(
+    /// Shows a task agent's conversation as a page under the open task; the shell connects its
+    /// machine (through Orbit when needed) and draws the thread in the chat it hands back.
+    fn open_agent_conversation(&mut self, open: AgentOpen, cx: &mut Context<'_, Self>) {
+        let Some(task_id) = self.navigation().task_id else {
+            return;
+        };
+        self.detail_notice = None;
+        let event = TasksPanelEvent::OpenAgent {
+            environment_id: open.environment_id.clone(),
+            thread_id: open.thread_id.clone(),
+        };
+        self.agent_page = Some(AgentPage { task_id, open });
+        cx.emit(event);
+        cx.notify();
+    }
+
+    /// Leaves the agent page, back to its task's Agents tab.
+    fn close_agent(&mut self, cx: &mut Context<'_, Self>) {
+        if self.agent_page.take().is_some() {
+            cx.emit(TasksPanelEvent::CloseAgent);
+            cx.notify();
+        }
+    }
+
+    /// The read-only chat the shell draws the open agent's conversation in.
+    pub(crate) fn set_agent_chat(
         &mut self,
-        environment_id: String,
-        thread_id: String,
+        chat: Option<Entity<crate::chat::ChatView>>,
         cx: &mut Context<'_, Self>,
     ) {
-        // The shell opens it where it runs, connecting that machine through Orbit when needed.
-        self.detail_notice = None;
-        cx.emit(TasksPanelEvent::OpenThread {
-            environment_id,
-            thread_id,
-        });
+        self.agent_chat = chat;
         cx.notify();
     }
 
@@ -699,7 +739,34 @@ impl Render for TasksPanel {
             )
         } else {
             let nav = self.navigation();
-            if nav.view == TasksView::Task
+            let agent_page = self
+                .agent_page
+                .as_ref()
+                .filter(|page| nav.view == TasksView::Task && nav.task_id == Some(page.task_id));
+            if let Some(page) = agent_page {
+                let task_title = match &self.detail_state {
+                    DetailLoadState::Ready(task) if task.summary.id == page.task_id => {
+                        Some(task.summary.title.clone())
+                    }
+                    _ => self.list_title_for(page.task_id).map(str::to_owned),
+                };
+                agent_page::render_agent_page(
+                    &self.tokens,
+                    page.task_id,
+                    task_title.as_deref(),
+                    &page.open,
+                    self.agent_chat.clone(),
+                    agent_page::AgentPageCallbacks {
+                        on_board: {
+                            let entity = entity.clone();
+                            Rc::new(move |_, cx| entity.update(cx, |p, cx| p.show_board(cx)))
+                        },
+                        on_task: Rc::new(move |_, cx| {
+                            entity.update(cx, |p, cx| p.close_agent(cx));
+                        }),
+                    },
+                )
+            } else if nav.view == TasksView::Task
                 && let Some(task_id) = nav.task_id
             {
                 let callbacks = DetailCallbacks {
@@ -743,10 +810,8 @@ impl Render for TasksPanel {
                             entity.update(cx, |p, cx| p.open_pull_request(id, url, cx));
                         })
                     },
-                    on_open_agent: Rc::new(move |env_id, thread_id, _, cx| {
-                        entity.update(cx, |p, cx| {
-                            p.open_agent_conversation(env_id, thread_id, cx);
-                        });
+                    on_open_agent: Rc::new(move |open, _, cx| {
+                        entity.update(cx, |p, cx| p.open_agent_conversation(open, cx));
                     }),
                 };
                 render_task_detail(

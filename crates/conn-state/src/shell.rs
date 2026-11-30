@@ -473,6 +473,10 @@ pub struct ShellState {
     foreign: Vec<ForeignOlder>,
     /// Which of `foreign` a merged-in thread belongs to, by thread id.
     foreign_of: HashMap<String, usize>,
+    /// Merged environments whose threads are not the user's list: a machine connected only for
+    /// work or a look (an Orbit Instance the user did not link). Their delegated children still
+    /// merge, for their parents' Subagents and approvals; their own threads are never rows.
+    unlisted_environments: std::collections::HashSet<String>,
 }
 
 impl ShellState {
@@ -945,7 +949,25 @@ impl ShellState {
     /// shown under the thread that delegated it (`isShownUnderParent`).
     #[must_use]
     pub fn is_listed(&self, thread: &ThreadShell) -> bool {
-        is_listed_lineage(&thread.lineage) && thread.delegated_from.is_none()
+        is_listed_lineage(&thread.lineage)
+            && thread.delegated_from.is_none()
+            && (self.unlisted_environments.is_empty()
+                || self
+                    .environment_of(&thread.id)
+                    .is_none_or(|environment| !self.unlisted_environments.contains(environment)))
+    }
+
+    /// Sets the merged environments whose threads are not listed (see `unlisted_environments`).
+    /// Returns whether it changed.
+    pub fn set_unlisted_environments(
+        &mut self,
+        environments: std::collections::HashSet<String>,
+    ) -> bool {
+        if self.unlisted_environments == environments {
+            return false;
+        }
+        self.unlisted_environments = environments;
+        true
     }
 
     /// Whether `thread` lives under another thread rather than in the list: a subagent, a side

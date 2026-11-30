@@ -321,6 +321,8 @@ pub(crate) struct ChatView {
     connected: bool,
     draft: Option<DraftViewInfo>,
     error_banner: Option<String>,
+    /// Shows the conversation only: no composer (a task agent's page in the Tasks panel).
+    read_only: bool,
     /// A neutral progress line above the composer (`set_notice`), with the thread open when it
     /// was set: it shows only on that thread. An error banner hides it.
     notice_banner: Option<(Option<String>, String)>,
@@ -630,6 +632,7 @@ impl ChatView {
             draft: None,
             error_banner: None,
             notice_banner: None,
+            read_only: false,
             server_config: std::sync::Arc::default(),
             environment_key: None,
             dismissed_provider_banners: HashSet::new(),
@@ -943,6 +946,14 @@ impl ChatView {
     pub(crate) fn set_error(&mut self, error: Option<String>, cx: &mut Context<'_, Self>) {
         if self.error_banner != error {
             self.error_banner = error;
+            cx.notify();
+        }
+    }
+
+    /// Shows the conversation only, without the composer lane.
+    pub(crate) fn set_read_only(&mut self, read_only: bool, cx: &mut Context<'_, Self>) {
+        if self.read_only != read_only {
+            self.read_only = read_only;
             cx.notify();
         }
     }

@@ -448,6 +448,9 @@ impl ConnApp {
                 let env = self.server_url.clone();
                 self.apply_thread_item(env.as_deref(), &thread_id, generation, item);
                 self.refresh_work_demand_if_dirty(cx);
+                if self.task_agent_thread() == Some(thread_id.as_str()) {
+                    self.sync_task_agent_chat(cx);
+                }
                 if let Some((kind, opened_at)) = perf_kind
                     && kind != "event"
                 {

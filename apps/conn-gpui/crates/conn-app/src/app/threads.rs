@@ -427,6 +427,7 @@ impl ConnApp {
             .into_iter()
             .chain(self.child_approvals.open_children())
             .chain(self.speculative.thread())
+            .chain(self.task_agent_thread())
         {
             if let Some(env) = self.thread_env(id) {
                 want.insert((env.to_owned(), id.to_owned()));
@@ -526,6 +527,9 @@ impl ConnApp {
                     );
                 }
                 app.note_child_open(&id, false, "device");
+                if app.task_agent_thread() == Some(id.as_str()) {
+                    app.sync_task_agent_chat(cx);
+                }
                 app.sync_chat(cx);
                 cx.notify();
             });

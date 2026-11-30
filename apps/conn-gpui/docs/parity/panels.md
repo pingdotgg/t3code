@@ -329,7 +329,7 @@ Matching already: Pierre tree metrics (28 px rows, 5 px radius, 2 px row margin,
 
 ### Drift (`[~]`)
 - `[~]` **Opening a task's Pull Request opens external macOS browser instead of inline Pull Request panel** (`TasksPanel.tsx` -> `panels/tasks/mod.rs:584-592`): Comment in `tasks/mod.rs:585` says `"until the native PR panel is wired into RightPanel, open the task and open the PR URL externally on macOS"` — `PullRequestPanel` is now wired in `RightPanel`, so `TasksPanel` should emit an event to open the PR in `RightPanelTab::PullRequest`!
-- `[x]` **Opening a task's Agent conversation** (`TaskDetailView.tsx` -> `panels/tasks/mod.rs` `open_agent_conversation`): an agent row emits `TasksPanelEvent::OpenThread`; the right panel forwards it and `ConnApp::open_remote_child` opens the thread where it runs, connecting that machine through Orbit when needed (#559).
+- `[x]` **Opening a task's Agent conversation** (`TaskDetailView.tsx` -> `panels/tasks/agent_page.rs`): an agent row opens a read-only page under its task (`Tasks / #id / agent`, the task's title with the agent's role and model, its live thread in a read-only `ChatView`). The app holds that thread open and its machine connected while the page is open (`app/task_agent.rs`); the main chat and the sidebar do not move, and a task copy's threads never list (Nick, 2026-11-30).
 
 ---
 

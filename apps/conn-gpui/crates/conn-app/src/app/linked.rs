@@ -357,6 +357,14 @@ impl ConnApp {
             .as_ref()
             .filter(|(child, _)| child == thread_id && self.shell.find_thread(thread_id).is_none())
             .map(|(_, environment)| environment.as_str())
+            .or_else(|| {
+                // The Tasks panel's agent page, on a machine other than the primary one.
+                self.task_agent_environment(thread_id)
+                    .filter(|environment| {
+                        *environment != self.primary_environment_id()
+                            && self.shell.find_thread(thread_id).is_none()
+                    })
+            })
     }
 
     pub(crate) fn open_remote_child(
@@ -481,7 +489,7 @@ impl ConnApp {
     /// is a reason to hold it ([`Self::linked_demand`]), so the plan pairs it through Orbit now,
     /// even when a recent attempt failed, and wakes a sleeping Instance. It never changes the
     /// user's own links in Settings › Connections.
-    fn link_child_environment(&mut self, environment: &str, cx: &mut Context<'_, Self>) {
+    pub(super) fn link_child_environment(&mut self, environment: &str, cx: &mut Context<'_, Self>) {
         let Some(target) = self.orbit.fleet.find_by_server_id(environment).cloned() else {
             return;
         };
@@ -973,6 +981,25 @@ impl ConnApp {
             &self.linked.origins,
         );
         self.linked.merges.full += 1;
+        self.apply_unlisted_environments();
+    }
+
+    /// Keeps the list to the user's machines: a merged Orbit Instance the user did not link in
+    /// Settings › Connections (connected only for a subagent, a task's agent or a look) lists no
+    /// rows. Nodes and linked Instances list theirs. Returns whether it changed.
+    pub(super) fn apply_unlisted_environments(&mut self) -> bool {
+        let unlisted: HashSet<String> = self
+            .linked_target_ids()
+            .into_iter()
+            .filter(|id| {
+                self.orbit
+                    .fleet
+                    .find_by_server_id(id)
+                    .is_some_and(|target| target.is_instance())
+                    && !self.linked.settings.instances.contains(id)
+            })
+            .collect();
+        self.shell.set_unlisted_environments(unlisted)
     }
 
     /// Hands the merge the id each server's config reports for itself: a delegated task names
@@ -1401,6 +1428,12 @@ impl ConnApp {
         if let Some(pending) = &self.linked.pending_child {
             demand.insert(pending.environment.clone());
         }
+        // The Tasks panel's agent page holds its machine while it is open.
+        if let Some(thread) = self.task_agent_thread()
+            && let Some(environment) = self.task_agent_environment(thread)
+        {
+            demand.insert(environment.to_owned());
+        }
         if let Some(viewed) = self
             .layout
             .selected_thread_id
@@ -1647,6 +1680,15 @@ impl ConnApp {
         self.shell.subagent_request(thread_id)
     }
 
+    /// Test helper: the active threads the sidebar lists, in no particular order.
+    #[cfg(test)]
+    pub(crate) fn listed_thread_ids_for_test(&self) -> Vec<String> {
+        self.shell
+            .top_level_active_threads()
+            .map(|thread| thread.id.clone())
+            .collect()
+    }
+
     /// Test helper: the ids of every thread of the merged list.
     #[cfg(test)]
     #[must_use]
@@ -1834,6 +1876,9 @@ impl ConnApp {
     /// Brings the linked connections in line with the Orbit fleet. Call after the fleet or the
     /// primary connection changed.
     pub(super) fn sync_linked_environments(&mut self, cx: &mut Context<'_, Self>) {
+        if self.apply_unlisted_environments() {
+            cx.notify();
+        }
         if !self.linking_enabled() {
             return;
         }
@@ -2237,6 +2282,9 @@ impl ConnApp {
             } => {
                 self.apply_thread_item(Some(&environment_id), &thread_id, generation, item);
                 self.refresh_work_demand_if_dirty(cx);
+                if self.task_agent_thread() == Some(thread_id.as_str()) {
+                    self.sync_task_agent_chat(cx);
+                }
                 None
             }
             ClientEvent::ThreadStale {

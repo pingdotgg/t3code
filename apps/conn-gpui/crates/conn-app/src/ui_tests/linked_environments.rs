@@ -836,11 +836,12 @@ fn the_thread_in_view_holds_its_machine_until_the_user_leaves_it(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn a_machine_holding_an_unsettled_thread_of_the_users_stays_needed(cx: &mut TestAppContext) {
+fn a_linked_machine_holding_an_unsettled_thread_of_the_users_stays_needed(cx: &mut TestAppContext) {
     let app = mount_with_instances(cx);
+    let demand = |cx: &mut TestAppContext| cx.read(|cx| app.read(cx).work_demand_for_test());
     cx.update(|cx| {
         app.update(cx, |app, cx| {
-            // Its saved copy lists an unsettled thread; nothing runs there.
+            // Its saved copy holds an unsettled thread; nothing runs there.
             app.add_linked_shell_for_test(
                 "env-dlf",
                 "dlf-leden",
@@ -850,9 +851,71 @@ fn a_machine_holding_an_unsettled_thread_of_the_users_stays_needed(cx: &mut Test
             app.apply_work_demand_for_test(&[], cx);
         });
     });
+    // Not linked by the user: its threads are not the user's list, so no reason to connect.
+    assert!(!demand(cx).contains("env-dlf"), "{:?}", demand(cx));
+
+    // Linked in Settings: its threads list, and an unsettled one keeps it needed.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_linked_instance("env-dlf", true, cx);
+            app.apply_work_demand_for_test(&[], cx);
+        });
+    });
+    assert!(demand(cx).contains("env-dlf"), "{:?}", demand(cx));
+    assert!(!demand(cx).contains("env-other"), "{:?}", demand(cx));
+}
+
+/// A task's agent opens as a page of the Tasks panel: its machine is held for the page (never
+/// linked in Settings), its threads list no rows, and closing the page lets it go.
+#[gpui_kit::test]
+fn a_task_agent_page_holds_its_machine_without_listing_it_and_lets_go_on_close(
+    cx: &mut TestAppContext,
+) {
+    let (window, app) = mount_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_shell(kitchen_sink_shell(), cx);
+            app.select_thread("thread-selected", cx);
+            app.set_fleet_for_test(conn_desktop::orbit::OrbitFleet::from_targets(
+                vec![unlinked_instance("env-task")],
+                None,
+            ));
+            // The task copy's threads, as its connection would list them.
+            app.add_linked_shell_for_test(
+                "env-task",
+                "conn / task-6684",
+                linked_mini_shell("/srv/workspace", "Orbit task 6684 thread 3608"),
+                cx,
+            );
+        });
+    });
+    cx.update_window(window, |_, window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_task_agent("env-task", "thread-mini", window, cx)
+        });
+    })
+    .unwrap();
     cx.read(|cx| {
-        let demand = app.read(cx).work_demand_for_test();
-        assert!(demand.contains("env-dlf"), "{demand:?}");
-        assert!(!demand.contains("env-other"), "{demand:?}");
+        let app = app.read(cx);
+        assert_eq!(
+            app.task_agent_for_test(),
+            Some(("env-task".to_owned(), "thread-mini".to_owned()))
+        );
+        assert!(app.linked_demand_for_test().contains("env-task"));
+        assert!(app.linked_instance_settings_for_test().is_empty());
+        // The main chat and the sidebar stay where they were; the task copy lists no rows.
+        assert_eq!(app.selected_thread_for_test(), Some("thread-selected"));
+        assert!(
+            !app.listed_thread_ids_for_test()
+                .iter()
+                .any(|id| id == "thread-mini"),
+            "a task copy's threads are no rows"
+        );
+    });
+    cx.update(|cx| app.update(cx, |app, cx| app.close_task_agent(cx)));
+    cx.read(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.task_agent_for_test(), None);
+        assert!(!app.linked_demand_for_test().contains("env-task"));
     });
 }

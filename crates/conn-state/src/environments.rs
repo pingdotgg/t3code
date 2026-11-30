@@ -1873,6 +1873,42 @@ mod tests {
     }
 
     #[test]
+    fn an_unlisted_machines_threads_are_no_rows_but_its_delegated_children_still_reach_parents() {
+        // mini's threads list; nick-vm is a machine connected only for work.
+        let mut merged = linked().merged("nick", "nick", &primary_shell());
+        assert!(
+            merged
+                .shell
+                .set_unlisted_environments(["nick-vm".to_owned()].into_iter().collect())
+        );
+        let rows: Vec<&str> = merged
+            .shell
+            .top_level_active_threads()
+            .map(|t| t.id.as_str())
+            .collect();
+        assert!(!rows.contains(&"t-vm"), "{rows:?}");
+        assert!(rows.contains(&"t-mini"), "{rows:?}");
+        assert!(rows.contains(&"t-primary-new"), "{rows:?}");
+        // Still found, so it opens where it runs.
+        assert!(merged.shell.find_thread("t-vm").is_some());
+
+        // A delegated task on a machine that is not listed still asks its parent for approval.
+        let mut linked = LinkedShells::default();
+        linked.ensure("nick-target", "nick");
+        linked.apply("nick-target", delegated_task("agent-config"));
+        assert!(linked.set_primary_configured_id(Some("agent-config")));
+        assert!(linked.set_configured_environment_id("nick-target", "nick-config"));
+        let mut merged = linked.merged("agent-target", "agent", &parent_shell());
+        merged
+            .shell
+            .set_unlisted_environments(["nick-target".to_owned()].into_iter().collect());
+        assert_eq!(
+            merged.shell.subagent_request("parent"),
+            Some(crate::shell::PendingSubagentRequest::Approval)
+        );
+    }
+
+    #[test]
     fn a_cached_linked_parent_keeps_its_configured_id_across_a_relaunch() {
         // The parent's machine reported its config once, then went to sleep.
         let mut before = LinkedShells::default();
