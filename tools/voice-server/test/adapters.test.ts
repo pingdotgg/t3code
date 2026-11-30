@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
-import { run, spawnArgs } from "../src/adapters.ts";
+import { isSendableThreadId, run, spawnArgs } from "../src/adapters.ts";
 
 const onlyWindows = { skip: NodePath.sep !== "\\" && "cmd.exe only exists on Windows" };
 
@@ -39,3 +39,15 @@ NodeTest.test(
     );
   },
 );
+
+NodeTest.test("thread ids of MCP-launched threads are sendable, option-like ids are not", () => {
+  for (const id of [
+    "9a508617-9365-490d-9a01-2f4f8d78fbbf",
+    "thread:project:mcp%3Aca617514-92cc-4fe4-9534-13436afb8bed:9a508617-9365-490d-9a01-2f4f8d78fbbf",
+  ]) {
+    NodeAssert.ok(isSendableThreadId(id), id);
+  }
+  for (const id of ["", "--help", "a b", "a;b", "a/b", "x".repeat(257)]) {
+    NodeAssert.ok(!isSendableThreadId(id), id);
+  }
+});

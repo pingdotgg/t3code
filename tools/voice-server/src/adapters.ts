@@ -215,7 +215,13 @@ export class WhisperTranscriber implements Transcriber {
   }
 }
 
-const THREAD_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+/**
+ * Thread ids of MCP-launched threads carry percent-encoded parts (`thread:project:mcp%3A…`).
+ * No leading "-", so an id is never read as a CLI option; cmd.exe refuses "%" on its own.
+ */
+const THREAD_ID_PATTERN = /^[A-Za-z0-9_.:%][A-Za-z0-9_.:%-]{0,255}$/;
+export const isSendableThreadId = (threadId: string) => THREAD_ID_PATTERN.test(threadId);
+
 /**
  * The CLI files messages under "agent"; clients show this prefix as the user's own words and hide
  * the name, which is there for the agent. The same text as in packages/client-runtime.
@@ -252,6 +258,6 @@ export class T3CliSender implements ThreadSender {
   }
 
   private assertThreadId(threadId: string): void {
-    if (!THREAD_ID_PATTERN.test(threadId)) throw new Error("Invalid thread id.");
+    if (!isSendableThreadId(threadId)) throw new Error("Invalid thread id.");
   }
 }
