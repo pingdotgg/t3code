@@ -219,20 +219,6 @@ export const PullRequestViewerStandingRepositoryPullRequestHeadRepositoryReposit
 })
 export interface PullRequestViewerStandingRepositoryPullRequestHeadRepositoryRepository extends Schema.Struct.Type<typeof PullRequestViewerStandingRepositoryPullRequestHeadRepositoryRepository.fields> {}
 
-/** Represents a comparison between two commit revisions. */
-export const Comparison = Schema.Struct({
-  /** The number of commits behind the base branch. */
-  behindBy: Shared.Int
-})
-export interface Comparison extends Schema.Struct.Type<typeof Comparison.fields> {}
-
-/** Represents a Git reference. */
-export const BaseRefRef = Schema.Struct({
-  /** Compares the current ref as a base ref to another head ref, if the comparison can be made. */
-  compare: Schema.NullOr(Comparison)
-})
-export interface BaseRefRef extends Schema.Struct.Type<typeof BaseRefRef.fields> {}
-
 /** A repository pull request. */
 export const PullRequestViewerStandingRepositoryPullRequestPullRequest = Schema.Struct({
   /** Check if the current viewer can update this object. */
@@ -245,9 +231,7 @@ export const PullRequestViewerStandingRepositoryPullRequestPullRequest = Schema.
    */
   viewerCanUpdateBranch: Schema.Boolean,
   /** The repository associated with this pull request's head Ref. */
-  headRepository: Schema.NullOr(PullRequestViewerStandingRepositoryPullRequestHeadRepositoryRepository),
-  /** Identifies the base Ref associated with the pull request. */
-  baseRef: Schema.NullOr(BaseRefRef)
+  headRepository: Schema.NullOr(PullRequestViewerStandingRepositoryPullRequestHeadRepositoryRepository)
 })
 export interface PullRequestViewerStandingRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestViewerStandingRepositoryPullRequestPullRequest.fields> {}
 
@@ -266,19 +250,17 @@ export const PullRequestViewerStanding = GraphQL.query("PullRequestViewerStandin
     variables: [
       { name: "owner", body: "String!" },
       { name: "name", body: "String!" },
-      { name: "number", body: "Int!" },
-      { name: "headRef", body: "String!" }
+      { name: "number", body: "Int!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){viewerPermission pullRequest(number:$", "number", "){viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch headRepository{viewerPermission}baseRef{compare(headRef:$", "headRef", "){behindBy}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){viewerPermission pullRequest(number:$", "number", "){viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch headRepository{viewerPermission}}}"] }
     ],
     fragments: []
   },
   variables: {
     owner: Schema.String,
     name: Schema.String,
-    number: Shared.Int,
-    headRef: Schema.String
+    number: Shared.Int
   },
   result: Schema.Struct({
     /** Lookup a given repository by the owner and repository name. */
@@ -392,6 +374,20 @@ export const PullRequestTimelineItemsConnection = Schema.Struct({
   ]))))
 })
 export interface PullRequestTimelineItemsConnection extends Schema.Struct.Type<typeof PullRequestTimelineItemsConnection.fields> {}
+
+/** Represents a comparison between two commit revisions. */
+export const Comparison = Schema.Struct({
+  /** The number of commits behind the base branch. */
+  behindBy: Shared.Int
+})
+export interface Comparison extends Schema.Struct.Type<typeof Comparison.fields> {}
+
+/** Represents a Git reference. */
+export const BaseRefRef = Schema.Struct({
+  /** Compares the current ref as a base ref to another head ref, if the comparison can be made. */
+  compare: Schema.NullOr(Comparison)
+})
+export interface BaseRefRef extends Schema.Struct.Type<typeof BaseRefRef.fields> {}
 
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const RequestedReviewerUser = Schema.Struct({

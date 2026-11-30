@@ -55,8 +55,7 @@ fragment CheckContext on StatusCheckRollupContext {
 
 # The reader's own standing on a pull request: what `PullRequestCore` leaves out so a read App may
 # answer it. A repository missing here is one the reader cannot see, whatever the App answered.
-# `behindBy` says whether `viewerCanUpdateBranch` was read while there was anything to update.
-query PullRequestViewerStanding($owner: String!, $name: String!, $number: Int!, $headRef: String!) {
+query PullRequestViewerStanding($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     viewerPermission
     pullRequest(number: $number) {
@@ -65,11 +64,6 @@ query PullRequestViewerStanding($owner: String!, $name: String!, $number: Int!, 
       viewerCanUpdateBranch
       headRepository {
         viewerPermission
-      }
-      baseRef {
-        compare(headRef: $headRef) {
-          behindBy
-        }
       }
     }
   }

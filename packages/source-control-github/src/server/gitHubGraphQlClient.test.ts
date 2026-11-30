@@ -371,7 +371,7 @@ const pullRequestCore = Effect.gen(function* () {
 const viewerStanding = Effect.gen(function* () {
   const client = yield* readsClient;
   return yield* client
-    .PullRequestViewerStanding(detailVariables)
+    .PullRequestViewerStanding({ owner: "acme", name: "web", number: 7 })
     .pipe(GitHubGraphQlClient.call(github));
 });
 const addReaction = Effect.gen(function* () {

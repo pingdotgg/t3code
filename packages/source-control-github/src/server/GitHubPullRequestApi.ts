@@ -63,7 +63,6 @@ import {
   PullRequestActionState,
   PullRequestCore,
   PullRequestReadsGraphQLGroup,
-  PullRequestViewerStanding,
 } from "./pullRequestReads.graphql.ts";
 import { PullRequestReviewsGraphQLGroup } from "./pullRequestReviews.graphql.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -390,11 +389,14 @@ const toleratingMissingPullRef =
       ),
     );
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
-const decodePullRequestViewerStanding = Schema.decodeUnknownEffect(
-  PullRequestViewerStanding.result,
-);
 const STANDING_TTL_MS = 10 * 60_000;
-const isBehind = (behindBy: number | null | undefined) => (behindBy ?? 0) > 0;
+/** What `viewerCanUpdateBranch` follows besides permission: an open, behind, unconflicted branch. */
+const branchStateOf = (result: PullRequestCore.Result) => {
+  const pr = result.repository?.pullRequest;
+  return pr == null
+    ? ""
+    : `${pr.state} ${pr.mergeable} ${(pr.baseRef?.compare?.behindBy ?? 0) > 0}`;
+};
 const decodePullRequestActionState = Schema.decodeUnknownEffect(PullRequestActionState.result);
 
 /** A large pull request can produce a multi-megabyte patch; past this it is truncated. */
@@ -1648,13 +1650,13 @@ export const make = Effect.gen(function* () {
   );
 
   // The detail is the same for every reader, so a read App answers it; what this reader may do with
-  // it is read on their own credential, and kept while it ages out unless the branch moves between
-  // up to date and behind, which `viewerCanUpdateBranch` follows.
+  // it is read on their own credential, and kept until it ages out or the branch state it was read
+  // beside changes.
   const standings = new Map<
     string,
     {
       readonly at: number;
-      readonly behind: boolean;
+      readonly branch: string;
       readonly value: PullRequestViewerStandingFields;
     }
   >();
@@ -1663,27 +1665,13 @@ export const make = Effect.gen(function* () {
     key: string,
     allowReserve: boolean,
   ) {
+    // Dropped first, so a read that fails or finds nothing leaves no standing to fall back on.
+    standings.delete(key);
     const { owner, name } = parseRepositorySelector(input.repository);
     const { repository } = yield* client
-      .PullRequestViewerStanding({
-        owner,
-        name,
-        number: input.number,
-        headRef: `refs/pull/${input.number}/head`,
-      })
-      .pipe(
-        toleratingMissingPullRef(decodePullRequestViewerStanding),
-        graphql({ ...input, operation: "getPullRequestDetail", allowReserve }),
-      );
-    if (repository?.pullRequest == null) return null;
-    standings.delete(key);
-    if (standings.size >= 512) standings.delete(standings.keys().next().value!);
-    standings.set(key, {
-      at: yield* Clock.currentTimeMillis,
-      behind: isBehind(repository.pullRequest.baseRef?.compare?.behindBy),
-      value: repository,
-    });
-    return repository;
+      .PullRequestViewerStanding({ owner, name, number: input.number })
+      .pipe(graphql({ ...input, operation: "getPullRequestDetail", allowReserve }));
+    return repository?.pullRequest == null ? null : repository;
   });
 
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = (input) => {
@@ -1720,11 +1708,15 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
-      const behind = isBehind(result.repository?.pullRequest?.baseRef?.compare?.behindBy);
+      const branch = branchStateOf(result);
       const current =
-        cached !== undefined && cached.behind !== behind
+        cached !== undefined && cached.branch !== branch
           ? yield* readStanding(input, key, allowReserve)
           : standing;
+      if (current !== null && current !== cached?.value) {
+        if (standings.size >= 512) standings.delete(standings.keys().next().value!);
+        standings.set(key, { at: yield* Clock.currentTimeMillis, branch, value: current });
+      }
       return { result, core: current === null ? null : toPullRequestCore(result, current) };
     });
     return SourceControlRateLimit.Interactive.pipe(

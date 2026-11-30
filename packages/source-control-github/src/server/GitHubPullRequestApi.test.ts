@@ -2686,6 +2686,43 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect("reads the standing again when the branch gets a conflict", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(coreResponse()))));
+      yield* cli.getPullRequestDetail(pullRequestInput);
+      mockedExecute.mockReturnValue(
+        Effect.succeed(output(encodeJson(coreResponse({ mergeable: "CONFLICTING" })))),
+      );
+      yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(mockedStanding).toHaveBeenCalledTimes(2);
+    }),
+  );
+
+  it.effect("keeps no standing once a reread finds the reader can no longer see it", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const behind = Effect.succeed(output(encodeJson(coreResponse())));
+      const current = Effect.succeed(
+        output(encodeJson(coreResponse({ baseRef: { compare: { behindBy: 0 } } }))),
+      );
+      mockedExecute.mockReturnValue(behind);
+      yield* cli.getPullRequestDetail(pullRequestInput);
+      mockedExecute.mockReturnValue(current);
+      mockedStanding.mockReturnValue(
+        Effect.succeed(output(encodeJson({ data: { repository: null } }))),
+      );
+      expect((yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput)))._tag).toBe(
+        "GitHubApiNotFoundError",
+      );
+      mockedExecute.mockReturnValue(behind);
+      expect((yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput)))._tag).toBe(
+        "GitHubApiNotFoundError",
+      );
+      expect(mockedStanding).toHaveBeenCalledTimes(3);
+    }),
+  );
+
   it.effect(
     "reads a pull request the reader cannot see as missing, whatever the App answered",
     () =>
