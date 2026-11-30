@@ -551,7 +551,7 @@
   "454d991748636c68": "Cihaz akışı alınamadı. Yeniden denemek için bağlantıyı yeniden kurun.",
   "5355fd14f3405783": "Cihaz akışı görüntülenemedi. Yeniden denemek için bağlantıyı yeniden kurun.",
   "5046d09851908386": "Video kod çözücü yeniden başlatıldı.",
-  "1eb89d7dd361133a": "Bu tarayıcı {codec} kodlayıcısını çözümleyemiyor.",
+  "1eb89d7dd361133a": "Bu tarayıcı {codec} biçimini çözümleyemiyor.",
   "c06efe38a5702ebd": "Video kod çözücü: {message}",
   "6455b55413c6e15a": "Bu tarayıcı, cihazın WebRTC akışını oynatamıyor.",
   "272d5e3ea0716dba": "Bu Device Hub, sabit Duo ekran akışları sağlamıyor.",
@@ -1417,10 +1417,10 @@
   "022deec7e5af2778": "Turuncu",
   "33a69db0c23cce6b": "Kehribar",
   "ecd1f83c9de607e5": "Sarı",
-  "e73d3457cc00256a": "Lime",
+  "e73d3457cc00256a": "Limon yeşili",
   "32abd413d55414a4": "Yeşil",
   "e5dc9ab3cf5cf491": "Zümrüt",
-  "086b1de3dbd986c2": "Teal",
+  "086b1de3dbd986c2": "Mavi yeşil",
   "a6bdc3c7615f8621": "Camgöbeği",
   "d1dc2eb861989198": "Gök mavisi",
   "b6ecfd764cf29bb4": "Mavi",
@@ -1676,15 +1676,14 @@
   "efa8a676b22fb847": "1 MB'tan fazla",
   "dbb08d8033f0a1a8": "Başka bir makineye ekle",
   "a679fa27ddfabfd5": [
-    " klonlayın ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " ve git'in izlemediği yerel dosyaları da getirin."
+    " deposunu klonlayın ve Git’in izlemediği yerel dosyaları da getirin."
   ],
-  "77494a56d6315a2e": "Klonlama tamamlandı",
+  "77494a56d6315a2e": "Klonlama protokolü",
   "1c7a3992dd8e38af": "Yok sayılan dosyaları kopyala",
   "7d4bb884e519b298": "Dosyalar klonlama tamamlandıktan sonra kopyalanır. node_modules gibi Git'in tamamen yok saydığı klasörler kopyalanmaz.",
   "86d287aa1993a091": "Kapat",
@@ -1738,7 +1737,7 @@
   "9e485e5ba6a96faa": "Bu bağlantı oturumun dalını değiştiremez.",
   "f5729e3a9c756694": "Ref değiştirilemedi.",
   "7ea8def86795f863": "Ref oluşturulup geçiş yapılamadı.",
-  "282c2a1c64ead62d": "{term, select, mr {merge request'i} cr {change request'i} other {pull request'i}} teslim al",
+  "282c2a1c64ead62d": "{term, select, mr {Merge request dalına geç} cr {Change request dalına geç} other {Pull request dalına geç}}",
   "bc81dfd7ade60791": "Dal: {branch}",
   "459e639b9a89964f": [
     "Yeni ref oluştur: \"",
@@ -1819,7 +1818,7 @@
   "e9cf5c708ad52a85": "Oturumun çalışma ağacı kurulduktan sonra kullanılabilir.",
   "6b1c0d7732da6648": "Bağlam sıkıştırılamadı.",
   "bbbce20ad5d6790d": "{count, plural, one {{count} sırada} other {{count} sırada}}",
-  "2d3ad1215c5d8a52": "Bu bağlantı oturum değiştiremez.",
+  "2d3ad1215c5d8a52": "Bu bağlantı oturumlarda değişiklik yapamaz.",
   "86860f420c3af36a": "Makine hazırlanıyor",
   "36232b4aa998700b": "Konuşma geri alınıyor",
   "0e974f4d7d582b12": "Geri bildirim gönderiliyor",
@@ -1894,7 +1893,7 @@
   "46694969044eee98": "Sonraki çalışma alanı bölümüne odaklan",
   "0a1011328ba42eef": "Önceki çalışma alanı bölümüne odaklan",
   "90896a7348c4e7ce": "Ayarları aç",
-  "1d17dc60c59e0524": "Projeyi sabitlemeyi kaldır",
+  "1d17dc60c59e0524": "Projenin sabitlemesini kaldır",
   "5cfaaa20c460c328": "Projeyi sabitle",
   "24adf508b4c5d6b5": "Proje ayarları",
   "60e47b3da5901619": "Ayarlar · {section}",
@@ -2184,7 +2183,7 @@
   "a16a5023fd3f7020": "{branch}, {provider} üzerinde artık yayında.",
   "b07e34ff280d5839": "\"{remote}\" uzak deposu ayarlandı. Kodunuzu paylaşmak için bir commit oluşturup push yapın.",
   "8ea2c383ec1d8fc6": "{ref} ile karşılaştır",
-  "79394c44f351f604": "Bu bağlantı kaynak kontrolü ayarlarını değiştiremiyor.",
+  "79394c44f351f604": "Bu bağlantı kaynak kontrolünde değişiklik yapamaz.",
   "ff07cd3aef5acd21": "Bu işlem şu anda kullanılamıyor.",
   "903637a2b57de16f": "İşlem başarısız oldu",
   "2e1225f8dd45c1b3": "{term, select, mr {MR} cr {değişiklik isteği} other {PR}} oluşturuldu",
@@ -2276,20 +2275,18 @@
   "0ba14e4e920cfa00": "Veya masaüstü uygulamasını indirin",
   "0e79b7a6508a6286": "Ardından",
   "363b9991fa23d36b": [
-    "Zaten yüklüyse kurulumu atlayın: ",
     {
       "t": "code",
       "i": 1,
       "c": "t3"
     },
-    ". Şunu",
-    " ",
+    " zaten yüklüyse kurulumu atlayın. Kurulumdan sonra ",
     {
       "t": "code",
       "i": 2,
       "c": "t3"
     },
-    " yükledikten sonra bulunamazsa, yükleyicinin belirttiği klasörü PATH'inize ekleyin."
+    " komutu bulunamazsa yükleyicinin belirttiği klasörü PATH’e ekleyin."
   ],
   "87b24d00c08f54bb": "Tuş atamaları dosyası açılamadı",
   "0ee16208cbfcdbf4": "Dosya açılırken bilinmeyen bir hata oluştu.",
@@ -2644,7 +2641,7 @@
       "v": "v"
     }
   ],
-  "b4b98a0287c282e2": "Başka bir makinede olduğundan bu makinenin ajanı onu okuyamaz. Kaldırın veya göndermek için bu makineye geçin.",
+  "b4b98a0287c282e2": "Başka bir makinede olduğu için bu makinedeki ajan eki okuyamıyor. Eki kaldırın veya göndermek için ekin bulunduğu makineye geri dönün.",
   "5bbac0e5afeec779": "Geçerli oturum",
   "33c7e68fca089036": "Oturum: {title}",
   "34cc63390ad793cc": "Oturum seçin",
@@ -2995,7 +2992,7 @@
   "7af14a50260479e4": "Çalışma ağacı silindi ancak Git durumu yenilenemedi",
   "034e8410360c8eb2": "{path} kaldırılamadı. {message}",
   "16cad9e0c52c40d2": "1 oturum sabitlendi",
-  "6c7cf4790065f7ed": "Sabitlemeyi geri alma başarısız oldu",
+  "6c7cf4790065f7ed": "Sabitlemeyi kaldırma işlemi geri alınamadı",
   "43073cef5cd7321c": "Oturumu sonuçlandırmayı geri alma başarısız oldu",
   "61b715e068806a25": "“Bu oturum” adlı oturum silinsin mi?",
   "4fa610c76542a4c0": "Kenar çubuğu gösterildi",
@@ -3030,7 +3027,7 @@
   "54fb6c9624f1d699": "{count, plural, one {{count} seçili öğe} other {{count} seçili öğe}}",
   "aa94ac510767ca42": "{count, plural, one {{count} işaretli bölge} other {{count} işaretli bölge}}",
   "3a00fc03da2c7d46": "{term, select, mr {Birleştirme isteği} cr {Değişiklik isteği} other {Pull request}}",
-  "9e4ebafca6308b94": "{term, select, mr {Birleştirme isteğini aç} cr {Değişiklik isteğini aç} other {Pull request'i aç}}",
+  "9e4ebafca6308b94": "{term, select, mr {Açık birleştirme isteği} cr {Açık değişiklik isteği} other {Açık pull request}}",
   "6fbed499216da473": "{term, select, mr {Taslak birleştirme isteği} cr {Taslak değişiklik isteği} other {Taslak pull request}}",
   "8a2e21c4cc3ad86d": "{term, select, mr {Birleştirilmiş birleştirme isteği} cr {Birleştirilmiş değişiklik isteği} other {Birleştirilmiş pull request}}",
   "fb085c0b0c691c9c": "{term, select, mr {Kapatılmış birleştirme isteği} cr {Kapatılmış değişiklik isteği} other {Kapatılmış pull request}}",
@@ -3063,7 +3060,7 @@
   "a270f51c3f95de49": "Hata raporu panoya kopyalanamadı.",
   "09675b4ac9f858dc": "Beklenmeyen bir yönlendirme hatası oluştu.",
   "0dacfa40a5cba9c0": "Bir sorun oluştu.",
-  "734e1a4760896054": "Kopyalama hatası",
+  "734e1a4760896054": "Hatayı kopyala",
   "f08afb1daf7281d0": "Sayfa bulunamadı",
   "361299a34f2139c5": [
     "Bu bağlantı, ",
@@ -3258,14 +3255,13 @@
   "c54cc9c75db9dc58": "Yalnızca sizin başlattığınız bir oturum açma işlemini onaylayın.",
   "e9f4b93c4ec30453": "Oturum açma kodu",
   "33194f3e1b80f838": [
-    "T3 Code'u başka bir uygulamada (MCP) kullanarak, Ayarlar → Paylaşım ve erişim bölümünden veya",
-    " ",
+    "Kodu “T3 Code’u başka bir uygulamada kullan (MCP)” seçeneğinden veya Ayarlar → Paylaşım ve erişim bölümünden alabilirsiniz. Bu makinede ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 auth pairing create"
     },
-    " bu makinede bir tane alın."
+    " komutunu da çalıştırabilirsiniz."
   ],
   "49e3cf16b3ac3e5f": "Erişim",
   "9699d255b374e215": "Neler yapabilir?",
@@ -3327,14 +3323,13 @@
   "8de42885ab740951": "Yorumu kısalt",
   "1d8f22daf84483a8": "Kaydet",
   "8cd59ff5c8cc17f9": [
-    "Yorumlar en fazla",
-    " ",
+    "Yorumlar en fazla ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    "karakter içerebilir."
+    " karakter içerebilir."
   ],
   "c86597c99c507722": "Alıntılanan yanıt açılamadı",
   "2d52b83b33b6d842": "Yeniden denemek için alıntıya tıklayın.",
@@ -3363,7 +3358,7 @@
   "4d493d0bda4d403d": "Kesintiye uğrayan dosyayı yeniden ekleyin veya kaldırın",
   "c9cad1d84d5f1a32": "Kesintiye uğrayan dosyaları yeniden ekleyin veya kaldırın",
   "536a820f2ff726da": "En az bir model seçin.",
-  "48d6389202ad6754": "Hazır olduğunda gönder",
+  "48d6389202ad6754": "Hazır olduğunda gönderilecek",
   "fbafbe78b5e37966": "Oturumu sürdür",
   "bcd7eb979dd38dae": "Sıkıştırıp göndermek için mesaj oluşturucuyu açın",
   "95ee62a0d6968b89": "Mesaj gönder",
@@ -3427,13 +3422,12 @@
     }
   ],
   "1c983a010570cdbb": [
-    "Bağlı bir ortamda bir ajan tarafından başlatıldı: ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " aracılığıyla."
+    " üzerindeki bir ajan bu oturumu bağlı bir ortam üzerinden başlattı."
   ],
   "601807baf4e25b94": "{name} önizlemesi",
   "922a18febd2c86d7": "Görseli önizle",
@@ -3647,12 +3641,12 @@
   "074db680e148e829": "Proje ekle",
   "1bbfd30a652f7e0f": "veya proje seçmeden başlayın",
   "b8e0e89c83a639fa": [
+    "Başlatmak için ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
-    },
-    "başlatmak için "
+    }
   ],
   "99c183d2407cd36d": "Başlamak için bir proje ekleyin",
   "06b6bb85f2e34802": "{project} projesinde ne geliştirelim?",
@@ -3733,13 +3727,13 @@
   "474774458cbb272c": "Adres",
   "89a68ae66d9266dc": "Bu uygulama, başka bir makinenin erişebileceği bir makine adresine sahip değil. Makinenin https veya Tailscale adresini girin.",
   "71a4002c45077fe2": [
-    "Bu uygulamada, başka bir makinenin erişebileceği bir adres yok: ",
+    "Uygulamada ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    "Https veya Tailscale adresini girin."
+    " için başka bir makineden erişilebilecek bir adres kayıtlı değil. HTTPS veya Tailscale adresini girin."
   ],
   "7ebb23e6bf9b19e8": "Eşleştirme kodu",
   "e8235ebb43ad7228": "Makinede bağlantı oluşturun: Ayarlar → Paylaşım ve erişim → Yetkili istemciler → Bağlantı oluştur. Ardından kodu buraya yapıştırın.",
@@ -4044,8 +4038,6 @@
   "7b4d16e6e203579d": "Çalışma alanına kaydet",
   "2e6574ee1fa81515": "Planı çalışma alanına kaydet",
   "730433ae490bb9ae": [
-    "Şuna göreli bir yol girin:",
-    " ",
     {
       "t": "code",
       "i": 1,
@@ -4055,16 +4047,15 @@
         "v": "v"
       }
     },
-    "."
+    " dizinine göre bir yol girin."
   ],
   "dcd203d82cc65b22": [
-    "Şuna göreli bir yol girin: ",
     {
       "t": "code",
       "i": 1,
-      "c": "the workspace"
+      "c": "Çalışma alanına"
     },
-    "."
+    " göre bir yol girin."
   ],
   "fc3b6bf340ccc47b": "Çalışma alanı yolu",
   "bda161176d64ec51": "Model seç",
@@ -4258,13 +4249,12 @@
   "e58a1d884fa1d8f2": "Oturum ayrıntıları",
   "43c5fbd02c6f330a": "Daha az göster",
   "de45b075b016cb14": [
-    "Daha ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " göster"
+    " tane daha göster"
   ],
   "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} yorum} other {{count} yorum}}",
@@ -4326,7 +4316,7 @@
   "66be4fb43249bbd2": "{used}/{max} belirteç",
   "ee3ae58c8b38a425": "%{left} kaldı",
   "ebb26f93fb83a71b": "{label}: %{left} kaldı",
-  "1b16346722b65812": "Pencerenin %{timeLeft} kadarı kaldı",
+  "1b16346722b65812": "Zaman aralığının kalan kısmı: %{timeLeft}",
   "728c6cc1431e76c8": "{duration} sonra sıfırlanır · {time}",
   "23622878aeee86d9": "Oturum açılmış hesaplar",
   "d28c53157c8c0f5f": "{label}: {left}% kaldı ({accounts} hesabın toplamı)",
@@ -4484,13 +4474,13 @@
     " tarayıcınız için."
   ],
   "781fba367a220012": [
-    "localhost:",
+    "Bu makinedeki localhost:",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " adresine yönlendirildi; bu makinede. Durdurmak için tıklayın."
+    " adresine yönlendirildi. Durdurmak için tıklayın."
   ],
   "92347683e33e9f02": "Buradaki tüm uygulamalar için bu makineye yönlendir",
   "3c7763243445b28d": "Sunucuyu durdur",
@@ -4679,7 +4669,7 @@
   "0cb5a221e9e13a4e": "Ajan, T3 Code günlüklerini ve kaynak kodunu burada okur; bir düzeltme uygulamadan veya bir şey paylaşmadan önce size sorar.",
   "e7588632064e0364": "Kopyalandı",
   "996f7752fa033da6": [
-    "veya çalıştırın",
+    "veya ",
     {
       "t": "code",
       "i": 1,
@@ -4688,7 +4678,8 @@
         "k": "_gt_value_2",
         "v": "v"
       }
-    }
+    },
+    " komutunu çalıştırın"
   ],
   "275a97b4af3c6482": "Terminal için komutu kopyala",
   "2b07985d23563374": "{time} tarihinde devam eder",
@@ -4696,7 +4687,7 @@
   "c0c3aa756405c1df": "{time} tarihinde sıfırlanır",
   "a7bfaa71c8b3030b": "Sıfırlanma zamanı alınamadı; yeniden denemeyi elle başlatın",
   "77a70e5c3fd83ed8": "ChatGPT kullanım sınırına ulaşıldı",
-  "c6c8d924b76b5a14": "ChatGPT planınızı diğer uygulamalarda kullanma sınırınıza ulaştınız.",
+  "c6c8d924b76b5a14": "ChatGPT planınızı diğer uygulamalarda kullanmak için çalışma alanınızda belirlenen sınıra ulaştınız.",
   "babea77bd5527a74": "Sıfırlanma zamanı geçti. Oturumu elle yeniden deneyin.",
   "cca055677065c161": "Otomatik devam ayarı değiştirilemedi",
   "0233fffeb2b0c531": "Otomatik devamı iptal et",
@@ -5123,13 +5114,12 @@
   "ff2d5256c7b57d7f": "Artık T3 Connect hesabınızda değil.",
   "fba00de8e861f8c1": "T3 Connect ayarları",
   "83a0e763474f61be": [
-    "Şunu kaldır: ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " bu cihazdan?"
+    " bu cihazdan kaldırılsın mı?"
   ],
   "e4881cc289fa945c": "Bu işlem, bu cihazdaki eşleştirmeyi, kimlik bilgilerini ve önbelleğe alınmış oturumları siler.",
   "c6e67d2a213f4e8d": [
@@ -5176,30 +5166,28 @@
       "k": "_gt_value_1",
       "v": "v"
     },
-    " tünel.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "T3 Chat'te yükseltin"
-    },
-    " ",
-    " şunun için Premier'a: ",
+    " tünel. Sınırı ",
     {
       "i": 3,
       "k": "_gt_value_3",
       "v": "v"
     },
+    " tünele çıkarmak için ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "T3 Chat üzerinden Premier plana geçin"
+    },
     "."
   ],
   "b50f44cd6c5c9bfa": [
+    "Daha fazla tünel için ",
     {
       "t": "a",
       "i": 1,
-      "c": "T3 Chat'te yükseltin"
+      "c": "T3 Chat üzerinden planınızı yükseltin"
     },
-    " ",
-    "daha fazla tünel için"
+    "."
   ],
   "c62b030942233a2e": "T3 Chat bağlantısı yüklenemedi",
   "2b1386a3500f4e07": "Bu T3 Connect sunucusu T3 Chat bağlantısını desteklemiyor.",
@@ -5308,14 +5296,13 @@
   "2eadb8e0944eeee6": "Röle istemcisi yüklenirken T3 Code'u açık tutun.",
   "0932e0330e2f409d": "Yönetilen röle istemcisi",
   "3683040758069062": [
-    "T3 Code, sürüm",
-    " ",
+    "T3 Code, ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " sürümünü yerel olarak indirip yükleyecek."
+    " sürümünü indirip bu makineye yükleyecek."
   ],
   "f042fc0f38af7e57": "İndir ve yükle",
   "ac6b00c217d156e2": "En fazla {pro} tünel için T3 Chat Pro'ya, en fazla {premier} tünel için Premier'e bağlanın.",
@@ -5338,7 +5325,7 @@
   "e46b9e740d562505": "{origin} adresindeki arka uç eklensin mi?",
   "17959b326075ddb9": "Arka uç eklendi",
   "14e2fd524294fdc4": "Ortam kaydedildi; uygulama başlatıldığında yeniden bağlanacak.",
-  "2cad142b127bdd29": "Yakalanan pencere eklenti olarak eklenemeyecek kadar büyük.",
+  "2cad142b127bdd29": "Yakalanan pencerenin görüntüsü ek olarak gönderilemeyecek kadar büyük.",
   "503b92ca482f4a75": "Bir eki kaldırıp pencereyi yeniden yakalayın.",
   "8f76afe2af3f984b": "Yakalanan pencere taslağa kaydedilemedi.",
   "5066c74165cefd01": "Anlık görüntü alındı ancak kullanılabilir proje yok",
@@ -5644,19 +5631,18 @@
   "05a09e96b47885db": "Kopyalamadan önce dosyanın yüklenmesinin tamamlanmasını bekleyin.",
   "8cf49e940355b140": "Dosya hazırlanıyor…",
   "031a43a745f3478a": "Dosyayı kaydet",
-  "200acb0e96f98096": "Taslağı kaldır",
+  "200acb0e96f98096": "Taslaktan kaldır",
   "e556df7c0c213739": "Kapat",
   "9b53b9100bd2f92a": "Önizleme, {size} baytlık dosyanın ilk 1 MB'ıyla sınırlıdır. Dosyanın tamamını okumak için kaydedin.",
   "c83a38913b99b42b": "Önizleme ilk 1 MB ile sınırlıdır. Dosyanın tamamını okumak için kaydedin.",
   "b6b07d6a9d9ac3d8": "Bu dosya için önizleme yok",
   "8fd3002cbb2d0528": [
-    " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " dosyalarını destekleyen bir uygulamada açmak için kaydedin."
+    " dosyalarını destekleyen bir uygulamada açmak için dosyayı kaydedin."
   ],
   "d3170aa2bb08efbd": "Dosyayı bu biçimi destekleyen bir uygulamada açmak için kaydedin.",
   "46f943a30e259620": "Ses kullanılamıyor. {name} öğesini açın",
@@ -5741,7 +5727,7 @@
   "fa1583b41113bf2e": "Dosya erişimi denetleniyor...",
   "94e68b57b9d38925": "Salt okunur bağlantı. Kaydedilmemiş düzenlemeler, yazma erişimi yeniden sağlanana kadar saklanır.",
   "944f4dc367eea775": [
-    "Denendiği yol",
+    "Denenen yol: ",
     {
       "t": "code",
       "i": 1,
@@ -5971,7 +5957,7 @@
   "084bb2d8127a508d": "Gönderildi",
   "77c01a15bd36d17c": "Bu bağlantının süresi dolmuş veya bağlantı geçersiz",
   "e0e736810f3cbef2": "Bağlantının sahibinden yeni bir bağlantı isteyin. Her bağlantı yalnızca tek bir tarayıcıda çalışır.",
-  "c3c53aa46f7330e5": "Bu bağlantının süresi dolmuş",
+  "c3c53aa46f7330e5": "Bu bağlantı sona erdi",
   "4a5ce89cc389c0cb": "Bağlantının sahibi bu oturumu paylaşmayı durdurdu.",
   "72fcd24abd213e79": "Adınız",
   "deba6c55f3fa2585": "Siz",
@@ -6375,13 +6361,12 @@
     " geçmişi inceleniyor…"
   ],
   "45194b35dc6d858a": [
-    "Şu kaynaktaki ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " geçmiş"
+    " geçmişinizden"
   ],
   "0070a15f6b693068": "T3 Code'u telefonunuzda kullanın",
   "37c66042ce1906da": "Uygulamayı edinmek için telefonunuzla tarayın.",
@@ -6392,8 +6377,7 @@
   "2eb756ce7da7d95d": "Hazır",
   "fc05a3512bf05489": "Kontrol ediliyor…",
   "cade8b9f59f4b690": [
-    "Çalıştır",
-    " ",
+    "Bu terminalde ",
     {
       "t": "code",
       "i": 1,
@@ -6403,8 +6387,7 @@
         "v": "v"
       }
     },
-    " ",
-    "bu terminalde."
+    " komutunu çalıştırın."
   ],
   "9d9b9624c7bd95df": "Diğer klasörler",
   "1eb8f3d4695033fb": [
@@ -6414,14 +6397,13 @@
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". Kullanmak için yeni bir terminal açın",
-    " ",
+    ". ",
     {
       "t": "code",
       "i": 2,
       "c": "t3"
     },
-    "."
+    " komutunu kullanmak için yeni bir terminal açın."
   ],
   "ad72bb102aa39c31": [
     "Herhangi bir terminalden ",
@@ -6498,6 +6480,13 @@
   "189cb97125af21c1": "Ayrıntıları gizle",
   "8321ff20c739dafb": "Bu dosya burada görüntülenemiyor",
   "a43f940915211a99": [
+    "Bunun yerine ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " kaynağından ",
     {
       "t": "span",
       "i": 1,
@@ -6507,14 +6496,7 @@
         "v": "v"
       }
     },
-    " ",
-    " yerine ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
-      "v": "v"
-    },
-    " indirildi."
+    " dosyası indirildi."
   ],
   "ac2b8c939e6cb51b": "Tarayıcıda aç",
   "193d5c0bdab38589": "İndir",
@@ -6657,7 +6639,7 @@
   "9bbc1a15535bb088": "{term, select, mr {birleştirme isteği} cr {değişiklik isteği} other {pull request}} bu oturumun ileti alanına eklenir.",
   "8f61bda19f1084c0": "Hangi {term, select, mr {birleştirme isteği} cr {değişiklik isteği} other {pull request}} olduğunu bilen bir oturum açar.",
   "c861eae28025e3f8": "Bu {term, select, mr {MR} cr {değişiklik isteği} other {PR}} açıklansın",
-  "e422151043daba2f": "Yazma rehberi hazırlanıyor…",
+  "e422151043daba2f": "Kılavuz yazılıyor…",
   "792d71b95721d7a7": "Rehber yaz",
   "4d7635a2bf1f5816": "Rehberi yeniden yaz",
   "ffd49822d34cbd30": "Bakımcıların düzenleme yapmasına izin ver",
@@ -6680,8 +6662,6 @@
   "536e6b51857fe979": "Bakımcılar bu dala push yapabilir. Fork’unuzda iş akışları varsa bu, bakımcılara bu iş akışlarının gizli bilgilerine erişim de sağlayabilir.",
   "23ffc2d4097c7026": "Otomatik birleştirmeyi devre dışı bırak",
   "25f5b6b352b36e7c": [
-    "Kopyala",
-    " ",
     {
       "t": "Branch",
       "i": 1,
@@ -6694,12 +6674,9 @@
       },
       "c": "PR"
     },
-    " ",
-    "numarası"
+    " numarasını kopyala"
   ],
   "98035bebbcecd0bf": [
-    "Yeniden aç",
-    " ",
     {
       "t": "Branch",
       "i": 1,
@@ -6710,12 +6687,11 @@
         },
         "t": "b"
       },
-      "c": "çekme isteği"
-    }
+      "c": "pull request"
+    },
+    " kaydını yeniden aç"
   ],
   "605261b246f7f98e": [
-    "Yüklenemedi:",
-    " ",
     {
       "t": "Branch",
       "i": 1,
@@ -6726,10 +6702,9 @@
         },
         "t": "b"
       },
-      "c": "çekme isteği"
+      "c": "pull request"
     },
-    " ",
-    "etkinliği"
+    " etkinliği yüklenemedi"
   ],
   "4ce1deae56b7392d": "Bu dal, {baseBranch} dalının gerisinde.",
   "5f8d4e13f877cd06": "{count, plural, one {{baseBranch} dalının {formatted} commit gerisinde.} other {{baseBranch} dalının {formatted} commit gerisinde.}}",
@@ -6841,8 +6816,7 @@
   "649ff6efdc17d547": "Onaylansın mı?",
   "bca5f4eb8dc0ccdb": "İş akışlarının çalışmasına izin ver",
   "98455a5ec0567bcb": [
-    "Şu öğeye göz atın:",
-    " ",
+    "Bu ",
     {
       "t": "Branch",
       "i": 1,
@@ -6853,8 +6827,9 @@
         },
         "t": "b"
       },
-      "c": "çekme isteği"
-    }
+      "c": "pull request"
+    },
+    " için ilgili dala geç"
   ],
   "443742ebc45e90e4": "Ayrı bir çalışma ağacında",
   "6035b70e92f126e3": "Kendine ait klasörü ve oturumu olur. Açık olan hiçbir şey taşınmaz.",
@@ -7143,7 +7118,7 @@
   "a0adf78733c368ae": "Yığını birleştir",
   "140dc384c58b74f3": "Yığını yeniden temellendir",
   "2ae374dd9a808904": [
-    "Yığın # görünümü",
+    "Yığın #",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -7155,13 +7130,13 @@
       "k": "_gt_value_2",
       "v": "v"
     },
-    " /",
-    " ",
+    " / ",
     {
       "i": 3,
       "k": "_gt_value_3",
       "v": "v"
-    }
+    },
+    " · Görüntüle"
   ],
   "bed78531c2555646": "Yığın yenilemeyi yeniden dene",
   "eaa50802c08e9734": [
@@ -7222,8 +7197,6 @@
   "d37dbc4847107d90": "Bu oturumun bağlantısını kaldır",
   "141d12d6b7f3c002": "Bu oturuma bağlantı ver",
   "beb920ffd1cac72b": [
-    "Bağla",
-    " ",
     {
       "t": "Branch",
       "i": 1,
@@ -7234,10 +7207,9 @@
         },
         "t": "b"
       },
-      "c": "çekme isteğini"
+      "c": "pull request"
     },
-    " ",
-    "bir oturuma"
+    " kaydını bir oturuma bağla"
   ],
   "5d7ee2409e2c527c": "Sunucudaki etkinliği aç",
   "fcc3e653e0fff1d9": "{count, plural, one {{formatted} yazar} other {{formatted} yazar}}",
@@ -7260,7 +7232,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": "incelendi"
+      "c": "inceledi"
     }
   ],
   "4affc3da49f673c2": [
@@ -7466,12 +7438,12 @@
   "8069bbfda001437c": "Uyumlu ajan bulunamadı",
   "5c143e386f171670": "Daha geniş bir arama deneyin.",
   "9852e524f053c372": [
-    "Hakkında ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
-    }
+    },
+    " hakkında"
   ],
   "1e0eb5e0c7c7f4f2": "ACP işlemi başarısız oldu.",
   "3a64c5360f09982f": "Üstbilgiler geçerli JSON olmalıdır.",
@@ -7659,8 +7631,8 @@
   "199811de07f00b73": "Kontrastı varsayılan değere sıfırla",
   "b5f33a40e3a8d9a0": "Kontrast",
   "c05b2ac13a3ec7a0": "Değer yükseldikçe menüler, iletişim kutuları ve ileti oluşturma alanı daha opak görünür.",
-  "a6c98b12b16f01a7": "Cam saydamlığını varsayılan değere sıfırla",
-  "8d7f3714a5b7e094": "Cam saydamlığı",
+  "a6c98b12b16f01a7": "Cam opaklığını varsayılan değere sıfırla",
+  "8d7f3714a5b7e094": "Cam opaklığı",
   "03338c6aec8edacd": "Büyük ekranlarda mesajların ve ileti oluşturma alanının ne kadar genişleyebileceğini ayarlayın.",
   "92785adb251da88c": "Sohbet genişliğini varsayılan değere sıfırla",
   "4d457bcce0c0e272": "Sohbet genişliği",
@@ -7854,13 +7826,13 @@
   "7bfd99f6645384c9": "{environment} için içe aktarılacak çerez yoktu.",
   "4daea52e5c94a9f2": "Atlandı",
   "fb5ddb28ee4b2efc": [
-    "Kapat ",
+    "İçe aktarmak için ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " içe aktarmak için"
+    " uygulamasını kapatın"
   ],
   "f0f1c5c4cb4cafdf": [
     {
@@ -7970,13 +7942,12 @@
   "efa55bbb1d3aa45e": "Değişiklikleri gözden geçir",
   "3e02b74615e20d82": "Elle kurulum",
   "302d4a8ec8a13479": [
-    "Kaydı durdurmak için T3 Code'da yakalamayı kapatın. Tuşları serbest bırakmak için kısayolu şuradan kaldırın: ",
+    "Kaydı durdurmak için T3 Code’da yakalamayı kapatın. Tuşları serbest bırakmak için kısayolu şuradan kaldırın: ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " ",
     "."
   ],
   "4bf700ad94c0c486": "Kısayolu ekledim",
@@ -7990,14 +7961,14 @@
   "8eadb8b01f860f30": "T3 Code'deki uygun kullanım ChatGPT planınızdan karşılanır. Paylaşılan kullanımınızı ve kredi ayarlarınızı ChatGPT'den yönetin.",
   "a07fd9e52e88a7b1": [
     {
-      "i": 1,
-      "k": "_gt_value_1",
+      "i": 2,
+      "k": "_gt_value_2",
       "v": "v"
     },
     " üzerinde ",
     {
-      "i": 2,
-      "k": "_gt_value_2",
+      "i": 1,
+      "k": "_gt_value_1",
       "v": "v"
     }
   ],
@@ -8085,7 +8056,7 @@
   "7c34683f9c12650d": "Anahtarı kaldır…",
   "0e8b39933f68ff59": "Anahtarı kaldır",
   "f483c3f170663a6e": [
-    "Kullan ",
+    "Şunu kullan: ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -8385,19 +8356,18 @@
   "974953ec2f4fd3e4": "Geri kazan",
   "32441d85d8403ba4": "Komutu kopyala",
   "8ed537ee14e5afe9": [
-    "Şunu geri al: ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " üzerinde ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    "?"
+    " üzerinde ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " alan boşaltılsın mı?"
   ],
   "f264722f7ad117ad": [
     "Şu konumdaki T3 Code: ",
@@ -8567,8 +8537,6 @@
   "1889dba20d4bd661": "Kontrol ediliyor",
   "c40a1eb48fd35be8": "Kullanılamadığı doğrulandı",
   "5db22d69327dcf35": [
-    "Kontrol edildi",
-    " ",
     {
       "t": "span",
       "i": 1,
@@ -8578,8 +8546,7 @@
         "v": "v"
       }
     },
-    " ",
-    " önce"
+    " önce kontrol edildi"
   ],
   "42765186ac32bfb7": "Günlükler klasörünü aç",
   "45fadeb3f2729fc2": "Saat",
@@ -8587,7 +8554,7 @@
   "90bdd3b254b5264a": "Span",
   "6b3e8bc1f3ded083": "Mesaj",
   "e638ba944fde98c2": "İz",
-  "287b18c47ec92be0": "{account} olarak oturum açıldı. Erişim belirteci buraya kaydedildi.",
+  "287b18c47ec92be0": "Burada kayıtlı erişim belirteciyle {account} olarak oturum açıldı.",
   "9f07a56693256c4d": "Sunucuda EXPO_TOKEN kullanılarak {account} olarak oturum açıldı.",
   "ba4c99506ff9822a": "Sunucunun eas oturumu kullanılarak {account} olarak oturum açıldı.",
   "972be7e4b4a995a0": "Geçerli bir gizli referansı girin.",
@@ -9044,22 +9011,19 @@
     ". Kapalıyken bağlantı üzerinden yeni bir işlem başlatılmaz; çalışan görevler tamamlanır."
   ],
   "ce6a3933a976ac7e": [
-    "Cihaz panelinin, size ait şu havuzdaki simülatörleri ve emülatörleri kiralamasına izin verin:",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    " ",
-    "havuz; şu sürümde eklendi:",
-    " ",
+    "Cihaz panelinin ",
     {
       "t": "Link",
       "i": 2,
       "c": "Cihazlar"
     },
-    ". Değişebilecek veya bozulabilecek bir alfa sürümüdür. T3 Code, Simlock'u hiçbir zaman yüklemez."
+    " bölümünde eklediğiniz kendi ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    " havuzunuzdan simülatör ve emülatör kiralamasına izin verin. Bu alfa özelliği değişebilir veya çalışmayı durdurabilir. T3 Code, Simlock’u hiçbir zaman yüklemez."
   ],
   "3836976622328d61": "Buradaki ajanlar orada neler yapabilir?",
   "b20c269e7ad96f42": "Ajan, uzaktaki makinede hiçbir zaman buradaki kendi erişim düzeyini aşan erişime sahip olmaz. Tam erişimin altındaki düzeylerde yalnızca bu bağlantının başlattığı oturumları değiştirebilir; makinenin kendi oturumlarını, projelerini veya ayarlarını değiştiremez.",
@@ -9087,7 +9051,7 @@
   "35d59319f62bd505": "{count, plural, one {# makine tek yönlü bağlı kalıyor.} other {# makine tek yönlü bağlı kalıyor.}}",
   "d2fbaffe08b6cf60": "{count, plural, one {# makineyi bağla} other {# makineyi bağla}}",
   "8e3378b526d615f4": "Birden çok makine bağla…",
-  "b550d04490078bda": "Buradaki ajanlar seçtiğiniz her makinede oturum başlatabilir, mesaj gönderebilir ve yanıt bekleyebilir. Her makine, Paylaşım ve erişim bölümündeki Yetkili istemciler listesinde görünür; bağlantı bu bölümden iptal edilebilir.",
+  "b550d04490078bda": "Buradaki ajanlar seçtiğiniz her makinede oturum başlatabilir, mesaj gönderebilir ve yanıt bekleyebilir. Her bağlantı, ilgili makinenin Paylaşım ve erişim bölümündeki Yetkili istemciler listesinde görünür. Erişimi oradan iptal edebilirsiniz.",
   "e1c2c3bd84d7bcd7": "Bu uygulama, seçtiğiniz makinelerin hiçbirine bağlı değil.",
   "c2553b323479499a": "Bu uygulama başka makine tanımıyor. Önce Ortamlar bölümüne ekleyin.",
   "18b1d4d42b945b34": "Makineler",
@@ -9199,12 +9163,12 @@
   "9268a10862868fe5": "Replay paneli animasyon önizlemesi",
   "1c16849175c9fdd3": "{signal} gönder",
   "3e2c2cacab23110c": [
-    "Daha fazla ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
-    }
+    },
+    " sinyalini gönder"
   ],
   "f905637a69a1f15c": "kurulum",
   "cb07d6a2663a0d1d": "Yapılandırılmış eylem yok.",
@@ -9316,7 +9280,7 @@
       "k": "_gt_value_1",
       "v": "v"
     },
-    " gönderin. Listeyi daraltmak için yazmaya devam edin."
+    " sonuç daha var. Listeyi daraltmak için yazmaya devam edin."
   ],
   "f08b0edca3adb547": "Bu bağlantı klasörlere göz atamıyor. Mutlak bir yol girin.",
   "d79d3cfdd7864be5": "Gruplandırma kuralı kaydedilemedi",
@@ -9413,8 +9377,7 @@
   "663df6ba60de573b": "Belgeleri aç",
   "78a1a02732fc74e8": "Oturumu kapat",
   "e53ca6f665197e44": [
-    "Kodu girin",
-    " ",
+    "Tarayıcınıza ",
     {
       "t": "code",
       "i": 1,
@@ -9424,8 +9387,7 @@
         "v": "v"
       }
     },
-    " ",
-    "tarayıcınızda."
+    " kodunu girin."
   ],
   "a11d2816a2b3106c": "Oturum açma terminali yükleniyor…",
   "b2f7638eb3def111": "Son localhost sayfası yüklenmezse tam URL'sini buraya yapıştırın.",
@@ -9940,7 +9902,7 @@
   "34fb848f079bdf69": "{title} için işlemler",
   "d853379674a18f94": "Zamanlanmış çalıştırma",
   "6636e7393b63c7bd": "İstem ajana gönderildi",
-  "e5de50fce39b5756": "Pencere kapandığında çalışacak şekilde zamanlandı; henüz çalıştırılmadı.",
+  "e5de50fce39b5756": "Zaman aralığı sona erdiğinde çalışacak şekilde zamanlandı. Henüz çalıştırılmadı.",
   "825ace433c575c98": "Bu istek için herhangi bir çalıştırma başlatılmadı.",
   "85997c1618130558": "Boş yer tutucular: {fields}",
   "986fcd365e71040f": "Üstbilgiler",
@@ -10068,13 +10030,12 @@
   "acbf0b4710755dc1": "Kişisel",
   "bc714daca44e1826": "Değişiklikleri kaydet",
   "787b3fff435313e4": [
-    "Şu konumdaki sağlayıcı değişkenleri ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " değerleri adıyla okuyabilir. Değerler, bir sağlayıcı başlatıldığında o sunucuda op CLI ile okunur."
+    " üzerindeki sağlayıcı değişkenleri, bu kaynaktaki değerleri adlarıyla okuyabilir. Bir sağlayıcı başlatıldığında değerler o sunucudaki op komut satırı aracıyla okunur."
   ],
   "daf8daec701f0863": "Hesap",
   "c3d6c8494c7d4b8f": "Hesap kısa adı, https:// içermeyen oturum açma adresi veya op account list komutunun gösterdiği kimlik.",
@@ -10095,13 +10056,13 @@
   "382541febe15f472": "Hesap görünürlüğünü değiştir",
   "40426afd511710f8": "Desteklenmeyen sağlayıcı ({kind})",
   "69dc1b9968c66243": [
-    "Gizli bilgi sağlayıcılarını yönetmek için T3 Code'u şu konumda güncelleyin: ",
+    "Gizli bilgi sağlayıcılarını yönetmek için ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " ."
+    " üzerindeki T3 Code’u güncelleyin."
   ],
   "13d4f258e93f1dc1": "Sağlayıcı değişkenlerinin değerlerini okuduğu gizli bilgi sağlayıcılarını yönetmek için bir ortam bağlayın.",
   "88466f5a03be2419": "Ortam genelinde geçerli bir ayar. Değiştirmek için bir ortam seçin.",
@@ -10401,10 +10362,10 @@
   "3c2a43018b7c4901": "Ortam yok",
   "8a6691c39f4cb27a": "Tüm ortamlar",
   "716dbf1991e36144": "Ortamları ara",
-  "f61dcf47eafa98d4": "Kullanıma alma kapsamı",
-  "d353a1a3cf3b5c29": "Kullanılamayan kullanıma alma",
-  "573ea5fdf293a9d6": "Tüm kullanıma almalar",
-  "470ad8c54049d1e1": "Kullanıma almaları ara",
+  "f61dcf47eafa98d4": "Çalışma kopyası kapsamı",
+  "d353a1a3cf3b5c29": "Kullanılamayan çalışma kopyası",
+  "573ea5fdf293a9d6": "Tüm çalışma kopyaları",
+  "470ad8c54049d1e1": "Çalışma kopyalarında ara",
   "7e2dfdd9f97fc027": "Proje kapsamı",
   "1cf216566c1ee064": "Kullanılamayan proje",
   "c1b8c351aa90f319": [
@@ -10597,52 +10558,46 @@
   "559c94e83ecc754a": "Ajan belirtecini temizle",
   "5e2462b7cffbb1ec": "Ağ geçidi URL'si",
   "421783b2de6419f4": [
-    "Cihazları kiralar, sürücüleri ve akışları yönetir. Her ortam için şununla bir tane oluşturun:",
-    " ",
+    "Cihazları kiralar, kontrol eder ve görüntülerini aktarır. Her ortam için ",
     {
       "t": "code",
       "i": 1,
       "c": "simlock --gateway token create --role agent"
     },
-    ", ya da daha sonra eklemek için boş bırakın. Boş bir token, makinenin",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " değerini,",
-    " ",
+    " komutuyla bir belirteç oluşturun veya daha sonra eklemek için alanı boş bırakın. Alan boşsa ve makinenin ",
     {
       "t": "code",
       "i": 3,
       "c": "AGENT_DEVICE_DAEMON_BASE_URL"
     },
-    " bu ağ geçidiyse kullanır."
+    " değeri bu ağ geçidini gösteriyorsa makinedeki ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
+    },
+    " değeri kullanılır."
   ],
   "74f3dd9df612bf6b": [
-    "Cihazları kiralar, sürücüleri ve akışları yönetir. Şununla bir tane oluşturun:",
-    " ",
+    "Cihazları kiralar, kontrol eder ve görüntülerini aktarır. ",
     {
       "t": "code",
       "i": 1,
       "c": "simlock --gateway token create --role agent"
     },
-    ", ya da daha sonra eklemek için boş bırakın. Boş bir token, makinenin",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " değerini,",
-    " ",
+    " komutuyla bir belirteç oluşturun veya daha sonra eklemek için alanı boş bırakın. Alan boşsa ve makinenin ",
     {
       "t": "code",
       "i": 3,
       "c": "AGENT_DEVICE_DAEMON_BASE_URL"
     },
-    " bu ağ geçidiyse kullanır."
+    " değeri bu ağ geçidini gösteriyorsa makinedeki ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
+    },
+    " değeri kullanılır."
   ],
   "d6152c288ef31ce7": "Anlık görüntüler kontrol ediliyor…",
   "03ba037132fb5daa": "Bu platformda desteklenmiyor.",
@@ -10784,7 +10739,7 @@
   "5717fb8ba7e64068": "Bugün",
   "bf61ac437d87efe9": "Her erteleme menüsündeki seçenekler, en yakından başlayarak sıralanır. Hafta içi günler, bugünden sonraki ilk ilgili günü ifade eder.",
   "8bb245539b66f335": "Erteleme seçeneklerini varsayılana döndür",
-  "d3d892e3b378a068": "Bugün için geçerli",
+  "d3d892e3b378a068": "Bugün için bu saat geçti",
   "f9545569e1e07fa7": "Yukarıdaki seçeneklerden biriyle aynı",
   "77af97dbd00773ff": "Yukarıdaki seçeneklerden biriyle aynı saat",
   "668b9b350f7c59c5": "Erteleme seçeneği {number}",
@@ -10815,8 +10770,7 @@
   "ac84c037d4bef01d": "{label} hesabı ({host})",
   "0013f3b084afe69b": "{number} numaralı hesap",
   "01bc6ecd8046472b": [
-    "Şununla oturum açın:",
-    " ",
+    "Sunucunun çalıştığı makinede ",
     {
       "t": "code",
       "i": 1,
@@ -10826,29 +10780,26 @@
         "v": "v"
       }
     },
-    " ",
-    "sunucu ana makinesinde, ardından burada hesapları seçmek için yeniden tarayın."
+    " ile oturum açın. Ardından buradan hesap seçebilmek için yeniden tarayın."
   ],
   "e16fcb963aa57134": [
-    "Hangi",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "her ",
+    "Her ",
     {
       "i": 3,
       "k": "_gt_value_3",
       "v": "v"
     },
-    " ana makinesinin oturum açma bilgilerini kullanacağını seçin veya bir ana makineyi kapatın."
+    " sunucusunun hangi ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " hesabını kullanacağını seçin veya bir sunucuyu devre dışı bırakın."
   ],
   "9e8b725de0072098": "Oturum açan hesap",
   "25d2d58cd2a8f103": [
@@ -10976,13 +10927,12 @@
   "52f500fa58827159": "Sunucu ortamını yeniden tara",
   "3bd42b40bd62ca11": "Kaynak kontrolü sağlayıcıları",
   "d6738114d4de6d92": [
-    "Şunun desteği: ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " yakında geliyor."
+    " desteği yakında sunulacak."
   ],
   "babdf7cafe2344e4": [
     "Bu sunucuda kullanılamıyor: ",
@@ -11056,8 +11006,7 @@
   "4f7ff2645d23d463": "Kayıtlı belirteç yok; sunucu {envVar} değişkenini veya {cliName} ile açılmış oturumu kullanır.",
   "8ea7a295f2739627": "{hosts} için kaydedildi.",
   "36c33a32cfe8dc68": [
-    "Burada kaydedilen bir token, şunlardan önce kullanılır:",
-    " ",
+    "Buraya kaydedilen erişim belirteci ",
     {
       "t": "code",
       "i": 1,
@@ -11067,9 +11016,7 @@
         "v": "v"
       }
     },
-    " ",
-    "ve",
-    " ",
+    " değişkeninden ve ",
     {
       "t": "code",
       "i": 3,
@@ -11079,21 +11026,19 @@
         "v": "v"
       }
     },
-    " ",
-    "oturumu; böylece ",
+    " oturumundan önce kullanılır. Böylece ",
     {
       "i": 5,
       "k": "_gt_value_5",
       "v": "v"
     },
-    " şunlar olmadan çalışır:",
-    " ",
+    ", ",
     {
       "i": 6,
       "k": "_gt_value_6",
       "v": "v"
     },
-    "Şuna verin: ",
+    " olmadan çalışır. Belirtece şu izinleri verin: ",
     {
       "i": 7,
       "k": "_gt_value_7",
@@ -11305,8 +11250,7 @@
     }
   ],
   "ae9958ee0d8ed8e8": [
-    "Devre dışı: şuradan çalıştırılıyor",
-    " ",
+    "Geçerli durum: ",
     {
       "t": "code",
       "i": 1,
@@ -11315,7 +11259,8 @@
         "k": "_gt_value_2",
         "v": "v"
       }
-    }
+    },
+    " ile devre dışı bırakıldı"
   ],
   "97585565390197f6": "Vazgeç",
   "c0fce4a3555c5c17": "Bağlan",
@@ -11344,14 +11289,12 @@
   "6ea933f0a2f54eea": "Oluşturucu ekle",
   "c38a2b82dbc18e94": "Modelleri göster",
   "64ef6f9ef3517980": [
-    "Kaldır",
-    " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    "?"
+    " kaldırılsın mı?"
   ],
   "25cda5585875c18a": [
     "Bu işlem, şurada kayıtlı API anahtarını siler: ",
@@ -11550,8 +11493,8 @@
   "1ec929e9466deebc": "Koyu varyantı kullan; geçerli: {label}",
   "3e326ab18f871e39": "Açık modda {label} kullan",
   "179dfbd6dd6d7d7b": "Koyu modda {label} kullan",
-  "955e218b904e41b3": "Açık mod şu anda etkin. Kullanmak için {label} seçin",
-  "1bb9fd567d9336c3": "Koyu mod şu anda etkin. Kullanmak için {label} seçin",
+  "955e218b904e41b3": "Açık mod için {label} seçeneğini kullan (şu anda seçili)",
+  "1bb9fd567d9336c3": "Koyu mod için {label} seçeneğini kullan (şu anda seçili)",
   "39137939646dca6d": "{collection} koleksiyonunda {label} varyantı şu anda etkin. Kullanmak için seçin",
   "2be59eb00910c010": "{collection} koleksiyonunda {label} varyantını kullanın",
   "d4d21ada26ceeb4e": "{label} teması şu anda etkin. Kullanmak için seçin",
@@ -11682,7 +11625,7 @@
   "8ee326cccca4ffe0": "%{percent} indirildi",
   "f36b40c99b8c221f": "{name} indirmesini iptal et",
   "53b05fd56e4de55b": "{name} dosyanızı kullanmayı bırakın; dosya diskte kalır",
-  "34901bb929deb832": "{name} dosyasını sil",
+  "34901bb929deb832": "{name} modelini sil",
   "58d9cedba566716c": "Virgülle ayırarak sözcük ekleyin",
   "8ce2d4078f890b77": "{label} sözlüğüne sözcük veya ifade ekleyin",
   "6f40d219fdbe4ae9": "{term} için alternatif ad",
@@ -11886,7 +11829,7 @@
   "3930cd96ee98ab79": "Görev duraklatıldı",
   "8e7a0d1bfde9adac": "İstek sınırına ulaşıldı",
   "9f5d059ed5a67ba1": "Süresi dolmuş",
-  "3c087918060df6e5": "Pencere açıldı",
+  "3c087918060df6e5": "Birleştirme aralığı başladı",
   "7c5d597ee0a16e05": "Çalıştırıldı",
   "fde10553f91c7707": "Bu ayar ortam genelindedir ve proje bazında değiştirilemez.",
   "87c9ee882704c64c": "Proje ayarını kaydetmek için seçilen çalışma alanlarını bağlayın veya ortamlarını güncelleyin.",
@@ -11984,7 +11927,7 @@
   "bc0b409d89ce086e": "beta kalıcı çalıştırmalar otomasyon adımları zamanlama webhook klasör iş akışı",
   "933dabf0700708af": "Her iş akışının geçmişinde kaç atlanan çalıştırmanın tutulacağını belirler. Daha eski atlanan çalıştırmalar silinir; işlem yapan çalıştırmalar her zaman saklanır.",
   "f172d7e5deb24f75": "Saklanan atlanan çalıştırma sayısını varsayılana sıfırla",
-  "ba94015389f327bc": "Atlanan çalıştırmalar saklandı",
+  "ba94015389f327bc": "Saklanacak atlanmış çalıştırma sayısı",
   "4b2669dcdb7d3776": "iş akışı geçmişini saklama, eski atlanan çalıştırmaları silme, webhook",
   "4a21cf825a2045b0": "beta sekme otomatik tamamlama sonraki mesajı tahmin etme claude codex silik öneri metni",
   "fea2dc36585c4a20": "Simlock cihaz ana bilgisayarları (alfa)",
@@ -12063,9 +12006,9 @@
   "279b1cceb779ff38": "Uygulama metnini dahil et",
   "7fa82a838459b368": "erişilebilirlik verilerini, metni ve kullanıcı arayüzü yapısını yakalama, gizlilik, ajan bağlamını hariç tutma",
   "1cb51849491d291a": "Yakalama kısayolu",
-  "2b5484226f202c19": "Sesi yakala",
-  "dd95128501e22145": "Flaş yakala",
-  "9f5280c955132ee1": "Animasyonları yakala",
+  "2b5484226f202c19": "Yakalama sesi",
+  "dd95128501e22145": "Yakalama flaşı",
+  "9f5280c955132ee1": "Yakalama animasyonları",
   "f8d32e19131fd5b3": "ajanlar cli codex claude cursor grok fx kiro opencode antigravity google oturum açma oturumu kapatma kurulum abonelik örnekler kimlik doğrulama api anahtarı modeller yapılandırma çalıştırılabilir dosya yolu yapılandırma dizini codex_home ayrı ana dizin uç nokta komut satırı argümanları ortam değişkenleri görünen ad vurgu rengi özel favori gizli otomatik sıkıştırma yerel oturumlar içe aktarma devam etme",
   "ad371af21e5b4b01": "Kullanım sağlayıcıları",
   "9d9d31a4f3d5ff69": "kullanım kaynakları, CLIProxyAPI, CLI proxy hub, kota, abonelik sınırları, yönetim, anahtar ekleme, kaldırma",
@@ -12121,7 +12064,7 @@
   "b5cd79513a06e7c3": "Çevrimdışıyken webhook'ları beklet",
   "fadd0fcd7b9e1651": "webhook otomasyonları çevrimdışı kuyruk posta kutusu t3 connect",
   "9bebacdcfbde18d4": "mobil anlık bildirimler, canlı etkinlikler, bulut tüneli",
-  "a4e6dee662edc3cf": "Tüneli önizle",
+  "a4e6dee662edc3cf": "Önizleme tüneli",
   "8ed7c2a2226f4663": "localhost, döngüsel bağlantı, bağlantı noktası yönlendirme, bu cihazda aç, tarayıcı sekmeleri, akış, güvenlik",
   "1c3e0ac06c8a1f1e": "sunucu bağlantıları, arka uç, yerel ve uzak erişim, yönetim izinleri, kapsam, eşleştirme bağlantıları, QR kodu, yetkili istemciler, oturumlar, iptal et, uç nokta",
   "744fd34e8049efeb": "başka bir makineye veya VPS'ye bağlanma, ajanların orada çalışması, devretme, eşleştirme kodu",
@@ -12385,7 +12328,7 @@
   "96ac6f028d358793": "Kalan",
   "0d2c1db7fa27153e": "Sıfırlanma zamanı",
   "e164fc7ee32dd6a4": "Eşit tempo",
-  "f017b7b86d1968e8": "Şimdiye kadar zaman aralığının %{timeLeft}'si geçti",
+  "f017b7b86d1968e8": "Şu anda zaman aralığının kalan kısmı: %{timeLeft}",
   "07fdf12ac5b965fa": "Geri yükler",
   "0bd938825ffcf992": "Havuzun +%{percent}'si",
   "09c0e00d7fb55402": "Sıfırlama kredisi kullanılıyor…",
@@ -12482,14 +12425,13 @@
   "0d4d01729dabc81e": "{count, plural, one {{count} sağlayıcı} other {{count} sağlayıcı}}",
   "19ace67a44293eba": "Kullanım",
   "26f2732fd6317056": [
-    "API tahmini, şunları kapsamaz:",
-    " ",
+    "Fiyatı bilinmeyen ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    "fiyatı belirlenmemiş kayıt."
+    " kayıt API tahminine dahil edilmedi."
   ],
   "6753deea17e91bf5": "ChatGPT ortak kullanımı",
   "b3481abb98960bd9": "Toplamlar",
@@ -12730,12 +12672,12 @@
   ],
   "c98009be9a273b31": "Çalıştırmayı aç",
   "c8eb9be36d4d51ad": [
-    "Şu tarihteki oturum ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
-    }
+    },
+    " ortamındaki oturum"
   ],
   "3d9761e81798fcd8": "Sürdür",
   "8cebd63fc4c967d5": "Yalnızca başarısız adım yeniden çalışır; önceki tamamlanan adımlar korunur.",
@@ -12861,7 +12803,7 @@
   "16929a241a6bc9e3": "{total, plural, one {Kod kaldırıldı. {shown} / {total} değişiklik satırı gösteriliyor} other {Kod kaldırıldı. {shown} / {total} değişiklik satırı gösteriliyor}}",
   "f21833072d416544": "{total, plural, one {{shown} / {total} değişiklik satırı gösteriliyor} other {{shown} / {total} değişiklik satırı gösteriliyor}}",
   "26db306011e06483": "{path} yolunu Code'da aç",
-  "c55ca84447d16b92": "Ajan'a bu satırları sor…",
+  "c55ca84447d16b92": "Ajana bu satırları sor…",
   "dd4d954561a97a95": "Ajana sor",
   "150a57dcd79b7ff4": [
     "Yükleniyor ",
@@ -12992,13 +12934,13 @@
       "k": "_gt_value_1",
       "v": "v"
     },
-    " , ",
+    ", çalışma ağacı oturumlarını ",
     {
       "t": "code",
       "i": 2,
       "c": "t3.json"
     },
-    " Bu çalışma alanında kendi komutlarıyla çalışma ağacı oturumları kurar. Bu oturumlar, bu ortamın makinesinde sizin izinlerinizle ve herhangi bir ajan yalıtımının dışında çalışır. Metinleri değiştiğinde yeniden onayınız istenir."
+    " dosyasındaki kendi komutlarıyla hazırlar. Komutlar bu ortamın makinesinde, sizin izinlerinizle ve ajanın yalıtılmış alanının dışında çalışır. Komut metni her değiştiğinde yeniden onayınız istenir."
   ],
   "46807acd02a4ff72": "Onayla ve devam et",
   "a9cb97fca6a6576b": "Komut oluştur",
@@ -13016,7 +12958,7 @@
       "i": 1,
       "c": "t3.json"
     },
-    " çalışma ağacı oturumlarını kendi komutlarıyla kurar. Bu oturumlar, bu ortamın makinesinde sizin izinlerinizle ve yalnızca burada onaylandıkları şekilde çalışır: metni değişen bir komut için yeniden onay gerekir."
+    " dosyası, çalışma ağacı oturumlarını kendi komutlarıyla hazırlar. Yalnızca burada onayladığınız komutlar, bu ortamın makinesinde sizin izinlerinizle ve ajanın yalıtılmış alanının dışında çalışır. Bir komutun metni değişirse yeniden onay gerekir."
   ],
   "f6a91589456cca50": "Onaylandı",
   "c92657bb7f2293ff": "Onay bekliyor",
@@ -13109,13 +13051,13 @@
     " daha"
   ],
   "f1b18820c0ab93ac": [
-    "+",
+    "Bağlantılı öğelerde ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " Bağlantılı öğelerde daha fazla"
+    " öğe daha"
   ],
   "717c1c47a852a1a5": "Sesli anlatımı duraklat",
   "0eceb5780908eb6c": "Sesli oku",
