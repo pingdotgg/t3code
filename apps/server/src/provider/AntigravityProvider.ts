@@ -200,7 +200,10 @@ interface AntigravityProviderOptions {
   readonly environment?: NodeJS.ProcessEnv;
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
   readonly probe: Effect.Effect<
-    EffectAcpSchema.InitializeResponse & { readonly invalidatedVersion?: string },
+    EffectAcpSchema.InitializeResponse & {
+      readonly invalidatedVersion?: string;
+      readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+    },
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
@@ -340,6 +343,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const { message: _previousMessage, ...draft } = state.draft;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
+      const remembered =
+        !draft.installed && draft.status === "warning" && draft.auth.status === "unknown"
+          ? initialized?.rememberedMetadata
+          : undefined;
       const authenticated = draft.auth.status === "authenticated";
       const message =
         errorMessage ??
@@ -354,7 +361,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           ...draft,
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
-          version: version === "unknown" ? previousVersion : version || previousVersion,
+          version:
+            version && version !== "unknown"
+              ? version
+              : (previousVersion ?? remembered?.version ?? null),
+          ...(remembered && draft.slashCommands.length === 0
+            ? { slashCommands: remembered.slashCommands }
+            : {}),
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
           ...(missingInstallation

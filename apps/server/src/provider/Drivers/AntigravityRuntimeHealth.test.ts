@@ -19,6 +19,10 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
+import {
+  resolveProviderStatusCachePath,
+  writeProviderStatusCache,
+} from "../providerStatusCache.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 
 const dependencies = ServerConfig.layerTest(process.cwd(), {
@@ -91,7 +95,7 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
     releaseAsset: null,
     updateChecksEnabled: Effect.succeed(false),
   });
-  const instance = yield* AntigravityDriver.create({
+  const createInstance = AntigravityDriver.create({
     instanceId: ProviderInstanceId.make(path.basename(root)),
     displayName: "Antigravity",
     enabled: true,
@@ -102,8 +106,10 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
     environment: [
       { name: "PATH", value: `${root}:${environment.PATH ?? ""}`, sensitive: false },
       { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
+      { name: "T3_ACP_AVAILABLE_COMMANDS", value: "goal", sensitive: false },
     ],
   }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation));
+  const instance = yield* createInstance;
   if (!instance.refreshModels) return yield* Effect.die("Antigravity model refresh is missing");
   return {
     fs,
@@ -114,9 +120,39 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
     refresh: instance.refreshModels,
     check: instance.snapshot.refresh,
     instance,
+    createInstance,
     root,
   };
 });
+
+it.live.skipIf(windowsHost)(
+  "keeps the last advertised version and commands on a passive restart check",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness("path", false);
+      yield* h.refresh();
+      const previous = yield* h.instance.snapshot.getSnapshot;
+      expect(previous).toMatchObject({
+        version: "1.5.12",
+        auth: { status: "authenticated" },
+        slashCommands: [expect.objectContaining({ name: "goal" })],
+      });
+      const config = yield* ServerConfig.ServerConfig;
+      const filePath = yield* resolveProviderStatusCachePath({
+        cacheDir: config.providerStatusCacheDir,
+        instanceId: h.instance.instanceId,
+      });
+      yield* writeProviderStatusCache({ filePath, provider: previous });
+
+      const restarted = yield* h.createInstance;
+      const probe = yield* restarted.snapshot.refresh;
+      expect(probe.version).toBe(previous.version);
+      expect(probe.slashCommands).toEqual(previous.slashCommands);
+      expect(
+        (yield* restarted.orchestrationAdapter.getCapabilities()).turns.supportsNativeGoals,
+      ).toBe(true);
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.layer(layerTest)("external Antigravity runtime health", (it) => {
   for (const [source, upgrade] of [

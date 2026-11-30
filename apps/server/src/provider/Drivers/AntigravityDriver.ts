@@ -38,6 +38,7 @@ import {
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
+import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   antigravityAuthConfigIssue,
@@ -558,6 +559,27 @@ export const AntigravityDriver: ProviderDriver<
       codeLogin,
     });
 
+    const readRememberedMetadata = yield* Effect.cached(
+      resolveProviderStatusCachePath({
+        cacheDir: host.paths.providerStatusCacheDir,
+        instanceId,
+      }).pipe(
+        Effect.flatMap(readProviderStatusCache),
+        Effect.map((cached) =>
+          cached?.instanceId === instanceId &&
+          cached.driver === DRIVER &&
+          cached.enabled &&
+          cached.installed &&
+          cached.status === "ready" &&
+          cached.auth.status === "authenticated" &&
+          cached.auth.type === auth.authMethod
+            ? { version: cached.version, slashCommands: cached.slashCommands }
+            : undefined,
+        ),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      ),
+    );
     // The probe must not spawn. The agent is a PyInstaller one-file bundle
     // that unpacks about 1 GB per launch, and the health check runs every
     // minute.
@@ -607,9 +629,14 @@ export const AntigravityDriver: ProviderDriver<
           return yield* new AntigravityProbeIncompatibility({ version, detail: refused.detail });
         }
       }
+      const rememberedMetadata =
+        executable.source === "path" && version === undefined && invalidatedVersion === undefined
+          ? yield* readRememberedMetadata
+          : undefined;
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
+        ...(rememberedMetadata === undefined ? {} : { rememberedMetadata }),
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { image: true, audio: true, embeddedContext: true },
