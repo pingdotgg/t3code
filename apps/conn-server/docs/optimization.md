@@ -329,6 +329,27 @@ Preserve the Rust results in the deduplication step. Changing how provider
 arguments split is a separate behavior decision. Check both providers'
 recorded argv before accepting the move.
 
+A second probe compared the extracted shared function against both original
+functions. It enumerated all 41,371 strings of length zero through four
+over 14 characters, including quotes, escapes, whitespace, a byte-order
+mark and multibyte characters. The encoded token vectors were byte-identical
+for every input (481,767 output bytes, SHA-256
+`e29bef260fcfa58ccb4b20d6080b10b563c74b7ef76797b882fd729ae7e39325`).
+
+The consolidation removed 49 physical lines from each adapter and added
+53 to provider support. The restored production control contained 380,236
+Rust lines and the candidate contained 380,191. Both public names re-export
+the same function. Its body matches both originals byte for byte.
+
+Both production musl binaries were 33,720,672 bytes. The clean control
+build took 521.62 seconds and the candidate took 439.16 seconds on the
+shared host. Ten startup samples gave median readiness of 52.76/49.67 ms,
+RSS of 22,650/22,698 KiB and anonymous PSS of 4,498/4,674 KiB
+(control/candidate). After ten recorded turns, RSS was 31.1/30.4 MiB and
+anonymous PSS was 10.9 MiB for both. After 120 idle seconds the values were
+24.7/14.1 MiB RSS and 6.5/3.3 MiB anonymous PSS. Host memory pressure
+varied. The candidate passed all 18 production provider-instance checks.
+
 Other matches include the bearer extractor in three conn-server modules, and
 JSON-to-pull-request key conversion in conn-engine and conn-mcp. Some struct
 matches need separate representations. For example, the OAuth request structs

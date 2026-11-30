@@ -54,56 +54,7 @@ pub fn parse_flags(args: &str) -> Vec<(String, Option<String>)> {
     flags
 }
 
-/// `tokenizeCliArgs`.
-pub fn tokenize(input: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut quoted = false;
-    let mut chars = input.chars().peekable();
-    while let Some(c) = chars.next() {
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
-                quoted = true;
-            } else if c == '\\' && q == '"' {
-                match chars.peek() {
-                    Some(&n) if matches!(n, '"' | '\\' | '$' | '`') => {
-                        current.push(n);
-                        chars.next();
-                    }
-                    _ => current.push(c),
-                }
-            } else {
-                current.push(c);
-            }
-            continue;
-        }
-        if c == '\'' || c == '"' {
-            quote = Some(c);
-            quoted = true;
-        } else if c.is_whitespace() {
-            if !current.is_empty() || quoted {
-                tokens.push(std::mem::take(&mut current));
-                quoted = false;
-            }
-        } else if c == '\\' {
-            match chars.peek() {
-                Some(&n) if n.is_whitespace() || n == '\'' || n == '"' => {
-                    current.push(n);
-                    chars.next();
-                }
-                _ => current.push(c),
-            }
-        } else {
-            current.push(c);
-        }
-    }
-    if !current.is_empty() || quoted {
-        tokens.push(current);
-    }
-    tokens
-}
+pub use conn_provider_support::cli_args::tokenize_cli_args as tokenize;
 
 /// `claudeLaunchArgDirectories`: every `--add-dir` value (repeatable and variadic).
 pub fn add_dirs(args: &str) -> Vec<String> {
