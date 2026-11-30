@@ -664,8 +664,8 @@ describe("readOpenCodeUsage", () => {
   );
 
   // OpenCode's claude-agent provider runs the Claude Code CLI, which records the same turn in its
-  // own transcript, so the record names that folder for aggregation to drop while it is read.
-  it.effect("marks claude-agent turns with the Claude Code transcript folder", () =>
+  // own transcript, so aggregation counts that copy instead once it has collected it.
+  it.effect("marks claude-agent turns as also recorded by Claude Code", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -688,13 +688,13 @@ describe("readOpenCodeUsage", () => {
       yield* db.unsafe("INSERT INTO message VALUES ('msg-anthropic', 'session-1', ?)", [
         JSON.stringify({ ...base, model: { id: "claude-haiku-4-5", providerID: "anthropic" } }),
       ]);
-      const result = yield* readOpenCodeUsage(dir, 0, 0, "/claude/projects");
+      const result = yield* readOpenCodeUsage(dir, 0);
       assert.deepStrictEqual(
         result.files
           .flatMap((file) => file.records)
-          .map((record) => [record.dedupeKey, record.alsoRecordedIn]),
+          .map((record) => [record.dedupeKey, record.alsoRecordedBy]),
         [
-          ["opencode:msg-claude-agent", "/claude/projects"],
+          ["opencode:msg-claude-agent", "claude"],
           ["opencode:msg-anthropic", undefined],
         ],
       );

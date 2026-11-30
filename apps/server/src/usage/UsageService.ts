@@ -156,6 +156,65 @@ function sharedSessions(
   }
   return shared;
 }
+
+// Equal token totals this close together in the other provider's history are the same usage.
+const ALSO_RECORDED_MATCH_MS = 60 * 60 * 1000;
+
+const totalsKey = (provider: UsageProviderKind, { totals }: UsageRecord) =>
+  `${provider}\0${totals.uncachedInputTokens}\0${totals.cachedInputTokens}\0${totals.cacheCreationTokens}\0${totals.outputTokens}`;
+
+// A record another provider also recorded counts there alone, but only once that copy was collected:
+// when it was not (unread, deleted or never written), this record still counts.
+function withoutCollectedCopies<File extends { readonly records: readonly UsageRecord[] }>(
+  filesByDir: ReadonlyArray<ReadonlyArray<File>>,
+): ReadonlyArray<ReadonlyArray<File>> {
+  const files = filesByDir.flat();
+  const recordedBy = new Set<UsageProviderKind>();
+  for (const file of files) {
+    for (const record of file.records) {
+      if (record.alsoRecordedBy !== undefined) recordedBy.add(record.alsoRecordedBy);
+    }
+  }
+  if (recordedBy.size === 0) return filesByDir;
+  const copies = new Map<
+    string,
+    Array<{ readonly timestampMs: number; readonly key: string | UsageRecord }>
+  >();
+  for (const file of files) {
+    for (const record of file.records) {
+      if (!recordedBy.has(record.provider)) continue;
+      const key = totalsKey(record.provider, record);
+      const list = copies.get(key) ?? [];
+      list.push({ timestampMs: record.timestampMs, key: record.dedupeKey ?? record });
+      copies.set(key, list);
+    }
+  }
+  // Repeated lines of one message share its key, so each message is claimed once.
+  const claimed = new Set<string | UsageRecord>();
+  return filesByDir.map((dirFiles) =>
+    dirFiles.map((file) =>
+      file.records.some((record) => record.alsoRecordedBy !== undefined)
+        ? {
+            ...file,
+            records: file.records.filter((record) => {
+              if (record.alsoRecordedBy === undefined) return true;
+              const copy = copies
+                .get(totalsKey(record.alsoRecordedBy, record))
+                ?.find(
+                  ({ timestampMs, key }) =>
+                    !claimed.has(key) &&
+                    Math.abs(timestampMs - record.timestampMs) <= ALSO_RECORDED_MATCH_MS,
+                );
+              if (copy === undefined) return true;
+              claimed.add(copy.key);
+              return false;
+            }),
+          }
+        : file,
+    ),
+  );
+}
+
 const decodeCachedSources = Schema.decodeUnknownOption(
   Schema.Struct({
     sources: Schema.Record(Schema.String, CachedSource),
@@ -980,9 +1039,7 @@ export const make = Effect.gen(function* () {
         return within;
       };
     };
-    // Usage another provider's agent recorded in a transcript folder read here counts there alone.
-    const readDirs = new Set(scannedDirs.map((source) => source.dir));
-    const filesByDir = scannedDirs.map(({ provider, dir, files }) => {
+    const collectedFiles = scannedDirs.map(({ provider, dir, files }) => {
       const retainedFiles = [...(files ?? [])];
       const livePaths = new Set(retainedFiles.map((file) => file.path));
       const isRetained = withinDir(dir);
@@ -1006,9 +1063,7 @@ export const make = Effect.gen(function* () {
       return retainedFiles.flatMap((file) => {
         // A keyed copy outside the window still claims its key, so a later copy is not counted.
         const records = file.records.filter(
-          (record) =>
-            (record.alsoRecordedIn === undefined || !readDirs.has(record.alsoRecordedIn)) &&
-            (record.dedupeKey !== null || inWindow(record.timestampMs)),
+          (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
         );
         const malformedRecords = file.malformedRecords.filter(inWindow);
         return records.length === 0 && malformedRecords.length === 0
@@ -1016,6 +1071,7 @@ export const make = Effect.gen(function* () {
           : [{ ...file, records, malformedRecords }];
       });
     });
+    const filesByDir = withoutCollectedCopies(collectedFiles);
     // Usage two transcripts share counts in the first one, so saved files take the order an exact
     // scan reads them in: walked files in walk order, then the directory's deleted files.
     for (const { provider, dir, walked } of fromMemory ? [] : scannedDirs) {
