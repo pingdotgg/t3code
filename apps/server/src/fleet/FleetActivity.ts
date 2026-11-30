@@ -30,8 +30,22 @@ export class FleetActivity extends Context.Service<
 >()("t3/fleet/FleetActivity") {}
 
 const EMPTY: FleetActivitySnapshot = { threads: {} };
-/** While a client listens, a change shows within this time. */
-const POLL_INTERVAL = Duration.seconds(10);
+/**
+ * While a client listens, a change shows within this time. Each `fleet activity` reads the host
+ * registry, whose request budget every host shares (gils-studio/home#644).
+ */
+const POLL_INTERVAL = Duration.seconds(30);
+/** Failed polls (fleet or its registry down) back off by doubling up to this. */
+const MAX_BACKOFF = Duration.minutes(10);
+
+/** The pause after a poll: the interval, doubled per consecutive failure up to `MAX_BACKOFF`. */
+export const pollPause = (failures: number) =>
+  Duration.millis(
+    Math.min(
+      Duration.toMillis(MAX_BACKOFF),
+      Duration.toMillis(POLL_INTERVAL) * 2 ** Math.min(failures, 10),
+    ),
+  );
 const MAX_ENTRIES_PER_THREAD = 8;
 
 const text = (value: unknown, max: number): string | undefined =>
@@ -75,6 +89,7 @@ const make = Effect.gen(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const snapshotRef = yield* SubscriptionRef.make<FleetActivitySnapshot>(EMPTY);
   const listeners = yield* Ref.make(0);
+  const failures = yield* Ref.make(0);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cli =
@@ -91,16 +106,23 @@ const make = Effect.gen(function* () {
       maxOutputBytes: 256 * 1024,
       outputMode: "truncate",
     });
-    if (result.timedOut || result.code !== 0) return;
+    if (result.timedOut || result.code !== 0) return yield* Ref.update(failures, (n) => n + 1);
+    yield* Ref.set(failures, 0);
     const next = parseFleetActivity(result.stdout);
     const current = yield* SubscriptionRef.get(snapshotRef);
     if (!sameSnapshot(current, next)) yield* SubscriptionRef.set(snapshotRef, next);
-  }).pipe(Effect.catchCause((cause) => Effect.logDebug("fleet activity poll failed", cause)));
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Ref.update(failures, (n) => n + 1).pipe(
+        Effect.andThen(Effect.logDebug("fleet activity poll failed", cause)),
+      ),
+    ),
+  );
 
   // Without listeners nothing is asked; the next first listener polls at once.
   const loop: Effect.Effect<never> = Effect.gen(function* () {
     if ((yield* Ref.get(listeners)) > 0) yield* poll;
-    yield* Effect.sleep(POLL_INTERVAL);
+    yield* Effect.sleep(pollPause(yield* Ref.get(failures)));
   }).pipe(Effect.forever);
   yield* forkParked(loop);
 

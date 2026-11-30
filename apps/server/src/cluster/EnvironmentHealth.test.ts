@@ -31,7 +31,7 @@ const report = (environmentId: string, label: string): ClusterHostReport =>
 
 const registryHosts = [
   { host: "t3:env-dead", lastSeen: 1_000, alive: false, info: report("env-dead", "debian-nils") },
-  { host: "t3:env-live", lastSeen: 9_000, alive: true, info: report("env-live", "gerrit-pc") },
+  { host: "t3:env-live", lastSeen: 990_000, alive: true, info: report("env-live", "gerrit-pc") },
 ];
 
 const unreachable = new ClusterRegistry.ClusterRegistryError({ operation: "hosts", cause: null });
@@ -46,7 +46,7 @@ const healthWith = (options: { readonly failing?: boolean } = {}) =>
               heartbeat: () => Effect.void,
               hosts: options.failing
                 ? Effect.fail(unreachable)
-                : Effect.succeed({ now: 10_000, hosts: registryHosts }),
+                : Effect.succeed({ now: 1_000_000, hosts: registryHosts }),
               leases: Effect.succeed([]),
               acquire: () => Effect.die("unused"),
               readState: (name: string) =>

@@ -139,7 +139,9 @@ const make = Effect.gen(function* () {
   const cache = yield* Cache.make({
     capacity: 1,
     lookup: (_key: "fleet") => sample,
-    timeToLive: "20 seconds",
+    // Each `fleet leases` reads the host registry, whose request budget every host shares
+    // (gils-studio/home#644); a minute-old reservation is still good for placing a session.
+    timeToLive: "60 seconds",
   });
   return FleetReservations.of({ read: Cache.get(cache, "fleet") });
 });

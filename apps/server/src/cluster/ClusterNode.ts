@@ -54,7 +54,22 @@ export class ClusterNode extends Context.Service<ClusterNode, { readonly enabled
   "t3/cluster/ClusterNode",
 ) {}
 
-const HEARTBEAT_INTERVAL = Duration.seconds(30);
+/**
+ * Every tick costs three registry requests (heartbeat, hosts, leases), and the registry's request
+ * budget is shared by every host (gils-studio/home#644). Liveness is `CLUSTER_ALIVE_MS`.
+ */
+const HEARTBEAT_INTERVAL = Duration.minutes(2);
+/** While the registry fails, ticks back off by doubling up to this. */
+const MAX_BACKOFF = Duration.minutes(30);
+
+/** The pause after a tick: the interval, doubled per consecutive failure up to `MAX_BACKOFF`. */
+const tickPause = (failures: number) =>
+  Duration.millis(
+    Math.min(
+      Duration.toMillis(MAX_BACKOFF),
+      Duration.toMillis(HEARTBEAT_INTERVAL) * 2 ** Math.min(failures, 10),
+    ),
+  );
 const RESUME_LEASE_TTL_SEC = 3_600;
 const TASK_SOURCE_CHARS = 8_000;
 
@@ -85,6 +100,7 @@ const make = Effect.gen(function* () {
   const checkedStopped = yield* Ref.make<ReadonlySet<string>>(new Set());
   /** When the current run of failed heartbeats began, so an outage is logged once, not per tick. */
   const failingSince = yield* Ref.make<number | null>(null);
+  const failures = yield* Ref.make(0);
   const tasks = yield* Ref.make<ReadonlyMap<string, { key: string; text: string | null }>>(
     new Map(),
   );
@@ -339,7 +355,7 @@ const make = Effect.gen(function* () {
     const holder = registryHostKey(report.environmentId);
     yield* client.heartbeat(holder, report);
     const listed = yield* client.hosts;
-    const hosts = clusterHosts(listed.hosts);
+    const hosts = clusterHosts(listed.hosts, listed.now);
     yield* Ref.set(cluster, hosts);
     const leases = yield* client.leases;
     const now = yield* Clock.currentTimeMillis;
@@ -391,7 +407,7 @@ const make = Effect.gen(function* () {
   const restoreMoves = Effect.gen(function* () {
     const descriptor = yield* environment.getDescriptor;
     const listed = yield* client.hosts;
-    const own = clusterHosts(listed.hosts).find(
+    const own = clusterHosts(listed.hosts, listed.now).find(
       (host) => host.report.environmentId === descriptor.environmentId,
     );
     if (own) yield* Ref.set(moves, own.report.moves);
@@ -402,6 +418,7 @@ const make = Effect.gen(function* () {
       tick.pipe(
         Effect.andThen(
           Effect.gen(function* () {
+            yield* Ref.set(failures, 0);
             const since = yield* Ref.getAndSet(failingSince, null);
             if (since === null) return;
             const now = yield* Clock.currentTimeMillis;
@@ -410,17 +427,18 @@ const make = Effect.gen(function* () {
             });
           }),
         ),
-        // Two minutes without a heartbeat and the registry counts this host as dead, so an outage
+        // Five minutes without a heartbeat and the cluster counts this host as dead, so an outage
         // must show in the log: it explains threads that other hosts take over.
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
+            yield* Ref.update(failures, (n) => n + 1);
             const since = yield* Ref.getAndUpdate(failingSince, (current) => current ?? now);
             if (since === null) yield* Effect.logWarning("cluster heartbeat failed", { cause });
             else yield* Effect.logDebug("cluster heartbeat still failing", { cause });
           }),
         ),
-        Effect.andThen(Effect.sleep(HEARTBEAT_INTERVAL)),
+        Effect.andThen(Ref.get(failures).pipe(Effect.flatMap((n) => Effect.sleep(tickPause(n))))),
         Effect.forever,
       ),
     ),

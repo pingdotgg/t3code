@@ -52,7 +52,9 @@ export const EnvironmentHealth = Context.Reference<EnvironmentHealthShape>(
 );
 
 /** Several followers ask at once; the registry's host list is read at most this often. */
-const HOSTS_CACHE = Duration.seconds(20);
+const HOSTS_CACHE = Duration.seconds(60);
+/** After a failed read nobody here asks again for this long (gils-studio/home#644). */
+const FAILURE_PAUSE = Duration.minutes(2);
 
 const ResumeRecord = Schema.Struct({
   toEnvironmentId: Schema.String,
@@ -67,11 +69,22 @@ const make = Effect.gen(function* () {
 
   let cached: { readonly at: number; readonly hosts: ReturnType<typeof clusterHosts> } | null =
     null;
+  let failedAt: number | null = null;
   const hosts = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     if (cached !== null && now - cached.at < Duration.toMillis(HOSTS_CACHE)) return cached.hosts;
-    const listed = yield* client.hosts;
-    const next = { at: now, hosts: clusterHosts(listed.hosts) };
+    if (failedAt !== null && now - failedAt < Duration.toMillis(FAILURE_PAUSE)) {
+      return yield* Effect.fail("host registry paused after a failure");
+    }
+    const listed = yield* client.hosts.pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          failedAt = now;
+        }),
+      ),
+    );
+    failedAt = null;
+    const next = { at: now, hosts: clusterHosts(listed.hosts, listed.now) };
     cached = next;
     return next.hosts;
   });
