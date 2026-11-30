@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DESKTOP_APP_ID } from "@t3tools/shared/productIdentity";
 import {
   captureConfigBinding,
   editCaptureConfig,
@@ -10,6 +9,7 @@ import { readKdlNodes } from "./captureConfigKdl.ts";
 
 const app = "com.t3tools.T3Code";
 const binding = captureConfigBinding("niri", app, "Ctrl+Shift+2");
+const installedBinding = `Ctrl+Shift+2 repeat=false { spawn "gdbus" "call" "--session" "--dest" "${app}.SnapShot" "--object-path" "/com/t3tools/SnapShot" "--method" "com.t3tools.SnapShot.Capture"; }`;
 
 describe("Niri capture config edits", () => {
   it("inserts into the existing top-level binds, preserving unrelated text", () => {
@@ -17,7 +17,7 @@ describe("Niri capture config edits", () => {
       '// My desktop\ninput { keyboard { xkb { layout "us"; }; }; }\nbinds {\n    Mod+Q { spawn "kitty"; } // keep me\n}\n';
     const result = editCaptureConfig(before, "niri", app, "install");
     expect(result.after).toContain(
-      `"--object-path" "/${DESKTOP_APP_ID.replaceAll(".", "/")}/SnapShot" "--method" "${DESKTOP_APP_ID}.SnapShot.Capture"`,
+      '"--object-path" "/com/t3tools/SnapShot" "--method" "com.t3tools.SnapShot.Capture"',
     );
     expect(result.after).toBe(before.replace("\n}\n", `\n    ${binding}\n}\n`));
     expect(readKdlNodes(result.after).filter((node) => node.name === "binds")).toHaveLength(1);
@@ -43,11 +43,14 @@ describe("Niri capture config edits", () => {
       `\uFEFFbinds {\r\n    ${binding}\r\n}\r\n`,
     );
   });
-  it("does not duplicate an existing binding, including a custom chord", () => {
-    const before = `binds {\n    ${binding.replace("Ctrl+Shift+2", "Alt+Ctrl+Y")}\n}\n`;
+  it("reuses a previously installed binding and its custom chord", () => {
+    const before = `binds {\n    ${installedBinding.replace("Ctrl+Shift+2", "Alt+Ctrl+Y")}\n}\n`;
+    expect(niriConfigConflict(before, app, "Ctrl+Alt+Y")).toBe(false);
     const result = editCaptureConfig(before, "niri", app, "install");
     expect(result.after).toBe(before);
     expect(result.shortcut).toBe("Ctrl+Alt+Y");
+    expect(editCaptureConfig(result.after, "niri", app, "install").after).toBe(before);
+    expect(editCaptureConfig(before, "niri", app, "remove").after).toBe("binds {\n}\n");
   });
   it("replaces and removes only this app's capture binding", () => {
     const other = captureConfigBinding("niri", "com.t3tools.Other", "Ctrl+Alt+4");

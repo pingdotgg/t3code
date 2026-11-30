@@ -73,10 +73,10 @@ The bundled protocol XML ships with the helper because its BSD license requires 
 ## Niri
 
 Niri does not implement the global-shortcut portal. While capture is enabled the app owns
-`<app-id>.SnapShot` on the session bus and exports `Capture` on an interface and object path
-derived from `DESKTOP_APP_ID` in `productIdentity.ts`; the config binding spawns `gdbus` to call
-it. Development and packaged app IDs use separate bus names so a dev build does not steal the
-user's binding; they share the product's interface and object path.
+`<app-id>.SnapShot` on the session bus. The `com.t3tools.SnapShot` interface and
+`/com/t3tools/SnapShot` object path remain stable so installed `gdbus` bindings keep working
+after an upgrade. Development and packaged app IDs use separate bus names so a dev build does
+not steal the user's binding; the destination bus name also isolates fork products.
 
 Niri supplies no global screenshot origin, so AT-SPI matching uses logical size and title only.
 
