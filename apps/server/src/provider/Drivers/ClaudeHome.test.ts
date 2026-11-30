@@ -127,6 +127,18 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       expectedToken: undefined,
     },
     {
+      name: "an empty instance config directory",
+      homePath: "",
+      environment: [{ ...configDirOverride, value: "" }],
+      expectedToken: "synthetic-host-token",
+    },
+    {
+      name: "a whitespace-only instance config directory",
+      homePath: "",
+      environment: [{ ...configDirOverride, value: " \t " }],
+      expectedToken: "synthetic-host-token",
+    },
+    {
       name: "an instance token and config directory",
       homePath: "",
       environment: [configDirOverride, oauthOverride],

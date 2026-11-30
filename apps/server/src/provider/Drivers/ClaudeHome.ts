@@ -86,7 +86,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
     config.homePath.trim().length > 0 ||
     instanceEnvironment?.some(
       (variable) =>
-        envName(variable.name) === "CLAUDE_CONFIG_DIR" && typeof variable.value === "string",
+        envName(variable.name) === "CLAUDE_CONFIG_DIR" &&
+        typeof variable.value === "string" &&
+        variable.value.trim().length > 0,
     );
   if (hasOwnConfigDirectory) {
     // Claude gives the host token precedence over the selected directory's saved login.
