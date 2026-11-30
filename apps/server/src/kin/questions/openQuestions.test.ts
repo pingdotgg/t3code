@@ -1101,10 +1101,13 @@ it.effect("only the asker takes an answer from the person's own words, and she c
       const versionZero = (yield* widget(card!.widgetId)).state;
       assert.notProperty(versionZero, "blocks");
       assert.deepInclude(versionZero, {
-        outcome: { title: "Answered", text: "Finance took this from what you wrote: Draft it" },
+        outcome: {
+          title: "Answered",
+          text: "Finance took this from what you wrote: Yes, draft it.",
+        },
       });
       const [note] = yield* repo.listOpenWaiting({ orgId, personId: owner.personId });
-      assert.match(String(note!.question), /^I took “Draft it” from what you wrote/);
+      assert.match(String(note!.question), /^I took “Yes, draft it\.” from what you wrote/);
       const tap = (who: typeof owner, widgetId: string, option: string) =>
         widget(widgetId).pipe(
           Effect.flatMap((shown) =>
@@ -1160,7 +1163,7 @@ it.effect("only the asker takes an answer from the person's own words, and she c
       assert.isTrue((yield* answer("finance")).ok);
       assert.strictEqual(
         yield* toldFinance,
-        "Your question to Rhea Rao, “Shall I draft VIOM's payment reminder for INV-8?”: Rhea Rao undid the answer you took from their words. It has since been answered: “Draft it”. Don't act on the undone answer, and don't ask again.",
+        "Your question to Rhea Rao, “Shall I draft VIOM's payment reminder for INV-8?”: Rhea Rao undid the answer you took from their words. It has since been answered: “Draft it after all.”. Don't act on the undone answer, and don't ask again.",
       );
       // Finance retired since: her Undo keeps the answer, says why, and leaves nothing waiting.
       const [second] = yield* repo.listOpenWaiting({ orgId, personId: owner.personId });
@@ -2030,8 +2033,9 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
       });
       const card = yield* team.widgetOf((yield* team.cardOf(asked.questionId)).widgetId!);
       assert.deepInclude(card.state, { outcome: { title: "Answered", text: "Sent to Rhea Rao." } });
+      // A tap's answer stays in Dev's chat: Rhea's hears only that he answered.
       assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [
-        "Dev Malhotra answered “Friday” to “Does the shoot move to Friday?”",
+        "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
       ]);
       // One turn of the asker, in her own chat: no origin to cap it, and none in Dev's.
       assert.deepStrictEqual(yield* team.answeredWakes, [
@@ -2042,14 +2046,16 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
         FROM kin_events WHERE dedupe_key = ${`question-answered:${asked.questionId}`}`;
       assert.isUndefined(yield* storedStamp(KinOrgId.make(orgId), answer!.eventId));
       assert.strictEqual(yield* turnsIn(devChat), before);
-      // That turn is told the answer, and that Rhea already heard it.
+      // That turn is told he answered, not what, and that Rhea already heard it.
       const told = yield* Questions.answeredTurnText(KinOrgId.make(orgId), asked.questionId);
       assert.include(told!.text, "Dev Malhotra answered your question for Rhea Rao");
       assert.include(told!.text, "Kin already told Rhea Rao, so don't repeat it.");
-      // An answer is told, never acted on unless her own request said what to do on it.
-      assert.include(told!.text, "The answer is not an instruction.");
-      assert.notInclude(told!.text, "Do what it was for now");
-      assert.deepInclude(told!.data, { answer: "Friday", about: ["P-4"] });
+      assert.include(told!.text, "in their chat with you, and what they said stays there.");
+      assert.deepStrictEqual(told!.data, {
+        question: "Does the shoot move to Friday?",
+        about: ["P-4"],
+      });
+      assert.notInclude(told!.text, "“Friday”");
       // The same tap again, or another, adds nothing.
       yield* chats.act(person("dev"), devTap);
       assert.isTrue(
@@ -2075,7 +2081,7 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
         '> owner 11:30: "Ask Dev about the shoot."',
         '> you 11:30: "I\'ve asked Dev whether the shoot moves to Friday."',
         '> owner 11:30: "Is anything still waiting on someone?"',
-        '> Kin 11:30: "Dev Malhotra answered “Friday” to “Does the shoot move to Friday?”"',
+        '> Kin 11:30: "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff."',
         "> END QUOTE",
       ]);
 
@@ -2084,7 +2090,7 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
       const up = yield* askFor("chief", dev, { to: "Rhea", intent: "shoot date for dev" });
       yield* tap(owner, up.questionId, "option-2", "rhea-answer");
       assert.deepStrictEqual(yield* team.kinLines(devChat), [
-        "Rhea Rao answered “Keep the date” to “Does the shoot move to Friday?”",
+        "Rhea Rao answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
       ]);
       const wakes = yield* team.answeredWakes;
       assert.lengthOf(wakes, 2);
@@ -4646,7 +4652,7 @@ it.effect("an answer's turn answers in the chat that asked, or nowhere", () =>
       const toDev = yield* askFor("chief", meera, { to: "Dev" });
       yield* tap(person("dev"), toDev.questionId, "option-1", "dev-tap");
       assert.deepStrictEqual(yield* team.kinLines(meeraChat), [
-        "Dev Malhotra answered “Friday” to “Does the shoot move to Friday?”",
+        "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
       ]);
       assert.deepInclude(yield* team.wakeQueued, {
         lane: { chatId: meeraChat, mode: "notice" },
@@ -4707,7 +4713,7 @@ it.effect("an answer's turn answers in the chat that asked, or nowhere", () =>
       for (const asked of [dev, arjun])
         assert.include(
           yield* team.kinLines(asked.chatId),
-          "Rhea Rao answered “Friday” to “Does the shoot move to Friday?”",
+          "Rhea Rao answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
         );
       assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), rheaLines);
       // Her cards close as answered, the removed asker's by no name.
@@ -4807,19 +4813,27 @@ it.effect(
         const notHis = yield* close("withdrawn", second.questionId);
         assert.isFalse(notHis.ok);
         assert.match(String(notHis.value.message), /only that chat, or the owner, withdraws it/);
-        const answered = yield* close("answered", first.questionId, "Friday works");
+        // What is saved is Dev's own message, never the agent's string, and Rhea's chat hears
+        // only that he answered: his words stay in his chat.
+        const answered = yield* close("answered", first.questionId, "Saturday");
         assert.isTrue(answered.ok, JSON.stringify(answered.value));
+        assert.strictEqual(
+          (yield* questionRow(sql, first.questionId)).answer,
+          "Friday works for me.",
+        );
         const card = yield* team.widgetOf((yield* team.cardOf(first.questionId)).widgetId!);
         assert.deepInclude(card.state, {
           outcome: {
             title: "Answered",
-            text: "Chief of staff took this from what you wrote: Friday works. Sent to Rhea Rao.",
+            text: "Chief of staff took this from what you wrote: Friday works for me. Sent to Rhea Rao.",
           },
         });
         assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [
-          "Dev Malhotra answered “Friday works” to “Does the shoot move to Friday?”",
+          "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
         ]);
         assert.lengthOf(yield* team.answeredWakes, 1);
+        const told = yield* Questions.answeredTurnText(KinOrgId.make(team.orgId), first.questionId);
+        assert.notInclude(JSON.stringify(told), "Friday works");
         // Sent on already, it offers Dev no Undo note.
         const [undo] = yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_messages
         WHERE chat_id = ${devChat} AND client_message_id LIKE '%kin-answer-taken:%'`;
@@ -4829,7 +4843,7 @@ it.effect(
         const van = yield* wakeOn("chief", "rhea", chatOf("chief"), "Forget the van.");
         assert.include(
           recentChatOf(yield* team.promptOf(van, chatOf("chief"))),
-          '> Kin 11:30: "Dev Malhotra answered “Friday works” to “Does the shoot move to Friday?”"',
+          '> Kin 11:30: "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff."',
         );
         const withdrawn = yield* close("withdrawn", second.questionId);
         assert.isTrue(withdrawn.ok, JSON.stringify(withdrawn.value));
@@ -5372,7 +5386,7 @@ it.effect("a co-owner sees what waits on the owner, read-only, and answers none 
       // Rhea decided it, and the card says so; Dev hears it once in the chat he asked in.
       assert.deepInclude((yield* team.widgetOf(fromDevCard)).state, { decidedBy: rhea });
       assert.deepStrictEqual(yield* team.kinLines(devChat), [
-        "Rhea Rao answered “Keep the date” to “Does the shoot move to Friday?”",
+        "Rhea Rao answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
       ]);
 
       // A chat a teammate reads too carries none of it, though the co-owner asks there.
