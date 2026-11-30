@@ -8257,9 +8257,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const pending = threadClosings.get(nativeThreadId);
             const closing = pending ?? Deferred.makeUnsafe<void>();
             threadClosings.set(nativeThreadId, closing);
-            const { status } = yield* client.request("thread/unsubscribe", {
-              threadId: nativeThreadId,
-            });
+            const { status } = yield* client
+              .request("thread/unsubscribe", {
+                threadId: nativeThreadId,
+              })
+              .pipe(
+                Effect.tapErrorTag("CodexAppServerRequestError", () =>
+                  Effect.gen(function* () {
+                    // A rejection did not initiate a close. A transport failure can be ambiguous.
+                    if (pending !== undefined || threadClosings.get(nativeThreadId) !== closing)
+                      return;
+                    threadClosings.delete(nativeThreadId);
+                    yield* Deferred.succeed(closing, undefined);
+                  }),
+                ),
+              );
             if (status === "notLoaded" || (status === "notSubscribed" && pending === undefined)) {
               if (threadClosings.get(nativeThreadId) === closing) {
                 threadClosings.delete(nativeThreadId);

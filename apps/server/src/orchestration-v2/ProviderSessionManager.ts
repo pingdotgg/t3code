@@ -113,6 +113,8 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
     );
   });
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
+const UNLOAD_THREAD_ATTEMPT_TIMEOUT_MS = 3 * 1000;
+const unloadRetrySchedule = Schedule.exponential("100 millis");
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
@@ -361,7 +363,24 @@ interface LiveSessionEntry {
   readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
+  /** Native threads still to unload if the durable detach needs another attempt. */
+  readonly pendingDetachUnloads: ReadonlyMap<
+    ThreadId,
+    ReadonlyArray<OrchestrationV2ProviderThread>
+  >;
 }
+
+// An archive has its own fallback to plain unload. Only retry the latter.
+const unloadProviderThread = (
+  unload: NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["unloadThread"]>,
+  input: Parameters<typeof unload>[0],
+) =>
+  input.archive === true
+    ? unload(input).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS))
+    : Effect.suspend(() => unload(input)).pipe(
+        Effect.timeout(UNLOAD_THREAD_ATTEMPT_TIMEOUT_MS),
+        Effect.retry({ schedule: unloadRetrySchedule, times: 2 }),
+      );
 
 interface IdleThreadUnload {
   readonly threadId: ThreadId;
@@ -2389,10 +2408,10 @@ export const layerWithOptions = (
               );
               if (unloadsLoadedThread === null) return "skipped" as const;
               const unload = (archiveThread: boolean) =>
-                unloadThread({
+                unloadProviderThread(unloadThread, {
                   providerThread: pending.providerThread,
                   archive: archiveThread,
-                }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
+                });
               yield* unload(archive).pipe(
                 // A failed or timed-out archive may have left the thread loaded.
                 Effect.catch((cause) =>
@@ -2518,8 +2537,9 @@ export const layerWithOptions = (
               ] as const;
             });
             if (!unloading) return;
-            yield* unloadThread({ providerThread: input.providerThread }).pipe(
-              Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+            yield* unloadProviderThread(unloadThread, {
+              providerThread: input.providerThread,
+            }).pipe(
               Effect.tap(() =>
                 Ref.update(sessions, (current) => {
                   const latest = current.get(key);
@@ -3534,6 +3554,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
+                pendingDetachUnloads: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.
@@ -3691,7 +3712,10 @@ export const layerWithOptions = (
             const key = sessionKey(input.providerSessionId);
             const currentEntry = (yield* Ref.get(sessions)).get(key);
             let detachedProviderThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [];
-            if (currentEntry?.supportsMultipleProviderThreads === true) {
+            if (
+              currentEntry?.supportsMultipleProviderThreads === true &&
+              currentEntry.attachedThreadIds.has(input.threadId)
+            ) {
               const projection = yield* Effect.option(
                 projectionStore.getThreadRecords(input.threadId, [
                   "providerThreads",
@@ -3735,86 +3759,119 @@ export const layerWithOptions = (
             }
             const handoff = input.handoffProviderThread;
             // Keep the source attached until it confirms release so a retry can still find it.
-            if (handoff?.nativeThreadRef != null) {
+            if (
+              handoff?.nativeThreadRef != null &&
+              (currentEntry?.attachedThreadIds.has(input.threadId) ||
+                !currentEntry?.pendingDetachUnloads.has(input.threadId))
+            ) {
               yield* threadAttachment.withLock(
                 threadAttachmentKey(input),
                 Effect.gen(function* () {
                   const entry = (yield* Ref.get(sessions)).get(key);
-                  if (!entry?.supportsMultipleProviderThreads) return;
+                  if (
+                    entry?.runtime !== currentEntry?.runtime ||
+                    !entry?.supportsMultipleProviderThreads
+                  )
+                    return;
                   const unloadThread = entry.exposedRuntime.unloadThread;
                   if (unloadThread !== undefined) {
-                    yield* unloadThread({ providerThread: handoff, awaitClosed: true }).pipe(
-                      Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
-                    );
+                    yield* unloadProviderThread(unloadThread, {
+                      providerThread: handoff,
+                      awaitClosed: true,
+                    });
                   }
                 }),
               );
             }
-            const detachResult = yield* Ref.modify(sessions, (current) => {
-              const entry = current.get(key);
-              if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
-                return [
-                  Option.none<{
-                    readonly entry: LiveSessionEntry;
-                    readonly idleUnloadFibers: ReadonlyArray<Fiber.Fiber<void, never>>;
-                  }>(),
-                  current,
-                ] as const;
-              }
-              const attachedThreadIds = new Set(entry.attachedThreadIds);
-              attachedThreadIds.delete(input.threadId);
-              const loadedProviderThreadKeyByThread = new Map(
-                entry.loadedProviderThreadKeyByThread,
-              );
-              loadedProviderThreadKeyByThread.delete(input.threadId);
-              const linkedEnvironmentsByThread = new Map(entry.linkedEnvironmentsByThread);
-              linkedEnvironmentsByThread.delete(input.threadId);
-              const mcpCredentialIdByThread =
-                input.revokeMcpCredential === true
-                  ? (() => {
-                      const pruned = new Map(entry.mcpCredentialIdByThread);
-                      pruned.delete(input.threadId);
-                      return pruned;
-                    })()
-                  : entry.mcpCredentialIdByThread;
-              const idleThreadUnloads = new Map(entry.idleThreadUnloads);
-              const idleUnloadFibers: Array<Fiber.Fiber<void, never>> = [];
-              for (const [providerThreadId, pending] of entry.idleThreadUnloads) {
-                if (pending.threadId !== input.threadId) continue;
-                idleThreadUnloads.delete(providerThreadId);
-                if (pending.fiber !== null) idleUnloadFibers.push(pending.fiber);
-              }
-              const updatedEntry = {
-                ...entry,
-                attachedThreadIds,
-                loadedProviderThreadKeyByThread,
-                linkedEnvironmentsByThread,
-                mcpCredentialIdByThread,
-                idleThreadUnloads,
-              };
-              const updated = new Map(current);
-              updated.set(key, updatedEntry);
-              return [
-                Option.some({
-                  entry: updatedEntry,
-                  idleUnloadFibers,
-                }),
-                updated,
-              ] as const;
-            });
-            if (Option.isSome(detachResult)) {
-              yield* Effect.forEach(detachResult.value.idleUnloadFibers, cancelIdleFiber, {
+            const detachResult = yield* Ref.modify(
+              sessions,
+              (
+                current,
+              ): readonly [
+                (
+                  | {
+                      readonly entry: LiveSessionEntry;
+                      /** Omitted when only previously recorded native unloads are being retried. */
+                      readonly idleUnloadFibers?: ReadonlyArray<Fiber.Fiber<void, never>>;
+                    }
+                  | undefined
+                ),
+                typeof current,
+              ] => {
+                const entry = current.get(key);
+                if (entry === undefined || entry.runtime !== currentEntry?.runtime) {
+                  return [undefined, current];
+                }
+                if (!entry.attachedThreadIds.has(input.threadId)) {
+                  return [
+                    entry.pendingDetachUnloads.has(input.threadId) ? { entry } : undefined,
+                    current,
+                  ];
+                }
+                const pendingDetachUnloads = new Map(entry.pendingDetachUnloads);
+                if (entry.exposedRuntime.unloadThread !== undefined) {
+                  const pending = new Map(
+                    pendingDetachUnloads.get(input.threadId)?.map((thread) => [thread.id, thread]),
+                  );
+                  for (const thread of detachedProviderThreads) {
+                    if (thread.nativeThreadRef !== null && thread.id !== handoff?.id) {
+                      pending.set(thread.id, thread);
+                    }
+                  }
+                  if (pending.size > 0)
+                    pendingDetachUnloads.set(input.threadId, [...pending.values()]);
+                }
+                const attachedThreadIds = new Set(entry.attachedThreadIds);
+                attachedThreadIds.delete(input.threadId);
+                const loadedProviderThreadKeyByThread = new Map(
+                  entry.loadedProviderThreadKeyByThread,
+                );
+                loadedProviderThreadKeyByThread.delete(input.threadId);
+                const linkedEnvironmentsByThread = new Map(entry.linkedEnvironmentsByThread);
+                linkedEnvironmentsByThread.delete(input.threadId);
+                const mcpCredentialIdByThread =
+                  input.revokeMcpCredential === true
+                    ? (() => {
+                        const pruned = new Map(entry.mcpCredentialIdByThread);
+                        pruned.delete(input.threadId);
+                        return pruned;
+                      })()
+                    : entry.mcpCredentialIdByThread;
+                const idleThreadUnloads = new Map(entry.idleThreadUnloads);
+                const idleUnloadFibers: Array<Fiber.Fiber<void, never>> = [];
+                for (const [providerThreadId, pending] of entry.idleThreadUnloads) {
+                  if (pending.threadId !== input.threadId) continue;
+                  idleThreadUnloads.delete(providerThreadId);
+                  if (pending.fiber !== null) idleUnloadFibers.push(pending.fiber);
+                }
+                const updatedEntry = {
+                  ...entry,
+                  attachedThreadIds,
+                  loadedProviderThreadKeyByThread,
+                  linkedEnvironmentsByThread,
+                  mcpCredentialIdByThread,
+                  idleThreadUnloads,
+                  pendingDetachUnloads,
+                };
+                const updated = new Map(current);
+                updated.set(key, updatedEntry);
+                return [{ entry: updatedEntry, idleUnloadFibers }, updated];
+              },
+            );
+            if (detachResult?.idleUnloadFibers !== undefined) {
+              yield* Effect.forEach(detachResult.idleUnloadFibers, cancelIdleFiber, {
                 discard: true,
               });
             }
             // Plain detaches preserve credentials held by live shared providers across workspace handoffs.
-            if (input.revokeMcpCredential === true) {
+            if (
+              input.revokeMcpCredential === true &&
+              (detachResult === undefined || detachResult.idleUnloadFibers !== undefined)
+            ) {
               yield* clearMcpSession(input.threadId);
             }
-            if (Option.isNone(detachResult)) {
-              return;
-            }
-            const detached = detachResult.value.entry;
+            if (detachResult === undefined) return;
+            const detached = detachResult.entry;
             if (
               detached.attachedThreadIds.size === 0 &&
               !detached.supportsMultipleProviderThreads
@@ -3831,9 +3888,8 @@ export const layerWithOptions = (
             if (detached.supportsMultipleProviderThreads && unloadThread !== undefined) {
               // The projection includes native children owned by other app threads;
               // lock each owner so an attached child stays loaded and later attaches wait.
-              for (const providerThread of detachedProviderThreads) {
-                if (providerThread.nativeThreadRef === null || providerThread.id === handoff?.id)
-                  continue;
+              for (const providerThread of detached.pendingDetachUnloads.get(input.threadId) ??
+                []) {
                 const ownerThreadId = providerThread.appThreadId ?? input.threadId;
                 yield* threadAttachment.withLock(
                   threadAttachmentKey({
@@ -3844,6 +3900,7 @@ export const layerWithOptions = (
                     const entry = (yield* Ref.get(sessions)).get(key);
                     if (
                       entry?.runtime !== detached.runtime ||
+                      !entry.pendingDetachUnloads.get(input.threadId)?.includes(providerThread) ||
                       entry.attachedThreadIds.has(ownerThreadId)
                     ) {
                       return;
@@ -3861,11 +3918,11 @@ export const layerWithOptions = (
                     // Detaching cancels the idle unload, so archive a delivered child here instead.
                     const archive = (yield* delegatedChildArchive(ownerThreadId)) === "ready";
                     const unload = (archiveThread: boolean) =>
-                      unloadThread({ providerThread, archive: archiveThread }).pipe(
-                        // A rejected unload can leave native work running after detach.
-                        Effect.retry({ times: archiveThread ? 0 : 1 }),
-                        Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
-                      );
+                      unloadProviderThread(unloadThread, {
+                        providerThread,
+                        archive: archiveThread,
+                        awaitClosed: true,
+                      });
                     yield* unload(archive).pipe(
                       Effect.catch((cause) =>
                         archive
@@ -3880,7 +3937,7 @@ export const layerWithOptions = (
                             ).pipe(Effect.andThen(unload(false)))
                           : Effect.fail(cause),
                       ),
-                      Effect.catchCause((cause) =>
+                      Effect.tapError((cause) =>
                         Effect.logWarning("orchestration-v2.driver-session.detach-unload-failed", {
                           providerSessionId: input.providerSessionId,
                           threadId: ownerThreadId,
@@ -3889,7 +3946,21 @@ export const layerWithOptions = (
                         }),
                       ),
                     );
-                  }),
+                  }).pipe(
+                    Effect.andThen(
+                      Ref.update(sessions, (current) => {
+                        const entry = current.get(key);
+                        if (entry?.runtime !== detached.runtime) return current;
+                        const pending = entry.pendingDetachUnloads.get(input.threadId);
+                        if (!pending?.includes(providerThread)) return current;
+                        const remaining = pending.filter((thread) => thread !== providerThread);
+                        const pendingDetachUnloads = new Map(entry.pendingDetachUnloads);
+                        if (remaining.length === 0) pendingDetachUnloads.delete(input.threadId);
+                        else pendingDetachUnloads.set(input.threadId, remaining);
+                        return new Map(current).set(key, { ...entry, pendingDetachUnloads });
+                      }),
+                    ),
+                  ),
                 );
               }
             }
