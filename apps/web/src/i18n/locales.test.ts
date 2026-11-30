@@ -1,6 +1,8 @@
+import { gtFallback } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveWebLocaleSelection } from "./locales";
+import ru from "./translations/ru.json";
 
 describe("resolveWebLocaleSelection", () => {
   it.each([
@@ -14,5 +16,13 @@ describe("resolveWebLocaleSelection", () => {
       catalogLocale: catalog,
       formattingLocale: formatting,
     });
+  });
+});
+
+describe("Russian catalog", () => {
+  it("refers to every unlisted machine when Russian picks the one form for 21", () => {
+    const message = ru["641c3b24cbc7d86b"];
+    expect(gtFallback(message, { count: 1, $locale: "ru" })).toContain("её нет в списке");
+    expect(gtFallback(message, { count: 21, $locale: "ru" })).toContain("их нет в списке");
   });
 });
