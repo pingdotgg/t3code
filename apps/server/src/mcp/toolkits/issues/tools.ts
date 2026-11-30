@@ -190,7 +190,7 @@ export const ReadIssueResult = Schema.Struct({
       internal: Schema.optional(Schema.Boolean),
     }),
   ),
-  /** True when older comments remain or comments could not be read. */
+  /** Older comments exist beyond the page returned. */
   commentsTruncated: Schema.Boolean,
   linkedPullRequests: Schema.Array(
     Schema.Struct({

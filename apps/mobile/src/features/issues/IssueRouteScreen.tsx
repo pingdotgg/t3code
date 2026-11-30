@@ -791,11 +791,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                           onPress={() => void loadOlder()}
                         />
                       ) : null}
-                      {detail.commentsUnavailable ? (
-                        <Text className="text-sm text-foreground-muted">
-                          <T>Comments could not be loaded.</T>
-                        </Text>
-                      ) : timeline.length === 0 ? (
+                      {timeline.length === 0 ? (
                         <Text className="text-sm text-foreground-muted">
                           <T>Nothing has happened here yet.</T>
                         </Text>
