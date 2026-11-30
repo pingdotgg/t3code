@@ -509,31 +509,39 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect.each(["hubot", "557058:hubot"])(
-    "searches every members page for reviewer %s",
-    (query) =>
-      Effect.gen(function* () {
-        const next = "https://api.bitbucket.org/2.0/workspaces/acme/members?pagelen=50&page=2";
-        mockedRequest
-          .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
-          .mockReturnValueOnce(
-            Effect.succeed(response(JSON.stringify({ values: [{ user: octocat }], next }))),
-          )
-          .mockReturnValueOnce(
-            Effect.succeed(response(JSON.stringify({ values: [{ user: hubot }] }))),
-          );
-        const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+  it.effect("searches every members page once for a requested reviewer", () =>
+    Effect.gen(function* () {
+      const next = "https://api.bitbucket.org/2.0/workspaces/acme/members?pagelen=50&page=2";
+      mockedRequest
+        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
+        .mockReturnValueOnce(
+          Effect.succeed(response(JSON.stringify({ values: [{ user: octocat }], next }))),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(response(JSON.stringify({ values: [{ user: hubot }] }))),
+        )
+        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))));
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
-        const list = yield* api.listReviewerCandidates({
-          repository: "acme/web",
-          number: 7,
-          query,
-        });
+      const byLogin = yield* api.listReviewerCandidates({
+        repository: "acme/web",
+        number: 7,
+        query: "hubot",
+      });
+      const byAccountId = yield* api.listReviewerCandidates({
+        repository: "acme/web",
+        number: 7,
+        query: "557058:hubot",
+      });
 
-        expect(callAt(2).url).toBe(next);
-        expect(list.candidates.map((candidate) => candidate.id)).toEqual(["{hubot}"]);
-        assert.isFalse(list.truncated);
-      }),
+      expect(callAt(2).url).toBe(next);
+      expect(mockedRequest).toHaveBeenCalledTimes(4);
+      expect(byLogin.candidates.map((candidate) => candidate.id)).toEqual(["{hubot}"]);
+      assert.isFalse(byLogin.truncated);
+      expect(byAccountId.candidates.map((candidate) => [candidate.id, candidate.login])).toEqual([
+        ["{hubot}", "557058:hubot"],
+      ]);
+    }),
   );
 
   it.effect("writes the reviewer set back with the one being asked added to it", () =>

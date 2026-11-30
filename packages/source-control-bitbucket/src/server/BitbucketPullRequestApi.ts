@@ -127,6 +127,9 @@ const DIFF_MAX_BYTES = 8 * 1024 * 1024;
 /** Must expire before the caller's version cache so refreshes reach Bitbucket. */
 const REVISION_PATCH_TTL = Duration.seconds(5);
 const REVISION_PATCH_CAPACITY = 16;
+/** The members endpoint has no search, so a reviewer query reuses one walk of every page. */
+const WORKSPACE_MEMBERS_TTL = Duration.minutes(1);
+const WORKSPACE_MEMBERS_CAPACITY = 4;
 const encodeRevisionKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Number])),
 );
@@ -537,6 +540,24 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const membersUrl = (workspace: string) =>
+    `/workspaces/${encodeURIComponent(workspace)}/members?pagelen=${MAX_PAGE_SIZE}`;
+
+  const workspaceMembers = yield* Cache.makeWith(
+    (workspace: string) =>
+      itemPages({
+        operation: "listReviewerCandidates",
+        url: membersUrl(workspace),
+        decode: decodeWorkspaceMembersJson,
+        items: [],
+        prepend: false,
+      }),
+    {
+      capacity: WORKSPACE_MEMBERS_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? WORKSPACE_MEMBERS_TTL : Duration.zero),
+    },
+  );
+
   return BitbucketPullRequestApi.of({
     getViewer: Effect.fn("BitbucketPullRequestApi.getViewer")(function () {
       return bitbucket.request({ method: "GET", url: "/user" }).pipe(
@@ -692,41 +713,36 @@ export const make = Effect.gen(function* () {
                 url: `${path}/pullrequests/${input.number}`,
                 decode: decodePullRequestJson,
               }),
-              readPage({
-                operation: "listReviewerCandidates",
-                url: `/workspaces/${encodeURIComponent(workspace)}/members?pagelen=${MAX_PAGE_SIZE}`,
-                decode: decodeWorkspaceMembersJson,
-              }),
+              query.length === 0
+                ? readPage({
+                    operation: "listReviewerCandidates",
+                    url: membersUrl(workspace),
+                    decode: decodeWorkspaceMembersJson,
+                  })
+                : Cache.get(workspaceMembers, workspace).pipe(
+                    Effect.map((items) => ({ items, next: null })),
+                  ),
             ],
             { concurrency: 2 },
           ).pipe(
-            Effect.flatMap(([pullRequest, members]) =>
-              // The members endpoint has no name search, so a query walks every page.
-              query.length === 0 || members.next === null
-                ? Effect.succeed({ pullRequest, members })
-                : itemPages({
-                    operation: "listReviewerCandidates",
-                    url: members.next,
-                    decode: decodeWorkspaceMembersJson,
-                    items: members.items,
-                    prepend: false,
-                  }).pipe(Effect.map((items) => ({ pullRequest, members: { items, next: null } }))),
-            ),
-            Effect.map(({ pullRequest, members }) => {
+            Effect.map(([pullRequest, members]) => {
               const requested = new Set(pullRequest.reviewerIds);
               const author = pullRequest.author?.login;
               return {
                 // Bitbucket forbids requesting a review from the PR author.
-                candidates: members.items.flatMap(({ accountId, ...candidate }) =>
-                  candidate.login === author ||
-                  (query.length > 0 &&
+                candidates: members.items.flatMap(({ accountId, ...candidate }) => {
+                  if (candidate.login === author) return [];
+                  const isRequested = requested.has(candidate.id);
+                  // Shown as the login so callers that match logins accept it; writes keep the UUID.
+                  if (accountId !== null && accountId.toLowerCase() === query)
+                    return [{ ...candidate, login: accountId, isRequested }];
+                  return query.length > 0 &&
                     !candidate.login.toLowerCase().includes(query) &&
                     !candidate.name?.toLowerCase().includes(query) &&
-                    candidate.id.toLowerCase() !== query &&
-                    accountId?.toLowerCase() !== query)
+                    candidate.id.toLowerCase() !== query
                     ? []
-                    : [{ ...candidate, isRequested: requested.has(candidate.id) }],
-                ),
+                    : [{ ...candidate, isRequested }];
+                }),
                 truncated: members.next !== null,
               };
             }),
