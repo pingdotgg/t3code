@@ -1001,7 +1001,7 @@ export function ThreadMoveRow(props: {
       // A read-only view has no environment of its own to name as the destination.
       label={from !== null && arrives === null ? gt("Thread moved from") : gt("Thread moved")}
       detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5 text-muted-foreground">
           {from === null ? gt("from another machine") : endpoint(from)}
           {arrives !== null ? (
             <>
