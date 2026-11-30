@@ -887,10 +887,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Retry independently of scheduling and reconciliation, even with no definitions left.
   yield* stopPendingTurns.pipe(
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : Effect.logWarning("Workflow turn stop retry failed", cause),
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      (cause) => Effect.logWarning("Workflow turn stop retry failed", cause),
     ),
     Effect.andThen(Effect.sleep(SWEEP_EVERY)),
     Effect.forever,
