@@ -162,18 +162,19 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   for (const { route } of stillSilent) {
     // A route still silent after its whole check can hold the attempt open far
     // longer than the check did. Once another route failed in a way that
-    // retries, the retry reaches it sooner than waiting here would. A version
-    // mismatch takes precedence over retries, so give the remaining routes a try.
+    // retries, the retry reaches it sooner than waiting here would. After a
+    // version mismatch, still give the remaining routes a chance to connect.
     if (transient !== undefined && unsupported === undefined) break;
+    const previousTransient = transient;
     const result = yield* attempt(route);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-    // A route that never answered cannot explain why a host that answered refused.
-    if ((blocked ?? relayRefused) !== undefined) transient = undefined;
+    // A silent route's transport failure should not hide an existing diagnosis.
+    if ((blocked ?? relayRefused ?? unsupported) !== undefined) transient = previousTransient;
   }
   return yield* (
-    unsupported ??
     transient ??
     blocked ??
+    unsupported ??
     firstTransient ??
     relayRefused ??
     new ConnectionTransientError({
