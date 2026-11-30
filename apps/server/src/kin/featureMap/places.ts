@@ -2013,7 +2013,7 @@ export const KIN_PLACES = [
     "name": "Stop all agents, and resume them",
     "web": [
       "settings",
-      "section:Company details",
+      "section:Agents",
       "section:All agents"
     ],
     "phone": [
@@ -2026,7 +2026,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "While agents are stopped, every chat with an agent says so above the box, for every member (a member cannot stop or resume them), and it follows the switch without a reload. On the phone it is a Settings row, and still on Company details too.",
+    "note": "While agents are stopped, every chat with an agent says so above the box, for every member (a member cannot stop or resume them), and it follows the switch without a reload. On the web it is the first card on Agents. On the phone it is a Settings row, and still on Company details too.",
     "form": false
   },
   {

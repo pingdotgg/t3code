@@ -1365,13 +1365,14 @@ features:
   - id: stop-switch
     name: Stop all agents, and resume them
     tab: settings
-    web: [settings, section:Company details, section:All agents]
+    web: [settings, section:Agents, section:All agents]
     phone: [SettingsKin, section:Stop all agents]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
       While agents are stopped, every chat with an agent says so above the box, for every member
       (a member cannot stop or resume them), and it follows the switch without a reload. On the
-      phone it is a Settings row, and still on Company details too.
+      web it is the first card on Agents. On the phone it is a Settings row, and still on Company
+      details too.
     proof:
       - packages/client-runtime/src/kin/kinStop.test.ts
       - apps/server/src/kin/lead/KinStop.test.ts
