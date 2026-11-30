@@ -93,7 +93,6 @@ function mountTrack({
   let layers: ReturnType<typeof createNebulaLayers> | null = null;
   let visible = false;
   let frame = 0,
-    ambientTimer = 0,
     last = 0,
     time = 0;
   let selection = initial;
@@ -111,14 +110,11 @@ function mountTrack({
   }
 
   function pause() {
-    clearTimeout(ambientTimer);
     cancelAnimationFrame(frame);
-    frame = ambientTimer = last = 0;
+    frame = last = 0;
   }
 
   function wake() {
-    clearTimeout(ambientTimer);
-    ambientTimer = 0;
     if (allowed() && !frame) frame = requestAnimationFrame(draw);
   }
 
@@ -190,16 +186,10 @@ function mountTrack({
       palette,
       layers,
     );
-    if (reduced) {
-      last = 0;
-    } else if (drag || position !== target || velocity !== 0 || intensity !== targetIntensity) {
+    if (!reduced && (position !== target || velocity !== 0 || intensity !== targetIntensity)) {
       wake();
     } else {
-      // The scene still drifts after the lens settles; reserve full-rate paints for interaction.
-      ambientTimer = window.setTimeout(
-        wake,
-        Math.max(0, 1000 / 30 - (performance.now() - now) - 8),
-      );
+      last = 0;
     }
   }
 

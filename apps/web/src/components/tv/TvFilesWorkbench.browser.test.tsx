@@ -1,9 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  ProjectWriteFileConflictError,
   type ProjectListEntriesInput,
   type ProjectListEntriesResult,
   type ReviewDiffPreviewInput,
@@ -117,6 +119,7 @@ vi.mock("~/state/projects", async (original) => {
             contents,
             truncated: false,
             byteLength: contents.length,
+            sha256: fake.readFile.getMockImplementation() ? "b".repeat(64) : "a".repeat(64),
             relativePath: target.input.relativePath,
           });
         });
@@ -261,7 +264,7 @@ it("keeps the three persistent layouts and real dark code and diff surfaces insi
   await screen.getByRole("button", { name: "feature.ts", exact: true }).click();
   expect(fake.readFile).toHaveBeenCalledWith({
     environmentId: tvTestId,
-    input: { cwd: checkoutPath, relativePath: changedFile.path },
+    input: { cwd: checkoutPath, relativePath: changedFile.path, includeSha256: true },
   });
   const code = screen.container.querySelector("[data-workbench-code]")!;
   expect(getComputedStyle(code).backgroundColor).toBe("rgb(14, 10, 28)");
@@ -441,6 +444,60 @@ it("keeps a read-only file out of edit mode and prefills the thread without send
   );
 });
 
+it("preserves unsaved tabs on Back and keeps a conflicting draft after the host rejects a save", async () => {
+  using _settings = setup(true);
+  await using _viewport = await tvTestViewport();
+  using atoms = testRegistry();
+  await using screen = await render(workbench(atoms.registry), { router: "/tv/files" });
+  const edited = "export const feature = 'local draft';\n";
+  const notes = "# Unsaved notes\n";
+  const editor = screen.getByRole("textbox", { name: "Edit file contents" });
+  await screen.getByRole("button", { name: "src", exact: true }).click();
+  await screen.getByRole("button", { name: "feature.ts", exact: true }).click();
+  await screen.getByRole("button", { name: "Quick edit" }).click();
+  await editor.fill(edited);
+  await screen.getByRole("button", { name: "README.md", exact: true }).click();
+  await screen.getByRole("button", { name: "Quick edit" }).click();
+  await editor.fill(notes);
+
+  await screen.getByRole("link", { name: "Back to conversation" }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe(`/tv/${tvTestId}/${shell.id}`),
+  );
+  await screen.unmount();
+  await using reopened = await render(workbench(atoms.registry), { router: "/tv/files" });
+  const restored = reopened.getByRole("textbox", { name: "Edit file contents" });
+  const tabs = reopened.getByRole("group", { name: "Open files" });
+  const readmeTab = tabs.getByRole("button", { name: "README.md •", exact: true });
+  await expect.element(readmeTab).toHaveAttribute("aria-description", "Unsaved changes");
+  await expect.element(restored).toHaveValue(edited);
+  await readmeTab.click();
+  await expect.element(restored).toHaveValue(notes);
+
+  fake.writeFile.mockImplementationOnce(async () => {
+    fake.readFile.mockReturnValue("# Host edit\n");
+    return AsyncResult.failure(
+      Cause.fail(new ProjectWriteFileConflictError({ relativePath: "README.md" })),
+    );
+  });
+  const save = reopened.getByRole("button", { name: "Save file" });
+  await save.click();
+  await expect
+    .element(reopened.getByRole("alert").filter({ hasText: "The file changed on the host" }))
+    .toBeVisible();
+  await expect.element(restored).toHaveValue(notes);
+  await expect.element(save).toBeDisabled();
+  expect(fake.writeFile).toHaveBeenCalledWith({
+    environmentId: tvTestId,
+    input: {
+      cwd: checkoutPath,
+      relativePath: "README.md",
+      contents: notes,
+      expectedSha256: "a".repeat(64),
+    },
+  });
+});
+
 it("saves a permitted edit to the checkout and sends the typed Git commit message", async () => {
   using _settings = setup(true);
   await using _viewport = await tvTestViewport();
@@ -456,7 +513,12 @@ it("saves a permitted edit to the checkout and sends the typed Git commit messag
   await screen.getByRole("button", { name: "Save file" }).click();
   expect(fake.writeFile).toHaveBeenCalledWith({
     environmentId: tvTestId,
-    input: { cwd: checkoutPath, relativePath: changedFile.path, contents: next },
+    input: {
+      cwd: checkoutPath,
+      relativePath: changedFile.path,
+      contents: next,
+      expectedSha256: "a".repeat(64),
+    },
   });
   const commit = screen.getByRole("button", { name: "Commit", exact: true });
   await expect.element(commit).toBeDisabled();

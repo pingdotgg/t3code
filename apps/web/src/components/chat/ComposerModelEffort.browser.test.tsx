@@ -157,20 +157,20 @@ it("renders the canvas and lets the track and horizontal keys choose the same le
 });
 
 it.each(["default", "tv"] as const)(
-  "animates the %s nebula at rest only while open and visible",
+  "settles the %s nebula canvases without repainting at rest",
   async (size) => {
     const choices = [
       { id: "low", label: "Low" },
       { id: "high", label: "High" },
     ];
     const pick = vi.fn();
-    const slider = (open: boolean, visible = true) => (
+    const slider = (open: boolean, visible = true, value = "high") => (
       <div className={visible ? "w-[480px]" : "fixed -left-[1000px] w-[480px]"}>
         <NeuralNebulaEffortSlider
           label="Thinking"
           choices={choices}
           linear={choices}
-          value="high"
+          value={value}
           open={open}
           size={size}
           onPick={pick}
@@ -209,14 +209,21 @@ it.each(["default", "tv"] as const)(
     });
     vi.advanceTimersByTime(1_000);
 
-    const ctx = scene!.getContext("2d")!;
-    const before = ctx.getImageData(0, 0, scene!.width, scene!.height).data;
+    using sceneDraw = vi.spyOn(scene!.getContext("2d")!, "fillRect");
     using draw = vi.spyOn(lens!.getContext("2d")!, "resetTransform");
     vi.advanceTimersByTime(200);
+    expect(draw).not.toHaveBeenCalled();
+    expect(sceneDraw).not.toHaveBeenCalled();
+
+    await screen.rerender(slider(true, true, "low"));
+    vi.advanceTimersByTime(1_000);
     expect(draw.mock.calls.length).toBeGreaterThan(2);
-    expect(draw.mock.calls.length).toBeLessThan(10);
-    const after = ctx.getImageData(0, 0, scene!.width, scene!.height).data;
-    expect(after.some((value, i) => value !== before[i])).toBe(true);
+    expect(sceneDraw).toHaveBeenCalled();
+    draw.mockClear();
+    sceneDraw.mockClear();
+    vi.advanceTimersByTime(1_000);
+    expect(draw).not.toHaveBeenCalled();
+    expect(sceneDraw).not.toHaveBeenCalled();
 
     await screen.rerender(slider(true, false));
     await vi.waitFor(() => expect(intersecting).toBe(false));

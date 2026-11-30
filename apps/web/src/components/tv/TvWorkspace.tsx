@@ -84,6 +84,7 @@ const QUICK_PROMPTS = [
 
 export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const projects = useProjects();
   const allThreads = useQuietThreadShells();
   const hidden = useHiddenThreadKeys();
@@ -130,9 +131,26 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
     null;
   const availableProjects = projects.filter((entry) => !entry.archivedAt);
 
+  const draftOwner = useRef<string | null>(null);
   function startDraft(target: EnvironmentProject) {
-    setDraft({ project: target, ref: scopeThreadRef(target.environmentId, newThreadId()) });
+    const ref = scopeThreadRef(target.environmentId, newThreadId());
+    draftOwner.current = scopedThreadKey(ref);
+    setDraft({ project: target, ref });
     setProjectPicker(false);
+  }
+  function discardDraft() {
+    draftOwner.current = null;
+    setDraft(null);
+  }
+  async function promoteDraft(thread: ScopedThreadRef) {
+    const key = scopedThreadKey(thread);
+    if (draftOwner.current !== key) return;
+    await navigate({
+      to: "/tv/$environmentId/$threadId",
+      params: { environmentId: thread.environmentId, threadId: thread.threadId },
+      replace: true,
+    });
+    if (draftOwner.current === key) discardDraft();
   }
 
   return (
@@ -147,7 +165,7 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
           allThreads={allThreads}
           selected={draft ? null : ref}
           draftProject={draft?.project}
-          onSelect={() => setDraft(null)}
+          onSelect={discardDraft}
           onNew={availableProjects.length ? () => setProjectPicker(true) : undefined}
         />
         <footer className="flex shrink-0 gap-1 border-t border-(--silk-soft-edge) p-2">
@@ -188,8 +206,8 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
           shell={shell}
           project={project}
           allThreads={allThreads}
-          onPromoted={() => setDraft(null)}
-          onDiscard={() => setDraft(null)}
+          onPromoted={promoteDraft}
+          onDiscard={discardDraft}
         />
       ) : (
         <section className={`${TV_GLASS} grid min-w-0 flex-1 place-items-center p-6 text-center`}>
@@ -247,7 +265,7 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
                 selected={ref?.environmentId === thread.environmentId && ref.threadId === thread.id}
                 settled
                 onSelect={() => {
-                  setDraft(null);
+                  discardDraft();
                   setArchiveOpen(false);
                 }}
               />
@@ -305,11 +323,10 @@ function TvStage({
   shell: EnvironmentThreadShell | null;
   project: EnvironmentProject | null;
   allThreads: readonly EnvironmentThreadShell[];
-  onPromoted: () => void;
+  onPromoted: (thread: ScopedThreadRef) => Promise<void>;
   onDiscard: () => void;
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
   const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const providers = useEnvironmentProviders().get(thread.environmentId) ?? [];
   const config = useAtomValue(serverEnvironment.configValueAtom(thread.environmentId));
@@ -477,14 +494,7 @@ function TvStage({
     setSending(false);
     if (result._tag === "Success") {
       if (!shell || readComposerDraftPrompt(thread) === prompt) setPrompt("");
-      if (!shell) {
-        await navigate({
-          to: "/tv/$environmentId/$threadId",
-          params: { environmentId: thread.environmentId, threadId: thread.threadId },
-          replace: true,
-        });
-        onPromoted();
-      }
+      if (!shell && input.current) await onPromoted(thread);
     } else if (result._tag === "Failure") {
       setSendError(
         thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt("Could not send the message."),

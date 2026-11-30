@@ -1,15 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import type {
-  FilesystemEntryMetadata,
-  FilesystemGetMetadataInput,
-  FilesystemGetMetadataResult,
-  ProjectReadFileInput,
-  ProjectReadFileResult,
-  ProjectWriteFileInput,
-  ProjectWriteFileResult,
+import {
+  ProjectWriteFileConflictError,
+  type FilesystemEntryMetadata,
+  type FilesystemGetMetadataInput,
+  type FilesystemGetMetadataResult,
+  type ProjectReadFileInput,
+  type ProjectReadFileResult,
+  type ProjectWriteFileInput,
+  type ProjectWriteFileResult,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -131,11 +134,14 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspaceFileSystemError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
+      | ProjectWriteFileConflictError
     >;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
 
 const UTF8_BOM = "\uFEFF";
+const UTF8_BOM_BYTES = Buffer.from(UTF8_BOM);
+const sha256 = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   const handle = await NodeFSP.open(
@@ -148,7 +154,7 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   if (!handle) return false;
   try {
     const { bytesRead, buffer } = await handle.read(Buffer.alloc(3), 0, 3, 0);
-    return bytesRead === 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
+    return bytesRead === UTF8_BOM_BYTES.length && buffer.equals(UTF8_BOM_BYTES);
   } catch {
     return false;
   } finally {
@@ -163,6 +169,7 @@ export const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+  const writeLock = yield* Semaphore.make(1);
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
@@ -482,7 +489,15 @@ export const make = Effect.gen(function* () {
               new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
-          return { relativePath: target.relativePath, contents, byteLength: stat.size, truncated };
+          return {
+            relativePath: target.relativePath,
+            contents,
+            byteLength: stat.size,
+            truncated,
+            ...(input.includeSha256 && !truncated && offset === stat.size
+              ? { sha256: sha256(fileBytes) }
+              : {}),
+          };
         }),
       (handle) =>
         handle === null
@@ -593,46 +608,93 @@ export const make = Effect.gen(function* () {
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
-    // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
-    const keepsBom =
-      replacesFile &&
-      !input.contents.startsWith(UTF8_BOM) &&
-      (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
-    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
-
-    yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
-      Effect.mapError(
-        (cause) =>
+    if (input.expectedSha256 === undefined)
+      yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: path.dirname(realTargetPath),
+              operation: "make-directory",
+              cause,
+            }),
+        ),
+      );
+    const matched = yield* writeLock.withPermit(
+      Effect.tryPromise({
+        try: async () => {
+          // Windows lacks these flags. Compare and overwrite through the same handle where supported.
+          const noFollow = NodeFS.constants.O_NOFOLLOW ?? 0;
+          const noBlock = NodeFS.constants.O_NONBLOCK ?? 0;
+          if (input.expectedSha256 === undefined) {
+            const keepsBom =
+              replacesFile &&
+              !input.contents.startsWith(UTF8_BOM) &&
+              (await startsWithUtf8Bom(realTargetPath));
+            await NodeFSP.writeFile(
+              realTargetPath,
+              keepsBom ? UTF8_BOM + input.contents : input.contents,
+              {
+                flag:
+                  NodeFS.constants.O_WRONLY |
+                  NodeFS.constants.O_CREAT |
+                  NodeFS.constants.O_TRUNC |
+                  noFollow,
+              },
+            );
+            return true;
+          }
+          const handle = await NodeFSP.open(
+            realTargetPath,
+            NodeFS.constants.O_RDWR | noFollow | noBlock,
+          ).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return null;
+            throw error;
+          });
+          if (!handle) return false;
+          try {
+            const stat = await handle.stat();
+            if (!stat.isFile() || stat.size > PROJECT_READ_FILE_MAX_BYTES) return false;
+            const buffer = Buffer.alloc(stat.size + 1);
+            let offset = 0;
+            while (offset < buffer.length) {
+              const { bytesRead } = await handle.read(
+                buffer,
+                offset,
+                buffer.length - offset,
+                offset,
+              );
+              if (bytesRead === 0) break;
+              offset += bytesRead;
+            }
+            if (offset !== stat.size || sha256(buffer.subarray(0, offset)) !== input.expectedSha256)
+              return false;
+            const withBom =
+              !input.contents.startsWith(UTF8_BOM) &&
+              buffer.subarray(0, UTF8_BOM_BYTES.length).equals(UTF8_BOM_BYTES);
+            const nextContents = withBom ? UTF8_BOM + input.contents : input.contents;
+            await handle.writeFile(nextContents);
+            await handle.truncate(Buffer.byteLength(nextContents));
+            return true;
+          } finally {
+            await handle.close();
+          }
+        },
+        catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
             relativePath: input.relativePath,
             resolvedPath: realTargetPath,
-            operationPath: path.dirname(realTargetPath),
-            operation: "make-directory",
+            operationPath: realTargetPath,
+            operation: "write-file",
             cause,
           }),
-      ),
+      }).pipe(Effect.uninterruptible),
     );
-    yield* Effect.tryPromise({
-      // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-      try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }),
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
-    });
+    if (!matched)
+      return yield* new ProjectWriteFileConflictError({ relativePath: target.relativePath });
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.

@@ -95,14 +95,18 @@ export function recordServerClock(
   },
 ): void {
   const { serverTimeMs, requestedAtMs, receivedAtMs } = sample;
-  if (serverTimeMs === undefined || !Number.isFinite(serverTimeMs)) {
-    serverClockOffsets.delete(environmentId);
-    serverRoundTrips.delete(environmentId);
-    return;
-  }
   const roundTrip = receivedAtMs - requestedAtMs;
   if (Number.isFinite(roundTrip) && roundTrip >= 0) serverRoundTrips.set(environmentId, roundTrip);
   else serverRoundTrips.delete(environmentId);
+  if (
+    !Number.isFinite(roundTrip) ||
+    roundTrip < 0 ||
+    serverTimeMs === undefined ||
+    !Number.isFinite(serverTimeMs)
+  ) {
+    serverClockOffsets.delete(environmentId);
+    return;
+  }
   serverClockOffsets.set(
     environmentId,
     serverTimeMs > receivedAtMs

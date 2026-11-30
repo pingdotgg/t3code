@@ -184,7 +184,8 @@ describe("server clock", () => {
       requestedAtMs: 10_000,
       receivedAtMs: 10_050,
     });
-    expect(lastServerRoundTripMs(environmentId)).toBeNull();
+    expect(lastServerRoundTripMs(environmentId)).toBe(50);
+    expect(toServerClock(environmentId, 12_345)).toBe(12_345);
   });
 
   it("raises a stale negative offset when a host timestamp arrives ahead of it", () => {

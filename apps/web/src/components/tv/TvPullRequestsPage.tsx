@@ -5,8 +5,10 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSourceControlWriteScope,
+  type PullRequestDiffResult,
   type PullRequestListInput,
   type PullRequestMergeMethod,
+  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -30,7 +32,7 @@ import { useProjects } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { pullRequestEnvironment, usePullRequestHostList } from "~/state/pullRequests";
 import { usePaginatedBranches } from "~/state/queries";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery, type EnvironmentQueryView } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { useGitStackedAction, useVcsPullAction } from "~/state/sourceControlActions";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -68,7 +70,13 @@ const MERGE_METHODS = [
   { id: "fast-forward", label: msg("Fast-forward") },
 ] as const;
 
-export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
+export function TvPullRequestsPage({
+  selectedUrl,
+  selectedProject,
+}: {
+  selectedUrl?: string;
+  selectedProject?: ScopedProjectRef;
+}) {
   const gt = useGT();
   const projectSelectId = useId();
   const m = useMessages();
@@ -84,6 +92,10 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
     JSON.stringify([project.environmentId, project.id]);
   const projectsByKey = new Map(projects.map((project) => [projectIdFor(project), project]));
   const activeProject = projectKey === null ? null : (projectsByKey.get(projectKey) ?? null);
+  const explicitUrl = followLink ? selectedUrl : undefined;
+  const linkProject = explicitUrl ? selectedProject : undefined;
+  const queryProject = activeProject ?? linkProject;
+  const queryProjectId = activeProject?.id ?? linkProject?.projectId;
   const canRead = (id: EnvironmentPullRequestEntry["environmentId"]) =>
     hosts.some(
       (host) =>
@@ -91,14 +103,14 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
         host.serverConfig?.environment.capabilities.pullRequests === true,
     );
   const targets = hosts.flatMap(({ environmentId }) =>
-    canRead(environmentId) && (!activeProject || activeProject.environmentId === environmentId)
+    canRead(environmentId) && (!queryProject || queryProject.environmentId === environmentId)
       ? [
           {
             environmentId,
             input: {
               ...filter.input,
               limit: 50,
-              ...(activeProject ? { projectId: activeProject.id } : {}),
+              ...(queryProjectId ? { projectId: queryProjectId } : {}),
             },
           },
         ]
@@ -106,15 +118,29 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
   );
   const list = usePullRequestHostList(targets);
   const visibleRows = list.data?.entries ?? [];
-  const explicitUrl = followLink ? selectedUrl : undefined;
-  const selected =
-    visibleRows.find((row) => pullRequestEntryKey(row) === selectedKey) ??
-    (explicitUrl ? visibleRows.find((row) => row.url === explicitUrl) : visibleRows[0]);
+  const explicitRow = visibleRows.find((row) => pullRequestEntryKey(row) === selectedKey);
+  const selected = explicitUrl
+    ? visibleRows.find(
+        (row) =>
+          row.url === explicitUrl &&
+          (!linkProject ||
+            (row.environmentId === linkProject.environmentId &&
+              row.projectId === linkProject.projectId)),
+      )
+    : selectedKey === null
+      ? visibleRows[0]
+      : explicitRow;
   const direct =
     explicitUrl && !selected
       ? resolveChangeRequestLinkTarget({
           url: explicitUrl,
-          projects,
+          projects: linkProject
+            ? projects.filter(
+                (project) =>
+                  project.environmentId === linkProject.environmentId &&
+                  project.id === linkProject.projectId,
+              )
+            : projects,
           configLoaded: canRead,
           primaryEnvironmentId: preferredHost,
           lendHostProject: true,
@@ -122,13 +148,12 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
       : null;
   const checkoutProject =
     activeProject ??
-    projects.find(
-      (project) =>
-        project.id === selected?.projectId && project.environmentId === selected.environmentId,
-    ) ??
-    direct?.project ??
-    projects.find((project) => project.environmentId === preferredHost) ??
-    projects[0];
+    (explicitRow
+      ? projectsByKey.get(JSON.stringify([explicitRow.environmentId, explicitRow.projectId]))
+      : linkProject
+        ? projectsByKey.get(JSON.stringify([linkProject.environmentId, linkProject.projectId]))
+        : undefined);
+  const checkoutHost = hosts.find((host) => host.environmentId === checkoutProject?.environmentId);
   const listError = list.error?.message ?? list.data?.errors[0]?.message;
 
   return (
@@ -170,8 +195,12 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
                 }}
               />
             </div>
-            {checkoutProject ? (
-              <TvBranchControls key={projectIdFor(checkoutProject)} project={checkoutProject} />
+            {checkoutProject && checkoutHost ? (
+              <TvBranchControls
+                key={projectIdFor(checkoutProject)}
+                project={checkoutProject}
+                hostLabel={checkoutHost.label}
+              />
             ) : null}
           </TvCard>
           <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(17rem,0.82fr)_minmax(0,2fr)] lg:grid-rows-[minmax(0,1fr)]">
@@ -265,7 +294,7 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
               />
             ) : direct ? (
               <TvPullRequestDetail
-                key={explicitUrl}
+                key={JSON.stringify([explicitUrl, direct.project.environmentId, direct.project.id])}
                 row={null}
                 environmentId={direct.project.environmentId}
                 reference={pullRequestPanelReference({ ...direct, projectId: direct.project.id })}
@@ -288,7 +317,13 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
   );
 }
 
-function TvBranchControls({ project }: { project: EnvironmentProject }) {
+function TvBranchControls({
+  project,
+  hostLabel,
+}: {
+  project: EnvironmentProject;
+  hostLabel: string;
+}) {
   const gt = useGT();
   const { environmentId, workspaceRoot: cwd } = project;
   const target = { environmentId, cwd };
@@ -330,6 +365,9 @@ function TvBranchControls({ project }: { project: EnvironmentProject }) {
 
   return (
     <>
+      <span className={`text-tv-small ${TV_MUTED}`}>
+        {gt("Git checkout: {project} · {host}", { project: project.title, host: hostLabel })}
+      </span>
       <span className="flex items-center gap-2 font-mono text-tv-small text-(--silk-violet)">
         <GitBranchIcon aria-hidden="true" className="size-5" />
         {status.data?.refName ?? gt("No branch")}
@@ -437,6 +475,23 @@ function TvPullRequestDetail({
   const [method, setMethod] = useState<PullRequestMergeMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [page, setPage] = useState<{ head: string | undefined; cursor: string | undefined }>();
+  const head = detail?.headSha;
+  const cursor = page?.head === head ? page?.cursor : undefined;
+  const diff = useEnvironmentQuery(
+    detail
+      ? pullRequestEnvironment.diff({
+          environmentId,
+          input: {
+            ...reference,
+            ...(head ? { cacheHeadSha: head } : {}),
+            ...(cursor ? { cursor } : {}),
+          },
+        })
+      : null,
+    m,
+  );
+  const diffHead = diff.isSuccess && diff.data !== null ? head : undefined;
   const methods = MERGE_METHODS.filter((entry) => detail?.mergeCapabilities[entry.id] === true);
   const selectedMethod = methods.find((entry) => entry.id === method)?.id ?? methods[0]?.id;
   const canComment = commentAllowed && detail?.viewerPermissions.comment === true;
@@ -475,19 +530,21 @@ function TvPullRequestDetail({
     }
   }
 
-  const headChanged = modal !== null && modal !== "comment" && detail?.headSha !== viewedHead;
+  const headChanged = modal !== null && modal !== "comment" && head !== viewedHead;
+  const displayingViewedHead = viewedHead !== undefined && diffHead === viewedHead;
   const canConfirm =
     !busy &&
     !headChanged &&
     (modal === "comment"
       ? canComment && !!body.trim()
       : modal === "approve"
-        ? canApprove
-        : modal === "merge" && canMerge);
+        ? canApprove && displayingViewedHead
+        : modal === "merge" && canMerge && displayingViewedHead);
 
   function openAction(action: "comment" | "approve" | "merge") {
+    if (action !== "comment" && !diffHead) return;
     setNotice(null);
-    setViewedHead(detail?.headSha);
+    setViewedHead(diffHead);
     setModal(action);
   }
 
@@ -655,7 +712,14 @@ function TvPullRequestDetail({
                 </div>
               </TvCard>
             </div>
-            <TvPullRequestDiff environmentId={environmentId} reference={reference} />
+            <TvPullRequestDiff
+              key={JSON.stringify([head, cursor])}
+              diff={diff}
+              cursor={cursor}
+              onPage={(next) => {
+                setPage({ head, cursor: next });
+              }}
+            />
           </>
         ) : (
           <TvEmpty pending={detailQuery.isPending} retry={detailQuery.refresh}>
@@ -699,7 +763,7 @@ function TvPullRequestDetail({
         </TvButton>
         <TvButton
           compact
-          disabled={!canApprove || busy || draftPending !== null}
+          disabled={!canApprove || !diffHead || busy || draftPending !== null}
           onClick={() => openAction("approve")}
         >
           <T>Approve PR</T>
@@ -707,7 +771,7 @@ function TvPullRequestDetail({
         <TvButton
           silk
           compact
-          disabled={!canMerge || busy || draftPending !== null}
+          disabled={!canMerge || !diffHead || busy || draftPending !== null}
           onClick={() => openAction("merge")}
         >
           <PullRequestGlyph.merged className="size-5" aria-hidden="true" />
@@ -773,22 +837,17 @@ function TvPullRequestDetail({
 }
 
 function TvPullRequestDiff({
-  environmentId,
-  reference,
+  diff,
+  cursor,
+  onPage,
 }: {
-  environmentId: EnvironmentPullRequestEntry["environmentId"];
-  reference: ReturnType<typeof pullRequestPanelReference>;
+  diff: EnvironmentQueryView<PullRequestDiffResult>;
+  cursor: string | undefined;
+  onPage: (cursor: string | undefined) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [cursor, setCursor] = useState<string | undefined>();
   const [selectedFile, setSelectedFile] = useState(0);
-  const diff = useEnvironmentQuery(
-    pullRequestEnvironment.diff({
-      environmentId,
-      input: { ...reference, ...(cursor ? { cursor } : {}) },
-    }),
-  );
   const patch = getRenderablePatch(diff.data?.patch, "tv-pull-request", {}, m);
   const files = patch?.kind === "files" ? patch.files : [];
   const file = files[selectedFile] ?? files[0];
@@ -832,22 +891,12 @@ function TvPullRequestDiff({
       ) : null}
       <div className="flex flex-wrap gap-2">
         {cursor ? (
-          <TvButton
-            onClick={() => {
-              setCursor(undefined);
-              setSelectedFile(0);
-            }}
-          >
+          <TvButton onClick={() => onPage(undefined)}>
             <T>First diff page</T>
           </TvButton>
         ) : null}
         {diff.data?.nextCursor ? (
-          <TvButton
-            onClick={() => {
-              setCursor(diff.data?.nextCursor ?? undefined);
-              setSelectedFile(0);
-            }}
-          >
+          <TvButton onClick={() => onPage(diff.data?.nextCursor ?? undefined)}>
             <T>Next diff page</T>
           </TvButton>
         ) : null}

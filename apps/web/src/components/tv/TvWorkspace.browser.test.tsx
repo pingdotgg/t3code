@@ -3,17 +3,25 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   AuthFilesystemReadScope,
+  DEFAULT_SERVER_SETTINGS,
+  RuntimeRequestId,
   EnvironmentId,
+  IssueTrackerKind,
   NodeId,
   ProjectId,
   ThreadId,
   type OrchestrationV2Subagent,
   type ScopedThreadRef,
+  type ThreadIssueLink,
+  type ThreadPullRequestLink,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { AsyncResult } from "effect/reactivity";
+import { threadEnvironment } from "~/state/threads";
+import { TvQuestionCard } from "./TvPendingRequests";
 import "~/index.css";
 import { TvShell } from "./TvShell";
 import { TvWorkspace } from "./TvWorkspace";
@@ -41,6 +49,14 @@ const workspace = vi.hoisted(() => ({
   subagents: [] as OrchestrationV2Subagent[],
   createProject: vi.fn(),
   bindProject: vi.fn(),
+  startTurn: vi.fn(),
+  dismiss: vi.fn(),
+  watchPr: vi.fn(),
+  unlinkPr: vi.fn(),
+  linkPr: vi.fn(),
+  unlinkIssue: vi.fn(),
+  linkedPrs: [] as ThreadPullRequestLink[],
+  linkedIssues: [] as ThreadIssueLink[],
 }));
 
 const projectHosts = [
@@ -58,6 +74,11 @@ const projectHosts = [
   },
 ];
 
+const linkedTestConfig = {
+  settings: DEFAULT_SERVER_SETTINGS,
+  environment: { capabilities: { threadPullRequestWatch: true }, platform: { os: "darwin" } },
+};
+
 function threadScenario() {
   workspace.withThread = true;
   return {
@@ -65,6 +86,8 @@ function threadScenario() {
       workspace.withThread = false;
       workspace.children = [];
       workspace.subagents = [];
+      workspace.linkedPrs = [];
+      workspace.linkedIssues = [];
     },
   };
 }
@@ -106,7 +129,10 @@ vi.mock("~/state/entities", async (importOriginal) => ({
   useHiddenThreadKeys: () => new Set(),
   useQuietThreadShells: () =>
     workspace.withThread ? [...sidebarThreads, ...workspace.children] : [],
-  useQuietThreadShell: (ref: ScopedThreadRef | null) => (ref ? tvTestThread() : null),
+  useQuietThreadShell: (ref: ScopedThreadRef | null) =>
+    ref
+      ? { ...tvTestThread(), pullRequests: workspace.linkedPrs, issues: workspace.linkedIssues }
+      : null,
   useThreadStatus: () => "empty",
   useQuietThreadProjection: (ref: ScopedThreadRef | null) => {
     if (!ref) return null;
@@ -139,7 +165,7 @@ vi.mock("~/state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/environments")>()),
   useEnvironments: () => ({ environments: workspace.canAddProject ? projectHosts : [] }),
   useConnectedEnvironmentIds: () => [],
-  useEnvironment: () => ({ label: "Living room host" }),
+  useEnvironment: () => ({ label: "Living room host", serverConfig: linkedTestConfig }),
   useEnvironmentIdentities: () => [{ environmentId: tvTestId, label: "Living room host" }],
   useEnvironmentProviders: () => new Map([[tvTestId, [tvTestProvider]]]),
 }));
@@ -147,9 +173,23 @@ vi.mock("~/state/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/session")>()),
   useEnvironmentScope: (_id: unknown, scope: string) =>
     workspace.withThread && scope !== AuthFilesystemReadScope,
+  readEnvironmentScope: () => workspace.withThread,
   useEnvironmentsWithScope: () =>
     new Set(workspace.canAddProject ? projectHosts.map(({ environmentId }) => environmentId) : []),
 }));
+vi.mock("~/hooks/useT3ProjectFileScripts", () => ({
+  useT3ProjectFileState: () => ({ status: "missing", file: null, scripts: [] }),
+}));
+vi.mock("~/state/server", async (importOriginal) => {
+  const original = await importOriginal<typeof import("~/state/server")>();
+  const { Atom } = await import("effect/reactivity");
+  const config = Atom.make(() => linkedTestConfig);
+  return {
+    ...original,
+    environmentServerConfigsAtom: Atom.make(() => new Map([[tvTestId, linkedTestConfig]])),
+    serverEnvironment: { ...original.serverEnvironment, configValueAtom: () => config },
+  };
+});
 vi.mock("~/state/vcs", async (importOriginal) => {
   const original = await importOriginal<typeof import("~/state/vcs")>();
   return { ...original, vcsEnvironment: { ...original.vcsEnvironment, status: () => "checkout" } };
@@ -195,11 +235,16 @@ vi.mock("~/state/use-atom-command", async () => {
   const { projectEnvironment } = await import("~/state/projects");
   return {
     useAtomCommand: (command: unknown) =>
-      command === projectEnvironment.createNew
-        ? workspace.createProject
-        : command === projectEnvironment.create
-          ? workspace.bindProject
-          : vi.fn(),
+      new Map<unknown, ReturnType<typeof vi.fn>>([
+        [threadEnvironment.startTurn, workspace.startTurn],
+        [threadEnvironment.dismissUserInput, workspace.dismiss],
+        [threadEnvironment.watchPullRequest, workspace.watchPr],
+        [threadEnvironment.unlinkPullRequest, workspace.unlinkPr],
+        [threadEnvironment.linkPullRequest, workspace.linkPr],
+        [threadEnvironment.unlinkIssue, workspace.unlinkIssue],
+        [projectEnvironment.createNew, workspace.createProject],
+        [projectEnvironment.create, workspace.bindProject],
+      ]).get(command) ?? vi.fn(),
   };
 });
 vi.mock("~/state/sourceControlActions", () => ({
@@ -210,11 +255,251 @@ vi.mock("~/state/sourceControlActions", () => ({
   useSourceControlPublishRepositoryAction: () => ({ isAllowed: false }),
 }));
 vi.mock("~/speech/useEnvironmentSpeechInput", () => ({
-  useEnvironmentSpeechInput: () => ({ state: { phase: "idle" }, setup: { open: false } }),
+  useEnvironmentSpeechInput: ({ readDraft }: { readDraft: () => { text: string } }) => ({
+    state: { phase: "idle" },
+    setup: { open: false },
+    submitAfterDictation: (submit: (text: string) => void) => submit(readDraft().text),
+  }),
 }));
-vi.mock("~/state/issues", () => ({ useIssueList: () => ({ answers: [] }) }));
-vi.mock("~/state/pullRequests", () => ({ usePullRequestHostList: () => ({ data: null }) }));
+vi.mock("~/state/issues", () => ({
+  useIssueList: () => ({ answers: [] }),
+  useLinkedIssueDetail: () => ({ state: { category: "open", name: "In progress" } }),
+}));
+vi.mock("~/state/pullRequests", () => ({
+  usePullRequestHostList: (targets: readonly { input: { projectId?: ProjectId } }[]) => ({
+    data: targets.some(({ input }) => input.projectId)
+      ? {
+          entries: [
+            {
+              projectId: tvTestProjects[0]!.id,
+              environmentId: tvTestId,
+              number: 23,
+              title: "Release notes",
+              url: "https://github.com/example/tv/pull/23",
+            },
+          ],
+        }
+      : null,
+  }),
+}));
 vi.mock("../chat/ThreadAutomationsPanel", () => ({ ThreadAutomationsPanel: () => null }));
+
+it("keeps the active draft when a previous draft finishes starting", async () => {
+  using _thread = threadScenario();
+  const started = Promise.withResolvers<AsyncResult.AsyncResult<undefined>>();
+  workspace.startTurn.mockReset().mockReturnValueOnce(started.promise);
+  await using screen = await render(
+    <TvShell>
+      <TvWorkspace />
+    </TvShell>,
+    { router: "/tv" },
+  );
+  const draft = screen.getByRole("textbox", { name: "Enter a prompt" });
+  async function newDraft(project: string, prompt: string) {
+    await screen.getByRole("button", { name: "New thread", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Choose a project" })
+      .getByRole("button", { name: project, exact: false })
+      .click();
+    await draft.fill(prompt);
+  }
+  await newDraft("Y3 Code", "Launch draft A");
+  await screen.getByRole("button", { name: "Send", exact: true }).click();
+  expect(workspace.startTurn).toHaveBeenCalledTimes(1);
+  await newDraft("MateTV", "Keep draft B");
+  await act(() => started.resolve(AsyncResult.success(undefined)));
+  expect(screen.router?.state.location.pathname).toBe("/tv");
+  await expect.element(draft).toHaveValue("Keep draft B");
+});
+
+it("dismisses a dismissible question without choosing an answer", async () => {
+  workspace.dismiss.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  const thread = scopeThreadRef(tvTestId, ThreadId.make("question-thread"));
+  const request = {
+    requestId: RuntimeRequestId.make("question"),
+    createdAt: "2026-09-01T07:00:00.000Z",
+    responseCapability: "live" as const,
+    questions: [
+      {
+        id: "choice",
+        header: "Choice",
+        question: "Continue?",
+        options: [],
+        allowCustomAnswer: false,
+        multiSelect: false,
+      },
+    ],
+  };
+  await using screen = await render(
+    <TvQuestionCard thread={thread} canOperate request={{ ...request, dismissible: false }} />,
+  );
+  const dismiss = screen.getByRole("button", { name: "Dismiss", exact: true });
+  await expect.element(dismiss).not.toBeInTheDocument();
+  await screen.rerender(
+    <TvQuestionCard thread={thread} canOperate request={{ ...request, dismissible: true }} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Send answers" })).toBeDisabled();
+  await dismiss.click();
+  expect(workspace.dismiss).toHaveBeenCalledWith({
+    environmentId: tvTestId,
+    input: { threadId: thread.threadId, requestId: request.requestId },
+  });
+});
+
+it("shows linked changes and issues, watches the PR and opens it through the thread's host", async () => {
+  using _thread = threadScenario();
+  await using _viewport = await tvTestViewport();
+  const project = tvTestProjects[0]!;
+  const threadId = tvTestThread().id;
+  const time = "2026-09-01T07:00:00.000Z";
+  const url = "https://github.com/example/tv/pull/17";
+  const pull: ThreadPullRequestLink = {
+    host: "github.com",
+    repository: "example/tv",
+    number: 17,
+    url,
+    source: "manual",
+    linkedAt: time,
+    stack: null,
+    snapshot: {
+      title: "Ship MateTV",
+      state: "open",
+      headBranch: "ship-tv",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: time,
+      syncedAt: time,
+      additions: 43,
+      deletions: 17,
+      reviewDecision: "approved",
+      checksState: "passing",
+    },
+  };
+  const issue: ThreadIssueLink = {
+    projectId: project.id,
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "example/tv",
+    key: "12",
+    displayKey: "#12",
+    title: "TV screenshots",
+    url: "https://github.com/example/tv/issues/12",
+    source: "manual",
+    linkedAt: time,
+  };
+  workspace.linkedPrs = [pull];
+  workspace.linkedIssues = [issue];
+  workspace.watchPr.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  workspace.unlinkPr.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  workspace.unlinkIssue.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  const view = () => (
+    <TvShell>
+      <TvWorkspace selected={scopeThreadRef(tvTestId, threadId)} />
+    </TvShell>
+  );
+  await using screen = await render(view(), { router: "/tv" });
+  const linkedTab = screen.getByRole("tab", { name: "Linked items 2", exact: true });
+  await linkedTab.click();
+  const prs = screen.getByRole("region", { name: "Pull requests", exact: true });
+  await expect.element(prs.getByText("Ship MateTV", { exact: false })).toBeVisible();
+  await expect.element(prs.getByText("ship-tv → main")).toBeVisible();
+  await expect.element(prs.getByText("Approved")).toBeVisible();
+  await expect.element(prs.getByText("All checks have passed")).toBeVisible();
+  await expect.element(prs.getByText("+43")).toBeVisible();
+  const issues = screen.getByRole("region", { name: "Linked issues", exact: true });
+  await expect.element(issues.getByText("#12 · TV screenshots")).toBeVisible();
+  await expect.element(issues.getByText("In progress")).toBeVisible();
+  const issueLink = new URL(
+    (issues.getByRole("link", { name: "Open issue" }).element() as HTMLAnchorElement).href,
+  );
+  expect(issueLink.pathname).toBe("/tv/issues");
+  expect(issueLink.searchParams.get("environmentId")).toBe(tvTestId);
+  expect(JSON.parse(issueLink.searchParams.get("issue") ?? "{}")).toMatchObject({
+    projectId: project.id,
+    key: "12",
+  });
+
+  const command = { threadId, host: pull.host, repository: pull.repository, number: pull.number };
+  await prs.getByRole("button", { name: "Watch for changes" }).click();
+  expect(workspace.watchPr).toHaveBeenLastCalledWith({
+    environmentId: tvTestId,
+    input: { ...command, watching: true },
+  });
+  workspace.linkedPrs = [
+    {
+      ...pull,
+      watch: {
+        startedAt: time,
+        headSha: null,
+        failedChecks: [],
+        passedChecks: [],
+        passed: false,
+        remarksThrough: time,
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      },
+    },
+  ];
+  await screen.rerender(view());
+  await expect.element(prs.getByText("Watching", { exact: true })).toBeVisible();
+  await prs.getByRole("button", { name: "Stop watching" }).click();
+  expect(workspace.watchPr).toHaveBeenLastCalledWith({
+    environmentId: tvTestId,
+    input: { ...command, watching: false },
+  });
+  await prs.getByRole("button", { name: "Unlink", exact: true }).click();
+  expect(workspace.unlinkPr).toHaveBeenCalledWith({ environmentId: tvTestId, input: command });
+  await issues.getByRole("button", { name: "Unlink", exact: true }).click();
+  expect(workspace.unlinkIssue).toHaveBeenCalledWith({
+    environmentId: tvTestId,
+    input: {
+      threadId,
+      tracker: issue.tracker,
+      host: issue.host,
+      scope: issue.scope,
+      key: issue.key,
+    },
+  });
+  await prs.getByRole("link", { name: "View PR" }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/tv/pull-requests"));
+  expect(screen.router?.state.location.search).toEqual({
+    selectedUrl: url,
+    environmentId: tvTestId,
+    projectId: project.id,
+  });
+});
+
+it("links a PR from the TV modal and dismisses it on Back without focusing the URL input", async () => {
+  using _thread = threadScenario();
+  await using _viewport = await tvTestViewport();
+  workspace.linkPr.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  const threadId = tvTestThread().id;
+  await using screen = await render(
+    <TvShell>
+      <TvWorkspace selected={scopeThreadRef(tvTestId, threadId)} />
+    </TvShell>,
+    { router: "/tv" },
+  );
+  await screen.getByRole("tab", { name: "Linked items", exact: true }).click();
+  const open = screen.getByRole("button", { name: "Link pull request", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Link pull request" });
+  await open.click();
+  const input = dialog.getByRole("textbox", { name: "Pull request URL or #42" });
+  await expect.element(input).not.toHaveFocus();
+  expect(window.y3TvBack?.()).toBe(true);
+  await expect.element(dialog).not.toBeInTheDocument();
+  await open.click();
+  await dialog.getByRole("combobox", { name: "Choose an open pull request" }).click();
+  await page.getByRole("option", { name: "#23 · Release notes" }).click();
+  await expect.element(input).toHaveValue("https://github.com/example/tv/pull/23");
+  await dialog.getByRole("button", { name: "Link pull request" }).click();
+  expect(workspace.linkPr).toHaveBeenCalledWith({
+    environmentId: tvTestId,
+    input: expect.objectContaining({ threadId, number: 23, source: "manual" }),
+  });
+  await expect.element(dialog).not.toBeInTheDocument();
+});
 
 it("opens the workbench with the active conversation and project next to Git actions", async () => {
   using _thread = threadScenario();

@@ -1,4 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
+import { Tabs } from "@base-ui/react/tabs";
+import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
+import { TvLinkedItemsPanel } from "./TvLinkedItemsPanel";
 import { dismissTvOverlayOnClick, useTvBackHandler } from "./tvOverlayBack";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
@@ -73,6 +76,9 @@ export function TvThreadDetailsPanel({
     VisibilitySchema,
   );
   const [sideChats, setSideChats] = useState(false);
+  const [tab, setTab] = useState<"details" | "linked">("details");
+  const links = visibleThreadPullRequests(shell.pullRequests);
+  const linkedCount = links.length + (shell.issues?.length ?? 0);
   const [displayItems, setDisplayItems] = useState(false);
   const dismissDisplayItems = () => setDisplayItems(false);
   useTvBackHandler(displayItems, dismissDisplayItems);
@@ -96,142 +102,171 @@ export function TvThreadDetailsPanel({
         <h2 className="min-w-0 font-semibold text-tv-ink">
           <T>Thread details</T>
         </h2>
-        <Popover.Root
-          open={displayItems}
-          onOpenChange={(next, details) => {
-            if (details.reason === "outside-press") details.cancel();
-            else setDisplayItems(next);
-          }}
-        >
-          <Popover.Trigger render={<TvButton compact className="shrink-0" />}>
-            <SlidersHorizontalIcon className="size-4" />
-            <T>Display items</T>
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Backdrop
-              className="fixed inset-0 z-50 [-webkit-app-region:no-drag]"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={(event) => dismissTvOverlayOnClick(event, dismissDisplayItems)}
-            />
-            <Popover.Positioner align="end" sideOffset={8} className="z-50">
-              <Popover.Popup
-                aria-label={gt("Display items")}
-                data-slot="popover-popup"
-                className="max-h-[min(75dvh,var(--available-height))] min-w-60 overflow-auto rounded-2xl p-2 text-lg"
-              >
-                {THREAD_DETAILS_ITEMS.filter((item) => item.id !== "openIn").map((item) => (
-                  <label
-                    key={item.id}
-                    className="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-lg px-2 hover:bg-(--silk-surface-hover) focus-within:bg-(--silk-surface-hover)"
-                  >
-                    {messages(item.label)}
-                    <input
-                      type="checkbox"
-                      className="size-5 accent-(--silk-violet)"
-                      checked={visible[item.id]}
-                      onChange={(event) => {
-                        const checked = event.currentTarget.checked;
-                        setOverrides((previous) => ({ ...previous, [item.id]: checked }));
-                      }}
-                    />
-                  </label>
-                ))}
-              </Popover.Popup>
-            </Popover.Positioner>
-          </Popover.Portal>
-        </Popover.Root>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
-        {visible.environment ? (
-          <TvDetail title={gt("Environment and worktree")}>
-            <p className="font-semibold">{environment?.label ?? thread.environmentId}</p>
-            <p className={`${TV_MUTED} font-mono text-tv-small break-all`}>{path}</p>
-          </TvDetail>
-        ) : null}
-        {visible.scripts ? (
-          <TvScripts thread={thread} scripts={project.scripts} path={path} />
-        ) : null}
-        {visible.branch ? (
-          <TvDetail title={gt("Branch and pull request")}>
-            <p className="flex items-center gap-2 font-mono text-tv-small break-all">
-              <GitBranchIcon className="size-4 shrink-0 text-(--silk-violet)" />
-              {shell.branch ?? <T>No branch</T>}
-            </p>
-            {linkedPr ? (
-              <Link
-                to="/tv/pull-requests"
-                search={{ selectedUrl: linkedPr.url }}
-                className={TV_ACTION}
-              >
-                <PullRequestGlyph.pullRequest className="size-4" />
-                {gt("PR #{number}", { number: linkedPr.number })}
-              </Link>
-            ) : null}
-          </TvDetail>
-        ) : null}
-        {visible.gitActions || visible.changes ? (
-          <TvGit
-            thread={thread}
-            path={path}
-            project={project}
-            showActions={visible.gitActions}
-            showChanges={visible.changes}
-          />
-        ) : null}
-        {visible.servers ? <TvRunningServers thread={thread} /> : null}
-        {visible.automations ? (
-          <TvDetail title={gt("Automations")}>
-            <ThreadAutomationsPanel
-              environmentId={thread.environmentId}
-              threadId={thread.threadId}
-            />
-          </TvDetail>
-        ) : null}
-        {visible.lineage ? (
-          <TvDetail title={gt("Thread lineage")}>
-            <TvSubagents thread={thread} shells={subagents} tasks={subagentTasks} />
-            {shell.lineage.parentThreadId ? (
-              <Link
-                className={TV_ACTION}
-                to="/tv/$environmentId/$threadId"
-                params={{
-                  environmentId: thread.environmentId,
-                  threadId: shell.lineage.parentThreadId,
-                }}
-              >
-                <T>Parent thread</T>
-              </Link>
-            ) : null}
-          </TvDetail>
-        ) : null}
-        {visible.sideChats ? (
-          <TvButton
-            className="mb-3 w-full justify-start"
-            aria-expanded={sideChats}
-            onClick={() => setSideChats(!sideChats)}
+        {tab === "details" ? (
+          <Popover.Root
+            open={displayItems}
+            onOpenChange={(next, details) => {
+              if (details.reason === "outside-press") details.cancel();
+              else setDisplayItems(next);
+            }}
           >
-            <T>Side chats</T>
-          </TvButton>
+            <Popover.Trigger render={<TvButton compact className="shrink-0" />}>
+              <SlidersHorizontalIcon className="size-4" />
+              <T>Display items</T>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Backdrop
+                className="fixed inset-0 z-50 [-webkit-app-region:no-drag]"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={(event) => dismissTvOverlayOnClick(event, dismissDisplayItems)}
+              />
+              <Popover.Positioner align="end" sideOffset={8} className="z-50">
+                <Popover.Popup
+                  aria-label={gt("Display items")}
+                  data-slot="popover-popup"
+                  className="max-h-[min(75dvh,var(--available-height))] min-w-60 overflow-auto rounded-2xl p-2 text-lg"
+                >
+                  {THREAD_DETAILS_ITEMS.filter((item) => item.id !== "openIn").map((item) => (
+                    <label
+                      key={item.id}
+                      className="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-lg px-2 hover:bg-(--silk-surface-hover) focus-within:bg-(--silk-surface-hover)"
+                    >
+                      {messages(item.label)}
+                      <input
+                        type="checkbox"
+                        className="size-5 accent-(--silk-violet)"
+                        checked={visible[item.id]}
+                        onChange={(event) => {
+                          const checked = event.currentTarget.checked;
+                          setOverrides((previous) => ({ ...previous, [item.id]: checked }));
+                        }}
+                      />
+                    </label>
+                  ))}
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
         ) : null}
-      </div>
-      {visible.context || visible.usage ? (
-        <footer className="max-h-[55%] shrink-0 overflow-y-auto overscroll-contain border-t border-(--silk-soft-edge) bg-(--silk-surface-glass) px-3 py-2 [&>section:last-child]:border-b-0 [&>section:last-child]:pb-0">
-          <TvTelemetry
-            thread={thread}
-            shell={shell}
-            provider={provider}
-            showContext={visible.context}
-            showUsage={visible.usage}
-          />
-        </footer>
-      ) : null}
-      {sideChats && visible.sideChats ? (
-        <TvSideChats
-          thread={thread}
-          chats={children.filter((child) => child.lineage.sideChat)}
-          onClose={() => setSideChats(false)}
-        />
-      ) : null}
+      </header>
+      <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
+        <Tabs.List
+          aria-label={gt("Thread details")}
+          className="grid shrink-0 grid-cols-2 gap-1 border-b border-(--silk-soft-edge) p-2"
+        >
+          <Tabs.Tab value="details" render={<TvButton compact aria-pressed={tab === "details"} />}>
+            <T>Details</T>
+          </Tabs.Tab>
+          <Tabs.Tab value="linked" render={<TvButton compact aria-pressed={tab === "linked"} />}>
+            <T>Linked items</T>
+            {linkedCount > 0 ? (
+              <span className="rounded-full bg-(--silk-surface-selected) px-1.5 font-mono">
+                {linkedCount}
+              </span>
+            ) : null}
+          </Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="linked" className="flex min-h-0 flex-1 flex-col">
+          <TvLinkedItemsPanel thread={thread} project={project} shell={shell} links={links} />
+        </Tabs.Panel>
+        <Tabs.Panel value="details" className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+            {visible.environment ? (
+              <TvDetail title={gt("Environment and worktree")}>
+                <p className="font-semibold">{environment?.label ?? thread.environmentId}</p>
+                <p className={`${TV_MUTED} font-mono text-tv-small break-all`}>{path}</p>
+              </TvDetail>
+            ) : null}
+            {visible.scripts ? (
+              <TvScripts thread={thread} scripts={project.scripts} path={path} />
+            ) : null}
+            {visible.branch ? (
+              <TvDetail title={gt("Branch and pull request")}>
+                <p className="flex items-center gap-2 font-mono text-tv-small break-all">
+                  <GitBranchIcon className="size-4 shrink-0 text-(--silk-violet)" />
+                  {shell.branch ?? <T>No branch</T>}
+                </p>
+                {linkedPr ? (
+                  <Link
+                    to="/tv/pull-requests"
+                    search={{
+                      selectedUrl: linkedPr.url,
+                      environmentId: thread.environmentId,
+                      projectId: project.id,
+                    }}
+                    className={TV_ACTION}
+                  >
+                    <PullRequestGlyph.pullRequest className="size-4" />
+                    {gt("PR #{number}", { number: linkedPr.number })}
+                  </Link>
+                ) : null}
+              </TvDetail>
+            ) : null}
+            {visible.gitActions || visible.changes ? (
+              <TvGit
+                thread={thread}
+                path={path}
+                project={project}
+                showActions={visible.gitActions}
+                showChanges={visible.changes}
+              />
+            ) : null}
+            {visible.servers ? <TvRunningServers thread={thread} /> : null}
+            {visible.automations ? (
+              <TvDetail title={gt("Automations")}>
+                <ThreadAutomationsPanel
+                  environmentId={thread.environmentId}
+                  threadId={thread.threadId}
+                />
+              </TvDetail>
+            ) : null}
+            {visible.lineage ? (
+              <TvDetail title={gt("Thread lineage")}>
+                <TvSubagents thread={thread} shells={subagents} tasks={subagentTasks} />
+                {shell.lineage.parentThreadId ? (
+                  <Link
+                    className={TV_ACTION}
+                    to="/tv/$environmentId/$threadId"
+                    params={{
+                      environmentId: thread.environmentId,
+                      threadId: shell.lineage.parentThreadId,
+                    }}
+                  >
+                    <T>Parent thread</T>
+                  </Link>
+                ) : null}
+              </TvDetail>
+            ) : null}
+            {visible.sideChats ? (
+              <TvButton
+                className="mb-3 w-full justify-start"
+                aria-expanded={sideChats}
+                onClick={() => setSideChats(!sideChats)}
+              >
+                <T>Side chats</T>
+              </TvButton>
+            ) : null}
+          </div>
+          {visible.context || visible.usage ? (
+            <footer className="max-h-[55%] shrink-0 overflow-y-auto overscroll-contain border-t border-(--silk-soft-edge) bg-(--silk-surface-glass) px-3 py-2 [&>section:last-child]:border-b-0 [&>section:last-child]:pb-0">
+              <TvTelemetry
+                thread={thread}
+                shell={shell}
+                provider={provider}
+                showContext={visible.context}
+                showUsage={visible.usage}
+              />
+            </footer>
+          ) : null}
+          {sideChats && visible.sideChats ? (
+            <TvSideChats
+              thread={thread}
+              chats={children.filter((child) => child.lineage.sideChat)}
+              onClose={() => setSideChats(false)}
+            />
+          ) : null}
+        </Tabs.Panel>
+      </Tabs.Root>
     </aside>
   );
 }

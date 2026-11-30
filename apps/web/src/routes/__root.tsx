@@ -172,6 +172,7 @@ function RootRouteBranch() {
   if (pathname === "/tv" || pathname.startsWith("/tv/")) {
     return (
       <>
+        <SshPasswordPromptDialog />
         <ConfirmDialogHost />
         <WorktreeLayoutApprovalDialogHost />
         <Outlet />

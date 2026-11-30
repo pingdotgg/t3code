@@ -1,4 +1,4 @@
-import { useAtom, useAtomSet } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
@@ -33,6 +33,7 @@ import {
 } from "./TvWorkbenchExplorer";
 import { TvWorkbenchGit, TvWorkbenchHistory } from "./TvWorkbenchGit";
 import { useTvPreferences, type TvWorkbenchLayout } from "./tvPreferences";
+import { tvWorkbenchDrafts } from "./tvWorkbenchDrafts";
 
 const LAYOUTS = [
   { id: "ide", label: msg("Three-column studio") },
@@ -181,9 +182,12 @@ function TvWorkbenchPanes({
   const checkoutKey = tvWorkbenchKey(target);
   const [revision, setRevision] = useAtom(tvWorkbenchRevision(checkoutKey));
   const setTree = useAtomSet(tvWorkbenchTreeState(checkoutKey));
-  const [tabs, setTabs] = useState<string[]>([]);
-  const [active, setActive] = useState<string | null>(null);
-  const [modeChoice, setModeChoice] = useState<TvEditorMode | "diff">("code");
+  const draftPaths = Object.keys(useAtomValue(tvWorkbenchDrafts(checkoutKey)));
+  const [tabs, setTabs] = useState(() => draftPaths);
+  const [active, setActive] = useState<string | null>(() => draftPaths[0] ?? null);
+  const [modeChoice, setModeChoice] = useState<TvEditorMode | "diff">(() =>
+    draftPaths.length > 0 ? "edit" : "code",
+  );
   const mode = modeChoice === "diff" ? (layout === "wide-split" ? "split" : "unified") : modeChoice;
   const repo = status.data?.isRepo === true;
   const previewInput = { cwd, sourceKind: "working-tree", metadataOnly: true } as const;

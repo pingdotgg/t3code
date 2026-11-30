@@ -12,6 +12,7 @@ import { ShieldAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { TV_FIELD, TV_GLASS, TV_MUTED, TvButton } from "./TvControls";
 
@@ -112,6 +113,7 @@ export function TvQuestionCard({
 }) {
   const gt = useGT();
   const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput);
+  const dismiss = useAtomCommand(threadEnvironment.dismissUserInput);
   const [answers, setAnswers] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
     Object.fromEntries(
       request.questions.flatMap((question) =>
@@ -178,25 +180,42 @@ export function TvQuestionCard({
           </fieldset>
         );
       })}
-      <TvButton
-        silk
-        disabled={!canAnswer || preparedAnswers === null}
-        onClick={async () => {
-          if (!canAnswer || preparedAnswers === null) return;
-          setBusy(true);
-          const result = await respond({
-            environmentId: thread.environmentId,
-            input: {
-              threadId: thread.threadId,
-              requestId: request.requestId,
-              answers: preparedAnswers,
-            },
-          });
-          if (result._tag === "Failure") setBusy(false);
-        }}
-      >
-        <T>Send answers</T>
-      </TvButton>
+      <div className="flex flex-wrap gap-2">
+        {request.dismissible ? (
+          <TvButton
+            disabled={!canOperate || busy}
+            onClick={async () => {
+              setBusy(true);
+              const result = await dismiss({
+                environmentId: thread.environmentId,
+                input: { threadId: thread.threadId, requestId: request.requestId },
+              });
+              if (result._tag !== "Success") setBusy(false);
+            }}
+          >
+            <T>Dismiss</T>
+          </TvButton>
+        ) : null}
+        <TvButton
+          silk
+          disabled={!canAnswer || preparedAnswers === null}
+          onClick={async () => {
+            if (!canAnswer || preparedAnswers === null) return;
+            setBusy(true);
+            const result = await respond({
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.threadId,
+                requestId: request.requestId,
+                answers: preparedAnswers,
+              },
+            });
+            if (result._tag === "Failure") setBusy(false);
+          }}
+        >
+          <T>Send answers</T>
+        </TvButton>
+      </div>
     </section>
   );
 }

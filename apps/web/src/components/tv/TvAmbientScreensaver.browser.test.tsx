@@ -370,9 +370,19 @@ it("rotates live threads at the configured interval, syncs new output and wakes 
     publish();
   });
   await expect.element(view("session").getByText("The stand-by layout now fits.")).toBeVisible();
-  await userEvent.click(
-    ambient().getByRole("button", { name: "Live session: Review the release" }),
-  );
+  const overview = ambient().getByRole("button", { name: "Overview", exact: true });
+  const release = ambient().getByRole("button", { name: "Live session: Review the release" });
+  const overviewButton = overview.element() as HTMLButtonElement;
+  overviewButton.focus();
+  await userEvent.tab();
+  const slides = ambient().getByRole("group", { name: "Standby slides" });
+  const first = slides.getByRole("button").nth(1);
+  await expect.element(first).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(first).toHaveAttribute("aria-pressed", "true");
+  const releaseButton = release.element() as HTMLButtonElement;
+  releaseButton.focus();
+  await userEvent.keyboard(" ");
   await expect
     .element(view("session").getByRole("heading", { name: "Review the release" }))
     .toBeVisible();
@@ -645,9 +655,9 @@ it("wakes over the Settings link without changing the route or history", async (
 
   await userEvent.click(standby());
   await expect.element(ambient()).toBeVisible();
-  await userEvent.keyboard("[Enter>]");
+  await userEvent.keyboard("[Escape>]");
   await expect.element(ambient()).toBeVisible();
-  await userEvent.keyboard("[/Enter]");
+  await userEvent.keyboard("[/Escape]");
   await expect.element(ambient()).not.toBeInTheDocument();
   expect(router.history.location).toEqual(originalLocation);
 

@@ -84,7 +84,15 @@ export default function TvAmbientScreensaver({
         event.target.closest("[data-tv-task-alert]")
       )
         return;
-      if (event.key === "Tab" && element?.querySelector("[data-tv-task-alert]")) return;
+      if (event.key === "Tab") return;
+      if (
+        !pressed.has(event.key) &&
+        (event.key === "Enter" || event.key === " ") &&
+        event.target instanceof Element &&
+        element?.contains(event.target) &&
+        event.target.closest("button, a[href], input, select, textarea, [role=button]")
+      )
+        return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.type === "keydown") pressed.add(event.key);

@@ -1,11 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import { getDescriptorStringValue, isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
+  CommandId,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type IssueListEntry,
+  threadIssueKeysEqual,
   type IssueRef,
   type ModelSelection,
   type ThreadId,
@@ -13,10 +16,10 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { RefreshCwIcon, BotIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { createMarkdownRenderer } from "~/components/chat/markdownRenderer";
 import { useT3ProjectFileState } from "~/hooks/useT3ProjectFileScripts";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
 import { useProjects } from "~/state/entities";
 import { useEnvironment, useEnvironmentProviders, useEnvironments } from "~/state/environments";
@@ -66,6 +69,12 @@ const FILTERS = [
 
 type TvIssueRow = IssueListEntry & { environmentId: EnvironmentId };
 const issueKey = (issue: TvIssueRow) => JSON.stringify([issue.environmentId, issue.url]);
+const projectKey = (project: EnvironmentProject) =>
+  JSON.stringify([project.environmentId, project.id]);
+type PendingDispatch = {
+  input: StartThreadTurnInput;
+  phase: "starting" | "start-failed" | "linking" | "link-failed";
+};
 
 function inProgress(issue: IssueListEntry) {
   return (
@@ -74,7 +83,9 @@ function inProgress(issue: IssueListEntry) {
   );
 }
 
-export function TvIssuesPage() {
+export function TvIssuesPage({
+  linkedIssue,
+}: { linkedIssue?: { environmentId: EnvironmentId; input: IssueRef } } = {}) {
   const gt = useGT();
   const m = useMessages();
   const { environments, isReady } = useEnvironments();
@@ -85,6 +96,17 @@ export function TvIssuesPage() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("open");
   const [search, setSearch] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [followLink, setFollowLink] = useState(true);
+  const [executionTargets, setExecutionTargets] = useState<Record<string, string>>({});
+  const [dispatches, setDispatches] = useState<Record<string, PendingDispatch>>({});
+  function setDispatch(key: string, next: PendingDispatch | null) {
+    setDispatches((current) => {
+      if (next) return { ...current, [key]: next };
+      const remaining = { ...current };
+      delete remaining[key];
+      return remaining;
+    });
+  }
   const term = useDebouncedValue(search.trim(), 300);
   const hosts = environments.filter((entry) => entry.entry.enabled);
   const targets = hosts.flatMap((environment) =>
@@ -109,7 +131,23 @@ export function TvIssuesPage() {
       ),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-  const selected = rows.find((row) => issueKey(row) === selectedKey) ?? rows[0];
+  const target = followLink ? linkedIssue : undefined;
+  const linkedRow = target
+    ? rows.find(
+        (row) =>
+          row.environmentId === target.environmentId &&
+          row.projectId === target.input.projectId &&
+          threadIssueKeysEqual(row, { ...target.input, host: target.input.host ?? row.host }),
+      )
+    : undefined;
+  const linked = useEnvironmentQuery(
+    target && !linkedRow ? issueEnvironment.detail(target) : null,
+    m,
+  );
+  const selected = target
+    ? (linkedRow ??
+      (linked.data ? { ...linked.data, environmentId: target.environmentId } : undefined))
+    : (rows.find((row) => issueKey(row) === selectedKey) ?? rows[0]);
   const listError =
     list.error ??
     list.answers.find(([, answer]) => answer.errors.length > 0)?.[1].errors[0]?.message;
@@ -139,6 +177,7 @@ export function TvIssuesPage() {
                   aria-pressed={entry.id === filter}
                   onClick={() => {
                     setFilter(entry.id);
+                    setFollowLink(false);
                     setSelectedKey(null);
                   }}
                 >
@@ -155,6 +194,7 @@ export function TvIssuesPage() {
               aria-label={gt("Search issues", { $context: "TV issue explorer" })}
               onChange={(event) => {
                 setSearch(event.currentTarget.value);
+                setFollowLink(false);
                 setSelectedKey(null);
               }}
             />
@@ -169,7 +209,10 @@ export function TvIssuesPage() {
                     <TvChangeRow
                       key={issueKey(row)}
                       selected={row === selected}
-                      onSelect={() => setSelectedKey(issueKey(row))}
+                      onSelect={() => {
+                        setFollowLink(false);
+                        setSelectedKey(issueKey(row));
+                      }}
                       details={`${row.displayKey} · ${row.projectTitle}`}
                       projectIcon={
                         project ? (
@@ -213,7 +256,21 @@ export function TvIssuesPage() {
             </div>
           </TvCard>
           {selected ? (
-            <TvIssueDetail key={issueKey(selected)} row={selected} projects={projects} />
+            <TvIssueDetail
+              key={issueKey(selected)}
+              row={selected}
+              projects={projects}
+              selectedProject={executionTargets[issueKey(selected)] ?? null}
+              onSelectProject={(key) =>
+                setExecutionTargets((current) => ({ ...current, [issueKey(selected)]: key }))
+              }
+              dispatches={dispatches}
+              setDispatch={setDispatch}
+            />
+          ) : target ? (
+            <TvEmpty pending={linked.isPending} retry={linked.refresh}>
+              {linked.error ?? gt("Issue details are unavailable.")}
+            </TvEmpty>
           ) : (
             <TvEmpty>
               <T>Select an issue to see its details.</T>
@@ -228,9 +285,17 @@ export function TvIssuesPage() {
 function TvIssueDetail({
   row,
   projects,
+  selectedProject,
+  onSelectProject,
+  dispatches,
+  setDispatch,
 }: {
   row: TvIssueRow;
   projects: readonly EnvironmentProject[];
+  selectedProject: string | null;
+  onSelectProject: (key: string) => void;
+  dispatches: Readonly<Record<string, PendingDispatch>>;
+  setDispatch: (key: string, next: PendingDispatch | null) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -256,21 +321,39 @@ function TvIssueDetail({
       !project.archivedAt &&
       (project === origin ||
         (repository?.locator?.source === "git-remote" &&
-          project.repositoryIdentity?.canonicalKey === repository.canonicalKey)) &&
-      environments.some(
-        (environment) =>
-          environment.environmentId === project.environmentId &&
-          environment.connection.phase === "connected",
-      ),
+          project.repositoryIdentity?.canonicalKey === repository.canonicalKey)),
   );
-  const [selectedProject, setSelectedProject] = useState<string | null>(null);
-  const projectKey = (project: EnvironmentProject) =>
-    JSON.stringify([project.environmentId, project.id]);
+  const isConnected = (project: EnvironmentProject) =>
+    environments.some(
+      (environment) =>
+        environment.environmentId === project.environmentId &&
+        environment.entry.enabled &&
+        environment.connection.phase === "connected",
+    );
+  const connected = candidates.filter(isConnected);
   const project =
-    candidates.find((candidate) => projectKey(candidate) === selectedProject) ??
-    (origin && candidates.includes(origin) ? origin : candidates[0]);
+    selectedProject === null
+      ? origin && connected.includes(origin)
+        ? origin
+        : connected[0]
+      : candidates.find((candidate) => projectKey(candidate) === selectedProject);
+  const dispatchKey = project ? JSON.stringify([issueKey(row), projectKey(project)]) : null;
+  const unavailable = selectedProject !== null && (!project || !isConnected(project));
   const url = tvExternalUrl(issue.url);
   const hostSelectId = useId();
+  const options = connected.map((candidate) => ({
+    value: projectKey(candidate),
+    label: `${environments.find((entry) => entry.environmentId === candidate.environmentId)?.label ?? candidate.environmentId} · ${candidate.title}`,
+  }));
+  if (selectedProject !== null && unavailable) {
+    const name = project
+      ? `${environments.find((entry) => entry.environmentId === project.environmentId)?.label ?? project.environmentId} · ${project.title}`
+      : "";
+    options.push({
+      value: selectedProject,
+      label: name ? gt("{name} (unavailable)", { name }) : gt("Selected project unavailable"),
+    });
+  }
   const hostSelector = (
     <div className="grid min-w-0 gap-1 text-tv-small">
       <label htmlFor={hostSelectId} id={`${hostSelectId}-label`}>
@@ -279,14 +362,11 @@ function TvIssueDetail({
       <TvSelect
         id={hostSelectId}
         labelledBy={`${hostSelectId}-label`}
-        value={project ? projectKey(project) : null}
+        value={selectedProject ?? (project ? projectKey(project) : null)}
         placeholder={gt("No connected project for this issue")}
-        disabled={!project}
-        options={candidates.map((candidate) => ({
-          value: projectKey(candidate),
-          label: `${environments.find((entry) => entry.environmentId === candidate.environmentId)?.label ?? ""} · ${candidate.title}`,
-        }))}
-        onValueChange={setSelectedProject}
+        disabled={connected.length === 0}
+        options={options}
+        onValueChange={onSelectProject}
       />
     </div>
   );
@@ -365,13 +445,16 @@ function TvIssueDetail({
             <T>Dispatch this issue to an agent</T>
           </h2>
         </header>
-        {project ? (
+        {project && dispatchKey !== null ? (
           <TvIssueDispatch
-            key={projectKey(project)}
+            key={dispatchKey}
             project={project}
             issue={row}
             description={detail.data?.body}
             hostSelector={hostSelector}
+            connected={!unavailable}
+            pending={dispatches[dispatchKey]}
+            onPending={(next) => setDispatch(dispatchKey, next)}
           />
         ) : (
           hostSelector
@@ -386,11 +469,17 @@ function TvIssueDispatch({
   issue,
   description,
   hostSelector,
+  connected,
+  pending,
+  onPending,
 }: {
   project: EnvironmentProject;
   issue: TvIssueRow;
   description: string | undefined;
   hostSelector: ReactNode;
+  connected: boolean;
+  pending: PendingDispatch | undefined;
+  onPending: (next: PendingDispatch | null) => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -409,12 +498,21 @@ function TvIssueDispatch({
   );
   const [worktree, setWorktree] = useState(false);
   const [selection, setSelection] = useState<ModelSelection | null>(null);
-  const [threadId] = useState(newThreadId);
   const [picker, setPicker] = useState(false);
   const [instruction, setInstruction] = useState("");
-  const [created, setCreated] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [approving, setApproving] = useState(false);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const busy = approving || pending?.phase === "starting" || pending?.phase === "linking";
+  const created = pending?.phase === "linking" || pending?.phase === "link-failed";
+  const error =
+    pending?.phase === "start-failed"
+      ? gt("The host could not start this issue. Check the project, model and connection.")
+      : pending?.phase === "link-failed"
+        ? gt(
+            "The thread was created, but the issue was not linked. You can retry without starting another thread.",
+          )
+        : approvalError;
   const checkout = useEnvironmentQuery(
     vcsEnvironment.status({ environmentId, input: { cwd: project.workspaceRoot } }),
   );
@@ -432,6 +530,7 @@ function TvIssueDispatch({
   )?.label;
   const baseBranch = checkout.data?.refName;
   const canStart =
+    connected &&
     canOperate &&
     !!config &&
     projectFile.status !== "loading" &&
@@ -440,14 +539,16 @@ function TvIssueDispatch({
     !!provider &&
     tvProviderReady(provider) &&
     (!worktree || !!baseBranch);
-  const openThread = () =>
+  const canDispatch = pending ? connected && canOperate : canStart;
+  const openThread = (threadId: ThreadId) =>
     navigate({ to: "/tv/$environmentId/$threadId", params: { environmentId, threadId } });
 
-  async function linkThread(id: ThreadId) {
+  async function linkThread(input: StartThreadTurnInput) {
+    onPending({ input, phase: "linking" });
     const result = await link({
       environmentId,
       input: {
-        threadId: id,
+        threadId: input.threadId,
         projectId: project.id,
         tracker: issue.tracker,
         host: issue.host,
@@ -459,36 +560,40 @@ function TvIssueDispatch({
         source: "manual",
       },
     });
-    setBusy(false);
-    if (result._tag === "Success") await openThread();
-    else
-      setError(
-        gt(
-          "The thread was created, but the issue was not linked. You can retry without starting another thread.",
-        ),
-      );
+    if (result._tag === "Success") {
+      onPending(null);
+      if (panel.current) await openThread(input.threadId);
+    } else {
+      onPending({ input, phase: "link-failed" });
+    }
+  }
+
+  async function launchThread(input: StartThreadTurnInput) {
+    onPending({ input, phase: "starting" });
+    const result = await start({ environmentId, input });
+    if (result._tag === "Success") await linkThread(input);
+    else onPending({ input, phase: "start-failed" });
   }
 
   async function dispatch() {
-    if (busy || !canOperate) return;
-    if (created) {
-      setBusy(true);
-      setError(null);
-      await linkThread(threadId);
+    if (busy || !canDispatch) return;
+    if (pending) {
+      if (created) await linkThread(pending.input);
+      else await launchThread(pending.input);
       return;
     }
     if (!canStart || !model) return;
-    setBusy(true);
-    setError(null);
+    setApprovalError(null);
     if (worktree && baseBranch) {
+      setApproving(true);
       const approval = await ensureWorktreeLayoutApproved({
         environmentId,
         projectId: project.id,
         projectTitle: project.title,
       });
-      if (approval.status !== "proceed") {
-        setBusy(false);
-        if (approval.status === "blocked") setError(approval.message);
+      setApproving(false);
+      if (approval.status !== "proceed" || !panel.current) {
+        if (approval.status === "blocked") setApprovalError(approval.message);
         return;
       }
     }
@@ -500,53 +605,45 @@ function TvIssueDispatch({
     ]
       .filter(Boolean)
       .join("\n\n");
-    const result = await start({
-      environmentId,
-      input: {
-        threadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
-        modelSelection: model,
-        runtimeMode: settings.defaultRuntimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        bootstrap: {
-          createThread: {
-            projectId: project.id,
-            title: `${issue.displayKey}: ${issue.title}`,
-            modelSelection: model,
-            runtimeMode: settings.defaultRuntimeMode,
-            interactionMode: DEFAULT_INTERACTION_MODE,
-            branch: null,
-            worktreePath: null,
-            createdAt: new Date().toISOString(),
-          },
-          ...(worktree && baseBranch
-            ? {
-                prepareWorktree: {
-                  projectCwd: project.workspaceRoot,
-                  baseBranch,
-                  requireWorktree: true,
-                  startFromOrigin: settings.newWorktreesStartFromOrigin,
-                },
-                runSetupScript: true,
-              }
-            : {}),
+    await launchThread({
+      // A lost reply may already have committed the launch and its initial message.
+      commandId: CommandId.make(randomUUID()),
+      threadId: newThreadId(),
+      message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+      modelSelection: model,
+      runtimeMode: settings.defaultRuntimeMode,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+      bootstrap: {
+        createThread: {
+          projectId: project.id,
+          title: `${issue.displayKey}: ${issue.title}`,
+          modelSelection: model,
+          runtimeMode: settings.defaultRuntimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          branch: null,
+          worktreePath: null,
+          createdAt: new Date().toISOString(),
         },
+        ...(worktree && baseBranch
+          ? {
+              prepareWorktree: {
+                projectCwd: project.workspaceRoot,
+                baseBranch,
+                requireWorktree: true,
+                startFromOrigin: settings.newWorktreesStartFromOrigin,
+              },
+              runSetupScript: true,
+            }
+          : {}),
       },
     });
-    if (result._tag !== "Success") {
-      setBusy(false);
-      setError(gt("The host could not start this issue. Check the project, model and connection."));
-      return;
-    }
-    setCreated(true);
-    await linkThread(threadId);
   }
 
   return (
-    <div className="grid gap-3">
+    <div ref={panel} className="grid gap-3">
       <div className="grid items-end gap-2 xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         {hostSelector}
-        <fieldset disabled={busy || created} className="min-w-0 space-y-1 text-tv-small">
+        <fieldset disabled={busy || !!pending} className="min-w-0 space-y-1 text-tv-small">
           <legend>
             <T>Workspace</T>
           </legend>
@@ -562,7 +659,7 @@ function TvIssueDispatch({
         <TvButton
           compact
           className="min-w-0 justify-start"
-          disabled={busy || created || !providers.length}
+          disabled={busy || !!pending || !providers.length}
           onClick={() => setPicker(true)}
         >
           <span className="truncate">
@@ -592,15 +689,21 @@ function TvIssueDispatch({
         <input
           value={instruction}
           maxLength={4000}
-          disabled={busy || created}
+          disabled={busy || !!pending}
           className={`${TV_FIELD} flex-1 min-h-10 py-1`}
           aria-label={gt("Additional instructions (optional)")}
           placeholder={gt("Additional instructions (optional)")}
           onChange={(event) => setInstruction(event.currentTarget.value)}
         />
-        <TvButton silk compact type="submit" disabled={busy || (created ? !canOperate : !canStart)}>
+        <TvButton silk compact type="submit" disabled={busy || !canDispatch}>
           <BotIcon className="size-5" aria-hidden="true" />
-          {created ? <T>Retry issue link</T> : <T>Dispatch and start a thread</T>}
+          {created ? (
+            <T>Retry issue link</T>
+          ) : pending ? (
+            <T>Retry dispatch</T>
+          ) : (
+            <T>Dispatch and start a thread</T>
+          )}
         </TvButton>
       </form>
       {error ? (
@@ -608,9 +711,9 @@ function TvIssueDispatch({
           {error}
         </p>
       ) : null}
-      {created && !busy ? (
+      {created && pending && !busy ? (
         <div>
-          <TvButton onClick={() => void openThread()}>
+          <TvButton onClick={() => void openThread(pending.input.threadId)}>
             <T>Open thread</T>
           </TvButton>
         </div>

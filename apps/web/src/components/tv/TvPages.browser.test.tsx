@@ -1,13 +1,16 @@
 import {
   AuthAccessReadScope,
   AuthOrchestrationOperateScope,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  SourceControlProviderKind,
   WS_METHODS,
   type IssueListState,
   type PullRequestLinkedThreadsResult,
   type ScopedThreadRef,
   type PullRequestListInput,
+  type RepositoryIdentity,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -28,6 +31,7 @@ import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import "~/index.css";
 import { gitEnvironment } from "~/state/git";
 import { threadEnvironment } from "~/state/threads";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { TvIssuesPage } from "./TvIssuesPage";
 import { TvPullRequestsPage } from "./TvPullRequestsPage";
 import { TvSettingsPage } from "./TvSettingsPage";
@@ -51,6 +55,12 @@ const hostAccess = vi.hoisted(() => ({
 
 const prHost = vi.hoisted(() => ({
   write: false,
+  secondary: false,
+  secondaryOffline: false,
+  rowsChanged: false,
+  queries: vi.fn(),
+  head: "head1234",
+  loadedHead: "head1234",
   drafts: new Map<number, boolean>(),
   linked: [] as PullRequestLinkedThreadsResult["threads"],
   action: vi.fn(),
@@ -68,17 +78,47 @@ const fixtureHost = {
   serverConfig: {
     environment: { capabilities: { issues: true, pullRequests: true } },
     providers: [tvTestProvider],
+    settings: DEFAULT_SERVER_SETTINGS,
   },
 } as const;
+const secondaryId = EnvironmentId.make("tv-test-secondary");
+const secondaryHost = { ...fixtureHost, environmentId: secondaryId, label: "Workshop host" };
+const repositoryIdentity = {
+  provider: SourceControlProviderKind.make("github"),
+  canonicalKey: "github.com/example/tv",
+  locator: {
+    source: "git-remote",
+    remoteUrl: "https://github.com/example/tv",
+    remoteName: "origin",
+  },
+} satisfies RepositoryIdentity;
+const originProject = { ...tvTestProjects[0]!, repositoryIdentity };
+const secondaryProject = {
+  ...originProject,
+  environmentId: secondaryId,
+  id: ProjectId.make("secondary-project"),
+  title: "TV mirror",
+};
 
 vi.mock("~/state/environments", () => ({
   useEnvironments: () => ({
     isReady: true,
     networkStatus: "online",
-    environments: [fixtureHost],
+    environments: prHost.secondary
+      ? [
+          fixtureHost,
+          prHost.secondaryOffline
+            ? { ...secondaryHost, connection: { phase: "disconnected" } }
+            : secondaryHost,
+        ]
+      : [fixtureHost],
   }),
-  useEnvironmentProviders: () => new Map([[tvTestId, [tvTestProvider]]]),
-  useEnvironment: () => fixtureHost,
+  useEnvironmentProviders: () =>
+    new Map([
+      [tvTestId, [tvTestProvider]],
+      [secondaryId, [tvTestProvider]],
+    ]),
+  useEnvironment: (id: EnvironmentId) => (id === secondaryId ? secondaryHost : fixtureHost),
 }));
 vi.mock("~/state/presentation", async (importOriginal) => {
   const original = await importOriginal<typeof import("~/state/presentation")>();
@@ -92,7 +132,10 @@ vi.mock("~/state/presentation", async (importOriginal) => {
   };
 });
 vi.mock("~/state/entities", () => ({
-  useProjects: () => tvTestProjects,
+  useProjects: () =>
+    prHost.secondary
+      ? [originProject, secondaryProject, ...tvTestProjects.slice(1)]
+      : tvTestProjects,
   useQuietThreadShells: () => tvTestProjects.map((_, index) => tvTestThread(index)),
   useEnvironmentThreadRefs: () => [],
   useVisibleThreadShells: (enabled = true) =>
@@ -151,16 +194,21 @@ vi.mock("~/components/pullRequest/usePullRequestDetail", () => ({
     repository: row.repository,
     number: row.number,
   }),
-  usePullRequestDetail: (_environmentId: EnvironmentId, reference: { number: number }) => {
+  usePullRequestDetail: (environmentId: EnvironmentId, reference: { number: number }) => {
+    prHost.queries(environmentId, reference);
     const [, setRefresh] = useState(0);
     return {
       detail: {
         state: "open",
-        headSha: "head1234",
+        headSha: prHost.head,
         isDraft: prHost.drafts.get(reference.number) ?? reference.number === 2,
         capabilities: { actions: ["ready", "draft", "merge"] },
         mergeCapabilities: { squash: true },
-        viewerPermissions: { comment: false, verdicts: [], actions: ["ready", "draft", "merge"] },
+        viewerPermissions: {
+          comment: false,
+          verdicts: ["approve"],
+          actions: ["ready", "draft", "merge"],
+        },
         reviewers: [{ login: "reviewer" }],
         reviewThreads: [{ isResolved: false }],
         checks: [
@@ -191,7 +239,10 @@ vi.mock("~/state/pullRequests", async () => {
   const denied = Atom.make(false);
   const allowed = Atom.make(true);
   return {
-    usePullRequestHostList: ([target]: readonly { input: PullRequestListInput }[]) => {
+    usePullRequestHostList: ([target]: readonly {
+      environmentId: EnvironmentId;
+      input: PullRequestListInput;
+    }[]) => {
       const [, setRefresh] = useState(0);
       const row = (number: number, title: string) => ({
         environmentId: EnvironmentId.make("tv-test"),
@@ -221,8 +272,20 @@ vi.mock("~/state/pullRequests", async () => {
                 ),
               ),
             ];
+      const samePrOnMirror = {
+        ...row(1, "TV mirror PR"),
+        environmentId: secondaryId,
+        projectId: secondaryProject.id,
+      };
       return {
-        data: { entries, errors: [] },
+        data: {
+          entries: prHost.secondary
+            ? prHost.rowsChanged
+              ? [samePrOnMirror]
+              : [...entries, samePrOnMirror]
+            : entries,
+          errors: [],
+        },
         isPending: false,
         retry: () => {},
         refresh: () => {
@@ -233,13 +296,13 @@ vi.mock("~/state/pullRequests", async () => {
     },
     pullRequestEnvironment: {
       comment: { permissionAtom: () => denied },
-      submitReview: { permissionAtom: () => denied },
+      submitReview: { permissionAtom: () => (prHost.write ? allowed : denied) },
       runAction: {
         tag: WS_METHODS.pullRequestsRunAction,
         permissionAtom: () => (prHost.write ? allowed : denied),
       },
       linkedThreads: () => "pr-links",
-      diff: () => "pr-diff",
+      diff: ({ input }: { input: { cacheHeadSha?: string } }) => `pr-diff:${input.cacheHeadSha}`,
     },
   };
 });
@@ -294,7 +357,7 @@ vi.mock("~/state/query", () => ({
       data:
         input === "pr-links"
           ? { threads: prHost.linked }
-          : input === "pr-diff"
+          : input === `pr-diff:${prHost.loadedHead}`
             ? {
                 patch:
                   "diff --git a/view.ts b/view.ts\n--- a/view.ts\n+++ b/view.ts\n@@ -1 +1,2 @@\n-const enabled = false;\n+const enabled = true;\n+export { enabled };\n",
@@ -320,7 +383,12 @@ vi.mock("~/state/query", () => ({
                   ].join("\n\n"),
                 }
               : null,
-      isPending: input === "auth-access",
+      isPending:
+        input === "auth-access" ||
+        (typeof input === "string" &&
+          input.startsWith("pr-diff:") &&
+          input !== `pr-diff:${prHost.loadedHead}`),
+      isSuccess: input === `pr-diff:${prHost.loadedHead}`,
       refresh: () => {
         if (input === "pr-links") {
           prHost.refreshLinks();
@@ -339,6 +407,9 @@ vi.mock("~/state/use-atom-command", () => ({
 vi.mock("~/state/sourceControlActions", () => ({
   useGitStackedAction: () => ({}),
   useVcsPullAction: () => ({}),
+}));
+vi.mock("~/hooks/useT3ProjectFileScripts", () => ({
+  useT3ProjectFileState: () => ({ status: "missing", file: null, scripts: [] }),
 }));
 vi.mock("~/speech/useEnvironmentSpeechInput", () => ({
   useVoiceTranscriptionDestination: () => ({ label: null }),
@@ -370,6 +441,7 @@ vi.mock("~/state/usage", () => ({
 
 function setupPrHost() {
   prHost.write = true;
+  prHost.queries.mockClear();
   prHost.drafts.clear();
   prHost.linked = [
     {
@@ -428,7 +500,8 @@ function setupPrHost() {
     create,
     start,
     [Symbol.dispose]() {
-      prHost.write = false;
+      prHost.write = prHost.secondary = prHost.secondaryOffline = prHost.rowsChanged = false;
+      prHost.head = prHost.loadedHead = "head1234";
       prHost.drafts.clear();
       prHost.linked = [];
       prHost.commands.clear();
@@ -782,6 +855,150 @@ it("keeps issue rows separate and dispatch visible beside a long Markdown descri
   expect(screen.getByText("WebSocket", { exact: true }).element().tagName).toBe("STRONG");
   await userEvent.fill(screen.getByRole("searchbox"), "voice");
   await expect.element(screen.getByText("No issues match this view.")).toBeVisible();
+});
+
+it("keeps an explicit Issue execution host pinned and resumes the same launch or link after switching issues", async () => {
+  using _host = setupPrHost();
+  prHost.secondary = true;
+  const failure = AsyncResult.failure<undefined, Error>(Cause.fail(new Error("Reply lost")));
+  const start = vi
+    .fn<
+      (input: {
+        environmentId: EnvironmentId;
+        input: StartThreadTurnInput;
+      }) => Promise<AsyncResult.AsyncResult<undefined, Error>>
+    >()
+    .mockResolvedValueOnce(failure)
+    .mockResolvedValue(AsyncResult.success(undefined));
+  const link = vi
+    .fn()
+    .mockResolvedValueOnce(failure)
+    .mockResolvedValue(AsyncResult.success(undefined));
+  prHost.commands.set(threadEnvironment.startTurn, start);
+  prHost.commands.set(threadEnvironment.linkIssue, link);
+  const view = () => (
+    <TvShell>
+      <TvIssuesPage />
+    </TvShell>
+  );
+  await using screen = await render(view(), { router: "/tv/issues" });
+  const selector = screen.getByRole("combobox", { name: "Execution host and project" });
+  await selector.click();
+  await page.getByRole("option", { name: "Workshop host · TV mirror" }).click();
+  prHost.secondaryOffline = true;
+  await screen.rerender(view());
+  await expect.element(selector).toHaveTextContent("Workshop host · TV mirror (unavailable)");
+  const send = screen.getByRole("button", { name: "Dispatch and start a thread" });
+  await expect.element(send).toBeDisabled();
+  expect(start).not.toHaveBeenCalled();
+
+  prHost.secondaryOffline = false;
+  await screen.rerender(view());
+  await send.click();
+  const retryDispatch = screen.getByRole("button", { name: "Retry dispatch" });
+  await expect.element(retryDispatch).toBeVisible();
+  const first = start.mock.calls[0]![0];
+  expect(first.environmentId).toBe(secondaryId);
+  expect(first.input.commandId).toBeDefined();
+  const selectIssue = async (name: RegExp) => screen.getByRole("button", { name }).click();
+  await selectIssue(/#2 · TV.*Recover after wake/s);
+  await selectIssue(/#1 · TV.*Voice shortcuts/s);
+  await retryDispatch.click();
+  expect(start.mock.calls[1]![0]).toEqual(first);
+  const retryLink = screen.getByRole("button", { name: "Retry issue link" });
+  await expect.element(retryLink).toBeVisible();
+  await selectIssue(/#2 · TV.*Recover after wake/s);
+  await selectIssue(/#1 · TV.*Voice shortcuts/s);
+  await retryLink.click();
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(link).toHaveBeenCalledTimes(2);
+  expect(link.mock.calls[0]).toEqual(link.mock.calls[1]);
+  expect(link).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      environmentId: secondaryId,
+      input: expect.objectContaining({ threadId: first.input.threadId }),
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe(
+      `/tv/${secondaryId}/${first.input.threadId}`,
+    ),
+  );
+});
+
+it("waits for the current PR diff and prevents confirmation after a head change", async () => {
+  using host = setupPrHost();
+  const view = () => (
+    <TvShell>
+      <TvPullRequestsPage />
+    </TvShell>
+  );
+  await using screen = await render(view(), { router: "/tv/pull-requests" });
+  const merge = screen.getByRole("button", { name: "Merge PR", exact: true });
+  await expect.element(merge).toBeEnabled();
+  await merge.click();
+  const confirm = page.getByRole("button", { name: "Confirm", exact: true });
+  await expect.element(confirm).toBeEnabled();
+
+  prHost.head = "head-next";
+  await screen.rerender(view());
+  await expect.element(confirm).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(merge).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Approve PR" })).toBeDisabled();
+  expect(host.start).not.toHaveBeenCalled();
+  expect(prHost.action).not.toHaveBeenCalled();
+
+  prHost.loadedHead = prHost.head;
+  await screen.rerender(view());
+  await merge.click();
+  prHost.action.mockResolvedValue(AsyncResult.success(undefined));
+  await confirm.click();
+  expect(prHost.action).toHaveBeenCalledWith({
+    environmentId: tvTestId,
+    input: expect.objectContaining({ action: "merge", expectedHeadSha: "head-next" }),
+  });
+});
+
+it("binds Git controls to an explicit checkout and resolves scoped PR links on the originating host", async () => {
+  using _host = setupPrHost();
+  prHost.secondary = true;
+  const view = () => (
+    <TvShell>
+      <TvPullRequestsPage />
+    </TvShell>
+  );
+  await using screen = await render(view(), { router: "/tv/pull-requests" });
+  await expect.element(screen.getByRole("heading", { name: "Ship TV pages" })).toBeVisible();
+  const pull = screen.getByRole("button", { name: "Pull", exact: true });
+  await expect.element(pull).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /#1 · example\/tv.*Ship TV pages/s }).click();
+  await expect.element(screen.getByText("Git checkout: Y3 Code · Living room host")).toBeVisible();
+  prHost.rowsChanged = true;
+  await screen.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect.element(pull).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("heading", { name: "TV mirror PR" }))
+    .not.toBeInTheDocument();
+
+  prHost.rowsChanged = false;
+  const selectedProject = { environmentId: secondaryId, projectId: secondaryProject.id };
+  const scopedView = () => (
+    <TvShell>
+      <TvPullRequestsPage
+        key="scoped"
+        selectedUrl="https://github.com/example/tv/pull/1"
+        selectedProject={selectedProject}
+      />
+    </TvShell>
+  );
+  await screen.rerender(scopedView());
+  await expect.element(screen.getByRole("heading", { name: "TV mirror PR" })).toBeVisible();
+  await expect.element(screen.getByText("Git checkout: TV mirror · Workshop host")).toBeVisible();
+  expect(prHost.queries).toHaveBeenLastCalledWith(
+    secondaryId,
+    expect.objectContaining({ projectId: selectedProject.projectId, number: 1 }),
+  );
 });
 
 it("shows project activity and quotas without clipping at 720p, and changes the usage window", async () => {

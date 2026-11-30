@@ -1,10 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import type { CodeViewItem } from "@pierre/diffs";
 import { useNavigate } from "@tanstack/react-router";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  isProjectWriteFileConflict,
   type ReviewDiffFileStat,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -23,7 +24,8 @@ import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
 import { TV_FIELD, TV_GLASS, TV_MUTED, TvButton, TvModal } from "./TvControls";
-import { tvFileName, type TvCheckoutTarget } from "./TvWorkbenchExplorer";
+import { tvFileName, tvWorkbenchKey, type TvCheckoutTarget } from "./TvWorkbenchExplorer";
+import { tvWorkbenchDrafts } from "./tvWorkbenchDrafts";
 
 const MODES = [
   { id: "code", label: msg("Code", { $context: "TV workbench view" }) },
@@ -32,7 +34,6 @@ const MODES = [
   { id: "edit", label: msg("Quick edit") },
 ] as const;
 export type TvEditorMode = (typeof MODES)[number]["id"];
-type EditDraft = { base: string; text: string };
 const PREVIEW_MAX_LINES = 400;
 const PREVIEW_MAX_CHARS = 32 * 1024;
 
@@ -110,9 +111,8 @@ export function TvWorkbenchEditor({
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const write = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
-  const [drafts, setDrafts] = useState<Record<string, EditDraft>>({});
+  const [drafts, setDrafts] = useAtom(tvWorkbenchDrafts(tvWorkbenchKey(target)));
   const [closePending, setClosePending] = useState<string | null>(null);
-  const [saving, setSaving] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ path: string; message: string } | null>(null);
   const preview = useRef<HTMLDivElement>(null);
   const edit = useRef<HTMLTextAreaElement>(null);
@@ -126,7 +126,10 @@ export function TvWorkbenchEditor({
   const read = useEnvironmentQuery(
     active !== null && !isDiff
       ? revisionedQuery(
-          projectEnvironment.readFile({ environmentId, input: { cwd, relativePath: active } }),
+          projectEnvironment.readFile({
+            environmentId,
+            input: { cwd, relativePath: active, includeSha256: true },
+          }),
           revision,
         )
       : null,
@@ -164,7 +167,11 @@ export function TvWorkbenchEditor({
     m,
   );
   const draft = active === null || !Object.hasOwn(drafts, active) ? undefined : drafts[active];
-  const conflict = draft !== undefined && read.data !== null && draft.base !== read.data.contents;
+  const saving = draft?.status === "saving";
+  const conflict =
+    draft !== undefined &&
+    (draft.status === "conflict" ||
+      (read.data?.sha256 !== undefined && draft.baseSha256 !== read.data.sha256));
   const deleted = change?.changeType === "deleted";
   const pending = isDiff ? diff.isPending : read.isPending;
   const error =
@@ -204,7 +211,7 @@ export function TvWorkbenchEditor({
       !draft ||
       draft.base === draft.text ||
       !canWrite ||
-      !read.data ||
+      !read.data?.sha256 ||
       read.data.truncated ||
       large ||
       conflict ||
@@ -213,21 +220,26 @@ export function TvWorkbenchEditor({
     )
       return;
     setFailure(null);
-    setSaving(active);
+    setDrafts((current) => ({ ...current, [active]: { ...draft, status: "saving" } }));
     const result = await write({
       environmentId,
-      input: { cwd, relativePath: active, contents: draft.text },
+      input: { cwd, relativePath: active, contents: draft.text, expectedSha256: draft.baseSha256 },
     });
-    setSaving(null);
     if (result._tag === "Success") {
       discard(active);
       onSaved();
-    } else if (result._tag === "Failure") {
-      setFailure({
-        path: active,
-        message:
-          thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt("Could not save the file."),
-      });
+    } else {
+      const cause = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
+      if (isProjectWriteFileConflict(cause)) {
+        setDrafts((current) => ({ ...current, [active]: { ...draft, status: "conflict" } }));
+        read.refresh();
+      } else {
+        setDrafts((current) => ({ ...current, [active]: draft }));
+        setFailure({
+          path: active,
+          message: thrownErrorMessage(cause) ?? gt("Could not save the file."),
+        });
+      }
     }
   }
   function handoff() {
@@ -268,6 +280,7 @@ export function TvWorkbenchEditor({
                 compact
                 className="max-w-40"
                 title={path}
+                aria-description={Object.hasOwn(drafts, path) ? gt("Unsaved changes") : undefined}
                 aria-pressed={path === active}
                 onClick={() => onActivate(path)}
               >
@@ -278,7 +291,7 @@ export function TvWorkbenchEditor({
               </TvButton>
               <TvButton
                 compact
-                disabled={saving === path}
+                disabled={Object.hasOwn(drafts, path) && drafts[path]?.status === "saving"}
                 aria-label={gt("Close {file}", { file: tvFileName(path) })}
                 onClick={() => close(path)}
               >
@@ -323,11 +336,11 @@ export function TvWorkbenchEditor({
                 silk
                 disabled={
                   !draft ||
-                  !read.data ||
+                  !read.data?.sha256 ||
                   read.data.truncated ||
                   pending ||
                   conflict ||
-                  saving !== null
+                  saving
                 }
                 onClick={() => void save()}
               >
@@ -365,7 +378,10 @@ export function TvWorkbenchEditor({
             key={`${active}:${isDiff}:${source?.diffHash ?? read.dataUpdatedAt}`}
             contents={contents}
           />
-        ) : shownMode === "edit" && file && !file.truncated && active !== null ? (
+        ) : shownMode === "edit" &&
+          (draft || file?.sha256) &&
+          !file?.truncated &&
+          active !== null ? (
           <textarea
             ref={edit}
             className={cn(
@@ -373,16 +389,22 @@ export function TvWorkbenchEditor({
               "min-h-0 flex-1 resize-none rounded-none border-0 bg-(--code-background) font-mono text-tv-small",
             )}
             aria-label={gt("Edit file contents")}
-            readOnly={saving !== null || conflict}
+            readOnly={saving || conflict || !file?.sha256}
             spellCheck={false}
-            value={draft?.text ?? file.contents}
+            value={draft?.text ?? file?.contents ?? ""}
             onChange={(event) => {
               const text = event.currentTarget.value;
+              if (!file?.sha256) return;
               const base = draft?.base ?? file.contents;
+              const baseSha256 = draft?.baseSha256 ?? file.sha256;
               if (text === base) discard(active);
-              else setDrafts((current) => ({ ...current, [active]: { text, base } }));
+              else setDrafts((current) => ({ ...current, [active]: { text, base, baseSha256 } }));
             }}
           />
+        ) : shownMode === "edit" && file && !file.truncated && !file.sha256 ? (
+          <p role="status" className={`m-auto p-4 text-center text-tv-small ${TV_MUTED}`}>
+            <T>This host does not support safe file editing.</T>
+          </p>
         ) : patch?.kind === "raw" ? (
           <pre className="min-h-0 flex-1 overflow-auto p-3 text-tv-small">{patch.text}</pre>
         ) : items.length ? (

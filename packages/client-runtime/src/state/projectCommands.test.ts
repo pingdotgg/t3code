@@ -132,8 +132,11 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
   });
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  const sessionState = sessions(ENVIRONMENT_ID);
+  // Match the live session subscription: otherwise deferred writes wait for a discarded grant.
+  registry.mount(sessionState);
   registry.set(
-    sessions(ENVIRONMENT_ID),
+    sessionState,
     AsyncResult.success({
       authenticated: true,
       auth: {
@@ -329,7 +332,7 @@ describe("writeFile metadata", () => {
       h.registry.mount(metadata);
       const readMetadata = () =>
         AtomRegistry.getResult(h.registry, metadata, { suspendOnWaiting: true });
-      yield* readMetadata();
+      expect(yield* readMetadata()).toEqual({ kind: "file", byteLength: 5 });
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       h.readResponse.wait = Deferred.succeed(started, undefined).pipe(
