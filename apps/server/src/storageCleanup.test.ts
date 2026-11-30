@@ -2727,7 +2727,24 @@ describe("orphan worktree reports", () => {
     () =>
       runCleanupTest(
         Effect.gen(function* () {
-          const fixture = yield* cleanupFixture();
+          const observedSpans: Array<string> = [];
+          const failedSpans: Array<string> = [];
+          const tracer = Tracer.make({
+            span(options) {
+              const span = new Tracer.NativeSpan(options);
+              const end = span.end.bind(span);
+              span.end = (endTime, exit) => {
+                observedSpans.push(options.name);
+                if (Exit.isFailure(exit)) {
+                  failedSpans.push(options.name);
+                }
+                end(endTime, exit);
+              };
+              return span;
+            },
+          });
+          // Install the tracer before cleanupFixture() forks the DrainableWorker fiber.
+          const fixture = yield* cleanupFixture().pipe(Effect.withTracer(tracer));
           fixture.setThreads([]);
           const nonGitRoot = yield* fixture.fs.realPath(
             yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-non-git-" }),
@@ -2748,24 +2765,12 @@ describe("orphan worktree reports", () => {
           }
 
           fixture.setProjectRoots([nonGitRoot, repoSubdir, repoSymlink]);
-
-          const failedSpans: Array<string> = [];
-          const tracer = Tracer.make({
-            span(options) {
-              const span = new Tracer.NativeSpan(options);
-              const end = span.end.bind(span);
-              span.end = (endTime, exit) => {
-                if (Exit.isFailure(exit)) {
-                  failedSpans.push(options.name);
-                }
-                end(endTime, exit);
-              };
-              return span;
-            },
-          });
+          observedSpans.length = 0;
+          failedSpans.length = 0;
 
           const report = yield* fixture.service.runNow.pipe(Effect.withTracer(tracer));
           expect(fixture.worktreeListCalls()).toEqual([repoSubdir]);
+          expect(observedSpans).toContain("StorageCleanup.reportOrphanWorktrees");
           expect(failedSpans).toEqual([]);
           expect(
             report.entries.map((entry) => ({ path: entry.path, reason: entry.reason })),
