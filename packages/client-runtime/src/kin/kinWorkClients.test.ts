@@ -43,6 +43,8 @@ import {
   kinLastContactLine,
   kinProjectPageView,
   kinProjectPeopleFold,
+  kinProjectsEnd,
+  kinProjectsGroupCount,
   kinProjectTasks,
   kinProjectsByClient,
   kinTaskProjectsAllowed,
@@ -1043,6 +1045,28 @@ describe("kinProjectPageView", () => {
     const clientsOff = { rev: 3, sections: [{ id: "clients", on: false }] };
     expect(kinProjectPageView(page([]), names, now).adds).toBe(true);
     expect(kinProjectPageView(page([]), names, now, clientsOff).adds).toBe(false);
+  });
+});
+
+describe("the projects list's end", () => {
+  it("counts a client's projects and marks the end only once the whole list has come", () => {
+    const group = (rows: number) => ({
+      id: "client:C-1",
+      title: "Invented Clinics",
+      party: null,
+      rows: Array.from({ length: rows }) as never,
+    });
+    expect(kinProjectsGroupCount(group(3), false)).toBe(3);
+    expect(kinProjectsGroupCount(group(1), false)).toBeNull();
+    expect(kinProjectsGroupCount(group(3), true)).toBeNull();
+    expect(kinProjectsEnd({ view: "open", text: "" }, 14, false)).toBe(
+      "That's everything · 14 open projects",
+    );
+    expect(kinProjectsEnd({ view: "done", text: "" }, 1, false)).toBe(
+      "That's everything · 1 done project",
+    );
+    expect(kinProjectsEnd({ view: "open", text: "" }, 50, true)).toBeNull();
+    expect(kinProjectsEnd({ view: "open", text: "" }, 0, false)).toBeNull();
   });
 });
 

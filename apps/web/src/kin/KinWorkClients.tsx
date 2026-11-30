@@ -39,6 +39,8 @@ import {
   kinClientsLookedAfterLabel,
   kinClientsNothing,
   kinProjectsByClient,
+  kinProjectsEnd,
+  kinProjectsGroupCount,
   kinProjectsNothing,
   kinWorkTimeline,
   type KinClientNextView,
@@ -441,6 +443,7 @@ type ProjectsItem =
       readonly title: string;
       /** The client the heading opens; null for projects not for a client. */
       readonly party: KinRecordKey | null;
+      readonly count: number | null;
     };
 
 /** The Clients place's Projects tab: projects under their client, then those not for a client. */
@@ -472,11 +475,19 @@ export function KinWorkProjectsTab(
   const listShown = kinListShown(state, kinHostLink(useKinHostAt(props.environmentId)));
   const items = kinProjectsByClient(state.records, props.directory.names, now).flatMap(
     (group): ReadonlyArray<ProjectsItem> => [
-      { type: "group", id: `group:${group.id}`, title: group.title, party: group.party },
+      {
+        type: "group",
+        id: `group:${group.id}`,
+        title: group.title,
+        party: group.party,
+        count: kinProjectsGroupCount(group, state.more),
+      },
       ...group.rows.map((row): ProjectsItem => ({ type: "project", id: row.key, row })),
     ],
   );
   const nothing = kinProjectsNothing(filter, scope);
+  const end =
+    listShown === "rows" ? kinProjectsEnd(filter, state.records.length, state.more) : null;
   return (
     <LegendList<ProjectsItem>
       data={items}
@@ -554,7 +565,13 @@ export function KinWorkProjectsTab(
         </div>
       }
       ListFooterComponent={
-        !state.more ? null : (
+        !state.more ? (
+          end === null ? null : (
+            <p className="mx-auto w-full max-w-3xl px-6 py-3 text-xs text-muted-foreground">
+              {end}
+            </p>
+          )
+        ) : (
           <KinListMore
             failed={state.moreFailed}
             loading={state.loadingMore}
@@ -565,7 +582,12 @@ export function KinWorkProjectsTab(
       }
       renderItem={({ item }) =>
         item.type === "group" ? (
-          <KinClientsGroup title={item.title} party={item.party} onOpen={props.onOpenClient} />
+          <KinClientsGroup
+            title={item.title}
+            party={item.party}
+            count={item.count}
+            onOpen={props.onOpenClient}
+          />
         ) : (
           <div className="mx-auto w-full max-w-3xl border-b border-border/60 px-4 py-0.5">
             <KinWorkProjectRow
@@ -610,11 +632,17 @@ function KinListMore(props: {
 function KinClientsGroup(props: {
   readonly title: string;
   readonly party: KinRecordKey | null;
+  /** How many projects it holds, once there are two or more. */
+  readonly count?: number | null;
   readonly onOpen: (key: KinRecordKey) => void;
 }) {
   const { party } = props;
+  const count =
+    props.count === undefined || props.count === null ? null : (
+      <span className="text-xs text-muted-foreground tabular-nums">{props.count}</span>
+    );
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pt-4 pb-1">
+    <div className="mx-auto flex w-full max-w-3xl items-center gap-1 px-4 pt-4 pb-1">
       {party === null ? (
         <h2 className="px-2 text-xs font-medium text-muted-foreground">{props.title}</h2>
       ) : (
@@ -624,6 +652,7 @@ function KinClientsGroup(props: {
           </Button>
         </h2>
       )}
+      {count}
     </div>
   );
 }

@@ -1360,6 +1360,20 @@ export function kinProjectsByClient(
     );
 }
 
+/**
+ * How many projects a client's heading counts: only with two or more, and only once the whole
+ * list has come, since a page holds projects by target date and a client's may be on the next.
+ */
+export const kinProjectsGroupCount = (group: KinProjectsGroupView, more: boolean) =>
+  more || group.rows.length < 2 ? null : group.rows.length;
+
+/** The line a finished projects list ends on, so its end is never a silent stop. */
+export function kinProjectsEnd(filter: KinProjectsFilter, shown: number, more: boolean) {
+  if (more || shown === 0) return null;
+  const kind = filter.view === "open" ? "open" : filter.view;
+  return `That's everything · ${shown.toLocaleString()} ${kind} ${shown === 1 ? "project" : "projects"}`;
+}
+
 export interface KinWorkTimelineLine {
   readonly key: string;
   /** "9:41" today, "7 Nov" otherwise. */

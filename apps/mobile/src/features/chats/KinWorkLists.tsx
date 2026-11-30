@@ -26,6 +26,8 @@ import {
   kinClientsNothing,
   type KinClientsFilter,
   kinProjectsByClient,
+  kinProjectsEnd,
+  kinProjectsGroupCount,
   kinProjectsNothing,
   type KinClientsTab,
   type KinHealthView,
@@ -186,6 +188,8 @@ type ListItem =
       readonly title: string;
       /** The client the heading opens; null for projects not for a client. */
       readonly party: KinRecordKey | null;
+      /** How many projects it holds, once there are two or more. */
+      readonly count?: number | null;
     };
 
 /** Clients or projects as a list: only the rows in view mount, and more load at the foot. */
@@ -222,6 +226,8 @@ function NamedList(props: {
   readonly extra: unknown;
   readonly onOpen: (key: KinRecordKey) => void;
   readonly onOpenClient: (key: KinRecordKey) => void;
+  /** Said under the last row once everything has come. */
+  readonly end?: string | null;
 }) {
   const shell = useKinShell(props.environmentId);
   const named = <Words extends object>(words: Words) => kinSectionNamedWords(shell, words);
@@ -302,7 +308,13 @@ function NamedList(props: {
             </View>
           }
           ListFooterComponent={
-            !state.more ? null : (
+            !state.more ? (
+              props.end === undefined || props.end === null ? null : (
+                <Text textRole="footnote" className="px-5 py-4 text-foreground-muted">
+                  {props.end}
+                </Text>
+              )
+            ) : (
               <View className="items-start gap-2 px-5 py-4">
                 <Text textRole="footnote" className="text-foreground-muted">
                   {state.moreFailed
@@ -338,7 +350,7 @@ function KinProjectsGroupHeading(props: {
   readonly item: Extract<ListItem, { readonly type: "group" }>;
   readonly onOpen: (key: KinRecordKey) => void;
 }) {
-  const { title, party } = props.item;
+  const { title, party, count } = props.item;
   const text = (
     <Text
       textRole="footnote"
@@ -347,6 +359,9 @@ function KinProjectsGroupHeading(props: {
       className="min-w-0 shrink font-t3-medium text-foreground-muted"
     >
       {title}
+      {count === undefined || count === null ? null : (
+        <Text textRole="footnote" className="text-foreground-muted">{`  ${count}`}</Text>
+      )}
     </Text>
   );
   return party === null ? (
@@ -779,12 +794,19 @@ function ProjectsView(
   const { party } = filter;
   const items = kinProjectsByClient(state.records, props.directory.names, now).flatMap(
     (group): ReadonlyArray<ListItem> => [
-      { type: "group", id: `group:${group.id}`, title: group.title, party: group.party },
+      {
+        type: "group",
+        id: `group:${group.id}`,
+        title: group.title,
+        party: group.party,
+        count: kinProjectsGroupCount(group, state.more),
+      },
       ...group.rows.map((row): ListItem => ({ type: "row", id: row.key, row })),
     ],
   );
   return (
     <NamedList
+      end={kinProjectsEnd(filter, state.records.length, state.more)}
       environmentId={environmentId}
       title={KIN_CLIENTS.title}
       menu={props.menu}
