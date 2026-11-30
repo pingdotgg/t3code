@@ -40,6 +40,8 @@
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",
+    "@github/copilot-sdk": "1.0.34",
+    "@microsoft/copilot-sdk": "2.0.4",
     "@muse-code/sdk": "1.4.6",
     "@t3tools/issue-tracker-linear": "workspace:*",
     "@t3tools/provider-acp": "workspace:*",

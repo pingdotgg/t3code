@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
@@ -23,10 +24,35 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const makeSources = UsageLimitSources.make.pipe(Effect.provide(NodeServices.layer));
+
+it("keeps Antigravity quotas readable by clients that only know HTTP quota cards", () => {
+  const source = {
+    id: UsageLimitSourceId.make("antigravity-cli"),
+    kind: "antigravityCli",
+    label: "Antigravity CLI",
+    checkedAt: "2026-11-30T12:00:00Z",
+    accounts: [],
+    quotaAccounts: [
+      {
+        id: "cli",
+        label: "Antigravity CLI",
+        windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
+      },
+    ],
+  } satisfies UsageLimitSourceSnapshot;
+  expect(
+    UsageLimitSources.usageLimitSourcesForClient([source], { httpUsageLimitSources: true }),
+  ).toEqual([{ ...source, kind: "http" }]);
+  expect(
+    UsageLimitSources.usageLimitSourcesForClient([source], { antigravityCliQuota: true }),
+  ).toEqual([source]);
+  expect(UsageLimitSources.usageLimitSourcesForClient([source], {})).toEqual([]);
+});
 
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const sources = yield* makeSources;
     yield* sources.refresh;
     const snapshots = yield* sources.current;
     expect(snapshots.map((source) => source.label)).toEqual([
@@ -142,7 +168,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
     }),
   );
   return Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const sources = yield* makeSources;
     yield* sources.refresh;
     const [snapshot] = yield* sources.current;
     expect(snapshot).toMatchObject({ kind: "http", accounts: [], quotaAccounts: accounts });
@@ -192,7 +218,7 @@ it.effect("reads a management key from its secret provider", () => {
     reference,
   });
   return Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const sources = yield* makeSources;
     const snapshots = yield* sources.streamChanges.pipe(
       Stream.filter((next) => next.length > 0),
       Stream.runHead,
@@ -256,7 +282,7 @@ it.effect("keeps an account's last good reading when the hub's next read of it i
   let workspace = "account-a";
   let listsIdentity = true;
   const readAccount = Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const sources = yield* makeSources;
     return Effect.gen(function* () {
       yield* sources.refresh;
       const [source] = yield* sources.current;

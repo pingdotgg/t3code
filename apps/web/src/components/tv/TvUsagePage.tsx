@@ -1,3 +1,4 @@
+import { quotaProviderBrand } from "@t3tools/client-runtime/provider-clients";
 import { isListedThreadLineage } from "@t3tools/contracts";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
@@ -9,8 +10,7 @@ import {
   makeWindow,
 } from "@t3tools/shared/usageFormat";
 import {
-  collectLimitAccounts,
-  collectLimitPools,
+  collectDashboardLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
 } from "@t3tools/shared/usageLimits";
@@ -25,6 +25,7 @@ import { useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useUsage } from "~/state/usage";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { AmbientProviderIcon } from "./TvAmbientShared";
 import { TV_MUTED, TvButton, TvQuotaMeter } from "./TvControls";
 import { TvCard, TvEmpty, TvNoHost, TvPage } from "./TvPage";
 import { useConnectedTvProviderPresentations } from "./tvUsageData";
@@ -57,8 +58,7 @@ export function TvUsagePage() {
   });
   const minute = useNowMinute();
   const now = Date.parse(`${minute}Z`);
-  const accounts = collectLimitAccounts(available);
-  const pools = collectLimitPools(accounts, now);
+  const pools = collectDashboardLimitPools(available, now);
   const quotaWindows = pools.flatMap((pool) => pool.windows);
   const quotaMinimum = quotaWindows.length
     ? Math.min(...quotaWindows.map((entry) => entry.remainingPercent))
@@ -241,9 +241,21 @@ export function TvUsagePage() {
               </h2>
               {pools.length ? (
                 pools.map((pool) => (
-                  <TvCard key={pool.driver} className="space-y-2 p-3">
-                    <h3 className="font-semibold text-(--silk-violet)">
-                      {providerClients.get(pool.driver)?.label ?? pool.driver}
+                  <TvCard key={pool.key} className="space-y-2 p-3">
+                    <h3 className="flex items-center gap-2 font-semibold text-(--silk-violet)">
+                      {pool.brand || pool.displayName ? (
+                        <AmbientProviderIcon
+                          driver={pool.driver}
+                          name={
+                            pool.displayName ?? quotaProviderBrand(pool.brand)?.label ?? pool.driver
+                          }
+                          quotaBrand={pool.brand}
+                        />
+                      ) : null}
+                      {pool.displayName ??
+                        quotaProviderBrand(pool.brand)?.label ??
+                        providerClients.get(pool.driver)?.label ??
+                        pool.driver}
                     </h3>
                     {displayLimitWindows(pool).map((entry) => {
                       const reset = entry.resets.find(({ at }) => at > now);

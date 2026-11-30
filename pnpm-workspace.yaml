@@ -6,6 +6,11 @@ packages:
   - packages/*
   - scripts
 
+# The Copilot SDK connects to the provider's existing CLI, not its bundled runtime.
+ignoredOptionalDependencies:
+  - "@github/copilot-sdk-*"
+  - "@microsoft/copilot-sdk-*"
+
 # Successor to onlyBuiltDependencies/ignoredBuiltDependencies (pnpm 11+).
 # true = allowed to run build scripts; false mirrors the pnpm 10 behavior
 # where anything outside onlyBuiltDependencies was silently not built.

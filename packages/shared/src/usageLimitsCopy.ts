@@ -117,8 +117,9 @@ export function collectLimitNotices(
           ),
         );
       } else if (
-        (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
-        0
+        (source.kind !== "cliproxy"
+          ? (source.quotaAccounts?.length ?? 0)
+          : source.accounts.length) === 0
       ) {
         notices.add(
           resolve(

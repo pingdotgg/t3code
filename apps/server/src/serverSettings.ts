@@ -144,6 +144,7 @@ const normalizeServerSettings = (
 export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
+  readonly antigravityCliQuota?: boolean;
 }
 
 export function redactServerSettingsForClient(
@@ -164,14 +165,15 @@ export function redactServerSettingsForClient(
   return {
     ...shaped,
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
-    // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
-    usageLimitSources: client.httpUsageLimitSources
-      ? shaped.usageLimitSources
-      : Object.fromEntries(
-          Object.entries(shaped.usageLimitSources).filter(
-            ([, source]) => source.kind === "cliproxy",
-          ),
-        ),
+    // Older clients reject the entire settings payload if it contains a source kind they cannot decode.
+    usageLimitSources: Object.fromEntries(
+      Object.entries(shaped.usageLimitSources).filter(
+        ([, source]) =>
+          source.kind === "cliproxy" ||
+          (source.kind === "http" && client.httpUsageLimitSources) ||
+          (source.kind === "antigravityCli" && client.antigravityCliQuota),
+      ),
+    ),
   };
 }
 

@@ -65,6 +65,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  ANTIGRAVITY_CLI_QUOTA_CAPABILITY,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -823,6 +824,7 @@ function readSettingsClient(url: URL) {
   return {
     secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY),
     httpUsageLimitSources: capabilities.includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY),
+    antigravityCliQuota: capabilities.includes(ANTIGRAVITY_CLI_QUOTA_CAPABILITY),
   };
 }
 
@@ -3659,7 +3661,12 @@ export const layerWsRpc = (
                       Stream.map((sources) => ({
                         version: 1 as const,
                         type: "usageLimitSourcesUpdated" as const,
-                        payload: { sources },
+                        payload: {
+                          sources: UsageLimitSources.usageLimitSourcesForClient(
+                            sources,
+                            settingsClient,
+                          ),
+                        },
                       })),
                     )
                   : Stream.empty;

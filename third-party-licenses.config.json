@@ -18,6 +18,18 @@
     {
       "bundles": ["desktop", "mobile", "web"],
       "license": "MIT",
+      "name": "GitHub Copilot Octicon",
+      "sourceUrl": "https://github.com/primer/octicons/blob/v19.22.0/icons/copilot-16.svg",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 GitHub Inc."]
+        }
+      ]
+    },
+    {
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
       "name": "GitHub gemoji alias data",
       "sourceUrl": "https://github.com/github/gemoji/blob/fadaeaf1f1a9be82b321316a6c5502e43138b2f6/db/emoji.json",
       "generatedNotices": [
@@ -256,6 +268,24 @@
     }
   ],
   "packageOverrides": [
+    {
+      "name": "@github/copilot-sdk",
+      "version": "1.0.34",
+      "sourceUrl": "https://github.com/github/copilot-sdk/tree/v1.0.34",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright GitHub, Inc."]
+      }
+    },
+    {
+      "name": "@microsoft/copilot-sdk",
+      "version": "2.0.4",
+      "sourceUrl": "https://github.com/microsoft/copilot-sdk/tree/v2.0.4",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright GitHub, Inc."]
+      }
+    },
     {
       "name": "entities",
       "version": "8.1.0",

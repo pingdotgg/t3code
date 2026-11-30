@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { providerClients, quotaProviderBrand } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  collectHttpQuotaSources,
-  collectLimitAccounts,
-  collectLimitPools,
+  collectStandaloneQuotaSources,
+  collectDashboardLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
+  quotaAccountBrand,
   remainingPercent,
   type LimitAccount,
   type LimitPoolWindow,
@@ -46,7 +46,12 @@ const PACE_LABEL = {
 
 function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName) return account.displayName;
-  if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
+  if (!account.email)
+    return (
+      quotaProviderBrand(quotaAccountBrand(account))?.label ??
+      providerClients.get(account.driver)?.label ??
+      account.driver
+    );
   return (
     emailInitials(account.email) || resolve(msg("Account", { $context: "fallback account name" }))
   );
@@ -492,8 +497,8 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const quotaSources = collectHttpQuotaSources(selected);
+  const pools = collectDashboardLimitPools(selected, now);
+  const quotaSources = collectStandaloneQuotaSources(selected, "http");
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
@@ -537,12 +542,15 @@ export function UsageLimitsSection({
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
         return (
-          <Fragment key={pool.driver}>
+          <Fragment key={pool.key}>
             <View className="gap-3">
               <View className="flex-row items-center gap-2 px-1">
-                <ProviderIcon provider={pool.driver} size={18} />
+                <ProviderIcon provider={pool.driver} quotaBrand={pool.brand} size={18} />
                 <Text className="text-base font-t3-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
+                  {pool.displayName ??
+                    quotaProviderBrand(pool.brand)?.label ??
+                    providerClients.get(pool.driver)?.label ??
+                    pool.driver}
                 </Text>
               </View>
               {windows.map((window) => {
@@ -638,11 +646,13 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
-  const accounts = collectLimitAccounts(selected);
-  const account = accounts.find((candidate) => candidate.key === accountKey);
-  const pool = collectLimitPools(accounts, now)
-    .find((candidate) => candidate.driver === account?.driver)
-    ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
+  const group = collectDashboardLimitPools(selected, now).find((candidate) =>
+    candidate.accounts.some((entry) => entry.key === accountKey),
+  );
+  const account = group?.accounts.find((candidate) => candidate.key === accountKey);
+  const pool = group?.windows.find(
+    (candidate) => candidate.id === windowId && candidate.kind === windowKind,
+  );
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
@@ -664,9 +674,14 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
           <>
             <View className="gap-2">
               <View className="flex-row items-center gap-2">
-                <ProviderIcon provider={account.driver} size={24} />
+                <ProviderIcon
+                  provider={account.driver}
+                  quotaBrand={quotaAccountBrand(account)}
+                  size={24}
+                />
                 <Text className="flex-1 text-xl font-t3-bold text-foreground">
                   {account.displayName ??
+                    quotaProviderBrand(quotaAccountBrand(account))?.label ??
                     providerClients.get(account.driver)?.label ??
                     account.driver}
                 </Text>

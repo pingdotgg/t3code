@@ -75,6 +75,7 @@ const WorkspaceConfig = Schema.Struct({
   overrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   patchedDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   allowBuilds: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  ignoredOptionalDependencies: Schema.optional(Schema.Array(Schema.String)),
 });
 type WorkspaceConfig = typeof WorkspaceConfig.Type;
 
@@ -100,6 +101,7 @@ const StageWorkspaceConfig = Schema.Struct({
     ),
   ),
   nodeLinker: Schema.optional(Schema.Literals(["hoisted"])),
+  ignoredOptionalDependencies: Schema.optional(Schema.Array(Schema.String)),
 });
 type StageWorkspaceConfig = typeof StageWorkspaceConfig.Type;
 
@@ -1589,6 +1591,7 @@ export function createStageWorkspaceConfig(input: {
   readonly platform: typeof BuildPlatform.Type;
   readonly arch: typeof BuildArch.Type;
   readonly allowBuilds?: Record<string, boolean>;
+  readonly ignoredOptionalDependencies?: readonly string[];
   readonly patchedDependencies?: Record<string, string>;
   readonly overrides?: Record<string, string>;
 }): StageWorkspaceConfig {
@@ -1610,6 +1613,9 @@ export function createStageWorkspaceConfig(input: {
 
   return {
     supportedArchitectures,
+    ...(input.ignoredOptionalDependencies?.length
+      ? { ignoredOptionalDependencies: input.ignoredOptionalDependencies }
+      : {}),
     ...(allowBuilds && Object.keys(allowBuilds).length > 0 ? { allowBuilds } : {}),
     ...(patchedDependencies && Object.keys(patchedDependencies).length > 0
       ? { patchedDependencies }
@@ -3155,6 +3161,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   readonly runtimeExternalDependencies: Record<string, string>;
   readonly fffNodeVersion: string;
   readonly allowBuilds: Record<string, boolean>;
+  readonly ignoredOptionalDependencies: readonly string[];
   readonly patchedDependencies: Record<string, string>;
   readonly overrides: Record<string, string>;
   readonly asarPath: string;
@@ -3192,6 +3199,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
       platform: "win",
       arch: input.arch,
       allowBuilds: input.allowBuilds,
+      ignoredOptionalDependencies: input.ignoredOptionalDependencies,
       patchedDependencies: sidecarPatchedDependencies,
       overrides: input.overrides,
     }),
@@ -4009,6 +4017,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     platform: options.platform,
     arch: options.arch,
     allowBuilds: workspaceAllowBuilds,
+    ignoredOptionalDependencies: workspaceConfig.ignoredOptionalDependencies ?? [],
     patchedDependencies: stagePatchedDependencies,
     overrides: resolvedOverrides,
   });
@@ -4044,6 +4053,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       runtimeExternalDependencies: resolvedServerRuntimeExternalDependencies,
       fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
       allowBuilds: workspaceAllowBuilds,
+      ignoredOptionalDependencies: workspaceConfig.ignoredOptionalDependencies ?? [],
       patchedDependencies: workspacePatchedDependencies,
       overrides: resolvedOverrides,
       asarPath: windowsServerAsarPath,

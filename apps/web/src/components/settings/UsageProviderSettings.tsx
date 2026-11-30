@@ -14,11 +14,13 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { sourceIdFromUrl } from "./AddUsageLimitSourceDialog.logic";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const CLI_PROXY_NAME = "CLI Proxy";
+const ANTIGRAVITY_CLI_NAME = "Antigravity CLI";
 
 export function UsageProviderSettings({
   environmentId,
@@ -36,6 +38,7 @@ export function UsageProviderSettings({
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
   const entries = Object.entries(sources);
+  const hasAntigravityCli = entries.some(([, source]) => source.kind === "antigravityCli");
 
   return (
     <>
@@ -43,7 +46,7 @@ export function UsageProviderSettings({
         {...searchableSetting("usage-providers")}
         headerAction={
           !readOnly ? (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button size="xs" variant="outline" onClick={() => setAdding("cliproxy")}>
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add hub</T>
@@ -52,6 +55,29 @@ export function UsageProviderSettings({
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add HTTP source</T>
               </Button>
+              {!hasAntigravityCli ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    updateSettings({
+                      usageLimitSources: {
+                        [sourceIdFromUrl("agy", sources, "antigravityCli")]: {
+                          kind: "antigravityCli",
+                          url: "agy",
+                          enabled: true,
+                          managementKey: "",
+                        },
+                      },
+                    })
+                  }
+                >
+                  <PlusIcon className="size-3" aria-hidden />
+                  <T>
+                    Add <Var>{ANTIGRAVITY_CLI_NAME}</Var>
+                  </T>
+                </Button>
+              ) : null}
             </div>
           ) : null
         }
@@ -60,8 +86,15 @@ export function UsageProviderSettings({
           <SettingsRow title={gt("No usage sources configured.")} />
         ) : (
           entries.map(([id, source]) => {
-            const kindLabel = source.kind === "http" ? gt("HTTP quota source") : CLI_PROXY_NAME;
-            const label = source.label?.trim() || source.url;
+            const cli = source.kind === "antigravityCli";
+            const kindLabel = cli
+              ? gt(
+                  "Uses the account signed in to the CLI on this host, not the Y3 Code provider sign-in.",
+                )
+              : source.kind === "http"
+                ? gt("HTTP quota source")
+                : CLI_PROXY_NAME;
+            const label = source.label?.trim() || (cli ? ANTIGRAVITY_CLI_NAME : source.url);
             return (
               <SettingsRow
                 key={id}
@@ -69,7 +102,7 @@ export function UsageProviderSettings({
                 description={
                   <span className="break-all">
                     {source.enabled ? kindLabel : gt("{name} · Disabled", { name: kindLabel })}
-                    {label !== source.url ? ` · ${source.url}` : ""}
+                    {!cli && label !== source.url ? ` · ${source.url}` : ""}
                   </span>
                 }
                 control={
