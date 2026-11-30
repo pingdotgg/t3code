@@ -162,13 +162,12 @@ export interface KinTeammate {
 /** What the Team list says beside someone who isn't simply here: quiet words, never a badge. */
 export type KinTeammateStatus = "Away" | "Invited" | "No access";
 
-/** "3 open, 1 late", "2 open" or "Nothing open". */
-const kinLoadLine = (load: { readonly open: number; readonly late: number }) =>
-  load.open === 0
-    ? "Nothing open"
-    : load.late === 0
-      ? `${load.open} open`
-      : `${load.open} open, ${load.late} late`;
+/** "3 open tasks, 1 late", "1 open task" or "Nothing open". */
+const kinLoadLine = (load: { readonly open: number; readonly late: number }) => {
+  if (load.open === 0) return "Nothing open";
+  const open = load.open === 1 ? "1 open task" : `${load.open} open tasks`;
+  return load.late === 0 ? open : `${open}, ${load.late} late`;
+};
 
 /**
  * Open-task counts come with the profiles, which avatars keep alive and only people changes move.
