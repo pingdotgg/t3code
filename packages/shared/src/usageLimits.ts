@@ -301,23 +301,19 @@ export function collectExternalUsageLinks(
   return [...links.values()];
 }
 
-function accountKey(
-  driver: ServerProvider["driver"],
-  email: string | undefined,
-  limits?: ServerProviderUsageLimits,
-): string | null {
-  const normalizedEmail = email?.trim().toLowerCase();
-  if (normalizedEmail) return `${driver}:${normalizedEmail}`;
-  return limits?.credentialFingerprint
-    ? `${driver}:credential:${limits.credentialFingerprint}`
-    : null;
-}
-
 interface AccountReport {
   readonly driver: ServerProvider["driver"];
   readonly email?: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly usageLimits?: ServerProviderUsageLimits | undefined;
+  readonly hubKey?: string;
+}
+
+function accountKey(report: AccountReport): string | null {
+  const normalizedEmail = report.email?.trim().toLowerCase();
+  if (normalizedEmail) return `${report.driver}:${normalizedEmail}`;
+  const fingerprint = report.usageLimits?.credentialFingerprint;
+  return fingerprint ? `${report.driver}:credential:${fingerprint}` : (report.hubKey ?? null);
 }
 
 const nativeReport = (provider: ServerProvider): AccountReport => ({
@@ -331,13 +327,13 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 function accountKeyResolver(reports: Iterable<AccountReport>) {
   const workspaces = new Map<string, Set<string>>();
   for (const report of reports) {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const key = accountKey(report);
     if (key && report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
     }
   }
   return (report: AccountReport): string | null => {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const key = accountKey(report);
     if (!key) return null;
     if (report.workspaceId) return `${key}:${report.workspaceId}`;
     const known = workspaces.get(key);
@@ -348,13 +344,26 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
 
 const hubAccountName = (account: { readonly id: string }) => account.id.replace(/\.json$/i, "");
 
+function hubReport(
+  environmentId: EnvironmentId,
+  source: UsageLimitSourceSnapshot,
+  account: UsageLimitSourceAccount,
+) {
+  return {
+    ...account,
+    hubKey: `${account.driver}:${hubIdentity(environmentId, source)}:${account.id}`,
+  };
+}
+
 function limitAccountKeyResolver(presentations: LimitPresentations) {
   return accountKeyResolver(
-    [...presentations.values()].flatMap((presentation) => [
+    [...presentations].flatMap(([environmentId, presentation]) => [
       ...(presentation.serverConfig?.providers ?? [])
         .filter((provider) => provider.enabled)
         .map(nativeReport),
-      ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => source.accounts),
+      ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
+        source.accounts.map((account) => hubReport(environmentId, source, account)),
+      ),
     ]),
   );
 }
@@ -365,14 +374,16 @@ const nativeRowKey = (
   provider: ServerProvider,
 ) => resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`;
 
-const hubRowKey = (
+function hubRowKey(
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId,
   source: UsageLimitSourceSnapshot,
   account: UsageLimitSourceAccount,
-) =>
-  resolveKey(account) ??
-  `${hubIdentity(environmentId, source)}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+) {
+  // A hub can omit the workspace when an optional probe fails.
+  const report = hubReport(environmentId, source, account);
+  return resolveKey(report) ?? report.hubKey;
+}
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnapshot): string {
@@ -534,7 +545,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-        merge(hubRowKey(resolveKey, environmentId, source, account), {
+        merge(resolved ?? hubRowKey(resolveKey, environmentId, source, account), {
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),

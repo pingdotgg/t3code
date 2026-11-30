@@ -994,6 +994,52 @@ describe("pools", () => {
     },
   );
 
+  it("joins a hub read without a workspace to the same account's only known workspace", () => {
+    const seat = { id: "claude-1", driver: claude };
+    const credits = { availableCount: 1, nextCreditId: "weekly-grant" };
+    const freshReadAt = "2026-09-03T11:30:00.000Z";
+    const collect = (secondWorkspace?: string) =>
+      collectLimitAccounts(
+        new Map(
+          [
+            {
+              ...seat,
+              workspaceId: "org-a",
+              usageLimits: { checkedAt, windows: [window], resetCredits: credits },
+            },
+            {
+              ...seat,
+              ...(secondWorkspace ? { workspaceId: secondWorkspace } : {}),
+              usageLimits: { checkedAt: freshReadAt, windows: [window] },
+            },
+          ].map((account, index) => [
+            EnvironmentId.make(`env-${index}`),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  { ...source, endpoint: "https://hub.test/usage", accounts: [account] },
+                ],
+              },
+            },
+          ]),
+        ),
+      );
+
+    expect(collect()).toMatchObject([
+      {
+        displayName: "claude-1",
+        limits: { checkedAt: freshReadAt, resetCredits: credits },
+        redeem: {
+          environmentId: "env-0",
+          input: { sourceId: "hub", accountId: "claude-1", creditId: "weekly-grant" },
+        },
+      },
+    ]);
+    expect(collect("org-b")).toHaveLength(2);
+  });
+
   it("keeps public keys apart for different logins in one hub file", () => {
     const hubAt = (id: string, email: string, usedPercent: number) => ({
       ...source,
