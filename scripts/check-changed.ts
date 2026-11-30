@@ -308,33 +308,35 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const lines = (...args: Array<string>) => gitLines(root, args);
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
-  // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
-  const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
-  const listFiles = Effect.all([changedFiles, untrackedFiles], { concurrency: 2 });
-
   // Ignored generated sources, declarations, env files, and install state affect check results.
   // Include them in the key, but skip large ignored folders that no check reads.
   // Recompute after a passing run so edits made during it are never cached as passing.
   const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
-  const inputKey = Effect.gen(function* () {
-    // Each git call waits on the filesystem, so they run side by side; hashing stays in order.
-    const [diff, ignored, [changed, untracked]] = yield* Effect.all(
-      [
-        git(root, [
-          "diff",
-          "--binary",
-          "--no-renames",
-          "--no-ext-diff",
-          "--no-textconv",
-          base,
-          "--",
-        ]),
-        ignoredCheckInputs(root),
-        listFiles,
-      ],
-      { concurrency: "unbounded" },
-    );
+  // Each git call waits on the filesystem, so they run side by side.
+  const readInputs = Effect.all(
+    {
+      // --no-renames lists a rename as its old and new path, as CI does.
+      changed: lines("diff", "--name-only", "--no-renames", base, "--"),
+      untracked: lines("ls-files", "--others", "--exclude-standard"),
+      diff: git(root, [
+        "diff",
+        "--binary",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        base,
+        "--",
+      ]),
+      ignored: ignoredCheckInputs(root),
+    },
+    { concurrency: "unbounded" },
+  );
+  const hashInputs = Effect.fnUntraced(function* ({
+    changed,
+    untracked,
+    diff,
+    ignored,
+  }: Effect.Success<typeof readInputs>) {
     const hash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
     hash.update(`${process.version}\0${base}\0${ci}\0`);
@@ -357,16 +359,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     return hash.digest("hex");
   });
-  const [[changed, untracked], key] = yield* Effect.all([listFiles, inputKey], {
-    concurrency: 2,
-  });
-  const files = [...new Set([...changed, ...untracked])].sort();
+  const inputKey = Effect.flatMap(readInputs, hashInputs);
 
+  const inputs = yield* readInputs;
+  const files = [...new Set([...inputs.changed, ...inputs.untracked])].sort();
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
     return true;
   }
   yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
+  const key = yield* hashInputs(inputs);
 
   const cachePath = inRoot("node_modules/.cache/check-changed.json");
   // A missing or unreadable cache is a miss, never a failure.
