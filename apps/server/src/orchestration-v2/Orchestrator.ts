@@ -10612,16 +10612,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .getThreadRecords(command.threadId, ["runs"], { runIds })
                 .pipe(mapDispatchError(command));
               const taskId = runs[0]?.delegatedTaskId;
-              if (
-                runs.length === runIds.length &&
+              return runs.length === runIds.length &&
                 runs.every(
                   (owner) =>
                     owner.providerInstanceId === run.providerInstanceId &&
                     owner.delegatedTaskId === taskId,
                 )
-              )
-                return taskId;
-              return undefined;
+                ? taskId
+                : undefined;
             }
             const records = yield* projectionStore
               .getThreadRecords(command.threadId, ["runs", "providerThreads"])
