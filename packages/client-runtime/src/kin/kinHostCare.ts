@@ -47,6 +47,8 @@ export const KIN_HOST_COPY = {
   noSpaceReading: "Kin couldn't read how much space is left.",
   low: "Low",
   out: "Full",
+  /** Under a low or full disk: what running out means. */
+  lowDetail: "Agents pause when the space runs out, until some is freed.",
   failing: "Failing",
   notSetUp:
     "Nightly backups aren't set up on this computer. Whoever set up Kin's computer can turn them on.",
@@ -195,8 +197,10 @@ export interface KinHostPageView {
     readonly canBackUp: boolean;
   } | null;
   readonly running: string;
+  /** "3 things waiting to run", while work is held; null when nothing waits. */
+  readonly waiting: string | null;
   readonly failing: ReadonlyArray<KinHostFailingView>;
-  /** Try again: whenever something waits on a cause. */
+  /** Try again, beside the work it runs: only while something waits. A trouble's card has its own. */
   readonly canRetry: boolean;
   readonly version: string;
   readonly restarted: string;
@@ -262,10 +266,11 @@ export function kinHostPageView(status: KinHostStatus, now: number): KinHostPage
             },
     running:
       agents.running === 0
-        ? "No turns running right now"
-        : `${plural(agents.running, "turn", "turns")} running now`,
+        ? "No agent is working right now"
+        : `Agents are working on ${plural(agents.running, "thing", "things")} now`,
+    waiting: agents.held === 0 ? null : `${plural(agents.held, "thing", "things")} waiting to run`,
     failing,
-    canRetry: failing.length > 0 || agents.held > 0,
+    canRetry: agents.held > 0,
     version: status.version,
     restarted: at(status.startedAt),
   };
@@ -306,4 +311,4 @@ export const kinBackUpLine = (result: KinHostBackUpResult) =>
 export const kinRetryLine = (result: KinHostRetryResult) =>
   result.requeued === 0
     ? "Nothing was waiting"
-    : `Trying ${plural(result.requeued, "held turn", "held turns")} again`;
+    : `Trying ${plural(result.requeued, "waiting thing", "waiting things")} again`;
