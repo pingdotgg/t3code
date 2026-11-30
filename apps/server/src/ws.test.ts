@@ -289,6 +289,34 @@ it.effect("resends the file manager a settings change picks", () =>
   }),
 );
 
+it.effect("keeps delivering live updates while a settings refresh hangs", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({
+        availableEditors: ["file-manager"],
+        shellRevealInFileManager: true,
+        shellRevealInFileManagerKind: "files",
+      }),
+      Stream.make(
+        settingsUpdated({ fileManagerCommand: "flea" }),
+        settingsUpdated({ fileManagerCommand: "nautilus" }),
+      ),
+      {
+        resolveAvailableEditors: () => Effect.succeed(["file-manager"]),
+        resolveFileManagerRevealKind: () => Effect.succeed("files"),
+        resolveFileManager: () => Effect.never,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+    ).pipe(Stream.take(2), Stream.runCollect);
+
+    assert.deepEqual(
+      Array.from(events).map((event) => event.type === "settingsUpdated" && event.payload.settings),
+      [{ fileManagerCommand: "flea" }, { fileManagerCommand: "nautilus" }],
+    );
+  }),
+);
+
 it.effect("resends a reveal kind and remote targets that outlast the snapshot timeout", () =>
   Effect.gen(function* () {
     const targets = [{ kind: "mdns" as const, host: "test.local" }];

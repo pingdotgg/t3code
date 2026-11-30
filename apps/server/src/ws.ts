@@ -28,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import type * as Cause from "effect/Cause";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -405,22 +406,6 @@ export const withLateConfigDiscovery = <E, R>(
       launcher.resolveFileManager(),
     ),
   );
-  type EditorsResolved = {
-    readonly type: "editorsResolved";
-    readonly editorConfig: Effect.Success<typeof resolveEditorConfigNow>;
-  };
-  const liveUpdatesWithEditors = liveUpdates.pipe(
-    Stream.flatMap((event): Stream.Stream<ServerConfigStreamEvent | EditorsResolved> =>
-      event.type === "settingsUpdated"
-        ? Stream.concat(
-            Stream.make<ReadonlyArray<ServerConfigStreamEvent | EditorsResolved>>(event),
-            Stream.fromEffect(resolveEditorConfigNow).pipe(
-              Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
-            ),
-          )
-        : Stream.make(event),
-    ),
-  );
 
   const lateRemoteOpenTargets = Stream.fromEffect(remoteOpenTargets.resolveTargets()).pipe(
     Stream.filter(
@@ -434,9 +419,29 @@ export const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
-  return Stream.merge(
-    liveUpdatesWithEditors,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      // Live events never wait on discovery. A refresh in flight absorbs later settings
+      // changes into one more refresh, which reads the latest settings.
+      const settingsChanged = yield* Queue.sliding<void, Cause.Done>(1);
+      const live = liveUpdates.pipe(
+        Stream.tap((event) =>
+          event.type === "settingsUpdated" ? Queue.offer(settingsChanged, undefined) : Effect.void,
+        ),
+        Stream.ensuring(Queue.end(settingsChanged)),
+      );
+      const settingsEditorConfig = Stream.fromQueue(settingsChanged).pipe(
+        Stream.mapEffect(() => resolveEditorConfigNow),
+        Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
+      );
+      return Stream.merge(
+        live,
+        Stream.merge(
+          settingsEditorConfig,
+          Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+        ),
+      );
+    }),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
