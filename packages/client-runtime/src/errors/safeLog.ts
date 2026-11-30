@@ -3,8 +3,7 @@ const SAFE_ERROR_LABEL =
 const SAFE_TRACE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const STACK_FRAME_LIMIT = 32;
 // Gecko/WebKit `name@location` frames; the location can contain `)`, so sanitize all of it.
-const NAMED_STACK_FRAME =
-  /^((?:[^@\s]*|(?:global|module|eval) code)@)((?:https?|file):\/\/\S+)(.*)$/;
+const NAMED_STACK_FRAME = /^([^@\s]*|(?:global|module|eval) code)@((?:https?|file):\/\/\S+)(.*)$/;
 
 export interface SafeErrorLogAttributes {
   readonly errorType: "error" | "array" | "null" | "object" | "primitive";
@@ -42,8 +41,8 @@ function sanitizeStackFrame(frame: string): string {
   if (!named) {
     return sanitizeStackUrls(frame);
   }
-  const [, prefix = "", location = "", rest = ""] = named;
-  return prefix + sanitizeStackUrl(location) + sanitizeStackUrls(rest);
+  const [, name = "", location = "", rest = ""] = named;
+  return `${sanitizeStackUrls(name)}@${sanitizeStackUrl(location)}${sanitizeStackUrls(rest)}`;
 }
 
 function readSafeStack(error: Error): string | undefined {

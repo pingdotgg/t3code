@@ -75,6 +75,15 @@ describe("safeErrorLogAttributes", () => {
     );
   });
 
+  it("redacts URLs in the function name of Gecko and WebKit frames", () => {
+    const error = new Error("boom");
+    error.stack = "https://example.com/fn?token=secret@https://example.com/app.js:1:1";
+
+    expect(safeErrorLogAttributes(error).stack).toBe(
+      "https://example.com/fn@https://example.com/app.js:1:1",
+    );
+  });
+
   it("does not trust arbitrary object messages or tags", () => {
     const attributes = safeErrorLogAttributes({
       _tag: "payload-secret-sentinel",
