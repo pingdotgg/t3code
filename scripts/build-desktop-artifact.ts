@@ -968,6 +968,8 @@ interface StagePackageJson {
   readonly version: string;
   readonly buildVersion: string;
   readonly t3codeCommitHash: string;
+  readonly t3codeLiveBuildSource?: string;
+  readonly t3codeLiveBuildShellId?: string;
   readonly t3codeWebAuthn?: MacWebAuthnEntitlements;
   readonly private: true;
   readonly packageManager: string;
@@ -3743,6 +3745,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
   const iconAssets = resolveDesktopBuildIconAssets(appVersion);
   const commitHash = yield* resolveGitCommitHash(repoRoot);
+  // For an app built to run on this machine: it can rebuild itself from this checkout.
+  const liveBuild = yield* Config.Boolean("T3CODE_DESKTOP_LIVE_BUILD").pipe(
+    Config.withDefault(false),
+  );
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
     prefix: `t3code-desktop-${options.platform}-stage-`,
@@ -3970,6 +3976,11 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
+    // Read by apps/desktop/src/liveBuild/DesktopLiveBuild.ts. The id is new for every packaging,
+    // so a reinstalled app starts from its own bundle and not a build staged by the last install.
+    ...(liveBuild
+      ? { t3codeLiveBuildSource: repoRoot, t3codeLiveBuildShellId: NodeCrypto.randomUUID() }
+      : {}),
     // Read by apps/desktop/src/preview/Passkeys.ts; must match the signed entitlements.
     ...(macWebAuthn ? { t3codeWebAuthn: macWebAuthn } : {}),
     private: true,

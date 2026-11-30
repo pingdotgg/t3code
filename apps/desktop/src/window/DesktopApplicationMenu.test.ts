@@ -6,7 +6,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import type { DesktopUpdateCheckResult, DesktopUpdateState } from "@t3tools/contracts";
+import type {
+  DesktopLiveBuildState,
+  DesktopUpdateCheckResult,
+  DesktopUpdateState,
+} from "@t3tools/contracts";
 import * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
@@ -20,6 +24,7 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as DesktopApplicationMenu from "./DesktopApplicationMenu.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopLiveBuildUpgrade from "../liveBuild/DesktopLiveBuildUpgrade.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
@@ -62,6 +67,7 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
+  readonly liveBuild?: Partial<DesktopLiveBuildUpgrade.DesktopLiveBuildUpgrade["Service"]>;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
 }
 
@@ -148,6 +154,7 @@ const configureMenu = (
         ),
         Layer.provideMerge(layerDesktopWindow(selectedAction)),
         Layer.provideMerge(layerDesktopUpdates(services)),
+        Layer.provideMerge(DesktopLiveBuildUpgrade.layerTest(services.liveBuild)),
         Layer.provideMerge(layerElectronDialog(services)),
         Layer.provideMerge(layerElectronApp),
         Layer.provideMerge(
@@ -414,6 +421,66 @@ describe("DesktopApplicationMenu", () => {
         downloadPercent: 100,
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
+    }),
+  );
+
+  it.effect("offers the upgrade from source only in an app that can rebuild itself", () =>
+    Effect.gen(function* () {
+      const appMenuItems = (template: readonly Electron.MenuItemConstructorOptions[]) =>
+        Array.isArray(template[0]?.submenu) ? template[0].submenu : [];
+      const plainTemplate = yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+      yield* configureMenu(yield* Deferred.make<string>(), plainTemplate, { platform: "darwin" });
+      assert.isUndefined(
+        appMenuItems(yield* Deferred.await(plainTemplate)).find(
+          (item) => item.label === "Upgrade from Source",
+        ),
+      );
+
+      const state: DesktopLiveBuildState = {
+        available: true,
+        sourceRoot: "/source",
+        status: "restart-required",
+        active: null,
+        pending: null,
+        shellOutdated: false,
+        message: null,
+      };
+      const requests: string[] = [];
+      const shownMessageBox = yield* Deferred.make<Electron.MessageBoxOptions>();
+      const template = yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+      yield* configureMenu(
+        yield* Deferred.make<string>(),
+        template,
+        { platform: "darwin" },
+        {
+          liveBuild: {
+            getState: Effect.succeed(state),
+            upgrade: Effect.sync(() => {
+              requests.push("upgrade");
+              return { outcome: "restart-required", state };
+            }),
+            restart: Effect.sync(() => {
+              requests.push("restart");
+              return { outcome: "applied", state };
+            }),
+          },
+          shownMessageBox,
+        },
+      );
+      const items = appMenuItems(yield* Deferred.await(template));
+      assert.isDefined(items.find((item) => item.label === "Use Bundled Version"));
+      const upgrade = items.find((item) => item.label === "Upgrade from Source");
+      if (typeof upgrade?.click !== "function") {
+        throw new Error("Expected Upgrade from Source menu item to have a click handler.");
+      }
+
+      // Every stub completes synchronously, so the menu action has finished when click returns.
+      upgrade.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
+
+      // The dialog stub answers "Later", so the backend and its running tasks are left alone.
+      const dialog = yield* Deferred.await(shownMessageBox);
+      assert.deepEqual(dialog.buttons, ["Restart Backend", "Later"]);
+      assert.deepEqual(requests, ["upgrade"]);
     }),
   );
 
