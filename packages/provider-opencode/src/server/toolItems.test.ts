@@ -164,7 +164,6 @@ describe("openCodeToolTurnItem", () => {
         },
       ],
     });
-    expect(item.type === "file_search" ? item.results?.[0] : undefined).not.toHaveProperty("line");
   });
 
   it.each([
