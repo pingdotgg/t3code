@@ -496,12 +496,11 @@ export function routesAfterRemoving(
   if (removed === undefined) return routes;
   return routes.filter((route) => {
     if (route === removed) return false;
+    if (!isLearned(route)) return true;
     if (isRelayLearnedRoute(route)) {
       return removed.target._tag !== "RelayConnectionTarget";
     }
-    return (
-      !isLearned(route) || credentialConnectionId(connectionRouteId(route.target)) !== removedId
-    );
+    return credentialConnectionId(connectionRouteId(route.target)) !== removedId;
   });
 }
 
