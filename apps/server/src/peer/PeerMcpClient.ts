@@ -112,6 +112,12 @@ export const transportFailure = {
     ),
 };
 
+/** The handshake's own transport failure, kept apart from one after the tool request left. */
+class PeerSessionNotStarted extends Schema.TaggedError<PeerSessionNotStarted>()(
+  "PeerSessionNotStarted",
+  { cause: Schema.Defect() },
+) {}
+
 /** A peer link problem, as the agent that asked hears it. */
 const fromLinkError = (error: PeerLinkError) =>
   error.reason === "unreachable"
@@ -232,8 +238,8 @@ const make = Effect.gen(function* () {
       effect.pipe(
         Effect.timeout(PeerLinks.probeTimeout(url)),
         Effect.catchTags({
-          HttpClientError: () => Effect.fail(transportFailure.sessionNotStarted),
-          TimeoutError: () => Effect.fail(transportFailure.sessionNotStarted),
+          HttpClientError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
+          TimeoutError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
         }),
       ),
   );
@@ -364,6 +370,7 @@ const make = Effect.gen(function* () {
           // "did not answer" would only outlast the peer waking up.
           lostTransports.has(error) ||
           error._tag === "HttpClientError" ||
+          error._tag === "PeerSessionNotStarted" ||
           (error._tag === "PeerLinkError" && error.reason === "unreachable")
             ? Effect.void
             : links.recordOutcome(input.environmentId, { error: error.message }),
@@ -372,6 +379,7 @@ const make = Effect.gen(function* () {
         Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
         Effect.catchTags({
           PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
+          PeerSessionNotStarted: () => Effect.fail(transportFailure.sessionNotStarted),
           // Past the handshake, so the tool request left before the transport dropped.
           HttpClientError: () => Effect.fail(transportFailure.replyLost),
         }),

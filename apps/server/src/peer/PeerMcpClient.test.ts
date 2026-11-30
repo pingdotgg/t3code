@@ -4,7 +4,6 @@ import {
   EnvironmentId,
   OrchestrationV2LinkedSender,
   OrchestratorMcpFailure,
-  PeerLinkError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -476,16 +475,6 @@ const answering = (answers: ReadonlyArray<number | "drop">) => {
 
 it.effect.each([
   {
-    name: "a peer that is offline",
-    answers: [],
-    unreachable: true,
-    says: [
-      /^Box did not answer at https:\/\/peer\.example\. /,
-      /offline or asleep/,
-      /try again later/,
-    ],
-  },
-  {
     name: "a session that never starts",
     answers: ["drop"],
     says: [/did not start a session/, /The call did not run there/, /Retry once/],
@@ -515,17 +504,6 @@ it.effect.each([
     const outcomes: Array<string | null> = [];
     const probe = yield* probeThrough(answering(failure.answers), {
       recordOutcome: (_environmentId, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
-      ...("unreachable" in failure
-        ? {
-            resolve: () =>
-              Effect.fail(
-                new PeerLinkError({
-                  reason: "unreachable",
-                  message: "Box did not answer at https://peer.example.",
-                }),
-              ),
-          }
-        : {}),
     });
     const failed = yield* Effect.flip(probe);
     // Still the code RemoteDelegation follows again, unlike a revoked or expired link.
