@@ -7,6 +7,8 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+export const KIN_RETIRED_APPROVAL_NOTICE = "Approvals were removed from Kin.";
+
 /** What a chat message's approval widget says: which action, and where it stood when drawn. */
 export interface KinApprovalWidgetView {
   readonly actionId: KinActionId;

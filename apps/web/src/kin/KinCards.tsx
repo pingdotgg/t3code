@@ -82,6 +82,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinDeferralPresentation";
 import {
   KIN_APPROVAL_STATE_TEXT,
+  KIN_RETIRED_APPROVAL_NOTICE,
   type KinApprovalWidgetView,
 } from "@t3tools/client-runtime/kin/kinApprovalPresentation";
 import {
@@ -1746,7 +1747,7 @@ function KinApprovalCard(props: { readonly approval: KinApprovalWidgetView }) {
   return (
     <CardFrame
       eyebrow="Approval"
-      label={open ? "Approval. Approvals were removed from Kin." : `Approval. ${status ?? ""}`}
+      label={open ? `Approval. ${KIN_RETIRED_APPROVAL_NOTICE}` : `Approval. ${status ?? ""}`}
     >
       {open ? <ApproveOnPhone /> : <p className="text-xs text-muted-foreground">{status}</p>}
     </CardFrame>

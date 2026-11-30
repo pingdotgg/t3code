@@ -1,3 +1,5 @@
+import { KIN_RETIRED_APPROVAL_NOTICE } from "@t3tools/client-runtime/kin/kinApprovalPresentation";
+
 import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -9,7 +11,7 @@ export function KinApprovalCard() {
         Approval
       </Text>
       <Text textRole="footnote" className="text-foreground-muted">
-        Approvals were removed from Kin.
+        {KIN_RETIRED_APPROVAL_NOTICE}
       </Text>
     </View>
   );

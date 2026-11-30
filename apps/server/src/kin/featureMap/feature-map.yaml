@@ -280,29 +280,6 @@ features:
       - apps/server/src/kin/triggers/KinTriggerScheduler.test.ts
       - apps/server/src/kin/contract/scheduledTask.kin-contract.test.ts
 
-  - id: approvals
-    name: Approve what an agent wants to do
-    tab: chats
-    web: [home, section:Waiting on you, chat, card:Approval]
-    phone: [tab:chats, KinWaiting, card:Approval]
-    roles: { owner: both, co_owner: both, lead: none, member: none }
-    note: >-
-      Waiting on you lists each approval on both; the phone shows the card right there, the web
-      opens the chat it is in.
-    proof:
-      - apps/server/src/kin/approvals/PendingActions.test.ts
-      - apps/server/src/kin/approvals/ActionExecutor.test.ts
-      - apps/server/src/kin/chat/approvalCards.test.ts
-      - packages/client-runtime/src/kin/kinInboxModel.test.ts
-
-  - id: approval-phones
-    name: The phones that approve with Face ID
-    tab: settings
-    web: [settings, section:Approvals]
-    phone: [SettingsKin, KinThisPhone, KinApprovals]
-    roles: { owner: both, co_owner: both, lead: none, member: none }
-    proof: [packages/client-runtime/src/kin/kinApprovalPresentation.test.ts]
-
   - id: send-mail
     name: Send or reply to mail, confirmed on a card
     tab: chats
@@ -1935,10 +1912,11 @@ features:
 
 unlisted:
   "tool:kin_place": Reads paths across this whole map, not one feature in it.
+  "phone:KinCompanyChats": Landing for a retired approval notification; opens Chats for that company.
   "phone:KinBillsAdd": Where a photo or PDF shared into Kin lands; it opens the chat bills are added in at once.
   "web:team": Old address; opens the Settings modal on Team.
   "web:memory": Old address; opens the Settings modal on Memory.
-  "web:settings/approvals": The app's old address; opens Kin's Settings → Approvals.
+  # /settings/approvals is only a compatibility redirect to Kin Settings.
   "web:settings/company": The app's old address; opens Kin's Settings → Company details.
   "web:settings/check-ins": The app's old address; opens Kin's Settings → Check-ins.
   "web:settings/kin-connections": The app's old address; opens Kin's Settings → Connections.
@@ -1955,12 +1933,20 @@ unlisted:
   "rpc:kin.lead.access.list": Served; no client shows an agent's access grants yet.
   "rpc:kin.lead.access.grant": Served; no client grants an agent access yet.
   "rpc:kin.lead.access.revoke": Served; no client revokes an agent's access yet.
-  "rpc:kin.approvals.list": Deprecated; always answers unavailable, and no client ever called it (clients read approvals one at a time, kin.approvals.get). Kept until no supported build predates its deprecation.
+  "rpc:kin.approvals.list": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.get": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.challenge": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.submitGrant": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.reject": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.keyChallenge": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.registerKey": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.revokeKey": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
+  "rpc:kin.approvals.listKeys": Retired; returns empty keys and activity to an old phone during the same compatibility window.
   "rpc:kin.audit.list": Served; no client shows the audit log yet.
   "rpc:kin.audit.verify": Served; no client checks the audit log yet.
   "rpc:kin.levels.get": Served; no client shows levels yet.
   "rpc:kin.levels.lower": Served; no client changes levels yet.
-  "rpc:kin.levels.raise": Served; no client changes levels yet.
+  "rpc:kin.levels.raise": Retired; answers no-longer-available until no session seen in 30 days runs a build older than the first build without approvals.
   "rpc:kin.docs.clearRecipeLabel": Served; no client clears a recipe's label yet.
   "rpc:kin.work.statementPasswords": Served; no client manages statement passwords yet.
   "rpc:kin.work.statementForgetAccount": Served; no client forgets a statement account yet.
