@@ -6867,6 +6867,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const clearWakeReports = (nativeThreadId: string) =>
           takeWakeReports(nativeThreadId).pipe(Effect.asVoid);
         // Empty roster levels can precede notifications; retain tasks for wake attribution.
+        const opaqueTaskKey = (nativeThreadId: string, taskId: string) =>
+          `${nativeThreadId.length}:${nativeThreadId}${taskId}`;
         const lastKnownOpaqueTasks = yield* Ref.make(
           new Map<string, OrchestrationV2PendingBackgroundTask>(),
         );
@@ -7028,7 +7030,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
         ): Effect.fn.Return<WakeReport> {
-          const key = JSON.stringify([nativeThreadId, message.task_id]);
+          const key = opaqueTaskKey(nativeThreadId, message.task_id);
           const task =
             rosterForNativeThread(
               yield* Ref.get(pendingBackgroundTasksByNativeThread),
@@ -7650,7 +7652,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             : Ref.update(lastKnownOpaqueTasks, (current) => {
                 const updated = new Map(current);
                 for (const task of tasks) {
-                  updated.set(JSON.stringify([nativeThreadId, task.taskId]), task);
+                  updated.set(opaqueTaskKey(nativeThreadId, task.taskId), task);
                 }
                 for (const oldest of updated.keys()) {
                   if (updated.size <= 64) break;
