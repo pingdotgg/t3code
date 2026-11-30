@@ -379,32 +379,18 @@ export const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
 ) => {
-  const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
-    Stream.filter(
-      (editors) =>
-        editors.join() !== config.availableEditors.join() ||
-        (editors.includes("file-manager") && config.shellRevealInFileManagerKind === undefined),
-    ),
-    // Unbounded, unlike the snapshot: this exists to deliver a probe that
-    // outlasts the snapshot's timeout.
-    Stream.mapEffect((editors) =>
-      resolveEditorConfig(
-        editors,
-        launcher.resolveFileManagerRevealKind(),
-        launcher.resolveFileManager(),
-      ),
-    ),
-    Stream.filter((editorConfig) => !sameEditorConfig(editorConfig, config)),
-    Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
-  );
-
-  // The file manager setting changes which app opens folders, and whether one can.
   const resolveEditorConfigNow = Effect.flatMap(launcher.resolveAvailableEditors(), (editors) =>
     resolveEditorConfig(
       editors,
       launcher.resolveFileManagerRevealKind(),
       launcher.resolveFileManager(),
     ),
+  );
+  // Unbounded, unlike the snapshot: this exists to deliver probes that outlast the snapshot's
+  // timeouts, including one that timed out alone while the editor list made it.
+  const lateEditorConfig = Stream.fromEffect(resolveEditorConfigNow).pipe(
+    Stream.filter((editorConfig) => !sameEditorConfig(editorConfig, config)),
+    Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
   );
 
   const lateRemoteOpenTargets = Stream.fromEffect(remoteOpenTargets.resolveTargets()).pipe(

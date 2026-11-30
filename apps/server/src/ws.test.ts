@@ -289,6 +289,33 @@ it.effect("resends the file manager a settings change picks", () =>
   }),
 );
 
+it.effect("resends a file manager that timed out alone in the snapshot", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({
+        availableEditors: ["file-manager"],
+        shellRevealInFileManager: true,
+        shellRevealInFileManagerKind: "files",
+      }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed(["file-manager"]),
+        resolveFileManagerRevealKind: () => Effect.succeed("files"),
+        resolveFileManager: () => Effect.succeed({ name: "flea", source: "compositor" as const }),
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+    ).pipe(Stream.runCollect);
+
+    const [late] = Array.from(events);
+    assert.equal(events.length, 1);
+    assert.equal(late?.type, "snapshot");
+    if (late?.type === "snapshot") {
+      assert.deepEqual(late.config.fileManager, { name: "flea", source: "compositor" });
+    }
+  }),
+);
+
 it.effect("keeps delivering live updates while a settings refresh hangs", () =>
   Effect.gen(function* () {
     const events = yield* withLateConfigDiscovery(
