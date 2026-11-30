@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2SearchThreadInput,
@@ -6953,6 +6954,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? Effect.succeed(null)
             : decodeTurnItemPayload(rows[0].payload_json),
         ),
+        Effect.flatMap((item) => {
+          if (item?.type !== "notification" || item.detail?.trim() || item.runId === null) {
+            return Effect.succeed(item);
+          }
+          const prefix = truncatedCommandNotificationPrefix(item);
+          if (prefix === undefined) return Effect.succeed(item);
+          // The legacy notice has no command ID. A unique prefix within the same run is enough.
+          return sql<{ command: string }>`
+            SELECT DISTINCT trim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}) AS command
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND run_id = ${item.runId}
+              AND ordinal < ${item.ordinal} AND type = 'command_execution'
+              AND provider_thread_id IS ${item.providerThreadId}
+              AND substr(ltrim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}), 1, length(${prefix})) = ${prefix}
+            LIMIT 2
+          `.pipe(
+            Effect.map((commands) =>
+              commands.length === 1 ? { ...item, detail: commands[0]!.command } : item,
+            ),
+          );
+        }),
         Effect.mapError(controlReadError(threadId)),
       );
 
