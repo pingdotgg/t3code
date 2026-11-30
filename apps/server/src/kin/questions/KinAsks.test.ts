@@ -395,6 +395,45 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "an answer that arrives while the asker's agent is at its turn limit is kept, and wakes it once when it can run",
+  () =>
+    Effect.gen(function* () {
+      const { open, chat, queue, sql } = yield* seed();
+      const result = yield* open();
+      const { widget, chatId } = yield* chat.readAsk([zoya], result.askId);
+      // Zoya answers while the asking turn still runs: Finance can't take another turn yet.
+      yield* chat.act([zoya], tap(widget));
+      const outcome = sql<{ state: string; wakeupId: string | null }>`SELECT state,
+          wakeup_id AS "wakeupId" FROM kin_events
+        WHERE org_id = ${orgId} AND dedupe_key = ${`ask:${result.askId}:answered`}`;
+      assert.deepStrictEqual(yield* outcome, [{ state: "queued", wakeupId: null }]);
+      assert.isEmpty(
+        yield* queue
+          .steer({ orgId, agentId, wakeupId })
+          .pipe(Effect.map((events) => events.filter((one) => one.dedupeKey !== null))),
+      );
+      // Kept, it wakes Finance once the turn ends, in the card's chat, and only once.
+      yield* queue.finish({ orgId, wakeupId, status: "completed" });
+      const [ready] = yield* queue.readyLeads(orgId);
+      yield* TestClock.setTime(ready!.readyAt);
+      const woke = KinWakeupId.make("after-the-limit");
+      const claimed = yield* queue
+        .claim({ orgId, agentId, wakeupId: woke, model: "test" })
+        .pipe(Effect.scoped);
+      assert.deepStrictEqual(
+        claimed.map((one) => [one.dedupeKey, one._tag === "deferral.due" ? one.chatId : null]),
+        [[`ask:${result.askId}:answered`, chatId]],
+      );
+      yield* queue.finish({ orgId, wakeupId: woke, status: "completed" });
+      assert.deepStrictEqual(
+        (yield* outcome).map((one) => one.state),
+        ["done"],
+      );
+      assert.isEmpty(yield* queue.readyLeads(orgId));
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect("refuses an agent turn after it reads outside text, even on a retry", () =>
   Effect.gen(function* () {
     const { open, sql, asks } = yield* seed();
