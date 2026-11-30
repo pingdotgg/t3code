@@ -583,18 +583,18 @@ const processIsAlive: ProcessLivenessProbe = (pid) => chromiumProcessIsAlive(pid
 
 export const chromiumSingletonLockIsHeld = Effect.fnUntraced(function* (
   target: string,
-  currentHost: string,
   isProcessAlive: ProcessLivenessProbe,
 ) {
   const separator = target.lastIndexOf("-");
   if (separator <= 0) return true;
-  const host = target.slice(0, separator);
+  // The host segment can be stale after a machine rename or come from a shared
+  // home, so it is not proof that a browser is running here. The recorded PID is
+  // the liveness signal: a dead PID means the lock is stale and must not block
+  // cookie import, while a live PID still fails closed.
   const pidText = target.slice(separator + 1);
   if (!/^\d+$/.test(pidText)) return true;
   const pid = Number(pidText);
   if (!Number.isSafeInteger(pid) || pid <= 0) return true;
-  // Foreign-host PIDs may come from a shared home; never declare them stale here.
-  if (host !== currentHost) return true;
   return yield* isProcessAlive(pid);
 });
 
@@ -739,10 +739,9 @@ export const isSourceRunning = Effect.fn("BrowserImportSources.isSourceRunning")
     if (context.platform === "win32") {
       return yield* windowsChromiumCookiesAreHeld(definition, context);
     }
-    const currentHost = yield* HostProcess.Hostname;
     const lock = context.path.join(root, "SingletonLock");
     return yield* fileSystem.readLink(lock).pipe(
-      Effect.flatMap((target) => chromiumSingletonLockIsHeld(target, currentHost, processIsAlive)),
+      Effect.flatMap((target) => chromiumSingletonLockIsHeld(target, processIsAlive)),
       Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
     );
   }

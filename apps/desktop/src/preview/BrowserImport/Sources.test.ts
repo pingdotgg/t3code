@@ -131,10 +131,10 @@ describe("isSourceRunning", () => {
 });
 
 describe("chromiumSingletonLockIsHeld", () => {
-  it.effect("ignores a positively dead PID on the current host", () =>
+  it.effect("ignores a dead PID even when the lock's host no longer matches", () =>
     Effect.gen(function* () {
       const checked: number[] = [];
-      const held = yield* chromiumSingletonLockIsHeld("current-host-4321", "current-host", (pid) =>
+      const held = yield* chromiumSingletonLockIsHeld("old-host-4321", (pid) =>
         Effect.sync(() => {
           checked.push(pid);
           return false;
@@ -145,7 +145,16 @@ describe("chromiumSingletonLockIsHeld", () => {
     }),
   );
 
-  it.effect("keeps foreign-host and malformed targets without probing a PID", () =>
+  it.effect("keeps a lock whose recorded PID is alive", () =>
+    Effect.gen(function* () {
+      const held = yield* chromiumSingletonLockIsHeld("old-host-4321", () =>
+        Effect.succeed(true),
+      );
+      assert.isTrue(held);
+    }),
+  );
+
+  it.effect("keeps malformed targets without probing a PID", () =>
     Effect.gen(function* () {
       let probes = 0;
       const probe = (_pid: number) =>
@@ -153,11 +162,8 @@ describe("chromiumSingletonLockIsHeld", () => {
           probes += 1;
           return false;
         });
-      assert.isTrue(yield* chromiumSingletonLockIsHeld("another-host-4321", "current-host", probe));
-      assert.isTrue(
-        yield* chromiumSingletonLockIsHeld("current-host-no-pid", "current-host", probe),
-      );
-      assert.isTrue(yield* chromiumSingletonLockIsHeld("current-host-0", "current-host", probe));
+      assert.isTrue(yield* chromiumSingletonLockIsHeld("current-host-no-pid", probe));
+      assert.isTrue(yield* chromiumSingletonLockIsHeld("current-host-0", probe));
       assert.strictEqual(probes, 0);
     }),
   );
