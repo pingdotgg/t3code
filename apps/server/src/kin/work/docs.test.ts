@@ -3282,7 +3282,7 @@ it.effect(
       );
       assert.strictEqual(
         "message" in companyRefusal ? companyRefusal.message : "",
-        "Nothing was written: a company doc is the owner's. Make it the client's or deal's doc instead (leave out company), with draft; its card has Send to Owner for them to tap.",
+        "Nothing was written: a company doc is the owner's. Make it the client's or deal's doc instead (leave out company), with draft; its card has Send to Owner for the person in this chat to tap.",
       );
       const retried = yield* LeadDocs.create(scopeOf(lead), { ...companyDraft, project: "P-9" });
       assert.deepInclude(retried, { changed: true });

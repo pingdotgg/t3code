@@ -2216,7 +2216,7 @@ export const postedResult = (
             : sent.asOwner
               ? "Posted on the PR as the owner: Kin's GitHub App can't write there. Tell the owner in one line with the link, and that it went out as them."
               : "Posted on the PR. Tell the owner in one line with the link.") +
-      (checks === undefined || review === "outside"
+      (checks === undefined || review === "outside" || review === "kins"
         ? ""
         : ` Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`),
   };

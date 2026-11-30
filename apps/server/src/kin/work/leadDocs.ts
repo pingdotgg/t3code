@@ -601,7 +601,7 @@ const draftUp = Effect.fn("KinDocTools.draftUp")(function* (
     reason: refused.reason,
     message:
       companyDraft && refused === TEAM_REFUSED
-        ? `Nothing was written: a company doc is the owner's. Make it the client's or deal's doc instead (leave out company), with draft; its card has Send to ${owner} for them to tap.`
+        ? `Nothing was written: a company doc is the owner's. Make it the client's or deal's doc instead (leave out company), with draft; its card has Send to ${owner} for the person in this chat to tap.`
         : `${refused.message} ${draftUpLine(owner, names.asker)}`,
   });
 });
