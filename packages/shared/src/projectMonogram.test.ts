@@ -11,6 +11,10 @@ describe("projectMonogram", () => {
     expect(projectMonogram("Café Ünïcode")).toBe("CÜ");
   });
 
+  it("keeps the second initial when the first uppercases to several letters", () => {
+    expect(projectMonogram("ß2")).toBe("S2");
+  });
+
   it("uses one character for CJK names", () => {
     expect(projectMonogram("健康顾问")).toBe("健");
     expect(projectMonogram("定时任务与编排")).toBe("定");
@@ -26,6 +30,22 @@ describe("projectMonogram", () => {
     expect(projectMonogram("v\u0301elo")).toBe("V\u0301O");
     expect(projectMonogram("สวัสดี")).toBe("สดี");
     expect(projectMonogram("ǰava")).toBe("J\u030CA");
+    expect(projectMonogram("क्षेत्र योजना")).toBe("क्षेयो");
+    expect(projectMonogram("क्\u200Dषेत्र योजना")).toBe("क्\u200Dषेयो");
+    expect(projectMonogram("वाक्X")).toBe("वाX");
+    expect(projectMonogram("वाक्\u200DAPI2")).toBe("वाA");
+  });
+
+  it("keeps conjuncts intact in other Brahmic scripts", () => {
+    expect(projectMonogram("ক্ষমা")).toBe("ক্ষমা");
+    expect(projectMonogram("ਪ੍ਰੀਤ")).toBe("ਪ੍ਰੀਤ");
+    expect(projectMonogram("ક્ષમા")).toBe("ક્ષમા");
+    expect(projectMonogram("କ୍ଷମା")).toBe("କ୍ଷମା");
+    expect(projectMonogram("క్షమ")).toBe("క్షమ");
+    expect(projectMonogram("ಕ್ಷಮೆ")).toBe("ಕ್ಷಮೆ");
+    expect(projectMonogram("ক্\u200Dষমা দল")).toBe("ক্\u200Dষদ");
+    expect(projectMonogram("क्\u200Dবাংলা দল")).toBe("क्দ");
+    expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
   });
 
   it("normalizes width and keeps supplementary ideographs whole", () => {
