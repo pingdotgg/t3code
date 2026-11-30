@@ -12463,8 +12463,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 });
 
-it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("workflow restart deadlines", (it) => {
-  it.effect.each(["pending", "published"] as const)(
+it.layer(
+  Layer.fresh(Layer.mergeAll(layerSharedApplicationDataPlaneTest, ThreadCommandExecutor.layer)),
+)("workflow restart deadlines", (it) => {
+  it.effect.each(["pending", "published", "failed before retry"] as const)(
     "enforces a local workflow deadline when the restart is %s",
     (restart) =>
       Effect.gen(function* () {
@@ -12542,51 +12544,150 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("workflow restart dea
           dispatchMode: { type: "start_immediately" },
           restartContinuationOfRunId: source.id,
         });
-        if (restart !== "pending") {
+        if (restart === "published") {
           yield* publish;
           const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
           assert.equal(continuation.status, "starting");
         }
 
-        // The deadline has already passed. Keep the final read on a live clock so it can
-        // expire even if the interrupt's database reads finish after the test starts waiting.
-        const deadline = yield* TestClock.withLive(DateTime.now);
-        const outcome = yield* settleTurn({
-          agent: {
-            step: "write",
-            turn: { threadId, turnId: source.id },
-            startedAt: DateTime.toEpochMillis(deadline) - 60_000,
-            timeoutMs: 60_000,
-            owesOutput: false,
-            onFailure: "pause",
-          },
-        }).pipe(
-          Effect.provide(
-            WorkflowAgentThreads.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-                  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
-                  Layer.mock(PeerLinks.PeerLinks)({}),
-                  Layer.mock(PeerMcpClient.PeerMcpClient)({}),
-                  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-                  Layer.mock(ServerEnvironment.ServerEnvironment)({
-                    getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-deadline")),
-                  }),
-                  Layer.succeed(WorkflowForge, unavailableForge),
-                  NodeCrypto.layer,
-                  ServerSettings.layerTest(),
+        const settle = Effect.gen(function* () {
+          // The deadline has already passed. Keep the final read on a live clock so it can
+          // expire even if the interrupt's database reads finish after the test starts waiting.
+          const deadline = yield* TestClock.withLive(DateTime.now);
+          return yield* settleTurn({
+            agent: {
+              step: "write",
+              turn: { threadId, turnId: source.id },
+              startedAt: DateTime.toEpochMillis(deadline) - 60_000,
+              timeoutMs: 60_000,
+              owesOutput: false,
+              onFailure: "pause",
+            },
+          }).pipe(
+            Effect.provide(
+              WorkflowAgentThreads.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+                    Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+                    Layer.mock(PeerLinks.PeerLinks)({}),
+                    Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+                    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+                    Layer.mock(ServerEnvironment.ServerEnvironment)({
+                      getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-deadline")),
+                    }),
+                    Layer.succeed(WorkflowForge, unavailableForge),
+                    NodeCrypto.layer,
+                    ServerSettings.layerTest(),
+                  ),
                 ),
               ),
             ),
-          ),
-          TestClock.withLive,
-        );
+            TestClock.withLive,
+          );
+        });
+        const outcome =
+          restart === "failed before retry"
+            ? yield* Effect.gen(function* () {
+                yield* publish;
+                const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+                assert.isNotNull(continuation.rootNodeId);
+                const queued = yield* orchestrator.dispatch({
+                  type: "message.dispatch",
+                  createdBy: "user",
+                  creationSource: "web",
+                  commandId: CommandId.make(`${threadId}:queued`),
+                  threadId,
+                  messageId: MessageId.make(`${threadId}:queued`),
+                  text: "Later work",
+                  attachments: [],
+                  modelSelection,
+                  dispatchMode: { type: "queue_after_active" },
+                });
+                const released = eventSink
+                  .stream({ threadId, afterSequence: queued.sequence })
+                  .pipe(
+                    Stream.filter(
+                      ({ event }) =>
+                        event.type === "run.updated" && event.payload.queueHeld === true,
+                    ),
+                    Stream.runHead,
+                  );
+                const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+                const held = yield* Deferred.make<void>();
+                const resume = yield* Deferred.make<void>();
+                const withLock = executor.withLock;
+                let pauseNext = true;
+                const lockSpy = vi.spyOn(executor, "withLock").mockImplementation((key, effect) => {
+                  if (key !== threadId || !pauseNext) return withLock(key, effect);
+                  pauseNext = false;
+                  return Deferred.succeed(held, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                    Effect.andThen(withLock(key, effect)),
+                  );
+                });
+                return yield* Effect.gen(function* () {
+                  yield* eventSink.write({
+                    events: [
+                      {
+                        id: EventId.make(`${threadId}:failure-item`),
+                        type: "turn-item.updated",
+                        threadId,
+                        runId: continuation.id,
+                        occurredAt: now,
+                        payload: {
+                          id: TurnItemId.make(`${threadId}:failure-item`),
+                          type: "error",
+                          threadId,
+                          runId: continuation.id,
+                          nodeId: continuation.rootNodeId,
+                          providerThreadId: continuation.providerThreadId,
+                          providerTurnId: null,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: 2,
+                          status: "failed",
+                          title: "Provider failure",
+                          startedAt: now,
+                          completedAt: now,
+                          updatedAt: now,
+                          failure: {
+                            class: "provider_error",
+                            message: "Provider start timed out.",
+                            code: null,
+                            retryable: null,
+                          },
+                        },
+                      },
+                      {
+                        id: EventId.make(`${threadId}:failed`),
+                        type: "run.updated",
+                        threadId,
+                        runId: continuation.id,
+                        occurredAt: now,
+                        payload: { ...continuation, status: "failed", completedAt: now },
+                      },
+                    ],
+                  });
+                  yield* Deferred.await(held);
+                  const result = yield* settle;
+                  yield* Deferred.succeed(resume, undefined);
+                  yield* released;
+                  assert.isFalse(yield* orchestrator.restartContinuationPending(continuation));
+                  return result;
+                }).pipe(
+                  Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())),
+                  Effect.ensuring(Deferred.succeed(resume, undefined)),
+                );
+              })
+            : yield* settle;
         if (restart === "pending") yield* publish;
         const { runs } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           runs.slice(1).map((run) => run.status),
-          restart === "pending" ? [] : ["interrupted"],
+          { pending: [], published: ["interrupted"], "failed before retry": ["failed", "queued"] }[
+            restart
+          ],
         );
         assert.nestedPropertyVal(outcome, "result.ending", "stopped");
         assert.nestedPropertyVal(outcome, "result.detail", "it was not done after 1m");

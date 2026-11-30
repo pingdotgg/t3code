@@ -139,10 +139,12 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
     }
     const limit = Duration.millis(watch.timeoutMs);
     const left = startedAt + watch.timeoutMs - (yield* Clock.currentTimeMillis);
-    const result = yield* resultOf(watch.quietMs).pipe(
-      Effect.timeoutOption(Duration.millis(Math.max(0, left))),
-    );
-    if (Option.isSome(result)) return result.value;
+    if (left > 0) {
+      const result = yield* resultOf(watch.quietMs).pipe(
+        Effect.timeoutOption(Duration.millis(left)),
+      );
+      if (Option.isSome(result)) return result.value;
+    }
     // A stop that still fails pauses the run, so resuming tries the stop again. A step that
     // returns its failure says the turn may still be running.
     const stopping = agents
