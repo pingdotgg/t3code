@@ -14,7 +14,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const V2_SCHEMA_RELEASE = "schema-v2.0.0-alpha.3";
-const V1_SCHEMA_RELEASE = "schema-v1.21.0";
+const V1_SCHEMA_RELEASE = "schema-v1.35.0";
 
 interface GenerateCommandError {
   readonly _tag: "GenerateCommandError";
@@ -198,15 +198,11 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
   // as a string pattern while preserving validation of the known variants.
   if (normalizedObject.not !== undefined) {
     const exclusion = normalizedObject.not;
-    if (
-      exclusion === null ||
-      typeof exclusion !== "object" ||
-      isJsonArray(exclusion) ||
-      !isJsonArray(exclusion.anyOf)
-    ) {
+    if (exclusion === null || typeof exclusion !== "object" || isJsonArray(exclusion)) {
       throw new Error("Unsupported ACP schema exclusion");
     }
-    const excluded = exclusion.anyOf.map((variant) => {
+    const excludedVariants = isJsonArray(exclusion.anyOf) ? exclusion.anyOf : [exclusion];
+    const excluded = excludedVariants.map((variant) => {
       if (variant === null || typeof variant !== "object" || isJsonArray(variant))
         throw new Error("Invalid ACP excluded variant");
       const properties = variant.properties;
@@ -235,9 +231,11 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
       isJsonArray(properties)
     )
       throw new Error("Unsupported ACP discriminator exclusion");
-    const property = properties[discriminator];
+    // A variant that leaves the discriminator undeclared accepts any other string there,
+    // as ACP's v1 `value_id` config values do for `type`.
+    const property = properties[discriminator] ?? { type: "string" };
     if (property === null || typeof property !== "object" || isJsonArray(property))
-      throw new Error("Missing ACP discriminator property");
+      throw new Error("Invalid ACP discriminator property");
     normalizedObject.properties = {
       ...properties,
       [discriminator]: {
@@ -246,6 +244,14 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
       },
     };
     delete normalizedObject.not;
+  }
+  // Effect has no conditional constraint. ACP uses `if`/`then` only to require more
+  // fields (`mcp/message` attribution), so decoding is looser than upstream, never stricter.
+  if (normalizedObject.if !== undefined) {
+    if (normalizedObject.then === undefined || normalizedObject.else !== undefined)
+      throw new Error("Unsupported ACP conditional schema");
+    delete normalizedObject.if;
+    delete normalizedObject.then;
   }
   if (normalizedObject.unevaluatedProperties !== undefined) {
     if (normalizedObject.unevaluatedProperties !== true)
@@ -318,6 +324,31 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
   };
 }
 
+function jsonTypesOf(schema: Schema.Json | undefined): ReadonlySet<string> | undefined {
+  if (schema === null || typeof schema !== "object" || isJsonArray(schema)) return undefined;
+  if (typeof schema.type === "string") return new Set([schema.type]);
+  if (!isJsonArray(schema.anyOf)) return undefined;
+  const types = new Set<string>();
+  for (const branch of schema.anyOf) {
+    const branchTypes = jsonTypesOf(branch);
+    if (branchTypes === undefined) return undefined;
+    for (const type of branchTypes) types.add(type);
+  }
+  return types;
+}
+
+// A variant may narrow a property its base object declares, as ACP's `IdleStateUpdate` does
+// for `stopReason`. The intersection is then the variant's own property.
+function narrowsJsonTypes(narrow: Schema.Json, wide: Schema.Json | undefined): boolean {
+  const narrowTypes = jsonTypesOf(narrow);
+  const wideTypes = jsonTypesOf(wide);
+  return (
+    narrowTypes !== undefined &&
+    wideTypes !== undefined &&
+    [...narrowTypes].every((type) => wideTypes.has(type))
+  );
+}
+
 const isAnnotationKeyword = (key: string): boolean =>
   ["description", "title", "$comment", "default", "examples", "discriminator"].includes(key) ||
   key.startsWith("x-");
@@ -369,9 +400,11 @@ function flattenCompositions(
       !isJsonArray(right.properties)
     ) {
       for (const key of Object.keys(left.properties)) {
+        const rightProperty = right.properties[key];
         if (
-          right.properties[key] !== undefined &&
-          JSON.stringify(left.properties[key]) !== JSON.stringify(right.properties[key])
+          rightProperty !== undefined &&
+          JSON.stringify(left.properties[key]) !== JSON.stringify(rightProperty) &&
+          !narrowsJsonTypes(rightProperty, left.properties[key])
         ) {
           throw new Error(`Unsupported overlapping ACP schema property: ${key}`);
         }
