@@ -60,6 +60,7 @@ const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
 type TextPart =
   | string
@@ -322,6 +323,7 @@ function xml(
   extension: string,
   wordStyles?: WordStyleRunHidden | "definitions",
   odfTextStyles?: OdfTextStyles,
+  odfHiddenLayers?: Set<string>,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const xlsx = extension === ".xlsx";
@@ -416,6 +418,15 @@ function xml(
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
+    }
+    if (
+      odfHiddenLayers &&
+      node.name === "layer" &&
+      namespaceOf(tag.name, stack) === ODF_DRAW_NS &&
+      ODF_OFF_SCREEN_DISPLAY.test(odfAttribute(tag.attributes, "display", stack, ODF_DRAW_NS) ?? "")
+    ) {
+      const layer = odfAttribute(tag.attributes, "name", stack, ODF_DRAW_NS);
+      if (layer) odfHiddenLayers.add(layer);
     }
     if (odf && node.name === "text-box" && namespaceOf(tag.name, stack) === ODF_DRAW_NS)
       node.odfInlineParagraphs = true;
@@ -610,9 +621,12 @@ function xml(
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
       // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
       (odf &&
-        /^[\t\n\r ]*none[\t\n\r ]*$/u.test(
+        ODF_OFF_SCREEN_DISPLAY.test(
           odfAttribute(tag.attributes, "display", [...stack, node], ODF_DRAW_OOO_NS) ?? "",
         )) ||
+      odfHiddenLayers?.has(
+        odfAttribute(tag.attributes, "layer", [...stack, node], ODF_DRAW_NS) ?? "",
+      ) ||
       (isOdfHiddenText && isHiddenOdfField(tag.attributes, [...stack, node])) ||
       (extension === ".odt" &&
         node.name === "section" &&
@@ -1767,11 +1781,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
       odfTextStyles?: OdfTextStyles,
+      odfHiddenLayers?: Set<string>,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
-        return xml(data, extension, wordStyles, odfTextStyles);
+        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers);
       } catch (error) {
         if (error instanceof Truncation) throw error;
         skip(name);
@@ -1879,7 +1894,17 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
         }
       }
-      const content = read("content.xml", undefined, odfTextStyles);
+      // Layers are declared in styles.xml and referenced by draw:layer on each object.
+      const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
+      const layerStyles = odfHiddenLayers && files.get(part("styles.xml"));
+      if (odfHiddenLayers && layerStyles !== undefined) {
+        try {
+          xml(layerStyles, extension, undefined, undefined, odfHiddenLayers);
+        } catch {
+          odfHiddenLayers.clear();
+        }
+      }
+      const content = read("content.xml", undefined, odfTextStyles, odfHiddenLayers);
       if (extension === ".odt")
         yield* paragraphs(
           children(children(content)[0]).find((child) => child.name === "body") ?? content,
