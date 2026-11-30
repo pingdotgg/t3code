@@ -324,6 +324,13 @@ more per `providerInstances` entry with that driver (`supportsMultipleInstances`
   native error step before reporting completion. It recovers child work from
   the active instance's profile and reads that instance's shared Gemini settings
   and skills. The prompt inactivity limit is 15 minutes.
+- **Dropped Conn MCP results** (T3 #41552): agy 1.5.x may complete a Conn MCP call with no
+  output or a summary although `/mcp` ran it. `/mcp` keeps each thread call's compact result
+  (`conn_provider::McpToolResults`, at most 64 per thread, cleared at turn end and when the
+  provider session changes); `mcp_recovery.rs` takes it back by call, tool and input, refuses
+  ambiguous or failed matches, and keeps an error's envelope across summary replays. agy's
+  `toolSummary` is dropped from Conn calls first. Conn calls go by `conn.<tool>`, so their
+  `sentMessage` and recording id are read. `html_render` keeps no result here.
 - Orbit supplies sign-in for routed instances. T3's browser sign-in and managed
   runtime installer, the stderr harness-failure filter and a full per-workspace
   catalog scan remain outside this adapter.

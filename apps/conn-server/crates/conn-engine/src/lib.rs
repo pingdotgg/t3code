@@ -373,6 +373,16 @@ pub struct WorktreeRequest {
     pub missing_base: conn_vcs::setup::MissingBase,
 }
 
+/// A thread with an active run ([`Engine::working_threads`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkingThread {
+    pub id: String,
+    pub title: String,
+    pub project_id: String,
+    /// `None` for a thread in its project's own checkout.
+    pub worktree_path: Option<String>,
+}
+
 /// A thread's worktree as a terminal needs it (`getThreadShell` in T3's
 /// `prepareTerminalLaunch`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -629,6 +639,12 @@ pub trait Engine: Send + Sync {
         _thread_id: &str,
     ) -> BoxFuture<'_, Result<Option<ThreadWorktree>, String>> {
         Box::pin(std::future::ready(Ok(None)))
+    }
+
+    /// Live and archived threads with an active run (`activityRunStatus` set). An engine
+    /// without them answers none.
+    fn working_threads(&self) -> BoxFuture<'_, Result<Vec<WorkingThread>, String>> {
+        Box::pin(std::future::ready(Ok(Vec::new())))
     }
 
     /// Holds the workspace lock that turn preparation and checkpoint capture take for the

@@ -26,6 +26,7 @@ mod grok_status;
 #[rustfmt::skip]
 mod instructions;
 mod mapper;
+mod mcp_recovery;
 mod ordered;
 mod policy;
 mod prompt;
@@ -184,6 +185,8 @@ pub struct AcpConfig {
     pub self_command: Option<String>,
     /// Where `conn-files` saves attachments: paths in the prompt and image blocks.
     pub attachments_dir: Option<PathBuf>,
+    /// What `/mcp` kept of each Conn MCP call, for results the agent drops.
+    pub tool_results: Option<conn_provider::McpToolResults>,
 }
 
 impl Default for AcpConfig {
@@ -199,6 +202,7 @@ impl Default for AcpConfig {
             deferred_finalize_gate: None,
             self_command: None,
             attachments_dir: None,
+            tool_results: None,
         }
     }
 }
@@ -508,6 +512,7 @@ impl Provider for AcpProvider {
                     env
                 })),
                 observer: None,
+                tool_results: self.config.tool_results.clone(),
                 self_command: self.config.self_command.clone().unwrap_or_else(|| {
                     std::env::current_exe()
                         .map(|p| p.display().to_string())

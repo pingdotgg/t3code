@@ -6362,6 +6362,40 @@ async fn until_provider_turn<E: serde::Serialize>(
     }
 }
 
+/// The shared-checkout guard reads threads with an active run, archived ones included, and
+/// leaves idle ones out.
+#[tokio::test(flavor = "current_thread")]
+async fn working_threads_include_archived_runs_and_skip_idle_threads() {
+    let db = TempDb::new("working");
+    let (engine, _) = open(&db);
+    dispatch(&engine, create("t1", "c1")).await;
+    dispatch(&engine, create("t2", "c2")).await;
+    assert_eq!(engine.working_threads().await.unwrap(), []);
+    let mut thread = engine
+        .subscribe_thread(from_json(json!({"threadId": "t1"})).unwrap())
+        .await
+        .unwrap();
+    next(&mut thread).await;
+    dispatch(&engine, message("t1", "c3", "hang")).await;
+    until_provider_turn(&mut thread).await;
+    let working = crate::WorkingThread {
+        id: "t1".into(),
+        title: "New thread".into(),
+        project_id: project_id(),
+        worktree_path: None,
+    };
+    assert_eq!(
+        engine.working_threads().await.unwrap(),
+        std::slice::from_ref(&working)
+    );
+    dispatch(
+        &engine,
+        json!({"type": "thread.archive", "commandId": "c4", "threadId": "t1"}),
+    )
+    .await;
+    assert_eq!(engine.working_threads().await.unwrap(), [working]);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_message_sent_during_a_turn_queues_and_starts_after_it() {
     let db = TempDb::new("queue");

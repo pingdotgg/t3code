@@ -1249,7 +1249,7 @@ pub static ANTIGRAVITY: Flavor = Flavor {
     ),
     permission_override: |_| None,
     select_model: |_, _, _, _| None,
-    normalize_tool: None,
+    normalize_tool: Some(without_conn_tool_summary),
     capabilities,
     supports_compaction: false,
     // Runtimes that advertise `compact` run it; older ones treat /compact as model input.
@@ -1270,6 +1270,22 @@ pub static ANTIGRAVITY: Flavor = Flavor {
     rpc_failure,
     stdout_signal: Some(stdout_signal),
 };
+
+/// `withoutT3McpToolSummary`: agy adds its own `toolSummary` to MCP call arguments. `/mcp`
+/// keeps results under the arguments it received, so Conn calls drop it before they match;
+/// other MCP calls keep it.
+fn without_conn_tool_summary(mut tool: crate::tools::ToolState) -> crate::tools::ToolState {
+    if crate::tools::conn_mcp_call(&tool).is_none() {
+        return tool;
+    }
+    if let Some(Value::Object(input)) = tool.data.get_mut("rawInput") {
+        input.remove("toolSummary");
+        if let Some(Value::Object(arguments)) = input.get_mut("Arguments") {
+            arguments.remove("toolSummary");
+        }
+    }
+    tool
+}
 
 /// Root ACP output can arrive after a prompt reply, with no new client prompt.
 pub(crate) fn is_wake(params: &Value) -> bool {

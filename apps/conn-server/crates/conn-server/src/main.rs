@@ -93,10 +93,12 @@ fn run_server() {
         self_command: None,
         model_manifest: options.model_manifest.clone(),
         status_notifier: options.status_notifier.clone(),
+        tool_results: Some(options.mcp_tool_results.clone()),
     };
     let grok = conn_provider_acp::AcpConfig {
         workspace_cwd: Some(options.cwd.clone()),
         attachments_dir: Some(options.state_dir.join("attachments")),
+        tool_results: Some(options.mcp_tool_results.clone()),
         ..Default::default()
     };
     let instances = Arc::new(conn_server::instances::Instances::new(

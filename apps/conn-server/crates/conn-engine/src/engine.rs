@@ -2873,6 +2873,10 @@ impl Engine for SqliteEngine {
         })
     }
 
+    fn working_threads(&self) -> BoxFuture<'_, Result<Vec<crate::WorkingThread>, String>> {
+        Box::pin(async move { self.inner.read(|store| store.working_threads()).await })
+    }
+
     fn projects_snapshot(
         &self,
     ) -> BoxFuture<'_, Result<Vec<Value>, EngineError<GetShellSnapshotError>>> {

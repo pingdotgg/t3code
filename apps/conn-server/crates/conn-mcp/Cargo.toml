@@ -12,6 +12,8 @@ conn-support.workspace = true
 conn-preview.workspace = true
 conn-contract.workspace = true
 conn-engine.workspace = true
+# The shared MCP tool result store ACP providers read (`McpToolResults`).
+conn-provider.workspace = true
 # Reuse the client attachment store, git services and project setup terminals.
 conn-files.workspace = true
 conn-vcs.workspace = true
@@ -40,7 +42,6 @@ conn-support = { workspace = true, features = ["test-util"] }
 jiff.workspace = true
 conn-engine = { workspace = true, features = ["fake-provider"] }
 # A handoff on Codex's shared app-server (`src/tests/shared_runtime.rs`); already in the tree.
-conn-provider.workspace = true
 conn-provider-codex.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # Already in the tree (conn-engine): a test breaks a stored thread row to fail a read.

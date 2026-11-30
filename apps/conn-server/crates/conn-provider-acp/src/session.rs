@@ -145,6 +145,8 @@ pub(crate) struct Config {
     pub skill_cli: Option<(String, Vec<(String, String)>)>,
     /// Told about the session's config options and commands as the agent reports them.
     pub observer: Option<Observer>,
+    /// What `/mcp` kept of each Conn MCP call, for results the agent drops.
+    pub tool_results: Option<conn_provider::McpToolResults>,
 }
 
 /// What the agent reported about the session's catalog (T3's `ConfigOptionsUpdated` and
@@ -814,12 +816,13 @@ impl AcpSession {
         events: mpsc::Sender<ProviderEvent>,
         control: OpenControl,
     ) -> Result<(Self, Value), OpenError> {
-        let mapper = Mapper::new(
+        let mut mapper = Mapper::new(
             DynEnv(env),
             config.flavor,
             &config.instance_id,
             &config.provider_session_id,
         );
+        mapper.tool_results = config.tool_results.clone();
         let runtime_mode = config.runtime_mode.clone();
         let inner = Arc::new(Inner {
             spawner,
@@ -3679,6 +3682,7 @@ mod spawn_tests {
             profile: None,
             skill_cli: None,
             observer: None,
+            tool_results: None,
         }
     }
 

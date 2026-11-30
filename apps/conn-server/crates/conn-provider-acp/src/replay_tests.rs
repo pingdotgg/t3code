@@ -198,6 +198,7 @@ pub(crate) async fn replay(flavor: &'static Flavor, golden: &Value) -> Run {
         skill_cli: None,
         default_model: None,
         observer: None,
+        tool_results: None,
     };
     let (tx, mut rx) = mpsc::channel::<ProviderEvent>(session::EVENT_CAPACITY);
     let events = Arc::new(Mutex::new(Vec::new()));

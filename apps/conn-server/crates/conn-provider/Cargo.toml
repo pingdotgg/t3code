@@ -9,6 +9,8 @@ rust-version.workspace = true
 
 [dependencies]
 conn-contract.workspace = true
+# SHA-256 of a tool's input (`mcp_results`).
+conn-support.workspace = true
 serde.workspace = true
 # `Provider::server_provider_entry` returns a `ServerProvider` JSON value.
 serde_json.workspace = true

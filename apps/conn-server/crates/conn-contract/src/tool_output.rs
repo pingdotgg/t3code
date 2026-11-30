@@ -553,6 +553,26 @@ pub fn preview_recording_id_from_tool_item(item: &Value) -> Option<String> {
     bounded_id(result.data?.get("id")?).map(str::to_owned)
 }
 
+/// `compactT3McpToolOutput`: the compact result a Conn MCP tool carries on its turn item, with
+/// every field clients, summaries and attachment retention read. `None` for another tool.
+pub fn compact_t3_mcp_tool_output(tool_name: &str, value: &Value) -> Option<Map<String, Value>> {
+    let resolved = resolve_t3_mcp_tool_id(tool_name)?;
+    let mut compact = compact_dynamic_tool_output(value);
+    let failed = compact
+        .as_ref()
+        .is_some_and(|c| c.get("isError") == Some(&Value::Bool(true)));
+    if resolved == "preview_recording_stop"
+        && !failed
+        && let Some(id) =
+            preview_recording_id_from_tool_item(&json!({"toolName": resolved, "output": value}))
+    {
+        compact
+            .get_or_insert_with(Map::new)
+            .insert("id".into(), json!(id));
+    }
+    compact
+}
+
 pub fn output_app_reference(output: &Value) -> Option<Value> {
     compact_dynamic_tool_output(output)?.remove(MCP_APP_OUTPUT_KEY)
 }
@@ -572,6 +592,36 @@ pub fn mcp_app_reference(name: &str, output: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_conn_mcp_output_keeps_metadata_and_a_recording_id() {
+        let output = json!({"sentMessage": "Draft", "message": "Shown to the user."}).to_string();
+        assert_eq!(
+            json!(compact_t3_mcp_tool_output(
+                "conn.send_to_user",
+                &json!(output)
+            )),
+            json!({"sentMessage": "Draft"})
+        );
+        assert_eq!(
+            json!(compact_t3_mcp_tool_output(
+                "conn.preview_recording_stop",
+                &json!({"structuredContent": {"id": "thread-rec-1", "path": "/tmp/rec.webm"}})
+            )),
+            json!({"id": "thread-rec-1"})
+        );
+        assert_eq!(
+            json!(compact_t3_mcp_tool_output(
+                "conn.preview_recording_stop",
+                &json!({"isError": true, "id": "ignored"})
+            )),
+            json!({"isError": true})
+        );
+        assert_eq!(
+            compact_t3_mcp_tool_output("other.send_to_user", &json!(output)),
+            None
+        );
+    }
 
     #[test]
     fn keeps_only_metadata_and_preserves_failures_across_envelopes() {

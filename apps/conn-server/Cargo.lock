@@ -336,6 +336,7 @@ name = "conn-provider"
 version = "0.6.1"
 dependencies = [
  "conn-contract",
+ "conn-support",
  "serde",
  "serde_json",
  "thiserror",

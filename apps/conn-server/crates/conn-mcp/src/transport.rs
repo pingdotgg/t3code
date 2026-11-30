@@ -259,6 +259,7 @@ async fn call(
     let Some((tool, order)) = found else {
         return invalid(&format!("Tool '{name}' not found"));
     };
+    let capture = ResultCapture::start(service, caller, name, &arguments);
     if let Err(problem) =
         catalog::check_arguments(name, &tool["inputSchema"], &order, &mut arguments)
     {
@@ -365,10 +366,66 @@ async fn call(
             return invalid(&format!("Invalid parameters for tool '{name}': {problem}"));
         }
     };
+    if let Some(capture) = capture {
+        capture.finish(&result);
+    }
     (
         json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string(),
         changed,
     )
+}
+
+/// `withToolResultCapture`: a thread call's compact result, kept for an ACP agent that drops
+/// it. Keyed by the arguments as the agent sent them, before defaults fill in.
+struct ResultCapture<'a> {
+    results: &'a conn_provider::McpToolResults,
+    thread: &'a crate::ThreadCaller,
+    tool: &'a str,
+    input: [u8; 32],
+    epoch: u64,
+}
+
+impl<'a> ResultCapture<'a> {
+    fn start(
+        service: &'a McpService,
+        caller: &'a Caller,
+        tool: &'a str,
+        arguments: &Map<String, Value>,
+    ) -> Option<Self> {
+        let Caller::Thread(thread) = caller else {
+            return None;
+        };
+        // `html_render` keeps its page by its own path and hash (T3's `HtmlRender`).
+        if tool == "html_render" {
+            return None;
+        }
+        let results = service.config.features.tool_results.as_ref()?;
+        Some(Self {
+            results,
+            thread,
+            tool,
+            input: conn_provider::mcp_results::hash_tool_arguments(arguments),
+            epoch: results.epoch(&thread.thread_id),
+        })
+    }
+
+    fn finish(self, result: &Value) {
+        let output = if result["isError"] == true {
+            Some(Map::from_iter([("isError".to_owned(), json!(true))]))
+        } else {
+            conn_contract::tool_output::compact_t3_mcp_tool_output(self.tool, result)
+        };
+        if let Some(output) = output {
+            self.results.record(
+                &self.thread.thread_id,
+                Some(&self.thread.provider_session_id),
+                Some(self.epoch),
+                self.tool,
+                self.input,
+                output,
+            );
+        }
+    }
 }
 
 /// T3's `SCREENSHOT_WITHHELD_NOTICE` (`McpHttpServer.ts`).

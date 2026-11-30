@@ -131,6 +131,14 @@ pub(super) fn register(table: &mut MethodTable, deps: &Deps) {
                 ensure_git(&input.cwd, "GitWorkflowService.preparePullRequestThread").await?;
                 let key = repository_key(&input.cwd).await?;
                 let lease = locks.workspace(&key).await;
+                if input.mode == conn_contract::ThreadEnvMode::Local {
+                    super::checkout_guard::assert_checkout_idle(
+                        d.engine.as_ref(),
+                        "GitWorkflowService.preparePullRequestThread",
+                        &input.cwd,
+                    )
+                    .await?;
+                }
                 let project = project_id(&d, &input.cwd, input.thread_id.as_deref(), None).await;
                 let settings = settings(&d, project.as_deref());
                 let env = Environment::process();

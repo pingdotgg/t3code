@@ -101,6 +101,7 @@ async fn run(scenario: &Value) -> Result<(), String> {
             self_command: Some("/conn-server".into()),
             model_manifest: Default::default(),
             status_notifier: Default::default(),
+            tool_results: None,
         },
         Some(&entry),
     );

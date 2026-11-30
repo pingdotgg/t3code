@@ -63,6 +63,8 @@ pub struct Features {
     pub test_logins: Option<conn_features::test_logins::TestLogins>,
     /// Shared by `panels.requests`, `panels.respond` and the agent panel tools.
     pub panels: Option<conn_features::panels::PanelBroker>,
+    /// Each thread call's compact result, for ACP agents that drop it (`McpProviderSessions`).
+    pub tool_results: Option<conn_provider::McpToolResults>,
 }
 
 /// What the service needs from the server around it.
@@ -580,6 +582,9 @@ impl McpService {
     /// entry to its CLI; revoke it with [`Self::revoke_provider_session`] when the session ends.
     pub fn issue_thread_credential(&self, request: ThreadCredentialRequest) -> McpServerEntry {
         let (token, caller) = self.lock_credentials().issue(request);
+        if let Some(results) = &self.config.features.tool_results {
+            results.bind_session(&caller.thread_id, &caller.provider_session_id);
+        }
         McpServerEntry {
             thread_id: caller.thread_id,
             provider_session_id: caller.provider_session_id,
@@ -610,11 +615,17 @@ impl McpService {
     pub fn revoke_provider_session(&self, provider_session_id: &str) {
         self.lock_credentials()
             .revoke(|caller| caller.provider_session_id == provider_session_id);
+        if let Some(results) = &self.config.features.tool_results {
+            results.release_session(provider_session_id);
+        }
     }
 
     pub fn revoke_thread(&self, thread_id: &str) {
         self.lock_credentials()
             .revoke(|caller| caller.thread_id == thread_id);
+        if let Some(results) = &self.config.features.tool_results {
+            results.release_thread(thread_id);
+        }
     }
 
     /// Serves one `/mcp` request. `body` is the raw request body.

@@ -25,7 +25,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use super::Deps;
+use super::{Deps, checkout_guard::assert_checkout_idle};
 use crate::table::{Failure, ItemStream, MethodTable};
 
 /// Services the engine shares with this area. Cheap to clone; `Default` builds empty ones.
@@ -297,20 +297,28 @@ pub fn register(table: &mut MethodTable, deps: &Deps) {
         refs::list_refs(input).await.map_err(|e| git_failure(&e))
     });
     let hub = shared.hub.clone();
+    let engine = deps.engine.clone();
     table.unary("vcs.switchRef", move |_, input: VcsSwitchRefInput| {
         let hub = hub.clone();
+        let engine = engine.clone();
         async move {
             let cwd = input.cwd.clone();
+            assert_checkout_idle(engine.as_ref(), "GitWorkflowService.switchRef", &cwd).await?;
             let result = refs::switch_ref(input).await.map_err(|e| git_failure(&e))?;
             let _ = hub.refresh_local(&cwd).await;
             Ok(result)
         }
     });
     let hub = shared.hub.clone();
+    let engine = deps.engine.clone();
     table.unary("vcs.createRef", move |_, input: VcsCreateRefInput| {
         let hub = hub.clone();
+        let engine = engine.clone();
         async move {
             let cwd = input.cwd.clone();
+            if input.switch_ref == Some(true) {
+                assert_checkout_idle(engine.as_ref(), "GitWorkflowService.createRef", &cwd).await?;
+            }
             let result = refs::create_ref(input).await.map_err(|e| git_failure(&e))?;
             let _ = hub.refresh_local(&cwd).await;
             Ok(result)

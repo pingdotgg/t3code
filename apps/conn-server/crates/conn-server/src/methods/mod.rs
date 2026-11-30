@@ -9,6 +9,7 @@ use conn_engine::Engine;
 use crate::table::MethodTable;
 
 mod annotations;
+mod checkout_guard;
 pub(crate) mod devices;
 pub(crate) mod files;
 mod git;

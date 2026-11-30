@@ -148,6 +148,30 @@ impl StoreRead<'_> {
         Ok((live, deleted))
     }
 
+    /// Live and archived threads with an active run: archiving does not stop a run.
+    pub(crate) fn working_threads(&self) -> StoreResult<Vec<crate::WorkingThread>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT id, project_id, json_extract(shell, '$.title'),
+                        json_extract(shell, '$.worktreePath') FROM threads
+                 WHERE deleted = 0 AND shell IS NOT NULL
+                   AND json_extract(shell, '$.activityRunStatus') IS NOT NULL ORDER BY rowid",
+            )
+            .map_err(err)?;
+        stmt.query_map([], |row| {
+            Ok(crate::WorkingThread {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                title: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                worktree_path: row.get(3)?,
+            })
+        })
+        .map_err(err)?
+        .map(|row| row.map_err(err))
+        .collect()
+    }
+
     /// `getThreadWorktreePaths`: each live thread with a stored worktree path.
     pub(crate) fn worktree_bindings(&self) -> StoreResult<Vec<(String, String)>> {
         let mut stmt = self

@@ -991,11 +991,16 @@ pub(crate) fn project_turn_item(tool: &ToolState, status: &str, mut base: Value)
             f
         }
         _ => {
-            let mut f = json!({
-                "type": "dynamic_tool",
-                "toolName": tool.title.clone().or_else(|| tool.kind.clone()),
-                "input": raw_input.clone().unwrap_or_else(|| json!({})),
-            });
+            // A Conn MCP call goes by `<server>.<tool>`, as T3's MCP projection names it, so
+            // its `sentMessage`, page and recording id are read; its title stays.
+            let (tool_name, input) = match conn_mcp_call(tool) {
+                Some((name, input)) => (Some(format!("conn.{name}")), input),
+                None => (
+                    tool.title.clone().or_else(|| tool.kind.clone()),
+                    raw_input.clone().unwrap_or_else(|| json!({})),
+                ),
+            };
+            let mut f = json!({"type": "dynamic_tool", "toolName": tool_name, "input": input});
             if let Some(o) = &raw_output {
                 f["output"] = o.clone();
             }
@@ -1008,6 +1013,43 @@ pub(crate) fn project_turn_item(tool: &ToolState, status: &str, mut base: Value)
         }
     }
     base
+}
+
+/// A Conn MCP call (`extractMcpToolCallIdentity`, the spellings ACP agents use for Conn's own
+/// tools): the canonical tool and the arguments the agent sent. `None` for any other call.
+pub(crate) fn conn_mcp_call(tool: &ToolState) -> Option<(String, Value)> {
+    let raw_input = tool.data.get("rawInput").filter(|v| v.is_object());
+    let field = |key: &str| {
+        raw_input
+            .and_then(|r| r[key].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let arguments = |key: &str| raw_input.map(|r| &r[key]).filter(|v| v.is_object());
+    let is_mcp = tool
+        .data
+        .get("meta")
+        .is_some_and(|m| m["is_mcp_tool_call"] == true);
+    let (name, input) =
+        if let (true, Some(server), Some(name)) = (is_mcp, field("server"), field("tool")) {
+            (format!("{server}.{name}"), arguments("arguments"))
+        } else if let (Some(server), Some(name)) = (field("ServerName"), field("ToolName")) {
+            // Antigravity's `call_mcp_tool`, for tools its context budget left out.
+            (format!("{server}.{name}"), arguments("Arguments"))
+        } else {
+            // Antigravity titles a call "Running <tool>" or, from agy 1.5.8, "Run mcp_<server>_<tool>".
+            let title = tool.title.as_deref()?.trim();
+            let name = title
+                .strip_prefix("Running ")
+                .or_else(|| title.strip_prefix("Run "))
+                .map(|rest| rest.strip_suffix('?').unwrap_or(rest))
+                .filter(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
+                .unwrap_or(title);
+            (name.to_owned(), arguments("arguments"))
+        };
+    let resolved = conn_provider::tool_output::resolve_t3_mcp_tool_id(&name)?.to_owned();
+    let input = input.or(raw_input).cloned().unwrap_or_else(|| json!({}));
+    Some((resolved, input))
 }
 
 /// `pathFromToolCall`.

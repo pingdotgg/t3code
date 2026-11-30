@@ -40,6 +40,8 @@ pub struct AntigravityConfig {
     pub model_manifest: conn_provider::LiveManifest,
     /// Tells the server's config streams when a session changed the entry.
     pub status_notifier: conn_provider::StatusNotifier,
+    /// What `/mcp` kept of each Conn MCP call, for results `agy` drops.
+    pub tool_results: Option<conn_provider::McpToolResults>,
 }
 
 pub struct AntigravityProvider {
@@ -314,6 +316,7 @@ impl AntigravityProvider {
                 .flatten()
                 .and_then(|catalog| catalog.default_model),
             observer: Some(self.observer(workspace.then(|| cwd.clone()))),
+            tool_results: self.config.tool_results.clone(),
         };
         let (tx, events) = mpsc::channel(session::EVENT_CAPACITY);
         let (session, _) =
@@ -959,6 +962,7 @@ mod tests {
                 self_command: Some("/conn-server".into()),
                 model_manifest: manifest,
                 status_notifier: Default::default(),
+                tool_results: None,
             },
             Some(&json!({"enabled": true})),
         );
@@ -1894,6 +1898,7 @@ done
                 self_command: Some("/conn-server".into()),
                 model_manifest: Default::default(),
                 status_notifier: Default::default(),
+                tool_results: None,
             },
             Some(&json!({"enabled": true, "config": config})),
         )

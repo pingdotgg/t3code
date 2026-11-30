@@ -20,6 +20,7 @@
 pub mod goal;
 pub mod manifest;
 pub mod mcp_apps;
+pub mod mcp_results;
 mod set;
 pub mod tool_output;
 
@@ -36,6 +37,7 @@ use conn_contract::{
 
 pub use conn_contract::AppThread as ProviderAppThread;
 pub use manifest::{LiveManifest, StatusNotifier};
+pub use mcp_results::McpToolResults;
 use serde::{Deserialize, Serialize};
 pub use set::ProviderSet;
 use tokio::sync::mpsc;

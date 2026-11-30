@@ -58,6 +58,9 @@ pub struct ServeOptions {
     pub model_manifest: conn_provider::LiveManifest,
     /// Providers report entry changes here; the config streams listen.
     pub status_notifier: conn_provider::StatusNotifier,
+    /// Conn MCP tool results `/mcp` records for ACP agents that drop them; `main` gives the
+    /// same store to the ACP providers.
+    pub mcp_tool_results: conn_provider::McpToolResults,
 }
 
 impl ServeOptions {
@@ -119,6 +122,7 @@ impl ServeOptions {
             scratch_dir: args.scratch_dir,
             model_manifest: crate::model_manifest::live(),
             status_notifier: conn_provider::StatusNotifier::default(),
+            mcp_tool_results: conn_provider::McpToolResults::default(),
         }
     }
 }
@@ -168,6 +172,7 @@ pub async fn serve_with_instances(
         scratch_dir,
         model_manifest: _,
         status_notifier,
+        mcp_tool_results,
     } = options;
     // SIGHUP asks for a reload (`reload.rs`). Its default action stops the process, so the
     // handler goes in before any startup work an Orbit finalize could overlap.
@@ -395,7 +400,8 @@ pub async fn serve_with_instances(
         "cannot open the engine",
     ));
     let engine: Arc<dyn Engine> = sqlite_engine.clone();
-    let features = feature_services(&state_dir, &environment, &engine, inert).await;
+    let features =
+        feature_services(&state_dir, &environment, &engine, inert, mcp_tool_results).await;
     let mut deps = Deps {
         features,
         engine: Some(engine.clone()),
@@ -639,6 +645,7 @@ async fn feature_services(
     environment: &Arc<Environment>,
     engine: &Arc<dyn Engine>,
     inert: bool,
+    tool_results: conn_provider::McpToolResults,
 ) -> conn_mcp::Features {
     let secrets = conn_features::secrets::SecretRequests::new(
         state_dir,
@@ -668,6 +675,7 @@ async fn feature_services(
             Arc::new(conn_features::annotations::EngineProjects(engine.clone())),
         )),
         devices: Some(crate::methods::devices::start(environment.clone())),
+        tool_results: Some(tool_results),
     }
 }
 

@@ -152,6 +152,7 @@ fn build_fixture(
                 engine.clone(),
                 Arc::new(conn_features::clock::SystemClock),
             )),
+            tool_results: Some(conn_provider::McpToolResults::default()),
             ..crate::Features::default()
         },
         engine,
@@ -1289,6 +1290,22 @@ async fn send_to_user_echoes_the_message_to_a_live_thread_caller() {
         sent,
         json!({"sentMessage": "**Draft**\n\n```\ncode\n```", "message": "Shown to the user. Don't repeat it."})
     );
+    // Each call's compact result is kept for an ACP agent that drops it; a refused call is not.
+    let results = f.service.config.features.tool_results.clone().unwrap();
+    let draft = json!({"message": "**Draft**\n\n```\ncode\n```"});
+    assert_eq!(
+        json!(results.take(&live, "conn.send_to_user", &draft, None)),
+        json!({"sentMessage": "**Draft**\n\n```\ncode\n```"})
+    );
+    assert!(
+        results
+            .take(&live, "send_to_user", &json!({"message": long}), None)
+            .is_some()
+    );
+    assert_eq!(
+        results.take(&live, "send_to_user", &json!({"message": ""}), None),
+        None
+    );
 
     dispatch(
         &f,
@@ -1299,6 +1316,16 @@ async fn send_to_user_echoes_the_message_to_a_live_thread_caller() {
         .failure("send_to_user", json!({"message": "late"}))
         .await;
     assert_eq!(code, "parent_not_active");
+    let failed = json!({"isError": true});
+    assert_eq!(
+        results.take(
+            &live,
+            "send_to_user",
+            &json!({"message": "late"}),
+            failed.as_object()
+        ),
+        failed.as_object().cloned()
+    );
 }
 
 /// Waits until the thread's provider turn runs, so its session is live.

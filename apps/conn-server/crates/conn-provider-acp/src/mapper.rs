@@ -125,6 +125,8 @@ struct Turn {
     /// The parent app thread and model selection, for subagent child threads.
     app_thread: Value,
     model_selection: Value,
+    /// Conn MCP results this turn's calls claimed or drained ([`crate::mcp_recovery`]).
+    mcp: crate::mcp_recovery::TurnRecovery,
 }
 
 /// How many compaction ids a session remembers (`completedCompactionIds`); older ones fall out.
@@ -195,6 +197,8 @@ pub(crate) struct Mapper<E: Env> {
     /// (`detachedBackgroundCommands`' values); see [`background::SessionBackground`].
     detached_turns: Vec<Turn>,
     carryover: Option<Box<Turn>>,
+    /// What `/mcp` kept of each Conn MCP call; `None` without `/mcp`.
+    pub(crate) tool_results: Option<conn_provider::McpToolResults>,
 }
 
 impl<E: Env> std::fmt::Debug for Mapper<E> {
@@ -233,6 +237,7 @@ impl<E: Env> Mapper<E> {
             bg: background::SessionBackground::default(),
             detached_turns: Vec::new(),
             carryover: None,
+            tool_results: None,
         }
     }
 
@@ -481,6 +486,7 @@ impl<E: Env> Mapper<E> {
             subagents: subagents::TurnSubagents::default(),
             app_thread: to_json(&input.app_thread),
             model_selection: to_json(&input.model_selection),
+            mcp: Default::default(),
         };
         let running = self.provider_turn_payload(&turn, "running", None);
         self.event(
@@ -1340,7 +1346,18 @@ impl<E: Env> Mapper<E> {
             }
             item
         } else {
-            tools::project_turn_item(tool, &status, base)
+            let mut item = tools::project_turn_item(tool, &status, base);
+            if let Some(results) = &self.tool_results {
+                turn.mcp.recover(
+                    results,
+                    &turn.thread_id,
+                    tool,
+                    &status,
+                    projected.is_some(),
+                    &mut item,
+                );
+            }
+            item
         };
         self.event(json!({"type": "turn_item.updated", "turnItem": item}), out);
         self.turn = Some(turn);
@@ -2066,6 +2083,10 @@ impl<E: Env> Mapper<E> {
         } else if settled == "interrupted" {
             self.terminalize_open_tools("interrupted", &mut out);
         }
+        // Unclaimed results must not reach the next turn, nor calls that end after this one.
+        if let (Some(results), Some(turn)) = (&self.tool_results, &self.turn) {
+            results.clear(&turn.thread_id);
+        }
         self.close_texts(&mut out);
         // Ingestion may stop at the terminal frame, before a delayed flush would run.
         out.extend(self.flush_subagent_text());
@@ -2597,6 +2618,469 @@ mod tests {
         let outs = mapper.agent_exited("process crashed");
         assert!(outs.is_empty());
         assert!(!mapper.pending_background_work());
+    }
+
+    fn antigravity_turn_input(run: u32, thread: Value) -> TurnInput {
+        TurnInput {
+            native_thread_has_turns: None,
+            restart_continuation_of_run_id: None,
+            app_context: vec![],
+            app_thread: conn_contract::from_json(json!({
+                "createdBy": "user", "creationSource": "web", "id": "t1", "projectId": "p1",
+                "title": "T", "providerInstanceId": "antigravity",
+                "modelSelection": {"instanceId": "antigravity", "model": "gemini-3"},
+                "runtimeMode": "full-access", "interactionMode": "default", "branch": null,
+                "worktreePath": null, "activeProviderThreadId": null,
+                "lineage": {"parentThreadId": null, "relationshipToParent": null, "rootThreadId": "t1"},
+                "forkedFrom": null, "createdAt": "x", "updatedAt": "x", "archivedAt": null,
+            }))
+            .unwrap(),
+            thread_id: "t1".into(),
+            run_id: format!("r{run}").into(),
+            run_ordinal: run,
+            provider_turn_ordinal: run,
+            attempt_id: format!("a{run}").into(),
+            root_node_id: format!("n{run}").into(),
+            provider_thread: conn_contract::from_json(thread).unwrap(),
+            message: conn_provider::TurnMessage::user(format!("m{run}").into(), "hi".into(), vec![]),
+            model_selection: conn_contract::from_json(
+                json!({"instanceId": "antigravity", "model": "gemini-3"}),
+            )
+            .unwrap(),
+            runtime_policy: conn_contract::from_json(
+                json!({"runtimeMode": "full-access", "interactionMode": "default", "cwd": "/w"}),
+            )
+            .unwrap(),
+        }
+    }
+
+    /// The last output each Conn tool call's turn item carried.
+    fn tool_outputs(outs: Vec<Out>, into: &mut HashMap<String, Value>) {
+        for out in outs {
+            let Out::Event(event) = out else { continue };
+            let event = serde_json::to_value(event).unwrap();
+            if event["type"] == "turn_item.updated" && event["turnItem"]["type"] == "dynamic_tool" {
+                let item = &event["turnItem"];
+                let id = item["nativeItemRef"]["nativeId"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                // Read by `sentMessageFromToolItem` and the recording retention.
+                let name = item["toolName"].as_str().unwrap();
+                assert!(
+                    name == "conn.send_to_user" || name == "conn.preview_recording_stop",
+                    "{item}"
+                );
+                assert!(item["input"].get("toolSummary").is_none(), "{item}");
+                into.insert(id, item["output"].clone());
+            }
+        }
+    }
+
+    /// T3's `recovers T3 MCP tool results across omitted outputs, replays, errors, and turn
+    /// boundaries` (AntigravityAdapterV2.test.ts), for Conn's tool names.
+    #[test]
+    fn dropped_conn_mcp_results_are_recovered_across_replays_errors_and_turns() {
+        let results = conn_provider::McpToolResults::default();
+        let mut mapper = Mapper::new(
+            FixedEnv::default(),
+            &crate::antigravity::ANTIGRAVITY,
+            "antigravity",
+            "s",
+        );
+        mapper.tool_results = Some(results.clone());
+        mapper.set_root_session("sess-1");
+        let thread = mapper.make_provider_thread("t1", "sess-1");
+        let _ = mapper.begin_turn(&antigravity_turn_input(1, thread.clone()), "sess-1", "hi");
+        let mut outputs = HashMap::new();
+        fn send(
+            mapper: &mut Mapper<FixedEnv>,
+            outputs: &mut HashMap<String, Value>,
+            update: Value,
+        ) {
+            let outs = mapper.session_update(&json!({"sessionId": "sess-1", "update": update}));
+            tool_outputs(outs, outputs);
+        }
+        let start = |id: &str, tool: &str, input: Value| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": format!("Run mcp_conn_{tool}"),
+                   "kind": "other", "status": "in_progress", "rawInput": input})
+        };
+        let update = |id: &str, status: &str, output: Option<Value>| {
+            let mut u =
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": status});
+            if let Some(output) = output {
+                u["rawOutput"] = output;
+            }
+            u
+        };
+        let record = |tool: &str, input: Value, output: Value| {
+            results.record(
+                "t1",
+                None,
+                None,
+                tool,
+                conn_provider::mcp_results::hash_tool_input(&input),
+                output.as_object().cloned().unwrap(),
+            );
+        };
+        let sent = |text: &str| json!({"sentMessage": text});
+        let status = "### Current Status\n\nAll checks are passing.";
+
+        // agy 1.5.x adds toolSummary and omits the output, then may replay with a summary.
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-empty",
+                "send_to_user",
+                json!({"message": status, "toolSummary": "Send status update"}),
+            ),
+        );
+        record("send_to_user", json!({"message": status}), sent(status));
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-empty", "completed", None),
+        );
+        assert_eq!(outputs["send-empty"], sent(status));
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-empty", "in_progress", None),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-empty", "completed", Some(json!("Summary replay"))),
+        );
+        assert_eq!(outputs["send-empty"], sent(status));
+
+        // A streamed output drains its record, so an identical later call recovers nothing.
+        let streamed = "Streamed while running.";
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-streaming",
+                "send_to_user",
+                json!({"message": streamed}),
+            ),
+        );
+        record("send_to_user", json!({"message": streamed}), sent(streamed));
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-streaming", "in_progress", Some(sent(streamed))),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-streaming", "completed", Some(sent(streamed))),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-streaming-unpublished",
+                "send_to_user",
+                json!({"message": streamed}),
+            ),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-streaming-unpublished", "completed", None),
+        );
+        assert_eq!(outputs["send-streaming-unpublished"], Value::Null);
+
+        // An explicit MCP error keeps its diagnostic envelope across a summary replay.
+        let denied = json!({"isError": true, "structuredContent": {"sentMessage": "Denied"},
+                            "content": [{"type": "text", "text": "Denied by policy"}]});
+        send(
+            &mut mapper,
+            &mut outputs,
+            start("send-errored", "send_to_user", json!({"message": "Denied"})),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-errored", "completed", Some(json!({"result": denied}))),
+        );
+        assert_eq!(outputs["send-errored"], denied);
+        send(
+            &mut mapper,
+            &mut outputs,
+            update(
+                "send-errored",
+                "completed",
+                Some(json!("Summary of denied")),
+            ),
+        );
+        assert_eq!(outputs["send-errored"], denied);
+
+        // A miss, then a late explicit success, still drains the record made in between.
+        let late = "Confirmed on a later completion.";
+        send(
+            &mut mapper,
+            &mut outputs,
+            start("send-late", "send_to_user", json!({"message": late})),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-late", "completed", None),
+        );
+        record("send_to_user", json!({"message": late}), sent(late));
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-late", "completed", Some(sent(late))),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-late-unpublished",
+                "send_to_user",
+                json!({"message": late}),
+            ),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-late-unpublished", "completed", None),
+        );
+        assert_eq!(outputs["send-late-unpublished"], Value::Null);
+
+        // A late explicit error drains its error record too.
+        let late_error = "Late explicit error.";
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-late-error",
+                "send_to_user",
+                json!({"message": late_error}),
+            ),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-late-error", "completed", None),
+        );
+        record(
+            "send_to_user",
+            json!({"message": late_error}),
+            json!({"isError": true}),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update(
+                "send-late-error",
+                "completed",
+                Some(
+                    json!({"result": {"isError": true, "content": [{"type": "text", "text": "Denied late"}]}}),
+                ),
+            ),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-late-error-sibling",
+                "send_to_user",
+                json!({"message": late_error}),
+            ),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-late-error-sibling", "completed", None),
+        );
+        assert_eq!(outputs["send-late-error-sibling"], Value::Null);
+
+        // Empty arguments miss; arguments that arrive later match, and replaced ones match again.
+        send(
+            &mut mapper,
+            &mut outputs,
+            start("send-late-args", "send_to_user", json!({})),
+        );
+        record(
+            "send_to_user",
+            json!({"message": "First args"}),
+            sent("First args"),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-late-args", "completed", None),
+        );
+        assert_eq!(outputs["send-late-args"], Value::Null);
+        send(
+            &mut mapper,
+            &mut outputs,
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "send-late-args",
+                                  "status": "completed", "rawInput": {"message": "First args"}}),
+        );
+        assert_eq!(outputs["send-late-args"], sent("First args"));
+        record(
+            "send_to_user",
+            json!({"message": "Second args"}),
+            sent("Second args"),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "send-late-args",
+                                  "status": "completed", "rawInput": {"message": "Second args"},
+                                  "rawOutput": "Summary of second"}),
+        );
+        assert_eq!(outputs["send-late-args"], sent("Second args"));
+
+        // A bare failure must not take a sibling's result.
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-bare-fail",
+                "send_to_user",
+                json!({"message": "Shared ready"}),
+            ),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-bare-fail-sibling",
+                "send_to_user",
+                json!({"message": "Shared ready"}),
+            ),
+        );
+        record(
+            "send_to_user",
+            json!({"message": "Shared ready"}),
+            sent("Shared ready"),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-bare-fail", "failed", None),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("send-bare-fail-sibling", "completed", None),
+        );
+        assert_eq!(outputs["send-bare-fail-sibling"], sent("Shared ready"));
+
+        // preview_recording_stop recovers its recording id.
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "recording-stop",
+                "preview_recording_stop",
+                json!({"toolSummary": "Stop preview recording"}),
+            ),
+        );
+        record(
+            "preview_recording_stop",
+            json!({}),
+            json!({"id": "t1-rec-1"}),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update("recording-stop", "completed", None),
+        );
+        assert_eq!(outputs["recording-stop"], json!({"id": "t1-rec-1"}));
+
+        // A call open at the turn's end claims nothing, and its record does not reach turn 2.
+        let unfinished = "Still running when turn ended.";
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "send-unfinished",
+                "send_to_user",
+                json!({"message": unfinished}),
+            ),
+        );
+        record(
+            "send_to_user",
+            json!({"message": unfinished}),
+            sent(unfinished),
+        );
+        let turn_1 = results.epoch("t1");
+        tool_outputs(mapper.finalize("completed", None), &mut outputs);
+        assert_eq!(outputs["send-unfinished"], Value::Null);
+
+        let _ = mapper.begin_turn(&antigravity_turn_input(2, thread), "sess-1", "hi");
+        // A turn 1 handler that ends after turn 1 records nothing.
+        results.record(
+            "t1",
+            None,
+            Some(turn_1),
+            "send_to_user",
+            conn_provider::mcp_results::hash_tool_input(&json!({"message": unfinished})),
+            sent(unfinished).as_object().cloned().unwrap(),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            start(
+                "turn2-leaked-check",
+                "send_to_user",
+                json!({"message": unfinished}),
+            ),
+        );
+        send(
+            &mut mapper,
+            &mut outputs,
+            update(
+                "turn2-leaked-check",
+                "completed",
+                Some(json!("Summary of turn 2")),
+            ),
+        );
+        assert_eq!(outputs["turn2-leaked-check"], json!("Summary of turn 2"));
+    }
+
+    /// agy's `toolSummary` goes from Conn MCP calls only.
+    #[test]
+    fn antigravity_drops_its_tool_summary_from_conn_calls_only() {
+        let normalize = crate::antigravity::ANTIGRAVITY.normalize_tool.unwrap();
+        let tool = |title: &str| ToolState {
+            tool_call_id: "c".into(),
+            kind: Some("other".into()),
+            title: Some(title.into()),
+            status: None,
+            command: None,
+            detail: None,
+            data: json!({"rawInput": {"message": "m", "toolSummary": "s"}})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        };
+        assert_eq!(
+            normalize(tool("Run mcp_conn_send_to_user")).data["rawInput"],
+            json!({"message": "m"})
+        );
+        assert_eq!(
+            normalize(tool("Run mcp_other_send")).data["rawInput"],
+            json!({"message": "m", "toolSummary": "s"})
+        );
+        let mut proxied = tool("MCP Tool send_to_user");
+        proxied.data = json!({"rawInput": {"ServerName": "conn", "ToolName": "send_to_user",
+            "Arguments": {"message": "m", "toolSummary": "s"}}})
+        .as_object()
+        .cloned()
+        .unwrap();
+        assert_eq!(
+            normalize(proxied).data["rawInput"]["Arguments"],
+            json!({"message": "m"})
+        );
     }
 
     #[test]
