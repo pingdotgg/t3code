@@ -52,6 +52,17 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
   }),
 );
 const QUOTA_EXHAUSTED = /\breason:QUOTA_EXHAUSTED\b/;
+const NETWORK_ERROR_NOTICE =
+  "There was a network issue connecting to the server, please try again.";
+// Antigravity's Go harness logs transport, DNS, socket, and stream errors without an HTTP status.
+const NETWORK_ERROR =
+  /\bThere was a network issue connecting to the server\b|\*transports\.TransportError\b|\*net\.(?:OpError|DNSError)\b|\b(?:dial|read|write) tcp\b|\bstream (?:reading error|idle timeout)\b|\bThe stream was interrupted\b|\b(?:no such host|network is unreachable|no route to host|host is down|connection reset by peer|broken pipe|TLS handshake timeout|i\/o timeout|operation timed out|unexpected EOF)\b/i;
+// Exponential backoff (2s..30s) spans ~2.5 minutes so turns survive brief Wi-Fi or router drops.
+const NETWORK_RETRY_POLICY = {
+  maxAttempts: 8,
+  initialDelayMs: 2_000,
+  maxDelayMs: 30_000,
+} as const;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
@@ -204,6 +215,10 @@ function verificationErrorInfo(text: string) {
   return undefined;
 }
 
+export function isAntigravityNetworkErrorNotice(text: string): boolean {
+  return text.trim().replace(/^⚠️?\s*/u, "") === NETWORK_ERROR_NOTICE;
+}
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -213,6 +228,11 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly resumeRetry?: {
+        readonly maxAttempts: number;
+        readonly initialDelayMs: number;
+        readonly maxDelayMs: number;
+      };
     }
   | undefined {
   const errorText =
@@ -261,6 +281,19 @@ function turnFailure(
     );
   }
   if (apiError === null) {
+    if (NETWORK_ERROR.test(text)) {
+      return {
+        failure: makeProviderFailure({
+          class: "provider_error",
+          message: "There was a network issue connecting to the server.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        }),
+        threadDisposition: "reusable",
+        resumeWith: "continue",
+        resumeRetry: NETWORK_RETRY_POLICY,
+      };
+    }
     return reusable(
       makeProviderFailure({
         class: "provider_error",
