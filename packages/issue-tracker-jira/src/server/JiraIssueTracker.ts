@@ -282,8 +282,10 @@ const sameText = (a: string | null | undefined, b: string) =>
   a != null && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** An exact id wins over a name, since one person's login can be another's display name. */
-const findUser = (users: ReadonlyArray<JiraApi.JiraUser>, named: string) =>
-  users.find((user) => user.accountId === named) ??
+const findById = (users: ReadonlyArray<JiraApi.JiraUser>, named: string) =>
+  users.find((user) => user.accountId === named);
+
+const findByName = (users: ReadonlyArray<JiraApi.JiraUser>, named: string) =>
   users.find((user) => sameText(user.displayName, named) || sameText(user.emailAddress, named));
 
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraApi> = Effect.gen(
@@ -326,21 +328,21 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       return key;
     });
 
-    const assignableBeyondPages = Effect.fn("JiraIssueTracker.assignableBeyondPages")(function* (
-      project: string,
+    const exactAssignable = Effect.fn("JiraIssueTracker.exactAssignable")(function* (
+      target: JiraApi.AssignableTarget,
       named: string,
     ) {
-      const byName = findUser(yield* jira.findUsers(named), named);
-      // A picker search past the pages read sends an account id, which user search does not match.
-      if (byName !== undefined || /[\s@]/u.test(named)) return byName;
-      const { users } = yield* jira.assignable(project, { accountId: named });
-      return users.find((user) => user.accountId === named);
+      // Cloud account ids have no whitespace or `@`; Data Center logins have no whitespace.
+      const deployment = yield* jira.deployment;
+      if (deployment === "cloud" ? /[\s@]/u.test(named) : /\s/u.test(named)) return undefined;
+      const { users } = yield* jira.assignable(target, { accountId: named });
+      return findById(users, named);
     });
 
-    /** The account a client named by display name, email or id, among those the project assigns. */
+    /** The account a client named by display name, email or id, among those the target assigns. */
     const accountId = Effect.fn("JiraIssueTracker.accountId")(function* (
       operation: string,
-      scope: string,
+      target: JiraApi.AssignableTarget,
       assignees: ReadonlyArray<string>,
     ): Effect.fn.Return<string | null, IssueTrackerError> {
       const [first, ...rest] = assignees;
@@ -348,18 +350,21 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       if (rest.length > 0) {
         return yield* JiraApi.fail(operation, "failed", "A Jira issue has one assignee at most.");
       }
-      const project = projectKey(scope);
-      const { users } = yield* jira.assignable(project);
-      // Jira hides users after paging, so the pages read never prove someone is missing.
-      const found = findUser(users, first) ?? (yield* assignableBeyondPages(project, first));
-      if (found === undefined) {
+      const { users } = yield* jira.assignable(target);
+      // An exact id wins across every lookup before falling back to a display name or email.
+      const exact = findById(users, first) ?? (yield* exactAssignable(target, first));
+      if (exact !== undefined) return exact.accountId;
+      const byName = findByName(users, first) ?? findByName(yield* jira.findUsers(first), first);
+      if (byName === undefined) {
         return yield* JiraApi.fail(
           operation,
           "failed",
-          `"${first}" cannot be assigned issues in this Jira project.`,
+          "issueKey" in target
+            ? `"${first}" cannot be assigned to ${target.issueKey}.`
+            : `"${first}" cannot be assigned issues in this Jira project.`,
         );
       }
-      return found.accountId;
+      return byName.accountId;
     });
 
     const labelNames = (operation: string, labels: ReadonlyArray<string>) =>
@@ -512,7 +517,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           jira.origin,
           jira.issueTypes(project),
           labelNames("create", input.labels),
-          accountId("create", input.scope, input.assignees),
+          accountId("create", { project }, input.assignees),
           dialect,
         ]);
         // Jira files nothing without a type; a Task is the one nearly every project has.
@@ -568,7 +573,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             : { labels: yield* labelNames("update", input.labels) }),
           ...(input.assignees === undefined
             ? {}
-            : yield* accountId("update", input.scope, input.assignees).pipe(
+            : yield* accountId("update", { issueKey: key }, input.assignees).pipe(
                 Effect.map((id) => ({ assignee: text.assignee(id) })),
               )),
         });
@@ -633,7 +638,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
               ? jira.labels
               : Effect.succeed({ names: [], truncated: false }),
             jira.assignable(
-              projectKey(input.scope),
+              { project: projectKey(input.scope) },
               input.query === undefined ? undefined : { query: input.query },
             ),
           ],

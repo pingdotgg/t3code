@@ -462,13 +462,23 @@ describe("JiraIssueTracker on Data Center", () => {
   it.effect("files and edits in wiki markup, addressing a person by login", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeDataCenter({
-        "GET /issue/createmeta/PROJ/issuetypes": () => ({
-          values: [
-            { id: "5", name: "Sub-task", subtask: true },
-            { id: "3", name: "Task" },
-          ],
-        }),
+        "GET /issue/createmeta/PROJ/issuetypes": ({ query }) =>
+          query.get("startAt") === "0"
+            ? {
+                values: [{ id: "5", name: "Sub-task", subtask: true }],
+                isLast: false,
+                total: 2,
+              }
+            : { values: [{ id: "3", name: "Task" }], isLast: true, total: 2 },
         "GET /user/assignable/search": ({ query }) => {
+          if (query.get("issueKey") === "PROJ-9") {
+            expect(query.get("project")).toBeNull();
+            return query.get("username") === "theo"
+              ? [user("theo", "Theo")]
+              : [user("alex", "theo")];
+          }
+          expect(query.get("project")).toBe("PROJ");
+          expect(query.get("issueKey")).toBeNull();
           expect(query.get("username")).toBe("");
           // Alex's display name is Theo's login, so only the exact login names Theo.
           return [user("alex", "theo"), user("julius", "Julius"), user("theo", "Theo")];
@@ -508,6 +518,10 @@ describe("JiraIssueTracker on Data Center", () => {
       expect(requests.at(-1)?.body).toEqual({
         fields: { description: "_hi_", assignee: { name: null } },
       });
+
+      // An edit asks Jira in the issue's context, and an exact login beats an earlier display name.
+      yield* api.update({ ...target, key: "PROJ-9", assignees: ["theo"] });
+      expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: "theo" } } });
 
       yield* api.comment({ ...target, key: "PROJ-9", body: "`x`" });
       expect(requests.at(-1)?.body).toEqual({ body: "{{x}}" });
@@ -604,6 +618,14 @@ describe("JiraIssueTracker on Data Center", () => {
         expect(moved.detail).toBe(
           "Jira moved to https://new.corp/jira. Connect with that address as the server URL.",
         );
+        const insecure = yield* read(
+          new Response("", {
+            status: 301,
+            headers: { location: "http://new.corp/jira/rest/api/2/myself" },
+          }),
+        );
+        expect(insecure.detail).toContain("HTTPS");
+        expect(insecure.detail).not.toContain("http://new.corp");
       }),
     );
 

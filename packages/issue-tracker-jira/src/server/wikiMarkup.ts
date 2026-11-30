@@ -119,9 +119,7 @@ export function markdownToWiki(markdown: string): string {
   text = text.replace(/(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g, (_, _ticks, code: string) =>
     hold(`{{${/^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code}}}`),
   );
-  text = text.replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_, label, url) =>
-    hold(`[${label}|${url}]`),
-  );
+  text = holdLinks(text, hold);
   text = text.replace(/<(https?:\/\/[^>\s]+)>/g, (_, url) => hold(`[${url}]`));
   text = text.replace(URL_TEXT, hold);
   const levels: Array<{ indent: number; marker: string }> = [];
@@ -181,6 +179,53 @@ function holdFences(text: string, hold: (text: string) => string): string {
     index = end;
   }
   return out.join("\n");
+}
+
+/** Swaps Markdown links `[label](url)` for held Jira links, counting nested URL parentheses. */
+function holdLinks(text: string, hold: (text: string) => string): string {
+  let out = "";
+  let at = 0;
+  while (at < text.length) {
+    const open = text.indexOf("[", at);
+    if (open === -1) return out + text.slice(at);
+    const close = text.indexOf("]", open + 1);
+    if (close === -1 || text[close + 1] !== "(") {
+      out += text.slice(at, open + 1);
+      at = open + 1;
+      continue;
+    }
+    const label = text.slice(open + 1, close);
+    if (label.length === 0 || label.includes("\n") || label.includes("[")) {
+      out += text.slice(at, open + 1);
+      at = open + 1;
+      continue;
+    }
+    let cursor = close + 2;
+    let depth = 0;
+    let end = -1;
+    while (cursor < text.length) {
+      const ch = text[cursor]!;
+      if (/\s/.test(ch)) break;
+      if (ch === "(") depth += 1;
+      else if (ch === ")") {
+        if (depth === 0) {
+          end = cursor;
+          break;
+        }
+        depth -= 1;
+      }
+      cursor += 1;
+    }
+    if (end <= close + 2) {
+      out += text.slice(at, open + 1);
+      at = open + 1;
+      continue;
+    }
+    out += text.slice(at, open);
+    out += hold(`[${label}|${text.slice(close + 2, end)}]`);
+    at = end + 1;
+  }
+  return out;
 }
 
 /** Bold becomes a private marker first, so the single stars left are the italics. */
