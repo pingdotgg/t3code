@@ -35,7 +35,7 @@ export const watchDirectoryReplacements = <R>(
     }),
   );
 
-const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
+export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
   const directory = NodePath.dirname(path);
   const name = NodePath.basename(path);
   const watchError = (cause: unknown) =>

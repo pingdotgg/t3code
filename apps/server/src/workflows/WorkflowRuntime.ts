@@ -23,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -32,6 +33,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { watchDirectoryEntry, watchDirectoryReplacements } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
@@ -561,32 +563,56 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   // No file defines anything yet, though runs kept from before may still be read.
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
-  // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
-  yield* Effect.gen(function* () {
-    const watching = yield* Deferred.make<void>();
-    // Rescan once the watch is attached to catch edits made while there was no watch.
-    yield* Stream.merge(
-      fileSystem.watch(directory, { onReady: () => Deferred.doneUnsafe(watching, Exit.void) }),
-      Stream.fromEffect(Deferred.await(watching)),
-      { haltStrategy: "left" },
-    ).pipe(
-      Stream.debounce(RELOAD_SETTLE),
-      Stream.runForEach(() =>
-        lock
-          .withPermits(1)(reload())
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
-            ),
-          ),
-      ),
-    );
-  }).pipe(
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Workflow definitions are not watched for changes", Cause.pretty(cause)),
+  // Watch the folder for file saves and its parent for replacement of the folder itself.
+  let warned = false;
+  const watchFolder = Stream.unwrap(
+    Effect.gen(function* () {
+      const watching = yield* Deferred.make<void>();
+      const events = fileSystem.watch(directory, {
+        onReady: () => {
+          warned = false;
+          Deferred.doneUnsafe(watching, Exit.void);
+        },
+      });
+      // Rescan once the watch is attached to catch edits made while there was no watch.
+      return Stream.merge(
+        events.pipe(Stream.as(undefined)),
+        Stream.fromEffect(Deferred.await(watching)),
+        {
+          haltStrategy: "left",
+        },
+      );
+    }),
+  ).pipe(
+    Stream.catchCause((cause) =>
+      Stream.fromEffect(
+        Effect.suspend(() => {
+          if (warned) return Effect.void;
+          warned = true;
+          return Effect.logWarning(
+            "Workflow definitions are not watched for changes",
+            Cause.pretty(cause),
+          );
+        }),
+      ).pipe(Stream.drain),
     ),
-    Effect.andThen(Effect.sleep(WATCH_RETRY)),
-    Effect.forever,
+    Stream.repeat(Schedule.spaced(WATCH_RETRY)),
+  );
+  const changes =
+    path.dirname(directory) === directory
+      ? watchFolder
+      : watchDirectoryReplacements((ready) => watchDirectoryEntry(directory, ready), watchFolder);
+  yield* changes.pipe(
+    Stream.debounce(RELOAD_SETTLE),
+    Stream.runForEach(() =>
+      lock
+        .withPermits(1)(reload())
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
+          ),
+        ),
+    ),
     Effect.forkIn(outer),
   );
 
