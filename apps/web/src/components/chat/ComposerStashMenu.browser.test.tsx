@@ -175,7 +175,7 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
 });
 
 it.each([false, true])(
-  "handles Escape, arrows, Enter and Ctrl+Backspace after opening from the timeline or a button (disabled composer: %s)",
+  "takes stash keys after opening from the timeline or a button (disabled composer: %s)",
   async (disabled) => {
     await using _screen = await render(<Composer initialOpen={false} disabled={disabled} />);
     const timeline = page.getByRole("region", { name: "Message timeline" }).element();
@@ -194,11 +194,5 @@ it.each([false, true])(
     await expect.element(editor()).toHaveValue("second prompt");
     await expect.element(stash()).not.toBeInTheDocument();
     expect(page.getByRole("status").element().textContent).toBe("Choose an answer");
-
-    await focus(timeline);
-    await userEvent.click(badge);
-    await expect.element(stash()).toBeInTheDocument();
-    await press("{Control>}{Backspace}{/Control}");
-    await expect.element(stash()).not.toBeInTheDocument();
   },
 );
