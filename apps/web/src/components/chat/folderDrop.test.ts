@@ -18,6 +18,7 @@ const thinClient = {
   localEnvironmentDisabled: true,
   environmentId,
   primaryEnvironmentId: null,
+  hostEnvironmentId: null,
   isDesktopRenderer: true,
   primaryRunsInWsl: false,
 };

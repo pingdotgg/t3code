@@ -15,6 +15,8 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { hostEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { useAtomValue } from "@effect/atom-react";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
@@ -654,6 +656,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -3082,6 +3085,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       localEnvironmentDisabled: isLocalEnvironmentDisabled(),
       environmentId,
       primaryEnvironmentId,
+      hostEnvironmentId,
       connection: readPreparedConnection(environmentId),
       isDesktopRenderer: window.desktopBridge !== undefined,
       primaryRunsInWsl:
@@ -3140,6 +3144,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       localEnvironmentDisabled: localEnvironmentDisabledAtMount,
       environmentId,
       primaryEnvironmentId,
+      hostEnvironmentId,
       connection: Option.getOrNull(preparedConnection),
       isDesktopRenderer: true,
       // Only "remote" or not matters here; WSL conversion is decided when a folder is picked.

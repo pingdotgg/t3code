@@ -10,6 +10,7 @@ export function folderDropTarget(input: {
   localEnvironmentDisabled: boolean;
   environmentId: EnvironmentId;
   primaryEnvironmentId: EnvironmentId | null;
+  hostEnvironmentId: string | null;
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
   isDesktopRenderer: boolean;
   primaryRunsInWsl: boolean;
@@ -24,6 +25,8 @@ export function folderDropTarget(input: {
   if (!input.isDesktopRenderer || input.connection === null) return "remote";
   const backendId = desktopLocalBackendId(input.connection.target);
   if (backendId?.startsWith("wsl:")) return { wslBackendId: backendId };
+  // The host environment id is written by the server that owns this machine's T3 home.
+  if (input.environmentId === input.hostEnvironmentId) return "local";
   return isSavedLoopbackConnection(input.connection) ? "local" : "remote";
 }
 
