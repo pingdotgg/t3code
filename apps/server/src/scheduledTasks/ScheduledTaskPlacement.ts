@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -50,10 +51,17 @@ export class ScheduledTaskPlacement extends Context.Reference<{
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   }) => Effect.Effect<Option.Option<RunActivity>>;
+  /** Settles a placed fire's finished chat on its machine; a failure only leaves it open. */
+  readonly settlePlacedRun: (input: {
+    readonly task: ScheduledTask;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<void>;
 }>("t3/scheduledTasks/ScheduledTaskPlacement", {
   defaultValue: () => ({
     launchElsewhere: () => Effect.succeedNone,
     readPlacedRun: () => Effect.succeedNone,
+    settlePlacedRun: () => Effect.void,
   }),
 }) {}
 
@@ -175,7 +183,33 @@ const make = Effect.gen(function* () {
     return Option.none<RunActivity>();
   });
 
-  return { launchElsewhere, readPlacedRun };
+  const settlePlacedRun = Effect.fn("ScheduledTaskPlacement.settlePlacedRun")(function* (input: {
+    readonly task: ScheduledTask;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) {
+    const settled = yield* peers
+      .call({
+        environmentId: input.environmentId,
+        tool: "t3_thread_organize",
+        arguments: { threadId: input.threadId, action: "settle" },
+        limits: {
+          runtimeMode: input.task.runtimeMode,
+          interactionMode: input.task.interactionMode,
+        },
+        success: Schema.Unknown,
+      })
+      .pipe(Effect.timeoutOption(PROBE_TIMEOUT), Effect.result);
+    if (Result.isSuccess(settled) && Option.isSome(settled.success)) return;
+    yield* Effect.logWarning("scheduled-task-placement.previous-run-settle-failed", {
+      taskId: input.task.id,
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      failure: Result.isFailure(settled) ? settled.failure : "timed out",
+    });
+  });
+
+  return { launchElsewhere, readPlacedRun, settlePlacedRun };
 });
 
 export const layer = Layer.effect(ScheduledTaskPlacement, make);

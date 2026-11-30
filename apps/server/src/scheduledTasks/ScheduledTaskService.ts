@@ -996,9 +996,10 @@ export const layer = Layer.effect(
       });
     });
 
-    // A finished run's agent settles its root chat. A chat that is gone, unreadable, or quiet for
-    // hours counts as finished, so a dead machine or a forgotten chat cannot hold the task forever.
-    const openPreviousFire = Effect.fn("ScheduledTaskService.openPreviousFire")(
+    // The previous fire's chat while it is still open. Running, or active within hours, holds the
+    // next fire; quiet for hours counts as finished, so a forgotten chat cannot hold the task.
+    // A chat that is gone or unreadable counts as finished too.
+    const previousFire = Effect.fn("ScheduledTaskService.previousFire")(
       function* (task: ScheduledTask, now: DateTime.DateTime) {
         const [row] = yield* sql<{
           readonly last_fire_thread_id: string | null;
@@ -1026,12 +1027,12 @@ export const layer = Layer.effect(
           return Option.none();
         }
         const { closed, running, lastActivityAtMs } = activity.value;
-        const open =
-          !closed &&
-          (running ||
-            (lastActivityAtMs !== null &&
-              DateTime.toEpochMillis(now) - lastActivityAtMs < PREVIOUS_RUN_QUIET_MS));
-        return open ? Option.some({ threadId, environmentId }) : Option.none();
+        if (closed) return Option.none();
+        const holdsNextFire =
+          running ||
+          (lastActivityAtMs !== null &&
+            DateTime.toEpochMillis(now) - lastActivityAtMs < PREVIOUS_RUN_QUIET_MS);
+        return Option.some({ threadId, environmentId, holdsNextFire });
       },
       (effect, task) =>
         effect.pipe(
@@ -1040,6 +1041,40 @@ export const layer = Layer.effect(
               taskId: task.id,
               cause,
             }).pipe(Effect.as(Option.none())),
+          ),
+        ),
+    );
+
+    // auto-settle backs off when the user touched the chat since this read or chose to keep it open.
+    const settleFinishedFire = Effect.fn("ScheduledTaskService.settleFinishedFire")(
+      function* (
+        task: ScheduledTask,
+        previous: { readonly threadId: ThreadId; readonly environmentId: EnvironmentId | null },
+      ) {
+        if (previous.environmentId !== null) {
+          yield* placement.settlePlacedRun({
+            task,
+            environmentId: previous.environmentId,
+            threadId: previous.threadId,
+          });
+          return;
+        }
+        const shell = yield* threadManagement.getThreadShell(previous.threadId);
+        if (shell === null) return;
+        yield* threadManagement.dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make(`scheduled-task:${task.id}:settle:${previous.threadId}`),
+          threadId: previous.threadId,
+          snapshotAt: shell.updatedAt,
+        });
+      },
+      (effect, task) =>
+        effect.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not settle a schedule task's previous chat", {
+              taskId: task.id,
+              cause,
+            }),
           ),
         ),
     );
@@ -1217,11 +1252,13 @@ export const layer = Layer.effect(
           (active.schedule.type === "interval" || active.schedule.type === "fixed_time") &&
           scheduledTaskThreadMode(active) === "new_thread"
         ) {
-          const previous = yield* openPreviousFire(active, startedAt);
-          if (Option.isSome(previous)) {
+          const previous = yield* previousFire(active, startedAt);
+          if (Option.isSome(previous) && previous.value.holdsNextFire) {
             yield* deferFire(active, startedAt, previous.value);
             return { task: active, threadId: null, dispatchFailed: false };
           }
+          // Agents often finish without settling their chat, so each fire would leave one more open.
+          if (Option.isSome(previous)) yield* settleFinishedFire(active, previous.value);
         }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
         if (webhook !== undefined) {

@@ -627,6 +627,7 @@ it.effect("a recurring new-chat task waits for its previous chat instead of stac
     yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
     const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const launched = yield* Ref.make<ReadonlyArray<string>>([]);
+    const autoSettled = yield* Ref.make<ReadonlyArray<string>>([]);
     const chats = yield* Ref.make<ReadonlyMap<string, ChatState>>(new Map());
     const setChat = (threadId: string, state: ChatState) =>
       Ref.update(chats, (current) => new Map(current).set(threadId, state));
@@ -678,12 +679,18 @@ it.effect("a recurring new-chat task waits for its previous chat instead of stac
                 latestRunRequestedAt: lastActivity,
                 latestRunStartedAt: lastActivity,
                 latestRunCompletedAt: chat.running ? null : lastActivity,
+                updatedAt: lastActivity,
                 pendingBackgroundTasks:
                   chat.delegating === true ? [{ taskId: "task:child", kind: "subagent" }] : [],
               } as never;
             }),
           ),
         getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
+        dispatch: (command) =>
+          (command.type === "thread.auto-settle"
+            ? Ref.update(autoSettled, (ids) => [...ids, command.threadId])
+            : Effect.void
+          ).pipe(Effect.as({} as never)),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
     );
@@ -764,6 +771,8 @@ it.effect("a recurring new-chat task waits for its previous chat instead of stac
       });
       yield* pollAt("2026-07-01T14:49:00.000Z");
       expect(yield* Ref.get(launched)).toEqual(["thread:run-1", "thread:run-2", "thread:run-3"]);
+      // Its agent never settled it, so the fire that replaces it does.
+      expect(yield* Ref.get(autoSettled)).toEqual(["thread:run-2"]);
 
       // Run now is an explicit request, so it starts even while the last chat works.
       yield* service.runNow({ id: task.id });

@@ -91,6 +91,7 @@ const serviceWith = (input: {
               ),
             ),
           readPlacedRun: () => Effect.succeedNone,
+          settlePlacedRun: () => Effect.void,
         }),
       ),
     ),
@@ -210,6 +211,7 @@ it.effect("a fire waits on the previous run's chat on the machine it was placed 
     const placedThreads = yield* Ref.make<ReadonlyArray<string>>([]);
     const reads = yield* Ref.make<ReadonlyArray<{ environmentId: string; threadId: string }>>([]);
     const peerAnswer = yield* Ref.make<Option.Option<RunActivity>>(Option.none());
+    const settled = yield* Ref.make<ReadonlyArray<string>>([]);
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -252,6 +254,8 @@ it.effect("a fire waits on the previous run's chat on the machine it was placed 
               Ref.update(reads, (calls) => [...calls, { environmentId, threadId }]).pipe(
                 Effect.andThen(Ref.get(peerAnswer)),
               ),
+            settlePlacedRun: ({ threadId }) =>
+              Ref.update(settled, (threads) => [...threads, threadId]),
           }),
         ),
       ),
@@ -300,6 +304,20 @@ it.effect("a fire waits on the previous run's chat on the machine it was placed 
       yield* pollAt("2026-11-30T11:10:00.000Z");
       yield* until((listed) => listed.runCount === 2);
       assert.deepEqual(yield* Ref.get(placedThreads), ["thread-there-1", "thread-there-2"]);
+      assert.deepEqual(yield* Ref.get(settled), []);
+
+      // Its agent finished without settling the chat; the next fire settles it there.
+      yield* Ref.set(
+        peerAnswer,
+        Option.some({
+          closed: false,
+          running: false,
+          lastActivityAtMs: Date.parse("2026-11-30T11:20:00.000Z"),
+        }),
+      );
+      yield* pollAt("2026-11-30T15:00:00.000Z");
+      yield* until((listed) => listed.runCount === 3);
+      assert.deepEqual(yield* Ref.get(settled), ["thread-there-2"]);
     }).pipe(Effect.provide(layer));
   }),
 );
