@@ -487,14 +487,25 @@ export function kinTeamAgentLabel(
 /** The seed an avatar of this person carries, wherever it shows. */
 export const kinPersonSeed = (personId: string) => `person:${personId}`;
 
-/** The pictures people chose, by avatar seed, for every avatar slot to read. */
-export function createKinPictures() {
-  let bySeed: ReadonlyMap<string, string> = new Map();
+/** What a person's avatar draws: their picture when they chose one, else their name's initials. */
+export interface KinPersonFace {
+  readonly name: string;
+  readonly picture: string | null;
+}
+
+/** People's names and chosen pictures, by avatar seed, for every avatar slot to read. */
+export function createKinPeopleFaces() {
+  let bySeed: ReadonlyMap<string, KinPersonFace> = new Map();
   const listeners = new Set<() => void>();
+  const same = (a: KinPersonFace | undefined, b: KinPersonFace) =>
+    a !== undefined && a.name === b.name && a.picture === b.picture;
   return {
     /** Replaces them all; a no-op when nothing changed, so readers don't repaint. */
-    set: (next: ReadonlyMap<string, string>) => {
-      if (next.size === bySeed.size && [...next].every(([seed, url]) => bySeed.get(seed) === url))
+    set: (next: ReadonlyMap<string, KinPersonFace>) => {
+      if (
+        next.size === bySeed.size &&
+        [...next].every(([seed, face]) => same(bySeed.get(seed), face))
+      )
         return;
       bySeed = next;
       for (const listener of listeners) listener();

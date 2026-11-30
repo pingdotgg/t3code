@@ -59,7 +59,6 @@ import {
   kinChatReadOnlyLine,
 } from "@t3tools/client-runtime/kin/kinLeadPresentation";
 import {
-  createKinLabelHold,
   kinComposerAction,
   kinMayStopAgent,
   kinPresenceNeedsClock,
@@ -67,8 +66,20 @@ import {
   kinWorkingLines,
   kinLatestReadableSeq,
   type KinStopState,
+  type KinLabelHoldSnapshot,
   type KinWorkingLine,
 } from "@t3tools/client-runtime/kin/kinLive";
+import {
+  kinAgentFaceState,
+  kinFaceTurn,
+  kinLastTurnFailed,
+  kinLiveFaces,
+} from "@t3tools/client-runtime/kin/kinFaces";
+import {
+  useKinDoneFaces,
+  useKinLabelHold,
+  useKinLineSlots,
+} from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { KIN_WORKING_COPY } from "@t3tools/client-runtime/kin/kinChatWorking";
 import { useKinSendHoldNow } from "@t3tools/client-runtime/kin/react/kinSendHold";
 import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
@@ -101,6 +112,7 @@ import {
   type KinChatPinsResult,
   type KinLeadsListResult,
   type KinMessageRef,
+  type KinMessage,
   type KinPresence,
   type KinReactionEmoji,
   type KinWakeupId,
@@ -117,7 +129,6 @@ import {
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
@@ -143,6 +154,7 @@ import { hasDesktopWindowChrome } from "./kinDesktopWindow";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useAtomCommand } from "../state/use-atom-command";
+import type { KinFace } from "./KinAgentFace";
 import { KinAvatar } from "./KinAvatar";
 import { KinChatPinsStrip } from "./KinChatPins";
 import { KinWorkingTimer } from "./KinPresenceControls";
@@ -320,6 +332,21 @@ export function KinChatView(props: {
       ? state.chat.value.presence
       : NO_PRESENCE;
   const tasks = state._tag === "ready" ? kinChatStatusLine(state.chat.value.widgets) : null;
+  const messages = state._tag === "ready" ? state.chat.value.messages : null;
+  const held = useKinLabelHold(presence);
+  const headerRow = kinWorkingLines(presence, nowMs, noStop, held).find(
+    (row) => avatar !== null && kinAgentAvatar(row.presence.agentId).seed === avatar.seed,
+  );
+  // A direct chat's agent: alive in the header, showing what its turn does.
+  const headerFace: KinFace | undefined =
+    avatar?.kind !== "agent" || isGroup || messages === null
+      ? undefined
+      : {
+          state: kinAgentFaceState(headerRow, kinLastTurnFailed(messages)),
+          landing: { turn: headerRow === undefined ? null : kinFaceTurn(headerRow), messages },
+          live: kinLiveFaces({ direct: true, lines: [] }).header,
+          quietSince: messages.at(-1)?.createdAt ?? null,
+        };
   const pairProfile =
     pairWith === null || profiles === null
       ? undefined
@@ -353,6 +380,7 @@ export function KinChatView(props: {
       <KinChatHeader
         title={title}
         avatar={avatar}
+        face={headerFace}
         tasks={
           tasks ??
           (pairWith === null
@@ -442,6 +470,7 @@ export function KinChatView(props: {
           mentionable={screen.mentionable}
           unread={kinUnreadToMark(summary)}
           presence={presence}
+          held={held}
           mayStop={kinMayStopAgent({
             canInterrupt,
             direct: summary?.kind === "direct",
@@ -499,6 +528,7 @@ function KinChatHeader(props: {
   /** Null while a direct chat's agent isn't named yet. */
   readonly title: string | null;
   readonly avatar: KinAvatarView | null;
+  readonly face: KinFace | undefined;
   readonly tasks: string | null;
   readonly muted: boolean;
   /** Opens the lead's profile; null for a chat that has none to show. */
@@ -507,7 +537,9 @@ function KinChatHeader(props: {
   const subtitle = props.tasks;
   const identity = (
     <>
-      {props.avatar === null ? null : <KinAvatar avatar={props.avatar} size="sm" />}
+      {props.avatar === null ? null : (
+        <KinAvatar avatar={props.avatar} size="sm" face={props.face} />
+      )}
       <WorkspaceBreadcrumb ariaLabel="Chat" className="shrink">
         <WorkspaceBreadcrumbItem current>
           <h1 className="min-w-0">
@@ -636,6 +668,8 @@ function KinChatFeed(props: {
   readonly viewer: KinFeedViewer;
   readonly unread: number | null;
   readonly presence: ReadonlyArray<KinPresence>;
+  /** The chat's label hold, shared with the header face. */
+  readonly held: KinLabelHoldSnapshot;
   /** Whether the viewer may stop this agent's run here; the host still decides. */
   readonly mayStop: (agentId: string) => boolean;
   readonly stopLead: ((wakeupId: string) => Promise<boolean>) | null;
@@ -1252,6 +1286,9 @@ function KinChatFeed(props: {
           <KinPresenceLines
             environmentId={props.environmentId}
             presence={props.presence}
+            held={props.held}
+            direct={props.direct}
+            messages={props.chat.value.messages}
             showName={!props.direct}
             stops={stops}
             agentNames={props.viewer.agentNames}
@@ -1339,33 +1376,59 @@ function KinChatFeed(props: {
 function KinPresenceLines(props: {
   readonly environmentId: EnvironmentId;
   readonly presence: ReadonlyArray<KinPresence>;
+  readonly held: KinLabelHoldSnapshot;
+  readonly direct: boolean;
+  /** The chat's messages: a finished line hops only once its reply has landed. */
+  readonly messages: ReadonlyArray<KinMessage>;
   readonly showName: boolean;
   readonly stops: ReadonlyMap<string, KinStopState>;
   readonly agentNames: ReadonlyMap<string, string>;
 }) {
   const now = useKinPresenceNow(props.presence.some(kinPresenceNeedsClock));
-  const [hold] = useState(createKinLabelHold);
-  const held = useSyncExternalStore(hold.subscribe, hold.snapshot, hold.snapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms or cancels a single expiry timer per working line so brief tool labels stay readable
-  useEffect(() => {
-    hold.sync(props.presence);
-  }, [hold, props.presence]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending label-hold timers on unmount
-  useEffect(() => () => hold.dispose(), [hold]);
-  const rows = kinWorkingLines(props.presence, now, noStop, held);
-  if (rows.length === 0) return <div className="h-9" />;
-  return rows.map((row) => (
-    <KinPresenceLine
-      key={row.presence.agentId}
-      environmentId={props.environmentId}
-      row={row}
-      name={props.agentNames.get(row.presence.agentId) ?? null}
-      showName={props.showName}
-      stop={
-        row.presence.wakeupId === null ? "idle" : (props.stops.get(row.presence.wakeupId) ?? "idle")
-      }
-    />
-  ));
+  const done = useKinDoneFaces(props.presence, props.messages);
+  const rows = kinWorkingLines(props.presence, now, noStop, props.held);
+  const finished = done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
+  const live = kinLiveFaces({
+    direct: props.direct,
+    lines: [...rows.map((row) => row.presence.agentId), ...finished],
+  }).lines;
+  const slots = useKinLineSlots([...rows.map((row) => row.presence.agentId), ...finished]);
+  if (slots.length === 0) return <div className="h-9" />;
+  return (
+    <>
+      {slots.map((agentId) => {
+        const row = rows.find((one) => one.presence.agentId === agentId);
+        return row === undefined ? (
+          // Where the line stood, its face alone takes the reply in, then the row goes.
+          <div
+            key={agentId}
+            aria-hidden
+            className="mx-auto flex h-9 w-full max-w-3xl items-center px-5"
+          >
+            <KinAvatar
+              avatar={kinAgentAvatar(agentId)}
+              size="sm"
+              face={{ state: "done", live: live.has(agentId) }}
+            />
+          </div>
+        ) : (
+          <KinPresenceLine
+            key={row.presence.agentId}
+            environmentId={props.environmentId}
+            row={row}
+            live={live.has(row.presence.agentId)}
+            name={props.agentNames.get(row.presence.agentId) ?? null}
+            showName={props.showName}
+            stop={
+              row.presence.wakeupId === null
+                ? "idle"
+                : (props.stops.get(row.presence.wakeupId) ?? "idle")
+            }
+          />
+        );
+      })}
+    </>
+  );
 }
 
 const noStop = () => false;
@@ -1373,6 +1436,7 @@ const noStop = () => false;
 function KinPresenceLine(props: {
   readonly environmentId: EnvironmentId;
   readonly row: KinWorkingLine;
+  readonly live: boolean;
   readonly name: string | null;
   readonly showName: boolean;
   readonly stop: KinStopState;
@@ -1384,7 +1448,11 @@ function KinPresenceLine(props: {
   return (
     <div className="mx-auto flex h-9 w-full max-w-3xl items-center gap-2 px-5 text-muted-foreground text-xs">
       <div className="shrink-0">
-        <KinAvatar avatar={kinAgentAvatar(presence.agentId)} size="xs" />
+        <KinAvatar
+          avatar={kinAgentAvatar(presence.agentId)}
+          size="sm"
+          face={{ state: kinAgentFaceState(props.row, false), live: props.live }}
+        />
       </div>
       <p role="status" aria-live="polite" className="flex min-w-0 items-center gap-1.5">
         {showName ? (

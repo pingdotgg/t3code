@@ -296,7 +296,7 @@ export function kinTeamView(
     rows.push({
       key: `person:${person.personId}`,
       name: person.displayName,
-      avatar: { kind: "person", seed: `person:${person.personId}` },
+      avatar: { kind: "person", seed: `person:${person.personId}`, name: person.displayName },
       personId: person.personId,
       inviteId: you || state === "owner" ? null : (invite?.inviteId ?? null),
       state,
@@ -339,7 +339,7 @@ export function kinTeamView(
     rows.push({
       key: `invite:${invite.inviteId}`,
       name: invite.displayName,
-      avatar: { kind: "person", seed: `invite:${invite.inviteId}` },
+      avatar: { kind: "person", seed: `invite:${invite.inviteId}`, name: invite.displayName },
       personId: null,
       inviteId: invite.inviteId,
       state: "invited",

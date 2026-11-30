@@ -31,7 +31,6 @@ import { KIN_PERSON_TASKS } from "@t3tools/client-runtime/kin/kinTasksList";
 import { MessageSquareIcon } from "lucide-react";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { Blobatar } from "@blobatar/react";
 import { kinAwayLine } from "@t3tools/client-runtime/kin/kinAway";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -52,7 +51,7 @@ import { prepareImageForAttachment } from "../lib/imageCompression";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useAtomCommand } from "../state/use-atom-command";
-import { KinAvatar } from "./KinAvatar";
+import { KinAvatar, KinInitials } from "./KinAvatar";
 import { KinAwayRow } from "./KinAway";
 import { KinGithubLoginRow } from "./KinGithubLogin";
 import { useOpenKinPeopleChat } from "./KinPeopleChat";
@@ -616,7 +615,11 @@ function KinProfileForm(props: {
           <div role="group" aria-labelledby={ids.label} className="flex items-center gap-4">
             {picture == null ? (
               picture === null ? (
-                <Blobatar name={kinPersonSeed(profile.personId)} size={72} alt="" />
+                <KinInitials
+                  seed={kinPersonSeed(profile.personId)}
+                  name={profile.displayName}
+                  size={72}
+                />
               ) : (
                 <KinAvatar
                   avatar={{ kind: "person", seed: kinPersonSeed(profile.personId) }}
