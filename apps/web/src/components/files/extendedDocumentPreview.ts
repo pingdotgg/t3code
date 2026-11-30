@@ -21,6 +21,8 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
+// Window-title (OSC) controls; terminalOutputPlainText strips only CSI.
+const NOTEBOOK_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
 
 function base64ImageFits(base64: string) {
   return (
@@ -554,9 +556,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
+        // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+        const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"]))
+          .replaceAll(NOTEBOOK_OSC_PATTERN, "")
+          .trim();
         const raw = notebookText(
           output.text ??
-            data["text/plain"] ??
+            (plainIsBlank ? undefined : data["text/plain"]) ??
             data["text/markdown"] ??
             tracebackLines(output.traceback),
         );

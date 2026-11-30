@@ -48,6 +48,12 @@ describe("projectMonogram", () => {
     expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
   });
 
+  it("keeps Khmer subscript consonants in the first cluster", () => {
+    expect(projectMonogram("ខ្មែរ")).toBe("ខ្មែរ");
+    expect(projectMonogram("ថ្មី")).toBe("ថ្មី");
+    expect(projectMonogram("ថ្មី ខ្មែរ")).toBe("ថ្មីខ្មែ");
+  });
+
   it("normalizes width and keeps supplementary ideographs whole", () => {
     expect(projectMonogram("ｶﾞﾅ")).toBe("ガ");
     expect(projectMonogram("𠮷野家")).toBe("𠮷");
