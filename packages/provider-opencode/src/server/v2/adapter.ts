@@ -1969,21 +1969,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const { cursor, output, boundary } = yield* Effect.gen(function* () {
         let { cursor, output } = snapshot;
         let jumpedToTail = false;
-        let boundary:
-          | { start: number; end: number; pageOutput: string; trimmed: number }
-          | undefined;
+        let boundary: { start: number; end: number; pageOutput: string } | undefined;
         // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
         for (let page = 0; page < (settled ? 5 : 4); page++) {
           const { data } = yield* readPage(cursor, 65536);
           if (jumpedToTail && data.output.startsWith("\uFFFD")) {
-            boundary = { start: cursor, end: data.cursor, pageOutput: data.output, trimmed: 0 };
+            boundary = { start: cursor, end: data.cursor, pageOutput: data.output };
           }
           jumpedToTail = false;
           output += data.output;
           const start = Math.max(0, output.length - 262144);
-          const cut = splitsSurrogatePair(output, start) ? start + 1 : start;
-          output = output.slice(cut);
-          if (boundary !== undefined) boundary.trimmed += cut;
+          output = output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
           const previous = cursor;
           cursor = data.cursor;
           if (data.cursor >= data.size || data.cursor <= previous) break;
@@ -1997,8 +1993,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return { cursor, output, boundary };
       }).pipe(Effect.timeout(INVENTORY_TIMEOUT));
 
-      if (boundary === undefined || boundary.trimmed >= 3) return { cursor, output };
-      const { start, end, pageOutput, trimmed } = boundary;
+      if (boundary === undefined) return { cursor, output };
+      const { start, end, pageOutput } = boundary;
       // Repair is optional once the full tail is available. Its deadline cannot discard the refresh.
       const contextStart = Math.max(0, start - 3);
       const context = yield* Effect.all([
@@ -2019,11 +2015,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         output:
           prefix.cursor === start &&
           overlap.cursor === end &&
-          removed > trimmed &&
+          removed > 0 &&
           removed <= 3 &&
           pageOutput.startsWith("\uFFFD".repeat(removed)) &&
           pageOutput.slice(removed) === aligned
-            ? output.slice(removed - trimmed)
+            ? output.slice(removed)
             : output,
       };
     });
