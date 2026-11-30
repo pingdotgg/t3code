@@ -72,6 +72,7 @@ export type TimelineHistoryTopJumpState =
   | {
       readonly phase: "armed";
       readonly identity: string;
+      readonly token: number;
       readonly initialFirstRowId: string | null;
       readonly initialError: string | null;
       readonly awaitsPromise: boolean;
@@ -103,6 +104,7 @@ export function canTriggerHistoryLoadEarlier(
 
 export function armHistoryTopJump(input: {
   readonly identity: string;
+  readonly token?: number;
   readonly initialFirstRowId: string | null;
   readonly initialError?: string | null;
   readonly awaitsPromise: boolean;
@@ -110,6 +112,7 @@ export function armHistoryTopJump(input: {
   return {
     phase: "armed",
     identity: input.identity,
+    token: input.token ?? 0,
     initialFirstRowId: input.initialFirstRowId,
     initialError: input.initialError ?? null,
     awaitsPromise: input.awaitsPromise,
@@ -146,8 +149,10 @@ export function syncHistoryTopJump(
 export function resolveArmedPromiseSettled(
   state: TimelineHistoryTopJumpState,
   snapshot: HistoryTopJumpSnapshot,
+  token?: number,
 ): TimelineHistoryTopJumpState {
   if (state.phase !== "armed" || state.identity !== snapshot.identity) return state;
+  if (token !== undefined && state.token !== token) return state;
   if (snapshot.historyControls?.loading === true) {
     return { phase: "loading", identity: state.identity };
   }
@@ -165,14 +170,7 @@ export function resolveArmedEscapeHatch(
 export function shouldReleaseFollowForTopJump(input: {
   readonly hasMoreHistory: boolean;
   readonly scrollTop: number;
-  readonly scrollHeight: number;
-  readonly clientHeight: number;
   readonly isAtEnd: boolean | undefined;
 }): boolean {
-  return (
-    input.hasMoreHistory ||
-    input.scrollTop > 0 ||
-    input.scrollHeight > input.clientHeight + 1 ||
-    input.isAtEnd === false
-  );
+  return input.hasMoreHistory || input.scrollTop > 0 || input.isAtEnd === false;
 }

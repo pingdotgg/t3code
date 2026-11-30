@@ -362,7 +362,7 @@ interface MessagesTimelineProps {
   /** Jumps to the live end via the owner's follow controller (for example, macOS Command+Down). */
   onScrollToEnd?: () => void;
   /** Supplies full shortcut match context so user-rebound shortcuts take precedence over timeline jumps. */
-  getShortcutContext?: (target: EventTarget | null) => Partial<ShortcutMatchContext>;
+  getShortcutContext?: ((target: EventTarget | null) => Partial<ShortcutMatchContext>) | undefined;
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
   findOpen?: boolean;
@@ -1252,6 +1252,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   const selfNavigatingRef = useRef(false);
   const standaloneEndJumpGenRef = useRef(0);
+  const armedTopJumpSeqRef = useRef(0);
+  const activeArmedTopJumpRef = useRef<{
+    readonly identity: string;
+    readonly token: number;
+  } | null>(null);
   const readLatestTopJumpSnapshot = useStableCallback(() => ({
     identity: listIdentityKey,
     firstRowId,
@@ -1261,8 +1266,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const readShortcutContext = useStableCallback((target: EventTarget | null) =>
     getShortcutContext?.(target),
   );
+  const restoreTimelineFocus = useStableCallback(() => {
+    viewportRef.current?.scrollNode?.focus({ preventScroll: true });
+  });
   const cancelHistoryTopJump = useStableCallback(() => {
     standaloneEndJumpGenRef.current += 1;
+    activeArmedTopJumpRef.current = null;
     setHistoryTopJumpState((current) =>
       current.phase === "idle" ? current : IDLE_HISTORY_TOP_JUMP,
     );
@@ -1270,6 +1279,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles LegendList scroll offset to 0 across async history loads and virtualized row re-measurement
   useLayoutEffect(() => {
+    if (syncedHistoryTopJump.phase !== "armed") {
+      activeArmedTopJumpRef.current = null;
+    }
     const list = listRef.current;
     const viewport = viewportRef.current;
     if (!list || !viewport || syncedHistoryTopJump.phase === "idle") return;
@@ -1335,7 +1347,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return;
     }
 
-    if (historyControls?.loading) return;
+    if (
+      historyControls?.loading ||
+      activeArmedTopJumpRef.current?.identity === listIdentityKey ||
+      syncedHistoryTopJump.phase === "armed" ||
+      syncedHistoryTopJump.phase === "loading"
+    ) {
+      return;
+    }
     if (
       document.activeElement instanceof Element &&
       viewport.scrollNode.contains(document.activeElement) &&
@@ -1350,8 +1369,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       !shouldReleaseFollowForTopJump({
         hasMoreHistory: false,
         scrollTop: viewport.scrollNode.scrollTop,
-        scrollHeight: viewport.scrollNode.scrollHeight,
-        clientHeight: viewport.scrollNode.clientHeight,
         isAtEnd: resolveTimelineIsAtEnd(list.getState()),
       })
     ) {
@@ -1368,6 +1385,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return;
     }
 
+    const token = (armedTopJumpSeqRef.current += 1);
+    activeArmedTopJumpRef.current = { identity: listIdentityKey, token };
     const result = historyControls?.onLoadEarlier();
     const awaitsPromise =
       result !== undefined &&
@@ -1376,17 +1395,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setHistoryTopJumpState(
       armHistoryTopJump({
         identity: listIdentityKey,
+        token,
         initialFirstRowId: firstRowId,
         initialError: historyControls?.error ?? null,
         awaitsPromise,
       }),
     );
     if (awaitsPromise) {
-      void Promise.resolve(result).finally(() => {
+      const onSettled = () => {
+        if (activeArmedTopJumpRef.current?.token === token) {
+          activeArmedTopJumpRef.current = null;
+        }
         setHistoryTopJumpState((current) =>
-          resolveArmedPromiseSettled(current, readLatestTopJumpSnapshot()),
+          resolveArmedPromiseSettled(current, readLatestTopJumpSnapshot(), token),
         );
-      });
+      };
+      void Promise.resolve(result).then(onSettled, onSettled);
     }
   });
 
@@ -1394,7 +1418,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     <>
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? (
-        <TimelineHistoryControl {...historyControls} scrollNode={timelineViewportElement} />
+        <TimelineHistoryControl {...historyControls} onRestoreFocus={restoreTimelineFocus} />
       ) : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
     </>
@@ -1681,8 +1705,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
 });
 
 function TimelineHistoryControl(
-  props: MessagesTimelineHistoryControls & { readonly scrollNode: HTMLElement | null },
+  props: MessagesTimelineHistoryControls & { readonly onRestoreFocus: () => void },
 ) {
+  const { hasMoreHistory, loading, onRestoreFocus } = props;
   const gt = useGT();
   const messages = useMessages();
   const focusedRef = useRef(false);
@@ -1693,15 +1718,17 @@ function TimelineHistoryControl(
         focusedRef.current &&
         (document.activeElement === document.body || document.activeElement === null)
       ) {
-        props.scrollNode?.focus({ preventScroll: true });
+        onRestoreFocus();
         focusedRef.current = false;
       }
     };
-    if (props.loading || !props.hasMoreHistory) {
+    if (loading || !hasMoreHistory) {
       restoreFocusIfDropped();
     }
-    return restoreFocusIfDropped;
-  }, [props.hasMoreHistory, props.loading, props.scrollNode]);
+    return () => {
+      queueMicrotask(restoreFocusIfDropped);
+    };
+  }, [hasMoreHistory, loading, onRestoreFocus]);
 
   if (!props.hasMoreHistory && props.error === null) {
     return null;
@@ -1730,7 +1757,7 @@ function TimelineHistoryControl(
             aria-label={gt("Load earlier turns")}
             onClick={() => {
               if (focusedRef.current) {
-                props.scrollNode?.focus({ preventScroll: true });
+                props.onRestoreFocus();
                 focusedRef.current = false;
               }
               void props.onLoadEarlier();

@@ -257,6 +257,28 @@ describe("history top-jump state machine", () => {
     ).toEqual({ phase: "loading", identity: "thread-1" });
   });
 
+  it("ignores promise settlement when already idle or when the request token is stale", () => {
+    const snapshot = {
+      identity: "thread-1",
+      firstRowId: "row-10",
+      historyControls: { hasMoreHistory: true, loading: false, error: null },
+    };
+    expect(resolveArmedPromiseSettled(IDLE_HISTORY_TOP_JUMP, snapshot, 1)).toBe(
+      IDLE_HISTORY_TOP_JUMP,
+    );
+    const armed = armHistoryTopJump({
+      identity: "thread-1",
+      token: 2,
+      initialFirstRowId: "row-10",
+      awaitsPromise: true,
+    });
+    expect(resolveArmedPromiseSettled(armed, snapshot, 1)).toBe(armed);
+    expect(resolveArmedPromiseSettled(armed, snapshot, 2)).toEqual({
+      phase: "settling",
+      identity: "thread-1",
+    });
+  });
+
   it("clears back to idle immediately when thread identity changes", () => {
     const states = [
       armHistoryTopJump({ identity: "thread-1", initialFirstRowId: "row-10", awaitsPromise: true }),
@@ -276,13 +298,11 @@ describe("history top-jump state machine", () => {
 });
 
 describe("shouldReleaseFollowForTopJump", () => {
-  it("preserves follow on short threads at offset 0 without unloaded history", () => {
+  it("preserves follow on threads at offset 0 and at end without unloaded history", () => {
     expect(
       shouldReleaseFollowForTopJump({
         hasMoreHistory: false,
         scrollTop: 0,
-        scrollHeight: 400,
-        clientHeight: 600,
         isAtEnd: true,
       }),
     ).toBe(false);
@@ -293,8 +313,6 @@ describe("shouldReleaseFollowForTopJump", () => {
       shouldReleaseFollowForTopJump({
         hasMoreHistory: true,
         scrollTop: 0,
-        scrollHeight: 400,
-        clientHeight: 600,
         isAtEnd: true,
       }),
     ).toBe(true);
@@ -302,8 +320,6 @@ describe("shouldReleaseFollowForTopJump", () => {
       shouldReleaseFollowForTopJump({
         hasMoreHistory: false,
         scrollTop: 120,
-        scrollHeight: 1000,
-        clientHeight: 600,
         isAtEnd: true,
       }),
     ).toBe(true);
@@ -311,8 +327,6 @@ describe("shouldReleaseFollowForTopJump", () => {
       shouldReleaseFollowForTopJump({
         hasMoreHistory: false,
         scrollTop: 0,
-        scrollHeight: 1000,
-        clientHeight: 600,
         isAtEnd: false,
       }),
     ).toBe(true);

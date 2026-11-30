@@ -1515,6 +1515,7 @@ it("jumps to top and bottom on macOS Command+Arrow in the timeline while leaving
     "height: 640px; width: 1280px; display: flex; flex-direction: column; overflow: hidden;";
   await using _app = await render(<AppRoot router={router} />, {
     container,
+    // AppRoot brings its own router.
     router: false,
   });
   await expect.element(page.getByText("Answer 19 for cmd-arrow-chat.")).toBeVisible();

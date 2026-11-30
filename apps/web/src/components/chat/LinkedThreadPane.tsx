@@ -5,6 +5,7 @@ import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
+import type { ShortcutMatchContext } from "../../keybindings";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
 import {
@@ -89,6 +90,9 @@ export function LinkedThread(props: {
   readonly renderHeader?: (title: string) => ReactNode;
   /** Connect once without being asked; what it cannot do alone is left to the button. */
   readonly autoConnect?: boolean;
+  readonly getShortcutContext?:
+    | ((target?: EventTarget | null) => Partial<ShortcutMatchContext>)
+    | undefined;
 }) {
   const { surface, panelRef } = props;
   const gt = useGT();
@@ -237,6 +241,7 @@ export function LinkedThread(props: {
           onImageExpand={ignore}
           onFileOpen={ignore}
           renderHtmlRender={renderHtmlRender}
+          getShortcutContext={props.getShortcutContext}
         >
           {() => (
             <>
@@ -275,6 +280,18 @@ export function LinkedThreadPane(props: {
   readonly surface: LinkedThreadSurface;
   /** Whether the tab is showing. */
   readonly visible: boolean;
+  readonly getShortcutContext?:
+    | ((target?: EventTarget | null) => Partial<ShortcutMatchContext>)
+    | undefined;
 }) {
-  return <LinkedThread panelRef={props.panelRef} surface={props.surface} visible={props.visible} />;
+  return (
+    <div data-side-chat-pane className="flex h-full min-h-0 flex-1 flex-col">
+      <LinkedThread
+        panelRef={props.panelRef}
+        surface={props.surface}
+        visible={props.visible}
+        getShortcutContext={props.getShortcutContext}
+      />
+    </div>
+  );
 }

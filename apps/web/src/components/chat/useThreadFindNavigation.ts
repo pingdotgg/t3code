@@ -28,6 +28,8 @@ interface RevealState {
   pagingPosition: { key: string; entries: FindEntries; top: number } | null;
   revealedMatch: string | null;
   positionedEntries: FindEntries | null;
+  revealFrame: number | null;
+  dismissedMatch: string | null;
 }
 
 /**
@@ -167,8 +169,10 @@ function revealThreadFindMatch(
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
   if (Math.abs(delta) >= 1 && typeof scroll === "number") {
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
-    requestAnimationFrame(() => {
-      if (!stillCurrent()) return;
+    if (state.revealFrame !== null) cancelAnimationFrame(state.revealFrame);
+    state.revealFrame = requestAnimationFrame(() => {
+      state.revealFrame = null;
+      if (!stillCurrent() || state.dismissedMatch === matchKey) return;
       if (
         listRef.current?.getState?.().scroll === scroll &&
         range.getBoundingClientRect().top === rect.top
@@ -220,6 +224,8 @@ export function useThreadFindNavigation({
     pagingPosition: null,
     revealedMatch: null,
     positionedEntries: null,
+    revealFrame: null,
+    dismissedMatch: null,
   });
   const readInputs = useEffectEvent((): RevealInputs => ({
     matchKey,
@@ -321,6 +327,11 @@ export function useThreadFindNavigation({
   return {
     dismissActiveMatch: () => {
       if (matchKey === null) return;
+      if (stateRef.current.revealFrame !== null) {
+        cancelAnimationFrame(stateRef.current.revealFrame);
+        stateRef.current.revealFrame = null;
+      }
+      stateRef.current.dismissedMatch = matchKey;
       stateRef.current.revealedMatch = matchKey;
       stateRef.current.positioning = null;
       stateRef.current.pagingPosition = null;

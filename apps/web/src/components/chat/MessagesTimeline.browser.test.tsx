@@ -3697,7 +3697,7 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
       return (
         <div className="flex h-full min-h-0 flex-1">
           <div data-chat-column-maximized-away="true" />
-          <div data-slot="sheet-popup" className="flex h-full min-h-0 flex-1">
+          <div data-slot="sheet-popup" data-open="" className="flex h-full min-h-0 flex-1">
             <div data-side-chat-pane className="flex h-full min-h-0 flex-1 flex-col">
               <MessagesTimeline
                 {...base}
@@ -3726,8 +3726,14 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
     expect(document.activeElement).toBe(scrollNode);
 
     await act(async () => resolveLoad?.());
-    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    const buttonAfterPage1 = screen.getByRole("button", { name: "Load earlier turns" }).element();
+    await act(async () => {
+      if (buttonAfterPage1 instanceof HTMLElement) buttonAfterPage1.focus();
+    });
+    expect(document.activeElement).toBe(buttonAfterPage1);
+    await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(loads).toEqual([1, 2]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(scrollNode));
     await act(async () => resolveLoad?.());
     await vi.waitFor(() => expect(document.activeElement).toBe(scrollNode));
   });
@@ -3763,5 +3769,100 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
     await act(async () => editableScrollNode.focus());
     await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
     expect(onLoadEarlier).not.toHaveBeenCalled();
+  });
+
+  it("cancels in-flight top-jump on Command+ArrowDown, deduplicates armed loads, and respects external dialogs and maximized-away ancestors", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const container = document.createElement("div");
+    container.style.cssText = "height: 360px; width: 700px; display: flex; flex-direction: column;";
+    const base = baseProps();
+    let resolveLoad: (() => void) | null = null;
+    let loadCalls = 0;
+
+    function PendingCancelHarness() {
+      const [entries, setEntries] = useState<Entry[]>(() => makeMessages(21, 20));
+      return (
+        <MessagesTimeline
+          {...base}
+          liveFollowEnabled={false}
+          timelineEntries={entries}
+          historyControls={{
+            hasMoreHistory: true,
+            loading: false,
+            error: null,
+            onLoadEarlier: () => {
+              loadCalls += 1;
+              return new Promise<void>((resolve) => {
+                resolveLoad = () => {
+                  setEntries((current) => [...makeMessages(11, 10), ...current]);
+                  resolve();
+                };
+              });
+            },
+          }}
+        />
+      );
+    }
+
+    await using _screen = await render(<PendingCancelHarness />, { container });
+    const scrollNode = container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() =>
+      expect(scrollNode.scrollHeight).toBeGreaterThan(scrollNode.clientHeight),
+    );
+    await act(async () => {
+      scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight;
+      scrollNode.focus();
+    });
+    await vi.waitFor(() => expect(scrollNode.scrollTop).toBeGreaterThan(100));
+
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    expect(loadCalls).toBe(1);
+
+    await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
+    await vi.waitFor(() =>
+      expect(
+        scrollNode.scrollHeight - scrollNode.clientHeight - scrollNode.scrollTop,
+      ).toBeLessThanOrEqual(4),
+    );
+    await act(async () => resolveLoad?.());
+    await vi.waitFor(() => expect(scrollNode.scrollTop).toBeGreaterThan(100));
+
+    const externalDialog = document.createElement("div");
+    externalDialog.setAttribute("data-slot", "dialog-popup");
+    externalDialog.setAttribute("data-open", "");
+    document.body.append(externalDialog);
+    try {
+      await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+      expect(loadCalls).toBe(1);
+    } finally {
+      externalDialog.remove();
+    }
+
+    const maximizedAwayContainer = document.createElement("div");
+    maximizedAwayContainer.style.cssText =
+      "height: 360px; width: 700px; display: flex; flex-direction: column;";
+    const onMaximizedAwayLoad = vi.fn();
+    await using _maxScreen = await render(
+      <div data-chat-column-maximized-away="true" className="flex h-full min-h-0 flex-1 flex-col">
+        <MessagesTimeline
+          {...base}
+          timelineEntries={makeMessages(1, 15)}
+          historyControls={{
+            hasMoreHistory: true,
+            loading: false,
+            error: null,
+            onLoadEarlier: onMaximizedAwayLoad,
+          }}
+        />
+      </div>,
+      { container: maximizedAwayContainer },
+    );
+    const maxScroll = maximizedAwayContainer.querySelector<HTMLElement>(
+      ".messages-timeline-scroll",
+    )!;
+    await act(async () => maxScroll.focus());
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    expect(onMaximizedAwayLoad).not.toHaveBeenCalled();
   });
 });

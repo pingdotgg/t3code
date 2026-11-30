@@ -3479,6 +3479,7 @@ export default function ChatView(props: ChatViewProps) {
     hostRef: scopeThreadRef(environmentId, threadId),
     openToolDiff: onOpenToolDiffStable,
     runShellCommand: runSideChatShellCommandStable,
+    getShortcutContext: getShortcutContextStable,
   };
 
   if (!activeThread) {
@@ -3800,7 +3801,7 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onScrollToEnd={scrollToEndImmediateStable}
-                  getShortcutContext={getShortcutContextStable}
+                  getShortcutContext={parentPanel?.getShortcutContext ?? getShortcutContextStable}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}

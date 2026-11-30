@@ -174,6 +174,7 @@ it("yields macOS Command+ArrowUp to a custom sidebar thread shortcut when its wh
     "height: 640px; width: 1400px; display: flex; flex-direction: column; overflow: hidden;";
   await using _app = await render(<AppRoot router={router} />, {
     container,
+    // AppRoot brings its own router.
     router: false,
   });
   await expect.element(page.getByText(`Thread ${first.id}`).first()).toBeVisible();

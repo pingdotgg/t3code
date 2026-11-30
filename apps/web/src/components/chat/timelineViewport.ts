@@ -192,7 +192,9 @@ export function attachTimelineViewport(
           targetIsDocumentBody,
           inSideChatPane,
           scrollNodeBlockedByAncestor:
-            scrollNode.closest('[inert], [data-chat-column-maximized-away="true"]') !== null,
+            scrollNode.closest(
+              '[inert], [hidden], [data-closed], [data-workspace-unavailable="true"], [data-chat-column-maximized-away="true"]',
+            ) !== null,
           blockedByFloatingLayer: hasExternalFloatingLayer(scrollNode),
           editableFocused,
           terminalFocused,
