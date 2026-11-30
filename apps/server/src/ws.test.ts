@@ -311,8 +311,10 @@ it.effect("keeps delivering live updates while a settings refresh hangs", () =>
     ).pipe(Stream.take(2), Stream.runCollect);
 
     assert.deepEqual(
-      Array.from(events).map((event) => event.type === "settingsUpdated" && event.payload.settings),
-      [{ fileManagerCommand: "flea" }, { fileManagerCommand: "nautilus" }],
+      Array.from(events).map((event) =>
+        event.type === "settingsUpdated" ? event.payload.settings.fileManagerCommand : event.type,
+      ),
+      ["flea", "nautilus"],
     );
   }),
 );
