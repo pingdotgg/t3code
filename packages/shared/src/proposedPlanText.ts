@@ -93,7 +93,7 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   const source = planMarkdown.replace(/^\uFEFF/, "");
   const trimmed = source.trimEnd();
   const lines = trimmed.split(/\r\n?|\n/);
-  const [title] = planHeadings(trimmed === source ? lines : source.split(/\r\n?|\n/));
+  const [title, nextHeading] = planHeadings(trimmed === source ? lines : source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
@@ -127,9 +127,11 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-    while (lines[start]?.trim().length === 0) {
-      start += 1;
-    }
+  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
+    start = nextHeading.end + 1;
+  }
+  while (lines[start]?.trim().length === 0) {
+    start += 1;
   }
   const body = lines.slice(start).join("\n");
   if (title && title.index > contentStart) {
