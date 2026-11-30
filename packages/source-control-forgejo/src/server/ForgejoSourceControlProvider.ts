@@ -243,12 +243,10 @@ export const makeDiscovery = Effect.gen(function* () {
         const remote = ForgejoCli.parseForgejoRemote(input.context.remoteUrl);
         if (!remote) return null;
         if (remote.ssh) {
+          // A missing login fails rather than answering no, so a later login is asked about.
           const repository = yield* cli.resolveRepository(input).pipe(
             Effect.catchIf(
-              (error) =>
-                isMissingExecutable(error.cause) ||
-                error.reason === "wrong-cli" ||
-                error.reason === "authentication",
+              (error) => isMissingExecutable(error.cause) || error.reason === "wrong-cli",
               () => Effect.succeed(null),
             ),
           );

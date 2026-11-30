@@ -26,6 +26,12 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import { fakeSourceControlProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { driver as forgejo } from "@t3tools/source-control-forgejo/server/driver";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
@@ -429,6 +435,58 @@ it.effect("asks again after a check that could not answer", () =>
     assert.strictEqual(managedAsks, 2);
   }),
 );
+
+it.effect("asks Forgejo again about an SSH remote once gt signs in", () => {
+  const remoteUrl = "ssh://git@localhost:32222/acme/web.git";
+  let signedIn = false;
+  const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) => {
+    const output = TestSourceControlHost.processOutput;
+    if (input.command === "git") return Effect.succeed(output(`origin\t${remoteUrl} (fetch)\n`));
+    if (input.command === "gt" && input.args[0] === "auth")
+      return Effect.succeed(
+        output(
+          JSON.stringify(
+            signedIn ? [{ host: "http://127.0.0.1:33000", user: "maria", active: true }] : [],
+          ),
+        ),
+      );
+    if (input.command === "gt" && input.args[0] === "config")
+      return Effect.succeed(output("localhost\n"));
+    return Effect.die(`Unexpected ${input.command} ${input.args.join(" ")}`);
+  };
+  return Effect.gen(function* () {
+    const instance = yield* forgejo.make;
+    const registry = yield* makeRegistry({ remotes: [], discovery: [instance.discovery], run });
+    const resolve = registry.resolveHandle({
+      cwd: "/repo",
+      context: {
+        provider: { kind: kind("unknown"), name: "localhost", baseUrl: "https://localhost" },
+        remoteName: "origin",
+        remoteUrl,
+      },
+    });
+    assert.strictEqual((yield* resolve).context?.provider.kind, "unknown");
+    signedIn = true;
+    const provider = (yield* resolve).context?.provider;
+    assert.strictEqual(provider?.kind, "forgejo");
+    assert.strictEqual(provider?.baseUrl, "http://127.0.0.1:33000");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeCrypto.layer,
+        SourceControlRateLimit.layer,
+        FeatureFlags.layerTest(),
+        TestSourceControlHost.layer({ process: { run } }),
+      ),
+    ),
+    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("Discovery must not send a Forgejo API request")),
+    ),
+  );
+});
 
 it.effect("asks again once Settings change", () =>
   Effect.gen(function* () {
