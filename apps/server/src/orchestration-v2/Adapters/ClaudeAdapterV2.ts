@@ -15960,8 +15960,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }) {
             yield* awaitSelectionApply;
             const live = yield* liveQueryForThread(providerThread).pipe(Effect.option);
-            if (Option.isNone(live))
-              return awaitAcknowledgement ? ("superseded" as const) : undefined;
+            if (Option.isNone(live)) return "superseded" as const;
             const query = live.value;
             const selection = compileClaudeModelSelection(
               modelSelection,
@@ -15969,7 +15968,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             if (query.selection.queryIdentity === selection.queryIdentity) {
               query.pendingSelection = undefined;
-              return awaitAcknowledgement ? ("applied" as const) : undefined;
+              return "applied" as const;
             }
             const modelChanged = query.selection.apiModelId !== selection.apiModelId;
             if (
@@ -15977,7 +15976,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (modelChanged && query.openedPermissionMode !== query.queryPolicy.permissionMode)
             ) {
               query.pendingSelection = undefined;
-              return awaitAcknowledgement ? ("next-turn" as const) : undefined;
+              return "next-turn" as const;
             }
             if (awaitAcknowledgement) {
               if (modelChanged && Ref.getUnsafe(activeTurn) !== null) {

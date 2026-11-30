@@ -261,8 +261,9 @@ export const layer: Layer.Layer<
               input.threadId,
               input.modelSelection.instanceId,
             );
-            if (context.thread.providerInstanceId !== input.modelSelection.instanceId)
-              return strict ? ("superseded" as const) : undefined;
+            if (context.thread.providerInstanceId !== input.modelSelection.instanceId) {
+              return "superseded" as const;
+            }
             providerThread = context.providerThreads.find(
               (candidate) => candidate.id === context.thread.activeProviderThreadId,
             );
@@ -271,7 +272,7 @@ export const layer: Layer.Layer<
             providerThread?.id !== input.providerThreadId ||
             providerThread.providerSessionId !== input.providerSessionId
           ) {
-            return strict ? ("superseded" as const) : undefined;
+            return "superseded" as const;
           }
           const session = yield* sessions.get(input.providerSessionId);
           if (
@@ -279,7 +280,7 @@ export const layer: Layer.Layer<
             session.value.applyModelSelection === undefined ||
             (running.providerTurn === undefined && !session.value.applyModelSelectionWhileIdle)
           ) {
-            return strict ? ("superseded" as const) : undefined;
+            return "superseded" as const;
           }
           return yield* session.value.applyModelSelection({
             providerThread,
