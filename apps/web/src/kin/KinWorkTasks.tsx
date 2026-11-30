@@ -198,7 +198,10 @@ export function KinWorkTaskList(
   );
   // All of Work groups; a project's own list stays one list.
   const [initial] = useState(() =>
-    within === undefined ? { ...props.initial, groupBy: savedGroupBy } : props.initial,
+    // A list opened narrowed to a record says its own grouping (Team); otherwise the one kept.
+    within === undefined
+      ? { ...props.initial, groupBy: props.initial.groupBy ?? savedGroupBy }
+      : props.initial,
   );
   const viewer =
     useAtomValue(kinAccessMeAtom(connectionAtomRuntime, environmentId))?.personId ?? null;
@@ -992,7 +995,7 @@ function KinWorkFilters(props: {
           onValueChange={(value) => {
             const picked = value[0];
             if (picked === "mine" || picked === "team")
-              props.onChange(kinTasksScoped(filter, picked));
+              props.onChange(kinTasksScoped(filter, picked, props.names.me));
           }}
         >
           {(["mine", "team"] as const).map((one) => (

@@ -8,6 +8,7 @@ import { KIN_BILLS } from "@t3tools/client-runtime/kin/kinBills";
 import { KIN_LIST_DEFAULT_FILTER } from "@t3tools/client-runtime/kin/kinLists";
 import { KIN_MONEY, type KinListOpen } from "@t3tools/client-runtime/kin/kinMoney";
 import { kinPlaceInPlace } from "@t3tools/client-runtime/kin/kinNavigation";
+import { kinTasksNarrowedTo } from "@t3tools/client-runtime/kin/kinTasksList";
 import {
   KIN_UNAVAILABLE_LINK,
   KIN_WORK_DEFAULT_FILTER,
@@ -991,7 +992,7 @@ export function KinPlaceView({
             onTab("projects", true);
           }}
           onSeeAll={(party) => {
-            setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, party });
+            setNarrowed(kinTasksNarrowedTo({ party, project: null }));
             onGo("tasks", null, false);
           }}
           onAddTask={addTask}
@@ -1016,11 +1017,11 @@ export function KinPlaceView({
         onOpenDoc={fromRecord.doc}
         onSeeAllDocs={seeAllDocs}
         onSeeWaiting={(project) => {
-          setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, project, view: "waiting" });
+          setNarrowed(kinTasksNarrowedTo({ party: null, project }, "waiting"));
           onGo("tasks", null, false);
         }}
         onSeeTasks={(project, view) => {
-          setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, project, view });
+          setNarrowed(kinTasksNarrowedTo({ party: null, project }, view));
           onGo("tasks", null, false);
         }}
         onAddTask={addTask}

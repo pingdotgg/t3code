@@ -28,6 +28,7 @@ import {
   kinPersonTasksCount,
   kinTaskLine,
   kinTaskFilter,
+  kinTasksNarrowedTo,
   kinTasksScope,
   kinTasksScoped,
   kinTasksScopeTotals,
@@ -54,6 +55,7 @@ import {
   kinWorkRow,
   type KinWorkFilter,
   type KinWorkNames,
+  type KinWorkRef,
 } from "./kinWork.ts";
 
 // Ambermill, invented: owner Rhea; Meera, Zoya; agents Chief of staff and Finance.
@@ -903,10 +905,10 @@ describe("kinTaskFilter and Mine | Team", () => {
   it("switches Mine and Team by grouping, keeping the rest of the filter, with their totals", () => {
     const mine = { ...KIN_WORK_DEFAULT_FILTER, groupBy: "me" as const, view: "late" as const };
     expect(kinTasksScope(mine)).toBe("mine");
-    const team = kinTasksScoped(mine, "team");
+    const team = kinTasksScoped(mine, "team", names.me);
     expect(team).toMatchObject({ groupBy: "person", view: "late" });
     expect(kinTasksScope({ ...team, groupBy: "project" })).toBe("team");
-    expect(kinTasksScoped(team, "mine").groupBy).toBe("me");
+    expect(kinTasksScoped(team, "mine", names.me).groupBy).toBe("me");
     // Mine counts tasks the reader is on, which the host counts under their holders.
     const onIt = [
       row("M1", { owner: zoya, alsoOn: [rhea] }),
@@ -928,6 +930,26 @@ describe("kinTaskFilter and Mine | Team", () => {
     ).toEqual({ mine: 6, team: 9 });
     // On Team there is no by-move read, so Mine shows no number rather than a different one.
     expect(kinTasksScopeTotals(unnarrowed, null)).toEqual({ mine: null, team: 9 });
+  });
+
+  it("opens a list narrowed to a client or project on Team, and Mine there is the reader's own", () => {
+    const project = { key: "P-1" as KinWorkRef["key"], title: "Booking app" };
+    const narrowed = kinTasksNarrowedTo({ party: null, project }, "waiting");
+    // It lists everyone's tasks on the project, so the switch says Team.
+    expect(narrowed).toMatchObject({ project, party: null, view: "waiting", owner: null });
+    expect(kinTasksScope(narrowed)).toBe("team");
+    const mine = kinTasksScoped(narrowed, "mine", names.me);
+    expect(mine).toMatchObject({
+      project,
+      view: "waiting",
+      groupBy: "me",
+      owner: { _tag: "person", personId: names.me },
+    });
+    expect(kinTasksScope(mine)).toBe("mine");
+    // Back to Team lets go of the reader, not of the project.
+    expect(kinTasksScoped(mine, "team", names.me)).toMatchObject({ project, owner: null });
+    // Unnarrowed, Mine is the by-move list and never names an owner.
+    expect(kinTasksScoped(KIN_WORK_DEFAULT_FILTER, "mine", names.me).owner).toBeNull();
   });
 });
 

@@ -168,14 +168,13 @@ function KinHomeTabs(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the host took the open place away: let it go, so switching it back on doesn't reopen it
   useEffect(() => {
     if (leave) {
-      appAtomRegistry.set(kinHomeTabAtom, { ...appAtomRegistry.get(kinHomeTabAtom), tab: "chats" });
+      appAtomRegistry.set(kinHomeTabAtom, { tab: "chats" });
     }
   }, [leave]);
   const docked = tabs.length > 1;
   const bottomClearance = docked ? kinDockClearance(insets.bottom) : 0;
   const unread = useKinUnreadBadge();
-  const select = (next: KinDockTab) =>
-    appAtomRegistry.set(kinHomeTabAtom, { ...appAtomRegistry.get(kinHomeTabAtom), tab: next });
+  const select = (next: KinDockTab) => appAtomRegistry.set(kinHomeTabAtom, { tab: next });
   const settings: AppBarAction = {
     accessibilityLabel: "Settings",
     icon: "gearshape",
@@ -189,13 +188,10 @@ function KinHomeTabs(props: {
     if (id !== "chats" && !kinIsListSection(id) && workTarget !== null) {
       return (
         <KinPlace
-          // Asked again to narrow Tasks or Docs, it starts again from what it was asked.
-          key={id === "tasks" || id === "docs" ? held.opened : 0}
           {...workTarget}
           place={{ place: id, projects: false }}
-          party={id === "tasks" || id === "docs" ? (held[id]?.party ?? null) : null}
-          project={id === "tasks" || id === "docs" ? (held[id]?.project ?? null) : null}
-          view={id === "tasks" ? held.tasks?.view : undefined}
+          party={null}
+          project={null}
         />
       );
     }

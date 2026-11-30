@@ -1,3 +1,4 @@
+import { kinTasksNarrowedTo } from "@t3tools/client-runtime/kin/kinTasksList";
 import { kinDocsUnderOf } from "@t3tools/client-runtime/kin/kinDocs";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -335,14 +336,18 @@ export function KinPlace(
         {...shared}
         title={title}
         choices={hostClients && clientsOn ? choices : null}
-        initial={{
-          ...KIN_WORK_DEFAULT_FILTER,
-          party: props.party,
-          project: props.project,
-          ...(props.person == null ? {} : { owner: { _tag: "person", personId: props.person } }),
-          ...(props.view === undefined ? {} : { view: props.view }),
-          groupBy: "me",
-        }}
+        initial={
+          props.party !== null || props.project !== null
+            ? kinTasksNarrowedTo(props, props.view)
+            : {
+                ...KIN_WORK_DEFAULT_FILTER,
+                ...(props.person == null
+                  ? {}
+                  : { owner: { _tag: "person", personId: props.person } }),
+                ...(props.view === undefined ? {} : { view: props.view }),
+                groupBy: "me",
+              }
+        }
       />
     );
   }

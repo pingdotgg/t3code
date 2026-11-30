@@ -28,6 +28,7 @@ import { kinLateWords } from "./kinTaskRecord.ts";
 import { kinWorkFilterCleared, kinWorkFilterLabel } from "./kinWorkHome.ts";
 import type { KinWorkAction, KinWorkChangesState, KinWorkNotice } from "./kinWorkChanges.ts";
 import {
+  KIN_WORK_DEFAULT_FILTER,
   KIN_WORK_STEPS,
   kinWorkClosed,
   kinWorkDueDays,
@@ -122,10 +123,47 @@ export type KinTasksScope = "mine" | "team";
 export const kinTasksScope = (filter: KinWorkFilter): KinTasksScope =>
   (filter.groupBy ?? "me") === "me" ? "mine" : "team";
 
-export const kinTasksScoped = (filter: KinWorkFilter, scope: KinTasksScope): KinWorkFilter =>
-  kinTasksScope(filter) === scope
-    ? filter
-    : { ...filter, groupBy: scope === "mine" ? "me" : "person" };
+const narrowedToRecord = (filter: KinWorkFilter) =>
+  filter.party !== null || filter.project !== null;
+
+/**
+ * Switches Mine and Team. On a list narrowed to a client or project, Mine is the reader's own tasks
+ * there (the by-move list never narrows), and Team lets go of the reader again.
+ */
+export function kinTasksScoped(
+  filter: KinWorkFilter,
+  scope: KinTasksScope,
+  me: KinWorkNames["me"],
+): KinWorkFilter {
+  if (kinTasksScope(filter) === scope) return filter;
+  if (scope === "team") {
+    const mineOwner =
+      narrowedToRecord(filter) && filter.owner?._tag === "person" && filter.owner.personId === me;
+    return { ...filter, groupBy: "person", ...(mineOwner ? { owner: null } : {}) };
+  }
+  return {
+    ...filter,
+    groupBy: "me",
+    ...(narrowedToRecord(filter) && me !== null
+      ? { owner: { _tag: "person", personId: me } as const }
+      : {}),
+  };
+}
+
+/**
+ * Tasks opened from a client's or project's page ("All N open tasks", "N waiting", "N done and
+ * dropped"): everyone's tasks on that record, so the list starts on Team.
+ */
+export const kinTasksNarrowedTo = (
+  to: { readonly party: KinWorkRef | null; readonly project: KinWorkRef | null },
+  view?: KinWorkViewId,
+): KinWorkFilter => ({
+  ...KIN_WORK_DEFAULT_FILTER,
+  party: to.party,
+  project: to.project,
+  ...(view === undefined ? {} : { view }),
+  groupBy: "person",
+});
 
 /**
  * The totals beside Mine and Team: Mine is every task in its groups, from the by-move read's

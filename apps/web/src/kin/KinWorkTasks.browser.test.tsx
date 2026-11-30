@@ -14,6 +14,8 @@ import {
   type KinWorkRowMove,
   type KinWorkSummary,
 } from "@t3tools/contracts";
+import { kinTasksNarrowedTo } from "@t3tools/client-runtime/kin/kinTasksList";
+import type { KinWorkFilter } from "@t3tools/client-runtime/kin/kinWork";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -229,6 +231,7 @@ function Tasks(props: {
   readonly me: KinPersonId;
   readonly org: string;
   readonly onOpen?: (key: KinRecordKey) => void;
+  readonly initial?: KinWorkFilter;
 }) {
   return (
     <AppAtomRegistryProvider>
@@ -262,7 +265,9 @@ function Tasks(props: {
           openKey={null}
           onOpen={props.onOpen ?? (() => {})}
           onAdd={null}
-          initial={{ view: "open", owner: null, text: "", party: null, project: null }}
+          initial={
+            props.initial ?? { view: "open", owner: null, text: "", party: null, project: null }
+          }
           choices={null}
         />
       </div>
@@ -444,5 +449,30 @@ describe("Tasks on the web, by whose move", () => {
 
     await userEvent.click(page.getByRole("button", { name: /^Mine/ }));
     await expect.element(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
+  });
+
+  it("opens a project's tasks on Team, and Mine there asks for the reader's own", async () => {
+    setup({
+      ownerLevel: true,
+      records: [draft, lateWithMeera, bakeryForm],
+      moves,
+      counts: { needsYou: 2, waiting: 1, rest: 0, doneRecently: 0 },
+    });
+    await using _screen = await render(
+      <Tasks
+        me={rhea.personId}
+        org="ambermill-6"
+        initial={kinTasksNarrowedTo({ party: null, project: bakery })}
+      />,
+    );
+    await expect
+      .element(page.getByRole("button", { name: /^Team/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(host.reads.at(-1)).toMatchObject({ project: bakery.key });
+    expect(JSON.stringify(host.reads.at(-1))).not.toContain(rhea.personId);
+
+    await userEvent.click(page.getByRole("button", { name: /^Mine/ }));
+    await vi.waitFor(() => expect(JSON.stringify(host.reads.at(-1))).toContain(rhea.personId));
+    expect(host.reads.at(-1)).toMatchObject({ project: bakery.key });
   });
 });

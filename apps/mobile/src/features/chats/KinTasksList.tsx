@@ -473,7 +473,7 @@ export function KinTasksList(
                       };
                     })}
                     selected={kinTasksScope(filter)}
-                    onSelect={(one) => list.setFilter(kinTasksScoped(filter, one))}
+                    onSelect={(one) => list.setFilter(kinTasksScoped(filter, one, names.me))}
                     size="compact"
                   />
                 </View>

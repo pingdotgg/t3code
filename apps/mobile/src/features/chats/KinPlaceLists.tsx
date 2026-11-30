@@ -7,7 +7,7 @@ import {
   kinListRow,
   type KinListFilter,
 } from "@t3tools/client-runtime/kin/kinLists";
-import { KIN_MONEY, kinInMoney, kinMoneyView } from "@t3tools/client-runtime/kin/kinMoney";
+import { KIN_MONEY, kinMoneyView } from "@t3tools/client-runtime/kin/kinMoney";
 import type { KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
 import type { KinListDefinition } from "@t3tools/contracts";
 import { View } from "react-native";
@@ -126,7 +126,7 @@ export function KinPlaceOwedRow(props: Shared & { readonly party: KinWorkRef }) 
     <KinFoldSection
       title={KIN_CLIENT_PAGE.invoices}
       summary={summary}
-      onOpen={() => openList("money", open)}
+      onOpen={() => openList(open)}
     />
   );
 }
@@ -163,7 +163,7 @@ function PlaceList(props: Shared & { readonly def: KinListDefinition }) {
       {state.total > SHOWN ? (
         <ListActionRow
           label={`See all ${state.total}`}
-          onPress={() => openList(kinInMoney(def) ? "money" : "docs", { list: def.list, filter })}
+          onPress={() => openList({ list: def.list, filter })}
         />
       ) : null}
     </ListSection>
