@@ -35,6 +35,7 @@ import {
   asLaunchingThread,
   createInboxReturnTracker,
   isThreadWorking,
+  isWorkingAutomation,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -703,13 +704,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
   const automations: EnvironmentThreadShell[] = [];
-  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
-    thread.scheduledTaskId != null
-      ? automations
-      : workingShelfEnabled &&
-          (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))
-        ? working
-        : active;
+  const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) => {
+    const isWorking =
+      workingShelfEnabled && !manuallyMoved ? inboxObservation.isWorking : isThreadWorking;
+    if (isWorkingAutomation(thread, isWorking)) return automations;
+    return workingShelfEnabled && isWorking(thread) ? working : active;
+  };
   const snoozed: EnvironmentThreadShell[] = [];
   const settled: EnvironmentThreadShell[] = [];
   const { draggableThreadKeys, activeReorderableThreadKeys } = resolveSidebarReorderableThreadKeys({

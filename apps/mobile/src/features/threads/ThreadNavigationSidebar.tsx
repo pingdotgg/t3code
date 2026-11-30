@@ -11,6 +11,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { isWorkingAutomation } from "@t3tools/client-runtime/state/thread-inbox";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import type { OpenThread } from "../home/HostPressurePill";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -486,7 +487,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               item.item.pinned
                 ? pinReorderEnvironmentIds.has(thread.environmentId)
                 : !workingShelfEnabled &&
-                  thread.scheduledTaskId == null &&
+                  !isWorkingAutomation(thread) &&
                   activeReorderEnvironmentIds.has(thread.environmentId)
             }
             canMoveUp={item.canMoveUp}

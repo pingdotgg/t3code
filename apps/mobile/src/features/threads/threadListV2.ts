@@ -26,6 +26,7 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import {
   createInboxReturnTracker,
   isThreadWorking,
+  isWorkingAutomation,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
@@ -377,10 +378,6 @@ function parseTimestampMs(isoDate: string): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function isAutomationThread(thread: EnvironmentThreadShell) {
-  return thread.scheduledTaskId != null;
-}
-
 function sortThreadsForListV2<
   T extends {
     readonly id: string;
@@ -398,7 +395,7 @@ export function getThreadListV2OrderedSection(input: {
   readonly section: "pinned" | "active";
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly now: string;
-  /** Leave out automations, which the list shows on their own shelf. */
+  /** Leave out working automations, which the list shows on their own shelf. */
   readonly excludeAutomations?: boolean;
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
@@ -421,7 +418,7 @@ export function getThreadListV2OrderedSection(input: {
       return false;
     }
     if (thread.pinnedAt != null) return input.section === "pinned";
-    return input.section === "active" && !(input.excludeAutomations && isAutomationThread(thread));
+    return input.section === "active" && !(input.excludeAutomations && isWorkingAutomation(thread));
   });
   const ordered =
     input.section === "pinned"
@@ -878,7 +875,7 @@ export function buildThreadListV2Items(input: {
       settled.push(thread);
     } else if (thread.pinnedAt != null) {
       pinned.push(thread);
-    } else if (isAutomationThread(thread)) {
+    } else if (isWorkingAutomation(thread, input.isWorking)) {
       automations.push(thread);
     } else if (workingShelfEnabled && (input.isWorking ?? isThreadWorking)(thread)) {
       working.push(thread);

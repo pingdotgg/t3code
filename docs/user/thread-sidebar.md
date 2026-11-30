@@ -37,7 +37,7 @@ While enabled, Active is sorted by most recent return (manual reordering is paus
 
 ### Automations section
 
-Threads a scheduled task started (including ones it started on a linked machine) collect in a collapsed **Automations** section instead of Active or Working, so recurring runs stay out of the way while they keep running. Settle one to move it to **Settled**; pin or snooze it to move it to Pinned or Snoozed. Threads you pick for a task to continue stay where they are.
+While a thread a scheduled task started (including one it started on a linked machine) is working, it sits in a collapsed **Automations** section instead of Working, so recurring runs stay out of the way. When it finishes or needs your answer or approval, it joins your other threads. Settle one to move it to **Settled**; pin or snooze it to move it to Pinned or Snoozed. Threads you pick for a task to continue stay where they are.
 
 ### Group threads by project (beta)
 
