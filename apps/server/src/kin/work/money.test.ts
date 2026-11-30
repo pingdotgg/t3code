@@ -3867,15 +3867,66 @@ describe("the owner's taps", () => {
             "Nothing was changed: INV-1 has payments recorded on it, so the owner voids or restores it on the invoice in Money.",
           );
         assert.strictEqual(yield* state(), "waiting");
+        yield* OwnerMoney.recordPayment(people, {
+          orgId,
+          key: "INV-1",
+          amount: { minor: 6_000_000, currency: "INR" },
+          paidOn: "2026-11-06",
+          clientRequestId: "p2",
+        });
+        assert.strictEqual(yield* state(), "done");
+        const reopen = yield* afterOwner(yield* turn(6, "Put INV-1 back to issued"));
+        const refusal =
+          "Nothing was changed: INV-1 is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.";
+        const reopened = yield* Effect.flip(
+          LeadWork.update(scope, { sourceEventId: reopen, key: "INV-1", state: "waiting" }),
+        );
+        assert.strictEqual(reopened.message, refusal);
+        const drafted = yield* Effect.flip(
+          LeadWork.update(scope, {
+            sourceEventId: reopen,
+            key: "INV-1",
+            amount: "110,000",
+            state: "open",
+          }),
+        );
+        assert.strictEqual(drafted.message, refusal);
+        assert.strictEqual(yield* state(), "done");
         // The owner's own void stands; the agent can't bring it back either.
         const row = yield* records.get(orgId, "INV-1");
         yield* OwnerWork.update(people, { orgId, key: "INV-1", rev: row!.rev, state: "dropped" });
-        const back = yield* afterOwner(yield* turn(5, "Unvoid INV-1"));
+        const back = yield* afterOwner(yield* turn(7, "Unvoid INV-1"));
         const restored = yield* Effect.flip(
           LeadDocuments.issue(scope, { sourceEventId: back, entry: "INV-1", unvoid: true }),
         );
         assert.match(restored.message, /^Nothing was changed: INV-1 has payments recorded on it/);
         assert.strictEqual(yield* state(), "dropped");
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "refuse an agent's keep of its own suggested expense, naming where the owner keeps it",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* defined(1, { template: "expenses" });
+        const sourceEventId = yield* turn(3, "Note the estimated travel expense");
+        const made = yield* LeadWork.create(scope, {
+          sourceEventId,
+          records: [
+            { list: "expenses", title: "Invented train fare", amount: "700", suggested: true },
+          ],
+        });
+        const key = made.records[0]!.key;
+        const refused = yield* Effect.flip(
+          LeadWork.update(scope, { sourceEventId, key, confirmed: true }),
+        );
+        assert.strictEqual(
+          refused.message,
+          "Nothing was changed: an agent doesn't keep a suggested expense. The owner or a co-owner keeps it in Money → Bills added → Keep.",
+        );
+        const records = yield* KinRecords.KinRecords;
+        assert.strictEqual((yield* records.get(orgId, key))?.confirmed, 0);
       }).pipe(Effect.provide(layer)),
   );
 
