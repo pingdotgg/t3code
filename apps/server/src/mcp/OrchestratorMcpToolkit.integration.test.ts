@@ -688,7 +688,6 @@ describe("orchestrator MCP toolkit", () => {
           threadId: delegated.childThreadId,
           runId: queuedFollowup.runId,
           status: "completed",
-          runStatus: "completed",
           timedOut: false,
         };
         expect(wait.structuredContent).toEqual(expectedWait);

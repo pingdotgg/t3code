@@ -607,8 +607,6 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,
-  /** Stored status of the resolved run, before accounting for lost background work. */
-  runStatus: Schema.optional(OrchestrationV2RunStatus),
   timedOut: Schema.Boolean,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   /** With untilDelegatedWorkSettled, once settled: the run whose reply is the thread's result. */

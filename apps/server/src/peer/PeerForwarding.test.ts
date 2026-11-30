@@ -516,7 +516,6 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         threadId: boxThread,
         runId: boxRun,
         status: "completed",
-        runStatus: "completed",
         timedOut: false,
       });
       // One capped piece, so the caller's MCP request returns before its client times out.

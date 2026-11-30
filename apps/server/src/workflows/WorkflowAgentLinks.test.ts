@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { expect } from "vite-plus/test";
 
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -95,33 +94,6 @@ const readReply = (...pages: ReadonlyArray<unknown>) => {
   });
 };
 const messageRead = { threadId: "thread-1", view: "messages", limit: 100 };
-
-const waitStatuses = ["completed", "interrupted"] as const;
-it.effect.each(waitStatuses)("uses the restarted turn after a %s wait", (status) =>
-  Effect.gen(function* () {
-    const output = { branch: "fix/1" };
-    const there = peer({
-      t3_thread_wait: [
-        { ...waited, runId: "turn-2", status, runStatus: "completed", timedOut: false, output },
-      ],
-      t3_thread_read: [
-        {
-          ...page([assistant(3, "turn-2", "Done, pushed.")]),
-          recentRuns: [{ runId: "turn-1", status: "interrupted" }],
-        },
-      ],
-    });
-    const result = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
-    );
-    expect(result.ending).toBe("completed");
-    expect(result.output).toEqual(output);
-    expect(result.reply).toBe("Done, pushed.");
-  }),
-);
 
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
@@ -361,11 +333,43 @@ it.effect(
     }),
 );
 
+it.effect("a restarted turn there gives the result of the turn that continued it", () =>
+  Effect.gen(function* () {
+    const there = peer({
+      t3_thread_wait: [
+        { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
+      ],
+      t3_thread_read: [
+        {
+          recentRuns: [
+            { runId: "turn-2", status: "completed" },
+            { runId: "turn-1", status: "interrupted" },
+          ],
+          items: [],
+        },
+        page([assistant(3, "turn-2", "Done, pushed.")]),
+      ],
+    });
+    const result = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      there.layer,
+    );
+    assert.deepStrictEqual(result, {
+      ending: "completed",
+      detail: "",
+      reply: "Done, pushed.",
+      output: { pr: 7 },
+    });
+  }),
+);
+
 it.effect("a turn someone stopped there is stopped, and a refused link fails at once", () =>
   Effect.gen(function* () {
     const stopped = peer({
-      t3_thread_wait: [{ ...waited, status: "interrupted", timedOut: false }],
-      t3_thread_read: [{ recentRuns: [], items: [] }],
+      t3_thread_wait: [{ ...waited, timedOut: false }],
+      t3_thread_read: [run("interrupted")],
       t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
     const result = yield* Effect.provide(
