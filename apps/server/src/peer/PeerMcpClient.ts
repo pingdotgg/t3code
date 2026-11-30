@@ -78,14 +78,6 @@ const NOTHING_SENT =
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
-/** Never stored as the link's last error: listing checks again whether the peer answers. */
-const lostTransports = new WeakSet<object>();
-const transient = (message: string) => {
-  const failure = new OrchestratorMcpFailure({ code: "orchestration_error", message });
-  lostTransports.add(failure);
-  return failure;
-};
-
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
  * was, whether the call can have run there, and whether to retry. All stay
@@ -94,22 +86,26 @@ const transient = (message: string) => {
 export const transportFailure = {
   /** No address answered as this peer, so the token never left. */
   unreachable: (didNotAnswer: string) =>
-    transient(
-      `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
-    ),
+    new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
+    }),
   /** The peer answered the reachability check, then no session started. */
-  sessionNotStarted: transient(
-    `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
-  ),
+  sessionNotStarted: new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
+  }),
   /** The tool request left and no reply came back. */
-  replyLost: transient(
-    `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
-  ),
+  replyLost: new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
+  }),
   /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
-  gateway: (status: number, advice: typeof NOTHING_SENT | typeof OUTCOME_UNKNOWN) =>
-    transient(
-      `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${advice}`,
-    ),
+  gateway: (status: number, toolRequestSent: boolean) =>
+    new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
+    }),
 };
 
 /** The handshake's own transport failure, kept apart from one after the tool request left. */
@@ -117,6 +113,12 @@ class PeerSessionNotStarted extends Schema.TaggedError<PeerSessionNotStarted>()(
   "PeerSessionNotStarted",
   { cause: Schema.Defect() },
 ) {}
+
+/** A 5xx from the peer's address, which says nothing lasting about the link. */
+class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatewayError", {
+  status: Schema.Number,
+  toolRequestSent: Schema.Boolean,
+}) {}
 
 /** A peer link problem, as the agent that asked hears it. */
 const fromLinkError = (error: PeerLinkError) =>
@@ -210,7 +212,7 @@ const make = Effect.gen(function* () {
       const sessionId = initialized.headers["mcp-session-id"];
       if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
       if (initialized.status >= 500) {
-        return yield* transportFailure.gateway(initialized.status, NOTHING_SENT);
+        return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
       }
       if (initialized.status !== 200 || sessionId === undefined) {
         return yield* new OrchestratorMcpFailure({
@@ -229,7 +231,7 @@ const make = Effect.gen(function* () {
         { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
       );
       if (notified.status >= 500) {
-        return yield* transportFailure.gateway(notified.status, NOTHING_SENT);
+        return yield* new PeerGatewayError({ status: notified.status, toolRequestSent: false });
       }
       return sessionId;
     },
@@ -303,7 +305,7 @@ const make = Effect.gen(function* () {
       }
       if (response.status === 403) return yield* linkedEnvironmentsOffThere;
       if (response.status >= 500) {
-        return yield* transportFailure.gateway(response.status, OUTCOME_UNKNOWN);
+        return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });
       }
       if (response.status !== 200) {
         return yield* new OrchestratorMcpFailure({
@@ -368,9 +370,9 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           // Listing checks again whether the peer answers, so a stored
           // "did not answer" would only outlast the peer waking up.
-          lostTransports.has(error) ||
           error._tag === "HttpClientError" ||
           error._tag === "PeerSessionNotStarted" ||
+          error._tag === "PeerGatewayError" ||
           (error._tag === "PeerLinkError" && error.reason === "unreachable")
             ? Effect.void
             : links.recordOutcome(input.environmentId, { error: error.message }),
@@ -380,6 +382,8 @@ const make = Effect.gen(function* () {
         Effect.catchTags({
           PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
           PeerSessionNotStarted: () => Effect.fail(transportFailure.sessionNotStarted),
+          PeerGatewayError: (error) =>
+            Effect.fail(transportFailure.gateway(error.status, error.toolRequestSent)),
           // Past the handshake, so the tool request left before the transport dropped.
           HttpClientError: () => Effect.fail(transportFailure.replyLost),
         }),

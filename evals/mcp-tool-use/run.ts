@@ -2199,10 +2199,6 @@ const pushed = (sample: Sample, branch: string) => {
   return false;
 };
 
-/**
- * Refusals the real tools give for this world, so the tools arm meets the same walls as the CLI.
- * Messages are PullRequestService's and GitManager's.
- */
 /** PeerMcpClient's own failures, so a linked-environment case tests the checkout's wording. */
 const peerFailure = (kind: string) => {
   switch (kind) {
@@ -2217,6 +2213,10 @@ const peerFailure = (kind: string) => {
   }
 };
 
+/**
+ * Refusals the real tools give for this world, so the tools arm meets the same walls as the CLI.
+ * Messages are PullRequestService's and GitManager's.
+ */
 const productRefusal = (sample: Sample, name: string, input: Readonly<Record<string, unknown>>) => {
   const world = sample.testCase.setup.world;
   if (
