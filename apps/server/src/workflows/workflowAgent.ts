@@ -254,13 +254,19 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       .pipe(
         Effect.provideContext(touches),
         Effect.tap((turn) =>
-          run.store.stepThread(
-            run.runId,
-            name,
-            turn.threadId,
-            turn.environment ?? null,
-            turn.turnId,
-          ),
+          Effect.gen(function* () {
+            yield* run.store.stepThread(
+              run.runId,
+              name,
+              turn.threadId,
+              turn.environment ?? null,
+              turn.turnId,
+            );
+            // Cancellation looks for turns after saving the run's outcome. If its lookup
+            // happened before this turn was recorded, startup has to stop the turn itself.
+            const row = yield* run.store.run(run.runId);
+            if (row?.status === "cancelled") yield* Effect.ignore(agents.interrupt(turn));
+          }),
         ),
         Effect.flatMap((turn) =>
           Effect.map(Clock.currentTimeMillis, (startedAt): AgentTurn => ({ ...turn, startedAt })),

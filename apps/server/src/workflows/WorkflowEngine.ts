@@ -847,7 +847,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (cancelling.has(row.run_id) || ending.has(row.run_id)) continue;
       const engine = byTag.get(row.engine_tag);
       if (engine !== undefined) yield* withEngine(engine.interrupt(row.run_id));
-      yield* stopSteps(row.run_id, yield* store.runningThreads(row.run_id));
+      yield* stopSteps(row.run_id);
     }
     // A run that ended without its parent hearing of it. Telling twice is harmless.
     for (const child of yield* store.untold) yield* ended(child.run_id);
@@ -1202,10 +1202,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   });
 
   /** A step in flight cannot be interrupted, so the agent it waits on is stopped instead. */
-  const stopSteps = Effect.fn("WorkflowEngine.stopSteps")(function* (
-    runId: string,
-    threads: ReadonlyArray<Parameters<typeof stopTurn>[0]>,
-  ) {
+  const stopSteps = Effect.fn("WorkflowEngine.stopSteps")(function* (runId: string) {
+    const threads = yield* store.runningThreads(runId);
     yield* Effect.forEach(threads, (thread) => Effect.ignore(stopTurn(thread)), {
       discard: true,
     });
@@ -1218,7 +1216,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     function* (runId, reason) {
       const row = yield* requireRun(runId);
       if (row.ended_at !== null) return;
-      const threads = yield* store.runningThreads(runId);
       const engine = byTag.get(row.engine_tag);
       cancelling.add(runId);
       yield* Effect.gen(function* () {
@@ -1235,7 +1232,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           }),
         );
         if (!cancelled) return;
-        yield* stopSteps(runId, threads);
+        yield* stopSteps(runId);
         // What this run invoked was part of it.
         yield* Effect.forEach(
           yield* store.children(runId),
