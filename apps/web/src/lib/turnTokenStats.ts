@@ -95,11 +95,11 @@ export function buildTurnTokenStatsById(
 }
 
 const group = (value: number | null): string =>
-  value === null ? "—" : value.toLocaleString("en-US");
+  value === null ? "-" : value.toLocaleString("en-US");
 
 /** Abbreviated count for the inline badge: 12466599 -> "12.5M". */
 export function compactTokens(value: number | null): string {
-  if (value === null) return "—";
+  if (value === null) return "-";
   if (value < 1000) return String(Math.round(value));
   if (value < 999_500) {
     const k = value / 1000;
@@ -111,7 +111,7 @@ export function compactTokens(value: number | null): string {
 
 /** Human-readable turn duration: 678500 -> "11m 19s". */
 export function compactDuration(durationMs: number | null): string {
-  if (durationMs === null) return "—";
+  if (durationMs === null) return "-";
   const seconds = durationMs / 1000;
   if (seconds < 60) return `${seconds.toFixed(1)}s`;
   const minutes = Math.floor(seconds / 60);
@@ -135,6 +135,7 @@ export interface TurnTokenStatRow {
   readonly value: string;
 }
 
+// oxlint-disable t3code/no-untranslated-copy -- technical metric labels, not localized UI copy
 /** Full-precision breakdown for the hover tooltip. */
 export function turnTokenStatsRows(stats: TurnTokenStats): readonly TurnTokenStatRow[] {
   const rows: TurnTokenStatRow[] = [];
@@ -164,3 +165,4 @@ export function turnTokenStatsRows(stats: TurnTokenStats): readonly TurnTokenSta
   rows.push({ label: "Report", value: stats.usageStatus });
   return rows;
 }
+// oxlint-enable t3code/no-untranslated-copy

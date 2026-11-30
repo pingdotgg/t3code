@@ -9,11 +9,13 @@ import {
   turnTokenStatsRows,
 } from "../../lib/turnTokenStats";
 
+// oxlint-disable t3code/no-untranslated-copy -- technical metric labels, not localized UI copy
 /** Provided by ChatView; keyed by OrchestrationV2ProviderTurn.id. */
 export const TurnTokenStatsByIdContext = createContext<ReadonlyMap<string, TurnTokenStats>>(
   new Map<string, TurnTokenStats>(),
 );
 
+// oxlint-disable t3code/no-untranslated-copy -- compact technical labels, not localized UI copy
 /** The per-turn footer shown at the end of an assistant response. */
 export function TurnTokenStatsBadge({ stats }: { readonly stats: TurnTokenStats }) {
   const unavailable = stats.usageStatus === "unavailable" || stats.outputTokens === null;
@@ -24,7 +26,7 @@ export function TurnTokenStatsBadge({ stats }: { readonly stats: TurnTokenStats 
           data-testid="turn-token-stats"
           data-usage-status={stats.usageStatus}
           aria-label={formatTurnTokenStats(stats)}
-          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground outline-none hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-ring"
+          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground outline-none hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
       label={<TurnTokenStatsTooltip stats={stats} />}
@@ -79,3 +81,4 @@ function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
     </div>
   );
 }
+// oxlint-enable t3code/no-untranslated-copy

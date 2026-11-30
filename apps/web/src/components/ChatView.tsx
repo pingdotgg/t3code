@@ -144,7 +144,6 @@ import {
   use,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -606,10 +605,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderThread,
   );
   // Per-turn token reports, keyed by provider turn id, for the assistant meta footer.
-  const turnTokenStatsById = useMemo(
-    () => buildTurnTokenStatsById(serverProjection?.providerTurns ?? []),
-    [serverProjection?.providerTurns],
-  );
+  const turnTokenStatsById = buildTurnTokenStatsById(serverProjection?.providerTurns ?? []);
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const threadHistoryControls = (() => {

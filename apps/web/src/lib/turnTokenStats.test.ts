@@ -168,14 +168,14 @@ describe("compact formatting", () => {
     expect(compactTokens(28_769)).toBe("28.8k");
     expect(compactTokens(19_544)).toBe("19.5k");
     expect(compactTokens(999)).toBe("999");
-    expect(compactTokens(null)).toBe("—");
+    expect(compactTokens(null)).toBe("-");
   });
 
   it("formats long durations as minutes and hours", () => {
     expect(compactDuration(5_000)).toBe("5.0s");
     expect(compactDuration(678_500)).toBe("11m 19s");
     expect(compactDuration(3_723_000)).toBe("1h 2m");
-    expect(compactDuration(null)).toBe("—");
+    expect(compactDuration(null)).toBe("-");
   });
 
   it("keeps full precision in the tooltip rows", () => {
