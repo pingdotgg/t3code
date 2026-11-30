@@ -952,8 +952,13 @@ export function findLocalComposerClipboardAttachment(
     .find((attachment) => attachment.id === id);
   if (queued) return queued;
   for (const files of contextHistoryFiles) {
-    const attachment = files.get(id)?.attachment;
-    if (attachment) return attachment;
+    for (const { attachment } of files.values()) {
+      if (
+        attachment.id === id ||
+        (attachment.uploadEnvironmentId === environmentId && attachment.uploadedAttachmentId === id)
+      )
+        return attachment;
+    }
   }
   return undefined;
 }

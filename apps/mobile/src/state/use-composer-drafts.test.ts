@@ -1666,6 +1666,8 @@ describe("mobile composer drafts", () => {
       mimeType: "text/plain",
       sizeBytes: 1,
       fileUri: "file:///documents/t3-composer-attachments/cut-file.txt",
+      uploadedAttachmentId: "server-cut-file",
+      uploadEnvironmentId: environmentId,
     };
     setComposerDraftText(key, "Paste two ");
     appendComposerDraftAttachments(key, [file], { appendReference: true });
@@ -1679,6 +1681,14 @@ describe("mobile composer drafts", () => {
       appendComposerDraftAttachments(key, restored.attachments, { restore: true });
       expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
 
+      // ComposerEditor serializes the upload id once the background upload has finished.
+      expect(
+        findLocalComposerClipboardAttachment(
+          [environmentId],
+          environmentId,
+          file.uploadedAttachmentId,
+        ),
+      ).toMatchObject({ id: file.id, fileUri: file.fileUri });
       expect(
         findLocalComposerClipboardAttachment([environmentId], environmentId, file.id),
       ).toMatchObject({ id: file.id, fileUri: file.fileUri });
