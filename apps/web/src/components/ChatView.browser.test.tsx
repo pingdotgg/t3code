@@ -137,6 +137,45 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+it("shows a sidebar issue group as a count, like a pull request group", async () => {
+  const first = threadWithHistory("issue-count-first", 1);
+  const issueAt = (n: number): ThreadIssueLink => ({
+    projectId: PROJECT_ID,
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "pingdotgg/t3code",
+    key: String(n),
+    url: `https://github.com/pingdotgg/t3code/issues/${n}`,
+    source: "manual",
+    linkedAt: "2026-01-01T00:00:00.000Z",
+    displayKey: `#${n}`,
+    title: `Issue ${n}`,
+  });
+  using _environment = installFakeEnvironment([
+    first,
+    { ...threadWithHistory("issue-count-single", 1), issues: [issueAt(14)] },
+    { ...threadWithHistory("issue-count-grouped", 1), issues: [issueAt(101), issueAt(102)] },
+  ]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect
+    .element(page.getByRole("button", { name: "Issue #14: Issue 14" }))
+    .toHaveTextContent("14");
+  // A bare count reads as the issue number of a single linked issue.
+  await expect
+    .element(page.getByRole("button", { name: "2 linked issues" }))
+    .toHaveTextContent("+2");
+});
+
 it("opens a linked Linear issue from an inactive thread's sidebar badge", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
