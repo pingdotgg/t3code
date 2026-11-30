@@ -404,6 +404,61 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 
+  // A killed server runs no finalizers; closing the channel from this side is what the helper sees.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "kills its commands' descendants when the server's channel closes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
+          "node:child_process",
+        );
+        const spawn = childProcess.spawn;
+        let helper: NodeChildProcess.ChildProcess | undefined;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
+              const spawned = spawn(...args);
+              helper ??= spawned;
+              return spawned;
+            }) as typeof spawn;
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              childProcess.spawn = spawn;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+        const runner = Context.get(yield* Layer.build(layerLaunched), ProcessRunner.ProcessRunner);
+        const started = yield* Deferred.make<number>();
+        yield* runner
+          .run({
+            command: "sh",
+            args: ["-c", "sleep 1000 & echo $!; wait"],
+            onStdoutChunk: (chunk) =>
+              Deferred.doneUnsafe(started, Exit.succeed(Number(new TextDecoder().decode(chunk)))),
+          })
+          .pipe(Effect.ignore, Effect.forkScoped);
+        const descendant = yield* Deferred.await(started);
+        const launcher = helper;
+        if (launcher === undefined) return expect.fail("the helper was not started");
+        const exited = Effect.callback<void>((resume) => {
+          if (launcher.exitCode !== null || launcher.signalCode !== null) resume(Effect.void);
+          else launcher.once("exit", () => resume(Effect.void));
+        });
+        launcher.disconnect();
+        // The helper outlives its commands, so its exit means they are gone.
+        yield* exited;
+        const state = yield* fs.readFileString(`/proc/${descendant}/stat`).pipe(
+          Effect.map((stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]),
+          Effect.orElseSucceed(() => "gone"),
+        );
+
+        expect(["gone", "Z"]).toContain(state);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "runs in the server's working directory and fails stdin a command never reads",
     () =>
