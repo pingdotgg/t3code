@@ -868,7 +868,18 @@ describe("WebRTC device streams", () => {
     video.callback?.();
     client.stop();
     video = await streamFrame(fixture, 540, 1200);
-    // The display may have changed while stopped, so nothing is cropped before the first event.
+    // The display may have changed while stopped, so nothing is mapped or cropped before the
+    // first event.
+    const socket = fixture.sockets.at(-1)!;
+    socket.onopen?.();
+    client.sendTouch("begin", 0, 0.5);
+    client.sendTouch("end", 0, 0.5);
+    expect(JSON.parse(socket.send.mock.calls[0]![0])).toEqual({
+      type: "touch",
+      action: "down",
+      x: 0,
+      y: 0.5,
+    });
     video.callback?.();
     expect(present).toHaveBeenLastCalledWith(video, 540, 1200);
     pushViewport(null);
