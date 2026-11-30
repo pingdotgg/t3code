@@ -15959,44 +15959,33 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             awaitAcknowledgement,
           }) {
             yield* awaitSelectionApply;
-            const live = yield* Ref.get(queryContext);
-            if (
-              live === null ||
-              live.stopping ||
-              live.nativeThreadId !== providerThread.nativeThreadRef?.nativeId
-            ) {
-              return;
-            }
+            const live = yield* liveQueryForThread(providerThread).pipe(Effect.option);
+            if (Option.isNone(live))
+              return awaitAcknowledgement ? ("superseded" as const) : undefined;
+            const query = live.value;
             const selection = compileClaudeModelSelection(
               modelSelection,
-              yield* routedCatalogFor(live),
+              yield* routedCatalogFor(query),
             );
-            if (live.selection.queryIdentity === selection.queryIdentity) {
-              live.pendingSelection = undefined;
-              return;
+            if (query.selection.queryIdentity === selection.queryIdentity) {
+              query.pendingSelection = undefined;
+              return awaitAcknowledgement ? ("applied" as const) : undefined;
             }
-            const modelChanged = live.selection.apiModelId !== selection.apiModelId;
+            const modelChanged = query.selection.apiModelId !== selection.apiModelId;
             if (
-              !canApplyClaudeSelectionLive(live.selection, selection) ||
-              (modelChanged && live.openedPermissionMode !== live.queryPolicy.permissionMode)
+              !canApplyClaudeSelectionLive(query.selection, selection) ||
+              (modelChanged && query.openedPermissionMode !== query.queryPolicy.permissionMode)
             ) {
-              live.pendingSelection = undefined;
-              if (awaitAcknowledgement) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: "The live Claude session cannot apply this model selection",
-                });
-              }
-              return;
+              query.pendingSelection = undefined;
+              return awaitAcknowledgement ? ("next-turn" as const) : undefined;
             }
             if (awaitAcknowledgement) {
               if (modelChanged && Ref.getUnsafe(activeTurn) !== null) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: "Claude started another reply before the model change was applied",
-                });
+                query.pendingSelection = selection;
+                return "next-turn" as const;
               }
-              return yield* applySelectionWithTimeout(live, selection).pipe(
+              return yield* applySelectionWithTimeout(query, selection).pipe(
+                Effect.as("applied" as const),
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -16009,15 +15998,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // Keep an active turn on one model. An idle query can wake on its own.
             if (Ref.getUnsafe(activeTurn) === null) {
-              yield* applySelectionBeforeWake(live, selection);
+              yield* applySelectionBeforeWake(query, selection);
               return;
             }
             if (modelChanged) {
-              live.pendingSelection = selection;
+              query.pendingSelection = selection;
               return;
             }
             // A failed update clears the live identity, so the next turn applies the selection again.
-            yield* applySelectionLive(live, selection).pipe(
+            yield* applySelectionLive(query, selection).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("orchestration-v2.claude-live-selection-failed", { cause }),
               ),

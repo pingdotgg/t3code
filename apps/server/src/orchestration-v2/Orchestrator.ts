@@ -705,6 +705,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.runtime-mode.set":
     case "thread.interaction-mode.set":
     case "thread.model-selection.set":
+    case "thread.model-selection.live-result":
     case "provider-session.detach":
     case "message.dispatch":
     case "notification.delivery.accept":
@@ -3382,6 +3383,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ...projection.thread,
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
+                    liveModelSelectionUpdate: null,
                     updatedAt: now,
                   },
                 },
@@ -5846,19 +5848,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.provider-switched" as const;
       }
     })();
-    yield* emit(
-      events,
-      command,
-    )({
-      type: eventType,
-      threadId: command.threadId,
-      providerInstanceId: updatedThread.providerInstanceId,
-      occurredAt: now,
-      payload: updatedThread,
-    });
-    // Archiving ends the guest share, so its waiting files go too.
-    yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
-
+    let liveModelSelectionUpdate: OrchestrationV2AppThread["liveModelSelectionUpdate"] =
+      command.type === "thread.model-selection.set" || command.type === "provider.switch"
+        ? null
+        : undefined;
     if (
       command.type === "thread.model-selection.set" &&
       providerSwitchPlan !== null &&
@@ -5893,6 +5886,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           session.value.applyModelSelection !== undefined &&
           (running.providerTurn !== undefined || session.value.applyModelSelectionWhileIdle)
         ) {
+          if (running.providerTurn === undefined) {
+            liveModelSelectionUpdate = {
+              commandId: command.commandId,
+              status: "pending",
+            };
+          }
           yield* Ref.update(effects, (existing) => [
             ...existing,
             {
@@ -5911,6 +5910,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+
+    yield* emit(
+      events,
+      command,
+    )({
+      type: eventType,
+      threadId: command.threadId,
+      providerInstanceId: updatedThread.providerInstanceId,
+      occurredAt: now,
+      payload:
+        liveModelSelectionUpdate === undefined
+          ? updatedThread
+          : { ...updatedThread, liveModelSelectionUpdate },
+    });
+    // Archiving ends the guest share, so its waiting files go too.
+    yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
     // Queued even while no session is live: it runs after any in-flight turn start publishes one.
     if (
@@ -6945,6 +6960,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...input.projection.thread,
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
+            liveModelSelectionUpdate: null,
             updatedAt: now,
           },
         });
@@ -7283,6 +7299,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...input.projection.thread,
           providerInstanceId: input.modelSelection.instanceId,
           modelSelection: input.modelSelection,
+          liveModelSelectionUpdate: null,
           updatedAt: now,
         },
       });
@@ -8725,7 +8742,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
+      projection.thread.providerInstanceId !== modelSelection.instanceId ||
+      (command.createdBy === "user" &&
+        projection.thread.liveModelSelectionUpdate?.status === "failed")
     ) {
       yield* emit(
         events,
@@ -8742,6 +8761,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...projection.thread,
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
+          liveModelSelectionUpdate: null,
           updatedAt: now,
         },
       });
@@ -16730,6 +16750,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
         break;
+      case "thread.model-selection.live-result": {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        const update = thread.liveModelSelectionUpdate;
+        if (update?.commandId !== command.selectionCommandId || update.status !== "pending") break;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.model-selection-updated",
+          threadId: command.threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: yield* DateTime.now,
+          payload: {
+            ...thread,
+            liveModelSelectionUpdate:
+              command.outcome === "applied"
+                ? null
+                : {
+                    ...update,
+                    status: command.outcome === "superseded" ? "next-turn" : command.outcome,
+                  },
+          },
+        });
+        break;
+      }
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);
         if (continuation !== undefined) {
@@ -17151,6 +17198,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           planned.events.length > 0 ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
+          command.type === "thread.model-selection.live-result" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
@@ -18035,7 +18083,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const confirmed = yield* effectOutbox.awaitSettled(effectId).pipe(
               Effect.andThen(effectOutbox.get(effectId)),
               Effect.map((effect) => Option.exists(effect, (row) => row.status === "succeeded")),
-              Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.succeed(false) }),
               mapDispatchError(command),
             );
             if (!confirmed) {
@@ -18043,7 +18090,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 commandId: command.commandId,
                 commandType: command.type,
                 cause:
-                  "Claude did not confirm the live model change. Select the model again to retry.",
+                  "Claude did not confirm applying the model to the live session. Select the model again to retry.",
               });
             }
           }),

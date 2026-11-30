@@ -242,25 +242,40 @@ export const layerExecutor: Layer.Layer<
               ),
             );
           }
-          case "provider-session.apply-model-selection":
-            return providerTurnControl
-              .applyModelSelection({
+          case "provider-session.apply-model-selection": {
+            const request = effect.request;
+            return Effect.gen(function* () {
+              const apply = providerTurnControl.applyModelSelection({
                 threadId: effect.threadId,
-                providerSessionId: effect.request.providerSessionId,
-                providerThreadId: effect.request.providerThreadId,
-                modelSelection: effect.request.modelSelection,
-                ...(effect.request.awaitAcknowledgement ? { awaitAcknowledgement: true } : {}),
-              })
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
-                ),
-              );
+                providerSessionId: request.providerSessionId,
+                providerThreadId: request.providerThreadId,
+                modelSelection: request.modelSelection,
+                ...(request.awaitAcknowledgement ? { selectionCommandId: effect.commandId } : {}),
+              });
+              if (!request.awaitAcknowledgement) {
+                yield* apply;
+                return;
+              }
+              const result = yield* Effect.result(apply);
+              yield* threads.dispatch({
+                type: "thread.model-selection.live-result",
+                commandId: CommandId.make(`${effect.id}:live-result`),
+                threadId: effect.threadId,
+                selectionCommandId: effect.commandId,
+                outcome: result._tag === "Failure" ? "failed" : (result.success ?? "superseded"),
+              });
+              if (result._tag === "Failure") return yield* Effect.fail(result.failure);
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           case "provider-session.apply-thread-title":
             return providerTurnControl
               .applyThreadTitle({ threadId: effect.threadId, title: effect.request.title })

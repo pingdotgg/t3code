@@ -840,7 +840,7 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
     readonly awaitAcknowledgement?: true;
-  }) => Effect.Effect<void, ProviderAdapterV2Error>;
+  }) => Effect.Effect<void | "applied" | "next-turn" | "superseded", ProviderAdapterV2Error>;
   /** The live process can start its own turns using the selection made while idle. */
   readonly applyModelSelectionWhileIdle?: true;
   /** Renames the provider's native session while its process is running; otherwise the next turn does. */

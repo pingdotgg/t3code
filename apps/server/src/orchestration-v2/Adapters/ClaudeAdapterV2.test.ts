@@ -16032,6 +16032,28 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(wakeModelChangeLayer)),
   );
 
+  it.effect("saves an idle thinking change for the next process", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        yield* wakeModelChangeTurn(harness, "idle-thinking", 1, "gateway-route"),
+      );
+      yield* harness.offerAndWait(turnOneResult);
+      yield* harness.awaitTerminal(1);
+      const outcome = yield* harness.runtime.applyModelSelection!({
+        providerThread: harness.providerThread,
+        modelSelection: {
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "gateway-route",
+          options: [{ id: "thinking", value: false }],
+        },
+        awaitAcknowledgement: true,
+      });
+      assert.equal(outcome, "next-turn");
+      assert.deepEqual(harness.liveSelectionChanges, []);
+    }).pipe(Effect.provide(wakeModelChangeLayer)),
+  );
+
   // regression: #45785 a model changed during a turn never reached the wake that followed it.
   it.effect("a model change made during a turn applies before the wake that follows it", () =>
     Effect.gen(function* () {

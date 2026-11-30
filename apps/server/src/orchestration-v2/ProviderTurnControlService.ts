@@ -1,5 +1,6 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
+  type CommandId,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -80,9 +81,9 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly providerThreadId: ProviderThreadId;
     readonly modelSelection: ModelSelection;
-    readonly awaitAcknowledgement?: true;
+    readonly selectionCommandId?: CommandId;
   }) => Effect.Effect<
-    void,
+    void | "applied" | "next-turn" | "superseded",
     | ProjectionStore.ProjectionStoreV2Error
     | ProviderSessionManager.ProviderSessionManagerV2Error
     | ProviderAdapter.ProviderAdapterV2Error
@@ -246,6 +247,13 @@ export const layer: Layer.Layer<
     return ProviderTurnControlServiceV2.of({
       applyModelSelection: Effect.fn("ProviderTurnControlService.applyModelSelection")(
         function* (input) {
+          const strict = input.selectionCommandId !== undefined;
+          if (strict) {
+            const thread = yield* projections.getThread(input.threadId);
+            if (thread.liveModelSelectionUpdate?.commandId !== input.selectionCommandId) {
+              return "superseded" as const;
+            }
+          }
           const running = yield* projections.getRunningTurnContext(input.threadId);
           let providerThread = running.providerThread;
           if (running.providerTurn === undefined) {
@@ -253,7 +261,8 @@ export const layer: Layer.Layer<
               input.threadId,
               input.modelSelection.instanceId,
             );
-            if (context.thread.providerInstanceId !== input.modelSelection.instanceId) return;
+            if (context.thread.providerInstanceId !== input.modelSelection.instanceId)
+              return strict ? ("superseded" as const) : undefined;
             providerThread = context.providerThreads.find(
               (candidate) => candidate.id === context.thread.activeProviderThreadId,
             );
@@ -262,7 +271,7 @@ export const layer: Layer.Layer<
             providerThread?.id !== input.providerThreadId ||
             providerThread.providerSessionId !== input.providerSessionId
           ) {
-            return;
+            return strict ? ("superseded" as const) : undefined;
           }
           const session = yield* sessions.get(input.providerSessionId);
           if (
@@ -270,12 +279,12 @@ export const layer: Layer.Layer<
             session.value.applyModelSelection === undefined ||
             (running.providerTurn === undefined && !session.value.applyModelSelectionWhileIdle)
           ) {
-            return;
+            return strict ? ("superseded" as const) : undefined;
           }
-          yield* session.value.applyModelSelection({
+          return yield* session.value.applyModelSelection({
             providerThread,
             modelSelection: input.modelSelection,
-            ...(input.awaitAcknowledgement ? { awaitAcknowledgement: true } : {}),
+            ...(strict ? { awaitAcknowledgement: true } : {}),
           });
         },
       ),

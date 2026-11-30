@@ -542,6 +542,11 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+const LiveModelSelectionUpdate = Schema.Struct({
+  commandId: CommandId,
+  status: Schema.Literals(["pending", "failed", "next-turn"]),
+});
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -549,6 +554,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   title: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
+  liveModelSelectionUpdate: Schema.optionalKey(Schema.NullOr(LiveModelSelectionUpdate)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
@@ -2507,6 +2513,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
+  liveModelSelectionUpdate: Schema.optionalKey(Schema.NullOr(LiveModelSelectionUpdate)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
@@ -3958,6 +3965,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.model-selection.live-result"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    selectionCommandId: CommandId,
+    outcome: Schema.Literals(["applied", "superseded", "next-turn", "failed"]),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

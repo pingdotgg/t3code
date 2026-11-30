@@ -1988,6 +1988,9 @@ export function threadShellFromProjection(
     title: projection.thread.title,
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
+    ...(projection.thread.liveModelSelectionUpdate === undefined
+      ? {}
+      : { liveModelSelectionUpdate: projection.thread.liveModelSelectionUpdate }),
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     branch: projection.thread.branch,
@@ -2316,6 +2319,9 @@ function shellFromState(input: {
     title: input.state.thread.title,
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
+    ...(input.state.thread.liveModelSelectionUpdate === undefined
+      ? {}
+      : { liveModelSelectionUpdate: input.state.thread.liveModelSelectionUpdate }),
     runtimeMode: input.state.thread.runtimeMode,
     interactionMode: input.state.thread.interactionMode,
     branch: input.state.thread.branch,

@@ -1,3 +1,4 @@
+import { AppText } from "../../components/ui/AppText";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -1965,6 +1966,17 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {props.selectedThread.source.liveModelSelectionUpdate?.status ===
+                      "pending" ? (
+                        <AppText accessibilityLiveRegion="polite" className="px-3 text-xs">
+                          {gt("Model")} · {gt("Pending")}
+                        </AppText>
+                      ) : props.selectedThread.source.liveModelSelectionUpdate?.status ===
+                        "failed" ? (
+                        <AppText accessibilityLiveRegion="polite" className="px-3 text-xs">
+                          {gt("Could not apply model selection")}
+                        </AppText>
+                      ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}

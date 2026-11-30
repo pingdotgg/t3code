@@ -3900,6 +3900,16 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
+                            {serverThread?.source.liveModelSelectionUpdate?.status === "pending" ? (
+                              <p role="status" className="px-3 text-xs">
+                                {gt("Model")} · {gt("Pending")}
+                              </p>
+                            ) : serverThread?.source.liveModelSelectionUpdate?.status ===
+                              "failed" ? (
+                              <p role="status" className="px-3 text-xs">
+                                {gt("Could not apply model selection")}
+                              </p>
+                            ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
