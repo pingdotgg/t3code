@@ -40,8 +40,7 @@ export function useThreadPullActions(input: {
       run: () => {
         const thread = liveThread();
         if (!thread) return;
-        void settleThread(thread);
-        onReturnToList?.();
+        void settleThread(thread, onReturnToList);
       },
     },
     {
@@ -62,8 +61,7 @@ export function useThreadPullActions(input: {
         const thread = liveThread();
         const preset = firstSnoozePreset(new Date());
         if (!thread || !preset) return;
-        void snoozeThread(thread, preset.snoozedUntil);
-        onReturnToList?.();
+        void snoozeThread(thread, preset.snoozedUntil, onReturnToList);
       },
     },
   ];
