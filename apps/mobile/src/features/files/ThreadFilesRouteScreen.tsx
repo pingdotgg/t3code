@@ -62,6 +62,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { MissingFileSearch } from "./MissingFileSearch";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
@@ -864,7 +865,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     fileContents.length <= 1024 * 1024;
   const selectingText = canSelectText && textSelectionPath === relativePath;
 
-  const handleSelectFile = (path: string) => {
+  const handleSelectFile = (path: string, line?: number) => {
     const targetPath =
       directoryPath === null ? path : resolveWorkspaceFilePath(directoryPath, path);
     const segments = fileRoutePathSegments(
@@ -879,6 +880,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           ...(cwd === null ? {} : { cwd }),
           projectName,
           path: segments,
+          ...(line === undefined ? {} : { line: String(line) }),
         }),
       );
       return;
@@ -887,6 +889,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       environmentId: String(environmentId),
       threadId: String(threadId),
       path: segments,
+      ...(line === undefined ? {} : { line: String(line) }),
     };
     if (directoryPath !== null) navigation.dispatch(StackActions.push("ThreadFile", destination));
     else navigation.navigate("ThreadFile", destination);
@@ -1155,29 +1158,55 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         actions={fileMenuActions}
       />
       <ScreenContent>
-        <FileContent
-          key={previewKey}
-          activeMode={resolvedActiveMode}
-          cwd={cwd}
-          environmentId={environmentId}
-          previewUri={previewUri}
-          previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
-          onRetryPreview={handleRetryPreview}
-          videoSource={videoSource}
-          mediaSource={mediaSource}
-          resolveVideoUri={assetPreview.refresh}
-          fileContents={fileContents}
-          fileError={decodedTextPending ? null : fileQuery.error}
-          initialLine={targetLine}
-          relativePath={relativePath}
-          threadId={threadId}
-          truncated={fileTruncated}
-          selectable={selectingText}
-          onRefresh={() => {
-            setFileRefreshCount((count) => count + 1);
-            return fileQuery.refresh();
-          }}
-        />
+        {fileContents === null &&
+        assetPreviewUri === null &&
+        metadata.isSuccess &&
+        metadata.data === null &&
+        cwd !== null &&
+        environmentId !== null ? (
+          <View className="flex-1 items-center justify-center px-6">
+            <MissingFileSearch
+              key={JSON.stringify([previewKey, targetLine])}
+              environmentId={environmentId}
+              cwd={cwd}
+              path={relativePath}
+              onOpen={(path) => {
+                if (resolveWorkspaceFilePath(cwd, path) === targetPath) {
+                  metadata.refresh();
+                  fileQuery.refresh();
+                  setFileRefreshCount((count) => count + 1);
+                  if (assetPreviewPath !== null) handleRetryPreview();
+                  return;
+                }
+                handleSelectFile(path, targetLine ?? undefined);
+              }}
+            />
+          </View>
+        ) : (
+          <FileContent
+            key={previewKey}
+            activeMode={resolvedActiveMode}
+            cwd={cwd}
+            environmentId={environmentId}
+            previewUri={previewUri}
+            previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
+            onRetryPreview={handleRetryPreview}
+            videoSource={videoSource}
+            mediaSource={mediaSource}
+            resolveVideoUri={assetPreview.refresh}
+            fileContents={fileContents}
+            fileError={decodedTextPending ? null : fileQuery.error}
+            initialLine={targetLine}
+            relativePath={relativePath}
+            threadId={threadId}
+            truncated={fileTruncated}
+            selectable={selectingText}
+            onRefresh={() => {
+              setFileRefreshCount((count) => count + 1);
+              return fileQuery.refresh();
+            }}
+          />
+        )}
       </ScreenContent>
       <FilePreviewModal
         source={fullScreenPreview}

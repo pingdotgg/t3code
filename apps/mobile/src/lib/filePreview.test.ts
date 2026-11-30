@@ -169,7 +169,11 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
   executeAtomQuery: (...args: unknown[]) => audio.query(...args),
 }));
+vi.mock("../state/filesystem", () => ({
+  filesystemEnvironment: { getMetadata: (input: unknown) => input },
+}));
 vi.mock("../state/projects", () => ({
+  environmentProjects: { projectsAtom: "projects" },
   projectEnvironment: {
     searchEntries: (input: unknown) => input,
     fileMetadata: (input: unknown) => input,
@@ -180,8 +184,14 @@ vi.mock("../state/session", () => ({
   readEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://example.com" } }),
 }));
-vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
-vi.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
+vi.mock("../state/atom-registry", () => ({
+  appAtomRegistry: { get: (atom: unknown) => (atom === "projects" ? [] : undefined) },
+}));
+vi.mock("../state/threads", () => ({
+  environmentThreadShells: { threadShellAtom: () => null },
+  environmentThreadDetails: { quietThreadAtom: () => null },
+  threadEnvironment: {},
+}));
 vi.mock("../state/entities", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
   useThreadChipIcons: () => new Map(),
@@ -478,7 +488,7 @@ describe("ThreadInlineFilePreview playback", () => {
         finishLookup = resolve;
       });
       audio.query
-        .mockResolvedValue({ _tag: "Success", value: { kind: "file" } })
+        .mockResolvedValue({ _tag: "Success", value: { entries: [{ kind: "file" }] } })
         .mockReturnValueOnce(lookup);
       audio.refresh.mockResolvedValue(uri);
       const container = document.createElement("div");
@@ -553,14 +563,14 @@ describe("ThreadInlineFilePreview playback", () => {
       await act(async () =>
         finishLookup({
           _tag: "Success",
-          value: { entries: [{ path: "src/target.ts", kind: "file" }] },
+          value: { entries: [{ kind: "file" }] },
         }),
       );
       if (playback === "continued playback") {
         expect(audio.navigate).toHaveBeenCalledExactlyOnceWith("ThreadFile", {
           environmentId,
           threadId,
-          path: ["src", "target.ts"],
+          path: ["target.ts"],
         });
         expect(signal.aborted).toBe(false);
       } else {

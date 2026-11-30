@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ThreadId,
   type ClientSettings,
+  ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -22,6 +23,9 @@ import {
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
   fileRefresh: vi.fn(),
+  readError: null as ProjectReadFileError | null,
+  searchFile: vi.fn(),
+  searchOptions: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
@@ -49,6 +53,20 @@ vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
+vi.mock(import("~/state/use-atom-query-runner"), async (original) => {
+  const actual = await original();
+  const { projectEnvironment } = await import("~/state/projects");
+  return {
+    ...actual,
+    useAtomQueryRunner: ((family: unknown, options: unknown) => {
+      if (family === projectEnvironment.searchEntries) {
+        state.searchOptions(options);
+        return state.searchFile;
+      }
+      return actual.useAtomQueryRunner(family as never, options as never);
+    }) as typeof actual.useAtomQueryRunner,
+  };
+});
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => state.writeFile) as never,
@@ -169,9 +187,9 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
     data: state.file,
-    error: null,
+    error: state.readError?.message ?? null,
     isPending: false,
-    readError: null,
+    readError: state.readError,
     isNotFile: false,
     isFile: true,
     refresh: state.fileRefresh,
@@ -218,6 +236,8 @@ function setup() {
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
   state.fileRefresh.mockReset();
+  state.readError = null;
+  state.searchFile.mockReset();
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
   state.assetUrlForRevision = null;
@@ -2319,4 +2339,197 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
   await userEvent.click(screen.getByText("Quarterly analysis notes."));
   await userEvent.keyboard(selectAllKey);
   expectNotebookOnlySelection();
+});
+
+describe("missing file search", () => {
+  it.each(["report.pdf", "diagram.png", "report.docx"])(
+    "refreshes the failed read before reopening %s",
+    async (relativePath) => {
+      using _settings = setup();
+      localStorage.setItem("t3code.fileExplorerOpen", "true");
+      state.readError = new ProjectReadFileError({
+        cwd: "/workspace",
+        relativePath,
+        failure: "operation_failed",
+        operation: "realpath-target",
+        operationPath: `/workspace/${relativePath}`,
+      });
+      await using screen = await render(filePreview(relativePath));
+      await expect
+        .element(
+          screen.getByText(
+            "The file could not be accessed or read. It may be missing or inaccessible.",
+          ),
+        )
+        .toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+      expect(state.fileRefresh).toHaveBeenCalledOnce();
+      state.readError = null;
+      await screen.rerender(filePreview(relativePath));
+      await expect
+        .element(
+          screen.getByText(
+            "The file could not be accessed or read. It may be missing or inaccessible.",
+          ),
+        )
+        .not.toBeInTheDocument();
+    },
+  );
+
+  it("only searches when requested, then opens the matching file", async () => {
+    using _settings = setup();
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "src/config.ts",
+      failure: "operation_failed",
+      operation: "realpath-target",
+      operationPath: "/workspace/src/config.ts",
+    });
+    const { promise, resolve } = Promise.withResolvers<
+      AsyncResult.AsyncResult<{
+        entries: Array<{ path: string; kind: "file" }>;
+        truncated: boolean;
+      }>
+    >();
+    state.searchFile.mockReturnValueOnce(promise);
+    const onOpen = vi.fn();
+    await using screen = await render(
+      <FilePreviewPanel
+        environmentId={environmentId}
+        cwd="/workspace"
+        projectName="Project"
+        relativePath="src/config.ts"
+        threadRef={threadRef}
+        composerDraftTarget={threadRef}
+        keybindings={[]}
+        availableEditors={[]}
+        openInShortcutEnabled
+        revealLine={null}
+        revealRequestId={0}
+        onOpenFile={onOpen}
+        onNavigateFolder={vi.fn()}
+        folderTrail={undefined}
+        onPendingChange={vi.fn()}
+        selectedFilePending={false}
+        workspaceMutationId={null}
+      />,
+    );
+    expect(state.searchFile).not.toHaveBeenCalled();
+    const button = screen.getByRole("button", { name: "Search projects for file" });
+    await expect.element(button).toBeVisible();
+    await userEvent.click(button);
+    await expect.element(screen.getByRole("button", { name: "Searching…" })).toBeDisabled();
+    expect(state.searchFile).toHaveBeenCalledOnce();
+    expect(state.searchOptions).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }));
+    await act(async () =>
+      resolve(
+        AsyncResult.success({
+          entries: [{ path: "packages/app/src/config.ts", kind: "file" }],
+          truncated: false,
+        }),
+      ),
+    );
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith("packages/app/src/config.ts", undefined);
+  });
+
+  it("refreshes a recovered file at the original path", async () => {
+    using _settings = setup();
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "src/config.ts",
+      failure: "operation_failed",
+      operation: "realpath-target",
+      operationPath: "/workspace/src/config.ts",
+    });
+    state.searchFile.mockResolvedValueOnce(
+      AsyncResult.success({
+        entries: [{ path: "src/config.ts", kind: "file" }],
+        truncated: false,
+      }),
+    );
+    const onOpen = vi.fn();
+    const panel = (
+      <FilePreviewPanel
+        environmentId={environmentId}
+        cwd="/workspace"
+        projectName="Project"
+        relativePath="src/config.ts"
+        threadRef={threadRef}
+        composerDraftTarget={threadRef}
+        keybindings={[]}
+        availableEditors={[]}
+        openInShortcutEnabled
+        revealLine={10}
+        revealRequestId={1}
+        onOpenFile={onOpen}
+        onNavigateFolder={vi.fn()}
+        folderTrail={undefined}
+        onPendingChange={vi.fn()}
+        selectedFilePending={false}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(panel);
+    await userEvent.click(screen.getByRole("button", { name: "Search projects for file" }));
+    await vi.waitFor(() => expect(onOpen).toHaveBeenCalledExactlyOnceWith("src/config.ts", 10));
+    expect(state.fileRefresh).toHaveBeenCalledOnce();
+  });
+
+  it("retries failures and cancels recovery for a superseded reveal request", async () => {
+    using _settings = setup();
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "src/config.ts",
+      failure: "operation_failed",
+      operation: "realpath-target",
+      operationPath: "/workspace/src/config.ts",
+    });
+    const match = AsyncResult.success({
+      entries: [{ path: "packages/app/src/config.ts", kind: "file" as const }],
+      truncated: false,
+    });
+    const { promise, resolve } = Promise.withResolvers<typeof match>();
+    state.searchFile
+      .mockRejectedValueOnce(new Error("temporarily unavailable"))
+      .mockReturnValueOnce(promise)
+      .mockResolvedValueOnce(match);
+    const onOpen = vi.fn();
+    const panel = (line: number, requestId: number) => (
+      <FilePreviewPanel
+        environmentId={environmentId}
+        cwd="/workspace"
+        projectName="Project"
+        relativePath="src/config.ts"
+        threadRef={threadRef}
+        composerDraftTarget={threadRef}
+        keybindings={[]}
+        availableEditors={[]}
+        openInShortcutEnabled
+        revealLine={line}
+        revealRequestId={requestId}
+        onOpenFile={onOpen}
+        onNavigateFolder={vi.fn()}
+        folderTrail={undefined}
+        onPendingChange={vi.fn()}
+        selectedFilePending={false}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(panel(10, 1));
+    const button = screen.getByRole("button", { name: "Search projects for file" });
+    await userEvent.click(button);
+    await expect
+      .element(screen.getByRole("status"))
+      .toHaveTextContent("File search failed. Try again.");
+    await userEvent.click(button);
+    await expect.element(screen.getByRole("button", { name: "Searching…" })).toBeDisabled();
+    await screen.rerender(panel(20, 2));
+    await act(async () => resolve(match));
+    expect(onOpen).not.toHaveBeenCalled();
+    await userEvent.click(button);
+    await vi.waitFor(() =>
+      expect(onOpen).toHaveBeenCalledExactlyOnceWith("packages/app/src/config.ts", 20),
+    );
+    expect(state.searchFile).toHaveBeenCalledTimes(3);
+  });
 });

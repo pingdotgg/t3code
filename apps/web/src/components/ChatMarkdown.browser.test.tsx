@@ -618,14 +618,13 @@ describe("ChatMarkdown workspace file opens", () => {
   it("keeps a newer absolute file open when an earlier repo-relative lookup finishes", async () => {
     setup();
     const result = AsyncResult.success({
-      entries: [{ path: "notes/a.md", kind: "file" }],
-      truncated: false,
+      entries: [{ kind: "file" }],
     });
     let resolvePending!: (value: typeof result) => void;
     const pending = new Promise<typeof result>((resolve) => {
       resolvePending = resolve;
     });
-    workspaceSearch.mockReturnValueOnce(pending);
+    filesystemMetadata.mockReturnValueOnce(pending);
     using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
     await using screen = await renderText(
       "[Notes](physics/notes/a.md) and [Other](/elsewhere/b.md:9)",
@@ -637,14 +636,27 @@ describe("ChatMarkdown workspace file opens", () => {
     const { container } = screen;
     const [notes, other] = container.querySelectorAll("a");
     await act(async () => notes!.click());
-    expect(workspaceSearch).toHaveBeenCalledOnce();
+    expect(filesystemMetadata).toHaveBeenCalledOnce();
+    expect(workspaceSearch).not.toHaveBeenCalled();
     expect(openFile).not.toHaveBeenCalled();
 
     await act(async () => other!.click());
     await act(async () => resolvePending(result));
 
     expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/elsewhere/b.md", 9);
-    expect(workspaceSearch).toHaveBeenCalledOnce();
+    expect(workspaceSearch).not.toHaveBeenCalled();
+  });
+
+  it("opens a missing path without starting an index search", async () => {
+    setup();
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("[Missing](src/missing.ts:9)", {
+      cwd: "/repo",
+      threadRef,
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "src/missing.ts", 9);
+    expect(workspaceSearch).not.toHaveBeenCalled();
   });
 
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
@@ -679,17 +691,17 @@ describe("ChatMarkdown workspace file opens", () => {
       const linkRef = sideChat ? { ...host, threadId: ThreadId.make(`${threadId}-guest`) } : host;
       using _hosted = { [Symbol.dispose]: sideChat ? hostRightPanel(linkRef, host) : () => {} };
       const result = AsyncResult.success({
-        entries: [{ path: "notes/cited-note.txt", kind: "file" }],
-        truncated: false,
+        entries: [{ kind: "file" }],
       });
       const { promise: pending, resolve: resolvePending } = Promise.withResolvers<typeof result>();
-      workspaceSearch.mockReturnValueOnce(pending);
+      filesystemMetadata.mockReturnValueOnce(pending);
       await using screen = await renderText("[Cited](cited-note.txt)", {
         cwd: "/repo",
         threadRef: linkRef,
       });
       await act(async () => screen.container.querySelector("a")!.click());
-      expect(workspaceSearch).toHaveBeenCalledOnce();
+      expect(filesystemMetadata).toHaveBeenCalledOnce();
+      expect(workspaceSearch).not.toHaveBeenCalled();
 
       useRightPanelStore.getState().openFile(host, "picker-note.txt");
       await act(async () => resolvePending(result));
@@ -711,11 +723,10 @@ describe("ChatMarkdown workspace file opens", () => {
     const unhost = hostRightPanel(guest, host);
     using _hosted = { [Symbol.dispose]: unhost };
     const result = AsyncResult.success({
-      entries: [{ path: "notes/cited-note.txt", kind: "file" }],
-      truncated: false,
+      entries: [{ kind: "file" }],
     });
     const { promise: pending, resolve: resolvePending } = Promise.withResolvers<typeof result>();
-    workspaceSearch.mockReturnValueOnce(pending);
+    filesystemMetadata.mockReturnValueOnce(pending);
     await using screen = await render(
       <>
         <ChatMarkdown cwd="/repo" threadRef={guest} text="[Cited](cited-note.txt)" />
@@ -724,7 +735,8 @@ describe("ChatMarkdown workspace file opens", () => {
     );
     const [cited, otherLink] = screen.container.querySelectorAll("a");
     await act(async () => cited!.click());
-    expect(workspaceSearch).toHaveBeenCalledOnce();
+    expect(filesystemMetadata).toHaveBeenCalledOnce();
+    expect(workspaceSearch).not.toHaveBeenCalled();
     if (action === "open a link in another panel") {
       await act(async () => otherLink!.click());
     } else {
@@ -739,7 +751,7 @@ describe("ChatMarkdown workspace file opens", () => {
     } else {
       expect(selectActiveRightPanelSurface(byThreadKey, host)).toMatchObject({
         kind: "file",
-        relativePath: "notes/cited-note.txt",
+        relativePath: "cited-note.txt",
       });
       expect(selectActiveRightPanelSurface(byThreadKey, other)).toMatchObject({
         kind: "file",
