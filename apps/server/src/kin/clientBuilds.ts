@@ -74,3 +74,29 @@ export const belowLevel = Effect.fn("KinClientBuilds.belowLevel")(function* ({
     sessions: rows.length,
   };
 });
+
+/** Phones seen in the window, newest first, each with its person's name. No session id leaves. */
+export const phones = Effect.fn("KinClientBuilds.phones")(function* ({
+  orgId,
+  withinDays = 30,
+}: {
+  readonly orgId: string;
+  readonly withinDays?: number;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const cutoff = (yield* Clock.currentTimeMillis) - withinDays * DAY_MS;
+  return yield* sql<{
+    person: string | null;
+    os: string | null;
+    build: string;
+    kin_level: number | null;
+    last_seen_at: number;
+  }>`SELECT (SELECT p.display_name FROM kin_session_bindings b
+        JOIN kin_people p ON p.org_id = b.org_id AND p.person_id = b.person_id
+        WHERE b.org_id = ${orgId} AND b.session_id = c.session_id
+        ORDER BY b.bound_at, b.person_id LIMIT 1) AS person,
+      c.os, c.build, c.kin_level, c.last_seen_at
+    FROM kin_client_builds c
+    WHERE c.surface = 'mobile' AND c.last_seen_at >= ${cutoff}
+    ORDER BY c.last_seen_at DESC, c.session_id`;
+});

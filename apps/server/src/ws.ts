@@ -1,6 +1,7 @@
 import { decodeKinAfterAccess, makeKinHandlers } from "./kin/rpcHandlers.ts";
 import { authorizeAttachmentReadOnHost } from "./kin/chat/attachmentAccess.ts";
 import * as ClientBuilds from "./kin/clientBuilds.ts";
+import { loadAppRequirement, type KinAppConnection } from "./kin/appRequirement.ts";
 import { KinServer } from "./kin/KinServer.ts";
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -1499,6 +1500,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: { readonly secretReferences: boolean },
+  kinApp?: KinAppConnection,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2057,7 +2059,7 @@ export const layerWsRpc = (
       });
 
       const handlers = ServerWsRpcGroup.of({
-        ...(yield* makeKinHandlers(currentSession, usage)),
+        ...(yield* makeKinHandlers(currentSession, usage, kinApp)),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -3820,6 +3822,8 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const sql = yield* SqlClient.SqlClient;
+    // Release configuration: changing it takes a restart, which reconnects every socket.
+    const kinAppRequirement = yield* loadAppRequirement();
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -3919,6 +3923,16 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              {
+                client: {
+                  ...(clientAnalyticsProps.surface === undefined
+                    ? {}
+                    : { surface: clientAnalyticsProps.surface }),
+                  ...(clientAnalyticsProps.os === undefined ? {} : { os: clientAnalyticsProps.os }),
+                  ...(kinLevel === undefined ? {} : { kinLevel }),
+                },
+                requirement: kinAppRequirement,
+              },
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

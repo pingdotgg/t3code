@@ -22,6 +22,13 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import type { UsageService } from "../usage/UsageService.ts";
+import {
+  gateFor,
+  makeKinAppHandlers,
+  NEVER_GATED,
+  TOO_OLD,
+  type KinAppConnection,
+} from "./appRequirement.ts";
 import { KinIdentity } from "./chat/KinIdentity.ts";
 import { makeKinChatHandlers } from "./chat/rpcHandlers.ts";
 import { makeKinConnectionHandlers } from "./connections/rpcHandlers.ts";
@@ -55,6 +62,7 @@ const ownerOnly = refusal("Only the owner can do that.");
 const unavailable = refusal("Kin is unavailable.");
 // Says nothing of the payload's shape: who may not make the call never gets this far.
 const unreadable = refusal("Kin couldn't read that request.");
+const tooOld = refusal(TOO_OLD);
 
 /**
  * The socket's group with Kin's payloads passed through undecoded: the RPC server would turn a
@@ -132,6 +140,7 @@ export const forPerson =
 export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
   session: AuthenticatedSession,
   usage?: UsageService["Service"],
+  app?: KinAppConnection,
 ) {
   const kin = yield* Effect.serviceOption(KinServer);
   const bankReader = yield* Effect.serviceOption(BankAlertReader);
@@ -155,13 +164,19 @@ export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
     ...(yield* makeKinBillSenderHandlers(session)),
     ...(yield* makeKinHostHandlers(session, usage)),
     ...(yield* makeKinWatchHandlers(session)),
+    ...(yield* makeKinAppHandlers(app)),
   });
+  // Read once per connection: a host restart, which reconnects every socket, applies a new minimum.
+  const gated = gateFor(app) === "tooOld";
   const personSees = forPerson(session, services);
   const guarded: Record<string, unknown> = {};
   for (const [tag, handler] of Object.entries(handlers)) {
     const rpc = group.requests.get(tag) as Rpc.AnyWithProps | undefined;
     if (!rpc) throw new Error(`no Kin rpc ${tag}`);
-    const check = admits(session, services, kinRpcAccess(tag));
+    const check =
+      gated && !NEVER_GATED.has(tag)
+        ? Effect.fail(tooOld)
+        : admits(session, services, kinRpcAccess(tag));
     const reads = KIN_READ_RPCS.has(tag);
     const decode = payloadDecoder(rpc);
     const handle = (payload: unknown, options: unknown): unknown =>
