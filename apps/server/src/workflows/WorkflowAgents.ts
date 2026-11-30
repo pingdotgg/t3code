@@ -111,8 +111,8 @@ export class WorkflowAgents extends Context.Service<
       options?: { readonly quiet?: Duration.Duration | undefined },
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
     /**
-     * Interrupt the requested turn, or the thread's current turn if no ID is given.
-     * Returns `ended` when there is nothing to stop.
+     * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
+     * to stop: the turn had already ended.
      */
     readonly interrupt: (
       thread: {
