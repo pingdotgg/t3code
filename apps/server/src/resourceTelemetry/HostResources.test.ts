@@ -553,6 +553,31 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("keeps CPU pressure while the CPUs the server is pinned to are saturated", () =>
+    Effect.gen(function* () {
+      // Every host CPU from os.cpus() is idle; only the pinned CPUs 0-1 matter.
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const cpu: Array<string> = [];
+      for (let sample = 0; sample < 3; sample++) {
+        yield* TestClock.adjust("5 seconds");
+        cpu.push((yield* hostResources.readPressure).cpu);
+      }
+      expect(cpu).toEqual(["severe", "severe", "severe"]);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/self/status": ["Name:\tnode\nCpus_allowed_list:\t0-1\n"],
+          "/proc/stat": [0, 100, 200].map((elapsed) =>
+            Array.from({ length: 32 }, (_, id) =>
+              id < 2 ? `cpu${id} ${elapsed} 0 0 0 0 0 0 0` : `cpu${id} 0 0 0 ${elapsed} 0 0 0 0`,
+            ).join("\n"),
+          ),
+        }),
+      ),
+    ),
+  );
+
   it.effect("starts a new episode after a gap nobody sampled", () =>
     Effect.gen(function* () {
       setup();

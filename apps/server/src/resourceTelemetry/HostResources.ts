@@ -334,6 +334,17 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
   });
 
+  // Affinity (cpuset) pins the server to some CPUs; idle CPUs outside it are of no use.
+  const sampleCpu = Effect.fnUntraced(function* () {
+    if (platform !== "linux") return readCpu();
+    const allowedCpus = parseCpuList(
+      /^Cpus_allowed_list:\s*(\S+)$/m.exec(yield* readFile("/proc/self/status"))?.[1] ?? "",
+    );
+    return allowedCpus === null
+      ? readCpu()
+      : (pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) ?? readCpu());
+  });
+
   // Untraced: it runs every few seconds while a client listens.
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
@@ -361,7 +372,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     // at 85% idle), and host PSI counts a cgroup throttled by its own cpu.max, so either means
     // work waits for a CPU only while the CPUs are nearly all busy.
     const hostCpu =
-      linux || loadPerCpu !== null ? { ...readCpu(), at: yield* Clock.currentTimeMillis } : null;
+      linux || loadPerCpu !== null
+        ? { ...(yield* sampleCpu()), at: yield* Clock.currentTimeMillis }
+        : null;
     const lastCpu = yield* Ref.getAndSet(lastHostCpu, hostCpu);
     const cpuIdle =
       hostCpu !== null &&
@@ -501,19 +514,6 @@ const make = Effect.fn("makeHostResources")(function* () {
             cgroupNumber(stat, /^usage_usec (\d+)$/m),
           )
         : Effect.succeed(null);
-    // Affinity (cpuset) pins the server to some CPUs; idle CPUs outside it are of no use.
-    const allowedCpus =
-      platform === "linux"
-        ? parseCpuList(
-            /^Cpus_allowed_list:\s*(\S+)$/m.exec(yield* readFile("/proc/self/status"))?.[1] ?? "",
-          )
-        : null;
-
-    const sampleCpu = () =>
-      allowedCpus
-        ? Effect.map(readFile("/proc/stat"), (stat) => pinnedCpu(stat, allowedCpus) ?? readCpu())
-        : Effect.sync(readCpu);
-
     const previousCpu = yield* sampleCpu();
     const previousUsage = yield* readCpuUsage();
     const startedAt = yield* Clock.currentTimeMillis;
