@@ -20,7 +20,9 @@ type MarkdownImageHastNode = {
 
 function meaningfulHastChildren(node: MarkdownImageHastNode): MarkdownImageHastNode[] {
   return (node.children ?? []).filter(
-    (child) => !(child.type === "text" && (child as { value?: string }).value?.trim() === ""),
+    (child) =>
+      child.type !== "comment" &&
+      !(child.type === "text" && (child as { value?: string }).value?.trim() === ""),
   );
 }
 
@@ -84,7 +86,7 @@ const isBlockOrEdge = (node: MarkdownImageHastNode | undefined) =>
 // A raw-HTML image block between other blocks sits directly under the root, with no paragraph of
 // its own; it is standalone when nothing inline shares its line.
 function markRootImageBlocks(root: MarkdownImageHastNode) {
-  const children = meaningfulHastChildren(root).filter((child) => child.type !== "comment");
+  const children = meaningfulHastChildren(root);
   children.forEach((child, index) => {
     if (isBlockOrEdge(child)) return;
     const image = soleImageDescendant({ children: [child] });
