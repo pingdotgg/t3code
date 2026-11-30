@@ -3125,9 +3125,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
-            // Every inline server goes only in the send, read again each turn: Cursor checks an agent's
-            // own servers against team MCP policy on every run, even when a send replaces them.
-            // The policy check and its retry use the same definitions.
+            // Inline servers go only in the send and are read once per turn: Cursor checks them against
+            // team MCP policy on every run, and the retry must offer the definitions the check saw.
             const workspaceMcpServers = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
             const sessionMcpServers = cursorMcpServers(mcpSession);
             const rejected = yield* Ref.get(blockedMcpServers);
@@ -3136,19 +3135,17 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 sessionMcpServers !== undefined &&
                 !rejected.builtIn &&
                 !blockedNow.includes(T3_MCP_SERVER);
-              const servers: Record<string, McpServerConfig> = {
-                ...workspaceMcpServers,
-                ...sessionMcpServers,
-              };
-              if (sessionMcpServers !== undefined && !hasT3Mcp) delete servers[T3_MCP_SERVER];
-              for (const [name, config] of Object.entries(servers)) {
-                if (
-                  blockedNow.includes(name) ||
-                  Equal.equals(rejected.definitions.get(name), config)
-                ) {
-                  delete servers[name];
-                }
-              }
+              const servers = Object.fromEntries(
+                Object.entries<McpServerConfig>({
+                  ...workspaceMcpServers,
+                  ...sessionMcpServers,
+                }).filter(([name, config]) =>
+                  sessionMcpServers !== undefined && name === T3_MCP_SERVER
+                    ? hasT3Mcp
+                    : !blockedNow.includes(name) &&
+                      !Equal.equals(rejected.definitions.get(name), config),
+                ),
+              );
               return { hasT3Mcp, servers };
             };
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
