@@ -22,6 +22,17 @@ const decodeRuns = Schema.decodeUnknownOption(
     ),
   }),
 );
+const decodeStatuses = Schema.decodeUnknownOption(
+  Schema.Struct({
+    total_count: Schema.Int,
+    statuses: Schema.Array(
+      Schema.Struct({
+        context: Schema.String,
+        state: Schema.Literals(["success", "failure", "error", "pending"]),
+      }),
+    ),
+  }),
+);
 const decodeActions = Schema.decodeUnknownOption(Schema.Struct({ enabled: Schema.Boolean }));
 
 export type HeadChecks =
@@ -42,19 +53,43 @@ export const checksAt = Effect.fn("KinGitHubChecks.at")(
     headSha: string,
   ): Effect.fn.Return<HeadChecks, never, KinGitHubApi> {
     const api = yield* KinGitHubApi;
-    const answer = yield* api.call({
-      path: `repos/${repo}/commits/${headSha}/check-runs?per_page=100`,
-    });
-    if (answer.status !== 200 || answer.truncated) return { _tag: "unavailable" };
-    const decoded = decodeRuns(answer.body);
-    if (Option.isNone(decoded)) return { _tag: "unavailable" };
-    const { check_runs: runs, total_count: total = runs.length } = decoded.value;
-    if (total !== runs.length) return { _tag: "unavailable" };
+    const commit = `repos/${repo}/commits/${headSha}`;
+    const [runAnswer, statusAnswer] = yield* Effect.all(
+      [
+        api.call({ path: `${commit}/check-runs?per_page=100` }),
+        api.call({ path: `${commit}/status?per_page=100` }),
+      ],
+      { concurrency: 2 },
+    );
+    if (
+      [runAnswer, statusAnswer].some(
+        (answer) =>
+          answer.status !== 200 || answer.truncated || /rel="next"/.test(answer.headers.link ?? ""),
+      )
+    )
+      return { _tag: "unavailable" };
+    const decodedRuns = decodeRuns(runAnswer.body);
+    const decodedStatuses = decodeStatuses(statusAnswer.body);
+    if (Option.isNone(decodedRuns) || Option.isNone(decodedStatuses))
+      return { _tag: "unavailable" };
+    const { check_runs: runs, total_count: runCount = runs.length } = decodedRuns.value;
+    const { statuses, total_count: statusCount } = decodedStatuses.value;
+    if (runCount !== runs.length || statusCount !== statuses.length) return { _tag: "unavailable" };
+    const total = runCount + statusCount;
     if (total === 0) return { _tag: "none" };
-    const done = runs.filter((run) => run.status === "completed").length;
+    const done =
+      runs.filter((run) => run.status === "completed").length +
+      statuses.filter((status) => status.state !== "pending").length;
     if (done !== total) return { _tag: "running", done, total };
-    const passed = runs.filter((run) => run.conclusion === "success").length;
-    const failed = runs.filter((run) => FAILED.has(run.conclusion ?? "")).map((run) => run.name);
+    const passed =
+      runs.filter((run) => run.conclusion === "success").length +
+      statuses.filter((status) => status.state === "success").length;
+    const failed = [
+      ...runs.filter((run) => FAILED.has(run.conclusion ?? "")).map((run) => run.name),
+      ...statuses
+        .filter((status) => status.state === "failure" || status.state === "error")
+        .map((status) => status.context),
+    ];
     return {
       _tag: "done",
       passed,
@@ -68,11 +103,13 @@ export const checksAt = Effect.fn("KinGitHubChecks.at")(
 // A check's name can come from an outsider's own workflow file.
 const NAME_MAX = 80;
 
-export const checksLine = (checks: HeadChecks, headSha: string) => {
+export const checksLine = (checks: HeadChecks, headSha: string, showNames: boolean) => {
   const at = `Checks at ${headSha.slice(0, 7)}:`;
   switch (checks._tag) {
     case "done": {
       if (checks.failed.length === 0) return `${at} ${checks.passed} passed.`;
+      const counts = `${at} ${checks.passed} passed, ${checks.failedCount ?? checks.failed.length} failed`;
+      if (!showNames) return `${counts}.`;
       const names = checks.failed
         .map((name) => {
           const one = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
@@ -82,7 +119,7 @@ export const checksLine = (checks: HeadChecks, headSha: string) => {
           );
         })
         .join(", ");
-      return `${at} ${checks.passed} passed, ${checks.failedCount ?? checks.failed.length} failed (${names}).`;
+      return `${counts} (${names}).`;
     }
     case "running":
       return `${at} ${checks.done} of ${checks.total} finished; this review didn't wait for the rest.`;
@@ -92,6 +129,16 @@ export const checksLine = (checks: HeadChecks, headSha: string) => {
       return `${at} Kin couldn't read them.`;
   }
 };
+
+export const checkAuthorLinked = Effect.fn("KinGitHubChecks.authorLinked")(
+  function* (orgId: KinOrgId, author: string) {
+    const sql = yield* SqlClient.SqlClient;
+    const [linked] = yield* sql`SELECT 1 FROM kin_people WHERE org_id = ${orgId}
+    AND removed_at IS NULL AND lower(github_login) = lower(${author}) LIMIT 1`;
+    return linked !== undefined;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 export const CHECKS_OFFER =
   "This repository has no checks set up, so no tests ran. I can open a pull request that adds them so they run on GitHub; say if you want it.";
@@ -154,9 +201,22 @@ export const checksFollowUp = Effect.fn("KinGitHubChecks.followUp")(
         const wentQuiet = checks._tag === "none" && last !== undefined && last.at < now - WEEK_MS;
         if (!disabled && !wentQuiet) return checks._tag === "none" && last === undefined;
         if (Option.isNone(records)) return false;
-        const [existing] = yield* sql`SELECT 1 FROM kin_records
-        WHERE org_id = ${orgId} AND origin_key = ${origin}`;
-        if (existing !== undefined) return false;
+        const [existing] = yield* sql<{ key: string; state: string; recordId: string }>`
+          SELECT key, state, record_id AS "recordId" FROM kin_records
+          WHERE org_id = ${orgId} AND register_id = 'work' AND origin_key = ${origin}`;
+        if (existing !== undefined) {
+          if (existing.state === "done") {
+            const [closed] = yield* sql<{ ours: number }>`
+              SELECT (c.actor_kind = 'system' AND c.via = 'github') AS ours
+              FROM kin_record_changes c, json_each(c.fields_json) f
+              WHERE c.org_id = ${orgId} AND c.record_id = ${existing.recordId}
+                AND json_extract(f.value, '$.field') = 'state'
+              ORDER BY c.seq DESC LIMIT 1`;
+            if (closed?.ours === 1)
+              yield* records.value.update(orgId, writer, existing.key, { state: "open" });
+          }
+          return false;
+        }
         const [owner] = yield* sql<{ personId: string }>`SELECT owner_person_id AS "personId"
         FROM kin_agents WHERE org_id = ${orgId} AND agent_id = ${input.agentId}`;
         if (owner === undefined) return false;

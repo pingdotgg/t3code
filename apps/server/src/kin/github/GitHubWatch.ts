@@ -66,6 +66,7 @@ import { gitHubApp } from "./KinGitHubApp.ts";
 import { KinGitHubHook } from "./appHook.ts";
 import {
   CHECKS_OFFER,
+  checkAuthorLinked,
   checksAt,
   checksFollowUp,
   checksLine,
@@ -312,6 +313,9 @@ const decodeMemberships = Schema.decodeUnknownOption(
 );
 const decodeIssue = Schema.decodeUnknownOption(Issue);
 const decodePull = Schema.decodeUnknownOption(Pull);
+const decodeReviewPull = Schema.decodeUnknownOption(
+  Schema.Struct({ ...Pull.fields, user: Schema.optional(Schema.NullOr(Login)) }),
+);
 const decodeOpenIssues = Schema.decodeUnknownOption(Schema.Array(Issue));
 const decodeIssueSearch = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -2224,7 +2228,8 @@ export const ownerGitHubReview = Effect.fn("KinGitHubWatch.ownerGitHubReview")(f
   commitId?: string,
 ) {
   const api = yield* KinGitHubApi;
-  if ((yield* api.connected()) === null) return undefined;
+  const account = yield* api.connected();
+  if (account === null) return undefined;
   if (input.body === undefined)
     return yield* new KinChatError({ reason: "invalid_state", message: "A review needs a body." });
   const ours = yield* companyRepo(lead.orgId, input.repo);
@@ -2235,20 +2240,28 @@ export const ownerGitHubReview = Effect.fn("KinGitHubWatch.ownerGitHubReview")(f
         "That repo isn't the company's. Ask the owner in chat before posting there, then post with gh in a turn the owner started.",
     });
   const repo = ours.repo;
-  let head = commitId;
-  if (head === undefined) {
-    const answer = yield* api.call({ path: `repos/${repo}/pulls/${input.number}` });
-    const pull =
-      answer.status === 200 && !answer.truncated ? decodePull(answer.body) : Option.none();
-    if (Option.isNone(pull) || pull.value.head.sha === "")
-      return yield* new KinChatError({
-        reason: "unavailable",
-        message: "Kin couldn't read the pull request's head. Nothing was posted.",
-      });
-    head = pull.value.head.sha;
-  }
+  const get = (path: string) => api.call({ path });
+  const answer = yield* get(`repos/${repo}/pulls/${input.number}`);
+  const pull =
+    answer.status === 200 && !answer.truncated
+      ? Option.getOrUndefined(decodeReviewPull(answer.body))
+      : undefined;
+  const head = commitId ?? pull?.head.sha;
+  if (!head)
+    return yield* new KinChatError({
+      reason: "unavailable",
+      message: "Kin couldn't read the pull request's head. Nothing was posted.",
+    });
+  const author = pull?.user?.login;
+  const inside =
+    pull?.head.sha === head &&
+    pull.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
+    author !== undefined &&
+    (yield* checkAuthorLinked(lead.orgId, author)) &&
+    (author.toLowerCase() === account.login.toLowerCase() ||
+      (yield* writesTo(get, repo, author)) === true);
   const checks = yield* checksAt(lead.orgId, repo, head);
-  const line = checksLine(checks, head);
+  const line = checksLine(checks, head, inside);
   const mayOffer = yield* checksFollowUp({ ...lead, repo, headSha: head, checks });
   const sent = yield* sendReview(lead, { ...input, repo, body: `${input.body}\n\n${line}` }, head);
   if (sent === undefined) return undefined;

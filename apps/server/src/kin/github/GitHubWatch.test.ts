@@ -445,6 +445,9 @@ describe("KinGitHubWatch", () => {
     const { github, layer } = setup();
     return Effect.gen(function* () {
       yield* start(github);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, github_login, created_at)
+        VALUES ('invented-zoya', ${orgId}, 'zoya', 'Zoya', 'zoya', '2026-11-01T00:00:00Z')`;
       const number = github.openItem({
         repo: REPO,
         pull: true,

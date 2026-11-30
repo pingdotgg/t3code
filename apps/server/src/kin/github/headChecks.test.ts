@@ -21,6 +21,7 @@ const repo = "tidewater/dispatch";
 const sha = "1234567890";
 const settings = `repos/${repo}/actions/permissions`;
 const checksPath = `repos/${repo}/commits/${sha}/check-runs?per_page=100`;
+const statusesPath = `repos/${repo}/commits/${sha}/status?per_page=100`;
 const database = makeMigratedSqliteLayer();
 const recordsLayer = Work.layer.pipe(
   Layer.provideMerge(KinEventQueue.layer),
@@ -113,26 +114,87 @@ it.effect("done, running, none and unavailable map to their lines", () =>
           connected: () => Effect.die("not needed to read checks"),
           call: ({ path }) =>
             Effect.sync(() => {
-              assert.strictEqual(path, checksPath);
-              return answer;
+              assert.include([checksPath, statusesPath], path);
+              return path === checksPath ? answer : ok({ total_count: 0, statuses: [] });
             }),
         }),
       );
-      assert.strictEqual(checksLine(result, sha), line);
+      assert.strictEqual(checksLine(result, sha, true), line);
     }
     const capped = yield* checksAt(orgId, repo, sha).pipe(
       Effect.provideService(KinGitHubApi, {
         connected: () => Effect.die("not needed to read checks"),
-        call: () =>
+        call: ({ path }) =>
           Effect.succeed(
-            ok({ check_runs: Array.from({ length: 21 }, (_, i) => run(`test-${i}`, "failure")) }),
+            path === checksPath
+              ? ok({
+                  check_runs: Array.from({ length: 21 }, (_, i) => run(`test-${i}`, "failure")),
+                })
+              : ok({ total_count: 0, statuses: [] }),
           ),
       }),
     );
     assert(capped._tag === "done");
     assert.lengthOf(capped.failed, 20);
-    assert.include(checksLine(capped, sha), "21 failed");
+    assert.include(checksLine(capped, sha, true), "21 failed");
   }),
+);
+
+it.effect(
+  "combines commit status contexts with check runs and fails closed on incomplete reads",
+  () =>
+    Effect.gen(function* () {
+      const contexts = {
+        total_count: 3,
+        statuses: [
+          { context: "deploy", state: "success" },
+          { context: "dispatch", state: "failure" },
+          { context: "integration", state: "error" },
+        ],
+      };
+      const empty = ok({ check_runs: [] });
+      for (const { runs, statuses, line } of [
+        {
+          runs: empty,
+          statuses: ok(contexts),
+          line: "Checks at 1234567: 1 passed, 2 failed (dispatch, integration).",
+        },
+        {
+          runs: ok({ check_runs: [run("lint", "success")] }),
+          statuses: ok(contexts),
+          line: "Checks at 1234567: 2 passed, 2 failed (dispatch, integration).",
+        },
+        {
+          runs: ok({ check_runs: [run("lint", "success")] }),
+          statuses: ok({ total_count: 1, statuses: [{ context: "dispatch", state: "pending" }] }),
+          line: "Checks at 1234567: 1 of 2 finished; this review didn't wait for the rest.",
+        },
+        ...[
+          { runs: empty, statuses: { ...ok(contexts), status: 502 } },
+          { runs: empty, statuses: { ...ok(contexts), truncated: true as const } },
+          { runs: empty, statuses: ok({ ...contexts, total_count: 101 }) },
+          {
+            runs: empty,
+            statuses: ok({ total_count: 1, statuses: [{ context: "dispatch", state: "unknown" }] }),
+          },
+          { runs: { ...empty, truncated: true as const }, statuses: ok(contexts) },
+        ].map((result) => ({ ...result, line: "Checks at 1234567: Kin couldn't read them." })),
+      ]) {
+        const requested: string[] = [];
+        const checks = yield* checksAt(orgId, repo, sha).pipe(
+          Effect.provideService(KinGitHubApi, {
+            connected: () => Effect.die("not needed to read checks"),
+            call: ({ path }) =>
+              Effect.sync(() => {
+                requested.push(path);
+                return path === checksPath ? runs : statuses;
+              }),
+          }),
+        );
+        assert.strictEqual(checksLine(checks, sha, true), line);
+        assert.sameMembers(requested, [checksPath, statusesPath]);
+      }
+    }),
 );
 
 it.effect.each([403, 404] as const)("a %s on Actions is unknown, not disabled", (status) =>
@@ -171,14 +233,19 @@ it.effect("eight days without checks opens one task, never for a repo with no ch
 );
 
 it.effect(
-  "Actions explicitly disabled opens a task before any checks were seen; a later run closes it",
+  "Actions disabled opens one task, checks close it, and a new outage reopens the same task",
   () =>
     Effect.gen(function* () {
       yield* seed;
       assert.isFalse(yield* follow(none));
-      assert.strictEqual((yield* tasks)[0]?.state, "open");
+      const [opened] = yield* tasks;
+      assert.strictEqual(opened?.state, "open");
       yield* follow(running);
       assert.include((yield* tasks)[0], { state: "done", notes: "Checks ran again on 1234567." });
+      yield* Effect.all([follow(none), follow(none, "Tidewater/Dispatch")], { concurrency: 2 });
+      const [reopened] = yield* tasks;
+      assert.include(reopened, { key: opened!.key, state: "open", owner: ownerId });
+      assert.lengthOf(yield* tasks, 1);
     }).pipe(Effect.provide(Layer.merge(recordsLayer, fakeApi(false)))),
 );
 

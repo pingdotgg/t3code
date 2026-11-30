@@ -47,6 +47,7 @@ import {
 import { decideTriggers } from "./githubTriggers.ts";
 import {
   CHECKS_OFFER,
+  checkAuthorLinked,
   checksAt,
   checksFollowUp,
   checksLine,
@@ -636,7 +637,14 @@ export const postReview = Effect.fn("KinGitHubReviewAsk.post")(function* (
     ours === undefined || input.body === undefined
       ? undefined
       : yield* checksAt(lead.orgId, ours.repo, bound.head);
-  const line = checks === undefined ? undefined : checksLine(checks, bound.head);
+  const [event] = yield* sql<{ author: string | null }>`
+    SELECT json_extract(json, '$.trigger.author') AS author FROM kin_events
+    WHERE org_id = ${lead.orgId} AND event_id = ${bound.eventId}
+      AND json_extract(json, '$.trigger.inside') = 1
+      AND json_extract(json, '$.trigger.pull.fork') = 0
+  `.pipe(Effect.orElseSucceed(() => []));
+  const inside = event?.author != null && (yield* checkAuthorLinked(lead.orgId, event.author));
+  const line = checks === undefined ? undefined : checksLine(checks, bound.head, inside);
   const offer =
     ours !== undefined &&
     checks !== undefined &&

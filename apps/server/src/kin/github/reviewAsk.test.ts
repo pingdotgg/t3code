@@ -1000,7 +1000,10 @@ it.effect(
       const posted = first!.trigger.number;
       const admitted = headOf(github, APP, posted);
       github.setChecks({ repo: APP, number: posted, failing: ["dispatch"] });
-      const checks = `Checks at ${admitted.slice(0, 7)}: 0 passed, 1 failed (dispatch).`;
+      github.world.commitStatuses = {
+        [`${APP}@${admitted}`]: [{ context: "deploy", state: "success" }],
+      };
+      const checks = `Checks at ${admitted.slice(0, 7)}: 1 passed, 1 failed (dispatch).`;
 
       // Posted: only this PR, at the head admitted though Dev pushed since, and only once.
       yield* runReview(first!.eventId);
@@ -1030,8 +1033,13 @@ it.effect(
         signed(`One nit.\n\n${checks}`, "Tech lead"),
       );
       assert.deepStrictEqual(
-        github.world.calls.filter((call) => call.includes("/check-runs")),
-        [`GET repos/${APP}/commits/${admitted}/check-runs`],
+        github.world.calls
+          .filter((call) => /\/commits\/[^/]+\/(?:check-runs|status)$/.test(call))
+          .sort(),
+        [
+          `GET repos/${APP}/commits/${admitted}/check-runs`,
+          `GET repos/${APP}/commits/${admitted}/status`,
+        ],
       );
       yield* end("completed");
       assert.deepStrictEqual(yield* told(devChat), [
@@ -1239,6 +1247,71 @@ it.effect.each([
       ]);
       yield* end("completed");
     }
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect.each([
+  { name: "a linked author's fork", author: "dev-gh", fork: true },
+  { name: "an unlinked author's same-repo change", author: "external-writer", fork: false },
+])("$name keeps check names out of posts, receipts, events and repeat asks", ({ author, fork }) => {
+  const { github, layer } = harness();
+  return Effect.gen(function* () {
+    const { review, ask, end, runReview, directOf, githubEvents, told, sql, owner } =
+      yield* ambermill(github);
+    const number = github.openItem({
+      repo: APP,
+      pull: true,
+      author,
+      fork,
+      association: "MEMBER",
+      title: "Adjust dispatch",
+    });
+    const head = headOf(github, APP, number);
+    github.setChecks({
+      repo: APP,
+      number,
+      failing: ["invented outside workflow", "another outside check"],
+    });
+    const checks = `Checks at ${head.slice(0, 7)}: 0 passed, 2 failed.`;
+    const chat = yield* directOf("dev");
+
+    yield* ask("dev", chat, "Review dispatch");
+    assert.isTrue((yield* review({ repo: APP, number })).ok);
+    yield* end("completed");
+    const [event] = yield* githubEvents;
+    assert.isTrue(event!.trigger.inside);
+    yield* runReview(event!.eventId);
+    const post = callAs("tech", "kin_github_review", { repo: APP, number, body: "One nit." });
+    const sent = yield* post;
+    assert.isTrue(sent.ok, JSON.stringify(sent.value));
+    assert.strictEqual(
+      github.world.reviews.at(-1)?.body,
+      signed(`One nit.\n\n${checks}`, "Tech lead"),
+    );
+    yield* end("completed");
+    const [stored] = yield* sql`SELECT json_extract(json, '$._reviewChecks.line') AS line
+      FROM kin_events WHERE event_id = ${event!.eventId}`;
+    assert.deepStrictEqual(stored, { line: checks });
+    assert.deepStrictEqual(yield* told(chat), [
+      `${postedLine(`${APP}#${number}`, head, String(sent.value.url))}\n\n${checks}`,
+    ]);
+    yield* ask("dev", chat, "Was dispatch reviewed?");
+    assert.deepStrictEqual(outcomes((yield* review({ repo: APP, number })).value), [
+      [`${APP}#${number}`, `${already(head)}\n\n${checks}`],
+    ]);
+    yield* end("completed");
+
+    const ownerChat = yield* directOf(owner.personId);
+    yield* ask(owner.personId, ownerChat, "Review dispatch here directly");
+    const ownerPost = yield* post;
+    assert.isTrue(ownerPost.ok, JSON.stringify(ownerPost.value));
+    assert.strictEqual(
+      github.world.reviews.at(-1)?.body,
+      signed(`One nit.\n\n${checks}`, "Tech lead"),
+    );
+    assert.deepStrictEqual(yield* told(ownerChat), [
+      `${postedLine(`${APP}#${number}`, head, String(ownerPost.value.url))}\n\n${checks}`,
+    ]);
   }).pipe(Effect.provide(layer));
 });
 
