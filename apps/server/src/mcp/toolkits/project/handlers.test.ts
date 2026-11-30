@@ -33,6 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -52,6 +53,7 @@ import { ProjectToolkit } from "./tools.ts";
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
+  readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly newWorktreesStartFromOrigin?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
@@ -125,6 +127,7 @@ const clientLaunchHarness = (input: {
               sessionId: "session-1",
               label: "Claude Code",
               access: input.runtimeModeCeiling,
+              ...(input.linked ? { linked: true } : {}),
               hostedAppUrl: input.hostedAppUrl,
             }
           : undefined,
@@ -847,10 +850,11 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     yield* fileSystem.makeDirectory(outside);
 
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { projectId, dependencies } = clientLaunchHarness({
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
       runtimeModeCeiling: "auto",
       launched,
       workspaceRoot: repo,
+      linked: true,
     });
     const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provide(dependencies));
     for (const args of [
@@ -895,6 +899,33 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       { type: "existing_worktree", worktreePath: repo },
       { type: "existing_worktree", worktreePath: worktree },
     ]);
+
+    const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      importThread: (input) => {
+        expect(input.worktreePath).toBe(worktree);
+        return Effect.succeed({
+          threadId: ThreadId.make("thread:import:test"),
+          projectId,
+          created: true,
+          runId: null,
+        });
+      },
+    });
+    const imported = yield* toolkit
+      .handle("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-alias",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection,
+        messages: [],
+        worktreePath: alias,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(Layer.merge(dependencies, imports)));
+    expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
 
     yield* fileSystem.remove(worktree, { recursive: true });
     yield* fileSystem.makeDirectory(worktree);
@@ -1195,6 +1226,40 @@ it.effect("a launch into an unknown project says the project was not found", () 
       });
     }
     expect(launched).toHaveLength(0);
+  }),
+);
+
+it.effect("a client that is not a linked environment cannot import a thread", () =>
+  Effect.gen(function* () {
+    const { modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-1",
+        },
+        projectId: ProjectId.make("project:client-target"),
+        title: "Moved",
+        modelSelection,
+        messages: [],
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.merge(dependencies, Layer.mock(ThreadImportService.ThreadImportService)({})),
+        ),
+      );
+    expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
   }),
 );
 
