@@ -35,8 +35,9 @@ import { KinChatService, type ServiceError } from "../chat/KinChatService.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
 import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
-import { outsideStamp } from "../lead/OutsideContent.ts";
+import { OUTSIDE_ASK, outsideStamp } from "../lead/OutsideContent.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
+import { holdFor } from "../triggers/quietHold.ts";
 import { hoursStartAfter } from "../triggers/quietHours.ts";
 import {
   ASK_ACTIONS,
@@ -115,7 +116,6 @@ type AskRow = {
   question: string;
   dueAt: number;
   expiresAt: number;
-  toldAt: number;
   askedAt: number;
   agentName: string;
   personName: string;
@@ -129,7 +129,7 @@ type AskRow = {
 const columns = `org_id AS "orgId", ask_id AS "askId", agent_id AS "agentId",
   asker_chat_id AS "askerChatId", person_id AS "personId", recipient, chat_id AS "chatId",
   widget_id AS "widgetId", question, due_at AS "dueAt", expires_at AS "expiresAt",
-  told_at AS "toldAt", asked_at AS "askedAt", agent_name AS "agentName", person_name AS "personName",
+  asked_at AS "askedAt", agent_name AS "agentName", person_name AS "personName",
   chat_name AS "chatName", buttons_json AS buttons, protected, ending, answer_json AS answer,
   client_action_id AS "clientActionId"`;
 
@@ -182,11 +182,21 @@ const mayAnswer = Effect.fn("KinAsks.mayAnswer")(function* (ask: AskRow, personI
     : yield* ownerLevel(ask.orgId, personId);
 });
 
+/**
+ * What the agent is told of its ask: its card is posted, and whether its person is off now, so
+ * their phone rings only once they are back. No time, and never that they saw it.
+ */
 const opened = Effect.fn("KinAsks.opened")(function* (row: AskRow) {
+  const off = yield* holdFor({
+    orgId: row.orgId,
+    personId: row.personId,
+    chatId: row.chatId,
+    unasked: true,
+  });
   return {
     askId: row.askId,
     where: { chatName: row.chatName, personName: row.personName },
-    toldAt: iso(row.toldAt),
+    state: off === undefined ? ("posted" as const) : ("posted_while_off" as const),
     buttons: yield* decodeButtons(row.buttons),
   };
 });
@@ -338,7 +348,7 @@ const make = Effect.gen(function* () {
           AND status = 'running'`;
       if (running.length === 0) return yield* notAllowed;
       if ((yield* outsideStamp({ orgId, wakeupId: input.wakeupId })) !== undefined)
-        return yield* invalid("An ask can't carry information from outside the company.");
+        return yield* invalid(OUTSIDE_ASK);
     } else if (input.source !== "host" || typeof input.render !== "function") {
       return yield* notAllowed;
     }
@@ -543,10 +553,10 @@ const make = Effect.gen(function* () {
     const buttons = state.options.map((one) => one.label);
     const [row] = yield* sql<AskRow>`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id,
       asker_chat_id, person_id, recipient, chat_id, widget_id, request_key, about_json, question,
-      due_at, expires_at, told_at, asked_at, agent_name, person_name, chat_name, buttons_json, protected)
+      due_at, expires_at, asked_at, agent_name, person_name, chat_name, buttons_json, protected)
       VALUES (${orgId}, ${askId}, ${serial}, ${agentId}, ${askerChatId}, ${personId}, ${recipient},
         ${home.chatId}, ${widget.widgetId}, ${requestKey}, ${yield* encodeStrings(about)}, ${state.question},
-        ${dueAt}, ${expiresAt}, ${now}, ${now}, ${agent.agentName}, ${personNameForCard},
+        ${dueAt}, ${expiresAt}, ${now}, ${agent.agentName}, ${personNameForCard},
         ${home.title ?? agent.agentName}, ${yield* encodeStrings(buttons)}, ${protectedAsk ? 1 : 0})
       RETURNING ${sql.literal(columns)}`;
     yield* sealPlans({
@@ -876,14 +886,10 @@ export const askTurnText = Effect.fn("KinAsks.turnText")(function* (input: {
     return `${row.askId}: the private ask is ${input.ending === "due" ? "still waiting" : input.ending}.`;
   let raisedFrom: string | undefined;
   if (row.askerChatId !== row.chatId) {
-    const [source] = yield* sql<{ title: string | null }>`SELECT title FROM kin_chats
-      WHERE org_id = ${row.orgId} AND chat_id = ${row.askerChatId}`;
-    const from = yield* personOfChat(row.orgId, row.askerChatId);
-    const name = from === undefined ? undefined : yield* personName(row.orgId, from);
-    const sourceName =
-      source?.title ??
-      (name === undefined ? "another chat" : `${name}'s chat with ${row.agentName}`);
-    raisedFrom = `Raised from: ${sourceName}.`;
+    // A group is named; someone's own chat never is, to another person's lane.
+    const [source] = yield* sql<{ title: string | null; kind: string }>`SELECT title, kind
+      FROM kin_chats WHERE org_id = ${row.orgId} AND chat_id = ${row.askerChatId}`;
+    raisedFrom = `Raised from: ${source?.kind === "direct" ? "another chat" : (source?.title ?? "another chat")}.`;
   }
   if (input.ending === "due")
     return [

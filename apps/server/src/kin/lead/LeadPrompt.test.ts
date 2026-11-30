@@ -5116,6 +5116,54 @@ it.effect.each([
 );
 
 it.effect(
+  "an ask's outcome skipped from a steer leaves the owner's own message introduced as hers",
+  () =>
+    Effect.gen(function* () {
+      const repo = yield* leadWithOwner;
+      yield* repo.insertMessage({
+        audience: "chat",
+        orgId,
+        chatId,
+        messageId: KinMessageId.make("owner-meanwhile"),
+        author: { _tag: "human", personId, memberId },
+        kind: "text",
+        body: "Is the Tidewater Freight loading slot booked?",
+        intent: null,
+        mentions: [],
+        replyTo: null,
+        widgetId: null,
+        floorRunId: null,
+        status: "posted",
+        sentBy: null,
+        createdAt: timestamp,
+        editedAt: null,
+        clientMessageId: null,
+      });
+      // Zoya's answer to an ask for another lane: not quoted here, so it changes nothing.
+      const answered = decodeEvent({
+        _tag: "deferral.due",
+        orgId,
+        agentId,
+        chatId,
+        eventId: "ask-answered",
+        receivedAt: timestamp,
+        dedupeKey: "ask:ASK-1:answered",
+        provenance: { _tag: "system" },
+        subject: { type: "ask", askId: "ASK-1", ending: "answered" },
+        lateByMs: 0,
+      });
+      const prompt = yield* KinLeadPrompt;
+      const steered = yield* prompt.steer({
+        ...input,
+        events: [event("owner-meanwhile"), answered],
+        first: true,
+      });
+      expect(steered.startsWith("The owner sent this while you were working:")).toBe(true);
+      expect(steered).not.toContain("ASK-1");
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
   "quotes the doc section a message points at, as stored, only in a turn the owner alone reads",
   () =>
     Effect.gen(function* () {

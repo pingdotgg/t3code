@@ -40,10 +40,12 @@ import {
   askedIn,
   destination,
   effectiveAudience,
+  turnChat,
   turnPeople,
 } from "./Audience.ts";
 import * as KinLevels from "./KinLevels.ts";
 import { directKey } from "./LeadAccess.ts";
+import { OUTSIDE_ASK, outsideStamp } from "./OutsideContent.ts";
 import { holdFor, holdLine, urgentNow } from "../triggers/quietHold.ts";
 import { unreadableBy } from "../work/teamView.ts";
 
@@ -136,9 +138,9 @@ export class KinLevelGate extends Context.Service<
     ) => Effect.Effect<KinWidget, KinChatError>;
     /**
      * A question card for one person in their own direct chat with the lead (`askPerson.ts`),
-     * under every check `ask` makes; a shared turn may post there too, its route checked by the
-     * caller. Kin posts it, spending no floor grant. Held for their quiet hours or away days,
-     * nothing is posted and `bind` gets null.
+     * under every check `ask` makes, posted even in their quiet hours (its push is the chat's own).
+     * A shared turn may post there too, its route checked by the caller; a turn that read outside
+     * text, into no chat but its own (`OUTSIDE_ASK`).
      */
     readonly askTo: (
       agent: AgentIdentity,
@@ -452,7 +454,19 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Kin's question card for one person, or held for their quiet hours: `bind` gets null. */
+  /** After an outside read a turn asks into no chat but its own, as `KinAsks.open` refuses. */
+  const notAfterOutside = Effect.fn("KinLevelGate.notAfterOutside")(
+    function* (agent: AgentIdentity, chatId: KinChatId) {
+      if (agent.wakeupId === undefined) return;
+      const turn = { orgId: agent.orgId, agentId: agent.agentId, wakeupId: agent.wakeupId };
+      if ((yield* outsideStamp(turn)) === undefined) return;
+      if ((yield* turnChat(turn))?.chatId === chatId) return;
+      return yield* new KinChatError({ reason: "invalid_state", message: OUTSIDE_ASK });
+    },
+    Effect.provideService(SqlClient.SqlClient, sql),
+  );
+
+  /** Kin's question card for one person, posted now, in their quiet hours too. */
   const askHeld = Effect.fn("KinLevelGate.askHeld")(
     function* (
       agent: AgentIdentity,
@@ -460,23 +474,17 @@ const make = Effect.gen(function* () {
       input: AskToInput,
       bind: (widget: KinWidget | null) => Effect.Effect<void, SqlError.SqlError>,
     ) {
-      const where = { orgId: agent.orgId, personId, chatId: input.chatId, unasked: true };
-      const held = yield* holdFor(where);
-      if (held === undefined && input.revise !== undefined) {
-        yield* input.recheck ?? Effect.void;
-        return yield* chat.reviseChoice({
-          orgId: agent.orgId,
-          ...input.revise,
-          state: choiceCardState(input),
-          rebind: bind,
-        });
-      }
-      if (held === undefined)
+      if (input.revise === undefined)
         return yield* chat
           .ask({ ...agent, hostPosted: true }, { ...input, forChat: true })
           .pipe(Effect.tap(bind));
-      yield* bind(null);
-      return { _tag: "held" as const, at: held.at, zone: held.zone, why: held.why };
+      yield* input.recheck ?? Effect.void;
+      return yield* chat.reviseChoice({
+        orgId: agent.orgId,
+        ...input.revise,
+        state: choiceCardState(input),
+        rebind: bind,
+      });
     },
     Effect.provideService(SqlClient.SqlClient, sql),
   );
@@ -641,13 +649,21 @@ const make = Effect.gen(function* () {
       ),
     ),
     askTo: Effect.fn("KinLevelGate.askTo")((agent, personId, input, bind) =>
-      gated("gated ask to", agent, input.chatId, askHeld(agent, personId, input, bind), {
-        personId,
-        text: [input.question, input.detail ?? "", ...input.options.map((one) => one.label)].join(
-          "\n",
+      gated(
+        "gated ask to",
+        agent,
+        input.chatId,
+        notAfterOutside(agent, input.chatId).pipe(
+          Effect.andThen(askHeld(agent, personId, input, bind)),
         ),
-        outside: true,
-      }),
+        {
+          personId,
+          text: [input.question, input.detail ?? "", ...input.options.map((one) => one.label)].join(
+            "\n",
+          ),
+          outside: true,
+        },
+      ),
     ),
     askToOnPress: Effect.fn("KinLevelGate.askToOnPress")((agent, personId, input, bind) =>
       sql

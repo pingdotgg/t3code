@@ -36,7 +36,7 @@ import { arrivesNote } from "../lead/Handoff.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { directKey } from "../lead/LeadAccess.ts";
 import type { KinLevelGate } from "../lead/LevelGate.ts";
-import { outsideStamp, renderSource, stampEvent } from "../lead/OutsideContent.ts";
+import { OUTSIDE_ASK, outsideStamp } from "../lead/OutsideContent.ts";
 import * as Reach from "../lead/Reach.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { signedIn } from "../people/signedIn.ts";
@@ -131,6 +131,8 @@ const ASKED_FOR_PER_PERSON = 3;
 const NOTHING = "Nothing was asked.";
 const refuse = (message: string) =>
   new KinChatError({ reason: "not_allowed", message: `${message} ${NOTHING}` });
+/** What every ask path says after an outside read (`KinAsks.open`): it carries none of it. */
+const outsideAsk = new KinChatError({ reason: "invalid_state", message: OUTSIDE_ASK });
 const hash = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 /** Draft kinds a teammate files as her own card, which she sends up herself. */
 const CARD_KINDS: ReadonlyArray<StoredDraft["kind"]> = ["mail", "post"];
@@ -162,14 +164,16 @@ const askedAgain = (
 /**
  * A question card to one person outside the chat, for it: to anyone in the company who may
  * message the agent (`Reach`), from the owner side or from a teammate's own chat with it.
- * Checked against the people behind the turn, in the write's transaction. Held for their quiet
- * hours, it is stored and posted later (`settleDue`); a retry returns the stored question.
+ * Checked against the people behind the turn, in the write's transaction; never after an outside
+ * read (`OUTSIDE_ASK`). A retry returns the stored question.
  */
 export const askPerson = Effect.fn("KinQuestions.askPerson")(function* (
   lead: AgentIdentity & { readonly wakeupId: KinWakeupId },
   input: typeof AskPersonInput.Type,
   deps: AskDeps,
 ) {
+  // Refused before a redraft's card is looked for, let alone closed.
+  if ((yield* outsideStamp(lead)) !== undefined) return yield* outsideAsk;
   const of = input.draft === undefined ? undefined : yield* sentBack(lead, input.to, input.draft);
   if (of !== undefined)
     return yield* redo(lead, of, input.detail ?? "", deps).pipe(
@@ -400,8 +404,11 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
       ),
     );
   const found = yield* matching(yield* waitingRedrafts(turn, chatId));
+  const onCard = found.length > 0 ? [] : yield* matching(yield* draftsOnHerCard(turn, chatId));
+  // After an outside read a redraft goes nowhere: refused before her words count as Changes first.
+  if ((found.length === 1 || onCard.length === 1) && (yield* outsideStamp(turn)) !== undefined)
+    return yield* outsideAsk;
   if (found.length > 0) return found.length === 1 ? found[0] : undefined;
-  const onCard = yield* matching(yield* draftsOnHerCard(turn, chatId));
   const chat = yield* Effect.serviceOption(KinChatService);
   const queue = yield* Effect.serviceOption(KinEventQueue);
   if (onCard.length !== 1 || Option.isNone(chat) || Option.isNone(queue)) return undefined;
@@ -439,6 +446,10 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
       const turn = from._tag === "press" ? null : { orgId, agentId, wakeupId: from.lead.wakeupId };
       const press = from._tag === "press" ? from : null;
       const redone = from._tag === "redo" ? { ...from.of, wakeupId: from.lead.wakeupId } : null;
+      // Someone else in another chat never hears what a turn read outside, nor a card it wrote.
+      const wrote =
+        turn ?? (press?.madeIn === undefined ? null : { orgId, wakeupId: press.madeIn });
+      if (wrote !== null && (yield* outsideStamp(wrote)) !== undefined) return yield* outsideAsk;
       if (press !== null) yield* press.mayPost;
       // A redraft goes to her chat only while she is still a member who may write there.
       if (redone !== null) {
@@ -602,16 +613,12 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
       if (sentUp === undefined && input.options === undefined)
         return yield* refuse("Give it 2 to 4 options.");
       const by = askedBy(askerName, self.name);
-      // Asked after an outside read: the card says so, as much as its reader may see of it.
-      const read = turn === null ? undefined : yield* outsideStamp(turn);
-      const afterLine =
-        read === undefined ? "" : `\n\nAsked after reading: ${renderSource(read, targetOwnerSide)}`;
-      const plainDetail = `${by}${afterLine}${
+      const plainDetail = `${by}${
         input.detail === undefined || input.detail.trim() === "" ? "" : `\n\n${input.detail}`
       }`;
       // A long draft's opening is sized to its card below; anything else is the agent's whole words.
       if (bound === undefined) {
-        const whole = sentUp === undefined ? plainDetail : `${draftDetail(by, sentUp)}${afterLine}`;
+        const whole = sentUp === undefined ? plainDetail : draftDetail(by, sentUp);
         const own = (sentUp?.text ?? input.detail ?? "").length;
         const why = tooLongForCard(own, whole.length - own, sentUp?.names.owner);
         if (why !== undefined) return yield* refuse(why);
@@ -767,8 +774,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
           version: bound.version,
           chars: bound.text.trim().length,
         };
-        const room =
-          DETAIL_MAX - `${draftDetail(by, { ...sentUp, text: "", doc })}${afterLine}`.length;
+        const room = DETAIL_MAX - draftDetail(by, { ...sentUp, text: "", doc }).length;
         sentUp = {
           ...sentUp,
           text: draftOpening(bound.text, Math.max(1, Math.min(OPENING_MAX, room))),
@@ -777,7 +783,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
         draft = yield* encodeStoredDraft(sentUp);
       }
       // A sent-up draft's card is Kin's from its stored payload: its line and its two buttons.
-      const detail = sentUp !== undefined ? `${draftDetail(by, sentUp)}${afterLine}` : plainDetail;
+      const detail = sentUp !== undefined ? draftDetail(by, sentUp) : plainDetail;
       const card = {
         question: flat(input.question),
         detail,
@@ -817,8 +823,6 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
         },
         (widget) => store(widget === null ? null : widget.widgetId),
       );
-      // Asked after an outside read, its answer wakes a turn that has read outside text too.
-      if (turn !== null) yield* stampEvent(orgId, questionId, read);
       // Her card that sent the first one up reads sent again.
       const herCards =
         redone === null ? [] : yield* draftCardsAbout(orgId, here.chatId, about, "changesFirst");

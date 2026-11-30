@@ -338,6 +338,90 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("an ask to Rhea at 23:00 posts its card now, and says she is off with no time", () =>
+  Effect.gen(function* () {
+    const { open, asks, chat, direct, sql } = yield* seed();
+    // Rhea keeps the company's clock, and her quiet hours are 21:00 to 08:00.
+    yield* sql`INSERT INTO kin_trigger_settings (org_id, time_zone, morning_brief,
+          evening_summary, dream, full_rebuild_weekday, owner_check_weekday, owner_check,
+          quiet_hours_json)
+        VALUES (${orgId}, 'Etc/UTC', '08:00', '18:00', '03:00', 0, 1, '09:00',
+          '{"from":"22:00","to":"07:00"}')`;
+    yield* sql`UPDATE kin_people SET quiet_hours_json = '{"from":"21:00","to":"08:00"}'
+        WHERE org_id = ${orgId} AND person_id = ${rhea.personId}`;
+    const night = Date.parse("2026-11-27T23:00:00.000Z");
+    yield* TestClock.setTime(night);
+    const result = yield* open({ to: rhea.personId });
+    // Posted while she is off: her phone rings when she is back. No time, to anyone.
+    assert.strictEqual(result.state, "posted_while_off");
+    assert.notProperty(result, "toldAt");
+    assert.notProperty(result, "told");
+    // The card is in her chat now, open, saying nothing of when; nothing rings her for it later.
+    const { widget, chatId } = yield* chat.readAsk([rhea], result.askId);
+    assert.strictEqual(chatId, direct.chatId);
+    assert.isNull(widget.closedAt);
+    assert.notNestedProperty(widget.state, "blocks.status");
+    assert.lengthOf(yield* sql`SELECT 1 FROM kin_held_posts`, 0);
+    const [row] = yield* asks.waiting(rhea);
+    assert.include(row, { askId: result.askId, status: "Waiting" });
+    assert.notProperty(row, "toldAt");
+    // A retry reads the same; an ask in her day is simply posted and holds no ring.
+    assert.deepStrictEqual(yield* open({ to: rhea.personId }), result);
+    yield* TestClock.setTime(Date.parse("2026-11-28T12:00:00.000Z"));
+    const day = yield* open({ to: rhea.personId, clientId: "daytime" });
+    assert.strictEqual(day.state, "posted");
+    // Zoya, away until the 10th: her ask's day and end count from when it was asked, as any.
+    yield* sql`UPDATE kin_people SET away_until = '2026-12-10'
+        WHERE org_id = ${orgId} AND person_id = ${zoya.personId}`;
+    const asked = Date.parse("2026-11-28T12:00:00.000Z");
+    const away = yield* open({ clientId: "away" });
+    assert.strictEqual(away.state, "posted_while_off");
+    const [days] = yield* sql<{ dueAt: number; expiresAt: number }>`SELECT due_at AS "dueAt",
+          expires_at AS "expiresAt" FROM kin_asks WHERE ask_id = ${away.askId}`;
+    assert.isBelow(days!.dueAt, asked + 4 * DAY_MS);
+    assert.strictEqual(days!.expiresAt, days!.dueAt + 7 * DAY_MS);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an answer that arrives while the asker's agent is at its turn limit is kept, and wakes it once when it can run",
+  () =>
+    Effect.gen(function* () {
+      const { open, chat, queue, sql } = yield* seed();
+      const result = yield* open();
+      const { widget, chatId } = yield* chat.readAsk([zoya], result.askId);
+      // Zoya answers while the asking turn still runs: Finance can't take another turn yet.
+      yield* chat.act([zoya], tap(widget));
+      const outcome = sql<{ state: string; wakeupId: string | null }>`SELECT state,
+          wakeup_id AS "wakeupId" FROM kin_events
+        WHERE org_id = ${orgId} AND dedupe_key = ${`ask:${result.askId}:answered`}`;
+      assert.deepStrictEqual(yield* outcome, [{ state: "queued", wakeupId: null }]);
+      assert.isEmpty(
+        yield* queue
+          .steer({ orgId, agentId, wakeupId })
+          .pipe(Effect.map((events) => events.filter((one) => one.dedupeKey !== null))),
+      );
+      // Kept, it wakes Finance once the turn ends, in the card's chat, and only once.
+      yield* queue.finish({ orgId, wakeupId, status: "completed" });
+      const [ready] = yield* queue.readyLeads(orgId);
+      yield* TestClock.setTime(ready!.readyAt);
+      const woke = KinWakeupId.make("after-the-limit");
+      const claimed = yield* queue
+        .claim({ orgId, agentId, wakeupId: woke, model: "test" })
+        .pipe(Effect.scoped);
+      assert.deepStrictEqual(
+        claimed.map((one) => [one.dedupeKey, one._tag === "deferral.due" ? one.chatId : null]),
+        [[`ask:${result.askId}:answered`, chatId]],
+      );
+      yield* queue.finish({ orgId, wakeupId: woke, status: "completed" });
+      assert.deepStrictEqual(
+        (yield* outcome).map((one) => one.state),
+        ["done"],
+      );
+      assert.isEmpty(yield* queue.readyLeads(orgId));
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect("refuses an agent turn after it reads outside text, even on a retry", () =>
   Effect.gen(function* () {
     const { open, sql, asks } = yield* seed();
@@ -694,7 +778,8 @@ it.effect(
       );
       assert.strictEqual(
         yield* turnText(widget.chatId),
-        `Raised from: Zoya's chat with Finance.\nMeera answered "Which shipment should we move?": Record payment.\nRecorded.`,
+        // Raised from Zoya's own chat: the line never names one person's private chat to another.
+        `Raised from: another chat.\nMeera answered "Which shipment should we move?": Record payment.\nRecorded.`,
       );
       assert.deepStrictEqual(yield* outcomeRows, [
         ...laneRows(result.askId, "moot"),

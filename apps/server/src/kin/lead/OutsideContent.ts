@@ -121,8 +121,7 @@ export const OUTSIDE_TOOLS = {
   kin_widget_upsert: "allowed",
   kin_ask: "allowed",
   kin_ask_close: "allowed",
-  // The question carries the turn's stamp, so the turn its answer wakes reads as outside.
-  // A question to one person of the company, checked for what they may read; no action rides on it.
+  // It asks another person in another chat, so after an outside read it refuses (`OUTSIDE_ASK`).
   kin_ask_person: "allowed",
   kin_react: "allowed",
   // Outside text could have it unsay what it said: it says what changed in a new message.
@@ -452,6 +451,9 @@ export const renderSource = (stamp: string, detailed: boolean, reader?: string) 
   ].join("; ");
   return text.length <= RENDERED_MAX ? text : `${text.slice(0, RENDERED_MAX - 1)}…`;
 };
+
+/** Why an ask from a turn that read outside text is refused, by every path that asks. */
+export const OUTSIDE_ASK = "An ask can't carry information from outside the company.";
 
 /**
  * Where the turn's outside text came from, or `undefined` while it has read none. Sticky: once

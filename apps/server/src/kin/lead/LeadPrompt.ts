@@ -1062,8 +1062,10 @@ export class KinLeadPrompt extends Context.Service<
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.orElseSucceed(() => undefined),
             );
-            if (text !== undefined)
+            if (text !== undefined) {
+              fromOwner = false;
               events.push(quote(QUOTE_LABELS.eventData, { event: event.eventId, ask: text }, true));
+            }
             continue;
           }
           if (event._tag === "deferral.due" && event.subject.type === "question") {

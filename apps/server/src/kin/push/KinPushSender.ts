@@ -618,10 +618,9 @@ const make = Effect.gen(function* () {
       seq: number;
       relay_json: string | null;
       client_message_id: string | null;
-      is_ask_ref: number;
     }>`
       SELECT m.chat_id, m.seq, m.author_kind, m.author_person_id, m.author_member_id, m.body,
-        m.form, m.mentions_json, m.relay_json, m.client_message_id, m.ask_ref_json IS NOT NULL AS is_ask_ref,
+        m.form, m.mentions_json, m.relay_json, m.client_message_id,
         COALESCE(
           (SELECT display_name FROM kin_agents a
             WHERE a.org_id = m.org_id AND a.agent_id = m.author_agent_id),
@@ -666,7 +665,9 @@ const make = Effect.gen(function* () {
       FROM kin_messages m
       WHERE m.org_id = ${orgId} AND m.message_id = ${messageId} AND m.status = 'posted'
         AND m.kind != 'widget_action' AND m.silent = 0 AND ${visibleToPeople(sql, "m")}
-        AND NOT (m.widget_id IS NOT NULL AND m.source_wakeup_id IS NOT NULL AND m.body != '')`;
+        AND NOT (m.widget_id IS NOT NULL AND m.source_wakeup_id IS NOT NULL AND m.body != '')
+        -- An ask's line in the chat that asked is read there; its card tells its own person.
+        AND m.ask_ref_json IS NULL`;
     // A card that waits on someone announces itself through its widget push; one with no words of
     // its own (a chart, a doc) is seen in the chat and rings nobody.
     if (row === undefined || row.awaits_card === 1) return undefined;
@@ -772,7 +773,7 @@ const make = Effect.gen(function* () {
       const subject =
         row.is_card === 1 || brief
           ? ({ _tag: "message", messageId } as const)
-          : card !== undefined && row.is_ask_ref !== 1
+          : card !== undefined
             ? ({ _tag: "message", messageId: card.messageId } as const)
             : yield* subjectFor(orgId, messageId, recipient.personId);
       const told = { personId: recipient.personId, ...(subject === undefined ? {} : { subject }) };

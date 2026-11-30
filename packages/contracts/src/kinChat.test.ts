@@ -746,7 +746,7 @@ describe("Kin chat contracts", () => {
 
   it("an older client still reads a waiting row and a card with the newer fields", () => {
     const askId = "ask-1";
-    const waitingFields = { askId, toldAt: at, status: "Told at 09:00" };
+    const waitingFields = { askId, status: "Waiting" };
     const waitingWithAsk = { ...waitsForRow, ordinaryTurnAsk: activeWakeup, ...waitingFields };
     expect(decodeWaitingBefore(waitingWithAsk)).toStrictEqual(
       decodeWaitingBefore({ ...waiting, widgetId: "widget-1" }),
