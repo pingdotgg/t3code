@@ -1386,6 +1386,32 @@ it.effect("puts the author a query names exactly ahead of those it only begins",
   }),
 );
 
+it.effect("matches a typed capital sigma against a final sigma", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          searchRepositoryAuthors: () =>
+            Effect.succeed({
+              items: [{ login: "alex", name: "Νίκος", avatarUrl: null }],
+              truncated: false,
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.filterOptions({ kind: "authors", query: "Σ" });
+
+    assert.deepStrictEqual(
+      result.authors.map((author) => author.login),
+      ["alex"],
+    );
+  }),
+);
+
 it.effect("ranks references by number, keeping the host's recent-first order", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

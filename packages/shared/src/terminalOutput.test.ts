@@ -103,6 +103,18 @@ describe("appendTerminalOutput", () => {
     ).toEqual([{ text: "R", style: { color: "rgb(12,34,56)" } }]);
   });
 
+  it.each([
+    ["A\u001b\u0000", "[31mB\u001b[0mC"],
+    ["A\u001b[3\u0000", "1mB\u001b[0mC"],
+    ["A\u001b(\u0000", "B\u001b[31mB\u001b[0mC"],
+    [`A\u001b(${"\u0000".repeat(63)}`, "B\u001b[31mB\u001b[0mC"],
+    [`A\u001b[3${"\u0000".repeat(63)}`, "1mB\u001b[0mC"],
+  ])("ignores NUL padding inside a split escape: %j", (first, second) => {
+    const expected = feed(["A\u001b[31mB\u001b[0mC"]).text;
+    expect(feed([first, second]).text).toBe(expected);
+    expect(feed([first + second]).text).toBe(expected);
+  });
+
   it.each(["\u001b[3", "\u001b]0;title"])(
     "keeps output after CAN or SUB cancels %j, wherever the chunk splits",
     (sequence) => {

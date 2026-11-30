@@ -4914,7 +4914,7 @@
   "c6339e4d34ec73c1": "Visar hela Pi-statusen",
   "18c6460bce3132af": "Öppna agenter, {agents}",
   "5e3c9bba8874ee07": "Öppnar omgångens subagenter",
-  "033b171a794d21df": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
   "8b860386e64fd37e": "Öppnar köade meddelanden för att skicka nu, redigera eller ta bort",
   "9d95dabc4cf982ea": "{count, plural, one {{count} köad} other {{count} köade}}",
   "9073907c0a93baa1": "Rulla till slutet",
@@ -5638,7 +5638,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Bifoga en merge request via URL eller nummer} cr {Bifoga en ändringsbegäran via URL eller nummer} other {Bifoga en pull request via URL eller nummer}}",
   "a7ae53d702ca2548": "Ta bort från den här tråden",
   "ae76dd262f9f5a43": "Repot spåras fortfarande av projektet",
-  "518ca475a032d313": "Länkade {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Uppdatera repots status",
   "94662355bd93e456": "Inte ett Git-repo",
@@ -5865,5 +5864,9 @@
   "5aa50c97d1573919": "Det gick inte att starta kloningen.",
   "38785e57e9d383b9": "Lägg till projekt och flytta",
   "ebf7cdb4da8f6c59": "Det finns inget tillgängligt projekt på den här maskinen.",
-  "a0e0e2640219f1b0": "Välj ett projekt"
+  "a0e0e2640219f1b0": "Välj ett projekt",
+  "f8cfb0a4af931a49": "Favoriter",
+  "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}"
 }

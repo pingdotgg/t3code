@@ -7,6 +7,7 @@ import {
   narrowPullRequestMentions,
   narrowPullRequestReferences,
   pullRequestCompletionKey,
+  pullRequestCompletions,
 } from "./pullRequestComposerTrigger.ts";
 
 const GITLAB = { mentions: true, referenceSigils: ["#", "!"] } as const;
@@ -141,5 +142,24 @@ describe("narrowPullRequestReferences", () => {
     expect(narrowed("#", "12")).toEqual(["#12", "#3", "#120"]);
     expect(narrowed("!", "CRASH")).toEqual(["!12"]);
     expect(narrowed("#", "")).toEqual(["#12", "#3", "#120"]);
+  });
+});
+
+describe("pullRequestCompletions", () => {
+  it("treats medial, final and capital sigma as the same letter", () => {
+    const options = {
+      authors: [{ login: "alex", name: "Νίκος", avatarUrl: null }],
+      references: [
+        { reference: "!23", kind: "change-request", number: 23, title: "ΟΣΑ", state: "open" },
+      ],
+    } as const;
+    const tokens = (text: string) =>
+      pullRequestCompletions(
+        detectPullRequestComposerTrigger(text, text.length, GITLAB),
+        options,
+        5,
+      ).map((completion) => completion.token);
+    expect(tokens("@Σ")).toEqual(["@alex"]);
+    expect(tokens("!ος")).toEqual(["!23"]);
   });
 });
