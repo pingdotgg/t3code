@@ -673,7 +673,7 @@ const reasonOf = (all: ReadonlyArray<Verdict>) =>
 const people = (ctx: Ctx, personId: KinPersonId = ctx.owner.personId) => [
   { _tag: "person" as const, orgId: ctx.orgId, personId },
 ];
-const coOwnerTaps = (ctx: Ctx, widgetId: KinWidgetId, option: "option-1" | "option-2") =>
+const memberTaps = (ctx: Ctx, widgetId: KinWidgetId, option: "option-1" | "option-2") =>
   Effect.gen(function* () {
     const [plan] = yield* ctx.sql<{ json: string }>`SELECT plan_json AS json
       FROM kin_card_plans WHERE org_id = ${ctx.orgId} AND widget_id = ${widgetId}
@@ -683,7 +683,7 @@ const coOwnerTaps = (ctx: Ctx, widgetId: KinWidgetId, option: "option-1" | "opti
         {
           orgId: ctx.orgId,
           widget: { widgetId },
-          personId: ctx.devId,
+          personId: ctx.meera.personId,
           now: yield* Clock.currentTimeMillis,
         },
         JSON.parse(plan!.json) as RecommendPlan,
@@ -842,8 +842,8 @@ it.effect(
           card!.state.options.map((option) => option.label),
           ["Raise to Twice the usual", "Not now"],
         );
-        // Only Rhea answers it: a co-owner's tap is refused and nothing changes.
-        assert.deepInclude(yield* coOwnerTaps(ctx, card!.widgetId, "option-1"), {
+        // A teammate's tap is refused and nothing changes.
+        assert.deepInclude(yield* memberTaps(ctx, card!.widgetId, "option-1"), {
           reason: "not_allowed",
         });
         assert.deepInclude(yield* limits(ctx), { leadUnits: USUAL });
@@ -1151,7 +1151,7 @@ it.effect(
           card!.state.options.map((option) => option.label),
           ["Resume Zoho Books", "Not now"],
         );
-        assert.deepInclude(yield* coOwnerTaps(ctx, card!.widgetId, "option-1"), {
+        assert.deepInclude(yield* memberTaps(ctx, card!.widgetId, "option-1"), {
           reason: "not_allowed",
         });
         assert.isNotNull(yield* zohoPausedAt(ctx));
@@ -1339,7 +1339,7 @@ it.effect(
           card!.state.options.map((option) => option.label),
           ["Resume Tech lead", "Not now"],
         );
-        assert.deepInclude(yield* coOwnerTaps(ctx, card!.widgetId, "option-1"), {
+        assert.deepInclude(yield* memberTaps(ctx, card!.widgetId, "option-1"), {
           reason: "not_allowed",
         });
         assert.isNotNull(yield* techPausedAt(ctx));
@@ -1575,7 +1575,7 @@ it.effect.each([
       assert.include(yield* tick(ctx), { _tag: "skipped", why: "card_open" });
       assert.lengthOf(yield* cards(ctx), 1);
       if ("yes" in variant) {
-        const error = yield* coOwnerTaps(ctx, posted.widgetId, "option-1");
+        const error = yield* memberTaps(ctx, posted.widgetId, "option-1");
         assert.include(error, { reason: "not_allowed" });
         assert.include((yield* BankSenders.list(ctx.orgId))[0], { state: "candidate" });
         yield* tap(ctx, posted.widgetId, "option-1");
