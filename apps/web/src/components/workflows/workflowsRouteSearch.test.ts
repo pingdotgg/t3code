@@ -26,19 +26,18 @@ function matchedSearch(url: string) {
 }
 
 describe("workflows route search", () => {
-  it("cuts a long env, run and file before an emoji the limit would split", () => {
+  it("cuts a long env and run before an emoji the limit would split", () => {
     const env = "a".repeat(199);
     const run = "b".repeat(199);
-    const file = "c".repeat(199);
     expect(
-      matchedSearch(
-        `/workflows?${new URLSearchParams({
-          env: `${env}😀`,
-          run: `${run}🐛`,
-          file: `${file}🚀`,
-        })}`,
-      ),
-    ).toMatchObject({ env, run, file });
+      matchedSearch(`/workflows?${new URLSearchParams({ env: `${env}😀`, run: `${run}🐛` })}`),
+    ).toMatchObject({ env, run });
+  });
+
+  it("keeps a long workflow file name whole instead of naming a shorter file", () => {
+    const short = `${"a".repeat(197)}.ts`;
+    const long = `${short}.ts`;
+    expect(matchedSearch(`/workflows?${new URLSearchParams({ file: long })}`)?.file).toBe(long);
   });
 
   it("clears an unusable pane or tab instead of keeping the raw search value", () => {
