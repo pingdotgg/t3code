@@ -19,7 +19,7 @@ import { kinZoneName } from "./kinTimeZone.ts";
 export { KIN_PROFILE_NAME_MAX, KIN_PROFILE_SKILLS_MAX, KIN_PROFILE_TALK_MAX };
 
 export const KIN_PROFILE_COPY = {
-  runsWorkspace: "Runs this workspace",
+  runsWorkspace: "Owner",
   skillsExample: "For example: SwiftUI, App Store releases",
   title: "Profile",
   mine: "Your profile",
@@ -43,6 +43,8 @@ export const KIN_PROFILE_COPY = {
   talkHint: "Agents read this before they write to you. Only you can change it.",
   noTalk: "Not said yet",
   hoursLabel: "Working hours",
+  /** The hours' own row under Working hours, beside Time zone. */
+  hoursRow: "Hours",
   timeZoneLabel: "Time zone",
   quietLabel: "Quiet hours",
   quietHint:
@@ -56,6 +58,8 @@ export const KIN_PROFILE_COPY = {
   noTags: "No roles yet",
   /** Web's profile rows: one word for every empty value. */
   rowEmpty: "Not set",
+  /** An empty value the reader can fill, in the value's place: "Add skills". */
+  addOf: (what: string) => `Add ${what.toLowerCase()}`,
   pictureAdd: "Add picture",
   pictureChange: "Change picture",
   pictureRemove: "Remove picture",
