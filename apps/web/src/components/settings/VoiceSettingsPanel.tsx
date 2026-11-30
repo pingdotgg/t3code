@@ -57,7 +57,7 @@ import {
   UnlinkIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -1366,12 +1366,15 @@ export function VoiceSettingsPanel() {
   const prepared = destination.cloudProvider ? null : destination.prepared;
   const catalog = useVoiceModels(prepared);
 
-  const microphoneRefreshId = useRef(0);
+  // Each visit to this panel owns one scan session; leaving ends it so a late scan
+  // cannot write the shared microphone order. Within a visit, the latest scan wins.
+  const microphoneScans = useRef<{ latest: number } | null>(null);
   const refreshMicrophones = useStableCallback(async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    const requestId = ++microphoneRefreshId.current;
+    const scans = microphoneScans.current;
+    if (!scans || !navigator.mediaDevices?.enumerateDevices) return;
+    const requestId = ++scans.latest;
     const devices = await listAudioInputs().catch(() => null);
-    if (requestId !== microphoneRefreshId.current) return;
+    if (scans !== microphoneScans.current || requestId !== scans.latest) return;
     if (devices === null) {
       setMicrophones([]);
       return;
@@ -1379,14 +1382,18 @@ export function VoiceSettingsPanel() {
     setMicrophones(devices);
     updateMicrophoneOrder((order) => rememberMicrophones(order, devices));
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to microphone device changes while settings are open
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to microphone device changes while settings are open; a layout cleanup ends the scan session at unmount commit
+  useLayoutEffect(() => {
+    const scans = { latest: 0 };
+    microphoneScans.current = scans;
     queueMicrotask(() => void refreshMicrophones());
     const mediaDevices = navigator.mediaDevices;
-    if (!mediaDevices?.addEventListener) return;
     const onChange = () => void refreshMicrophones();
-    mediaDevices.addEventListener("devicechange", onChange);
-    return () => mediaDevices.removeEventListener("devicechange", onChange);
+    mediaDevices?.addEventListener?.("devicechange", onChange);
+    return () => {
+      microphoneScans.current = null;
+      mediaDevices?.removeEventListener?.("devicechange", onChange);
+    };
   }, [refreshMicrophones]);
   const modelStatus = catalog.status;
   const target = settingsScope?.target;

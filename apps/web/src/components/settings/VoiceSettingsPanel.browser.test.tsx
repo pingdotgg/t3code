@@ -987,3 +987,33 @@ it("keeps a newer microphone list when an older refresh finishes last", async ()
   await act(async () => olderScan.resolve([usb, internal]));
   expect(row.element()).toHaveTextContent("1USB microphoneNot connected");
 });
+
+it("discards a microphone scan that finishes after Voice settings closes", async () => {
+  const previous = getClientSettings();
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => __setClientSettingsForTests(previous));
+  __setClientSettingsForTests({ ...previous, voiceMicrophone: "", voiceMicrophones: [] });
+  const input = (deviceId: string, label: string) =>
+    ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
+  const desk = input("desk", "Desk microphone");
+  const usb = input("usb", "USB microphone");
+  using devices = vi.spyOn(navigator.mediaDevices, "enumerateDevices").mockResolvedValue([desk]);
+  const saved = () =>
+    getClientSettings().voiceMicrophones.map((entry) =>
+      entry.kind === "default" ? "System default" : entry.label,
+    );
+  const screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  await expect.poll(saved).toEqual(["System default", "Desk microphone"]);
+
+  const lateScan = Promise.withResolvers<MediaDeviceInfo[]>();
+  devices.mockReturnValueOnce(lateScan.promise);
+  await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
+  await screen.unmount();
+
+  await act(async () => lateScan.resolve([desk, usb]));
+  expect(saved()).toEqual(["System default", "Desk microphone"]);
+});
