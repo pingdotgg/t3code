@@ -477,6 +477,27 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("stops prodding a hidden guest for a screenshot Chromium never answers", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+
+      // A closed lid: the guest draws nothing, so the capture is never answered.
+      yield* turn(true);
+      yield* command(host, 1, "Page.captureScreenshot");
+      yield* settle;
+      yield* turn(false);
+      yield* settle;
+      yield* TestClock.adjust("1 hour");
+      const prods = debuggee.nativeCaptures();
+      yield* TestClock.adjust("1 hour");
+      expect(debuggee.nativeCaptures()).toBe(prods);
+    }),
+  );
+
   it.effect("stops waiting on a screenshot the page navigated away from", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
