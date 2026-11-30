@@ -212,7 +212,7 @@ function ExtendedOfficeViewer(props: {
   };
   const copySheet = async (clipboard: DataTransfer) => {
     const session = clipboardSession.current;
-    if (session.staged !== undefined && session.sheet === page) {
+    if (session.staged !== undefined) {
       clipboard.setData("text/plain", session.staged);
       delete session.staged;
       return;
