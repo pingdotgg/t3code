@@ -368,27 +368,46 @@ function quotedParamFrame(text: string, braceIndex: number) {
   return QUOTED_DEFAULT_PARAM.test(text) ? '"}' : "}";
 }
 
-function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | null) {
+// Like bash, `$((`/`((` is arithmetic only when it closes with `))`; otherwise the scan restarts
+// with that opening read as a command substitution or subshell (`notArithmetic`).
+function quotedExpansionEnd(
+  text: string,
+  start: number,
+  quote: ShellQuote | null,
+  notArithmetic: ReadonlySet<number> = new Set(),
+): number {
   const open = quote === '"' && text[start] === "$" ? text[start + 1] : undefined;
   if (open !== "(" && open !== "{") return open === "$" ? start + 1 : start;
-  const isArithmetic = open === "(" && text[start + 2] === "(";
+  const isArithmetic = open === "(" && text[start + 2] === "(" && !notArithmetic.has(start);
   const stack = isArithmetic
-    ? ["a)", "a)"]
+    ? ["A)", "a)"]
     : [open === "(" ? "$)" : quotedParamFrame(text, start + 1)];
+  const pairStarts = isArithmetic ? [start] : [];
   const heredocFrames: Heredoc[][] = open === "(" && !isArithmetic ? [[]] : [];
   for (let i = start + (isArithmetic ? 3 : 2), wordStart = true; i < text.length; i += 1) {
     const ch = text[i]!;
     const top = stack.at(-1)!;
     const inCommand = top === "$)" || top === ")" || top === "w)";
-    const allowSingle = inCommand || top === "}" || top === "a)";
+    const inArithmetic = top === "a)" || top === "A)";
+    const allowSingle = inCommand || top === "}" || inArithmetic;
     const pair = ch === "$" && top !== "'" && top !== "$'" ? text[i + 1] : undefined;
     if ((ch === "\\" && top !== "'") || pair === "$") i += 1;
     else if (ch === top.at(-1)) {
       const closed = stack.pop();
       if (closed === "$)" || closed === "w)") heredocFrames.pop();
+      if (closed === "A)") pairStarts.pop();
+      if (closed === "a)" && stack.at(-1) === "A)" && text[i + 1] !== ")") {
+        return quotedExpansionEnd(
+          text,
+          start,
+          quote,
+          new Set(notArithmetic).add(pairStarts.at(-1)!),
+        );
+      }
     } else if (pair === "(" || pair === "{" || (pair === "'" && allowSingle)) {
-      if (pair === "(" && text[i + 2] === "(") {
-        stack.push("a)", "a)");
+      if (pair === "(" && text[i + 2] === "(" && !notArithmetic.has(i)) {
+        stack.push("A)", "a)");
+        pairStarts.push(i);
         i += 2;
       } else {
         stack.push(
@@ -405,11 +424,12 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
       }
     } else if (ch === '"' && (allowSingle || top === '"}')) stack.push(ch);
     else if (ch === "'" && allowSingle) stack.push(ch);
-    else if (ch === "(" && inCommand && wordStart && text[i + 1] === "(") {
-      stack.push("a)", "a)");
+    else if (ch === "(" && inCommand && wordStart && text[i + 1] === "(" && !notArithmetic.has(i)) {
+      stack.push("A)", "a)");
+      pairStarts.push(i);
       i += 1;
-    } else if (ch === "(" && (inCommand || top === "a)")) {
-      const frame = top === "a)" ? "a)" : wordStart ? ")" : "w)";
+    } else if (ch === "(" && (inCommand || inArithmetic)) {
+      const frame = inArithmetic ? "a)" : wordStart ? ")" : "w)";
       stack.push(frame);
       if (frame === "w)") heredocFrames.push([]);
     } else if (ch === "<" && text[i + 1] === "<" && inCommand) {

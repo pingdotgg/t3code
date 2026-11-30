@@ -135,6 +135,8 @@ describe("commandProgramName", () => {
     ['VAR="$(cat <(echo hi)# "c")" && pnpm test', "pnpm"],
     ['VAR="$(cat <<OUT <(cat <<IN\ninner\nIN\n)\nouter\nOUT\n)" && pnpm test', "pnpm"],
     ['VAR="${FOO#\'"\'}" && pnpm test', "pnpm"],
+    ['VAR="$((echo hi)# don\'t break\n)" && pnpm test', "pnpm"],
+    ['VAR="$(( (1 << 2) ))" && pnpm test', "pnpm"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
