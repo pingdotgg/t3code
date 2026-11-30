@@ -5,11 +5,14 @@ import {
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
   setThreadDetailsItem,
+  THREAD_DETAILS_BLOCKS,
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
 const usage = THREAD_DETAILS_ITEMS.find((item) => item.id === "usage")!;
 const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
+const cost = THREAD_DETAILS_ITEMS.find((item) => item.id === "cost")!;
+const costByModel = THREAD_DETAILS_ITEMS.find((item) => item.id === "costByModel")!;
 
 describe("thread details items", () => {
   it.each([
@@ -25,7 +28,16 @@ describe("thread details items", () => {
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.context).toBe(row.context);
     expect(visibility.cost).toBe(false);
+    expect(visibility.costByModel).toBe(false);
     expect(visibility.servers).toBe(true);
+  });
+
+  it("keeps both cost items hidden in the existing cost block by default", () => {
+    expect(cost.label).toBeDefined();
+    expect(cost.defaultVisible).toBe(false);
+    expect(costByModel.label).toBeDefined();
+    expect(costByModel.defaultVisible).toBe(false);
+    expect(THREAD_DETAILS_BLOCKS.find((block) => block.id === "cost")).toBeDefined();
   });
 
   it("stores only choices that differ from the default", () => {
