@@ -7441,6 +7441,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    { steerAsyncAnswer = false } = {},
   ) {
     // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
     // only for its recent runs and the runs this command names. An idle compaction reads in full:
@@ -7784,11 +7785,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
         ? null
         : parsedGoalCommand;
+    let requestedMode = command.dispatchMode;
+    if (steerAsyncAnswer) {
+      const active = projection.runs.findLast(isActiveRun);
+      if (active !== undefined && !(yield* stopReachedRun(command, command.threadId, active.id))) {
+        const turn = latestProviderTurnForAttempt(
+          projection.providerTurns.filter((candidate) => candidate.nodeId === active.rootNodeId),
+          active.activeAttemptId,
+        );
+        const starting =
+          active.status === "preparing" ||
+          active.status === "starting" ||
+          (active.status === "running" && (turn === undefined || turn.status === "pending"));
+        const turns =
+          providerTurnCapabilities(projection, active) ??
+          (starting
+            ? (yield* providerAdapters.get(active.providerInstanceId).pipe(
+                Effect.flatMap((adapter) => adapter.getCapabilities()),
+                mapDispatchError(command),
+              )).turns
+            : undefined);
+        if (
+          (starting || (active.status === "running" && turn?.status === "running")) &&
+          turns?.supportsActiveSteering
+        ) {
+          // The shared steer path parks a message until the native turn is ready.
+          requestedMode = { type: "steer_active", targetRunId: active.id };
+        }
+      }
+    }
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null
-        ? resolveMessageDispatch(projection, command)
-        : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+        ? resolveMessageDispatch(projection, { ...command, dispatchMode: requestedMode })
+        : resolveMessageDispatchIntent(projection, requestedMode, command.deliveryIntent);
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -12340,39 +12370,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (runtimeRequest.responseCapability.type === "message") {
         if (resolvedNodeStatus === "cancelled") return;
-        let dispatchMode: Extract<
-          OrchestrationV2Command,
-          { type: "message.dispatch" }
-        >["dispatchMode"] = {
-          type: "queue_after_active",
-        };
-        const {
-          run: activeRun,
-          providerThread: activeProviderThread,
-          providerTurn: activeProviderTurn,
-        } = yield* projectionStore
-          .getRunningTurnContext(command.threadId)
-          .pipe(mapDispatchError(command));
-        if (activeRun && activeProviderTurn && activeProviderThread?.providerSessionId) {
-          const activeSession = yield* providerSessions
-            .get(activeProviderThread.providerSessionId)
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause,
-                  }),
-              ),
-            );
-          if (
-            Option.isSome(activeSession) &&
-            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering
-          ) {
-            dispatchMode = { type: "steer_active", targetRunId: activeRun.id };
-          }
-        }
         const answer = {
           type: "message.dispatch" as const,
           commandId: command.commandId,
@@ -12382,9 +12379,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           createdBy: "user" as const,
           creationSource: "server" as const,
-          dispatchMode,
+          dispatchMode: { type: "queue_after_active" } as const,
         };
-        yield* dispatchMessage(answer, events, effects);
+        yield* dispatchMessage(answer, events, effects, { steerAsyncAnswer: true });
         return yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
       }
       if (providerSessionId === null) return;

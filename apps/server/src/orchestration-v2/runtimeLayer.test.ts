@@ -2351,17 +2351,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     threadId: ThreadId,
     runId: RunId | null,
     responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
+    key = threadId as string,
   ) {
     const eventSink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
-    const requestId = RuntimeRequestId.make(`${threadId}:request`);
-    const nodeId = NodeId.make(`${threadId}:node`);
-    const itemId = TurnItemId.make(`${threadId}:item`);
+    const requestId = RuntimeRequestId.make(`${key}:request`);
+    const nodeId = NodeId.make(`${key}:node`);
+    const itemId = TurnItemId.make(`${key}:item`);
     yield* eventSink.write({
-      commandId: CommandId.make(`${threadId}:seed`),
+      commandId: CommandId.make(`${key}:seed`),
       events: [
         {
-          id: EventId.make(`${threadId}:node-event`),
+          id: EventId.make(`${key}:node-event`),
           type: "node.updated",
           threadId,
           nodeId,
@@ -2385,7 +2386,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         },
         {
-          id: EventId.make(`${threadId}:request-event`),
+          id: EventId.make(`${key}:request-event`),
           type: "runtime-request.updated",
           threadId,
           nodeId,
@@ -2403,7 +2404,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         },
         {
-          id: EventId.make(`${threadId}:item-event`),
+          id: EventId.make(`${key}:item-event`),
           type: "turn-item.updated",
           threadId,
           nodeId,
@@ -2628,6 +2629,48 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           ["provider-turn.start"],
         );
       }),
+  );
+
+  it.effect("steers the second async answer when the first answer's turn starts", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("consecutive-async-answers");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Consecutive async answers",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const first = yield* seedPendingQuestion(threadId, null, { type: "message" }, "first");
+      const second = yield* seedPendingQuestion(threadId, null, { type: "message" }, "second");
+      for (const { requestId } of [first, second]) {
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`answer:${requestId}`),
+          threadId,
+          requestId,
+          answers: { color: "Blue", sizes: [] },
+        });
+      }
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const firstRun = projection.runs.find(
+        (run) => run.userMessageId === `async-answer:${first.requestId}`,
+      );
+      const secondRun = projection.runs.find(
+        (run) => run.userMessageId === `async-answer:${second.requestId}`,
+      );
+      assert.equal(firstRun?.status, "starting");
+      assert.equal(secondRun?.status, "queued");
+      assert.equal(secondRun?.steerWhenReadyRunId, firstRun?.id);
+    }),
   );
 
   it.effect("answers an async question after its provider exits and commits the answer once", () =>
