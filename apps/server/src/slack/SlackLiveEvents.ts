@@ -45,8 +45,8 @@ export type SlackLiveSignal =
     }
   | { readonly _tag: "Cursor"; readonly cursor: SlackStreamCursor };
 
-export const SLACK_CATCH_UP_GAP_MS = 3_600_000;
-export const SLACK_CATCH_UP_MAX_WINDOW_MS = 259_200_000;
+const SLACK_CATCH_UP_GAP_MS = 3_600_000;
+const SLACK_CATCH_UP_MAX_WINDOW_MS = 259_200_000;
 
 const DEFAULT_RETRY_MS = 2_000;
 const MAX_BACKOFF_MS = 300_000;

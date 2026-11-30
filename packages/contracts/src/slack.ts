@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const SLACK_DEFAULT_COMMAND = "mcp-gateway";
-export const SLACK_PREVIEW_MAX_CHARS = 160;
+const SLACK_PREVIEW_MAX_CHARS = 160;
 export const SLACK_SEARCH_PER_MINUTE = 10;
 export const SLACK_SEARCH_PER_DAY = 500;
 export const SLACK_LIST_STALE_MS = 300_000;
