@@ -24,6 +24,7 @@ import {
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
+  listedWorkDurationStartedAt,
   resolveThreadProviderStack,
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -105,7 +106,6 @@ import {
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
-  resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
@@ -1529,7 +1529,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <span aria-hidden>
             <WorkingDuration
               environmentId={thread.environmentId}
-              startedAt={resolveWorkingStartedAt(thread)}
+              startedAt={listedWorkDurationStartedAt(thread)}
             />
           </span>
         ) : status === "waiting" ? (

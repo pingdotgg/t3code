@@ -1855,6 +1855,104 @@ describe("deriveMessagesTimelineRows", () => {
     expect(streamingReply.some((row) => row.kind === "thinking")).toBe(false);
   });
 
+  it("stops Working and Thinking once the reply has landed and nothing is still running", () => {
+    const startedAt = "2026-01-01T00:00:00.000Z";
+    const user = {
+      id: "user-entry",
+      kind: "message" as const,
+      createdAt: startedAt,
+      message: {
+        id: "user" as never,
+        role: "user" as const,
+        text: "Build it",
+        runId: "turn-1" as never,
+        createdAt: startedAt,
+        updatedAt: startedAt,
+        streaming: false,
+      },
+    };
+    const assistant = {
+      id: "assistant-entry",
+      kind: "message" as const,
+      createdAt: "2026-01-01T00:00:05.000Z",
+      message: {
+        id: "assistant" as never,
+        role: "assistant" as const,
+        text: "Done",
+        runId: "turn-1" as never,
+        createdAt: "2026-01-01T00:00:05.000Z",
+        updatedAt: "2026-01-01T00:00:06.000Z",
+        streaming: false,
+      },
+    };
+    const runningAt = "2026-01-01T00:00:04.000Z";
+    const runningCommand = {
+      id: "cmd",
+      kind: "work" as const,
+      createdAt: runningAt,
+      entry: {
+        id: "cmd",
+        createdAt: runningAt,
+        runId: "turn-1" as never,
+        label: "Running cp",
+        tone: "tool" as const,
+        toolLifecycleStatus: "inProgress" as const,
+        command: "cp a b",
+      },
+    };
+    const base = {
+      latestRun: {
+        runId: "turn-1" as never,
+        status: "running" as const,
+        startedAt,
+        completedAt: null,
+        turnEnded: true,
+      },
+      isWorking: true,
+      activeTurnStartedAt: startedAt,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    };
+    const ticking = (rows: ReturnType<typeof deriveMessagesTimelineRows>) =>
+      rows.some((row) => row.kind === "working" || row.kind === "thinking");
+    const rowsFor = (timelineEntries: ReadonlyArray<TimelineEntry>, turnEnded = false) =>
+      deriveMessagesTimelineRows({
+        ...base,
+        timelineEntries,
+        latestRun: { ...base.latestRun, turnEnded },
+      });
+
+    const runningReasoning = {
+      id: "thought",
+      kind: "work" as const,
+      createdAt: "2026-01-01T00:00:03.000Z",
+      entry: {
+        id: "thought",
+        createdAt: "2026-01-01T00:00:03.000Z",
+        runId: "turn-1" as never,
+        label: "Thinking",
+        itemType: "reasoning" as const,
+        tone: "thinking" as const,
+        toolLifecycleStatus: "inProgress" as const,
+      },
+    };
+    expect(ticking(rowsFor([user, assistant], true))).toBe(false);
+    expect(ticking(rowsFor([user, assistant]))).toBe(false);
+    expect(ticking(rowsFor([user]))).toBe(true);
+    expect(ticking(rowsFor([user, runningCommand]))).toBe(true);
+    expect(ticking(rowsFor([user, runningCommand, assistant]))).toBe(true);
+    expect(ticking(rowsFor([user, runningReasoning, assistant]))).toBe(false);
+    expect(ticking(rowsFor([user, runningReasoning]))).toBe(true);
+    expect(ticking(rowsFor([user, assistant, runningReasoning]))).toBe(true);
+    const zenRows = deriveMessagesTimelineRows({
+      ...base,
+      timelineEntries: [user, runningReasoning, assistant],
+      toolCallVisibility: "zen",
+    });
+    expect(zenRows.some((row) => row.id === "assistant-entry")).toBe(true);
+    expect(ticking(zenRows)).toBe(false);
+  });
+
   it("keeps a promptless restart in one active visual response", () => {
     const rows = deriveMessagesTimelineRows({
       timelineEntries: [
@@ -3172,16 +3270,11 @@ describe("v2 run and attempt history", () => {
     expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
     expect(rows([user, steer, answer, step], "zen", running)).toEqual([
       "user",
-      "working-indicator-row",
       "steer",
       "answer",
-      "live-activity-row",
+      "step",
     ]);
-    expect(rows([user, step, passed], "zen", running)).toEqual([
-      "user",
-      "working-indicator-row",
-      "live-activity-row",
-    ]);
+    expect(rows([user, step, passed], "zen", running)).toEqual(["user", "step"]);
     expect(liveAnswerPreview([user, step, passed])).toBe("step");
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);

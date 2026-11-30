@@ -1445,6 +1445,98 @@ describe("buildThreadFeed", () => {
       ),
     ).toEqual(["message", "run-fold", "message"]);
   });
+
+  it("stops the live Working fold once the reply has landed and nothing is still running", () => {
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const run = { runId, status: "running" as const, startedAt, completedAt: null };
+    const present = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(items.map((item, index) => projected(item, index))),
+        run,
+        new Set(),
+        new Set(),
+        startedAt,
+      );
+    const ticking = (rows: ReadonlyArray<ThreadFeedEntry>) =>
+      rows.some(
+        (row) =>
+          (row.type === "run-fold" && row.workingSince !== undefined) || row.type === "thinking",
+      );
+    const runningCommand = {
+      ...command("2026-06-20T00:00:02.000Z"),
+      status: "running" as const,
+      completedAt: null,
+    };
+
+    expect(
+      ticking(
+        present([
+          userMessage(startedAt),
+          command("2026-06-20T00:00:02.000Z"),
+          assistantMessage("2026-06-20T00:00:03.000Z"),
+        ]),
+      ),
+    ).toBe(false);
+    expect(ticking(present([userMessage(startedAt)]))).toBe(true);
+    expect(ticking(present([userMessage(startedAt), runningCommand]))).toBe(true);
+    const runningThought = {
+      ...base("item-thought", "2026-06-20T00:00:02.000Z", 1),
+      type: "reasoning" as const,
+      status: "running" as const,
+      completedAt: null,
+      text: "Still thinking",
+      streaming: true,
+    };
+    expect(
+      ticking(
+        present([
+          userMessage(startedAt),
+          runningCommand,
+          assistantMessage("2026-06-20T00:00:03.000Z"),
+        ]),
+      ),
+    ).toBe(true);
+    expect(
+      ticking(
+        present([
+          userMessage(startedAt),
+          runningThought,
+          assistantMessage("2026-06-20T00:00:03.000Z"),
+        ]),
+      ),
+    ).toBe(false);
+    expect(ticking(present([userMessage(startedAt), runningThought]))).toBe(true);
+    expect(
+      ticking(
+        present([
+          userMessage(startedAt),
+          assistantMessage("2026-06-20T00:00:03.000Z"),
+          { ...runningThought, ordinal: 3 },
+        ]),
+      ),
+    ).toBe(true);
+    const zen = deriveThreadFeedPresentation(
+      buildThreadFeed(
+        [
+          userMessage(startedAt),
+          runningThought,
+          assistantMessage("2026-06-20T00:00:03.000Z"),
+        ].map((item, index) => projected(item, index)),
+      ),
+      run,
+      new Set(),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { toolCallVisibility: "zen", revealedMessageId: null },
+    );
+    expect(zen.some((row) => row.type === "message" && row.message.role === "assistant")).toBe(
+      true,
+    );
+    expect(ticking(zen)).toBe(false);
+  });
+
   it("hides tool calls or everything but the final answer", () => {
     const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
     const say = (name: string, second: number, user = false, steer = false) => ({
@@ -1528,9 +1620,9 @@ describe("buildThreadFeed", () => {
       "user",
       "steer",
       "answer",
-      "thinking:step",
+      "step",
     ]);
-    expect(rows([user, step, passed], "zen", running)).toEqual(["user", "thinking:step"]);
+    expect(rows([user, step, passed], "zen", running)).toEqual(["user", "step"]);
     expect(rows(turn, "zen", { ...running, turnEnded: true })).toEqual(["user", "final"]);
     const nextRun = { ...running, runId: RunId.make("run-2") };
     const followUp = { ...say("follow-up", 6, true), runId: nextRun.runId };
@@ -1808,9 +1900,36 @@ describe("subagent continued by a later turn", () => {
       "closing-2",
     ]);
 
-    // While the run works, its fold row already holds that slot with a live timer.
-    const live = deriveThreadFeedPresentation(
+    // A finished reply with nothing still running does not keep a live timer.
+    const stopped = deriveThreadFeedPresentation(
       feed,
+      { runId: run2, status: "running", startedAt: at(30), completedAt: null },
+      new Set(),
+      new Set(),
+      at(30),
+    );
+    expect(
+      stopped.some((entry) => entry.type === "run-fold" && entry.workingSince !== undefined),
+    ).toBe(false);
+    expect(stopped.filter((entry) => entry.type === "run-fold").map((entry) => entry.id)).toEqual([
+      `run-fold:${runId}`,
+    ]);
+
+    // While a command is still running, the live fold holds the settled fold's slot.
+    const stillRunning = buildThreadFeed(
+      [
+        ...items,
+        {
+          ...item("still-running", run2, 2_000_006, 42),
+          type: "command_execution" as const,
+          input: "cp a b",
+          status: "running" as const,
+          completedAt: null,
+        },
+      ].map((entry, index) => projected(entry, index)),
+    );
+    const live = deriveThreadFeedPresentation(
+      stillRunning,
       { runId: run2, status: "running", startedAt: at(30), completedAt: null },
       new Set(),
       new Set(),
@@ -1836,7 +1955,11 @@ describe("subagent continued by a later turn", () => {
           markdown: "The plan",
           streaming: false,
         } as OrchestrationV2TurnItem,
-        reasoning("reasoning", run2, 3, 2),
+        {
+          ...reasoning("reasoning", run2, 3, 2),
+          status: "running" as const,
+          completedAt: null,
+        },
         assistant("closing", run2, 4, 9),
       ].map((entry, index) => projected(entry, index)),
     );
@@ -1852,8 +1975,12 @@ describe("subagent continued by a later turn", () => {
       ).map((entry) => entry.id);
     const settledIds = ids(false);
     const foldIndex = settledIds.indexOf(`run-fold:${run2}`);
-    expect(foldIndex).toBeGreaterThan(1);
-    expect(ids(true).indexOf(`run-fold:${run2}`)).toBe(foldIndex);
+    expect(foldIndex).toBeGreaterThan(settledIds.indexOf("plan"));
+    // The running reasoning is superseded by the reply, so the live fold stays off
+    // and the plan remains ahead of that reply.
+    const runningIds = ids(true);
+    expect(runningIds.includes(`run-fold:${run2}`)).toBe(false);
+    expect(runningIds.indexOf("plan")).toBeLessThan(runningIds.indexOf("closing"));
   });
 });
 

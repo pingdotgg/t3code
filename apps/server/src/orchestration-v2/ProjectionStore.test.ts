@@ -12536,4 +12536,193 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
     }),
   );
+
+  it.effect(
+    "stops the listed duration once the reply has landed and nothing is still running",
+    () =>
+      Effect.gen(function* () {
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:activity-generating");
+        const runId = RunId.make("run:activity-generating");
+        const rootNodeId = NodeId.make("node:activity-generating");
+        const userMessageId = MessageId.make("message:activity-generating:user");
+        const assistantMessageId = MessageId.make("message:activity-generating:assistant");
+        const steerMessageId = MessageId.make("message:activity-generating:steer");
+        const commandId = TurnItemId.make("item:activity-generating:command");
+        yield* projectionStore.apply({
+          id: EventId.make("event:activity-generating:thread"),
+          type: "thread.created",
+          threadId,
+          occurredAt: recordsAt(0),
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project:activity-generating"),
+            title: "Activity generating",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: threadId,
+            },
+            forkedFrom: null,
+            createdAt: recordsAt(0),
+            updatedAt: recordsAt(0),
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+        const userMessage = (id: MessageId, second: number, text: string) =>
+          projectionStore.apply({
+            id: EventId.make(`event:activity-generating:message:${id}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: recordsAt(second),
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id,
+              threadId,
+              runId,
+              nodeId: null,
+              role: "user",
+              text,
+              attachments: [],
+              streaming: false,
+              createdAt: recordsAt(second),
+              updatedAt: recordsAt(second),
+            },
+          });
+        yield* userMessage(userMessageId, 1, "Build it");
+        yield* projectionStore.apply({
+          id: EventId.make("event:activity-generating:run"),
+          type: "run.created",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          driver,
+          occurredAt: recordsAt(1),
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: recordsAt(1),
+            startedAt: recordsAt(1),
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        const generating = Effect.gen(function* () {
+          const sqlShell = (yield* projectionStore.getShellSnapshot()).threads.find(
+            (thread) => thread.id === threadId,
+          );
+          const memoryShell = ProjectionStore.threadShellFromProjection(
+            yield* projectionStore.getThreadProjection(threadId),
+          );
+          return [sqlShell?.activityGenerating, memoryShell.activityGenerating] as const;
+        });
+        assert.deepStrictEqual(yield* generating, [true, true]);
+
+        const command = (second: number, status: "running" | "completed") =>
+          projectionStore.apply({
+            id: EventId.make(`event:activity-generating:command:${status}`),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            driver,
+            occurredAt: recordsAt(second),
+            payload: {
+              id: commandId,
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status,
+              title: "cp",
+              startedAt: recordsAt(2),
+              completedAt: status === "completed" ? recordsAt(second) : null,
+              updatedAt: recordsAt(second),
+              type: "command_execution",
+              input: "cp a b",
+            },
+          });
+        yield* command(2, "running");
+        assert.deepStrictEqual(yield* generating, [true, true]);
+
+        yield* projectionStore.apply({
+          id: EventId.make("event:activity-generating:assistant"),
+          type: "message.updated",
+          threadId,
+          occurredAt: recordsAt(3),
+          payload: {
+            createdBy: "agent",
+            creationSource: "provider",
+            id: assistantMessageId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role: "assistant",
+            text: "Done",
+            attachments: [],
+            streaming: false,
+            createdAt: recordsAt(3),
+            updatedAt: recordsAt(3),
+          },
+        });
+        yield* command(4, "completed");
+        assert.deepStrictEqual(yield* generating, [false, false]);
+
+        const assistantText = (second: number, text: string) =>
+          projectionStore.apply({
+            id: EventId.make(`event:activity-generating:assistant:${second}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: recordsAt(second),
+            payload: {
+              createdBy: "agent",
+              creationSource: "provider",
+              id: assistantMessageId,
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              role: "assistant",
+              text,
+              attachments: [],
+              streaming: false,
+              createdAt: recordsAt(3),
+              updatedAt: recordsAt(second),
+            },
+          });
+        yield* assistantText(8, "\n\t");
+        assert.deepStrictEqual(yield* generating, [true, true]);
+        yield* assistantText(9, "Done\n");
+        assert.deepStrictEqual(yield* generating, [false, false]);
+
+        yield* userMessage(steerMessageId, 5, "And the list?");
+        assert.deepStrictEqual(yield* generating, [true, true]);
+      }),
+  );
 });

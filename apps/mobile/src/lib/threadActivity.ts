@@ -9,6 +9,10 @@ import {
   isLiveSubagentTurnItem,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  liveWorkClockStopped,
+  type LiveWorkClockSample,
+} from "@t3tools/client-runtime/state/models";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import {
   turnItemDetailRevision,
@@ -1730,6 +1734,53 @@ const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
   revealedMessageId: null,
 };
 
+function feedActivityKeepsClock(activity: ThreadFeedActivity): boolean {
+  const item = activity.projectedItem.item;
+  if (item.type === "approval_request" || item.type === "user_input_request") return false;
+  if (isLiveSubagentTurnItem(item)) return true;
+  return activity.lifecycleStatus === "inProgress";
+}
+
+/** Activity since the latest prompt. Pending approvals are not in-progress work. */
+function feedLiveWorkSample(feed: ReadonlyArray<ThreadFeedEntry>): LiveWorkClockSample {
+  // Presentation already completes reasoning that a later entry superseded.
+  const settled = feed.map((entry, index) =>
+    entry.type === "run-fold" ||
+    entry.type === "work-toggle" ||
+    entry.type === "thinking" ||
+    entry.type === "viewed-images"
+      ? entry
+      : settleSupersededReasoning(entry, index === feed.length - 1),
+  );
+  let boundary = -1;
+  for (let index = settled.length - 1; index >= 0; index -= 1) {
+    const entry = settled[index]!;
+    if (
+      (entry.type === "message" && entry.message.role === "user") ||
+      (entry.type === "activity-group" &&
+        entry.activities.some((activity) => activity.projectedItem.item.type === "notification"))
+    ) {
+      boundary = index;
+      break;
+    }
+  }
+  let replyStreaming = false;
+  let workInProgress = false;
+  let replyLanded = false;
+  for (let index = boundary + 1; index < settled.length; index += 1) {
+    const entry = settled[index]!;
+    if (entry.type === "message") {
+      if (entry.message.role !== "assistant") continue;
+      if (entry.message.streaming) replyStreaming = true;
+      else if (entry.message.text.trim().length > 0) replyLanded = true;
+      continue;
+    }
+    if (entry.type !== "activity-group") continue;
+    if (entry.activities.some(feedActivityKeepsClock)) workInProgress = true;
+  }
+  return { replyStreaming, workInProgress, replyLanded };
+}
+
 export function deriveThreadFeedPresentation(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
@@ -1776,9 +1827,10 @@ export function deriveThreadFeedPresentation(
   const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
+  const liveWorkClockIsStopped = liveWorkClockStopped(feedLiveWorkSample(feed));
   const activeRunId = unsettledRunId(latestRun);
   const zen = toolCallVisibility === "zen";
-  const answering = isWorking && latestRun?.turnEnded !== true;
+  const answering = isWorking && latestRun?.turnEnded !== true && !liveWorkClockIsStopped;
   const zenAnswerIds = zen
     ? zenAnswerMessageIds(feed, start, answering, answering ? activeRunId : null)
     : null;
@@ -1862,6 +1914,7 @@ export function deriveThreadFeedPresentation(
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
   const liveFold =
+    !liveWorkClockIsStopped &&
     !zen &&
     isWorking &&
     activeWorkStartedAt !== null &&
@@ -1980,6 +2033,7 @@ export function deriveThreadFeedPresentation(
     latestRow.message.streaming;
   if (
     isWorking &&
+    !liveWorkClockIsStopped &&
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
