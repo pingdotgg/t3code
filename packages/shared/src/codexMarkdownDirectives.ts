@@ -257,6 +257,10 @@ function transformCodexDirectives(node: MarkdownAstNode, source: string, insideL
   }
 }
 
+// Remark consumes one leading BOM and excludes it from AST offsets, so the
+// transform slices a once-stripped source and matches shift back past the BOM.
+const bomLength = (markdown: string) => (markdown.startsWith("\uFEFF") ? 1 : 0);
+
 function attachCodexDirectives(this: Processor) {
   const data = this.data();
   const micromarkExtensions = data.micromarkExtensions ?? (data.micromarkExtensions = []);
@@ -265,7 +269,8 @@ function attachCodexDirectives(this: Processor) {
   fromMarkdownExtensions.push(CODEX_DIRECTIVE_FROM_MARKDOWN);
 
   return (tree: unknown, file: MarkdownFile) => {
-    transformCodexDirectives(tree as MarkdownAstNode, String(file.value));
+    const source = String(file.value);
+    transformCodexDirectives(tree as MarkdownAstNode, source.slice(bomLength(source)));
   };
 }
 
@@ -273,13 +278,9 @@ export const remarkCodexDirectives = attachCodexDirectives;
 
 const directiveParser = unified().use(remarkParse).use(remarkCodexDirectives).freeze();
 
-// Remark consumes one leading BOM and excludes it from AST offsets, so the
-// transform slices a once-stripped source and matches shift back past the BOM.
-const bomLength = (markdown: string) => (markdown.startsWith("\uFEFF") ? 1 : 0);
-
 function parseCodexMarkdown(markdown: string): MarkdownAstNode {
   return directiveParser.runSync(directiveParser.parse(markdown), {
-    value: markdown.slice(bomLength(markdown)),
+    value: markdown,
   }) as MarkdownAstNode;
 }
 
