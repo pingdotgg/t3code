@@ -245,6 +245,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
         };
   const failed = results.find((result) => result._tag === "Failure");
   const isPending = results.some((result) => result.waiting);
+  const isLoadingFirstPage = data === null && isPending && failed === undefined;
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
   const sourceKey = targetKey === null ? null : JSON.stringify([environmentId, cwd]);
   const [settled, setSettled] = useState<{
@@ -255,10 +256,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   if (data !== null && sourceKey !== null && settled?.results !== results) {
     setSettled({ sourceKey, results, data });
   }
-  const shownData =
-    data === null && isPending && failed === undefined && settled?.sourceKey === sourceKey
-      ? settled.data
-      : data;
+  const shownData = isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
   const isFetchingNextPage = isPaginatedBranchesNextPagePending(results);
   const error =
     failed?._tag === "Failure"
@@ -295,6 +293,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     refs: shownData?.refs ?? EMPTY_REFS,
     error,
     isPending,
+    isLoadingFirstPage,
     isFetchingNextPage,
     refresh,
     loadNext,

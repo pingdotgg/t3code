@@ -84,11 +84,9 @@ export function WorktreeBaseBranchPicker({
     }),
   );
   const hasNextPage = branches.data?.nextCursor != null;
-  const isLoadingRefs =
-    branches.error === null && branches.isPending && !branches.isFetchingNextPage;
   const statusText =
     branches.error ??
-    (isLoadingRefs
+    (branches.isLoadingFirstPage
       ? gt("Loading refs...")
       : branches.isFetchingNextPage
         ? gt("Loading more refs...")
@@ -125,7 +123,7 @@ export function WorktreeBaseBranchPicker({
       isFetchingNextPage={branches.isFetchingNextPage}
       onLoadNext={branches.loadNext}
       statusText={statusText}
-      isLoadingRefs={isLoadingRefs}
+      isLoadingRefs={branches.isLoadingFirstPage}
       originControl={{ checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }}
       popupProps={{ align: "start", side: "bottom", className: "flex w-80 flex-col" }}
       renderItem={(name, index) => {
