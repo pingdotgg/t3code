@@ -656,6 +656,58 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("counts archived Codex rollouts and deduplicates copies of moved rollouts", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const codexHome = NodePath.join(home, "codex");
+      const sessions = NodePath.join(codexHome, "sessions");
+      const archivedSessions = NodePath.join(codexHome, "archived_sessions");
+      const rollout = (id: string, outputTokens: number) =>
+        [
+          { type: "session_meta", payload: { id } },
+          { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          {
+            type: "event_msg",
+            timestamp: "2026-08-01T10:00:00Z",
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 10, output_tokens: outputTokens } },
+            },
+          },
+        ]
+          .map((line) => encodeUnknownJsonString(line))
+          .join("\n") + "\n";
+      const movedRollout = rollout("moved-session", 13);
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(sessions, { recursive: true });
+        await NodeFSP.mkdir(archivedSessions, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(sessions, "rollout-019fbbc1-b12c-7360-a685-28c181f0025f.jsonl"),
+          movedRollout,
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(archivedSessions, "rollout-019fbbc1-b12c-7360-a685-28c181f0025f.jsonl"),
+          movedRollout,
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(archivedSessions, "rollout-019fbbc1-b12c-7360-a685-28c181f00260.jsonl"),
+          rollout("archived-session", 23),
+        );
+      });
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(layerService({ prefix: "usage-codex-archived-rollouts", home, settings })),
+      );
+      const summary = yield* service.readSummary(WINDOW);
+      assert.strictEqual(totalOutputTokens(summary), 36);
+      assert.strictEqual(
+        summary.sources
+          .filter((source) => source.fingerprint.provider === "codex")
+          .reduce((sum, source) => sum + source.distinctSessions, 0),
+        2,
+      );
+    }),
+  );
+
   it.effect("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
