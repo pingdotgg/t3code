@@ -56,7 +56,7 @@ function setup(searchTargetId: string | null) {
   };
 }
 
-async function dispatchEscape(input: Element) {
+async function dispatchEscape(input: { element(): Element }) {
   const event = new KeyboardEvent("keydown", {
     key: "Escape",
     bubbles: true,
@@ -68,7 +68,7 @@ async function dispatchEscape(input: Element) {
   };
   document.addEventListener("keydown", onDocumentKeyDown);
   try {
-    await act(() => input.dispatchEvent(event));
+    await act(() => input.element().dispatchEvent(event));
   } finally {
     document.removeEventListener("keydown", onDocumentKeyDown);
   }
@@ -114,23 +114,14 @@ describe("TypographySection", () => {
     const input = screen.getByRole("textbox", { name: "Interface font family" });
 
     await expect.element(input).toHaveValue(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
-    expect(await dispatchEscape(input.element())).toEqual({
-      defaultPrevented: false,
-      propagated: true,
-    });
+    expect(await dispatchEscape(input)).toEqual({ defaultPrevented: false, propagated: true });
 
     for (const draft of ["Noto Sans", "  "]) {
       await input.fill(draft);
-      expect(await dispatchEscape(input.element())).toEqual({
-        defaultPrevented: true,
-        propagated: false,
-      });
+      expect(await dispatchEscape(input)).toEqual({ defaultPrevented: true, propagated: false });
       await expect.element(input).toHaveValue(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
 
-      expect(await dispatchEscape(input.element())).toEqual({
-        defaultPrevented: false,
-        propagated: true,
-      });
+      expect(await dispatchEscape(input)).toEqual({ defaultPrevented: false, propagated: true });
     }
   });
 
@@ -159,10 +150,7 @@ describe("TypographySection", () => {
     await act(() => vi.advanceTimersByTime(400));
     expect(state.settings).toBe(savedSettings);
     await expect.element(input).toHaveValue("monospace ");
-    expect(await dispatchEscape(input.element())).toEqual({
-      defaultPrevented: false,
-      propagated: true,
-    });
+    expect(await dispatchEscape(input)).toEqual({ defaultPrevented: false, propagated: true });
     await userEvent.tab();
     await expect.element(input).toHaveValue("monospace");
 
