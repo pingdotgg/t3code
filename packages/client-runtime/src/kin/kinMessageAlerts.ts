@@ -61,7 +61,8 @@ export const kinDesktopNoticeDestination = ({ data }: KinDesktopNotice) =>
  */
 export const KIN_MESSAGE_ALERTS = {
   title: "Notifications",
-  purpose: "Your phone's notifications are set on the phone.",
+  purpose:
+    "How Kin alerts you here, and when it keeps quiet. Your phone's alerts are set on the phone.",
   label: "Message alerts",
   detail: "On this computer, when Kin isn't in front",
   needsSecure:

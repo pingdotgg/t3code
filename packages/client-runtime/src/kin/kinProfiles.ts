@@ -227,18 +227,17 @@ export function kinQuietLine(profile: KinPersonProfile, holding: KinProfileHoldi
 /** Settings › Notifications: the quiet hours that apply to someone, and the one switch for them. */
 export const KIN_QUIET_NOTIFICATIONS = {
   title: "Quiet hours",
-  arrive: "Notifications in them arrive quietly: no sound, and they wait in your notifications.",
-  answers: "Replies to what I asked still ring",
-  answersDetail:
-    "When you asked during these quiet hours or in the three hours before. Off, quiet hours keep everything quiet.",
+  arrive: "Notifications arrive without sound and wait for you.",
+  answers: "Let replies to my questions ring",
+  answersDetail: "For questions you asked during quiet hours or up to three hours before.",
   failed: "Couldn't save that.",
 } as const;
 
-/** "The company's quiet hours, 22:00 to 07:00", or "Your own quiet hours, …" when they set some. */
+/** "22:00–07:00 · Set by the company", or "… · Your own" when they set some. */
 export function kinQuietSource(profile: KinPersonProfile, holding: KinProfileHolding): string {
   const { quiet } = kinProfileHolding(profile, holding);
-  const whose = profile.quietHours === undefined ? "The company's" : "Your own";
-  return `${whose} quiet hours, ${quiet.from} to ${quiet.to}`;
+  const whose = profile.quietHours === undefined ? "Set by the company" : "Your own";
+  return `${quiet.from}–${quiet.to} · ${whose}`;
 }
 
 /** Whether a reply to what they asked rings in their quiet hours: on unless they turned it off. */
