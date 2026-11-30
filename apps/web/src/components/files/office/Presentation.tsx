@@ -6,6 +6,7 @@ import {
   FileSurfaceAction,
   FileSurfaceLoading,
   FILE_SURFACE_SUBHEADER_CLASS,
+  selectRenderedContentOnSelectAll,
 } from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
@@ -125,50 +126,56 @@ export default function Presentation(props: {
           <ChevronRightIcon className="size-3.5" />
         </FileSurfaceAction>
       </div>
-      <OfficePages
-        pages={opened.slides}
-        paint={opened.paint}
-        kind="slide"
-        scrollRef={scroll}
-        onPageChange={setPage}
-        onError={onError}
-        overlay={(index) => (
-          <>
-            {opened.slides[index]?.hidden ? (
-              <div className="pointer-events-none absolute inset-0 bg-white/50" />
-            ) : null}
-            {failed[index] ? (
-              <p
-                role="status"
-                className="absolute inset-0 flex items-center justify-center bg-background/80 p-4 text-xs text-foreground"
-              >
-                <T>This slide could not be drawn.</T>
-              </p>
-            ) : null}
-          </>
-        )}
-        footer={(index) => {
-          const slide = opened.slides[index];
-          return slide?.notes || slide?.hidden ? (
-            <div className="space-y-1 text-xs text-muted-foreground">
-              {slide.hidden ? (
-                <p>
-                  <T>Hidden slide</T>
-                </p>
+      <div
+        tabIndex={-1}
+        className="flex min-h-0 flex-1 flex-col outline-none"
+        onKeyDown={selectRenderedContentOnSelectAll}
+      >
+        <OfficePages
+          pages={opened.slides}
+          paint={opened.paint}
+          kind="slide"
+          scrollRef={scroll}
+          onPageChange={setPage}
+          onError={onError}
+          overlay={(index) => (
+            <>
+              {opened.slides[index]?.hidden ? (
+                <div className="pointer-events-none absolute inset-0 bg-white/50" />
               ) : null}
-              {slide.notes ? (
+              {failed[index] ? (
                 <p
-                  role="note"
-                  aria-label={gt("Speaker notes")}
-                  className="select-text whitespace-pre-wrap break-words"
+                  role="status"
+                  className="absolute inset-0 flex items-center justify-center bg-background/80 p-4 text-xs text-foreground"
                 >
-                  {slide.notes}
+                  <T>This slide could not be drawn.</T>
                 </p>
               ) : null}
-            </div>
-          ) : null;
-        }}
-      />
+            </>
+          )}
+          footer={(index) => {
+            const slide = opened.slides[index];
+            return slide?.notes || slide?.hidden ? (
+              <div className="space-y-1 text-xs text-muted-foreground">
+                {slide.hidden ? (
+                  <p>
+                    <T>Hidden slide</T>
+                  </p>
+                ) : null}
+                {slide.notes ? (
+                  <p
+                    role="note"
+                    aria-label={gt("Speaker notes")}
+                    className="select-text whitespace-pre-wrap break-words"
+                  >
+                    {slide.notes}
+                  </p>
+                ) : null}
+              </div>
+            ) : null;
+          }}
+        />
+      </div>
     </div>
   );
 }

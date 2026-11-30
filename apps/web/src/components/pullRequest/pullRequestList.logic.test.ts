@@ -484,6 +484,24 @@ describe("remembered pull request list controls", () => {
     expect(readPullRequestListPreferences(storage)).toEqual({ involvement: "all", state: "open" });
   });
 
+  // regression: a pasted search over 200 characters reset every remembered control
+  it("keeps every control when long text is remembered", () => {
+    const storage = makeStorage();
+    const [long, kept] = [`${"a".repeat(199)}${"😀".repeat(30)}`, "a".repeat(199)];
+    const labels = Array.from({ length: 11 }, (_, index) => `label-${index}`);
+    const text = (value: string) => ({ host: value, q: value, author: value });
+    const controls = { involvement: "authored", state: "merged" } as const;
+    writePullRequestListPreferences(
+      { ...controls, ...text(long), labels: [long, ...labels] },
+      storage,
+    );
+    expect(readPullRequestListPreferences(storage)).toEqual({
+      ...controls,
+      ...text(kept),
+      labels: [kept, ...labels.slice(0, 9)],
+    });
+  });
+
   it("falls back when browser policy denies storage", () => {
     const denied = {
       getItem: () => {

@@ -170,6 +170,9 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
     );
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
     await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+    const target = screen.container.querySelector("[data-pr-link-target=true]");
+    expect(target?.textContent).toContain("Linked reply");
+    expect(document.activeElement).toBe(target);
     await screen.rerender(
       <div style={{ height: 600 }}>
         <PullRequestTimelineTab

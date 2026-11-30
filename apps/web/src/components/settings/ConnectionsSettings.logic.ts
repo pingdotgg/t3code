@@ -1,11 +1,13 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
 import {
   isLoopbackHostname,
   type ServerClientSessionRecord,
@@ -172,17 +174,8 @@ export async function applyWslEnableSelection(input: {
   return await bridge.setWslBackendEnabled(true);
 }
 
-const accessTimestampFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-export function formatAccessTimestamp(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-  return accessTimestampFormatter.format(parsed);
+export function formatAccessTimestamp(value: string, timestampFormat: TimestampFormat): string {
+  return formatDateTimeTimestamp(value, timestampFormat) || value;
 }
 
 export function parseManualDesktopSshTarget(

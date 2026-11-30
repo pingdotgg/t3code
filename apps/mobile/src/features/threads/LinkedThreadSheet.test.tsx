@@ -3,7 +3,12 @@ import {
   followLinkedThread,
   type LinkedThreadView as LinkedThreadState,
 } from "@t3tools/client-runtime/linked-thread";
-import { EnvironmentId, type OrchestrationV2ThreadHistoryPage } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  TurnItemId,
+  type OrchestrationV2ThreadHistoryPage,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -25,7 +30,11 @@ vi.mock("react-native", () => {
   return {
     AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
     Platform: { OS: "android" },
-    Pressable: Container,
+    Pressable: ({ children, onPress }: { children: ReactNode; onPress?: () => void }) => (
+      <div data-pressable onClick={onPress}>
+        {children}
+      </div>
+    ),
     ScrollView: Container,
     Text: Container,
     View: Container,
@@ -132,3 +141,109 @@ it.effect(
       }
     }).pipe(Effect.scoped),
 );
+
+// Renders the linked thread with one read-only row, taps the row matching `label` and returns it.
+function openLinkedRow(
+  itemId: string,
+  fields: Record<string, unknown>,
+  label: string,
+  run: (row: HTMLElement) => void,
+) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const now = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
+  const turnItemId = TurnItemId.make(itemId);
+  const threadId = v2Projection.thread.id;
+  const projection = {
+    ...v2Projection,
+    visibleTurnItems: [
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: turnItemId,
+        item: {
+          id: turnItemId,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          ...fields,
+        },
+      },
+    ],
+  } as unknown as typeof v2Projection;
+  vi.mocked(useLinkedThreadView).mockReturnValue({
+    view: {
+      thread: { projection, historyCursor: null },
+      error: null,
+      history: { loading: false, failed: false },
+      loadedHistory: null,
+      loadEarlier() {},
+    } as unknown as LinkedThreadState,
+    error: null,
+    retry() {},
+  });
+  try {
+    act(() =>
+      root.render(
+        <LinkedThreadView
+          target={{
+            viaEnvironmentId: EnvironmentId.make("via"),
+            environmentId: EnvironmentId.make("linked"),
+            threadId,
+            label: "Linked test environment",
+            title: null,
+          }}
+        />,
+      ),
+    );
+    const row = [...container.querySelectorAll<HTMLElement>("[data-pressable]")].find((element) =>
+      element.textContent?.includes(label),
+    )!;
+    act(() => row.click());
+    run(row);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+}
+
+it("shows a linked file search's pattern, not its raw item JSON, like the thread screen", () => {
+  openLinkedRow(
+    "linked-search",
+    {
+      type: "file_search",
+      pattern: "TODO",
+      results: [{ fileName: "src/app.ts", line: 3, preview: "// TODO tidy" }],
+    },
+    "TODO",
+    (row) => {
+      expect(row.textContent).toContain("pattern: TODO");
+      expect(row.textContent).toContain("3: // TODO tidy");
+      expect(row.textContent).not.toContain("sourceItemId");
+    },
+  );
+});
+
+it("shows a linked thread's reasoning text, not its raw item JSON, like the thread screen", () => {
+  openLinkedRow(
+    "linked-reasoning",
+    { type: "reasoning", text: "Check the config loader first.", streaming: false },
+    "Thinking",
+    (row) => {
+      expect(row.textContent).toContain("Check the config loader first.");
+      expect(row.textContent).not.toContain("sourceItemId");
+    },
+  );
+});

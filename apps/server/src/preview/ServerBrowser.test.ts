@@ -2705,6 +2705,49 @@ it.effect.each([false, true])(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a long emoji title is cut without splitting an emoji and watched as reported", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { tabId } = yield* ready;
+      const { page, sessions } = contexts[0]!;
+      const documentTitle = `a${"😀".repeat(300)}`;
+      page.title.mockImplementation(async () => documentTitle);
+      const send = sessions[0]!.send;
+      const respond = send.getMockImplementation()!;
+      const watched = Promise.withResolvers<string>();
+      send.mockImplementation((method, input) => {
+        const evaluate = input as { contextId?: number; expression?: string } | undefined;
+        if (method === "Runtime.evaluate" && evaluate?.contextId === 11) {
+          watched.resolve(evaluate.expression!);
+        }
+        return respond(method, input);
+      });
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => page.goto("https://example.com/emoji"));
+      let event = yield* PubSub.take(events);
+      while (
+        event.type !== "navigated" ||
+        event.tabId !== tabId ||
+        event.snapshot.navStatus._tag !== "Success"
+      ) {
+        event = yield* PubSub.take(events);
+      }
+      const { title } = event.snapshot.navStatus;
+      expect(title).toBe(`a${"😀".repeat(255)}`);
+      expect(title.isWellFormed()).toBe(true);
+
+      const watch = yield* Effect.promise(() => watched.promise);
+      const changed = /const changed = \(\) => (.*);\n/.exec(watch)![1]!;
+      const titleChanged = new Function("document", `return ${changed};`) as (document: {
+        title: string;
+      }) => boolean;
+      expect(titleChanged({ title: documentTitle })).toBe(false);
+      expect(titleChanged({ title: "Other" })).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a tab showing a data: page reports its URL without the content", () =>
   Effect.scoped(
     Effect.gen(function* () {

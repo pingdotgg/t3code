@@ -4,7 +4,7 @@ import { unified } from "unified";
 const planParser = unified().use(remarkParse).freeze();
 
 function headingText(line: string): string | null {
-  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/);
+  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/s);
   if (!heading) return null;
   const text = heading[1] ?? "";
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
@@ -14,8 +14,16 @@ function findPlanTitle(lines: readonly string[]) {
   for (const node of planParser.parse(lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
-    const heading = headingText(lines[index] ?? "");
-    if (heading) return { index, text: heading };
+    const end = node.position.end.line - 1;
+    const heading =
+      end > index
+        ? lines
+            .slice(index, end)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .join(" ")
+        : headingText(lines[index] ?? "");
+    if (heading) return { index, end, text: heading };
   }
   return null;
 }
@@ -29,11 +37,9 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   markdown: string;
   separatorLine?: number;
 } {
-  const lines = planMarkdown
-    .replace(/^\uFEFF/, "")
-    .trimEnd()
-    .split(/\r\n?|\n/);
-  const title = findPlanTitle(lines);
+  const source = planMarkdown.replace(/^\uFEFF/, "");
+  const lines = source.trimEnd().split(/\r\n?|\n/);
+  const title = findPlanTitle(source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
@@ -54,7 +60,7 @@ export function displayedPlanMarkdown(planMarkdown: string): {
     return { markdown: lines.slice(firstPreambleBlock.start).join("\n") };
   }
   const contentStart = start;
-  if (title) start = title.index + 1;
+  if (title) start = title.end + 1;
   while (lines[start]?.trim().length === 0) {
     start += 1;
   }

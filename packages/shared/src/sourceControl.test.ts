@@ -11,6 +11,8 @@ describe("isSshRemoteUrl", () => {
     "github-work:owner/repo.git",
     "gitserver:repo.git",
     "ssh.dev.azure.com:v3/Org/My Project/My Repo",
+    "buildbox:/srv//git/repo.git",
+    "buildbox:/srv/git/repo.git//",
   ])("reads %s as SSH", (remoteUrl) => {
     expect(isSshRemoteUrl(remoteUrl)).toBe(true);
   });

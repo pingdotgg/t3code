@@ -160,7 +160,13 @@ export function AndroidWorkspaceNavigation(props: {
           // The provider renders inside the root stack's layout, so the container's root state is
           // that stack's current state.
           const rootState = rootNavigationRef.getRootState();
-          if (root && rootState) {
+          // Between list tabs over Home alone the reset changes nothing, but its new state object
+          // still re-renders every screen that reads focus.
+          const alreadyHome =
+            tab !== "settings" &&
+            rootState?.routes.length === 1 &&
+            rootState.routes[0]?.name === "Home";
+          if (root && rootState && !alreadyHome) {
             navigation.dispatch({
               ...CommonActions.reset(
                 androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),

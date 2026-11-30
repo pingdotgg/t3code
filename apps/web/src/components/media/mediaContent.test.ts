@@ -18,7 +18,7 @@ it("copies a data URL image without fetching it", async () => {
 
 it("decodes percent-escaped bytes in a non-base64 data URL", async () => {
   const escaped = PNG_BYTES.map((byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
-  const src = `data:image/png,${escaped}`;
+  const src = `data:image/png;name="scan;base64;copy",${escaped}`;
 
   const png = await readMediaPng(src);
 

@@ -331,19 +331,12 @@ function ProjectScriptEditorForm({
     if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Tab") return;
+    const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
     // Leave bare Escape unhandled so it keeps dismissing the dialog.
-    if (
-      event.key === "Escape" &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey
-    ) {
-      return;
-    }
+    if (event.key === "Escape" && !hasModifier) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === "Backspace" || event.key === "Delete") {
+    if ((event.key === "Backspace" || event.key === "Delete") && !hasModifier) {
       setKeybinding("");
       return;
     }

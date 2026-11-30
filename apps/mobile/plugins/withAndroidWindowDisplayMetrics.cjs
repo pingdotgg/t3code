@@ -1,14 +1,35 @@
 const { withMainActivity } = require("expo/config-plugins");
 
-// React Native measures text with application-display density, which differs
-// from the activity on external displays. Expo constructs its root after
-// onCreate, resetting those metrics; ReactHost resets them on configuration
-// changes too. Rebind after both, before text is measured.
+// React Native converts touches and measures text at the display's density, which can differ
+// from the activity's: external displays, and One UI split screen (321 vs 420 dpi on a Galaxy
+// Z Fold). Expo's root constructor and ReactHost configuration changes reset it, so rebind
+// after both with the activity's density, which layout uses.
 const DISPLAY_METRICS_METHODS = `
   // Expo constructs the root view after onCreate; its constructor resets metrics.
   override fun setContentView(view: View?) {
     super.setContentView(view)
+    bindWindowDisplayMetrics()
+    // After a rotation, ReactRootView's global layout listener resets metrics to the
+    // display's. Pre-draw runs after every global layout listener in that traversal.
+    window.decorView.viewTreeObserver.addOnPreDrawListener {
+      if (DisplayMetricsHolder.getScreenDisplayMetrics().densityDpi != resources.displayMetrics.densityDpi) {
+        bindWindowDisplayMetrics()
+      }
+      true
+    }
+  }
+
+  private fun bindWindowDisplayMetrics() {
     DisplayMetricsHolder.initDisplayMetrics(this)
+    val activityMetrics = resources.displayMetrics
+    // Fabric measures text off the main thread; publish the corrected metrics whole.
+    DisplayMetricsHolder.setScreenDisplayMetrics(
+      DisplayMetrics().apply {
+        setTo(DisplayMetricsHolder.getScreenDisplayMetrics())
+        density = activityMetrics.density
+        densityDpi = activityMetrics.densityDpi
+      },
+    )
   }
 `;
 
@@ -41,10 +62,16 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
     if (nextConfig.modResults.language !== "kt") {
       throw new Error("withAndroidWindowDisplayMetrics: MainActivity must be Kotlin.");
     }
-    if (contents.includes("DisplayMetricsHolder.initDisplayMetrics(this)")) {
+    if (contents.includes("bindWindowDisplayMetrics()")) {
       return nextConfig;
     }
+    if (contents.includes("DisplayMetricsHolder.initDisplayMetrics(this)")) {
+      throw new Error(
+        "withAndroidWindowDisplayMetrics: MainActivity has an older version of this plugin's code; run expo prebuild with --clean.",
+      );
+    }
 
+    contents = addImport(contents, "import android.util.DisplayMetrics");
     contents = addImport(contents, "import android.view.View");
     contents = addImport(contents, "import com.facebook.react.uimanager.DisplayMetricsHolder");
     contents = insertAfter(
@@ -63,7 +90,7 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
         insertAfter(
           contents.slice(overrideStart),
           "super.onConfigurationChanged(newConfig)",
-          "\n    DisplayMetricsHolder.initDisplayMetrics(this)",
+          "\n    bindWindowDisplayMetrics()",
           "the super call in the onConfigurationChanged override",
         );
     } else {
@@ -74,7 +101,7 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
         `
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
-    DisplayMetricsHolder.initDisplayMetrics(this)
+    bindWindowDisplayMetrics()
   }
 `,
         "the MainActivity class declaration",

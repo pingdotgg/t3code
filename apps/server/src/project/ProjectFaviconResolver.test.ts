@@ -435,6 +435,23 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
       }),
     );
 
+    it.effect("resolves escaped apostrophes in single-quoted route metadata hrefs", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(
+          cwd,
+          "src/routes/__root.tsx",
+          String.raw`const links = [{ 'rel': 'icon', 'href': '/brand/it\'s.svg' }];`,
+        );
+        yield* writeTextFile(cwd, "public/brand/it's.svg", "<svg>brand</svg>");
+
+        expect(yield* resolver.resolvePath(cwd)).toBe(
+          (yield* Path.Path).join(cwd, "public", "brand", "it's.svg"),
+        );
+      }),
+    );
+
     it.effect("resolves quoted property names in route metadata", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;

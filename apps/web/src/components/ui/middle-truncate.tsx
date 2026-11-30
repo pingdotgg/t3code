@@ -161,5 +161,7 @@ export function splitForMiddleTruncate(
     }
     if (snapped > 0) cut = snapped;
   }
+  // Never start the tail on a combining mark cut off its base letter.
+  while (cut > 0 && /\p{M}/u.test(chars[cut]!)) cut -= 1;
   return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
 }

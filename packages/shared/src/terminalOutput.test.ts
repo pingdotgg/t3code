@@ -204,6 +204,25 @@ describe("appendTerminalOutput", () => {
     }
   });
 
+  it.each([
+    ["\u001b]8;;https://example.test\u009cvisible\u001b]8;;\u009c", "visible"],
+    ["\u009b31mRED\u009b0m", "\u001b[0;31mRED\u001b[0m"],
+    [
+      "\u001bPq\u009cOK\u009dhidden\u0007\u0090\u009c\u009e\u009c\u009f\u009c\u0098\u009cdone",
+      "OKdone",
+    ],
+    [`\u001b]0;${"a".repeat(100)}8;left\u009cright\u0007visible`, "rightvisible"],
+  ])("treats C1 introducers and ST like their ESC forms at every split: %j", (input, expected) => {
+    expect(normalizeTerminalOutput(input).text).toBe(expected);
+    for (let cut = 0; cut <= input.length; cut += 1) {
+      const state = feed([input.slice(0, cut)]);
+      const done = appendTerminalOutput(state, input.slice(cut));
+      expect(done.text).toBe(expected);
+      expect(done.pending).toBe("");
+      expect(feed([terminalOutputResumeText(state), input.slice(cut)]).text).toBe(expected);
+    }
+  });
+
   it("drops an escape sequence that never terminates and resumes after it", () => {
     expect(feed(["ok\u001b]", "x".repeat(200), "\nafter"]).text).toBe("ok\nafter");
     expect(feed(["ok\u001b]0;title\u001b", "\u001b[31mred"]).text).toBe(

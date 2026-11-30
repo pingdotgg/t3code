@@ -1279,3 +1279,42 @@ it.effect("a run interrupted right after it reserves the task does not block the
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "a worktree task saved before non-Git fallback runs at the root of a non-Git project",
+  () =>
+    Effect.gen(function* () {
+      const strategies = yield* Ref.make<Array<unknown>>([]);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(true),
+              launch: (input) =>
+                Ref.update(strategies, (all) => [...all, input.workspaceStrategy]).pipe(
+                  Effect.as({ threadId: ThreadId.make("thread:legacy"), resumed: false } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-11-16T00:00:00.000Z";
+      yield* insertRow(sql, { id: "task:legacy", next: null, enabled: 1, status: "never" }, now);
+      yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${'{"type":"worktree","baseRef":"main","startFromOrigin":true}'} WHERE task_id = ${"task:legacy"}`;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.runNow({ id: ScheduledTaskId.make("task:legacy") });
+        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

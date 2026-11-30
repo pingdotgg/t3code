@@ -34,6 +34,12 @@ export function resetCreditFailureText(
   );
 }
 
+/** One key per environment selection; JSON keeps an id containing a comma whole. */
+export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): string {
+  const sorted = [...environmentIds].sort();
+  return sorted.length === 0 ? "" : JSON.stringify(sorted);
+}
+
 const limitsRefreshAfter = new Map<EnvironmentId, number>();
 const limitsRefreshes = new Map<EnvironmentId, Promise<unknown>>();
 

@@ -158,4 +158,16 @@ describe("filePreviewName", () => {
   ])("titles %s with its decoded file name", (uri, name) => {
     expect(filePreviewName({ kind: "image", uri })).toBe(name);
   });
+
+  it.each(["favicon.ico", "scan.bmp", "page.tif", "page.tiff"])(
+    "keeps the extension of the %s image the files screen previews",
+    (name) => {
+      expect(filePreviewName({ kind: "image", name, uri: `file:///tmp/${name}` })).toBe(name);
+    },
+  );
+
+  it("still replaces the dots of a caption", () => {
+    const caption = { kind: "image", name: "Figure 1. Overview", uri: "https://x.test/a" } as const;
+    expect(filePreviewName(caption)).toBe("Figure 1_ Overview");
+  });
 });

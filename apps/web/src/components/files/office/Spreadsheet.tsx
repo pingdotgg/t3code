@@ -670,6 +670,7 @@ function SpreadsheetGrid(props: {
           selection.focus,
           settleMerges(selection, action.selection, layout.merges),
           layout.hidden,
+          layout.merges,
         ),
       );
       reveal();

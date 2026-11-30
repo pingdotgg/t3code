@@ -314,6 +314,10 @@ export function CustomModelEditor({
           event.stopPropagation();
           onCancel();
         }
+        if (event.key !== "Enter" || event.repeat) return;
+        if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text") return;
+        event.preventDefault();
+        handleSave();
       }}
     >
       <div className="flex flex-col gap-1">

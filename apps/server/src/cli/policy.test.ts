@@ -96,6 +96,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     }),
   );
 
+  it.effect(
+    "templates refuses a blank output directory instead of writing to the current folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-templates-blank-" });
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const previous = process.cwd();
+            process.chdir(cwd);
+            return previous;
+          }),
+          (previous) => Effect.sync(() => process.chdir(previous)),
+        );
+
+        for (const directory of ["", "   "]) {
+          const result = yield* Command.runWith(cli, { version: "0.0.0" })([
+            "policy",
+            "templates",
+            directory,
+          ]).pipe(Effect.provide(NetService.layer), Effect.result);
+          assert.strictEqual(result._tag, "Failure");
+        }
+        assert.deepStrictEqual(yield* fs.readDirectory(cwd), []);
+      }),
+  );
+
   it.effect("check reads a ~/ policy file from the home directory", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

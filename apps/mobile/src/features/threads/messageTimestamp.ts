@@ -1,17 +1,22 @@
 // Formatters pin the default zone when built, and Hermes keeps Date's local offset until a cold
 // start (react/react-native#59131), so formatting and day checks follow the zone Intl reports.
-function buildFormatters(timeZone: string) {
+function buildFormatters(timeZone: string, locale?: string, is24Hour?: boolean) {
   return {
     timeZone,
-    time: new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone }),
-    date: new Intl.DateTimeFormat(undefined, { month: "numeric", day: "numeric", timeZone }),
-    dateWithYear: new Intl.DateTimeFormat(undefined, {
+    time: new Intl.DateTimeFormat(locale, {
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone,
+      ...(is24Hour === undefined ? {} : { hourCycle: is24Hour ? "h23" : "h12" }),
+    }),
+    date: new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", timeZone }),
+    dateWithYear: new Intl.DateTimeFormat(locale, {
       month: "numeric",
       day: "numeric",
       year: "numeric",
       timeZone,
     }),
-    year: new Intl.DateTimeFormat(undefined, { year: "numeric", timeZone }),
+    year: new Intl.DateTimeFormat(locale, { year: "numeric", timeZone }),
   };
 }
 
@@ -32,12 +37,11 @@ function currentFormatters() {
 export function formatMessageTimestamp(
   input: string,
   nowMs: number = Date.now(),
-  timeFormatter?: Intl.DateTimeFormat,
+  f: ReturnType<typeof buildFormatters> = currentFormatters(),
 ): string {
   const timestamp = Date.parse(input);
   if (Number.isNaN(timestamp)) return "";
-  const f = currentFormatters();
-  const time = (timeFormatter ?? f.time).format(timestamp);
+  const time = f.time.format(timestamp);
   const dateWithYear = f.dateWithYear.format(timestamp);
   if (dateWithYear === f.dateWithYear.format(nowMs)) return time;
   const sameYear = f.year.format(timestamp) === f.year.format(nowMs);
@@ -46,20 +50,10 @@ export function formatMessageTimestamp(
 
 /** `is24Hour` overrides the locale's hour cycle with the system clock preference when known. */
 export function createMessageTimeFormatter(is24Hour: boolean | undefined, locale?: string) {
-  let cached: { timeZone: string; formatter: Intl.DateTimeFormat } | null = null;
+  let cached: ReturnType<typeof buildFormatters> | null = null;
   return (input: string, nowMs?: number): string => {
     const { timeZone } = currentFormatters();
-    if (cached?.timeZone !== timeZone) {
-      cached = {
-        timeZone,
-        formatter: new Intl.DateTimeFormat(locale, {
-          hour: "numeric",
-          minute: "2-digit",
-          timeZone,
-          ...(is24Hour === undefined ? {} : { hourCycle: is24Hour ? "h23" : "h12" }),
-        }),
-      };
-    }
-    return formatMessageTimestamp(input, nowMs, cached.formatter);
+    if (cached?.timeZone !== timeZone) cached = buildFormatters(timeZone, locale, is24Hour);
+    return formatMessageTimestamp(input, nowMs, cached);
   };
 }

@@ -120,6 +120,36 @@ it.each([
   },
 );
 
+it("lets a keybinding recorder record the dictation chord instead of starting dictation", async () => {
+  const speech = actions(true);
+  const recorded = vi.fn();
+  await using screen = await render(
+    <>
+      <Probe speech={speech} />
+      <input
+        aria-label="Keybinding"
+        data-keybinding-capture=""
+        onKeyDown={(event) => recorded(event.key)}
+      />
+    </>,
+  );
+  const recorder = screen.getByRole("textbox", { name: "Keybinding" }).element();
+  if (!(recorder instanceof HTMLElement)) throw new Error("expected the keybinding recorder");
+  recorder.focus();
+  const chord = new KeyboardEvent("keydown", {
+    key: "D",
+    code: "KeyD",
+    ctrlKey: !/Mac/i.test(navigator.platform),
+    metaKey: /Mac/i.test(navigator.platform),
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  expect(recorder.dispatchEvent(chord)).toBe(true);
+  expect(recorded).toHaveBeenCalledWith("D");
+  expect(speech.start).not.toHaveBeenCalled();
+});
+
 const escape = () =>
   new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true });
 

@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { isMacPlatform } from "~/lib/utils";
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -102,7 +103,7 @@ describe("project action editor dismissal", () => {
 });
 
 describe("project action editor keybinding capture", () => {
-  it("captures modified shortcuts, ignores IME composition, and lets bare Escape close", async () => {
+  it("captures modified shortcuts, clears on bare Backspace/Delete, ignores IME composition, and lets bare Escape close", async () => {
     setup();
     await using screen = await render(null);
     await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
@@ -112,6 +113,17 @@ describe("project action editor keybinding capture", () => {
     await expect.element(field).toHaveAttribute("data-keybinding-capture", "");
     await field.click();
     await expect.element(field).toHaveFocus();
+
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}{Backspace}{/${mod}}`);
+    await expect.element(field).toHaveValue("mod+backspace");
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(field).toHaveValue("");
+
+    await userEvent.keyboard("{Alt>}{Delete}{/Alt}");
+    await expect.element(field).toHaveValue("alt+delete");
+    await userEvent.keyboard("{Delete}");
+    await expect.element(field).toHaveValue("");
 
     await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
     await expect.element(field).toHaveValue("shift+esc");

@@ -184,6 +184,25 @@ describe("add project shared logic", () => {
     ).toBe("C:\\Users\\me\\ghq\\github.com\\owner\\repo");
   });
 
+  it("keeps a literal ? in an SCP parent folder when naming the clone folder", () => {
+    for (const url of [
+      "git@forge.example:team?lab/repo.git",
+      "forge.example:team?lab/repo.git",
+      "DOMAIN\\user@forge.example:team?lab/repo.git",
+    ]) {
+      expect(getCloneDirectoryPath(url, false)).toBe("repo");
+      expect(getCloneDirectoryPath(url, true)).toBe("repo");
+    }
+    for (const [url, path] of [
+      ["git@forge.example:team/what?.git", "forge.example/team/what"],
+      ["git@forge.example:team/what?.git/", "forge.example/team/what"],
+      ["forge.example:team/repo.git?ref=feature/main", "forge.example/team/repo"],
+    ] as const) {
+      expect(getCloneDirectoryPath(url, false)).toBe(path.split("/").at(-1));
+      expect(getCloneDirectoryPath(url, true)).toBe(path);
+    }
+  });
+
   it("keeps a numeric repository name that sits on a path", () => {
     expect(getCloneDirectoryName("https://github.com/acme/123.git")).toBe("123");
     expect(getCloneDirectoryName("https://github.com/acme/123")).toBe("123");

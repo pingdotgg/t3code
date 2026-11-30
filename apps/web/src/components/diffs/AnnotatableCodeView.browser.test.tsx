@@ -39,7 +39,10 @@ vi.mock("./StyledDiffCodeView", () => ({
             <mark>Line {props.selectedLines.range.start}</mark>
           ) : null}
           {item.annotations?.map((annotation) => (
-            <div key={`${annotation.side}:${annotation.lineNumber}`}>
+            <div
+              key={`${annotation.side}:${annotation.lineNumber}`}
+              data-annotation={`${annotation.side}:${annotation.lineNumber}`}
+            >
               {props.renderAnnotation?.(annotation, item.fileDiff, item)}
             </div>
           ))}
@@ -51,7 +54,8 @@ import { AnnotatableCodeView } from "./AnnotatableCodeView";
 import type { StyledDiffCodeView } from "./StyledDiffCodeView";
 
 const target = DraftId.make("diff-draft-test");
-const range: SelectedLineRange = { start: 1, end: 1, side: "additions" };
+const defaultRange: SelectedLineRange = { start: 1, end: 1, side: "additions" };
+let range: SelectedLineRange = defaultRange;
 let container: HTMLDivElement;
 
 function file(
@@ -59,9 +63,10 @@ function file(
   fileVersion = 1,
   type: FileDiffMetadata["type"] = "change",
   prevName?: string,
+  patchBody = "@@ -1 +1 @@\n-old\n+new\n",
 ) {
   const fileDiff = parsePatchFiles(
-    `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-old\n+new\n`,
+    `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n${patchBody}`,
     { cacheKeyPrefix: name },
   )[0]!.files[0]!;
   fileDiff.type = type;
@@ -122,9 +127,13 @@ function typeComment(text: string) {
   });
 }
 
-function setup(): Disposable {
-  const reset = () => useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
+  const reset = () => {
+    range = defaultRange;
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+  };
   reset();
+  range = nextRange;
   container = document.createElement("div");
   return { [Symbol.dispose]: reset };
 }
@@ -159,5 +168,33 @@ describe("diff comment drafts", () => {
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
+  });
+
+  it("anchors upward-dragged drafts and submitted comments below the bottom line", async () => {
+    using _drafts = setup({ start: 3, end: 1, side: "additions" });
+    const entry = file(
+      "upward.ts",
+      1,
+      "change",
+      undefined,
+      "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n",
+    );
+    await using _screen = await render(view([entry]), { container });
+    await click("Comment on upward.ts");
+    expect(container.querySelector("[data-annotation]")?.getAttribute("data-annotation")).toBe(
+      "additions:3",
+    );
+    await typeComment("Check lines 1-3");
+    await click("Comment");
+    expect(container.querySelector("[data-annotation]")?.getAttribute("data-annotation")).toBe(
+      "additions:3",
+    );
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
+      expect.objectContaining({
+        filePath: "upward.ts",
+        text: "Check lines 1-3",
+        selection: { start: 1, side: "additions", end: 3, endSide: "additions" },
+      }),
+    ]);
   });
 });

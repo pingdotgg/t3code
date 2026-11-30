@@ -14,7 +14,12 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits, resetCreditFailureText } from "./usage.ts";
+import {
+  environmentIdsKey,
+  refreshUsage,
+  refreshUsageLimits,
+  resetCreditFailureText,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -198,6 +203,12 @@ describe("manual usage refresh", () => {
     expect(reads).toBe(2);
     unmount();
   });
+});
+
+it("keeps an environment id containing a comma apart from two environments", () => {
+  expect(environmentIdsKey([EnvironmentId.make("a,b")])).not.toBe(
+    environmentIdsKey([EnvironmentId.make("b"), EnvironmentId.make("a")]),
+  );
 });
 
 describe("limits refresh cooldown", () => {

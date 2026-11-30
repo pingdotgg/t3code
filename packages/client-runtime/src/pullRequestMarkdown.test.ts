@@ -257,6 +257,52 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it.each([
+    ["list marker", "\t- ~~~", "   "],
+    ["no list marker", "\t~~~", ""],
+    ["complete example", "Intro\n\n\t- ~~~\n\t  https://example.com/a.mp4\n\t  ~~~", ""],
+    ["BOM before prose", "\uFEFFIntro\n\n\t- ~~~", "   "],
+    ["BOM before example", "\uFEFF\t~~~", ""],
+  ])("lifts a video after a tab-indented example with %s", (_, code, indent) => {
+    const segments = splitPullRequestBody(
+      `${code}\n\n${indent}https://example.com/demo.mp4`,
+      () => [],
+    );
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
+    expect(segments[0]).toMatchObject({ text: code });
+    expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
+  });
+
+  it.each([
+    ["ordered parent", "1. Step\n\t- ```sh\n\t  run\n\t  ```"],
+    ["bullet parent", "- List\n\t- ~~~\n\t  code\n\t  ~~~"],
+    ["blank after parent", "- List\n\n\t- ~~~\n\t  code\n\t  ~~~"],
+  ])("lifts a video after a real tab-indented nested list fence (%s)", (_, code) => {
+    const segments = splitPullRequestBody(`${code}\n\nhttps://example.com/demo.mp4`, () => []);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
+    expect(segments[0]).toMatchObject({ text: code });
+    expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
+  });
+
+  it("only lets a list starting at 1 open a fence inside prose", () => {
+    const splitSegments = (body: string) => splitPullRequestBody(body, () => []);
+    const body = "Intro\n2. ~~~\n   https://example.com/demo.mp4";
+    const segments = splitSegments(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
+    expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
+    for (const code of [
+      body.replace("2.", "1."),
+      body.replace("Intro\n", "Intro\n\n"),
+      body.replace("Intro", "# Intro"),
+      body.replace("Intro", "1. Item\ncontinuation"),
+      body.replace("Intro", "| Header |\n| --- |\n| Value |"),
+    ]) {
+      expect(splitSegments(code)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+      ]);
+    }
+  });
+
   it("does not let a different fence marker close an open fence", () => {
     const body = "```\n~~~\nhttps://example.com/demo.mp4\n```";
     expect(split(body)).toEqual([

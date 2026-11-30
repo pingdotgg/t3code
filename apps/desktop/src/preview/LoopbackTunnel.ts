@@ -37,6 +37,7 @@ const PROBE_TIMEOUT = "3 seconds";
 const MAX_FORWARD_CONNECTIONS = 64;
 const CONNECT_TIMEOUT = "10 seconds";
 const OWNER_LOOKUP_TIMEOUT = "5 seconds";
+const EPHEMERAL_BIND_ATTEMPTS = 8;
 
 const REPLY_SUCCEEDED = 0;
 const REPLY_FAILURE = 1;
@@ -575,12 +576,32 @@ const make = Effect.gen(function* () {
         return yield* new LoopbackTunnelSameMachineError({ environmentId, port: remotePort });
       }
       const scope = yield* Scope.fork(listenerScope);
-      const bind = (port: number) =>
-        NodeSocketServer.make({ port, host: "127.0.0.1" }).pipe(Scope.provide(scope));
-      const preferredPort = (yield* servedOverIpv6(remotePort)) ? 0 : remotePort;
-      const server = yield* bind(preferredPort).pipe(
+      const bind = (port: number, target: Scope.Scope = scope) =>
+        NodeSocketServer.make({ port, host: "127.0.0.1" }).pipe(Scope.provide(target));
+      // An ephemeral 127.0.0.1 port can be one an IPv6 server here already answers `localhost`
+      // on. Rejected binds stay open until one is kept so the kernel cannot hand them back.
+      // Only ::1 is probed: a dual-stack :: probe collides with this very 127.0.0.1 bind.
+      const bindEphemeral = Effect.gen(function* () {
+        const rejected = yield* Scope.fork(scope);
+        for (let attempt = 0; attempt < EPHEMERAL_BIND_ATTEMPTS; attempt++) {
+          const kept = yield* Scope.fork(scope);
+          const server = yield* bind(0, kept);
+          const port = (server.address as NetAddress.InetAddress).port;
+          if (yield* net.canListenOnHost(port, "::1")) {
+            yield* Scope.close(rejected, Exit.void);
+            return server;
+          }
+          yield* Scope.addFinalizer(rejected, Scope.close(kept, Exit.void));
+        }
+        return yield* new NetService.NetError({
+          message: "Every ephemeral port tried is already served over IPv6 here.",
+        });
+      });
+      const server = yield* (
+        (yield* servedOverIpv6(remotePort)) ? bindEphemeral : bind(remotePort)
+      ).pipe(
         // Taken here, or privileged: any free port still reaches the environment's.
-        Effect.catch(() => bind(0)),
+        Effect.catch(() => bindEphemeral),
         Effect.onError(() => Scope.close(scope, Exit.void)),
         Effect.mapError(
           (cause) => new LoopbackTunnelForwardError({ environmentId, port: remotePort, cause }),

@@ -32,7 +32,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
-- **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop).
+- **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
 - **Out of usage**: New threads start on the **Fallback model** (**Settings → Threads**) when the default model's account is out of usage. With several accounts of one provider, turn on **Switch to an account with usage left** there: a send, or a thread that hits a 5-hour or weekly limit while working, moves to the same model on another account with usage left (or another provider's default model when none has any). Only accounts listed under **Usage → Limits** are picked; one that just hit a limit is skipped until it resets. Pick the account in the model picker to move back.
 - **Reset credits**: Select an account to redeem banked Codex or Claude resets. T3 cannot redeem credits from a local Claude login stored in the macOS Keychain.
 - **Provider notes**:

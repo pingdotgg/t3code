@@ -445,6 +445,42 @@ describe("derived thread state through a streamed message", () => {
   });
 });
 
+it("blocks promoting a queued message when only the Stop marker arrives", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const running = {
+    ...v2Projection,
+    thread: { ...v2Projection.thread, activeProviderThreadId: "provider-thread" },
+    runs: [
+      { id: "active", ordinal: 1, status: "running", userMessageId: "first", activeAttemptId: "a" },
+      { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
+    ],
+    providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
+    providerSessions: [
+      {
+        id: "session",
+        status: "running",
+        capabilities: { turns: { supportsActiveSteering: true } },
+      },
+    ],
+    providerTurns: [{ runAttemptId: "a", status: "running" }],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const stateAtom = Atom.make(state(running));
+  const queue = createEnvironmentThreadDetailAtoms(() => stateAtom).queueWorkflowAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(queue);
+  expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(false);
+
+  const stop = {
+    runId: "active",
+    type: "run_interrupt_request",
+  } as unknown as OrchestrationV2TurnItem;
+  registry.set(stateAtom, state({ ...running, turnItems: [stop] }));
+  expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(true);
+  registry.dispose();
+});
+
 function replaceItem(projection: OrchestrationV2ThreadProjection, item: OrchestrationV2TurnItem) {
   return applyOrchestrationV2ProjectionEvent(projection, {
     id: EventId.make(`event-${item.id}`),

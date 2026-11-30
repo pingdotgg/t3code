@@ -87,6 +87,40 @@ it("keeps Try again inside a short panel when a failed guide has long diagnostic
   expect(write).toHaveBeenCalledOnce();
 });
 
+it("shows a failed guide read instead of the last running status", async () => {
+  const unavailable = "Pull request operation detail failed: GitLab CLI command failed.";
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: unavailable } as never,
+    data: {
+      guide: null,
+      run: { _tag: "Running", headSha: "head", startedAt: "2026-11-29T08:52:56.000Z" },
+      currentHeadSha: "head",
+    },
+    running: true,
+    canWrite: true,
+    write: async () => {},
+  });
+
+  await using screen = await render(
+    <PullRequestGuideTab
+      environmentId={EnvironmentId.make("environment")}
+      reference={reference}
+      title="Test pull request"
+      workspaceRoot="/workspace"
+      active
+      canComment={false}
+      rangeComments={false}
+      completionScope={null}
+      onAskAboutLines={null}
+      onAskAboutStop={null}
+      onFinishReview={null}
+      onOpenFile={() => {}}
+    />,
+  );
+
+  await expect.element(screen.getByText(unavailable)).toBeVisible();
+});
+
 const threeStopGuide: PullRequestReviewGuide = {
   headSha: "head",
   generatedAt: "2026-11-07T00:00:00.000Z",

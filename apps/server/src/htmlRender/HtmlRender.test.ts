@@ -62,11 +62,18 @@ describe("HtmlRender", () => {
       const htmlRender = yield* HtmlRender.HtmlRender;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
       const png = path.join(directory, "shot.png");
+      const ampersandPng = path.join(directory, "a&b.png");
+      const copyPng = path.join(directory, "a&copy.png");
+      const literalEntityPng = path.join(directory, "a&amp;b.png");
       const svg = path.join(directory, "logo.svg");
       const encodedPng = path.join(directory, "sh%6Ft.png");
       const literalPercent = path.join(directory, "100%25.png");
+      const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
       const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
+      yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
+      yield* fileSystem.writeFile(copyPng, PNG_BYTES);
+      yield* fileSystem.writeFile(literalEntityPng, PNG_BYTES);
       yield* fileSystem.writeFile(literalPercent, PNG_BYTES);
       yield* fileSystem.writeFileString(svg, "<svg/>");
       const kept = [
@@ -79,22 +86,30 @@ describe("HtmlRender", () => {
       const prepared = yield* htmlRender.prepare(
         [
           "<!doctype html><html><head><title>Shots</title></head><body>",
-          `${commented}<img src="${png}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${svg})"></div><div style="background:url(${svg}#mark)"></div>`,
+          `${commented}<img src="${path.join(directory, "sh&#111;t.png")}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${svg})"></div><div style="background:url(${svg}#mark)"></div>`,
+          `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
+          `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
+          `<style>.shot{background:url(${literalEntityPng})}</style>`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
-          `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}'];</script>`,
+          `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
           "</body></html>",
         ].join(""),
       );
 
       const pngUri = `data:image/png;base64,${Base64.encode(PNG_BYTES)}`;
+      const ampersandPngUri = `data:image/png;base64,${Base64.encode(ampersandPngBytes)}`;
       const svgUri = `data:image/svg+xml;base64,${Base64.encode("<svg/>")}`;
       expect(prepared).toContain(`${commented}<img src="${pngUri}"><img src="${pngUri}">`);
+      expect(prepared).toContain(`<img src="${ampersandPngUri}">`);
+      expect(prepared).toContain(`<img alt="literal ampersand" src="${pngUri}">`);
       expect(prepared).toContain(`<img src="${svgUri}#svgView(viewBox(0,0,64,64))">`);
       expect(prepared).toContain(`<!--><img src="${pngUri}"><!-- note --!><img src="${pngUri}">`);
       expect(prepared).toContain(`url(${svgUri})`);
       expect(prepared).toContain(`url(${svgUri}#mark)`);
-      expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}']`);
+      expect(prepared).toContain(`<div style="background:url(${ampersandPngUri})"></div>`);
+      expect(prepared).toContain(`<style>.shot{background:url(${pngUri})}</style>`);
+      expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
       expect(prepared).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));

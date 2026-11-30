@@ -308,7 +308,8 @@ export const DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS: SpeechTranscriptionOptions = 
   speechRemoveFillerWords: true,
   speechSilenceFiltering: true,
 };
-export const SPEECH_MAX_OPTIONS_BYTES = 128_000;
+// Fits the largest valid options in a stream start frame, with every spelling JSON-escaped.
+export const SPEECH_MAX_OPTIONS_BYTES = 300_000;
 
 export const SpeechPostProcessingOptions = Schema.Struct({
   speechCustomWords: SpeechCustomWords,

@@ -141,6 +141,22 @@ it("keeps the commit scope of a PR diff permalink", () => {
   expect(pullRequestLinkCommit(`${gitlab}?commit_id=${sha}`)).toBeNull();
 });
 
+it("opens a SHA-256 commit named by a PR link", () => {
+  const sha = "a".repeat(64);
+  const commit = `${forgejo}/commits/${sha}`;
+  const digest = "fe0ea98c799ff6bd74b212310873eb13adb520aa";
+  expect(parsePullRequestAnchor(commit)).toEqual({ kind: "code" });
+  expect(pullRequestLinkCommit(commit)).toBe(sha);
+  expect(parsePullRequestAnchor(`${commit}#diff-${digest}R5`)).toEqual({
+    kind: "diff",
+    digest,
+    range: { start: 5, side: "right", end: 5, endSide: "right" },
+  });
+  expect(pullRequestLinkCommit(`${commit}#diff-${digest}R5`)).toBe(sha);
+  expect(parsePullRequestAnchor(`${forgejo}/commits/${"a".repeat(50)}`)).toBeNull();
+  expect(pullRequestLinkCommit(`${forgejo}/commits/${"a".repeat(50)}`)).toBeNull();
+});
+
 it("reads GitLab file and line anchors, letting a removed old line win", () => {
   const digest = "c".repeat(40);
   const diff = (range: object | null, at = digest) => ({ kind: "diff", digest: at, range });

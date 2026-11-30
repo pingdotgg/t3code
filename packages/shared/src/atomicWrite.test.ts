@@ -154,6 +154,29 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
+  it.effect.each(HostProcess.Platform.defaultValue() === "linux" ? [true, false] : [])(
+    "follows directory symlinks before '..' in a link target (destination exists: %s)",
+    (destinationExists) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+        const nested = path.join(root, "actual", "nested");
+        const link = path.join(root, "settings-link");
+        yield* fs.makeDirectory(nested, { recursive: true });
+        yield* fs.symlink("actual/nested", path.join(root, "alias"));
+        yield* fs.symlink("alias/../settings.json", link);
+        if (destinationExists) {
+          yield* fs.writeFileString(path.join(root, "actual", "settings.json"), "before");
+        }
+
+        yield* writeFileStringAtomically({ filePath: link, contents: "after" });
+
+        assert.strictEqual(yield* fs.readFileString(link), "after");
+        assert.isFalse(yield* fs.exists(path.join(root, "settings.json")));
+      }),
+  );
+
   it.effect("does not replace a newer save that landed while the lock was held", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

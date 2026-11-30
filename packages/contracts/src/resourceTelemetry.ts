@@ -20,6 +20,22 @@ export const HostPressureAgent = Schema.Struct({
 });
 export type HostPressureAgent = typeof HostPressureAgent.Type;
 
+export const HOST_PRESSURE_KINDS = ["memory", "disk", "cpu", "io"] as const;
+export const HostPressureKind = Schema.Literals(HOST_PRESSURE_KINDS);
+export type HostPressureKind = typeof HostPressureKind.Type;
+
+/**
+ * When each severe kind became severe, in server epoch milliseconds. A new time means a new
+ * episode, so a client's "hide until it clears" ends when the problem does.
+ */
+export const HostPressureSevereSince = Schema.Struct({
+  memory: Schema.optionalKey(NonNegativeInt),
+  disk: Schema.optionalKey(NonNegativeInt),
+  cpu: Schema.optionalKey(NonNegativeInt),
+  io: Schema.optionalKey(NonNegativeInt),
+});
+export type HostPressureSevereSince = typeof HostPressureSevereSince.Type;
+
 /** Whether work on the machine is stalling, by cause. Busy is not stalling. */
 export const HostPressure = Schema.Struct({
   memory: HostPressureLevel,
@@ -33,6 +49,8 @@ export const HostPressure = Schema.Struct({
   diskFreeBytes: Schema.NullOr(NonNegativeInt),
   /** The largest agents by the resource under pressure; empty while memory and CPU are calm. */
   heaviestAgents: Schema.Array(HostPressureAgent),
+  /** Older servers omit it. */
+  severeSince: Schema.optionalKey(HostPressureSevereSince),
 });
 export type HostPressure = typeof HostPressure.Type;
 
@@ -53,11 +71,9 @@ export function worstHostPressureLevel(pressure: HostPressure): HostPressureLeve
   );
 }
 
-export type HostPressureKind = "memory" | "disk" | "cpu" | "io";
-
 /** Most actionable first: memory and disk failures end turns, overload only slows them. */
 export function severeHostPressureKinds(pressure: HostPressure): ReadonlyArray<HostPressureKind> {
-  return (["memory", "disk", "cpu", "io"] as const).filter((kind) => pressure[kind] === "severe");
+  return HOST_PRESSURE_KINDS.filter((kind) => pressure[kind] === "severe");
 }
 
 /** What `heaviestAgents` is ranked by: the more pressured of memory and CPU, memory on a tie. */

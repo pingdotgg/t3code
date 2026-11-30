@@ -94,6 +94,7 @@ vi.mock("../../state/threads", async () => {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
               messages: [],
+              turnItems: [],
               providerThreads: [],
               providerSessions: [
                 {

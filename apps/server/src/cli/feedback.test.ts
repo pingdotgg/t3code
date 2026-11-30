@@ -208,6 +208,21 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
         sent: true,
       },
     ]);
+
+    const before = (yield* TestConsole.logLines).length;
+    const list = Command.runWith(feedbackCommand, { version: "0.0.0" });
+    const traceDb = new NodeSqlite.DatabaseSync(dbPath);
+    const setTrace = traceDb.prepare("UPDATE agent_feedback SET trace = ? WHERE id = 'r1'");
+    for (const next of [trace, { ...trace, turns: 2 }]) {
+      setTrace.run(JSON.stringify(next));
+      yield* list(["list", "--base-dir", baseDir]);
+    }
+    traceDb.close();
+    const lines = (yield* TestConsole.logLines).slice(before).map(String);
+    expect(lines.filter((line) => line.startsWith("  trace: "))).toEqual([
+      "  trace: outline of 1 turn (1 entry), text of 0",
+      "  trace: outline of 2 turns (1 entry), text of 0",
+    ]);
   }).pipe(
     Effect.scoped,
     Effect.provide(

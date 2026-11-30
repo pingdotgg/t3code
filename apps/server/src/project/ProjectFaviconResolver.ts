@@ -93,7 +93,8 @@ const ICON_REL_RE = new RegExp(
   String.raw`(?:^|[\s,{]|\*\/)(?:"rel"|'rel'|rel)\s*:\s*${ICON_REL_VALUE}`,
   "i",
 );
-const ICON_HREF_RE = /(?:^|[\s,{]|\*\/)(?:"href"|'href'|href)\s*:\s*(?:"([^"?#]+)|'([^'?#]+))/i;
+const ICON_HREF_RE =
+  /(?:^|[\s,{]|\*\/)(?:"href"|'href'|href)\s*:\s*(["'])((?:\\[^?#]|(?!\1)[^\\?#])+)/i;
 // https://html.spec.whatwg.org/multipage/parsing.html#numeric-character-reference-end-state
 const HTML_C1_REPLACEMENTS: Readonly<Partial<Record<number, number>>> = {
   0x80: 0x20ac,
@@ -162,7 +163,7 @@ export class ProjectFaviconResolver extends Context.Service<
   }
 >()("t3/project/ProjectFaviconResolver") {}
 
-function decodeHtmlAttribute(value: string, html: boolean): string {
+export function decodeHtmlAttribute(value: string, html: boolean): string {
   return value.replace(
     /&(?:([a-z][a-z\d]*)([;=]?)|#(?:(\d+)|x([a-f\d]+));?)/gi,
     (reference, name?: string, terminator?: string, decimal?: string, hex?: string) => {
@@ -212,9 +213,12 @@ function* extractIconHrefs(source: string, html: boolean): Generator<string> {
   }
   for (const run of source.split("}")) {
     if (!ICON_REL_RE.test(run)) continue;
-    const hrefMatch = run.match(ICON_HREF_RE);
-    const href = hrefMatch?.[1] ?? hrefMatch?.[2];
-    if (href) yield href;
+    const [, quote, href] = run.match(ICON_HREF_RE) ?? [];
+    if (href) {
+      yield href.replace(/\\([\s\S])/g, (escape, character: string) =>
+        character === quote ? character : escape,
+      );
+    }
   }
 }
 

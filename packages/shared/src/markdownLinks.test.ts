@@ -277,6 +277,8 @@ describe("extractMarkdownLinkHrefs", () => {
     ["See [the [docs] guide](docs/guide.md) and [[1]](src/a.ts)", ["docs/guide.md", "src/a.ts"]],
     ["[a [b](x) [c \\[d](y) [e\\]](z)", ["x", "y", "z"]],
     ["[a [b]\n\nc](src/a.ts) [outer [inner]()](src/b.ts)", []],
+    ["[literal](\n\n./old/a.ts)\n\n[actual](./new/a.ts)", ["./new/a.ts"]],
+    ["[a]( \n \n<./old/a.ts>) [b](\n./new/a.ts)", ["./new/a.ts"]],
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
@@ -381,6 +383,21 @@ describe("extractMarkdownLinkHrefs", () => {
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
+
+  it.each([
+    [
+      "[left](./left\u00a0folder/a.ts) and [right](./right/a.ts)",
+      ["./left\u00a0folder/a.ts", "./right/a.ts"],
+    ],
+    ["[a](./a.ts\f) [b](./b.ts\v) [c](ok)", ["ok"]],
+    [
+      "[left](./left/a.ts\u00a0) and [right](./right/a.ts\u00a0)",
+      ["./left/a.ts\u00a0", "./right/a.ts\u00a0"],
+    ],
+    ["[x](./a\0b.ts)", ["./a\0b.ts"]],
+  ])("ends bare destinations only at ASCII whitespace in %j", (markdown, hrefs) => {
+    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+  });
 });
 
 describe("resolveMarkdownFileLinkTarget", () => {
@@ -403,6 +420,11 @@ describe("resolveMarkdownFileLinkTarget", () => {
 
   it("keeps a backslash in a relative link that already names a file", () => {
     expect(resolveMarkdownFileLinkTarget("./foo%5Cbar.ts", "/repo")).toBe("/repo/foo\\bar.ts");
+  });
+
+  it("keeps a final nonbreaking space in the path, before a line anchor too", () => {
+    expect(resolveMarkdownFileLinkTarget("./a.ts\u00a0", "/repo")).toBe("/repo/a.ts\u00a0");
+    expect(resolveMarkdownFileLinkTarget("./a.ts\u00a0#L3", "/repo")).toBe("/repo/a.ts\u00a0:3");
   });
 
   it("does not treat filename line references as external schemes", () => {

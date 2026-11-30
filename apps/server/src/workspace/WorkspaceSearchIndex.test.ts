@@ -606,6 +606,104 @@ it.live("answers content searches with git grep while a slow content index build
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+// Git stops at 100 lines per file, so lines that only contain the word must not use them up.
+it.live.each(["needle", "wörld"])(
+  "finds the whole word %s past many longer words in one file while the content index builds",
+  (word) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-warmup-word-" });
+      yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "a.ts"),
+        `${Array.from({ length: 150 }, (_, index) => `const ${word}Suffix${index} = 1;`).join("\n")}\n${word}();\n`,
+      );
+      const grep = vi.fn();
+      vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+        ok: true,
+        value: {
+          destroy: vi.fn(),
+          waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: false })),
+          getScanProgressAsync: async () => ({
+            ok: true as const,
+            value: { isScanning: true, isWarmupComplete: false },
+          }),
+          watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+          grepAsync: grep,
+        } as unknown as FileFinder,
+      });
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const result = yield* searchIndex.searchContents({
+        query: word,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: true,
+        useRegex: false,
+      });
+
+      expect(result.matches).toEqual([
+        {
+          path: "a.ts",
+          lineNumber: 151,
+          lineContent: `${word}();`,
+          matchRanges: [{ start: 0, end: word.length }],
+        },
+      ]);
+      expect(grep).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+// Git grep's standard excludes skip every Git-ignored file, so a folder a `.ignore` re-includes needs its own pass.
+it.live("content search while indexing finds files a .ignore re-includes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-reinclude-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "notes/\nbuild/\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!notes/\nnotes/*.txt\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "notes"));
+    yield* fileSystem.writeFileString(path.join(cwd, "notes", "standup.md"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "notes", "skip.txt"), "needle\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "build"));
+    yield* fileSystem.writeFileString(path.join(cwd, "build", "out.js"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "top.ts"), "needle\n");
+    const grep = vi.fn();
+    vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+      ok: true,
+      value: {
+        destroy: vi.fn(),
+        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: false })),
+        getScanProgressAsync: async () => ({
+          ok: true as const,
+          value: { isScanning: true, isWarmupComplete: false },
+        }),
+        watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+        grepAsync: grep,
+      } as unknown as FileFinder,
+    });
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const result = yield* searchIndex.searchContents({
+      query: "needle",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+
+    expect(result.matches.map((match) => match.path).toSorted()).toEqual([
+      "notes/standup.md",
+      "top.ts",
+    ]);
+    expect(grep).not.toHaveBeenCalled();
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 function fakeSymlinkFinder(
   directories: ReadonlyArray<string>,
   options: {
@@ -947,6 +1045,20 @@ it.live.each([
   // Plain search folds ASCII case only: `ſ` is not an `s`, and the Kelvin sign is not a `k`.
   { query: "s", caseSensitive: false, expected: ["fold.txt:2:0-1"] },
   { query: "k", caseSensitive: false, expected: ["fold.txt:4:0-1"] },
+  // fff stops at 100 lines per file, so the 150 lines of a longer word must not use them up.
+  {
+    query: "wörld",
+    caseSensitive: true,
+    expected: ["unicode.txt:151:0-5", "unicode.txt:152:7-12", "unicode.txt:156:1-6"],
+  },
+  // Only the ASCII letters fold, as in plain search: `WÖRLD` is not found.
+  {
+    query: "WÖRLD",
+    caseSensitive: false,
+    expected: ["unicode.txt:151:0-5", "unicode.txt:152:0-5,7-12", "unicode.txt:156:1-6"],
+  },
+  // `²` is a word character here but not for a Rust `\b`, and a byte that is not UTF-8 ends a word.
+  { query: "²", caseSensitive: true, expected: ["unicode.txt:155:0-1"] },
 ])("matches whole words in a real workspace for $query", ({ query, caseSensitive, expected }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -958,6 +1070,15 @@ it.live.each([
     );
     yield* fileSystem.writeFileString(path.join(cwd, "notes.md"), "needle *.ts\n");
     yield* fileSystem.writeFileString(path.join(cwd, "fold.txt"), "\u017f\ns\n\u212a\nk\n");
+    yield* fileSystem.writeFile(
+      path.join(cwd, "unicode.txt"),
+      Buffer.concat([
+        Buffer.from(`${"wörldé\n".repeat(150)}wörld\nWöRLD “wörld”\nWÖRLD\nwörld²\n²`),
+        Buffer.of(0xff, 0x0a, 0xff),
+        Buffer.from("wörld"),
+        Buffer.of(0xe2, 0x82, 0x0a),
+      ]),
+    );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const result = yield* searchIndex.searchContents({

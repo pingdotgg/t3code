@@ -240,7 +240,7 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
                 return {
                   beforeBytes: 12.8 * 1024 ** 3,
                   afterBytes: 12.8 * 1024 ** 3,
-                  deletedEventCount: 0,
+                  deletedEventCount: 1,
                   deletedReceiptCount: 0,
                 };
               }),
@@ -272,5 +272,6 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
       ["0:00", "1:05", "12:46", "12:47"],
       "each compaction step must print one line with the elapsed time as it starts",
     );
+    assert.include(output, "Done in 12:48: 12.80 GiB -> 12.80 GiB, 1 superseded event removed.");
   }).pipe(Effect.provide(layerHost)),
 );

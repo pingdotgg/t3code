@@ -43,6 +43,16 @@ describe("remarkNormalizeListItemIndentation", () => {
     expect(html).toContain(expected);
   });
 
+  it.each(["\u2028", "\u2029"])(
+    "preserves tabs after Unicode separators in inline code: %j",
+    (separator) => {
+      const code = `before${separator}\tafter`;
+      expect(renderMarkdown(`-       \`${code}\``)).toBe(
+        `<ul>\n<li><code>${code}</code></li>\n</ul>`,
+      );
+    },
+  );
+
   it("renders a leading directive in over-indented list content", () => {
     expect(renderMarkdown('-       :codex-file-citation{path="src/a.ts"}')).toBe(
       '<ul>\n<li><a href="src/a.ts">a.ts</a></li>\n</ul>',
