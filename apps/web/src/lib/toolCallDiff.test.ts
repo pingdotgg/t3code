@@ -194,6 +194,46 @@ describe("toolCallDiff", () => {
     expect(paths(windows)).toEqual(["src\\a.ts"]);
   });
 
+  it("preserves a multi-file patch whose first change is an empty file", () => {
+    const diffStr = [
+      'diff --git "a/empty.ts" "b/empty.ts"',
+      "--- /dev/null",
+      '+++ "b/empty.ts"',
+      'diff --git "a/c.ts" "b/c.ts"',
+      '--- "a/c.ts"',
+      '+++ "b/c.ts"',
+      "@@ -1 +1 @@",
+      "-before",
+      "+after",
+      'diff --git "a/gone.ts" "b/gone.ts"',
+      '--- "a/gone.ts"',
+      "+++ /dev/null",
+      "",
+    ].join("\n");
+    const { patch } = toolCallDiff({
+      fileName: "empty.ts",
+      diffStr,
+      changes: [
+        { operation: "add", path: "empty.ts" },
+        { operation: "update", path: "c.ts" },
+        { operation: "delete", path: "gone.ts" },
+      ],
+    });
+    expect(patch).toBe(diffStr);
+  });
+
+  it("wraps one added file whose content repeats its own hunk-less header", () => {
+    const diffStr = ["diff --git a/a.patch b/a.patch", "diff --git a/a.patch b/a.patch", ""].join(
+      "\n",
+    );
+    const { patch } = toolCallDiff({
+      fileName: "a.patch",
+      diffStr,
+      changes: [{ operation: "add", path: "a.patch" }],
+    });
+    expect(patch).toContain("@@ -0,0 +1,2 @@\n+diff --git a/a.patch b/a.patch\n");
+  });
+
   it("preserves complete patches and unsupported provider output", () => {
     for (const operation of ["add", "delete"]) {
       const diffStr = [
