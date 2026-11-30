@@ -39,6 +39,33 @@ describe("terminal snapshot replay after an omitted DCS", () => {
   });
 });
 
+describe("terminal snapshot replay after a clipped CSI", () => {
+  it("keeps line breaks the terminal executed inside the CSI", () => {
+    const state = terminalSequenceStateAfter(0, "\u001b[3");
+    expect(skipTerminalSnapshotContinuation(state, "\r\n1mREADY")).toEqual({
+      state: 0,
+      data: "\r\nREADY",
+    });
+    expect(skipTerminalSnapshotContinuation(state, "\r\n1\u001b[mREADY")).toEqual({
+      state: 0,
+      data: "\r\n\u001b[mREADY",
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n1mREADY", 9)).toEqual({
+      history: "\r\nREADY",
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n1234567", 9)).toEqual({
+      history: "\r\n",
+      historySequenceState: state,
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n\u001b[31", 6)).toEqual({
+      history: "\r\n\u001b[31",
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n\u001b[3\r\n1", 8)).toEqual({
+      history: "\r\n\u001b[3\r\n1",
+    });
+  });
+});
+
 function decodeSync<S extends Schema.Top>(schema: S, input: unknown): Schema.Schema.Type<S> {
   return Schema.decodeUnknownSync(schema as never)(input) as Schema.Schema.Type<S>;
 }
