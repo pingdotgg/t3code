@@ -114,7 +114,7 @@ export function toolCallDiff(
   const recordedPatch =
     !diff.text?.trim() &&
     !truncated &&
-    item.status !== "failed" &&
+    item.status === "completed" &&
     (item.changes?.length ?? 0) <= 1 &&
     before.text !== undefined &&
     after.text !== undefined &&

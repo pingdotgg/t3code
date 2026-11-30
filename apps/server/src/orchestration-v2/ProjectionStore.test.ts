@@ -4079,7 +4079,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         type: "command_execution" as const,
         id: TurnItemId.make("item:command-notice:first"),
         ordinal: 1,
-        input: command,
+        input: `\u00a0\t\n${command}\t`,
       };
       const itemId = TurnItemId.make("item:command-notice:notice");
       yield* save(first);
@@ -4087,7 +4087,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ...base,
         type: "notification",
         id: itemId,
-        ordinal: 3,
+        ordinal: 4,
         source: { kind: "command" },
         outcome: "completed",
         summary: `Command "${prefix}…" finished`,
@@ -4099,6 +4099,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ...first,
         id: TurnItemId.make("item:command-notice:second"),
         ordinal: 2,
+        input: command,
+      });
+      const repeated = yield* store.getTurnItem({ threadId, itemId });
+      assert.strictEqual(repeated?.type === "notification" ? repeated.detail : undefined, command);
+
+      yield* save({
+        ...first,
+        id: TurnItemId.make("item:command-notice:third"),
+        ordinal: 3,
         input: `${prefix} second'`,
       });
       const ambiguous = yield* store.getTurnItem({ threadId, itemId });

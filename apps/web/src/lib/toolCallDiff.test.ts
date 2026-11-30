@@ -93,16 +93,16 @@ describe("toolCallDiff", () => {
         },
       ]);
     }
-    expect(
-      toolCallDiff({ fileName: "a.ts", oldStr: "before", newStr: "", status: "failed" }),
-    ).toEqual({
-      patch: undefined,
-      content: [
-        { label: "Recorded content before", text: "before" },
-        { label: "Recorded content after", text: "" },
-      ],
-      truncated: false,
-    });
+    for (const status of ["running", "cancelled", "failed"] as const) {
+      expect(toolCallDiff({ fileName: "a.ts", oldStr: "before", newStr: "", status })).toEqual({
+        patch: undefined,
+        content: [
+          { label: "Recorded content before", text: "before" },
+          { label: "Recorded content after", text: "" },
+        ],
+        truncated: false,
+      });
+    }
     expect(toolCallDiff({ fileName: "a.ts", newStr: "after" }).content).toEqual([
       { label: "Recorded content after", text: "after" },
     ]);

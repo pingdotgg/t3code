@@ -6959,12 +6959,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (prefix === undefined) return Effect.succeed(item);
           // The legacy notice has no command ID. A unique prefix within the same run is enough.
           return sql<{ command: string }>`
-            SELECT DISTINCT trim(json_extract(payload_json, '$.input')) AS command
+            SELECT DISTINCT trim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}) AS command
             FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${threadId} AND run_id = ${item.runId}
               AND ordinal < ${item.ordinal} AND type = 'command_execution'
               AND provider_thread_id IS ${item.providerThreadId}
-              AND substr(ltrim(json_extract(payload_json, '$.input')), 1, length(${prefix})) = ${prefix}
+              AND substr(ltrim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}), 1, length(${prefix})) = ${prefix}
             LIMIT 2
           `.pipe(
             Effect.map((commands) =>
