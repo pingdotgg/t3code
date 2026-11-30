@@ -19,7 +19,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { expect } from "vite-plus/test";
 
 import { checkTriggers, daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
@@ -2231,7 +2230,7 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
         yield* TestClock.adjust("20 minutes");
         online = true;
         yield* workflows.sweep;
-        expect(workerStatus).toBe("stopped");
+        assert.equal(workerStatus, "stopped");
         yield* workflows.sweep;
         assert.equal(deliveredStops, 1);
         assert.equal(
