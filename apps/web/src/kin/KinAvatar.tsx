@@ -1,5 +1,9 @@
 import { Blobatar } from "@blobatar/react";
-import { kinInitials, kinInitialsTone } from "@t3tools/client-runtime/kin/kinFaces";
+import {
+  kinInitials,
+  kinInitialsFontSize,
+  kinInitialsTone,
+} from "@t3tools/client-runtime/kin/kinFaces";
 import type { KinAvatarView } from "@t3tools/client-runtime/kin/kinScreenState";
 
 import { KinAgentFace, type KinFace } from "./KinAgentFace";
@@ -60,6 +64,7 @@ export function KinInitials(props: {
   readonly size: number;
 }) {
   const { size } = props;
+  const letters = props.name === undefined ? null : kinInitials(props.name);
   return (
     <span
       data-kin-initials=""
@@ -67,11 +72,11 @@ export function KinInitials(props: {
       style={{
         width: size,
         height: size,
-        fontSize: Math.max(7, Math.round(size * 0.4)),
+        fontSize: kinInitialsFontSize(letters ?? "", size),
         backgroundColor: kinInitialsTone(props.seed),
       }}
     >
-      {props.name === undefined ? null : kinInitials(props.name)}
+      {letters}
     </span>
   );
 }

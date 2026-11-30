@@ -14,6 +14,7 @@ import {
   kinFaceBeat,
   kinEndedTurns,
   kinInitials,
+  kinInitialsFontSize,
   kinInitialsTone,
   kinLastTurnFailed,
   kinLiveFaces,
@@ -36,6 +37,18 @@ describe("kinInitials", () => {
     [null, "?"],
   ])("%j reads %j", (name, expected) => {
     expect(kinInitials(name)).toBe(expected);
+  });
+
+  it("gives a single glyph more room than two letters in the same circle", () => {
+    expect(kinInitialsFontSize("ZS", 16)).toBe(7);
+    expect(kinInitialsFontSize("山", 16)).toBeGreaterThan(kinInitialsFontSize("ZS", 16));
+    expect(kinInitialsFontSize("M", 24)).toBeGreaterThan(kinInitialsFontSize("MC", 24));
+    // A glyph with a combining mark, or an emoji, is still one glyph.
+    expect(kinInitialsFontSize("É", 24)).toBe(kinInitialsFontSize("M", 24));
+    expect(kinInitialsFontSize("🦊", 24)).toBe(kinInitialsFontSize("M", 24));
+    // Never larger than the circle can hold.
+    for (const size of [16, 18, 24, 28, 40, 96])
+      expect(kinInitialsFontSize("山", size)).toBeLessThanOrEqual(size * 0.6);
   });
 });
 

@@ -1,5 +1,9 @@
 import { Blobatar } from "@blobatar/react-native";
-import { kinInitials, kinInitialsTone } from "@t3tools/client-runtime/kin/kinFaces";
+import {
+  kinInitials,
+  kinInitialsFontSize,
+  kinInitialsTone,
+} from "@t3tools/client-runtime/kin/kinFaces";
 import { kinPersonSeed } from "@t3tools/client-runtime/kin/kinProfiles";
 import type { KinAvatarView } from "@t3tools/client-runtime/kin/kinScreenState";
 import { Image } from "expo-image";
@@ -60,6 +64,7 @@ function KinPersonAvatar(props: { readonly avatar: KinAvatarView; readonly size:
     );
   // Until the org's profiles load, a person with no name on the row is their colour alone.
   const name = profile?.displayName ?? props.avatar.name;
+  const letters = name === undefined ? null : kinInitials(name);
   return (
     <View
       className="items-center justify-center"
@@ -70,14 +75,14 @@ function KinPersonAvatar(props: { readonly avatar: KinAvatarView; readonly size:
         backgroundColor: kinInitialsTone(props.avatar.seed),
       }}
     >
-      {name === undefined ? null : (
+      {letters === null ? null : (
         <Text
           allowFontScaling={false}
           numberOfLines={1}
           className="font-t3-bold text-white"
-          style={{ fontSize: Math.max(7, Math.round(size * 0.4)), lineHeight: size }}
+          style={{ fontSize: kinInitialsFontSize(letters, size), lineHeight: size }}
         >
-          {kinInitials(name)}
+          {letters}
         </Text>
       )}
     </View>

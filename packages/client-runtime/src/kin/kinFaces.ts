@@ -31,6 +31,15 @@ export function kinInitials(name: string | null | undefined): string {
 }
 
 /**
+ * The letters' size in a circle of `size`: two letters take 40% of it, one glyph (a single
+ * initial, a Han or Hangul character) half, so it doesn't sit cramped in the middle.
+ */
+export function kinInitialsFontSize(initials: string, size: number): number {
+  const single = /^\P{M}\p{M}*$/u.test(initials);
+  return single ? Math.max(8, Math.round(size * 0.5)) : Math.max(7, Math.round(size * 0.4));
+}
+
+/**
  * The fills an initials circle takes, white letters on each. All clear 4.5:1 against white, so
  * the letters read the same on a light or a dark page.
  */
