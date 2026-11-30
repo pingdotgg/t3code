@@ -495,13 +495,6 @@ export interface PlaceRow {
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS workflow_opened_run_receipts (
-      workflow TEXT NOT NULL,
-      idempotency_key TEXT NOT NULL,
-      PRIMARY KEY (workflow, idempotency_key)
-    ) WITHOUT ROWID
-  `.pipe(Effect.orDie);
   const changes = yield* PubSub.unbounded<string>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
