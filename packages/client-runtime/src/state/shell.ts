@@ -439,15 +439,18 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       );
       if (authoritative) receivedAuthoritativeSnapshot = true;
       const generation = authoritative ? ++lastShellGeneration : next.generation;
-      const rewound =
-        authoritative &&
-        Option.isSome(next.snapshot) &&
-        nextSnapshot.snapshotSequence <= next.snapshot.value.snapshotSequence;
       // An early HTTP load may publish before a socket claims it. In that case the
       // synchronization marker identifies the replacement session once it catches up.
       const bootstrap =
         (fromHttp && session === undefined) ||
         ((waiting || fromHttp) && session !== next.commandHistory?.synchronizedSession);
+      const previousSequence = Option.getOrUndefined(next.snapshot)?.snapshotSequence;
+      // A refresh at the held cursor on the synchronized socket may predate its pending receipts.
+      const rewound =
+        authoritative &&
+        previousSequence !== undefined &&
+        (nextSnapshot.snapshotSequence < previousSequence ||
+          (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
       next = {
         ...next,
         ...(rewound
