@@ -234,6 +234,17 @@ describe("resolveSidebarThreadStatus", () => {
 
   const idle = { hasPendingApprovals: false, hasPendingUserInput: false, runtime: null };
 
+  it.each(["preparing", "working", "waiting"] as const)(
+    "shows remote activity as %s when the parent has no active run",
+    (remoteActivityStatus) => {
+      const thread = { ...idle, remoteActivityStatus };
+      expect(resolveSidebarThreadStatus(thread)).toBe(remoteActivityStatus);
+      expect(resolveSidebarThreadStatus({ ...thread, pendingSubagentRequest: "approval" })).toBe(
+        "approval",
+      );
+    },
+  );
+
   it("prioritizes awaiting input over a running runtime, below approval", () => {
     expect(
       resolveSidebarThreadStatus({

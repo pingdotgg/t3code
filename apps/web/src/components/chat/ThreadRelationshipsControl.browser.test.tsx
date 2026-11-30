@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   threadTitles: {} as Record<string, string>,
   archivedThreads: [] as unknown[],
+  liveRemoteStatuses: new Map<NodeId, "running">(),
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
@@ -59,6 +60,7 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 }));
 
 vi.mock(import("../../state/entities"), () => ({
+  useRemoteLineageStatuses: () => state.liveRemoteStatuses,
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
     ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
   useQuietThreadProjection: ((ref: unknown) =>
@@ -118,6 +120,7 @@ function setup() {
   state.connectedEnvironment = null;
   state.family = null;
   state.providers = new Map();
+  state.liveRemoteStatuses.clear();
   state.threadTitles = { source: "Source" };
   state.archivedThreads = [];
   state.projection = {
@@ -535,12 +538,9 @@ it("shows a remote subagent's current title and falls back when disconnected", a
   );
   await using screen = await render(panel(), { router: "/environment/fork" });
 
-  // A finished remote task sits with the other finished agents, not in its own list.
-  await expect
-    .element(screen.getByRole("button", { name: new RegExp(longTitle) }))
-    .not.toBeInTheDocument();
-  await screen.getByRole("button", { name: /Previous agents/ }).click();
   const row = screen.getByRole("button", { name: new RegExp(longTitle) });
+  await expect.element(row).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
   // A long environment label must not squeeze the title out of the row.
   expect(
     page.getByText(longTitle, { exact: true }).element().getBoundingClientRect().width,
@@ -556,6 +556,11 @@ it("shows a remote subagent's current title and falls back when disconnected", a
 
   await row.click({ force: true });
   expect(screen.router?.state.location.pathname).toBe("/environment/fork");
+
+  state.liveRemoteStatuses.set(NodeId.make("remote-agent"), "running");
+  await screen.rerender(panel());
+  await expect.element(screen.getByText("Lineage · 1 running")).toBeInTheDocument();
+  state.liveRemoteStatuses.clear();
 
   const renamed = "Renamed remote child";
   state.connectedEnvironment = remoteEnvId;
