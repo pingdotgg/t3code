@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import { EnvironmentId } from "@t3tools/contracts";
+import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -28,6 +29,7 @@ import {
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import * as Connectivity from "./connectivity.ts";
+import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import type {
   ConnectionAttemptError,
   ConnectionTarget,
@@ -59,6 +61,12 @@ import {
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
+
+type RelayCompatibilitySource = {
+  readonly readStatus: Effect.Effect<RelayEnvironmentStatusResponse | undefined>;
+  // Present when discovery is proposing a result, absent when Update confirms recovery.
+  readonly observedStatus?: RelayEnvironmentStatusResponse;
+};
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
@@ -186,9 +194,13 @@ export class EnvironmentRegistry extends Context.Service<
       | Persistence.ConnectionPersistenceError
       | ConnectionBlockedError
     >;
+    readonly hasSeenRelayCheck: (
+      environmentId: EnvironmentId,
+      status: RelayEnvironmentStatusResponse,
+    ) => boolean;
     readonly setCompatibility: (
       environmentId: EnvironmentId,
-      error: ConnectionBlockedError | null,
+      decision: ConnectionBlockedError | RelayCompatibilitySource | null,
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>;
     readonly state: (
       environmentId: EnvironmentId,
@@ -288,6 +300,7 @@ export const make = Effect.gen(function* () {
   const entries =
     yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
+  const seenRelayChecks = new Map<EnvironmentId, RelayEnvironmentStatusResponse>();
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
   >(new Map());
@@ -519,6 +532,12 @@ export const make = Effect.gen(function* () {
     }
 
     yield* closeServiceScope(target.environmentId);
+    if (
+      previous !== undefined &&
+      pullRequestRoutingConnectionKey(previous) !== pullRequestRoutingConnectionKey(entry)
+    ) {
+      seenRelayChecks.delete(target.environmentId);
+    }
     yield* SubscriptionRef.update(entries, (current) => {
       const next = new Map(current);
       next.set(target.environmentId, entry);
@@ -901,6 +920,7 @@ export const make = Effect.gen(function* () {
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
+    seenRelayChecks.delete(environmentId);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -1214,18 +1234,53 @@ export const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
+  const hasSeenRelayCheck = (
+    environmentId: EnvironmentId,
+    status: RelayEnvironmentStatusResponse,
+  ) => {
+    const previous = seenRelayChecks.get(environmentId);
+    return (
+      previous?.checkedAt === status.checkedAt &&
+      (previous.descriptor?.orchestrationProtocolVersion ?? 1) ===
+        (status.descriptor?.orchestrationProtocolVersion ?? 1) &&
+      previous.descriptor?.serverVersion === status.descriptor?.serverVersion
+    );
+  };
+
   const setCompatibility = Effect.fn("EnvironmentRegistry.setCompatibility")(function* (
     environmentId: EnvironmentId,
-    error: ConnectionBlockedError | null,
+    decision: ConnectionBlockedError | RelayCompatibilitySource | null,
   ) {
     yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (entry === undefined) return;
+        let error: ConnectionBlockedError | null;
+        if (decision !== null && "readStatus" in decision) {
+          error = null;
+          if (connectionRoutes(entry).length === 1 && hasRelayRoute(entry)) {
+            // Read under the lease lock so queued checks cannot cross a recovery write.
+            const status = yield* decision.readStatus;
+            if (decision.observedStatus !== undefined) {
+              if (
+                status !== decision.observedStatus ||
+                status.descriptor === undefined ||
+                hasSeenRelayCheck(environmentId, status)
+              )
+                return;
+              error = orchestrationProtocolCompatibilityError(status.descriptor);
+            }
+            if (status?.descriptor !== undefined) seenRelayChecks.set(environmentId, status);
+          } else if (decision.observedStatus !== undefined) {
+            return;
+          }
+        } else {
+          error = decision;
+        }
         if (
-          entry === undefined ||
-          (entry.unsupportedReason === (error?.message ?? undefined) &&
-            entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined))
+          entry.unsupportedReason === (error?.message ?? undefined) &&
+          entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined)
         )
           return;
         const {
@@ -1271,6 +1326,7 @@ export const make = Effect.gen(function* () {
     removeRelayEnvironments,
     retryNow,
     setEnabled,
+    hasSeenRelayCheck,
     setCompatibility,
     state,
     stateChanges,

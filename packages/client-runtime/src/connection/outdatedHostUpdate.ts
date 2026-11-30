@@ -94,8 +94,15 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       if (hasRelayRoute(entry)) {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         yield* discovery.refresh;
+        yield* registry.setCompatibility(environmentId, {
+          readStatus: RelayEnvironmentDiscovery.readEnvironmentStatus(
+            discovery.state,
+            environmentId,
+          ),
+        });
+      } else {
+        yield* registry.setCompatibility(environmentId, null);
       }
-      yield* registry.setCompatibility(environmentId, null);
       yield* registry.setEnabled(environmentId, true);
     });
 

@@ -51,6 +51,16 @@ export class RelayEnvironmentDiscovery extends Context.Service<
   }
 >()("@t3tools/client-runtime/relay/discovery/RelayEnvironmentDiscovery") {}
 
+export const readEnvironmentStatus = (
+  state: SubscriptionRef.SubscriptionRef<RelayEnvironmentDiscoveryState>,
+  environmentId: string,
+) =>
+  SubscriptionRef.get(state).pipe(
+    Effect.map((current) =>
+      Option.getOrUndefined(current.environments.get(environmentId)?.status ?? Option.none()),
+    ),
+  );
+
 export const EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE: RelayEnvironmentDiscoveryState = {
   environments: new Map(),
   listed: false,

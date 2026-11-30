@@ -1,16 +1,13 @@
-import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
-import { connectionRoutes, hasRelayRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -20,7 +17,6 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    const seenChecks = new Map<string, RelayEnvironmentStatusResponse>();
     yield* Stream.merge(
       SubscriptionRef.changes(discovery.state),
       SubscriptionRef.changes(registry.entries),
@@ -28,38 +24,21 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
       Stream.runForEach(() =>
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(discovery.state);
-          if (!current.refreshing) {
-            for (const environmentId of seenChecks.keys()) {
-              if (!current.environments.has(environmentId)) seenChecks.delete(environmentId);
-            }
-          }
-          const registered = yield* SubscriptionRef.get(registry.entries);
           for (const entry of current.environments.values()) {
-            const status = Option.getOrNull(entry.status);
-            const descriptor = status?.descriptor;
-            if (status === null || descriptor === undefined) continue;
+            const status = Option.getOrUndefined(entry.status);
             const environmentId = entry.environment.environmentId;
-            // Discovery describes the server behind the relay route. A direct
-            // connection (the desktop's own server, a saved URL, SSH) can reach
-            // a different server with the same environment id, such as a
-            // preview app that shares the home directory.
-            const saved = registered.get(environmentId);
             if (
-              saved === undefined ||
-              connectionRoutes(saved).length !== 1 ||
-              !hasRelayRoute(saved)
+              status?.descriptor === undefined ||
+              registry.hasSeenRelayCheck(environmentId, status)
             )
               continue;
-            const previous = seenChecks.get(environmentId);
-            const fresh =
-              previous?.checkedAt !== status.checkedAt ||
-              (previous.descriptor?.orchestrationProtocolVersion ?? 1) !==
-                (descriptor.orchestrationProtocolVersion ?? 1) ||
-              previous.descriptor?.serverVersion !== descriptor.serverVersion;
-            const error = orchestrationProtocolCompatibilityError(descriptor);
-            // A replayed health result must not overwrite a newer compatibility decision.
-            if (fresh) yield* registry.setCompatibility(environmentId, error);
-            seenChecks.set(environmentId, status);
+            yield* registry.setCompatibility(environmentId, {
+              observedStatus: status,
+              readStatus: RelayEnvironmentDiscovery.readEnvironmentStatus(
+                discovery.state,
+                environmentId,
+              ),
+            });
           }
         }).pipe(
           Effect.catch((error) =>
