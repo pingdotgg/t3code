@@ -36,6 +36,7 @@ import {
   KIN_MAIL_CANCEL_UNDO_MS,
   kinChoicePhase,
   kinChoiceUndoneLine,
+  kinChoiceFailureNotice,
   kinChoiceUndoOffer,
   KIN_CHOICE_DISMISS_COPY,
   kinChoiceDismissedLine,
@@ -68,6 +69,13 @@ import {
   type KinSendEditAck,
   type KinSendEditing,
 } from "@t3tools/client-runtime/kin/kinChoicePresentation";
+import {
+  kinAskTapInput,
+  kinAskWidgetView,
+  type KinAskButtonView,
+  type KinAskFilled,
+  type KinAskView,
+} from "@t3tools/client-runtime/kin/kinAskBlocks";
 import {
   createKinCardActions,
   kinActionFailureNotice,
@@ -142,6 +150,13 @@ import {
 import { useAssetUrls } from "../assets/assetUrls";
 import { AttachmentImage } from "../components/media/AttachmentImage";
 import { environmentCatalog } from "../connection/catalog";
+import {
+  KinAskButtons,
+  KinAskFor,
+  KinAskInputs,
+  KinAskShows,
+  useKinAskViewer,
+} from "./KinAskBlocks";
 import { KinConfirm } from "./KinConfirm";
 import { ApproveOnPhone } from "./ApproveOnPhone";
 import { useKinOwnerLevelKnown } from "./useKinOwnerLevel";
@@ -225,6 +240,10 @@ export function useKinModelName(environmentId: EnvironmentId) {
   return (model: string) => kinListedModelName(model, providers);
 }
 
+// Only a card that carries blocks is decoded again as an ask; every other card draws as before.
+const hasAskBlocks = (widget: KinWidget | undefined): widget is KinWidget =>
+  typeof widget?.state === "object" && widget.state !== null && "blocks" in widget.state;
+
 /**
  * The card for a message's widget, drawn from the shared presentation. Never renders HTML of
  * its own: a visual's page stays in a sealed frame (`KinVisual`).
@@ -237,9 +256,12 @@ export const KinCard = memo(function KinCard(props: {
   readonly heldFor: string | null;
   /** The viewer may only read this chat: a draft's card offers no Send to. */
   readonly readOnly?: boolean;
+  /** After a tap here: a card read in place gets no newer card on this chat's stream. */
+  readonly onTapped?: () => void;
 }) {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const ownerLevel = useKinOwnerLevelKnown(props.environmentId);
+  const askViewer = useKinAskViewer(props.environmentId, props.viewerPersonId);
   const modelName = useKinModelName(props.environmentId);
   const view = kinCardView(
     props.widget,
@@ -259,9 +281,11 @@ export const KinCard = memo(function KinCard(props: {
       return (
         <KinChoiceCard
           choice={view.choice}
+          ask={hasAskBlocks(props.widget) ? kinAskWidgetView(props.widget, askViewer) : null}
           environmentId={props.environmentId}
           viewerPersonId={props.viewerPersonId}
           ownerLevel={ownerLevel}
+          onTapped={props.onTapped}
         />
       );
     case "country":
@@ -699,12 +723,18 @@ function KinMoneyInCheckCard(props: { readonly check: KinMoneyInCheckView }) {
 
 function KinChoiceCard(props: {
   readonly choice: KinChoiceCardView;
+  /** The card as an ask; its blocks are drawn when this build knows them, and never for a mail. */
+  readonly ask: KinAskView | null;
   readonly environmentId: EnvironmentId;
   readonly viewerPersonId: KinPersonId | null;
   /** Whether the viewer is owner-level, for a settled card's Undo; undefined until known. */
   readonly ownerLevel: boolean | undefined;
+  readonly onTapped?: (() => void) | undefined;
 }) {
   const { choice, environmentId } = props;
+  const blocks = props.ask?.kind === "blocks" && choice.send === null ? props.ask : null;
+  const [filled, setFilled] = useState<KinAskFilled>({});
+  const [uploading, setUploading] = useState<ReadonlySet<string>>(new Set());
   const nowMs = useNowMinuteMs();
   const canAct = useAtomValue(kinClient.widgetAction.permissionAtom(environmentId));
   const post = useAtomCommand(kinClient.widgetAction, { reportFailure: false });
@@ -732,7 +762,12 @@ function KinChoiceCard(props: {
       ? choice.options.find((option) => option.id === lastStatus?.optionId)
       : undefined;
 
-  const answered = kinChoiceAnswered(choice, props.viewerPersonId, sentOption?.label ?? null);
+  const sentLabel =
+    sentOption?.label ??
+    (status?.holding === true
+      ? (blocks?.buttons.find((button) => button.id === lastStatus?.optionId)?.label ?? null)
+      : null);
+  const answered = kinChoiceAnswered(choice, props.viewerPersonId, sentLabel);
   const editable =
     answered === null && pending === null && kinSendEditOffered(choice, phase, canAct && canEdit);
   const shownEdit = kinSendEditShown(editing, editable) ? editing : null;
@@ -803,6 +838,54 @@ function KinChoiceCard(props: {
   useEffect(() => () => heldPress.flush(), [heldPress]);
   const choose = (optionId: string) =>
     kinMailCancels(choice, optionId) ? setAsking(optionId) : void press(optionId);
+  /** An ask's submit sends what its fields hold; its other buttons are the card's options. */
+  const tapAsk = async (
+    view: Extract<KinAskView, { kind: "blocks" }>,
+    button: KinAskButtonView,
+  ) => {
+    if (button.does !== "submit") {
+      await press(button.id);
+      props.onTapped?.();
+      return;
+    }
+    if (pending !== null) return;
+    const revision = choice.revision;
+    const outcome = await createKinCardActions<KinChoiceCardView, string>({
+      newId: randomUUID,
+      toInput: (card, buttonId, id) =>
+        kinAskTapInput(
+          card,
+          view,
+          view.buttons.find((one) => one.id === buttonId) ?? button,
+          filled,
+          id,
+        ),
+      failureNotice: kinChoiceFailureNotice,
+      post: async (input) => {
+        const result = await post({ environmentId, input });
+        return AsyncResult.isFailure(result)
+          ? { ok: false, cause: squashAtomCommandFailure(result) }
+          : { ok: true };
+      },
+    })(choice, button.id, () => {
+      setPending(button.id);
+      setLastStatus(null);
+    });
+    if (outcome.status === "ignored") return;
+    setPending(null);
+    setLastStatus(
+      outcome.status === "failed"
+        ? {
+            revision,
+            optionId: button.id,
+            notice: outcome.notice,
+            holding: false,
+            ...(outcome.behind === true ? { behind: true } : {}),
+          }
+        : { revision, optionId: button.id, notice: null, holding: true },
+    );
+    props.onTapped?.();
+  };
   const dismissible = canAct && kinChoiceDismissible(choice, phase, props.viewerPersonId);
   const dismissed = kinChoiceDismissedLine(choice, props.viewerPersonId);
   const undoOffer = kinChoiceUndoOffer(
@@ -855,11 +938,21 @@ function KinChoiceCard(props: {
         }}
         onClose={() => setAsking(null)}
       />
+      {blocks === null ? null : (
+        <KinAskFor
+          addressedTo={blocks.addressedTo}
+          environmentId={environmentId}
+          orgId={choice.orgId}
+          viewerPersonId={props.viewerPersonId}
+        />
+      )}
       {choice.askedBy === null ? null : (
         <p className="text-xs text-muted-foreground">{choice.askedBy}</p>
       )}
       <p className="font-medium text-foreground">{choice.question}</p>
-      {choice.send !== null && shownEdit !== null ? (
+      {blocks !== null ? (
+        <KinAskShows show={blocks.show} environmentId={environmentId} />
+      ) : choice.send !== null && shownEdit !== null ? (
         <KinSendEditor
           send={choice.send}
           draft={shownEdit.draft}
@@ -939,6 +1032,55 @@ function KinChoiceCard(props: {
             {KIN_MAIL_CANCEL_COPY.undo}
           </Button>
         </div>
+      ) : blocks !== null ? (
+        <>
+          <CardNotice notice={status?.notice} />
+          {status?.behind === true ? null : (
+            <>
+              <KinAskInputs
+                ask={blocks.ask}
+                filled={filled}
+                disabled={pending !== null || !blocks.mayTap}
+                environmentId={environmentId}
+                onFill={(id, value) =>
+                  setFilled((current) => {
+                    const next = { ...current };
+                    if (value === undefined) delete next[id];
+                    else next[id] = value;
+                    return next;
+                  })
+                }
+                onUploading={(id, busy) =>
+                  setUploading((current) => {
+                    const next = new Set(current);
+                    if (busy) next.add(id);
+                    else next.delete(id);
+                    return next;
+                  })
+                }
+              />
+              <KinAskButtons
+                buttons={blocks.buttons}
+                pending={pending}
+                disabled={uploading.size > 0}
+                onTap={(button) => void tapAsk(blocks, button)}
+              />
+            </>
+          )}
+          {dismissible ? (
+            <div className="flex">
+              <Button
+                variant="ghost-muted"
+                size="xs"
+                aria-label={KIN_CHOICE_DISMISS_COPY.dismissName}
+                disabled={pending !== null}
+                onClick={() => void dismiss()}
+              >
+                {KIN_CHOICE_DISMISS_COPY.dismiss}
+              </Button>
+            </div>
+          ) : null}
+        </>
       ) : (
         <>
           <CardNotice notice={status?.notice} />
@@ -993,6 +1135,9 @@ function KinChoiceCard(props: {
         </>
       )}
       {decided === null ? null : <p className="text-xs text-muted-foreground">{decided}</p>}
+      {blocks?.status == null ? null : (
+        <p className="text-xs text-muted-foreground">{blocks.status}</p>
+      )}
       {undoOffer === null ? null : (
         <div className="flex flex-col items-start gap-0.5 pt-1">
           <Button
