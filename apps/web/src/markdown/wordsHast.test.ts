@@ -511,6 +511,14 @@ describe("wordsHast", () => {
   });
 
   it.each([
+    'Before :codex-followup{prompt="Look at [foo]"} after',
+    'Before :codex-followup[<!-- x -->]{prompt="go"} after',
+    'Before :codex-followup[:codex-file-citation{path="aaaaaaaaaaaaaaaaaaaaaaaa.ts"}]{prompt="go"} after',
+  ])("copies a follow-up without a visible label as written: %s", (markdown) => {
+    expect(renderCodexDirectivesForCopy(markdown)).toBe(markdown);
+  });
+
+  it.each([
     [
       ':codex-followup[try :codex-followup[inner]{prompt="i"} then]{prompt="o"} end',
       "try inner then end",
@@ -526,6 +534,14 @@ describe("wordsHast", () => {
     [
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
       ":codex-followup[read [a.ts](<a.ts>)] end",
+    ],
+    [
+      "Before :codex-followup[[Guide](https://example.com/a]b)]{prompt=go} after",
+      "Before [Guide](https://example.com/a]b) after",
+    ],
+    [
+      "Before :codex-followup[**[Guide](https://example.com/a]b)**]{prompt=go} after",
+      "Before **[Guide](https://example.com/a]b)** after",
     ],
   ])("copies nested directives without losing surrounding text: %s", (markdown, expected) => {
     expect(renderCodexDirectivesForCopy(markdown)).toBe(expected);

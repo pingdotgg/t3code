@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Stäng svävande förhandsvisning",
   "2f38f2e60ed18790": "{count, plural, =1 {Visa webbläsaren} one {Visa {count} webbläsarflik} other {Visa {count} webbläsarflikar}}",
   "50abaf3c0482c1fb": "Följ och styr webbläsarflikar som är öppna i den här tråden",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Ny flik",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Ansluter till enheten...",
   "763b01de7b957db6": "{count, plural, =1 {Visa enheten} one {Visa {count} enhet} other {Visa {count} enheter}}",
   "1fce83f5af71f632": "Följ och styr enheter som är öppna i den här tråden",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Krascher vid start",
@@ -4914,7 +4914,7 @@
   "c6339e4d34ec73c1": "Visar hela Pi-statusen",
   "18c6460bce3132af": "Öppna agenter, {agents}",
   "5e3c9bba8874ee07": "Öppnar omgångens subagenter",
-  "033b171a794d21df": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
   "8b860386e64fd37e": "Öppnar köade meddelanden för att skicka nu, redigera eller ta bort",
   "9d95dabc4cf982ea": "{count, plural, one {{count} köad} other {{count} köade}}",
   "9073907c0a93baa1": "Rulla till slutet",
@@ -5638,7 +5638,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Bifoga en merge request via URL eller nummer} cr {Bifoga en ändringsbegäran via URL eller nummer} other {Bifoga en pull request via URL eller nummer}}",
   "a7ae53d702ca2548": "Ta bort från den här tråden",
   "ae76dd262f9f5a43": "Repot spåras fortfarande av projektet",
-  "518ca475a032d313": "Länkade {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Uppdatera repots status",
   "94662355bd93e456": "Inte ett Git-repo",

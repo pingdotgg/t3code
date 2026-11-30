@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Fermer l’aperçu flottant",
   "2f38f2e60ed18790": "{count, plural, =1 {Voir le navigateur} one {Voir {count} onglet du navigateur} other {Voir {count} onglets du navigateur}}",
   "50abaf3c0482c1fb": "Suivez et contrôlez les onglets du navigateur ouverts dans ce fil",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nouvel onglet",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Connexion à l’appareil...",
   "763b01de7b957db6": "{count, plural, =1 {Voir l’appareil} one {Voir {count} appareil} other {Voir {count} appareils}}",
   "1fce83f5af71f632": "Suivez et contrôlez les appareils ouverts dans ce fil",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Plantages au démarrage",
@@ -4908,7 +4908,7 @@
   "c6339e4d34ec73c1": "Affiche le statut complet de Pi",
   "18c6460bce3132af": "Ouvrir les agents, {agents}",
   "5e3c9bba8874ee07": "Ouvre les sous-agents de ce tour",
-  "033b171a794d21df": "{count, plural, one {Ouvrir la file d’attente, {count} message} other {Ouvrir la file d’attente, {count} messages}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Ouvrir la file d’attente, {count} message} other {Ouvrir la file d’attente, {count} messages}}",
   "8b860386e64fd37e": "Ouvre les messages en file d’attente pour les envoyer maintenant, les modifier ou les supprimer",
   "9d95dabc4cf982ea": "{count, plural, one {{count} en attente} other {{count} en attente}}",
   "9073907c0a93baa1": "Faire défiler jusqu’à la fin",
@@ -5632,7 +5632,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Joindre une merge request par URL ou numéro} cr {Joindre une demande de modification par URL ou numéro} other {Joindre une pull request par URL ou numéro}}",
   "a7ae53d702ca2548": "Retirer de ce fil",
   "ae76dd262f9f5a43": "Le dépôt reste suivi par le projet",
-  "518ca475a032d313": "{terms} associées",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Actualiser le statut du dépôt",
   "94662355bd93e456": "Pas un dépôt Git",
