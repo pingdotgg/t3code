@@ -6,7 +6,10 @@ import {
   KinChatError,
   KinChatId,
   KinChoiceCardState,
+  KinDeferralCard,
+  KinEventId,
   type KinMemberId,
+  KinMemoryItemId,
   type KinOrgId,
   KinPersonId,
   type KinWidget,
@@ -27,6 +30,7 @@ import { leaverShown, runLeaver } from "../people/leaver.ts";
 import { factCardShown } from "../pulse/factCards.ts";
 import { runFactCard } from "../pulse/factCardTaps.ts";
 import { toolAdmitted } from "../lead/SharedTools.ts";
+import * as Memory from "../memory/Memory.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { runTaken, takenFor, undoLine } from "../questions/defaultTaken.ts";
 import {
@@ -36,6 +40,12 @@ import {
   readQuestion,
   runAnswered,
 } from "../questions/openQuestions.ts";
+import {
+  KinDeferralStopSwitch,
+  deferralLead,
+  deferralWidgetId,
+  makeDeferralStarter,
+} from "../triggers/deferrals.ts";
 import * as BillSenders from "../work/billMail/billSenders.ts";
 import { isHelperRefusal, KinRecords } from "../work/KinRecords.ts";
 import { viewOf } from "../work/leadWork.ts";
@@ -105,6 +115,8 @@ const refuse = (message: string) => new KinChatError({ reason: "invalid_state", 
 const notFound = (what: string) =>
   new KinChatError({ reason: "not_found", message: `No ${what}. Name one from this turn.` });
 const notAllowed = (message: string) => new KinChatError({ reason: "not_allowed", message });
+const PENDING_RUNS = ["heads_up", "asked", "grace"];
+const decodeDeferralCard = Schema.decodeOption(Schema.fromJsonString(KinDeferralCard));
 const decodeChoice = Schema.decodeUnknownOption(Schema.fromJsonString(KinChoiceCardState));
 const decodeChoiceState = Schema.decodeUnknownOption(KinChoiceCardState);
 const decodeAwaiting = Schema.decodeUnknownOption(
@@ -124,6 +136,8 @@ const labelOf = (plan: PresentedPlan): string => {
       return plan.heldMeeting === true ? "Nothing to follow up" : `Mark ${plan.key} done`;
     case "drop":
       return plan.heldMeeting === true ? "It didn't happen" : `Drop ${plan.key}`;
+    case "start":
+      return "Start it now";
     case "create_list":
       return "Create the list";
     case "record_payment":
@@ -175,6 +189,8 @@ const lineOf = (plan: PresentedPlan): string => {
       return `Mark ${plan.key} ${quoted(plan.title)} done`;
     case "drop":
       return `Drop ${plan.key} ${quoted(plan.title)}`;
+    case "start":
+      return `Start ${quoted(plan.title)} now`;
     case "create_list":
       return `Create the list ${quoted(plan.name, 60)}`;
     case "record_payment":
@@ -350,6 +366,36 @@ const drawRun = Effect.fn("KinCardActions.drawRun")(function* (
           draw: drawn,
         } as const;
       }
+      case "start": {
+        yield* ownerTier("kin_defer");
+        // The tap checks this again; a card never offers a start Kin can't make now.
+        if (yield* (yield* KinDeferralStopSwitch).isStopped(orgId))
+          return yield* refuse("Kin's deferred work is stopped, so a card can't start it now.");
+        const sql = yield* SqlClient.SqlClient;
+        const [run] = yield* sql<{ state: string; dueAt: number | null }>`SELECT state,
+            due_at AS "dueAt" FROM kin_deferral_runs
+          WHERE org_id = ${orgId} AND item_id = ${input.target}`;
+        if (run === undefined) return yield* notFound(`deferral ${input.target.slice(0, 40)}`);
+        if (!PENDING_RUNS.includes(run.state) || run.dueAt === null)
+          return yield* refuse("That deferral isn't due, so it can't start now.");
+        const memory = yield* Effect.serviceOption(Memory.Memory);
+        const item = Option.isNone(memory)
+          ? Option.none()
+          : yield* memory.value
+              .readItemQuietly(orgId, KinMemoryItemId.make(input.target), "triggers")
+              .pipe(Effect.option);
+        if (Option.isNone(item) || item.value.head.kind !== "deferral")
+          return yield* notFound(`deferral ${input.target.slice(0, 40)}`);
+        return {
+          kind: "start",
+          itemId: input.target,
+          dueAt: run.dueAt,
+          title: (yield* deferralCard(orgId, input.target))?.title ?? input.target,
+          chat: item.value.head.chat ?? null,
+          sourceEvent: item.value.head.source_event ?? null,
+          draw: drawn,
+        } as const;
+      }
       case "create_list": {
         yield* ownerTier("list_define");
         const sql = yield* SqlClient.SqlClient;
@@ -460,8 +506,6 @@ export const draw = Effect.fn("KinCardActions.draw")(function* (
   chatId: KinChatId,
   input: CardActionInput,
 ) {
-  if (input.kind === "start")
-    return yield* refuse("Kin's deferred work is stopped, so a card can't start it now.");
   const turn = { drawn: yield* drawOf(lead), teammates: yield* teammatesIn(lead.orgId, chatId) };
   const plan =
     input.kind === "take_default"
@@ -481,13 +525,15 @@ export const ordinaryExpenseOption = (repayment: CardPlan) => {
 const actionOf = (plan: RunPlan): RunInput => ({
   kind: plan.kind,
   target:
-    plan.kind === "create_list"
-      ? plan.proposalId
-      : plan.kind === "record_payment"
-        ? [plan.bankKey, ...(plan.splits?.map((part) => part.key) ?? [plan.key])].join(" ")
-        : plan.kind === "apply_credit"
-          ? `${plan.receipt} ${plan.key}`
-          : plan.key,
+    plan.kind === "start"
+      ? plan.itemId
+      : plan.kind === "create_list"
+        ? plan.proposalId
+        : plan.kind === "record_payment"
+          ? [plan.bankKey, ...(plan.splits?.map((part) => part.key) ?? [plan.key])].join(" ")
+          : plan.kind === "apply_credit"
+            ? `${plan.receipt} ${plan.key}`
+            : plan.key,
 });
 /** The same action on the same thing at the same revision, whoever drew it and whatever it's labelled. */
 const sameAction = (a: CardPlan, b: CardPlan) =>
@@ -596,6 +642,16 @@ export const redraw = Effect.fn("KinCardActions.redraw")(function* (
   return { plan: one, label: labelOf(one), line: lineOf(one) };
 });
 
+const deferralCard = Effect.fn("KinCardActions.deferralCard")(function* (
+  orgId: KinOrgId,
+  itemId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ state: string }>`SELECT state_json AS state FROM kin_widgets
+    WHERE org_id = ${orgId} AND widget_id = ${deferralWidgetId(orgId, itemId)}`;
+  return row === undefined ? undefined : Option.getOrUndefined(decodeDeferralCard(row.state));
+});
+
 const NOTHING_DONE = "Nothing was done";
 /** What a tap left undone, and why: the card closes with it. */
 const nothingDone = (why: string) =>
@@ -634,7 +690,7 @@ export type ActionTap = {
   readonly orgId: KinOrgId;
   readonly widget: KinWidget;
   readonly personId: KinPersonId;
-  readonly memberId: KinMemberId;
+  readonly memberId: KinMemberId | undefined;
   readonly now: number;
 };
 
@@ -839,6 +895,12 @@ export const takeAtDay = Effect.fn("KinCardActions.takeAtDay")(function* (
 });
 
 /** A start the queue refused after its run moved: the whole tap rolls back, and says so. */
+const notStarted = (title: string) =>
+  new KinChatError({
+    reason: "conflict",
+    message: `${quoted(title)} couldn't start just now, so nothing changed. Try again.`,
+  });
+
 const refuseOff = Effect.fnUntraced(function* (orgId: KinOrgId, list: string) {
   const section = sectionOfList(list);
   if (section === null) return;
@@ -894,6 +956,54 @@ const runOne = Effect.fn("KinCardActions.runOne")(function* (
       return plan.kind === "done"
         ? { title: "Done", text: `Marked ${row.key} ${quoted(row.title)} done.` }
         : { title: "Dropped", text: `Dropped ${row.key} ${quoted(row.title)}.` };
+    }
+    case "start": {
+      if (!owner || tap.memberId === undefined)
+        return yield* notAllowed("Only an owner can start this.");
+      const sql = yield* SqlClient.SqlClient;
+      const [runRow] = yield* sql<{ state: string; dueAt: number | null }>`SELECT state,
+          due_at AS "dueAt" FROM kin_deferral_runs
+        WHERE org_id = ${orgId} AND item_id = ${plan.itemId}`;
+      if (
+        runRow === undefined ||
+        !PENDING_RUNS.includes(runRow.state) ||
+        runRow.dueAt !== plan.dueAt
+      )
+        return nothingDone(`${quoted(plan.title)} isn't waiting to start any more`);
+      const why = yield* drawsHold(orgId, draws);
+      if (why !== undefined) return nothingDone(why);
+      if (yield* (yield* KinDeferralStopSwitch).isStopped(orgId))
+        return nothingDone("Kin's deferred work is stopped");
+      const card = yield* deferralCard(orgId, plan.itemId);
+      if (card === undefined) return nothingDone(`${quoted(plan.title)} is no longer open`);
+      const item = {
+        ...(plan.chat === null ? {} : { chat: KinChatId.make(plan.chat) }),
+        ...(plan.sourceEvent === null ? {} : { source_event: KinEventId.make(plan.sourceEvent) }),
+      };
+      if ((yield* deferralLead(sql, orgId, item)) === undefined)
+        return nothingDone("no agent can take it now");
+      // The same start a fire or a [Start now] makes: one `deferral.due`, keyed by the due fire.
+      // It returns false only before it writes; a refusal after the run moved fails the tap.
+      const started = yield* (yield* makeDeferralStarter)({
+        orgId,
+        itemId: KinMemoryItemId.make(plan.itemId),
+        dueAt: plan.dueAt,
+        card,
+        provenance: { _tag: "human", personId, memberId: tap.memberId },
+        at: tap.now,
+        now: tap.now,
+        from: runRow.state,
+        item,
+      }).pipe(
+        Effect.catchTags({
+          KinEventQueueConflict: () => Effect.fail(notStarted(plan.title)),
+          KinEventQueueRetiredAgent: () => Effect.fail(notStarted(plan.title)),
+          KinEventQueueUnknownAgent: () => Effect.fail(notStarted(plan.title)),
+          KinEventQueueUnknownEvent: () => Effect.fail(notStarted(plan.title)),
+        }),
+      );
+      if (!started) return nothingDone(`${quoted(plan.title)} couldn't start`);
+      return { title: "Started", text: `Started ${quoted(plan.title)}.` };
     }
     case "create_list": {
       if (!owner) return yield* notAllowed("Only an owner can create a list.");

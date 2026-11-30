@@ -588,3 +588,51 @@ it.effect("submit stores only fields the card actually solicits", () =>
     );
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "an already sealed legacy Start closes without starting while deferrals are stopped",
+  () =>
+    Effect.gen(function* () {
+      const { chat, direct, sql } = yield* seed();
+      const itemId = "deferral-lumen";
+      const dueAt = started - 60_000;
+      const legacy = yield* chat.ask(
+        { _tag: "agent", orgId, agentId, threadId, ownerPersonId: rhea.personId, hostPosted: true },
+        {
+          chatId: direct.chatId,
+          clientMessageId: "legacy-start",
+          question: "Start the Lumen follow-up?",
+          options: [{ label: "Start" }, { label: "Wait" }],
+        },
+      );
+      yield* sql`INSERT INTO kin_deferral_runs (org_id, item_id, state, due_at, on_due, snapshot_json, updated_at)
+      VALUES (${orgId}, ${itemId}, 'heads_up', ${dueAt}, 'start', '{}', ${started})`;
+      const plan = {
+        kind: "start",
+        itemId,
+        dueAt,
+        title: "Lumen follow-up",
+        chat: null,
+        sourceEvent: null,
+        draw,
+      };
+      yield* sql`INSERT INTO kin_card_plans (org_id, chat_id, widget_id, option_id, plan_json, created_at)
+      VALUES (${orgId}, ${direct.chatId}, ${legacy.widgetId}, 'option-1', ${JSON.stringify(plan)}, ${started})`;
+      yield* chat.act(rhea, tap(legacy));
+      const { widgets } = yield* chat.history([rhea], {
+        chatId: direct.chatId,
+        beforeSeq: 99,
+        limit: 10,
+      });
+      const widget = widgets.find((one) => one.widgetId === legacy.widgetId)!;
+      assert.isNotNull(widget.closedAt);
+      assert.deepStrictEqual(decode(widget.state).outcome, {
+        title: "Nothing was done",
+        text: "Kin's deferred work is stopped, so nothing was done.",
+      });
+      assert.deepStrictEqual(
+        yield* sql`SELECT state FROM kin_deferral_runs WHERE org_id = ${orgId} AND item_id = ${itemId}`,
+        [{ state: "heads_up" }],
+      );
+    }).pipe(Effect.provide(layer)),
+);
