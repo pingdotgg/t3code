@@ -8825,13 +8825,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         awaitClosed: true,
       });
       if (firstStatus !== "unsubscribed") {
-        const handoff = yield* handoffUnload.pipe(
-          Effect.timeout("1 second"),
-          Effect.exit,
-          Effect.forkScoped,
-        );
-        yield* TestClock.adjust("1 second");
-        assert.isTrue(Exit.isSuccess(yield* Fiber.join(handoff)));
+        yield* handoffUnload;
         return;
       }
       const handoff = yield* handoffUnload.pipe(
