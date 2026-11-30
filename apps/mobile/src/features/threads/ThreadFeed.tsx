@@ -1868,10 +1868,6 @@ function ThreadAutomationMessageRow(props: {
   );
 }
 
-<<<<<<< HEAD
-/** Leads with why RuCode compacted, when it did so without being asked. */
-function compactionLabel(label: string, title: string | undefined) {
-=======
 /** Leads with why RuCode compacted, when it did so without being asked. */
 function compactionLabel(
   label: string,
@@ -1886,7 +1882,6 @@ function compactionLabel(
     item.status !== "interrupted" &&
     !isOrchestrationV2WorkActive(item.status);
   const tokens = compacted ? contextCompactionTokenCounts(item) : null;
->>>>>>> 163c174803
   const text =
     title === undefined || !compacted
       ? label
@@ -2472,11 +2467,7 @@ function renderFeedEntry(
         >
           {presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
-<<<<<<< HEAD
-              Sent by RuCode
-=======
               {m(msg("Sent by RuCode"))}
->>>>>>> 163c174803
             </Text>
           ) : null}
           {presentation.guestName !== undefined ? (
@@ -2900,19 +2891,15 @@ function UserMessageContent(props: UserMessageContentProps) {
       });
       return;
     }
-<<<<<<< HEAD
     const slackUrl = record ? slackChipUrl(record) : null;
     if (slackUrl !== null) {
       void tryOpenExternalUrl(slackUrl, "markdown-link");
       return;
     }
-    setSelected({ contextId: reference.contextId, label: record?.label ?? "Context unavailable" });
-=======
     setSelected({
       contextId: reference.contextId,
       label: record ? displayLabel(record.label, record.contextId) : gt("Context unavailable"),
     });
->>>>>>> 163c174803
   };
   return (
     <>

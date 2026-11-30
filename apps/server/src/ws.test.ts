@@ -2422,7 +2422,9 @@ it.effect(
       }).pipe(Stream.runCollect, Effect.flip);
       assert.instanceOf(failure, PluginCardError);
       assert.equal(failure.reason, "unavailable");
-      assert.deepEqual(yield* client[WS_METHODS.serverProbe]({}), {});
+      assert.deepEqual(yield* client[WS_METHODS.serverProbe]({}), {
+        serverTime: "1970-01-01T00:00:00.000Z",
+      });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

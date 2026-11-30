@@ -1,12 +1,11 @@
 import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
   elapsedShare,
-  formatDuration,
   type LimitPace,
-  limitsNotice,
   paceOf,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
+import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 
 export type UsageMeterFreshness = "live" | "stale" | "unavailable";
 export type UsageMeterTone = "error" | "warning" | null;

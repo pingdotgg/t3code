@@ -1,11 +1,7 @@
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
-<<<<<<< HEAD
 import { EnvironmentId } from "@t3tools/contracts";
-=======
-import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
->>>>>>> 163c174803
 import { useMemo, useSyncExternalStore } from "react";
 
 import { keepMarked } from "../../i18n/messages";

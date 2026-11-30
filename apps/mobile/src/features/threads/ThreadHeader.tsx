@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { useGT } from "gt-react-native";
-=======
 import { useGT, useMessages } from "gt-react-native";
->>>>>>> 163c174803
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
@@ -31,10 +27,7 @@ export function ThreadHeader(props: {
   readonly onOpenRun?: () => void;
 }) {
   const gt = useGT();
-<<<<<<< HEAD
-=======
   const m = useMessages();
->>>>>>> 163c174803
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();

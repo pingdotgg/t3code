@@ -1552,6 +1552,7 @@ describe("SSH tunnel revalidation", () => {
     const probes: string[] = [];
     const responses = new Map<string, Effect.Effect<number>>();
     const closeDefects = new Map<string, Error>();
+    const unlistenedPorts = new Set<number>();
     const logs: Array<{ event: unknown; alias: unknown; cause: unknown }> = [];
     const spawner = ChildProcessSpawner.make((command) => {
       const args = commandArgs(command);
@@ -1588,6 +1589,7 @@ describe("SSH tunnel revalidation", () => {
       Layer.succeed(NetService.NetService, {
         ...testNetService,
         reserveLoopbackPort: () => Effect.sync(() => nextPort++),
+        hasListenerOnHost: (port) => Effect.succeed(!unlistenedPorts.has(port)),
       }),
       Logger.layer(
         [
@@ -1606,7 +1608,17 @@ describe("SSH tunnel revalidation", () => {
       SshAuth.SshPasswordPrompt.disabledLayer,
       SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
     );
-    return { layer, responses, closeDefects, forwarded, closed, remoteShellCommands, probes, logs };
+    return {
+      layer,
+      responses,
+      closeDefects,
+      unlistenedPorts,
+      forwarded,
+      closed,
+      remoteShellCommands,
+      probes,
+      logs,
+    };
   }
 
   it.effect("finishes repeated revalidation with no forwards to probe", () => {
@@ -1726,10 +1738,12 @@ describe("SSH tunnel revalidation", () => {
   });
 
   it.effect("skips a snapshot entry replaced while revalidation waits for the target lock", () => {
-    const { layer, responses, closed, probes, remoteShellCommands } = setup();
+    const { layer, responses, unlistenedPorts, closed, probes, remoteShellCommands } = setup();
     return Effect.gen(function* () {
       const manager = yield* SshTunnel.SshEnvironmentManager;
       const stale = yield* manager.ensureEnvironment(target("stale"));
+      // An unanswering forward with a listener is kept as slow; without one it is replaced.
+      unlistenedPorts.add(Number(new URL(stale.httpBaseUrl).port));
       const ensureProbed = yield* Deferred.make<void>();
       responses.set(
         stale.httpBaseUrl,

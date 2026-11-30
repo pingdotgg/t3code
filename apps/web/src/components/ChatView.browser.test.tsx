@@ -43,6 +43,7 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
+import type { ComposerBannerStackItem } from "~/components/chat/ComposerBannerStack";
 import { environmentContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
@@ -144,6 +145,19 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
     prepareImageForAttachment: async (...args) => {
       await compression.gate;
       return actual.prepareImageForAttachment(...args);
+    },
+  };
+});
+
+// Null shows the real handoff notice; the fake environment's shell carries no handoff to show.
+const handoffBanner = vi.hoisted(() => ({ item: null as ComposerBannerStackItem | null }));
+vi.mock(import("~/components/chat/ThreadHandoffBanner"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useThreadHandoffBannerItem: (shell) => {
+      const real = actual.useThreadHandoffBannerItem(shell);
+      return handoffBanner.item ?? real;
     },
   };
 });
@@ -1288,10 +1302,17 @@ it("a pair's thread keeps the terminal guard until its run resolves, then stays 
   await expect.element(page.getByText(question)).toBeVisible();
 });
 
-it("a thread's terminal session holds Send only once its status settles, and a dropped take-over keeps the last known state", async () => {
+it("a thread's terminal session holds Send only once its status settles, sits below a handoff notice, and a dropped take-over keeps the last known state", async () => {
   const thread = threadWithHistory("cli-session-thread", 1);
   using _environment = installFakeEnvironment([thread]);
   using live = serveLiveState();
+  handoffBanner.item = {
+    id: "thread-handoff:cli-session-thread:pending",
+    variant: "info",
+    icon: null,
+    title: "Moving to Laptop when this turn ends",
+  };
+  using _handoff = { [Symbol.dispose]: () => (handoffBanner.item = null) };
   const takeOvers: unknown[] = [];
   using _takeOver = answerRpc(WS_METHODS.cliSessionsTakeOver, (input: unknown) => {
     takeOvers.push(input);
@@ -1341,6 +1362,11 @@ it("a thread's terminal session holds Send only once its status settles, and a d
   );
   await expect.element(page.getByText("Open in a terminal · idle")).toBeVisible();
   await expect.element(heldSend).toBeDisabled();
+  const handoffNotice = page.getByText("Moving to Laptop when this turn ends").element();
+  const sessionNotice = page.getByText("Open in a terminal · idle").element();
+  expect(handoffNotice.compareDocumentPosition(sessionNotice)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
 
   await page.getByRole("button", { name: "Take over" }).click();
   await vi.waitFor(() => expect(takeOvers).toEqual([{ threadId: thread.id }]));
