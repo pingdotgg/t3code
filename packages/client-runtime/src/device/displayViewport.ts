@@ -121,8 +121,12 @@ export function watchDisplayViewport(options: {
   };
   const failAttempt = () => {
     failedAttempts += 1;
-    if (failedAttempts < CONNECTION_ATTEMPTS)
-      return reconnect(RECONNECT_DELAY_MS * 2 ** (failedAttempts - 1));
+    // A server that once served the stream will again, as after a hub restart, so only a route
+    // that never connected runs out of attempts.
+    if (connected || failedAttempts < CONNECTION_ATTEMPTS)
+      return reconnect(
+        RECONNECT_DELAY_MS * 2 ** (Math.min(failedAttempts, CONNECTION_ATTEMPTS - 1) - 1),
+      );
     // Out of attempts: a crop that is no longer followed could go stale.
     if (current !== null) {
       current = null;

@@ -954,7 +954,8 @@ describe("WebRTC device streams", () => {
         ? Promise.resolve(new Response(null, { status: viewportStatus }))
         : answer(url, init),
     );
-    await streamFrame(fixture, 540, 1200);
+    const video = await streamFrame(fixture, 540, 1200);
+    video.callback?.();
     sockets[0]!.onopen?.();
     const refuse = (source: (typeof viewportSources)[number]) => {
       source.readyState = 2;
@@ -974,9 +975,18 @@ describe("WebRTC device streams", () => {
     expect(fixture.peers.at(-1)!.close).not.toHaveBeenCalled();
     expect(viewportSources).toHaveLength(3);
 
+    // A stream that worked keeps retrying, every 4 s at most, however long the proxy is down.
+    for (const [index, delay] of [2_000, 4_000, 4_000, 4_000].entries()) {
+      refuse(viewportSources[2 + index]!);
+      await vi.advanceTimersByTimeAsync(delay);
+      video.callback?.();
+    }
+    expect(viewportSources).toHaveLength(7);
+    expect(events.onUnauthorized).not.toHaveBeenCalled();
+
     // Refused for access: the media ticket has expired.
     viewportStatus = 401;
-    refuse(viewportSources[2]!);
+    refuse(viewportSources[6]!);
     await vi.advanceTimersByTimeAsync(0);
     expect(events.onUnauthorized).toHaveBeenCalledOnce();
     client.stop();
