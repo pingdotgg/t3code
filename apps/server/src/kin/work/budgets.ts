@@ -6,7 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { homeCurrency } from "./companyProfile.ts";
-import { aboutInHome, recordedRate } from "./recordedRate.ts";
+import { aboutInHome, ratesWords, recordedRate } from "./recordedRate.ts";
 import {
   addUp,
   dayIn,
@@ -140,6 +140,8 @@ export const budgetsView = Effect.fn("KinBudgets.view")(function* (
   const shown = month ?? monthOf(dayIn(now, zone));
   const from = startOfDay(`${shown}-01`, zone);
   const to = startOfDay(`${shiftMonth(shown, 1)}-01`, zone);
+  // An ended month's estimate takes reference rates only of its days, fetched before it ended.
+  const closed = to <= now ? { day: dayIn(to - 1, zone), ended: to } : undefined;
   const budgets = yield* sql<{
     budgetId: string;
     category: string | null;
@@ -208,6 +210,7 @@ export const budgetsView = Effect.fn("KinBudgets.view")(function* (
             home,
             now,
             rateOf,
+            closed,
           );
     rows.push({
       ...budget,
@@ -221,8 +224,6 @@ export const budgetsView = Effect.fn("KinBudgets.view")(function* (
   return { month: shown, budgets: rows };
 });
 export type BudgetsView = Effect.Success<ReturnType<typeof budgetsView>>;
-
-const andList = new Intl.ListFormat("en");
 
 /** The budgets as an agent quotes them: every figure formatted by code. */
 export const budgetsAnswer = (view: BudgetsView) => ({
@@ -258,7 +259,7 @@ export const budgetsAnswer = (view: BudgetsView) => ({
       ...(one.about === undefined
         ? {}
         : {
-            about: `about ${formatMoneyPlain(one.about.total)} in all, approximate, at rates the company was paid at on ${andList.format(one.about.rateDays)}`,
+            about: `about ${formatMoneyPlain(one.about.total)} in all, approximate, at ${ratesWords(one.about)}`,
           }),
     };
   }),

@@ -1000,6 +1000,8 @@ const HOLDS_SOMEONE: Record<string, string> = {
   // Who pinned a card, shown like a message's author; any writable member unpins, readers' access decides.
   kin_chat_pins: "pinned_by_person_id",
   kin_chats: "lead_agent_id",
+  // Who a phone in the owner's builds list belongs to; a leaver's revoked phone ages out of it in 30 days.
+  kin_client_builds: "person_id",
   kin_client_touches: "logged_by_id person_id",
   kin_company_profile: "updated_by_id",
   kin_company_shell: "set_by",

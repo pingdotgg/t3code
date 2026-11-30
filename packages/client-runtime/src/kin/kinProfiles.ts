@@ -19,7 +19,7 @@ import { kinZoneName } from "./kinTimeZone.ts";
 export { KIN_PROFILE_NAME_MAX, KIN_PROFILE_SKILLS_MAX, KIN_PROFILE_TALK_MAX };
 
 export const KIN_PROFILE_COPY = {
-  runsWorkspace: "Runs this workspace",
+  runsWorkspace: "Owner",
   skillsExample: "For example: SwiftUI, App Store releases",
   title: "Profile",
   mine: "Your profile",
@@ -43,6 +43,8 @@ export const KIN_PROFILE_COPY = {
   talkHint: "Agents read this before they write to you. Only you can change it.",
   noTalk: "Not said yet",
   hoursLabel: "Working hours",
+  /** The hours' own row under Working hours, beside Time zone. */
+  hoursRow: "Hours",
   timeZoneLabel: "Time zone",
   quietLabel: "Quiet hours",
   quietHint:
@@ -56,6 +58,8 @@ export const KIN_PROFILE_COPY = {
   noTags: "No roles yet",
   /** Web's profile rows: one word for every empty value. */
   rowEmpty: "Not set",
+  /** An empty value the reader can fill, in the value's place: "Add skills". */
+  addOf: (what: string) => `Add ${what.toLowerCase()}`,
   pictureAdd: "Add picture",
   pictureChange: "Change picture",
   pictureRemove: "Remove picture",
@@ -156,7 +160,10 @@ export function kinHoursLine(hours: KinWorkHours | null): string | null {
 
 /** A Team row's or chat profile's second line: their roles, or nothing. */
 export function kinRoleLine(tags: ReadonlyArray<string>): string {
-  return tags.join(", ");
+  // Tags are stored as typed; an all-lowercase one reads as a label ("Design"), "iOS" stays.
+  return tags
+    .map((tag) => (tag === tag.toLowerCase() ? tag.charAt(0).toUpperCase() + tag.slice(1) : tag))
+    .join(", ");
 }
 
 /** Anyone edits their own profile; the owner edits anyone's. The host checks the same. */
@@ -227,18 +234,17 @@ export function kinQuietLine(profile: KinPersonProfile, holding: KinProfileHoldi
 /** Settings › Notifications: the quiet hours that apply to someone, and the one switch for them. */
 export const KIN_QUIET_NOTIFICATIONS = {
   title: "Quiet hours",
-  arrive: "Notifications in them arrive quietly: no sound, and they wait in your notifications.",
-  answers: "Replies to what I asked still ring",
-  answersDetail:
-    "When you asked during these quiet hours or in the three hours before. Off, quiet hours keep everything quiet.",
+  arrive: "Notifications arrive without sound and wait for you.",
+  answers: "Let replies to my questions ring",
+  answersDetail: "For questions you asked during quiet hours or up to three hours before.",
   failed: "Couldn't save that.",
 } as const;
 
-/** "The company's quiet hours, 22:00 to 07:00", or "Your own quiet hours, …" when they set some. */
+/** "22:00–07:00 · Set by the company", or "… · Your own" when they set some. */
 export function kinQuietSource(profile: KinPersonProfile, holding: KinProfileHolding): string {
   const { quiet } = kinProfileHolding(profile, holding);
-  const whose = profile.quietHours === undefined ? "The company's" : "Your own";
-  return `${whose} quiet hours, ${quiet.from} to ${quiet.to}`;
+  const whose = profile.quietHours === undefined ? "Set by the company" : "Your own";
+  return `${quiet.from}–${quiet.to} · ${whose}`;
 }
 
 /** Whether a reply to what they asked rings in their quiet hours: on unless they turned it off. */

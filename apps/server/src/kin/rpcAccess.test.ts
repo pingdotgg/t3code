@@ -59,6 +59,8 @@ const session = (person: string): AuthenticatedSession => ({
 // them only their places.
 const MEMBER = [
   "kin.access.me",
+  // Whether this phone app is new enough: never refused, or an old phone couldn't learn it must update.
+  "kin.app.requirement",
   // Their own briefs; the service shows and changes only the ones they receive.
   "kin.briefs.list",
   "kin.briefs.save",
@@ -367,6 +369,12 @@ it.layer(accessLayer)("KIN_RPC_ACCESS", (it) => {
           bills.filter((method) => !table.coOwner.includes(method) || MEMBER.includes(method)),
           [],
         );
+        // The phones in use are the owner level's, to decide when to raise the minimum.
+        assert.strictEqual(kinRpcAccess("kin.app.requirement"), "person");
+        assert.strictEqual(kinRpcAccess("kin.app.builds"), "owner_level");
+        assert.include(table.coOwner, "kin.app.builds");
+        assert.notInclude(table.member, "kin.app.builds");
+        assert.isFalse(yield* allowed("meera", "kin.app.builds"));
         assert.include(table.coOwner, "kin.work.answerCountryCard");
         assert.notInclude(table.member, "kin.work.answerCountryCard");
         // Every method is in the table, so a new one can't slip past the gate unlisted.

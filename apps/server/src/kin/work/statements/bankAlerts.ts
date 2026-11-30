@@ -569,18 +569,19 @@ export interface AlertBalance {
   readonly sentAt: number;
 }
 
-/** Per account, the available balance of the newest alert that printed one. */
+/**
+ * Per account, the available balance of the newest alert that printed one. A bank is one bank
+ * however its senders case its name, as `bankKeyOf` folds it.
+ */
 export const alertBalances = Effect.fn("KinBankAlerts.balances")(function* (orgId: KinOrgId) {
   const sql = yield* SqlClient.SqlClient;
-  return yield* sql<AlertBalance>`SELECT a.bank, a.account, a.currency,
-      a.balance_minor AS "balanceMinor", a.sent_at AS "sentAt"
-    FROM kin_bank_alerts a
-    WHERE a.org_id = ${orgId} AND a.balance_minor IS NOT NULL AND a.sent_at IS NOT NULL
-      AND a.alert_id = (SELECT b.alert_id FROM kin_bank_alerts b
-        WHERE b.org_id = a.org_id AND b.bank = a.bank AND b.account = a.account
-          AND b.currency = a.currency AND b.balance_minor IS NOT NULL AND b.sent_at IS NOT NULL
-        ORDER BY b.sent_at DESC, b.alert_id DESC LIMIT 1)
-    ORDER BY a.bank, a.account, a.currency`;
+  return yield* sql<AlertBalance>`SELECT bank, account, currency, "balanceMinor", "sentAt" FROM (
+      SELECT a.bank, a.account, a.currency, a.balance_minor AS "balanceMinor",
+        a.sent_at AS "sentAt", ROW_NUMBER() OVER (PARTITION BY lower(a.bank), a.account, a.currency
+          ORDER BY a.sent_at DESC, a.alert_id DESC) AS newest
+      FROM kin_bank_alerts a
+      WHERE a.org_id = ${orgId} AND a.balance_minor IS NOT NULL AND a.sent_at IS NOT NULL)
+    WHERE newest = 1 ORDER BY lower(bank), account, currency`;
 });
 
 /** How many alert mails since `since` Kin couldn't count, by why. */

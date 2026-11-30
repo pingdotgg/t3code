@@ -15,7 +15,11 @@ describe("kin_place", () => {
     const { matches } = findPlaces(about, "owner");
     expect(matches.map(({ id, say, phone }) => [id, say, phone])).toEqual([
       ["own-mailbox", "Settings › Connections › Your mailboxes", settingsGear],
-      ["connection-add", "Settings › Connections › Mail and calendar › Add account", settingsGear],
+      [
+        "connection-add",
+        "Settings › Connections › Company mail and calendar › Add company account",
+        settingsGear,
+      ],
     ]);
   });
 

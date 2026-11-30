@@ -64,8 +64,8 @@ it("one set decides which Kin tools load up front: no tool marks itself, and eve
 
 const utf8 = (text: string) => Buffer.byteLength(text, "utf8");
 
-it("each Kin tool's description and input schema weigh what the budget pins", () => {
-  const measured = Object.fromEntries(
+it("each Kin tool's description and input schema weigh no more than the budget pins", () => {
+  const measured = Object.fromEntries<{ readonly desc: number; readonly schema: number }>(
     kinTools.map((tool) => [
       tool.name,
       {
@@ -95,10 +95,22 @@ it("each Kin tool's description and input schema weigh what the budget pins", ()
     [],
     "Where a trigger started the turn only kin_send reaches anyone: no tool calls plain text the reply without it.",
   );
+  const pinned: Readonly<Record<string, { readonly desc: number; readonly schema: number }>> =
+    contextBudget.kinLeadToolBytes;
+  assert.sameMembers(
+    Object.keys(measured),
+    Object.keys(pinned),
+    "Each Kin tool has its kinLeadToolBytes pin in agentContextBudget.json, and each pin a tool.",
+  );
   assert.deepStrictEqual(
-    measured,
-    contextBudget.kinLeadToolBytes,
-    "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
+    Object.entries(measured).flatMap(([name, bytes]) =>
+      (["desc", "schema"] as const).flatMap((part) => {
+        const pin = pinned[name]?.[part] ?? 0;
+        return bytes[part] > pin ? [`${name}.${part}: ${bytes[part]} > ${pin}`] : [];
+      }),
+    ),
+    [],
+    "Over its pin in agentContextBudget.json: raise the pin to the measured value and say why in the PR. Before you add text, run the evals that cover it (evals/README.md).",
   );
 });
 

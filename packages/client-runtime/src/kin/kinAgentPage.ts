@@ -91,9 +91,9 @@ export const KIN_AGENT_PAGE = {
   ownPartEmpty: "Nothing of your own yet.",
   editCharacter: "Edit",
   characterHistory: "History",
-  rewrite: "Ask it to rewrite itself",
+  rewrite: "Rewrite its character",
   checkIns: "Check-ins",
-  checkInsNone: "It speaks when spoken to: no check-ins.",
+  checkInsNone: "No check-ins.",
   reach: "What it can reach",
   reachNone: "No outside accounts are connected.",
   reachDetail: "Every agent uses the same connections, only in your own chats with it.",
@@ -102,6 +102,7 @@ export const KIN_AGENT_PAGE = {
   playbooksDetail:
     "Playbooks are how this agent does a kind of work. Open one to read it; the owner or a co-owner changes them in Docs.",
   activity: "In hand",
+  activityNone: "Nothing right now. Reminders, follow-ups and work it starts show up here.",
   pause: "Pause",
   resume: "Resume",
   pausedLine: (name: string) =>

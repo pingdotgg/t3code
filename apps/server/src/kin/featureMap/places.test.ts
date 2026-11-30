@@ -24,7 +24,7 @@ describe("Kin places", () => {
   });
 
   it.each([
-    ["connection-add", "Settings › Connections › Mail and calendar › Add account"],
+    ["connection-add", "Settings › Connections › Company mail and calendar › Add company account"],
     ["sections-settings", "Settings › Sections"],
     ["company", "Settings › Company details"],
     ["agent-create", "New › New agent"],

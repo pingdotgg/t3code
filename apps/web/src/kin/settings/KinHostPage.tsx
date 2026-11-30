@@ -186,7 +186,9 @@ function HostPage(props: { readonly environmentId: EnvironmentId; readonly orgId
         <KinSettingsRow
           title={view.running}
           detail={
-            again.tap.done ?? (view.failing.length === 0 ? KIN_HOST_COPY.nothingFailing : null)
+            again.tap.done ??
+            view.waiting ??
+            (view.failing.length === 0 ? KIN_HOST_COPY.nothingFailing : null)
           }
         />
       </KinSettingsSection>
@@ -248,6 +250,9 @@ function SpaceBlock(props: { readonly space: KinHostSpaceView; readonly done: st
           style={{ width: `${percent}%` }}
         />
       </div>
+      {space.level === "ok" ? null : (
+        <p className="text-xs text-muted-foreground">{KIN_HOST_COPY.lowDetail}</p>
+      )}
       {space.parts.length === 0 ? (
         space.partsNote === null ? null : (
           <p className="text-xs text-muted-foreground">{space.partsNote}</p>

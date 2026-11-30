@@ -320,14 +320,7 @@ function HoursSection(props: {
   const { profile, hours } = props;
   return (
     <ListSection title={KIN_PROFILE_COPY.hoursLabel}>
-      <View className="px-4 py-3">
-        <Text
-          textRole="body"
-          className={hours === null ? "text-foreground-muted" : "text-foreground"}
-        >
-          {hours ?? KIN_PROFILE_COPY.noHours}
-        </Text>
-      </View>
+      <ListRowLayout label={KIN_PROFILE_COPY.hoursRow} detail={hours ?? KIN_PROFILE_COPY.noHours} />
       {profile.timeZone === null ? null : (
         <ListRowLayout
           label={KIN_PROFILE_COPY.timeZoneLabel}

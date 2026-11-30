@@ -24,7 +24,7 @@ const MISE_JAVA = "java@temurin-21";
 
 const ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 
-/** The files each model stands for (its README's Covers), so `check:changed` runs it on a change. */
+/** The files each model stands for (its README's Covers), so a change to one asks to re-confirm it. */
 export const MODEL_COVERS: Readonly<Record<string, ReadonlyArray<string>>> = {
   send: [
     "apps/server/src/kin/connections/ConnectionsService.ts",
@@ -138,19 +138,19 @@ export const MODEL_COVERS: Readonly<Record<string, ReadonlyArray<string>>> = {
     "apps/server/src/kin/social/rows.ts",
   ],
 };
-/** The models a change touches: a covered file, the model's own folder, or this runner. */
+/**
+ * The models a change can break: its own folder or this runner. TLC reads only the spec, so a
+ * change to covered code cannot fail a model; `modelsToReconfirm` names those instead.
+ */
 export const modelsFor = (files: ReadonlyArray<string>) =>
   Object.keys(MODEL_COVERS).filter((name) =>
     files.some(
-      (file) =>
-        MODEL_COVERS[name]!.includes(file) ||
-        file.startsWith(`verification/kin/${name}/`) ||
-        file === "scripts/kin-model.ts",
+      (file) => file.startsWith(`verification/kin/${name}/`) || file === "scripts/kin-model.ts",
     ),
   );
 /**
- * Models a change selects through their covered code while their own folder is untouched. TLC
- * reads only the spec, so their pass says nothing about the change until someone re-confirms it.
+ * Models whose covered code changed while their own folder is untouched: a reminder to re-confirm
+ * them against the change, which fails nothing.
  */
 export const modelsToReconfirm = (files: ReadonlyArray<string>) =>
   Object.keys(MODEL_COVERS).filter(

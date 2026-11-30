@@ -269,7 +269,7 @@ suggested true only on an expense, quote or invoice you inferred or couldn't rea
   }).annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("money_summary", {
     ...shared,
-    description: `The company's money as Kin adds it up: owed and overdue by client, what open projects still have to invoice, received and spent this month and last, top spending, dates due in 30 days, and bank, the day Kin sees the bank to. Exact per currency: quote, never sum. about is an estimate: spend a statement matched counts at what the bank charged, the rest at the owner's rates; say so, and name any currency it leaves out. Read-only.`,
+    description: `The company's money as Kin adds it up: owed and overdue by client, what open projects still have to invoice, received and spent this month and last, top spending, dates due in 30 days, and bank, the day Kin sees the bank to. Exact per currency: quote, never sum. about is an estimate; its rates says whose rates and of what day (none: rates the owner typed). Say that, and name any currency it leaves out. Read-only.`,
     success: Money.MoneyResult,
   }).annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("money_query", {

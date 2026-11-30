@@ -9,6 +9,7 @@ import {
   KinBankKnown,
   KinCurrency,
   KinDay,
+  KinListId,
   KinMoney,
   KinMoneyTotals,
   KinSignedMoney,
@@ -70,6 +71,52 @@ export const KinCashCurrency = Schema.Struct({
 });
 export type KinCashCurrency = typeof KinCashCurrency.Type;
 
+/** Where a figure comes from: the bank's own figure, Kin's sum on top of one, or Kin's records. */
+export const KinFigureBasis = Schema.Literals(["bank", "estimate", "recorded"]);
+export type KinFigureBasis = typeof KinFigureBasis.Type;
+/** What a figure is made of: entries (the first ones, `more` counting the rest) or a whole list. */
+export const KinFigureBehind = Schema.Union([
+  Schema.TaggedStruct("entries", { keys: Schema.Array(KinRecordKey), more: NonNegativeInt }),
+  Schema.TaggedStruct("list", { list: KinListId }),
+]);
+export type KinFigureBehind = typeof KinFigureBehind.Type;
+/**
+ * One figure the host computed and names, self-described so a client shows it without adding up:
+ * "cash.balance", "cash.moved_since", "cash.estimate", "partners.owed" or "partners.holds".
+ */
+export const KinNamedFigure = Schema.Struct({
+  name: Schema.String,
+  /** The host's words: "HDFC Bank Account ••4821", a partner's name. */
+  label: KinTrimmedText,
+  /** One per currency, never summed across currencies. */
+  values: Schema.Array(KinSignedMoney),
+  /** When the figure was true. */
+  asOf: Schema.NullOr(IsoDateTime),
+  basis: KinFigureBasis,
+  /** "bank alert", "statement", "bank", "recorded in Kin". */
+  source: Schema.optional(KinTrimmedText),
+  /** "2 expenses they paid, since 2 Oct". */
+  line: Schema.optional(KinTrimmedText),
+  parts: Schema.optional(
+    Schema.Array(Schema.Struct({ label: KinTrimmedText, values: Schema.Array(KinSignedMoney) })),
+  ),
+  behind: Schema.optional(KinFigureBehind),
+  tone: Schema.optional(Schema.Literals(["late", "look"])),
+});
+export type KinNamedFigure = typeof KinNamedFigure.Type;
+
+/** One of the bank's newest rows, or, with no bank rows, of the money Kin recorded. */
+export const KinCashRecent = Schema.Struct({
+  key: KinRecordKey,
+  title: Schema.String,
+  line: Schema.String,
+  /** Money out is negative. */
+  money: KinSignedMoney,
+  day: KinDay,
+  state: Schema.Literals(["unexplained", "explained", "ignored", "recorded"]),
+});
+export type KinCashRecent = typeof KinCashRecent.Type;
+
 export const KinCash = Schema.Struct({
   asOf: IsoDateTime,
   today: KinDay,
@@ -92,6 +139,10 @@ export const KinCash = Schema.Struct({
   alertAccounts: Schema.optional(
     Schema.Array(Schema.Struct({ label: Schema.String, alert: KinCashAlert })),
   ),
+  /** The host's named figures for cash and partners. Absent from older hosts. */
+  figures: Schema.optional(Schema.Array(KinNamedFigure)),
+  /** At most 5, newest first. Absent from older hosts, and when there are none. */
+  recent: Schema.optional(Schema.Array(KinCashRecent)),
 });
 export type KinCash = typeof KinCash.Type;
 export const KinCashInput = Schema.Struct({ orgId: KinOrgId });
@@ -215,7 +266,19 @@ export const KinMoneyBudget = Schema.Struct({
   notCounted: Schema.optional(
     Schema.Array(Schema.Struct({ currency: KinCurrency, spent: KinSignedMoney })),
   ),
-  about: Schema.optional(Schema.Struct({ total: KinSignedMoney, rateDays: Schema.Array(KinDay) })),
+  /**
+   * An estimate of all of it in the home currency. `rateDays` are only days the company was paid
+   * at; `typedDays` the days of rates a person typed, and `referenceDays` of the host's reference
+   * rates, each absent when none was used.
+   */
+  about: Schema.optional(
+    Schema.Struct({
+      total: KinSignedMoney,
+      rateDays: Schema.Array(KinDay),
+      typedDays: Schema.optional(Schema.Array(KinDay)),
+      referenceDays: Schema.optional(Schema.Array(KinDay)),
+    }),
+  ),
 });
 export type KinMoneyBudget = typeof KinMoneyBudget.Type;
 export const KinMoneyBudgets = Schema.Struct({

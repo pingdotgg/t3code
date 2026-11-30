@@ -222,7 +222,8 @@ export function KinConnectionPage(props: {
       }
     >
       {notFine || waiting !== null ? (
-        <KinSettingsSection title={status.label}>
+        // The row says what is wrong; a heading repeating the status said it twice.
+        <KinSettingsSection>
           {notFine ? (
             <KinSettingsRow
               wrap
@@ -291,9 +292,11 @@ export function KinConnectionPage(props: {
                   wrap
                   title={one.title}
                   detail={
-                    props.differs(one.permission, tools)
-                      ? KIN_SETTINGS_COPY.differs("account")
-                      : undefined
+                    value === "mixed"
+                      ? MAIL.differsByTool
+                      : props.differs(one.permission, tools)
+                        ? KIN_SETTINGS_COPY.differs("account")
+                        : undefined
                   }
                   control={
                     <KinSettingsChoice
@@ -324,7 +327,7 @@ export function KinConnectionPage(props: {
         <KinSettingsRow
           title={MAIL.nameTitle}
           detail={connection.label}
-          openLabel={COPY.renameTitle}
+          openLabel={COPY.renameTitle(mail)}
           onOpen={() => setEditing("rename")}
         />
         {connection.kind === "builtin" ? (
@@ -549,6 +552,7 @@ export function KinConnectionPage(props: {
       {editing === null ? null : (
         <EditDialog
           editing={editing}
+          mail={mail}
           value={editing === "note" ? (connection.note ?? "") : connection.label}
           onClose={() => setEditing(null)}
           onSave={async (value) => {
@@ -644,6 +648,7 @@ export function KinConnectionPage(props: {
 /** Rename, the account's note, or a new key: one field, saved on its button. */
 function EditDialog(props: {
   readonly editing: Editing;
+  readonly mail: boolean;
   readonly value: string;
   readonly problem: string | null;
   readonly onSave: (value: string) => Promise<boolean>;
@@ -668,9 +673,9 @@ function EditDialog(props: {
           : null;
   return (
     <KinSettingsFormDialog
-      title={rename ? COPY.renameTitle : note ? COPY.noteTitle : COPY.replaceKeyTitle}
+      title={rename ? COPY.renameTitle(props.mail) : note ? COPY.noteTitle : COPY.replaceKeyTitle}
       description={rename ? undefined : note ? COPY.noteHint : COPY.replaceKeyDetail}
-      submitLabel={rename ? MAIL.saveName : note ? MAIL.saveNote : COPY.replaceKey}
+      submitLabel={rename || note ? KIN_SETTINGS_COPY.save : COPY.replaceKey}
       busy={busy}
       notReady={notReady}
       problem={tried ? props.problem : null}
@@ -684,7 +689,7 @@ function EditDialog(props: {
     >
       <KinSettingsField
         label={rename ? COPY.nameLabel : note ? COPY.noteLabel : COPY.keyLabel}
-        help={rename || note ? undefined : MAIL.keyHint}
+        help={rename ? (props.mail ? COPY.renameHint : undefined) : note ? undefined : MAIL.keyHint}
       >
         {(ids) => (
           <Input

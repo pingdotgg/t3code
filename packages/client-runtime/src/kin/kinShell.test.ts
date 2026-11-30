@@ -261,9 +261,7 @@ describe("kinShellChanged renames Clients, and back", () => {
   it("asks for the singular with the name, one line and 40 characters at most", () => {
     expect(kinSectionNameProblem("Patients", "patient")).toBeNull();
     expect(kinSectionNameProblem("", "")).toBeNull();
-    expect(kinSectionNameProblem("Patients", " ")).toBe(
-      "Say what one of them is called too, such as patient.",
-    );
+    expect(kinSectionNameProblem("Patients", " ")).toBe("Add the singular too, such as patient.");
     expect(kinSectionNameProblem("P".repeat(41), "patient")).toBe(
       "A name can be at most 40 characters.",
     );

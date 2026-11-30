@@ -36,7 +36,10 @@ export function ListRowLayout({
   labelWholeWords,
   accessory,
   tone = "default",
-}: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
+}: ListRowContentProps & {
+  readonly accessory?: ReactNode;
+  readonly tone?: "default" | "accent" | "danger";
+}) {
   const { fontScale } = useWindowDimensions();
   const stackDetail = fontScale >= 1.5;
   // One line per word: a word wider than the row shrinks to fit instead of splitting.
@@ -57,7 +60,13 @@ export function ListRowLayout({
           <SymbolView
             name={icon}
             size={Platform.OS === "android" ? 24 : 22}
-            tintColorClassName={tone === "danger" ? "accent-danger-foreground" : "accent-icon"}
+            tintColorClassName={
+              tone === "danger"
+                ? "accent-danger-foreground"
+                : tone === "accent"
+                  ? "accent-primary-text"
+                  : "accent-icon"
+            }
             type="monochrome"
             weight="regular"
           />
@@ -68,7 +77,13 @@ export function ListRowLayout({
       <View className="min-w-0 flex-1 gap-1">
         <AppText
           textRole="body"
-          className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
+          className={
+            tone === "danger"
+              ? "text-danger-foreground"
+              : tone === "accent"
+                ? "text-primary-text"
+                : "text-foreground"
+          }
           {...wholeWords}
         >
           {label}

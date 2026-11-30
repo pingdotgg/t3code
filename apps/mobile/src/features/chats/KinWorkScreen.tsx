@@ -24,7 +24,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { View } from "react-native";
 
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -37,6 +36,7 @@ import { KinClientsList } from "./KinWorkLists";
 import { KinMoneyArea } from "./KinWorkMoney";
 import { KinListBanner } from "./components/KinListBanner";
 import { KinLoadFailed } from "./components/KinLoadFailed";
+import { KinLoading } from "./components/KinScreenState";
 import { KinMissingLink } from "./components/KinWorkPieces";
 import { useKinTab, kinTabFoot } from "./components/KinTab";
 import { useKinIsOwnerLevel, useKinViewerScope } from "./state/kinChatOnly";
@@ -287,6 +287,10 @@ export function KinPlace(
   const ownerLevel = useKinIsOwnerLevel(props.environmentId);
   const clientsOn = kinSectionOn(shell, "clients");
   const title = kinSectionNamed(shell, KIN_WORK_HOME.places[place.place]);
+  const retry = () => {
+    retryKinAccess(target.environmentId);
+    appAtomRegistry.refresh(kinWorkLiveAtom(target));
+  };
   // The company turned this place's section off: it says so, for everyone.
   const sectionOff =
     place.place === "clients" || place.place === "money"
@@ -334,23 +338,9 @@ export function KinPlace(
       ) : state._tag === "offline" ? (
         <EmptyState variant="plain" {...kinWorkOffline(place.place)} />
       ) : state._tag === "failed" ? (
-        <KinLoadFailed
-          title={KIN_WORK_LOAD_FAILED}
-          cause={null}
-          onRetry={() => {
-            retryKinAccess(target.environmentId);
-            appAtomRegistry.refresh(kinWorkLiveAtom(target));
-          }}
-        />
+        <KinLoadFailed title={KIN_WORK_LOAD_FAILED} cause={null} onRetry={retry} />
       ) : (
-        <View
-          className="items-center py-12"
-          accessible
-          accessibilityRole="progressbar"
-          accessibilityLabel={`Loading ${title}`}
-        >
-          <AppActivityIndicator />
-        </View>
+        <KinLoading label={`Loading ${title}`} onRetry={retry} />
       )}
     </KinWorkMessage>
   );

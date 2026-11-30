@@ -253,8 +253,12 @@ export type KinFeedRow =
       readonly type: "system";
       readonly key: string;
       readonly message: KinMessage;
+      /** A notice's heading, when the host gave it one as its own first paragraph. */
+      readonly title: string | null;
       /** What the line reads; a no-reply notice drops its "send it again" ask. */
       readonly text: string;
+      /** The notice that no agent is running offers the way to Agents. */
+      readonly openAgents: boolean;
       /** The viewer's message to send again when the lead didn't answer it; null offers nothing. */
       readonly retry: string | null;
       /** The task or project a hand-off notice is about, to open from the line; null for none. */
@@ -378,6 +382,15 @@ const kinNoticeOpen = (message: Pick<KinMessage, "messageId" | "body">) => {
   } satisfies KinNoticeOpen;
 };
 
+// The no-agent notice leads with a heading paragraph ("No agent is running\n\nNobody is …").
+const NOTICE_HEADING = /^([^\n.:!?]{1,60})\n\n([\s\S]+)$/;
+const noticeHeading = (body: string) => {
+  const found = NOTICE_HEADING.exec(body);
+  return found === null ? { title: null, text: body } : { title: found[1]!, text: found[2]! };
+};
+// `hostBackup.ts` posts it while no agent is awake.
+const NO_AGENT_NOTICE = "kin-no-lead:";
+
 // The host's notices for a reply that never came (KinReplyBridge); their ids carry the wake-up.
 const RETRY_NOTICES = ["kin-no-reply:", "kin-partway:", "kin-retrying:", "kin-failed:"];
 const retryNotice = (message: KinMessage) =>
@@ -402,8 +415,16 @@ function retryInputs(messages: ReadonlyArray<KinMessage>, personId: KinPersonId 
 }
 // "Trying again" stops offering Retry once the agent speaks: the host's own retry worked.
 const hostRetrying = (message: KinMessage) => message.messageId.startsWith("kin-retrying:");
+// The host rewrites a "trying again" line this way once its retry worked; a healed failure says nothing.
+const healedRetry = (message: KinMessage) =>
+  hostRetrying(message) && message.body.endsWith("Tried again and it worked.");
 // Hosts before Retry asked the owner to resend in the notice itself.
 const RETRY_HINT = /\s*Send your message again[^.]*\.\s*$/;
+// The host's reason for a reply it withheld unexpectedly says nothing the owner can act on but Retry.
+const WITHHELD_UNEXPECTED =
+  /'s reply couldn't be posted: Kin couldn't post it for a reason it didn't expect[\s\S]*$/;
+const noticeText = (body: string) =>
+  body.replace(RETRY_HINT, "").replace(WITHHELD_UNEXPECTED, "'s reply didn't arrive.");
 
 // A deleted message stays in its run, so deleting one doesn't split the fold in two.
 const foldRunId = (message: KinMessage) =>
@@ -799,6 +820,7 @@ export function buildKinFeedRows(
           replied?.has(message.sourceWakeupId) === true
         ) &&
         !isAgentHandoff(message) &&
+        !healedRetry(message) &&
         !(message.kind === "widget_action" && kinTapAnswersChoice(message.body)),
     )
     .map((message) => kinMessageOnMyClock(message));
@@ -902,12 +924,16 @@ export function buildKinFeedRows(
         closeRetries(() => true);
       }
       if (retry !== null) openRetries.push(rows.length);
+      const noAgent = message.messageId.startsWith(NO_AGENT_NOTICE);
       rows.push({
         type: "system",
         key: message.messageId,
         message,
         // The client offers Retry, so the host's "send it again" ask is dropped.
-        text: notice ? message.body.replace(RETRY_HINT, "") : message.body,
+        ...(noAgent
+          ? noticeHeading(message.body)
+          : { title: null, text: notice ? noticeText(message.body) : message.body }),
+        openAgents: noAgent,
         retry,
         open: kinNoticeOpen(message),
         discussionId: message.discussionId ?? null,
@@ -1382,7 +1408,8 @@ export const KIN_CHAT_COPY = {
   stopAgent: (name: string) => `Stop ${name}`,
   stopAll: "Stop all",
   earlierFailed: "Couldn't load earlier messages.",
-  empty: "Messages in this chat show up here.",
+  empty: "Everyone in this chat reads what you write here.",
+  emptyDirect: "It reads every message here.",
   awayHolds: (away: string) => `${away}. Kin holds what can wait until then.`,
   unseen: (count: number) =>
     `${count} new ${count === 1 ? "message" : "messages"}. Scroll to the latest.`,

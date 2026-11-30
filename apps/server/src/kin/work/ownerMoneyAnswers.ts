@@ -27,15 +27,23 @@ import { invoiceFromQuote as draftFromQuote } from "../gendocs/quotes.ts";
 import { defaultRecipes } from "../gendocs/recipeDefaults.ts";
 import { KinWorkspace, type StoredRecipe } from "../gendocs/workspace.ts";
 import { budgetsView, setBudget as setBudgetFor } from "./budgets.ts";
-import { countryFirst, homeCurrency } from "./companyProfile.ts";
+import { countryFirst, homeCurrency, textLocale } from "./companyProfile.ts";
 import { askSlip, dayIn, linesBeforeTax } from "./money.ts";
-import { cashEstimate, cashPosition, outlook as outlookOf } from "./moneyAnswers.ts";
+import {
+  bankFiguresShown,
+  cashEstimate,
+  cashPosition,
+  outlook as outlookOf,
+  partnerFiguresShown,
+  recentMoney,
+} from "./moneyAnswers.ts";
+import { findBankList } from "./statements/bankList.ts";
 import type { AlertBalance } from "./statements/bankAlerts.ts";
 import { KinRecords, requestHashOf } from "./KinRecords.ts";
 import { answeredByHand } from "./bills.ts";
 import { dueMillis, ownFiles, ownerWriter, theOwner } from "./ownerWork.ts";
 import { iso, notFound, type RecordRow, workFailure } from "./recordRows.ts";
-import { matchPartner as matchPartnerOf } from "./partnersOwed.ts";
+import { matchPartner as matchPartnerOf, partnersOwed } from "./partnersOwed.ts";
 import { listDef, listOrPreset, presetList } from "./registers.ts";
 
 /** Money's answers as the owner's apps read them: the agent's own figures, never re-added here. */
@@ -52,6 +60,18 @@ export const cash = Effect.fn("KinMoneyAnswers.rpc.cash")(function* (
 ) {
   yield* theOwner(people, input.orgId);
   const view = yield* cashPosition(input.orgId, yield* Clock.currentTimeMillis);
+  const locale = yield* textLocale(input.orgId);
+  const bankList = yield* findBankList(input.orgId);
+  const recent = yield* recentMoney(input.orgId, bankList, view.asOf);
+  const figures = [
+    ...bankFiguresShown(view, bankList?.id, locale),
+    ...partnerFiguresShown(
+      yield* partnersOwed(input.orgId, yield* homeCurrency(input.orgId)),
+      view.asOf,
+      view.timeZone,
+      locale,
+    ),
+  ];
   return {
     asOf: iso(view.asOf),
     today: view.today,
@@ -113,6 +133,8 @@ export const cash = Effect.fn("KinMoneyAnswers.rpc.cash")(function* (
             alert: alertOf(one),
           })),
         }),
+    ...(figures.length === 0 ? {} : { figures }),
+    ...(recent.length === 0 ? {} : { recent }),
   };
 }, workFailure);
 const alertOf = (one: AlertBalance) => ({

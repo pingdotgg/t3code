@@ -7,6 +7,7 @@ import {
   kinBriefProblem,
   kinBriefSheetFields,
   kinCheckInLine,
+  kinCheckInsNameAgents,
   kinCheckInPipeline,
   kinClockChoices,
   kinCoveredLine,
@@ -57,6 +58,7 @@ export function useCheckIns(target: Target) {
 /** Check-ins as Settings rows, each opening its sheet; adding one is on the computer. */
 export function KinCheckInRows(props: Target & { readonly beyond: ReadonlyArray<KinCheckIn> }) {
   const navigation = useNavigation();
+  const nameAgents = kinCheckInsNameAgents(props.beyond);
   return (
     <>
       {props.beyond.map((checkIn) => (
@@ -68,8 +70,8 @@ export function KinCheckInRows(props: Target & { readonly beyond: ReadonlyArray<
           valuePosition="below"
           value={[
             checkIn.on
-              ? kinCheckInLine(checkIn)
-              : `${KIN_CHECK_INS.off} · ${kinCheckInLine(checkIn)}`,
+              ? kinCheckInLine(checkIn, nameAgents)
+              : `${KIN_CHECK_INS.off} · ${kinCheckInLine(checkIn, nameAgents)}`,
             kinCoveredLine(checkIn),
           ]
             .filter((line) => line !== null)

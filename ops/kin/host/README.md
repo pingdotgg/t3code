@@ -128,6 +128,25 @@ iPhones are notified through Apple (the `KIN_APNS_*` lines in `~/.t3/service.env
 1. Download a service-account key (JSON) for the Firebase project the Android app is registered in (Project settings, Service accounts), copy it to the host as `~/.config/kin/fcm-service-account.json`, owned by kin with `chmod 600`, outside any checkout. The nightly backup doesn't copy it; a lost key is replaced by downloading a new one.
 2. Add `KIN_FCM_SERVICE_ACCOUNT_FILE=/home/kin/.config/kin/fcm-service-account.json` (its full path) to `~/.t3/service.env`, then `systemctl --user restart kin-server`. The log says `Kin push to Android is on.`; without the line it says Android push is off once, and Android phones get nothing.
 
+## Minimum phone app
+
+A host can turn away phone apps older than the Kin it runs. Each phone app carries a Kin app level, a whole number raised when the host needs newer phone code. Set these in `~/.t3/service.env`, then `systemctl --user restart kin-server`; the restart reconnects every phone, and nothing else changes them:
+
+```sh
+KIN_MIN_PHONE_LEVEL=2
+KIN_PHONE_UPDATE_LINK_IOS=<TestFlight link>
+KIN_PHONE_UPDATE_LINK_ANDROID=<Android download link>
+```
+
+Unset, there is no minimum and no link. A phone below the minimum, or from before levels, is refused every Kin request and every new Kin file link, except finding its host and reading the minimum, and offers its own OS's link. Three things still reach it: accepting an invite, a file or export link handed out before the restart (until it expires, within an hour), and notifications. Web and the desktop app always match the host and are never turned away. A value that isn't a whole number from 1 to 1,000,000, or a link that isn't `https`, logs one warning at start and counts as unset, so a typo can't lock every phone out.
+
+To raise it:
+
+1. Make a build carrying the new level installable from both links.
+2. Read `kin.app.builds` fresh (owner and co-owners); it lists the phones seen in the last 30 days. Compare each phone's level with the level you are about to set; a phone with no level counts as below. Its `below` flag compares only with the current minimum, so with none set it is false for every phone.
+3. Raise `KIN_MIN_PHONE_LEVEL` and restart.
+4. Only then delete the host code that older phones needed.
+
 ## Reply latency
 
 Each wake-up logs one `Kin wake-up latency` line with every stage's ms since its first message was queued: claimed, memory prepared, provider launched, first token, reply posted. Wake-ups from before warm sessions were removed still group as `warm`. For p50 and p90 over the last 20 owner-message wake-ups, read the database without writing to it:

@@ -2142,7 +2142,7 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "section:Mail and calendar",
+      "section:Company mail and calendar",
       "section:Rules"
     ],
     "phone": [
@@ -2279,8 +2279,8 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "section:Mail and calendar",
-      "button:Add account"
+      "section:Company mail and calendar",
+      "button:Add company account"
     ],
     "phone": [
       "KinConnections",
@@ -2323,7 +2323,7 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "dialog:Rename connection"
+      "dialog:Rename service"
     ],
     "phone": [
       "KinConnections",
@@ -2336,7 +2336,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "",
+    "note": "A mail account's dialog reads Rename account.",
     "form": true
   },
   {

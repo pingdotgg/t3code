@@ -786,7 +786,7 @@ describe("the deals figures", () => {
   });
 });
 
-describe("We run deals", () => {
+describe("The Deals switch", () => {
   const held: KinDealStagesResult = { stages, rev: 5, can: true, open: {}, quietDays: 14 };
   const off: KinShell = {
     rev: 1,
@@ -822,7 +822,7 @@ describe("We run deals", () => {
     const tab = page.getByRole("button", { name: "Deals", exact: true });
     await expect.element(tab).toBeVisible();
     await expect.element(page.getByText("Clinic rollout").first()).toBeVisible();
-    const toggle = page.getByRole("switch", { name: "We run deals" });
+    const toggle = page.getByRole("switch", { name: "Deals", exact: true });
     await expect.element(toggle).toBeChecked();
 
     await userEvent.click(toggle);
@@ -842,7 +842,7 @@ describe("We run deals", () => {
     await expect.element(tab).toBeVisible();
   });
 
-  it("says what turning it off does, that nothing is deleted, and that older phone apps keep Deals", async () => {
+  it("says what turning it off does, and that nothing is deleted", async () => {
     setup({ stages: held });
     await using _screen = await render(
       <AppAtomRegistryProvider>
@@ -852,14 +852,7 @@ describe("We run deals", () => {
     await expect
       .element(
         page.getByText(
-          "Turning this off hides Deals for everyone in the company: the Deals tab, deals on client and project pages, deals in search, and Kin's deal nudges. Nothing is deleted, and you can turn it back on at any time.",
-        ),
-      )
-      .toBeVisible();
-    await expect
-      .element(
-        page.getByText(
-          "Teammates on an older version of the phone app keep seeing Deals until they update.",
+          "Off hides Deals for everyone: the Deals tab, deals on client pages and deal nudges. Nothing is deleted, and you can turn it back on at any time.",
         ),
       )
       .toBeVisible();
@@ -895,7 +888,7 @@ describe("We run deals", () => {
         <KinDealStagesSettings {...target} />
       </AppAtomRegistryProvider>,
     );
-    const toggle = page.getByRole("switch", { name: "We run deals" });
+    const toggle = page.getByRole("switch", { name: "Deals", exact: true });
     await userEvent.click(toggle);
     await expect
       .element(page.getByText("This changed while you were looking at it.", { exact: false }))
@@ -980,8 +973,8 @@ describe("Settings › Sections", () => {
     setup({});
     await using _screen = await render(sections());
     await userEvent.click(page.getByRole("button", { name: "Rename" }));
-    await userEvent.fill(page.getByLabelText("Name"), "Patients");
-    await userEvent.fill(page.getByLabelText("One of them"), "patient");
+    await userEvent.fill(page.getByLabelText("Plural"), "Patients");
+    await userEvent.fill(page.getByLabelText("Singular"), "patient");
     await userEvent.click(page.getByRole("button", { name: "Save name" }));
     await expect.element(page.getByRole("switch", { name: "Patients" })).toBeVisible();
     await expect.element(page.getByText("Patients, one patient")).toBeVisible();

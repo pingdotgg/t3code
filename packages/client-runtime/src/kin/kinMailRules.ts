@@ -74,14 +74,14 @@ export const KIN_MAIL_RULE_METHODS = {
 
 export const KIN_MAIL_RULES = {
   title: "Rules",
-  description: "When mail like this arrives here, a lead does what its rule says.",
+  description: "Rules tell an agent what to do when certain mail arrives here.",
   loading: "Loading mail rules",
   loadFailed: "Couldn't load mail rules.",
   emptyTitle: "No rules yet",
-  empty: "A lead proposes a rule when you ask for one in chat, and a tap on its card turns it on.",
+  empty: "Ask an agent in chat for one. It turns on when you tap its card.",
   /** The phone's list of every mailbox's rules, and its row in Settings. */
   allTitle: "Mail rules",
-  allDescription: "What leads do when mail like this arrives in a company mailbox.",
+  allDescription: "What your agents do when certain mail arrives in a company mailbox.",
   open: "Open rule",
   pause: "Pause",
   resume: "Resume",
@@ -90,7 +90,7 @@ export const KIN_MAIL_RULES = {
   resumeFailed: "Couldn't resume it.",
   removeFailed: "Couldn't remove it.",
   removeTitle: "Remove this mail rule?",
-  removeDetail: "It won't run again. To have it back, ask a lead in chat to set it up again.",
+  removeDetail: "It won't run again. To have it back, ask an agent in chat to set it up again.",
   removeConfirm: "Remove rule",
   resumeTitle: "Resume this mail rule?",
   resumeDetail: (lead: string) =>

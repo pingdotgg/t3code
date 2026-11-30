@@ -280,13 +280,7 @@ function CompanyDefault(props: KinWorkTarget) {
     >
       <KinSettingsRow
         title={KIN_AGENTS_PAGE.model}
-        detail={
-          line === null
-            ? undefined
-            : defaults?.chosen === false
-              ? KIN_AGENTS_PAGE.unchosen(line)
-              : line
-        }
+        detail={line ?? undefined}
         openLabel={KIN_AGENTS_PAGE.defaultsTitle}
         {...(base === null ? {} : { onOpen: () => setEditing(true) })}
       />

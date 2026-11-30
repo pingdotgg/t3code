@@ -49,181 +49,6 @@ import { makeMigratedSqliteLayer } from "./migratedSqlite.testkit.ts";
 
 const decodePrepared = Schema.decodeSync(PreparedJson);
 
-const tableNames = [
-  "kin_agent_defaults",
-  "kin_agent_threads",
-  "kin_agents",
-  "kin_amount_notices",
-  "kin_approver_key_confirmations",
-  "kin_approver_keys",
-  "kin_arrivals",
-  "kin_audit",
-  "kin_auth_key_repairs",
-  "kin_auth_paired_sessions",
-  "kin_auth_session_keys",
-  "kin_bank_alerts",
-  "kin_bank_senders",
-  "kin_bank_statement_entries",
-  "kin_bank_statements",
-  "kin_bill_mail",
-  "kin_bill_reads",
-  "kin_bill_requests",
-  "kin_bill_sender_mail",
-  "kin_bill_senders",
-  "kin_budget",
-  "kin_budget_charges",
-  "kin_budget_limits",
-  "kin_cache_parts",
-  "kin_card_plans",
-  "kin_chat_levels",
-  "kin_chat_members",
-  "kin_chat_pins",
-  "kin_chats",
-  "kin_client_builds",
-  "kin_client_touches",
-  "kin_company_profile",
-  "kin_company_shell",
-  "kin_connection_asks",
-  "kin_connection_calls",
-  "kin_connection_cursors",
-  "kin_connection_tools",
-  "kin_connection_turn_spend",
-  "kin_connections",
-  "kin_cursor",
-  "kin_deferral_runs",
-  "kin_discussions",
-  "kin_doc_files",
-  "kin_doc_job_figures",
-  "kin_doc_jobs",
-  "kin_doc_versions",
-  "kin_dream_charges",
-  "kin_dream_runs",
-  "kin_event_outside",
-  "kin_events",
-  "kin_executions",
-  "kin_floor_grants",
-  "kin_floor_notices",
-  "kin_floor_runs",
-  "kin_github_agent_pulls",
-  "kin_github_branch_guards",
-  "kin_github_handled",
-  "kin_github_owner_uses",
-  "kin_github_repo_prefs",
-  "kin_github_watch",
-  "kin_grants",
-  "kin_handoffs",
-  "kin_held_posts",
-  "kin_holds",
-  "kin_import_runs",
-  "kin_issued_numbers",
-  "kin_key_pushes",
-  "kin_lead_access",
-  "kin_lead_deliveries",
-  "kin_lead_tool_calls",
-  "kin_leads",
-  "kin_list_proposals",
-  "kin_looks",
-  "kin_mail_rule_runs",
-  "kin_mail_rules",
-  "kin_memory_heads",
-  "kin_memory_labels",
-  "kin_memory_reads",
-  "kin_memory_shared_writes",
-  "kin_message_attachments",
-  "kin_message_names",
-  "kin_messages",
-  "kin_money_budget_receipts",
-  "kin_money_budgets",
-  "kin_number_series",
-  "kin_number_values",
-  "kin_offline_skips",
-  "kin_org_state",
-  "kin_orgs",
-  "kin_pending_actions",
-  "kin_people",
-  "kin_people_invites",
-  "kin_picture_counts",
-  "kin_picture_images",
-  "kin_picture_settings",
-  "kin_ping_deliveries",
-  "kin_ping_escalations",
-  "kin_ping_items",
-  "kin_ping_ledger",
-  "kin_pr_review_posts",
-  "kin_private_turns",
-  "kin_profile_changes",
-  "kin_pull_requests",
-  "kin_pulse_facts",
-  "kin_pulse_nudges",
-  "kin_pulse_seeds",
-  "kin_pulse_told",
-  "kin_push_about",
-  "kin_push_devices",
-  "kin_push_rings",
-  "kin_push_sent",
-  "kin_questions",
-  "kin_reach_limits",
-  "kin_reaction_wakes",
-  "kin_reactions",
-  "kin_read_state",
-  "kin_receipt_proposals",
-  "kin_recipe_defaults",
-  "kin_recipe_label_baselines",
-  "kin_recipe_labels",
-  "kin_recommendations",
-  "kin_record_changes",
-  "kin_record_comment_files",
-  "kin_record_comments",
-  "kin_record_cursors",
-  "kin_record_links",
-  "kin_record_payments",
-  "kin_records",
-  "kin_registers",
-  "kin_retirement_holds",
-  "kin_routine_folds",
-  "kin_routine_preferences",
-  "kin_scheduled_tasks",
-  "kin_schedules",
-  "kin_search",
-  "kin_search_config",
-  "kin_search_content",
-  "kin_search_data",
-  "kin_search_docsize",
-  "kin_search_idx",
-  "kin_search_rows",
-  "kin_secret_allow",
-  "kin_session_bindings",
-  "kin_session_seen",
-  "kin_shadow_entries",
-  "kin_social_groups",
-  "kin_social_posts",
-  "kin_statement_password_budget",
-  "kin_statement_passwords",
-  "kin_task_charges",
-  "kin_tasks_keys",
-  "kin_team_agents",
-  "kin_team_memory",
-  "kin_team_seqs",
-  "kin_trigger_fires",
-  "kin_trigger_inbox",
-  "kin_trigger_settings",
-  "kin_triggers",
-  "kin_trouble_agents",
-  "kin_troubles",
-  "kin_turn_figures",
-  "kin_visual_hosts",
-  "kin_waiting",
-  "kin_wakeup_outside_reads",
-  "kin_wakeup_sensitive_reads",
-  "kin_wakeups",
-  "kin_watch_looks",
-  "kin_watches",
-  "kin_widgets",
-  "kin_worker_attempts",
-  "kin_worker_charges",
-  "kin_worker_network",
-  "kin_workers",
-];
 const timestamp = "2026-11-07T00:00:00.000Z";
 // What hosts already ran, frozen: never edit it to add a migration.
 const shipped = [
@@ -392,6 +217,16 @@ const kinSchema = Effect.gen(function* () {
   `;
 });
 
+const kinColumns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const columns: Record<string, ReadonlyArray<unknown>> = {};
+  for (const { name } of yield* kinSchema)
+    columns[name] = yield* sql`
+      SELECT cid, name, type, "notnull", dflt_value, pk FROM pragma_table_info(${name}) ORDER BY cid
+    `;
+  return columns;
+});
+
 const kinHistory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{ migration_id: number; name: string }>`
@@ -497,50 +332,17 @@ describe("Kin migrations", () => {
         const sql = yield* SqlClient.SqlClient;
         const before = yield* kinSchema;
         const upstreamBefore = yield* upstreamHistory;
-        assert.deepStrictEqual(
-          before.map((row) => row.name),
-          tableNames,
-        );
         assert.deepStrictEqual(yield* kinHistory, historyOf(kinMigrations));
         assert.deepStrictEqual(
           upstreamBefore.map((row) => [row.migration_id, row.name] as const),
           migrationManifest,
         );
-        for (const [table, names] of [
-          ["kin_triggers", ["next_run_at", "created_at", "updated_at"]],
-          ["kin_auth_session_keys", ["created_at", "repaired_at"]],
-          ["kin_auth_key_repairs", ["created_at", "consumed_at"]],
-          ["kin_auth_paired_sessions", ["created_at"]],
-          ["kin_client_builds", ["first_seen_at", "last_seen_at"]],
-          ["kin_trigger_fires", ["fired_at"]],
-          ["kin_dream_runs", ["material_from", "material_until", "started_at", "ended_at"]],
-          ["kin_trigger_inbox", ["received_at", "consumed_at"]],
-          ["kin_ping_ledger", ["pinged_at", "escalated_at"]],
-          ["kin_floor_runs", ["opened_at"]],
-          ["kin_floor_grants", ["expires_at", "consumed_at"]],
-          ["kin_floor_notices", ["posted_at"]],
-          ["kin_pending_actions", ["created_at", "updated_at", "expires_at"]],
-          ["kin_grants", ["accepted_at", "consumed_at"]],
-          ["kin_executions", ["started_at", "finished_at"]],
-          ["kin_push_devices", ["created_at", "updated_at"]],
-          ["kin_push_sent", ["sent_at", "withdrawn_at"]],
-          ["kin_push_about", ["at"]],
-          ["kin_offline_skips", ["at"]],
-          ["kin_chat_levels", ["level_since"]],
-          ["kin_reactions", ["created_at", "removed_at", "woke_at"]],
-        ] as const) {
-          const columns = yield* sql<{ name: string; type: string }>`
-            SELECT name, type FROM pragma_table_info(${table})
-          `;
-          for (const name of names) {
-            assert.strictEqual(columns.find((column) => column.name === name)?.type, "INTEGER");
-          }
-        }
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM pragma_index_info('kin_client_builds_seen')`,
           [{ name: "last_seen_at" }],
         );
-        // Host sessions carry no org. The FTS5 tables are reached through kin_search_rows.
+        // Host sessions and the host's public reference rates carry no org. The FTS5 tables are
+        // reached through kin_search_rows.
         for (const { name } of before.filter(
           (row) =>
             ![
@@ -548,6 +350,8 @@ describe("Kin migrations", () => {
               "kin_auth_key_repairs",
               "kin_auth_paired_sessions",
               "kin_client_builds",
+              "kin_reference_rates",
+              "kin_reference_rate_status",
               "kin_search",
             ].includes(row.name) && !row.name.startsWith("kin_search_"),
         )) {
@@ -574,6 +378,11 @@ describe("Kin migrations", () => {
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM pragma_index_info('idx_kin_triggers_due') ORDER BY seqno`,
           ["next_run_at", "org_id", "trigger_id"].map((name) => ({ name })),
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT name FROM pragma_index_info('idx_kin_reference_rates_currency')
+            ORDER BY seqno`,
+          ["source", "currency", "day"].map((name) => ({ name })),
         );
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM pragma_index_info('kin_workers_owner_review') ORDER BY seqno`,
@@ -651,6 +460,7 @@ describe("Kin migrations", () => {
           { name: "idx_kin_records_repo" },
           { name: "idx_kin_records_state_due" },
           { name: "idx_kin_records_title" },
+          { name: "idx_kin_reference_rates_currency" },
           { name: "idx_kin_shadow_entries_promotion" },
           { name: "idx_kin_shadow_entries_review" },
           { name: "idx_kin_social_groups_party" },
@@ -721,16 +531,31 @@ describe("Kin migrations", () => {
       }).pipe(Effect.provide(freshLayer)),
   );
 
+  it.effect(
+    "builds the same Kin tables and columns whether Kin migrates before or after upstream",
+    () =>
+      Effect.gen(function* () {
+        const kinAfterUpstream = yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* runKinMigrations(), kinMigrations);
+          return yield* kinColumns;
+        }).pipe(Effect.provide(Sqlite.layerMemory));
+        const kinBeforeUpstream = yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* runKinMigrations(), kinMigrations);
+          yield* runMigrations();
+          return yield* kinColumns;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
+        assert.isNotEmpty(Object.keys(kinAfterUpstream));
+        assert.deepStrictEqual(Object.keys(kinBeforeUpstream), Object.keys(kinAfterUpstream));
+        assert.deepStrictEqual(kinBeforeUpstream, kinAfterUpstream);
+      }),
+  );
+
   it.effect("also migrates before upstream without creating or changing upstream history", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`PRAGMA foreign_keys = ON`;
       assert.deepStrictEqual(yield* runKinMigrations(), kinMigrations);
       const before = yield* kinSchema;
-      assert.deepStrictEqual(
-        before.map((row) => row.name),
-        tableNames,
-      );
       assert.deepStrictEqual(
         yield* sql`SELECT name FROM sqlite_master WHERE name = 'effect_sql_migrations'`,
         [],

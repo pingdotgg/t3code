@@ -254,10 +254,10 @@ const partyRowsWhere = Effect.fn("KinCrm.partyRows")(function* (
   const owing =
     ids.length === 0 ? [] : yield* owedInvoices({ orgId, now, seen: crmSeenBy(sql, viewer) });
   const home = owing.length === 0 ? "" : yield* homeCurrency(orgId);
-  const owedBy = new Map<string, ReadonlyArray<KinMoney>>();
+  const owedBy = new Map<string, ReadonlyArray<(typeof owing)[number]>>();
   for (const invoice of owing)
     if (invoice.partyId !== null)
-      owedBy.set(invoice.partyId, [...(owedBy.get(invoice.partyId) ?? []), invoice.balance]);
+      owedBy.set(invoice.partyId, [...(owedBy.get(invoice.partyId) ?? []), invoice]);
   const campaigns = yield* campaignsNamed(
     orgId,
     rows.map((row) => fieldText(parseFields(row.fieldsJson), "source")),
@@ -268,7 +268,9 @@ const partyRowsWhere = Effect.fn("KinCrm.partyRows")(function* (
     const fields = parseFields(row.fieldsJson);
     const source = fieldText(fields, "source");
     const tags = fieldList(fields, "tags");
-    const owed = owedBy.get(row.recordId);
+    const owed = owedBy.get(row.recordId) ?? [];
+    // Overdue as Money's summary counts it: the invoice's own `overdue`.
+    const late = owed.filter((one) => one.overdue);
     return {
       recordId: KinRecordId.make(row.recordId),
       key: row.key,
@@ -284,7 +286,23 @@ const partyRowsWhere = Effect.fn("KinCrm.partyRows")(function* (
       theyOwe: row.theyOwe ?? 0,
       late: row.late ?? 0,
       overdue: row.overdue ?? 0,
-      ...(owed === undefined ? {} : { owed: addUp(owed, home) }),
+      ...(owed.length === 0
+        ? {}
+        : {
+            owed: addUp(
+              owed.map((one) => one.balance),
+              home,
+            ),
+          }),
+      ...(late.length === 0
+        ? {}
+        : {
+            owedOverdue: addUp(
+              late.map((one) => one.balance),
+              home,
+            ),
+            oldestOverdueDays: Math.max(...late.map((one) => one.daysOverdue)),
+          }),
       lastContactAt: last.has(row.recordId) ? iso(last.get(row.recordId)!) : null,
       next:
         soonest === undefined

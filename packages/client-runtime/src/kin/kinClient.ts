@@ -25,6 +25,8 @@ import {
   type KinBudgetGetInput,
   type KinHostInput,
   type KinCacheDailyInput,
+  type KinAppRequirementInput,
+  type KinAppBuildsInput,
   type KinOrgGetInput,
   type KinGoalsInput,
   type KinBriefsInput,
@@ -315,6 +317,12 @@ export function makeKinClient<R, ER>(
   const readBudget = kinGuardedRead(budgetRead);
   const readHostStatus = kinGuardedRead(
     createKinRpcCommand(runtime, { label: "kin:host:status:read", tag: "kin.host.status" }),
+  );
+  const readAppRequirement = kinGuardedRead(
+    createKinRpcCommand(runtime, { label: "kin:app:requirement:read", tag: "kin.app.requirement" }),
+  );
+  const readAppBuilds = kinGuardedRead(
+    createKinRpcCommand(runtime, { label: "kin:app:builds:read", tag: "kin.app.builds" }),
   );
   const cacheDaily = createKinRpcCommand(runtime, {
     label: "kin:host:cache-daily",
@@ -2312,6 +2320,21 @@ export function makeKinClient<R, ER>(
       label: "kin:docs:file",
       tag: "kin.docs.file",
       concurrency: { mode: "singleFlight", key: ({ input }) => `${input.orgId}:${input.key}` },
+    }),
+    /** The host's minimum phone app level; read on each connection, as a restart changes it. */
+    appRequirement: createEnvironmentQueryAtomFamily(runtime, {
+      label: "kin:app:requirement",
+      execute: Effect.fn("KinClient.appRequirement")(function* (input: KinAppRequirementInput) {
+        return yield* readAppRequirement(input);
+      }),
+    }),
+    /** Settings: the phone apps in use and which are below the minimum. Owners and co-owners. */
+    appBuilds: createKinQueryAtomFamily(runtime, {
+      label: "kin:app:builds",
+      execute: Effect.fn("KinClient.appBuilds")(function* (input: KinAppBuildsInput) {
+        return yield* readAppBuilds(input);
+      }),
+      staleTimeMs: 15_000,
     }),
   };
 

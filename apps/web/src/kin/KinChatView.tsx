@@ -54,7 +54,10 @@ import {
   kinRetiredEmptyChat,
   kinRetiredGroupLine,
 } from "@t3tools/client-runtime/kin/kinAgentRetire";
-import { kinChatReadOnlyLine } from "@t3tools/client-runtime/kin/kinLeadPresentation";
+import {
+  KIN_NOTICES_ONLY_LINE,
+  kinChatReadOnlyLine,
+} from "@t3tools/client-runtime/kin/kinLeadPresentation";
 import {
   createKinLabelHold,
   kinComposerAction,
@@ -465,14 +468,16 @@ export function KinChatView(props: {
           readOnly={
             !screen.readOnly
               ? null
-              : kinChatReadOnlyLine(
-                  pairWith === null
-                    ? {
-                        kind: "agent",
-                        name: screen.agentName,
-                      }
-                    : { kind: "person", name: pairProfile?.displayName ?? null },
-                )
+              : screen.noticesOnly
+                ? KIN_NOTICES_ONLY_LINE
+                : kinChatReadOnlyLine(
+                    pairWith === null
+                      ? {
+                          kind: "agent",
+                          name: screen.agentName,
+                        }
+                      : { kind: "person", name: pairProfile?.displayName ?? null },
+                  )
           }
           retired={screen.retired === null ? null : { name: screen.retired.name, restorable }}
           groupNotice={kinStopNotice(
@@ -654,6 +659,7 @@ function KinChatFeed(props: {
   /** Said over the composer of a group whose answering agent is retired. */
   readonly groupNotice: string | null;
 }) {
+  const router = useRouter();
   const listRef = useRef<LegendListRef | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const markedSeq = useRef(0);
@@ -1042,7 +1048,9 @@ function KinChatFeed(props: {
         // An unsent message is already a retry in flight.
         return (
           <KinSystemRow
+            title={item.title}
             body={item.text}
+            onOpenAgents={item.openAgents ? () => openKinSettings(router.history, "agents") : null}
             onRetry={retry === null || pending.length > 0 ? null : () => void sendText(retry)}
             open={
               item.open === null
@@ -1194,7 +1202,7 @@ function KinChatFeed(props: {
                 ? retiredEmpty.detail
                 : props.agentName === null
                   ? KIN_CHAT_COPY.empty
-                  : (props.about ?? "Your first message starts the chat.")}
+                  : (props.about ?? KIN_CHAT_COPY.emptyDirect)}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

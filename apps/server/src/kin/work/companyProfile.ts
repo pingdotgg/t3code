@@ -19,6 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { accessSql, ownerLevel } from "../people/KinAccess.ts";
 import { countryCurrency } from "./countryCurrency.ts";
+import { referenceView } from "./referenceRates.ts";
 import { iso } from "./recordRows.ts";
 import { localeOf, regionOf, unregisteredTax } from "./region.ts";
 
@@ -73,6 +74,7 @@ const EMPTY: KinCompanyProfileData = {
   brand: { primaryColor: null, secondaryColor: null, font: null, footer: null },
   homeCurrency: KIN_DEFAULT_HOME_CURRENCY,
   rates: [],
+  autoRates: true,
 };
 /** A client only clears the logo; a new one is Kin's copy of a file, from an agent's card. */
 export type ProfilePatch = Omit<KinCompanyProfileSetInput, "orgId" | "rev" | "logo"> & {
@@ -322,9 +324,25 @@ const profileOf = (stored: Effect.Success<ReturnType<typeof storedProfile>>) => 
   } satisfies KinCompanyProfile;
 };
 
+/** The reference rates a company with them on reads, into its home currency. */
+const withReference = Effect.fn("KinCompanyProfile.withReference")(function* (
+  stored: Effect.Success<ReturnType<typeof storedProfile>>,
+) {
+  const reference: Pick<KinCompanyProfile, "referenceRates" | "rateFetch"> = stored.data.autoRates
+    ? yield* referenceView(stored.data.homeCurrency)
+    : {};
+  return { ...profileOf(stored), ...reference };
+});
+
 /** The profile with its country, year and tax as they read, set or not. */
 export const readProfile = Effect.fn("KinCompanyProfile.read")(function* (orgId: KinOrgId) {
-  return profileOf(yield* storedProfile(orgId));
+  return yield* withReference(yield* storedProfile(orgId));
+});
+
+/** The rates people typed, and whether an estimate may use reference rates for the rest. */
+export const typedRates = Effect.fn("KinCompanyProfile.typedRates")(function* (orgId: KinOrgId) {
+  const { data } = yield* storedProfile(orgId);
+  return { rates: data.rates, autoRates: data.autoRates };
 });
 
 /** What an agent reads instead of a currency, country, year or tax while the country waits. */
@@ -337,16 +355,19 @@ export const COUNTRY_NEEDED =
  */
 export const agentProfile = Effect.fn("KinCompanyProfile.agentRead")(function* (orgId: KinOrgId) {
   const stored = yield* storedProfile(orgId);
-  const profile = profileOf(stored);
-  if (!stored.pending) return { profile, shown: profile, countryNeeded: undefined };
+  const profile = yield* withReference(stored);
+  // The switch is a person's own setting, which no card proposes; an agent reads only its effect.
+  const { autoRates: _autoRates, ...read } = profile;
+  if (!stored.pending) return { profile, shown: read, countryNeeded: undefined };
   const {
     homeCurrency: _home,
     country: _country,
     financialYearStartMonth: _year,
     tax: _tax,
+    referenceRates: _reference,
     rates,
     ...rest
-  } = profile;
+  } = read;
   const { financialYearStartMonth, tax } = stored.data;
   return {
     profile,
@@ -580,6 +601,7 @@ const LABELS: Record<
     | "logo"
     | "homeCurrency"
     | "rates"
+    | "autoRates"
     | "country"
     | "financialYearStartMonth"
     | "tax"

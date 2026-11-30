@@ -27,6 +27,7 @@ import * as MemoryChanges from "./memory/MemoryChanges.ts";
 import * as KinImport from "./work/KinImport.ts";
 import * as Bills from "./work/bills.ts";
 import * as KinRecords from "./work/KinRecords.ts";
+import * as ReferenceRates from "./work/referenceRates.ts";
 import { KinChatHub } from "./chat/KinChatHub.ts";
 import { KinChatService } from "./chat/KinChatService.ts";
 import * as FileSystem from "effect/FileSystem";
@@ -75,6 +76,7 @@ import { FetchHttpClient } from "effect/http";
 import * as Connections from "./connections/ConnectionsService.ts";
 import * as ConnectionSecrets from "./connections/ConnectionSecrets.ts";
 import * as DevFakeMail from "./connections/DevFakeMail.ts";
+import * as EgressGuard from "./connections/EgressGuard.ts";
 import * as DevClock from "./DevClock.ts";
 import * as McpGateway from "./connections/McpGateway.ts";
 import * as DevFakeSocial from "./social/DevFakeSocial.ts";
@@ -240,6 +242,7 @@ const enabled = Layer.effect(
       Layer.merge(FollowUps.itemsLayer),
       Layer.merge(KinNumbers.layer),
       Layer.merge(OwnerNotices.layer),
+      Layer.merge(ReferenceRates.layer.pipe(Layer.provide(EgressGuard.layer))),
       Layer.provideMerge(KinChat.layerWithWork),
       (core) => Bills.previewLayer.pipe(Layer.provideMerge(core)),
       (core) => MailRules.layer.pipe(Layer.provideMerge(core)),

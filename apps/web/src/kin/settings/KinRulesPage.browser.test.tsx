@@ -30,7 +30,7 @@ const host = vi.hoisted(() => ({
   /** The next save finds the rules changed to these. */
   changedTo: null as KinMemoryRules | null,
   show: () => {},
-  /** The page's minute clock, which the test moves on. */
+  /** The page's minute clock. */
   minute: 0,
   ticked: new Set<() => void>(),
 }));
@@ -114,11 +114,6 @@ function setup() {
   host.show();
 }
 
-const tick = (minutes: number) => {
-  host.minute += minutes * 60_000;
-  for (const listener of host.ticked) listener();
-};
-
 /** The page as Settings shows it: inside the route modal, with its close button. */
 const inSettings = (onClose: () => void) => (
   <AppAtomRegistryProvider>
@@ -146,7 +141,7 @@ describe("Settings → Standing rules", () => {
     setup();
     await using _screen = await render(rulesPage());
     await expect.element(editor()).toHaveValue(OPENED.text);
-    await expect.element(saveButton()).toBeDisabled();
+    await expect.element(saveButton()).not.toBeInTheDocument();
     await userEvent.fill(editor().element(), "Invented rule: quote in dollars.\n");
     await expect.element(page.getByText(KIN_RULES_COPY.unsaved)).toBeVisible();
     await userEvent.click(saveButton());
@@ -277,16 +272,9 @@ describe("Settings → Standing rules", () => {
     expect(save.bottom).toBeLessThanOrEqual(Math.min(settings.bottom, window.innerHeight));
   });
 
-  it("moves when Kin last checked on with the clock, and names the owner's own change as theirs", async () => {
+  it("names the owner's own change as theirs", async () => {
     setup();
     await using _screen = await render(rulesPage());
-    await expect
-      .element(page.getByText("Kin checked your memory repository just now"))
-      .toBeVisible();
     await expect.element(page.getByText(/^Changed .+ by you$/)).toBeVisible();
-    tick(3);
-    await expect
-      .element(page.getByText("Kin checked your memory repository 3 min ago"))
-      .toBeVisible();
   });
 });

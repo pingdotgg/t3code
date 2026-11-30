@@ -63,10 +63,10 @@ describe("kinProfiles", () => {
     const own = kinProfileDraft(profile, company);
     expect([own.quietFrom, own.quietTo, own.holdOutside]).toEqual(["21:00", "08:00", true]);
     // Settings › Notifications says whose quiet hours apply, and the answers switch is on unset.
-    expect(kinQuietSource(profile, company)).toBe("The company's quiet hours, 21:00 to 08:00");
+    expect(kinQuietSource(profile, company)).toBe("21:00–08:00 · Set by the company");
     expect(
       kinQuietSource({ ...profile, quietHours: { from: "23:00", to: "06:30" } }, company),
-    ).toBe("Your own quiet hours, 23:00 to 06:30");
+    ).toBe("23:00–06:30 · Your own");
     expect([kinAnswersRing(profile), kinAnswersRing({ ...profile, answersRing: false })]).toEqual([
       true,
       false,

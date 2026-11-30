@@ -39,6 +39,9 @@ import { kinSettingDiffers, kinSettingSetAll, kinSettingSpread } from "./kinSett
  * The owner's Connections screens: plain-word states for connections and their tools, the Add
  * form's check, and the add and remove flows. Web and mobile only draw what this returns.
  */
+/** How a pasted key or secret is kept, said the same way under every key field. */
+export const KIN_KEY_KEPT = "Kin stores it and never shows it again.";
+
 export const KIN_CONNECTIONS_COPY = {
   describedChanged: "What the service says it does changed too.",
   inputsChanged: "What it takes changed too.",
@@ -57,12 +60,13 @@ export const KIN_CONNECTIONS_COPY = {
   addTitle: "Add a connection",
   serviceLabel: "Service",
   nameLabel: "Name",
+  nameOptional: "Name (optional)",
   namePlaceholder: "Shown to you and your agents",
   urlLabel: "Server address",
   urlPlaceholder: "https://mcp.example.com/mcp",
   keyLabel: "Key",
   keyPlaceholder: "Paste the key",
-  keyHint: "Kin keeps it and never shows it again.",
+  keyHint: KIN_KEY_KEPT,
   keyOptional: "Leave empty if the server needs no key.",
   connect: "Connect",
   connecting: "Connecting…",
@@ -83,7 +87,7 @@ export const KIN_CONNECTIONS_COPY = {
   orgPlaceholder: "Optional, for example my-company",
   secretUrlLabel: "Server address",
   secretUrlPlaceholder: "https://…zohomcp.com/mcp/…",
-  secretUrlHint: "This address works like a password. Kin keeps it and never shows it again.",
+  secretUrlHint: `This address works like a password. ${KIN_KEY_KEPT}`,
   redirectLabel: "Return address",
   copy: "Copy",
   copied: "Copied",
@@ -135,7 +139,8 @@ export const KIN_CONNECTIONS_COPY = {
   resume: "Resume",
   pausedDetail: "Paused. Agents can't use it until you resume it.",
   rename: "Rename",
-  renameTitle: "Rename connection",
+  renameTitle: (mail: boolean) => (mail ? "Rename account" : "Rename service"),
+  renameHint: "Shown in Kin instead of the address.",
   replaceKey: "Replace key",
   replaceKeyTitle: "Replace the key",
   replaceKeyDetail: "Kin checks the new key right away. The old one is forgotten.",
@@ -811,13 +816,16 @@ export const kinIsMailConnection = (connection: Pick<KinConnection, "kind" | "pr
   (connection.preset === "google" || connection.preset === "microsoft");
 
 export const KIN_MAIL_COPY = {
-  section: "Mail and calendar",
+  section: "Company mail and calendar",
   providerAccounts: (preset: "google" | "microsoft") =>
     preset === "google" ? "Google accounts" : "Microsoft accounts",
   open: "Open",
-  sectionDetail: "For every account. Sending and calendar changes always wait for you.",
+  sectionDetail: "For every company account. Sending and calendar changes always wait for you.",
+  /** Under a choice the accounts, or one account's tools, don't share. */
+  differsByAccount: "Set differently on each account. Pick one to set them all.",
+  differsByTool: "Set differently for each tool below. Pick one to set them all.",
   accountDetail: "Sending and calendar changes always wait for you.",
-  add: "Add account",
+  add: "Add company account",
   addTitle: (provider: string) => `Add a ${provider} account`,
   empty: "Add a Google or Microsoft account and your agents can read mail and your calendar.",
   loadFailed: "Couldn't load your accounts.",
@@ -834,21 +842,19 @@ export const KIN_MAIL_COPY = {
   signInDetail: "Renew it if the service asks you to.",
   accountSection: (mail: boolean) => (mail ? "Account" : "Service"),
   keyDetail: "Kept out of sight. Replace it when the service gives you a new one.",
-  keyHint: "Kin checks it right away and never shows it again.",
+  keyHint: `Kin checks it right away. ${KIN_KEY_KEPT}`,
   hide: "Hide",
   show: "Show",
   turnOn: (count: number) => `Turn on (${count})`,
   refreshDetail: "Ask the service for its current list.",
   check: "Check",
   callsFailed: "Couldn't load recent use.",
-  signInLapsed: "Its sign-in stopped working, so agents can't use it.",
+  signInLapsed: "This account's sign-in stopped working, so agents can't use it.",
   removeAccount: "Remove this account",
   removeService: "Remove this service",
   nameNeeded: "Give it a name.",
   keyNeeded: "Paste the new key.",
   tooLong: "That's too long.",
-  saveName: "Save name",
-  saveNote: "Save note",
   before: "Before",
   now: "Now",
   noDescription: "No description.",
@@ -1014,13 +1020,15 @@ export function kinUseRow(
  */
 export const KIN_MY_MAILBOX_COPY = {
   title: "Your mailboxes",
-  none: "Connect your own Google or Microsoft mail, and Kin drafts your follow-ups from it. Nothing goes until you tap Confirm, and only you see what is in it.",
+  none: "Connect your own Google or Microsoft mail, and Kin drafts your follow-ups from it. Nothing is sent until you tap Confirm, and only you see what is in it.",
   connected: (address: string) =>
     `Connected as ${address}. Kin drafts your follow-ups from it; only you confirm what goes.`,
   needsSignIn: (address: string) =>
     `${address} needs signing in again before Kin can draft or send from it.`,
   several: "Kin drafts your follow-ups from these; only you confirm what goes from each.",
   connect: (label: string) => `Connect ${label}`,
+  /** On the web the row already names the provider. */
+  connectShort: "Connect",
   connectAnother: "Connect another mailbox",
   notReady: (label: string, options?: { readonly connectionsInSettings?: boolean }) =>
     `${label} isn't set up for this company yet. The owner sets it up once ${
@@ -1036,7 +1044,7 @@ export const KIN_MY_MAILBOX_COPY = {
     "Which address each person connected. Kin never shows you what is in it or sends from it for you.",
   teammateNeedsSignIn: "Needs signing in again",
   /** Whose a connected mailbox is, said beside it. */
-  companys: "The company's",
+  companys: "Company account",
   yours: "Yours",
   makeMine: "Make this my own mailbox",
   /** Said to a co-owner where the owner has the move (`kinTakesMailbox`). */

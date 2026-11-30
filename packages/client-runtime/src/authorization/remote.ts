@@ -77,6 +77,9 @@ export const appendClientConnectionParams = (
   if (clientMetadata?.appVersion) {
     url.searchParams.set("clientAppVersion", clientMetadata.appVersion);
   }
+  if (clientMetadata?.kinLevel !== undefined) {
+    url.searchParams.set("clientKinLevel", String(clientMetadata.kinLevel));
+  }
   if (clientMetadata?.deviceType) {
     const deviceType =
       clientMetadata.deviceType === "mobile"

@@ -845,15 +845,15 @@ export const KIN_TEAM_COPY = {
 
 /** Settings → Team, the page and its list, in the owner's words. */
 export const KIN_TEAM_PAGE = {
-  purpose: "The people in your company, and the agents everyone can talk to.",
-  talkTo: "Talk to",
+  purpose: "The people in your company, and the agents everyone can use.",
+  talkTo: "Agents everyone can use",
   people: "People",
   teamAgentDetail: "The agent everyone on your team can chat with",
   teamAgentRestricted: "Everyone can chat with it, except people you've restricted",
-  companyChatDetail: "One chat for the whole team; this agent answers when nobody is named",
+  companyChatDetail: "One chat for the whole team; the team agent answers when nobody is named",
   suggested: (name: string) => `${name} (suggested)`,
   /** The People section's line while nobody is restricted from messaging anyone. */
-  reachNone: "Everyone can message everyone. To restrict someone, open them.",
+  reachNone: "Everyone can message everyone. To limit who someone can message, open their row.",
   alone: "Only you so far. Add a teammate and Kin gives you a link to send them.",
   loadFailed: "Couldn't load your team.",
   open: (name: string) => `Open ${name}`,

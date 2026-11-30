@@ -11,18 +11,13 @@ import {
   kinWatchLimitFrom,
   kinWatchLimitLine,
   kinWatchLogDay,
-  kinWatchLogRows,
+  kinWatchLogLines,
+  type KinWatchLogLine,
   kinWatchEmptyLine,
   kinFollowUpView,
 } from "@t3tools/client-runtime/kin/kinWatches";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  EnvironmentId,
-  KinOrgId,
-  KinRecordKey,
-  type KinWatchLogLook,
-  type KinWatchLogRow,
-} from "@t3tools/contracts";
+import { EnvironmentId, KinOrgId, KinRecordKey, type KinWatchLogLook } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -220,7 +215,7 @@ function KinWatchLogDay(
       </ListSection>
     );
 
-  const lines = kinWatchLogRows(value.rows);
+  const lines = kinWatchLogLines(value.rows);
   const limitFrom = kinWatchLimitFrom(value.rows);
   return (
     <ListSection title={title}>
@@ -234,11 +229,10 @@ function KinWatchLogDay(
           <ListRowLayout label={kinWatchLimitLine(limitFrom)} />
         </View>
       )}
-      {value.rows.map((row, index) => (
+      {lines.map((line) => (
         <KinWatchLogRowView
-          key={row._tag === "look" ? row.look.lookId : `fold:${row.folded.at}`}
-          row={row}
-          line={lines[index] ?? ""}
+          key={line.row._tag === "look" ? line.row.look.lookId : `fold:${line.row.folded.at}`}
+          line={line}
           open={open}
         />
       ))}
@@ -254,26 +248,27 @@ function KinWatchLogDay(
 
 /** A look, opening its thing; or a fold of nothing-new looks that opens to its list. */
 function KinWatchLogRowView(props: {
-  readonly row: KinWatchLogRow;
-  readonly line: string;
+  readonly line: KinWatchLogLine;
   readonly open: (look: KinWatchLogLook) => (() => void) | undefined;
 }) {
   const [unfolded, setUnfolded] = useState(false);
-  const { row } = props;
+  const { row, title, detail } = props.line;
   if (row._tag === "look")
     return <KinWatchLookRow line={props.line} onPress={props.open(row.look)} />;
-  const looks = kinWatchLogRows(row.folded.looks.map((look) => ({ _tag: "look", look }) as const));
+  const looks = kinWatchLogLines(row.folded.looks.map((look) => ({ _tag: "look", look }) as const));
   return (
     <>
-      <ListActionRow
-        label={props.line}
-        accessibilityLabel={props.line}
-        onPress={() => setUnfolded(!unfolded)}
-      />
+      <ListActionRow label={title} description={detail} onPress={() => setUnfolded(!unfolded)} />
       {unfolded
-        ? row.folded.looks.map((look, index) => (
-            <View key={look.lookId} className="ps-6 bg-grouped-card">
-              <KinWatchLookRow line={looks[index] ?? ""} onPress={props.open(look)} />
+        ? looks.map((look) => (
+            <View
+              key={look.row._tag === "look" ? look.row.look.lookId : look.title}
+              className="ps-6 bg-grouped-card"
+            >
+              <KinWatchLookRow
+                line={look}
+                onPress={look.row._tag === "look" ? props.open(look.row.look) : undefined}
+              />
             </View>
           ))
         : null}
@@ -282,14 +277,15 @@ function KinWatchLogRowView(props: {
 }
 
 function KinWatchLookRow(props: {
-  readonly line: string;
+  readonly line: KinWatchLogLine;
   readonly onPress: (() => void) | undefined;
 }) {
+  const { title, detail } = props.line;
   return props.onPress === undefined ? (
     <View className="bg-grouped-card">
-      <ListRowLayout label={props.line} />
+      <ListRowLayout label={title} description={detail} />
     </View>
   ) : (
-    <ListActionRow label={props.line} onPress={props.onPress} />
+    <ListActionRow label={title} description={detail} onPress={props.onPress} />
   );
 }

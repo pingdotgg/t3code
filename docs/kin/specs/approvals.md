@@ -16,8 +16,8 @@ opens the named company's Chats after the usual link checks. Approval topics set
 the old action tables.
 
 The approval tables stay during the compatibility window. A later migration can remove them only
-after no session seen in 30 days runs a build older than the first build without approvals, on every
-surface. Device sign-in and its proof keys are separate and stay; see [Kin's sign-in rules](../auth.md).
+after the host's minimum phone app is raised past the first build without approvals; web and the
+desktop app always match the host. Device sign-in and its proof keys are separate and stay; see [Kin's sign-in rules](../auth.md).
 
 ## 10. GitHub: the bot app, the owner's review, rulesets
 

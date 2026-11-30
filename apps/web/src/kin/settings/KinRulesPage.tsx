@@ -38,6 +38,8 @@ import type { KinSettingsTarget } from "./kinSettingsTarget";
 
 /** Lines the editor shows before it scrolls: a long rulebook scrolls inside, the page stays put. */
 const EDITOR_ROWS = 18;
+/** An empty rulebook's editor: room for the examples, not a page of blank box. */
+const EMPTY_EDITOR_ROWS = 6;
 
 /** The standing rules every agent follows: the owner and co-owners read and change them. */
 export function KinRulesPage(props: KinSettingsTarget) {
@@ -74,7 +76,7 @@ function KinRulesBody({ environmentId, orgId }: KinSettingsTarget) {
   const [asking, setAsking] = useState<KinRulesView["ask"]>(null);
   // What was last read stays up while it is read again, and the draft stays over it.
   const read = kinRulesRead(result);
-  // The minute clock moves "Kin checked … ago" on while the page sits, one render a minute.
+  // The minute clock moves "Changed just now" on while the page sits, one render a minute.
   const now = new Date(useNowMinuteMs());
   const host = useKinHostAt(environmentId);
   // The name the host signs the owner's own changes with; a host too old to say keeps the name.
@@ -189,7 +191,7 @@ function KinRulesEditorSection(props: {
         }
         aria-invalid={view.tooLarge !== null || undefined}
         placeholder={KIN_RULES_COPY.placeholder}
-        rows={EDITOR_ROWS}
+        rows={view.empty ? EMPTY_EDITOR_ROWS : EDITOR_ROWS}
         spellCheck
         value={view.text}
         onChange={(event) => props.editor.type(props.held, event.currentTarget.value)}
@@ -199,9 +201,12 @@ function KinRulesEditorSection(props: {
         <p id={statusId} role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
           {view.status}
         </p>
-        <Button size="sm" disabled={!view.canSave} onClick={props.onSave}>
-          {view.saving ? KIN_RULES_COPY.saving : view.saveLabel}
-        </Button>
+        {/* Shown only with something to save, so an untouched page offers no dead button. */}
+        {view.canSave || view.saving ? (
+          <Button size="sm" disabled={view.saving} onClick={props.onSave}>
+            {view.saving ? KIN_RULES_COPY.saving : view.saveLabel}
+          </Button>
+        ) : null}
       </div>
     </KinSettingsSection>
   );
