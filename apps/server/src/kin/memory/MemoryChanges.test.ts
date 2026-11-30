@@ -61,7 +61,10 @@ it.effect.each([
   "renewed owner phone",
   "owner desktop",
   "reusable dev token",
+  "reusable dev token child",
   "migration owner device",
+  "migration co-owner device",
+  "unmarked co-owner device",
   "removed teammate",
   "co-owner client",
   "teammate client",
@@ -73,7 +76,7 @@ it.effect.each([
   "revoked owner client",
   "expired owner client",
   "wrong company",
-] as const)("standing rules only accept the owner's own client: %s", (kind) =>
+] as const)("standing rules require a paired owner or co-owner client: %s", (kind) =>
   Effect.gen(function* () {
     const services = Option.getOrThrow((yield* Kin.KinServer).services);
     const memory = Context.get(services, KinMemoryChanges);
@@ -81,8 +84,11 @@ it.effect.each([
     const { orgId } = owner;
     const sql = yield* SqlClient.SqlClient;
     const phone = kind === "renewed owner phone";
-    const teammate =
-      kind === "co-owner client" || kind === "teammate client" || kind === "removed teammate";
+    const unmarked = kind === "unmarked co-owner device";
+    const coOwner = kind === "co-owner client" || kind === "migration co-owner device" || unmarked;
+    const dev = kind === "reusable dev token" || kind === "reusable dev token child";
+    const migration = kind === "migration owner device" || kind === "migration co-owner device";
+    const teammate = coOwner || kind === "teammate client" || kind === "removed teammate";
     const caller: AuthenticatedSession = {
       ...session,
       subject: kind === "owner coding-agent key" ? "kin-coding-agent" : kind,
@@ -106,7 +112,7 @@ it.effect.each([
       const person = KinPersonId.make("fixture-teammate");
       yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, created_at, access)
         VALUES (${orgId}, ${person}, 'fern', 'Fern Cove', '1970-01-01T00:00:00.000Z',
-          ${kind === "co-owner client" ? "co_owner" : "member"})`;
+          ${coOwner ? "co_owner" : "member"})`;
       if (kind === "removed teammate")
         yield* sql`UPDATE kin_people SET removed_at = '1970-01-01T00:00:00.000Z' WHERE person_id = ${person}`;
       yield* sql`INSERT INTO kin_session_bindings (org_id, session_id, person_id, bound_at)
@@ -114,6 +120,8 @@ it.effect.each([
     }
     if (
       kind === "owner client" ||
+      kind === "co-owner client" ||
+      kind === "teammate client" ||
       kind.endsWith("owner client") ||
       kind === "wrong company" ||
       phone
@@ -125,14 +133,13 @@ it.effect.each([
       yield* sql`UPDATE auth_sessions SET expires_at = '2099-01-01T00:00:00.000Z'
         WHERE session_id = ${caller.sessionId}`;
     }
-    const via =
-      kind === "reusable dev token"
-        ? "reusable-dev-token"
-        : kind === "migration owner device"
-          ? "migration"
-          : kind === "owner desktop"
-            ? "desktop-bootstrap"
-            : undefined;
+    const via = dev
+      ? "reusable-dev-token"
+      : migration
+        ? "migration"
+        : kind === "owner desktop"
+          ? "desktop-bootstrap"
+          : undefined;
     if (via !== undefined)
       yield* sql`INSERT INTO kin_auth_paired_sessions (session_id, via, created_at)
         VALUES (${caller.sessionId}, ${via}, 0)`;
@@ -170,13 +177,26 @@ it.effect.each([
       text: "New rules.",
       revision: null,
     });
-    if (kind === "owner client" || phone || kind === "owner desktop") {
+    if (
+      kind === "owner client" ||
+      phone ||
+      kind === "owner desktop" ||
+      (coOwner && !migration && !unmarked)
+    ) {
       assert.deepStrictEqual(yield* read, book);
-      assert.strictEqual((yield* save).text, "New rules.");
+      const saved = yield* save;
+      assert.strictEqual(saved.text, "New rules.");
+      if (coOwner) assert.strictEqual(saved.changedBy, "Fern Cove");
       assert.strictEqual(writes, 1);
-    } else if (kind === "migration owner device" || kind === "reusable dev token") {
+    } else if (migration || dev || unmarked) {
       for (const error of [yield* read.pipe(Effect.flip), yield* save.pipe(Effect.flip)]) {
-        if (kind === "migration owner device") {
+        if (coOwner) {
+          assert.strictEqual(error._tag, "KinMemoryRulesPairAgain");
+          assert.strictEqual(
+            error.message,
+            "This device was linked before Kin recorded how devices join, so it can't open standing rules. Link it again with a new link. The owner can send you one.",
+          );
+        } else if (migration) {
           assert.strictEqual(error._tag, "KinMemoryRulesPairAgain");
           assert.strictEqual(
             error.message,

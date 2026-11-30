@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it, vi } from "@effect/vitest";
 import {
+  AuthKinChatScope,
   AuthSessionId,
   AuthStandardClientScopes,
   EnvironmentId,
@@ -2951,102 +2952,197 @@ describe("statement card taps over the server's RPCs", () => {
     Layer.provideMerge(Logger.layer([logger])),
   );
 
-  it.effect("wakes the lead on Unlock, Confirm, Undo and Read again, twice while it reads", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const services = Option.getOrThrow((yield* Kin.KinServer).services);
-      const queue = Context.get(services, KinEventQueue.KinEventQueue);
-      const woken = yield* Queue.unbounded<KinEvent>();
-      // The lead's wake-ups, on the server's own hub and queue, as `KinLead.layerRuntime` runs them.
-      yield* Layer.build(
-        ChatWake.layer.pipe(
-          Layer.provide(
-            Layer.succeed(KinEventQueue.KinEventQueue, {
-              ...queue,
-              enqueue: (event) =>
-                queue.enqueue(event).pipe(Effect.tap(() => Queue.offer(woken, event))),
-            }),
+  it.effect.each(["owner", "co-owner", "reusable development token"] as const)(
+    "wakes the lead on Unlock, Confirm, Undo and Read again, with the real tap author (%s)",
+    (kind) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const services = Option.getOrThrow((yield* Kin.KinServer).services);
+        const queue = Context.get(services, KinEventQueue.KinEventQueue);
+        const woken = yield* Queue.unbounded<KinEvent>();
+        // The lead's wake-ups, on the server's own hub and queue, as `KinLead.layerRuntime` runs them.
+        yield* Layer.build(
+          ChatWake.layer.pipe(
+            Layer.provide(
+              Layer.succeed(KinEventQueue.KinEventQueue, {
+                ...queue,
+                enqueue: (event) =>
+                  queue.enqueue(event).pipe(Effect.tap(() => Queue.offer(woken, event))),
+              }),
+            ),
+            Layer.provide(Layer.succeedContext(services)),
           ),
-          Layer.provide(Layer.succeedContext(services)),
-        ),
-      );
-      // The lead's own side, which the owner's taps answer, runs as the other tests run it.
-      const asLead = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(Effect.provide(identity), Effect.provideContext(services));
-      yield* asLead(seed);
-      yield* pairSession(session.sessionId);
-      const rpc = yield* makeKinWorkHandlers(session);
-      logged.length = 0;
-      const wakes = Effect.fn("test.wakes")(function* (statementId: string, actionId: string) {
-        assert.notInclude(logged.join("\n"), "couldn't tell the lead");
-        const event = yield* Queue.take(woken);
-        assert.deepInclude(event, { _tag: "widget.action", agentId: lead, actionId });
-        const [tap] = yield* sql<{ body: string }>`SELECT body FROM kin_messages
-          WHERE message_id = ${event._tag === "widget.action" ? event.messageId : ""}`;
-        assert.include(JSON.parse(tap!.body).text, `on statement ${statementId}`);
-      });
+        );
+        // The lead's own side, which the owner's taps answer, runs as the other tests run it.
+        const asLead = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(Effect.provide(identity), Effect.provideContext(services));
+        yield* asLead(seed);
+        yield* pairSession(session.sessionId);
+        const rpc = yield* makeKinWorkHandlers(session);
+        const coOwnerId = KinPersonId.make("meera");
+        const memberId = KinPersonId.make("zoya");
+        const bind = Effect.fn("StatementsTest.bind")(function* (
+          personId: KinPersonId,
+          access: "member" | "co_owner",
+        ) {
+          const bound = {
+            ...session,
+            sessionId: AuthSessionId.make(personId),
+            subject: personId,
+            scopes: [AuthKinChatScope],
+          };
+          yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, created_at, access)
+          VALUES (${orgId}, ${personId}, ${personId}, ${personId}, ${at}, ${access})`;
+          yield* sql`INSERT INTO kin_session_bindings (org_id, session_id, person_id, bound_at)
+          VALUES (${orgId}, ${bound.sessionId}, ${personId}, 0)`;
+          return yield* makeKinWorkHandlers(bound);
+        });
+        const member = yield* bind(memberId, "member");
+        const coOwner = yield* bind(coOwnerId, "co_owner");
+        const devSession = {
+          ...session,
+          sessionId: AuthSessionId.make("reusable-dev-token"),
+          subject: "reusable-dev-token",
+        };
+        yield* sql`INSERT INTO kin_auth_paired_sessions (session_id, via, created_at)
+        VALUES (${devSession.sessionId}, 'reusable-dev-token', 0)`;
+        const dev = yield* makeKinWorkHandlers(devSession);
+        const acting = kind === "co-owner" ? coOwner : kind === "owner" ? rpc : dev;
+        const author = kind === "co-owner" ? coOwnerId : ownerId;
+        logged.length = 0;
+        const wakes = Effect.fn("test.wakes")(function* (
+          statementId: string,
+          actionId: string,
+          actor = ownerId,
+        ) {
+          assert.notInclude(logged.join("\n"), "couldn't tell the lead");
+          const event = yield* Queue.take(woken);
+          assert.deepInclude(event, { _tag: "widget.action", agentId: lead, actionId });
+          const [tap] = yield* sql<{ body: string; author: string; direct: string }>`
+          SELECT m.body, m.author_person_id AS author, c.direct_key AS direct
+          FROM kin_messages m JOIN kin_chats c ON c.org_id = m.org_id AND c.chat_id = m.chat_id
+          WHERE m.org_id = ${orgId} AND message_id = ${event._tag === "widget.action" ? event.messageId : ""}`;
+          assert.include(JSON.parse(tap!.body).text, `on statement ${statementId}`);
+          assert.strictEqual(tap!.author, actor);
+          if (actor === coOwnerId) assert.strictEqual(tap!.direct, `${coOwnerId}:${lead}`);
+        });
 
-      const locked = yield* asLead(read(1, "statement-layout-a-locked.pdf"));
-      assert.strictEqual(locked.status, "needs_password");
-      assert.deepStrictEqual(
-        yield* rpc["kin.work.statementUnlock"]({
+        const locked = yield* asLead(read(1, "statement-layout-a-locked.pdf"));
+        assert.strictEqual(locked.status, "needs_password");
+        assert.deepStrictEqual(
+          yield* rpc["kin.work.statementUnlock"]({
+            orgId,
+            statementId: locked.statement,
+            password: Redacted.make(PASSWORD),
+            remember: false,
+          }),
+          { status: "opened" },
+        );
+        yield* wakes(locked.statement, "unlock");
+        const { card } = yield* asLead(reviewCardOf(locked.statement));
+        const rowsInput = {
           orgId,
           statementId: locked.statement,
-          password: Redacted.make(PASSWORD),
-          remember: false,
-        }),
-        { status: "opened" },
-      );
-      yield* wakes(locked.statement, "unlock");
-      const { card } = yield* asLead(reviewCardOf(locked.statement));
-      yield* rpc["kin.work.statementApply"](yield* asLead(confirmAll(card)));
-      yield* wakes(locked.statement, "confirm");
-      yield* rpc["kin.work.statementUndo"]({ orgId, statementId: locked.statement });
-      yield* wakes(locked.statement, "undo");
+          hash: card.hash,
+          section: "matched" as const,
+          offset: 0,
+          limit: 100,
+        };
+        const selectInput = { ...rowsInput, change: { _tag: "tickAll" as const, ticked: true } };
+        if (kind === "co-owner") {
+          assert.propertyVal(
+            yield* member["kin.work.statementRows"](rowsInput).pipe(Effect.flip),
+            "reason",
+            "not_allowed",
+          );
+          assert.propertyVal(
+            yield* member["kin.work.statementSelect"](selectInput).pipe(Effect.flip),
+            "reason",
+            "not_allowed",
+          );
+        }
+        assert.isAbove((yield* acting["kin.work.statementRows"](rowsInput)).total, 0);
+        const checked = yield* acting["kin.work.statementSelect"](selectInput);
+        const confirm = yield* asLead(confirmAll(checked.card));
+        const undoInput = { orgId, statementId: locked.statement };
+        if (kind === "co-owner") {
+          assert.propertyVal(
+            yield* member["kin.work.statementApply"](confirm).pipe(Effect.flip),
+            "reason",
+            "not_allowed",
+          );
+          assert.propertyVal(
+            yield* member["kin.work.statementUndo"](undoInput).pipe(Effect.flip),
+            "reason",
+            "not_allowed",
+          );
+          yield* sql`UPDATE kin_agents SET owner_person_id = ${memberId} WHERE org_id = ${orgId} AND agent_id = ${lead}`;
+          assert.propertyVal(
+            yield* acting["kin.work.statementApply"](confirm).pipe(Effect.flip),
+            "reason",
+            "not_allowed",
+          );
+          assert.propertyVal(
+            yield* acting["kin.work.statementUndo"](undoInput).pipe(Effect.flip),
+            "reason",
+            "not_allowed",
+          );
+          yield* sql`UPDATE kin_agents SET owner_person_id = ${ownerId} WHERE org_id = ${orgId} AND agent_id = ${lead}`;
+        }
+        const authored = sql<{ count: number }>`SELECT COUNT(*) AS count FROM kin_record_changes
+          WHERE org_id = ${orgId} AND actor_kind = 'person' AND actor_id = ${author}`;
+        const before = (yield* authored)[0]!.count;
+        yield* acting["kin.work.statementApply"](confirm);
+        yield* wakes(locked.statement, "confirm", author);
+        const applied = (yield* authored)[0]!.count;
+        assert.isAbove(applied, before);
+        yield* acting["kin.work.statementUndo"](undoInput);
+        yield* wakes(locked.statement, "undo", author);
+        assert.isAbove((yield* authored)[0]!.count, applied);
 
-      // A statement its lead read into a card, then Read again twice: the host's lost wake-up, retried.
-      const statement = threePageStatement();
-      const name = "account-apr-jun.pdf";
-      const reading = inState(yield* asLead(read(2, name, statement.bytes)), "reading");
-      opened(
-        yield* asLead(
-          LeadStatements.read(scope, {
-            sourceEventId: "event-2",
-            attachment: name,
-            pages: statement.pages,
-          }),
-        ),
-      );
-      const waiting = "Waiting on its agent to read 3 pages (0 given so far).";
-      for (const _ of [1, 2]) {
-        yield* TestClock.adjust("1 second");
-        assert.deepStrictEqual(
-          yield* rpc["kin.work.statementReread"]({ orgId, statementId: reading.statement }),
-          { status: "reading" },
-        );
-        yield* wakes(reading.statement, "read_again");
-        assert.strictEqual(
-          yield* OwnerStatements.standingOf(orgId, reading.statement).pipe(
-            Effect.provideContext(services),
+        // A statement its lead read into a card, then Read again twice: the host's lost wake-up, retried.
+        const statement = threePageStatement();
+        const name = "account-apr-jun.pdf";
+        const reading = inState(yield* asLead(read(2, name, statement.bytes)), "reading");
+        opened(
+          yield* asLead(
+            LeadStatements.read(scope, {
+              sourceEventId: "event-2",
+              attachment: name,
+              pages: statement.pages,
+            }),
           ),
-          waiting,
         );
-      }
-      assert.deepStrictEqual(
-        yield* sql<{ statements: number; cards: number; recorded: number }>`SELECT
+        const waiting = "Waiting on its agent to read 3 pages (0 given so far).";
+        for (const _ of [1, 2]) {
+          yield* TestClock.adjust("1 second");
+          assert.deepStrictEqual(
+            yield* rpc["kin.work.statementReread"]({ orgId, statementId: reading.statement }),
+            { status: "reading" },
+          );
+          yield* wakes(reading.statement, "read_again");
+          assert.strictEqual(
+            yield* OwnerStatements.standingOf(orgId, reading.statement).pipe(
+              Effect.provideContext(services),
+            ),
+            waiting,
+          );
+        }
+        assert.deepStrictEqual(
+          yield* sql<{ statements: number; cards: number; recorded: number }>`SELECT
           (SELECT COUNT(*) FROM kin_bank_statements) AS statements,
           (SELECT COUNT(*) FROM kin_widgets WHERE type = 'statement_review') AS cards,
           (SELECT COUNT(*) FROM kin_bank_statement_entries) AS recorded`,
-        [{ statements: 2, cards: 2, recorded: 0 }],
-      );
-      assert.lengthOf(
-        yield* sql`SELECT 1 FROM kin_events WHERE tag = 'widget.action' AND state = 'queued'`,
-        5,
-      );
-    }).pipe(
-      Effect.provide(served),
-      // Before Kin's timers start: moving the clock past them later runs every tick between.
-      (test) => TestClock.setTime(NOW).pipe(Effect.andThen(test)),
-    ),
+          [{ statements: 2, cards: 2, recorded: 0 }],
+        );
+        assert.lengthOf(
+          yield* sql`SELECT 1 FROM kin_events WHERE tag = 'widget.action' AND state = 'queued'`,
+          5,
+        );
+      }).pipe(
+        Effect.provide(served),
+        // Before Kin's timers start: moving the clock past them later runs every tick between.
+        (test) => TestClock.setTime(NOW).pipe(Effect.andThen(test)),
+      ),
   );
 });

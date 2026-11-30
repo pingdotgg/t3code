@@ -302,8 +302,8 @@ export const KIN_RPC_SCOPES = {
 /**
  * Who may call each Kin method, from the caller's stored kind (`kin_people.access`): `person` is
  * anyone in the org, the service deciding the rest; `owner_level` the owner or a co-owner;
- * `org_owner` the owner alone. In addition to the method’s scope, this is the gate
- * the server applies before the handler and the clients read to offer a control.
+ * `org_owner` the owner alone, for changes to owners or co-owners. The server applies this
+ * gate in addition to the method's scope; clients read it to offer a control.
  */
 export type KinRpcAccess = "person" | "owner_level" | "org_owner";
 const KIN_RPC_ACCESS = {
@@ -381,8 +381,8 @@ const KIN_RPC_ACCESS = {
   "kin.memory.forget": "owner_level",
   "kin.memory.restore": "owner_level",
   "kin.memory.setTeamMemory": "owner_level",
-  "kin.memory.readRules": "org_owner",
-  "kin.memory.saveRules": "org_owner",
+  "kin.memory.readRules": "owner_level",
+  "kin.memory.saveRules": "owner_level",
   "kin.work.summary": "person",
   "kin.work.list": "person",
   "kin.work.get": "person",
@@ -485,7 +485,7 @@ const KIN_RPC_ACCESS = {
   "kin.work.voidPayment": "owner_level",
   "kin.work.files": "owner_level",
   "kin.work.companyProfile": "owner_level",
-  "kin.work.exportLink": "org_owner",
+  "kin.work.exportLink": "owner_level",
   "kin.work.setCompanyProfile": "owner_level",
   "kin.work.answerCountryCard": "owner_level",
   "kin.shell.set": "owner_level",
@@ -556,9 +556,9 @@ const KIN_RPC_ACCESS = {
   "kin.billSenders.add": "owner_level",
   "kin.billSenders.readSince": "owner_level",
   // What Kin suggested to the owner and his answers: his alone, as the cards are.
-  "kin.recommendations.list": "org_owner",
-  "kin.recommendations.askAgain": "org_owner",
-  "kin.host.cacheDaily": "org_owner",
+  "kin.recommendations.list": "owner_level",
+  "kin.recommendations.askAgain": "owner_level",
+  "kin.host.cacheDaily": "owner_level",
   "kin.host.status": "owner_level",
   "kin.host.freeSpace": "owner_level",
   "kin.host.backUpNow": "owner_level",
@@ -586,7 +586,7 @@ const KIN_RPC_ACCESS = {
   "kin.briefs.save": "person",
   "kin.people.setOwnerName": "org_owner",
   // The host CLI's own writes, from the owner's session.
-  "kin.refreshes.announce": "org_owner",
+  "kin.refreshes.announce": "owner_level",
   // Everyone reads profiles; the service decides whose a person may edit.
   "kin.people.profiles": "person",
   "kin.people.updateProfile": "person",

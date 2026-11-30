@@ -412,7 +412,7 @@ export const make = Effect.gen(function* () {
       .withTransaction(
         Effect.gen(function* () {
           now = (yield* DateTime.now).epochMilliseconds;
-          expiresAt = now + (input.ttlHours ?? KIN_INVITE_DEFAULT_TTL_HOURS) * 3600000;
+          expiresAt = now + KIN_INVITE_DEFAULT_TTL_HOURS * 3600000;
           // Who may invite, and for whom, is read here, so a demotion that lands first counts.
           // It is the check `setPlaces` makes, so whoever may invite may choose what they see.
           const caller = yield* owner(session, input.orgId);
@@ -714,6 +714,10 @@ export const make = Effect.gen(function* () {
           parent_session_id, link_id)
           VALUES (${issued.sessionId}, ${orgId}, ${personId}, ${now}, ${parent}, ${row.invite_id})`.pipe(
             Effect.mapError(toPersistenceSqlError("KinPeople.bind")),
+          );
+          yield* sql`INSERT INTO kin_auth_paired_sessions (session_id, via, created_at)
+            VALUES (${issued.sessionId}, 'one-time-token', ${now})`.pipe(
+            Effect.mapError(toPersistenceSqlError("KinPeople.pair")),
           );
           yield* refresh.touch(identity.owner.orgId, "people");
           // Said inside Kin too, so someone with no phone for notifications still hears of it:
@@ -1145,6 +1149,7 @@ export const make = Effect.gen(function* () {
           // Read here, so a demotion or removal that lands first counts.
           const caller = yield* owner(session, input.orgId);
           yield* mayActOn(caller, input.orgId, input.personId);
+          if (caller.personId === input.personId) return yield* ownerOnly;
           const now = (yield* DateTime.now).epochMilliseconds;
           const gone = yield* person(input.orgId, input.personId);
           const [earlier] = yield* sql<{ removedAt: number | null }>`SELECT

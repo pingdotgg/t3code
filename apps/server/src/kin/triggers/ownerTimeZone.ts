@@ -95,7 +95,7 @@ const make = Effect.gen(function* () {
   });
 
   return KinOwnerTimeZone.of({
-    // Due times show in this zone for everyone; only the owner changes it.
+    // Due times show in this zone for everyone; the owner level changes it.
     get: Effect.fn("KinOwnerTimeZone.get")(function* (people, input) {
       yield* member(people, input.orgId);
       return yield* read(input.orgId);

@@ -26,7 +26,7 @@ import type { PayloadSigner } from "../../auth/PayloadSigner.ts";
 import type { SecretStoreError } from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
-import { accessOf } from "../people/KinAccess.ts";
+import { accessSql, mayDo } from "../people/KinAccess.ts";
 import type {
   ImportClient,
   ImportEntry,
@@ -84,16 +84,16 @@ const decodeClaims = Schema.decodeUnknownOption(ClaimsJson);
 
 const ownerOnly = new KinChatError({
   reason: "not_allowed",
-  message: "Only the owner can download everything.",
+  message: "Only the owner or a co-owner can download everything.",
 });
 
-/** The owner of `orgId` among the caller's people, or the refusal. */
+/** The owner-level person of `orgId` among the caller's people, or the refusal. */
 export const theOrgOwner = Effect.fn("KinExport.owner")(function* (
   people: ReadonlyArray<PersonIdentity>,
   orgId: KinOrgId,
 ) {
   const person = people.find((one) => one.orgId === orgId);
-  if (person === undefined || (yield* accessOf(orgId, person.personId)) !== "owner")
+  if (person === undefined || !(yield* mayDo(orgId, person.personId, "owner_level")))
     return yield* ownerOnly;
   return person;
 });
@@ -240,7 +240,11 @@ const listSpec = (def: ListDef): ImportList => {
   };
 };
 
-const make = Effect.fn("KinExport.make")(function* (orgId: KinOrgId, owner: KinPersonId) {
+const make = Effect.fn("KinExport.make")(function* (
+  orgId: KinOrgId,
+  personId: KinPersonId,
+  owner: KinPersonId,
+) {
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
@@ -466,7 +470,7 @@ const make = Effect.fn("KinExport.make")(function* (orgId: KinOrgId, owner: KinP
           latest?.fileJson == null
             ? undefined
             : Option.getOrUndefined(decodeDocFile(latest.fileJson));
-        if (file?.source?.privateTo !== undefined && file.source.privateTo !== owner) return [];
+        if (file?.source?.privateTo !== undefined && file.source.privateTo !== personId) return [];
         const shown = yield* sql<{ attachmentId: string }>`SELECT attachment_id AS "attachmentId"
           FROM kin_doc_files WHERE org_id = ${orgId} AND record_id = ${row.recordId}
           ORDER BY attachment_id`;
@@ -620,11 +624,17 @@ const decodeCommentFiles = Schema.decodeUnknownOption(
 );
 const text = (value: string) => Stream.make(new TextEncoder().encode(value));
 
-/** The zip, after checking again that `personId` is the org's owner. */
+/** The zip, after checking again that `personId` is owner-level in the org. */
 export const exportZip = Effect.fn("KinExport.zip")(function* (
   orgId: KinOrgId,
   personId: KinPersonId,
 ) {
-  if ((yield* accessOf(orgId, personId)) !== "owner") return yield* ownerOnly;
-  return yield* make(orgId, personId);
+  if (!(yield* mayDo(orgId, personId, "owner_level"))) return yield* ownerOnly;
+  const sql = yield* SqlClient.SqlClient;
+  const [owner] = yield* sql<{ personId: KinPersonId }>`SELECT p.person_id AS "personId"
+    FROM kin_people p
+    WHERE p.org_id = ${orgId} AND p.removed_at IS NULL AND ${sql.literal(accessSql("p"))} = 'owner'
+    ORDER BY p.access = 'owner' DESC, p.person_id LIMIT 1`;
+  if (owner === undefined) return yield* ownerOnly;
+  return yield* make(orgId, personId, owner.personId);
 }, workFailure);
