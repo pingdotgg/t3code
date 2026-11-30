@@ -12591,7 +12591,8 @@ it.layer(
             ? yield* Effect.gen(function* () {
                 yield* publish;
                 const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
-                assert.isNotNull(continuation.rootNodeId);
+                const nodeId = continuation.rootNodeId;
+                assert.isNotNull(nodeId);
                 const queued = yield* orchestrator.dispatch({
                   type: "message.dispatch",
                   createdBy: "user",
@@ -12618,14 +12619,16 @@ it.layer(
                 const resume = yield* Deferred.make<void>();
                 const withLock = executor.withLock;
                 let pauseNext = true;
-                const lockSpy = vi.spyOn(executor, "withLock").mockImplementation((key, effect) => {
-                  if (key !== threadId || !pauseNext) return withLock(key, effect);
-                  pauseNext = false;
-                  return Deferred.succeed(held, undefined).pipe(
-                    Effect.andThen(Deferred.await(resume)),
-                    Effect.andThen(withLock(key, effect)),
-                  );
-                });
+                const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] =
+                  (key, effect) => {
+                    if (key !== threadId || !pauseNext) return withLock(key, effect);
+                    pauseNext = false;
+                    return Deferred.succeed(held, undefined).pipe(
+                      Effect.andThen(Deferred.await(resume)),
+                      Effect.andThen(withLock(key, effect)),
+                    );
+                  };
+                const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
                 return yield* Effect.gen(function* () {
                   yield* eventSink.write({
                     events: [
@@ -12640,7 +12643,7 @@ it.layer(
                           type: "error",
                           threadId,
                           runId: continuation.id,
-                          nodeId: continuation.rootNodeId,
+                          nodeId,
                           providerThreadId: continuation.providerThreadId,
                           providerTurnId: null,
                           nativeItemRef: null,
