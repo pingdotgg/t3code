@@ -1168,9 +1168,10 @@ function threadDetail(
       : { delegatedFrom: projection.thread.delegatedFrom }),
     runCount,
     itemCount,
-    pendingRequestCount: projection.runtimeRequests.filter(
-      (request) => request.status === "pending",
-    ).length,
+    // A card only the user answers (link, move, feedback, secret) waits outside runtime requests.
+    pendingRequestCount:
+      projection.runtimeRequests.filter((request) => request.status === "pending").length +
+      (shell.pendingRuntimeRequest?.userOnly === true ? 1 : 0),
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),

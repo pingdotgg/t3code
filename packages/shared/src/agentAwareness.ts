@@ -32,12 +32,16 @@ export interface SubagentRequestAwareness {
 }
 
 /**
- * Turn items that can start or end a subagent's user-only wait: its secret or link card,
- * or a user message that moves past a link card. Filters that drop subagent transcript
+ * Turn items that can start or end a subagent's user-only wait: its secret, link, move or
+ * feedback card, or a user message that moves past one. Filters that drop subagent transcript
  * updates must keep these, or the parent's "Input needed" never appears or never clears.
  */
 export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
-  item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
+  item.type === "secret_request" ||
+  item.type === "link_request" ||
+  item.type === "handoff_request" ||
+  item.type === "feedback_request" ||
+  item.type === "user_message";
 
 /**
  * Provider-native subagents ask on their parent. The coordinator answers child questions,

@@ -60,7 +60,13 @@ describe("subagent shell events", () => {
     expect(
       shouldPublishShellApplicationEvent(stored("child", "turn-item.updated"), subagents),
     ).toBe(false);
-    for (const itemType of ["secret_request", "link_request", "user_message"]) {
+    for (const itemType of [
+      "secret_request",
+      "link_request",
+      "handoff_request",
+      "feedback_request",
+      "user_message",
+    ]) {
       expect(
         shouldPublishShellApplicationEvent(
           stored("child", "turn-item.updated", itemType),
