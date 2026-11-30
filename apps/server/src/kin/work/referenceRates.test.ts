@@ -257,27 +257,82 @@ describe("reference rates", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "money that arrived in the home currency counts as it arrived, never re-estimated",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* seed;
+        yield* invoice("INV-1", 1_000_00, "INR", "done");
+        yield* invoice("INV-2", 100_00, "EUR", "done");
+        yield* invoice("INV-3", 50_00, "EUR", "done");
+        yield* stored(YESTERDAY, FETCHED_YESTERDAY, [["INR", "89.0000"]]);
+        const pay = (
+          id: string,
+          record: string,
+          minor: number,
+          currency: string,
+          arrived?: number,
+        ) =>
+          sql`INSERT INTO kin_record_payments (org_id, payment_id, record_id, amount_minor,
+            currency, paid_on, origin_key, created_at, created_by_kind, created_by_id,
+            received_minor, received_currency, rate)
+          VALUES (${orgId}, ${id}, ${record}, ${minor}, ${currency}, '2026-11-20', ${id}, 0,
+            'person', 'owner', ${arrived ?? null}, ${arrived === undefined ? null : "INR"},
+            ${arrived === undefined ? null : "88.000000"})`;
+        yield* pay("p1", "r-INV-1", 1_000_00, "INR");
+        yield* pay("p2", "r-INV-2", 100_00, "EUR", 8_800_00);
+        // ₹1,000 and the ₹8,800 the €100 arrived as: no rate at all, so none is named.
+        const first = yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL);
+        assert.deepStrictEqual(first.received.thisMonth, [
+          { minor: 1_000_00, currency: "INR" },
+          { minor: 100_00, currency: "EUR" },
+        ]);
+        assert.deepStrictEqual(first.about?.receivedThisMonth, {
+          home: "INR",
+          total: { minor: 9_800_00, currency: "INR" },
+          missing: [],
+        });
+        // A reference rate reaches only money with no conversion recorded: the €50 at ₹89.
+        yield* pay("p3", "r-INV-3", 50_00, "EUR");
+        assert.deepStrictEqual(
+          (yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL)).about?.receivedThisMonth,
+          {
+            home: "INR",
+            total: { minor: 14_250_00, currency: "INR" },
+            missing: [],
+            basis: "reference",
+            asOf: YESTERDAY,
+          },
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("a later fetch changes no closed month and no payment", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* seed;
       yield* invoice("INV-1", 1_000_00, "INR", "done");
       yield* invoice("INV-2", 100_00, "EUR", "done");
+      yield* invoice("INV-3", 50_00, "EUR", "done");
       yield* sql`INSERT INTO kin_record_payments (org_id, payment_id, record_id, amount_minor,
           currency, paid_on, origin_key, created_at, created_by_kind, created_by_id,
           received_minor, received_currency, rate)
         VALUES (${orgId}, 'p1', 'r-INV-1', 100000, 'INR', '2026-10-20', 'pay-1', 0, 'person',
             'owner', NULL, NULL, NULL),
           (${orgId}, 'p2', 'r-INV-2', 10000, 'EUR', '2026-10-28', 'pay-2', 0, 'person', 'owner',
-            880000, 'INR', '88.000000')`;
+            880000, 'INR', '88.000000'),
+          (${orgId}, 'p3', 'r-INV-3', 5000, 'EUR', '2026-10-29', 'pay-3', 0, 'person', 'owner',
+            NULL, NULL, NULL)`;
       yield* stored("2026-10-30", Date.parse("2026-10-30T15:10:00.000Z"), [["INR", "89.0000"]]);
       const payments = sql`SELECT payment_id, amount_minor, currency, received_minor,
         received_currency, rate FROM kin_record_payments ORDER BY payment_id`;
       const paidBefore = yield* payments;
       const before = (yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL)).about?.receivedLastMonth;
+      // ₹1,000, the ₹8,800 the €100 arrived as, and only the €50 at the reference ₹89.
       assert.deepStrictEqual(before, {
         home: "INR",
-        total: { minor: 9_900_00, currency: "INR" },
+        total: { minor: 14_250_00, currency: "INR" },
         missing: [],
         basis: "reference",
         asOf: "2026-10-30",

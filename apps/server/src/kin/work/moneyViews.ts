@@ -475,8 +475,11 @@ export const moneySummary = Effect.fn("KinMoneyViews.summary")(function* (
     paidOn: string;
     withheld: number;
     creditNote: number;
+    receivedMinor: number | null;
+    receivedCurrency: string | null;
   }>`
-    SELECT p.amount_minor AS minor, p.currency, p.paid_on AS "paidOn", p.withheld, p.origin_key LIKE 'credit_note:%' AS "creditNote"
+    SELECT p.amount_minor AS minor, p.currency, p.paid_on AS "paidOn", p.withheld, p.origin_key LIKE 'credit_note:%' AS "creditNote",
+      p.received_minor AS "receivedMinor", p.received_currency AS "receivedCurrency"
     FROM kin_record_payments p
     JOIN kin_records r ON r.org_id = p.org_id AND r.record_id = p.record_id
     WHERE p.org_id = ${orgId} AND ${countedPayment(sql)}
@@ -490,6 +493,17 @@ export const moneySummary = Effect.fn("KinMoneyViews.summary")(function* (
       payments.filter((one) => monthOf(one.paidOn) === month),
       home,
     );
+  // The estimate takes what arrived in the home currency as it arrived; only the rest needs a rate.
+  const arrivedIn = (month: string) =>
+    payments
+      .filter((one) => monthOf(one.paidOn) === month)
+      .map(({ minor, currency, receivedMinor, receivedCurrency }) => ({
+        minor,
+        currency,
+        ...(receivedMinor === null || receivedCurrency !== home || currency === home
+          ? {}
+          : { charged: { minor: receivedMinor, currency: home } }),
+      }));
   const tdsIn = (month: string) =>
     addUp(
       withheld.filter((one) => monthOf(one.paidOn) === month),
@@ -599,6 +613,7 @@ export const moneySummary = Effect.fn("KinMoneyViews.summary")(function* (
     home,
   );
   const received = { thisMonth: receivedIn(thisMonth), lastMonth: receivedIn(lastMonth) };
+  const arrived = { thisMonth: arrivedIn(thisMonth), lastMonth: arrivedIn(lastMonth) };
   const { members: thisMonthSpent, ...spentThisMonth } = spentIn(thisMonth);
   const { members: lastMonthSpent, ...spentLastMonth } = spentIn(lastMonth);
   const spent = { thisMonth: spentThisMonth, lastMonth: spentLastMonth };
@@ -627,11 +642,11 @@ export const moneySummary = Effect.fn("KinMoneyViews.summary")(function* (
       monthEnded,
     ).pipe(Effect.orElseSucceed(() => ({ rates: [], held: false })));
   const current = yield* ratesFor(
-    [owedTotal, overdueTotal, received.thisMonth, thisMonthSpent],
+    [owedTotal, overdueTotal, arrived.thisMonth, thisMonthSpent],
     today,
   );
   const ended = yield* ratesFor(
-    [received.lastMonth, lastMonthSpent],
+    [arrived.lastMonth, lastMonthSpent],
     DateTime.formatIsoDate(DateTime.subtract(DateTime.makeUnsafe(`${thisMonth}-01`), { days: 1 })),
     monthStart(thisMonth, zone),
   );
@@ -705,8 +720,8 @@ export const moneySummary = Effect.fn("KinMoneyViews.summary")(function* (
     about: {
       owed: about(owedTotal, current),
       overdue: about(overdueTotal, current),
-      receivedThisMonth: about(received.thisMonth, current),
-      receivedLastMonth: about(received.lastMonth, ended),
+      receivedThisMonth: about(arrived.thisMonth, current),
+      receivedLastMonth: about(arrived.lastMonth, ended),
       spentThisMonth: about(thisMonthSpent, current),
       spentLastMonth: about(lastMonthSpent, ended),
     },
