@@ -2195,7 +2195,8 @@ export const KIN_PLACES = [
       "section:Social accounts"
     ],
     "phone": [
-      "KinConnections"
+      "KinConnections",
+      "KinConnectionService"
     ],
     "roles": {
       "owner": "web",
@@ -2216,7 +2217,8 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "SettingsKin",
-      "KinConnections"
+      "KinConnections",
+      "KinConnectionService"
     ],
     "roles": {
       "owner": "both",
@@ -2238,6 +2240,7 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "KinConnections",
+      "KinConnectionService",
       "KinSocialConnect"
     ],
     "roles": {
@@ -2260,6 +2263,7 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "KinConnections",
+      "KinConnectionService",
       "KinSocialLink"
     ],
     "roles": {
@@ -2351,6 +2355,7 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "KinConnections",
+      "KinConnectionService",
       "KinGitHubConnect"
     ],
     "roles": {

@@ -1513,7 +1513,7 @@ features:
     name: Social accounts, our own and each client's
     tab: settings
     web: [settings, section:Connections, section:Social accounts]
-    phone: [KinConnections]
+    phone: [KinConnections, KinConnectionService]
     roles: { owner: web, co_owner: web, lead: none, member: none }
     note: One key per group, limited to one profile at the service; a broken connection says why.
     proof:
@@ -1525,7 +1525,7 @@ features:
     name: A picture service and its monthly limit
     tab: settings
     web: [settings, section:Connections, section:Pictures]
-    phone: [SettingsKin, KinConnections]
+    phone: [SettingsKin, KinConnections, KinConnectionService]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: One key, kept on the host and never shown again; the count is kept with No limit too.
     proof:
@@ -1537,7 +1537,7 @@ features:
     name: Connect social accounts with a profile key
     tab: settings
     web: [settings, section:Connections, section:Social accounts, dialog:Connect social accounts]
-    phone: [KinConnections, KinSocialConnect]
+    phone: [KinConnections, KinConnectionService, KinSocialConnect]
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
     proof:
@@ -1548,7 +1548,7 @@ features:
     name: Send a connect link for an account
     tab: settings
     web: [settings, section:Connections, section:Social accounts, button:Send a connect link]
-    phone: [KinConnections, KinSocialLink]
+    phone: [KinConnections, KinConnectionService, KinSocialLink]
     roles: { owner: web, co_owner: web, lead: none, member: none }
     proof: [apps/server/src/kin/social/Social.test.ts]
 
@@ -1588,7 +1588,7 @@ features:
     name: Connect GitHub as the owner, and see who agents work as
     tab: settings
     web: [settings, section:Connections, dialog:Connect GitHub]
-    phone: [KinConnections, KinGitHubConnect]
+    phone: [KinConnections, KinConnectionService, KinGitHubConnect]
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
     tools: [kin_connection_offer]
