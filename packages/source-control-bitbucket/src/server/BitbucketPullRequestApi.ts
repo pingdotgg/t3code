@@ -214,6 +214,7 @@ export class BitbucketPullRequestApi extends Context.Service<
     readonly listReviewerCandidates: (input: {
       readonly repository: string;
       readonly number: number;
+      readonly query?: string | undefined;
     }) => Effect.Effect<PullRequestReviewerCandidateList, BitbucketPullRequestApiError>;
 
     readonly setReviewerRequest: (input: {
@@ -682,6 +683,7 @@ export const make = Effect.gen(function* () {
 
     listReviewerCandidates: Effect.fn("BitbucketPullRequestApi.listReviewerCandidates")(
       function (input) {
+        const query = input.query?.trim().toLowerCase() ?? "";
         return withRepository(input.repository, (path, workspace) =>
           Effect.all(
             [
@@ -698,13 +700,29 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: 2 },
           ).pipe(
-            Effect.map(([pullRequest, members]) => {
+            Effect.flatMap(([pullRequest, members]) =>
+              // The members endpoint has no name search, so a query walks every page.
+              query.length === 0 || members.next === null
+                ? Effect.succeed({ pullRequest, members })
+                : itemPages({
+                    operation: "listReviewerCandidates",
+                    url: members.next,
+                    decode: decodeWorkspaceMembersJson,
+                    items: members.items,
+                    prepend: false,
+                  }).pipe(Effect.map((items) => ({ pullRequest, members: { items, next: null } }))),
+            ),
+            Effect.map(({ pullRequest, members }) => {
               const requested = new Set(pullRequest.reviewerIds);
               const author = pullRequest.author?.login;
               return {
                 // Bitbucket forbids requesting a review from the PR author.
                 candidates: members.items.flatMap((candidate) =>
-                  candidate.login === author
+                  candidate.login === author ||
+                  (query.length > 0 &&
+                    !candidate.login.toLowerCase().includes(query) &&
+                    !candidate.name?.toLowerCase().includes(query) &&
+                    candidate.id.toLowerCase() !== query)
                     ? []
                     : [{ ...candidate, isRequested: requested.has(candidate.id) }],
                 ),

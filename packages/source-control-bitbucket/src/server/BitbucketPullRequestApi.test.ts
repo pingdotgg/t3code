@@ -509,6 +509,31 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("searches every members page for a requested reviewer", () =>
+    Effect.gen(function* () {
+      const next = "https://api.bitbucket.org/2.0/workspaces/acme/members?pagelen=50&page=2";
+      mockedRequest
+        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
+        .mockReturnValueOnce(
+          Effect.succeed(response(JSON.stringify({ values: [{ user: octocat }], next }))),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(response(JSON.stringify({ values: [{ user: hubot }] }))),
+        );
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const list = yield* api.listReviewerCandidates({
+        repository: "acme/web",
+        number: 7,
+        query: "hubot",
+      });
+
+      expect(callAt(2).url).toBe(next);
+      expect(list.candidates.map((candidate) => candidate.id)).toEqual(["{hubot}"]);
+      assert.isFalse(list.truncated);
+    }),
+  );
+
   it.effect("writes the reviewer set back with the one being asked added to it", () =>
     Effect.gen(function* () {
       mockedRequest
