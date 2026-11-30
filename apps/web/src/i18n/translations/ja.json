@@ -577,6 +577,7 @@
   "618f215b3adbca2e": "{environment} に再接続しています…",
   "1de5bb0b8d64c5b2": "ペアは閉じられました",
   "2fa72e77ae1d6bca": "{total} 件中 {settled} 件のウェーブをマージ済み、{budget}",
+  "5d1308d21b56bc13": "Slack、{label}",
   "3b2cfd10c01017fb": "コンポーザーでメンション",
   "7484f5d1d8cc590b": "スレッド",
   "4b60df372bbf21de": "Slack の会話をメンションする前に、エージェントの質問に回答してください",

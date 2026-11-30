@@ -172,10 +172,14 @@ it("mentions into the draft thread the route shows, ignoring any queued edit", (
 });
 
 it.each([
-  ["has a pending question", projectionWithRequest("user_input", "pending"), true],
-  ["has only an answered question", projectionWithRequest("user_input", "resolved"), false],
-  ["has only a pending approval", projectionWithRequest("command", "pending"), false],
-  ["is not loaded", null, false],
-] as const)("detects an answer box when the thread %s", (_case, projection, answering) => {
-  expect(isAnsweringQuestion(projection)).toBe(answering);
-});
+  ["has a pending question", projectionWithRequest("user_input", "pending"), false, true],
+  ["has only an answered question", projectionWithRequest("user_input", "resolved"), false, false],
+  ["has only a pending approval", projectionWithRequest("command", "pending"), false, false],
+  ["is not loaded", null, false, false],
+  ["is not loaded but its shell awaits an answer", null, true, true],
+] as const)(
+  "detects an answer box when the thread %s",
+  (_case, projection, shellAwaiting, answering) => {
+    expect(isAnsweringQuestion(projection, { hasPendingUserInput: shellAwaiting })).toBe(answering);
+  },
+);

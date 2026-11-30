@@ -577,6 +577,7 @@
   "618f215b3adbca2e": "Reconectando con {environment}…",
   "1de5bb0b8d64c5b2": "Par cerrado",
   "2fa72e77ae1d6bca": "{settled} de {total} oleadas fusionadas, {budget}",
+  "5d1308d21b56bc13": "Slack, {label}",
   "3b2cfd10c01017fb": "Mencionar en el compositor",
   "7484f5d1d8cc590b": "hilo",
   "4b60df372bbf21de": "Responde a la pregunta del agente antes de mencionar una conversación de Slack",

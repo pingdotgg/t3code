@@ -81,9 +81,16 @@ export function mentionComposerTarget(
   return queuedEditDraftId ?? routeTarget.threadRef;
 }
 
-/** A composer with a pending question shows the answer box, whose text never carries a Slack record. */
+/**
+ * A composer with a pending question shows the answer box, whose text never carries a Slack record.
+ * The shell flag answers for a thread whose details are not loaded; it also covers secret requests.
+ */
 export function isAnsweringQuestion(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems"> | null,
+  shell: Pick<EnvironmentThreadShell, "hasPendingUserInput"> | null,
 ): boolean {
-  return projection !== null && derivePendingThreadRequests(projection).userInputs.length > 0;
+  return (
+    shell?.hasPendingUserInput === true ||
+    (projection !== null && derivePendingThreadRequests(projection).userInputs.length > 0)
+  );
 }

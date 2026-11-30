@@ -577,6 +577,7 @@
   "618f215b3adbca2e": "正在重新连接到 {environment}…",
   "1de5bb0b8d64c5b2": "配对已关闭",
   "2fa72e77ae1d6bca": "已合并 {settled}/{total} 波，{budget}",
+  "5d1308d21b56bc13": "Slack，{label}",
   "3b2cfd10c01017fb": "在输入框中提及",
   "7484f5d1d8cc590b": "话题",
   "4b60df372bbf21de": "请先回答智能体的问题，再提及 Slack 会话",

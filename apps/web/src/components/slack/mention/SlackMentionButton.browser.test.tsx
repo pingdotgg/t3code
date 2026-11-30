@@ -314,27 +314,40 @@ it.each(["empty", "ineligible"] as const)(
 );
 
 it.each([
-  { name: "the current thread", path: threadPath, seeded: false },
-  { name: "the latest thread from the Slack page", path: "/slack", seeded: true },
-])("refuses to mention into $name while the agent awaits an answer", async ({ path, seeded }) => {
-  const { app, router, seedThreads } = setup({ path, placement: "header" });
-  if (seeded) seedThreads([makeThreadFixture({ environmentId, id: threadId })]);
-  answering.threadIds.add(threadId);
-  // Both routes are defined to detect accidental navigation from the warning.
-  await using screen = await render(app, { router: false });
-  await screen.getByRole("button", { name: label }).click();
-  const message = page.getByText(
-    "Answer the agent's question before mentioning a Slack conversation",
-    {
-      exact: true,
-    },
-  );
-  await expect.element(message).toBeVisible();
-  expect(message.element().closest("[data-type]")?.getAttribute("data-type")).toBe("warning");
-  expect(useComposerDraftStore.getState().draftsByThreadKey).toEqual({});
-  expect(document.querySelectorAll('[data-type="success"]')).toHaveLength(0);
-  expect(router.state.location.pathname).toBe(path);
-});
+  { name: "the current thread", path: threadPath, seeded: false, loaded: true },
+  { name: "the latest thread from the Slack page", path: "/slack", seeded: true, loaded: true },
+  {
+    name: "the latest thread from the Slack page before its details load",
+    path: "/slack",
+    seeded: true,
+    loaded: false,
+  },
+])(
+  "refuses to mention into $name while the agent awaits an answer",
+  async ({ path, seeded, loaded }) => {
+    const { app, router, seedThreads } = setup({ path, placement: "header" });
+    if (seeded) {
+      seedThreads([
+        { ...makeThreadFixture({ environmentId, id: threadId }), hasPendingUserInput: !loaded },
+      ]);
+    }
+    if (loaded) answering.threadIds.add(threadId);
+    // Both routes are defined to detect accidental navigation from the warning.
+    await using screen = await render(app, { router: false });
+    await screen.getByRole("button", { name: label }).click();
+    const message = page.getByText(
+      "Answer the agent's question before mentioning a Slack conversation",
+      {
+        exact: true,
+      },
+    );
+    await expect.element(message).toBeVisible();
+    expect(message.element().closest("[data-type]")?.getAttribute("data-type")).toBe("warning");
+    expect(useComposerDraftStore.getState().draftsByThreadKey).toEqual({});
+    expect(document.querySelectorAll('[data-type="success"]')).toHaveLength(0);
+    expect(router.state.location.pathname).toBe(path);
+  },
+);
 
 it.each(["header", "footer", "row"] as const)(
   "offers only Open in Slack in an unreadable %s",

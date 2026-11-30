@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type {
   EnvironmentId,
   SlackConversationRef,
@@ -16,6 +17,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { slackContextRecord } from "~/lib/composerContextRecords";
+import { readThreadShell } from "~/state/entities";
 import { environmentThreadDetails, environmentThreadShells } from "~/state/threads";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
@@ -52,11 +54,15 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
       },
     });
     const record = slackContextRecord({ ref: conversation, label, permalink });
-    const refuseWhileAnswering = (threadRef: ReturnType<typeof scopeThreadRef>) => {
+    const refuseWhileAnswering = (
+      threadRef: ReturnType<typeof scopeThreadRef>,
+      shell: Pick<EnvironmentThreadShell, "hasPendingUserInput"> | null,
+    ) => {
       if (
         !isAnsweringQuestion(
           appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ??
             null,
+          shell,
         )
       ) {
         return false;
@@ -68,7 +74,12 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
       return true;
     };
     if (routeTarget !== null) {
-      if (routeTarget.kind === "server" && refuseWhileAnswering(routeTarget.threadRef)) return;
+      if (
+        routeTarget.kind === "server" &&
+        refuseWhileAnswering(routeTarget.threadRef, readThreadShell(routeTarget.threadRef))
+      ) {
+        return;
+      }
       addSlackContexts(
         mentionComposerTarget(
           routeTarget,
@@ -94,7 +105,7 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
     }
 
     const target = scopeThreadRef(thread.environmentId, thread.id);
-    if (refuseWhileAnswering(target)) return;
+    if (refuseWhileAnswering(target, thread)) return;
     addSlackContexts(
       mentionComposerTarget(
         { kind: "server", threadRef: target },
@@ -105,6 +116,7 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
     const toastId = toastManager.add({
       type: "success",
       title: gt("Added to composer in {thread}", { thread: thread.title }),
+      data: { actionVariant: "outline" },
       actionProps: {
         children: gt("Open thread"),
         onClick: () => {

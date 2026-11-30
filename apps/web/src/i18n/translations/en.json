@@ -577,6 +577,7 @@
   "618f215b3adbca2e": "Reconnecting to {environment}…",
   "1de5bb0b8d64c5b2": "Pair closed",
   "2fa72e77ae1d6bca": "{settled} of {total} waves merged, {budget}",
+  "5d1308d21b56bc13": "Slack, {label}",
   "3b2cfd10c01017fb": "Mention in composer",
   "7484f5d1d8cc590b": "thread",
   "4b60df372bbf21de": "Answer the agent's question before mentioning a Slack conversation",

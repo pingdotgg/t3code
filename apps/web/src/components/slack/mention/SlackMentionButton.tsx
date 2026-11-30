@@ -43,7 +43,7 @@ export function SlackMentionButton({
           <Button size="icon-xs" variant="ghost-muted" aria-label={label} onClick={onClick} />
         }
       >
-        <AtSignIcon aria-hidden />
+        <AtSignIcon aria-hidden className="size-3.5" />
       </TooltipTrigger>
       <TooltipPopup>{label}</TooltipPopup>
     </Tooltip>

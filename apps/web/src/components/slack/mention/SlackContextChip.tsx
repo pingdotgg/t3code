@@ -1,4 +1,5 @@
 import type { SlackContextRecord } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 import { Slack } from "lucide-react";
 import type { JSX } from "react";
 
@@ -10,6 +11,7 @@ export function SlackContextChip(props: {
   readonly copyMarkdown?: string | undefined;
   readonly onOpen?: (() => void) | undefined;
 }): JSX.Element {
+  const gt = useGT();
   const { label, permalink } = props.record;
   const render = props.onOpen ? (
     <button type="button" onClick={props.onOpen} />
@@ -24,6 +26,7 @@ export function SlackContextChip(props: {
           <ContextChip
             kind="slack"
             render={render}
+            aria-label={gt("Slack, {label}", { label })}
             tabIndex={render ? undefined : 0}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
