@@ -8395,27 +8395,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           codexInput: ReturnType<typeof toCodexInput>,
         ) {
           const pausedForWake = goalsPausedForWake.delete(threadId);
+          const objective = goalsByNativeThread.get(threadId)?.objective;
           // Hold fast first turns until activation.
           const activation = { stopped: false };
           goalActivations.set(threadId, activation);
           yield* Effect.gen(function* () {
-            yield* Effect.gen(function* () {
-              yield* applyThreadName(threadId, turnInput.appThread.title);
-              yield* startNativeTurn(turnInput, yield* codexInput);
-            }).pipe(
-              // A wake turn that never started leaves the goal waiting for the next wake.
-              Effect.onError(() =>
-                Effect.sync(() => {
-                  if (
-                    pausedForWake &&
-                    !activation.stopped &&
-                    goalsByNativeThread.get(threadId)?.status === "paused"
-                  ) {
-                    goalsPausedForWake.add(threadId);
-                  }
-                }),
-              ),
-            );
+            yield* applyThreadName(threadId, turnInput.appThread.title);
+            yield* startNativeTurn(turnInput, yield* codexInput);
             if (activation.stopped) return;
             // A blocked update can land while the first turn starts; do not force active.
             if (goalsByNativeThread.get(threadId)?.status === "blocked") return;
@@ -8432,6 +8418,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               goalsByNativeThread.set(threadId, providerGoalFromCodex(paused.goal));
             }
           }).pipe(
+            Effect.onError(() =>
+              Effect.gen(function* () {
+                const goal = goalsByNativeThread.get(threadId);
+                if (
+                  pausedForWake &&
+                  !activation.stopped &&
+                  goalActivations.get(threadId) === activation &&
+                  goal?.status === "paused" &&
+                  goal.objective === objective
+                ) {
+                  goalsPausedForWake.add(threadId);
+                  yield* emitGoalUpdate(threadId);
+                }
+              }),
+            ),
             Effect.ensuring(
               turnTerminalizationPermit.withPermits(1)(
                 Effect.gen(function* () {
