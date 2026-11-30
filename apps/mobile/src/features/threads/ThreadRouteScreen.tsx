@@ -9,6 +9,7 @@ import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setu
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
+  useIsFocused,
   useNavigation,
   useRoute,
   type StaticScreenProps,
@@ -231,10 +232,13 @@ function UnavailableThreadDraftRedirect(props: { readonly environmentId: Environ
       }),
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces this route with a new draft thread route for the environment's project on mount
+  // REPLACE without a target swaps the stack's focused route, which is a covering screen
+  // while this one sits underneath, so wait until this route is the focused one.
+  const focused = useIsFocused();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces this route with a new draft thread route for the environment's project once it is focused
   useEffect(() => {
-    openDraft();
-  }, []);
+    if (focused) openDraft();
+  }, [focused]);
   return <OpeningThreadLoadingScreen />;
 }
 
