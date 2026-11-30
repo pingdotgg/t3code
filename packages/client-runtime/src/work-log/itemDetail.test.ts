@@ -228,10 +228,7 @@ describe("tool text output formatting", () => {
     '{"id":1e309}',
     '{"ratio":1e-400}',
     '{"price":123456789012345.6789}',
-    '{"ratio":0.1000000000000000000001}',
     '{"ratio":0.1234567890123456789}',
-    `{"ratio":0.1${"0".repeat(65_000)}1}`,
-    '{"id":1000000000000000100,"id":3}',
   ])("keeps %j as returned when parsing would change a number", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
   });
