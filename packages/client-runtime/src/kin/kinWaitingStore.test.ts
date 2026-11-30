@@ -438,4 +438,48 @@ describe("one sender", () => {
     await reloaded.store.load();
     expect(kinWaitingRows(reloaded.store.read(ada).items, "s-3")[0]!.status).toBe("App was closed");
   });
+
+  it("Leave forgets this person's messages for the host before it is done, and sends none", async () => {
+    const storage = memory();
+    const side = tab(storage as never, "s-1");
+    await side.store.load();
+    const view = kinWaitingChatView({
+      session: "s-1",
+      live: true,
+      agentId: "agent-finn",
+      presence: [working],
+      messages: [],
+      now: 20_000,
+    });
+    const message = { id: "a", body: "first", createdAt: T(12) };
+    await side.store.add(ada, message.id, (current) => kinWaitingAdd(current, view, message));
+    side.store.write(other, one("c"));
+    await side.store.flushWrites();
+
+    await side.watcher.leave("env-1", "p-ada", async () => {
+      // The run lands while the browser signs out: nothing goes on the way out.
+      side.watcher.show(ada, { chat: direct, live: true, presence: [], messages: [reply] });
+    });
+    expect(side.store.read(ada).items).toEqual([]);
+    expect(JSON.parse(storage.raw()!).records.map((record: { id: string }) => record.id)).toEqual([
+      "c",
+    ]);
+    await side.store.flushWrites();
+    expect(side.sent).toEqual([]);
+  });
+
+  it("a Leave whose sign-out fails forgets nothing", async () => {
+    const storage = memory();
+    const side = tab(storage as never, "s-1");
+    await side.store.load();
+    side.store.write(ada, one("a"));
+    await side.store.flushWrites();
+    await expect(
+      side.watcher.leave("env-1", "p-ada", async () => {
+        throw new Error("offline");
+      }),
+    ).rejects.toThrow("offline");
+    expect(side.store.read(ada).items.map((item) => item.id)).toEqual(["a"]);
+    expect(JSON.parse(storage.raw()!).records).toHaveLength(1);
+  });
 });

@@ -1,4 +1,5 @@
 import { KIN_DEVICE_COPY } from "@t3tools/client-runtime/kin/kinDevice";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { KIN_PROFILE_COPY } from "@t3tools/client-runtime/kin/kinProfiles";
 import { useState } from "react";
 
@@ -8,6 +9,7 @@ import { KinBriefsSetting } from "../KinBriefs";
 import { KinConfirm } from "../KinConfirm";
 import { KinProfileBody, useKinMe } from "../KinProfileSheet";
 import { rememberKinTeammate } from "../kinTeammateMark";
+import { kinWaitingWatcher } from "../kinWaitingWatcher";
 import {
   KinSettingsLoading,
   KinSettingsPage,
@@ -29,7 +31,9 @@ export function KinProfilePage(props: KinSettingsTarget) {
         <KinProfileBody {...props} personId={me} afterProfile={<KinBriefsSetting {...props} />} />
       )}
       {/* A teammate's browser is a chat-only session; the owner's never is. */}
-      {isChatOnlySession() ? <KinLeaveTeam /> : null}
+      {isChatOnlySession() ? (
+        <KinLeaveTeam environmentId={props.environmentId} personId={me} />
+      ) : null}
     </KinSettingsPage>
   );
 }
@@ -38,7 +42,10 @@ export function KinProfilePage(props: KinSettingsTarget) {
  * The phone's Leave this team: this browser forgets the team. On the web that ends its own
  * session on the host, so a shared computer is left signed out, and shows the access-ended page.
  */
-function KinLeaveTeam() {
+function KinLeaveTeam(props: {
+  readonly environmentId: EnvironmentId;
+  readonly personId: string | null;
+}) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -46,7 +53,8 @@ function KinLeaveTeam() {
     setBusy(true);
     setFailed(false);
     try {
-      await signOutThisBrowser();
+      // Nothing waiting sends on the way out, and this person's waiting messages go with the team.
+      await kinWaitingWatcher.leave(props.environmentId, props.personId, signOutThisBrowser);
     } catch {
       setBusy(false);
       setFailed(true);

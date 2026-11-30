@@ -438,6 +438,12 @@ export function createKinWaiting(options: {
     /** The host was removed or unpaired. */
     clearEnvironment: (environmentId: string) =>
       dropWhere((key) => key.environmentId === environmentId),
+    /** This person left or signed out on this host: what they kept here goes, at once. */
+    forgetPerson: (environmentId: string, personId: string | null) =>
+      dropWhere(
+        (key) =>
+          key.environmentId === environmentId && (personId === null || key.personId === personId),
+      ),
     /** The host says who is signed in now; anyone else's waiting messages go. */
     keepPerson: (environmentId: string, personId: string | null) => {
       // The directory is read often; only a change of person drops anything.

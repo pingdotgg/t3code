@@ -227,6 +227,20 @@ export function createKinWaitingWatcher(options: {
     timers.clear();
   };
 
+  const pause = () => {
+    if (!foreground) return;
+    foreground = false;
+    stopTimers();
+    for (const { key, state } of store.chats()) store.write(key, kinWaitingAway(state));
+    followHosts();
+  };
+  const resume = () => {
+    if (foreground) return;
+    foreground = true;
+    followHosts();
+    for (const { key } of store.chats()) step(idOf(key));
+  };
+
   let stop: (() => void) | null = null;
   return {
     /** Reads saved messages and follows them; returns how to stop. Idempotent. */
@@ -259,18 +273,21 @@ export function createKinWaitingWatcher(options: {
       step(id);
     },
     /** The app went to the background: nothing sends, and on return an unseen end holds. */
-    pause: () => {
-      if (!foreground) return;
-      foreground = false;
-      stopTimers();
-      for (const { key, state } of store.chats()) store.write(key, kinWaitingAway(state));
-      followHosts();
-    },
-    resume: () => {
-      if (foreground) return;
-      foreground = true;
-      followHosts();
-      for (const { key } of store.chats()) step(idOf(key));
+    pause,
+    resume,
+    /**
+     * Leave or sign-out: nothing sends on the way out, and once `signOut` succeeds this person's
+     * messages for the host are gone from this device. A failed sign-out changes nothing.
+     */
+    leave: async (environmentId: string, personId: string | null, signOut: () => Promise<void>) => {
+      pause();
+      try {
+        await signOut();
+      } catch (error) {
+        resume();
+        throw error;
+      }
+      await store.forgetPerson(environmentId, personId);
     },
     /** The person's Send now: claimed in storage first, then the ordinary send. */
     sendNow: async (key: KinWaitingChatKey, id: string) => {
