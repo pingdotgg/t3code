@@ -388,6 +388,16 @@ const readUser = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
   return yield* api.rest({ host: "github.com", operation: "user", path: "user" });
 });
+const rest = (input: { readonly path: string; readonly method?: "GET" | "POST" }) =>
+  Effect.gen(function* () {
+    const api = yield* GitHubRest.GitHubRest;
+    return yield* api.rest({ host: "github.com", operation: "test", ...input });
+  });
+const rateLimited = (reset: number) =>
+  json(
+    { data: null, errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] },
+    { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) } },
+  );
 
 describe("GitHubGraphQlAuth with an installation read token", () => {
   it.effect("answers a read any reader shares with the token the command prints", () => {
@@ -406,7 +416,12 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
     { name: "a write", call: addReaction },
     { name: "a search, which leaves out what the reader cannot see", call: searchPullRequests },
     { name: "reviews, which hold a pending review only for its author", call: pullRequestReviews },
-    { name: "REST", call: readUser },
+    { name: "a REST read of the viewer", call: readUser },
+    {
+      name: "a REST write",
+      call: rest({ path: "repos/acme/web/issues/7/comments", method: "POST" }),
+    },
+    { name: "REST reviews", call: rest({ path: "repos/acme/web/pulls/7/reviews" }) },
   ])("keeps the user's own credential for $name", ({ call }) => {
     const { layer, requests } = harness(answered, { readTokens: ["installation-token"] });
     return Effect.gen(function* () {
@@ -476,7 +491,56 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
     },
   );
 
-  it.effect("keeps the installation's quota reserve apart from the user's", () => {
+  it.effect("answers a REST read of a repository with the token", () => {
+    const { layer, requests } = harness(answered, { readTokens: ["installation-token"] });
+    return Effect.gen(function* () {
+      yield* rest({ path: "repos/acme/web/actions/runs?head_sha=abc&per_page=100" });
+      yield* rest({ path: "/repos/acme/web" });
+      expect(authorizations(requests)).toEqual([INSTALLATION, INSTALLATION]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("moves to the command's next token when one runs out, within the same read", () => {
+    const reset = Math.floor(NOW / 1000) + 600;
+    const { layer, requests, commandRuns } = harness(
+      (request) =>
+        request.headers["authorization"] === "Bearer first-token" ? rateLimited(reset) : answered(),
+      { readTokens: ["first-token", "second-token"] },
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* readStats("github.com", 1);
+      yield* rest({ path: "repos/acme/web/actions/runs" });
+      expect(authorizations(requests)).toEqual([
+        "Bearer first-token",
+        "Bearer second-token",
+        "Bearer second-token",
+      ]);
+      expect(commandRuns[0]?.env?.["GH_READ_TOKEN_SPENT"]).toBeUndefined();
+      expect(commandRuns[1]?.env).toMatchObject({
+        GH_READ_TOKEN_SPENT: "first-token",
+        GH_READ_TOKEN_SPENT_UNTIL: String(reset),
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("never sends a spent token before its reset, even when the command prints it", () => {
+    const reset = Math.floor(NOW / 1000) + 600;
+    const { layer, requests } = harness(
+      (request) =>
+        request.headers["authorization"] === INSTALLATION ? rateLimited(reset) : answered(),
+      { readTokens: ["installation-token", "installation-token", "installation-token"] },
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* readStats("github.com", 1);
+      yield* TestClock.adjust("30 seconds");
+      yield* readStats("github.com", 2);
+      expect(authorizations(requests)).toEqual([INSTALLATION, USER, USER]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("spends the installation's whole quota, keeping the reserve for the user", () => {
     const reset = Math.floor(NOW / 1000) + 600;
     const { layer, requests } = harness(
       (request) =>
@@ -500,7 +564,7 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
       yield* readStats("github.com", 1);
       yield* Effect.ignore(viewerPermissions);
       yield* readStats("github.com", 2);
-      expect(authorizations(requests)).toEqual([INSTALLATION, USER, USER]);
+      expect(authorizations(requests)).toEqual([INSTALLATION, USER, INSTALLATION]);
     }).pipe(Effect.provide(layer));
   });
 

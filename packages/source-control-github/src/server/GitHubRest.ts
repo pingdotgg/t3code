@@ -96,6 +96,20 @@ function restErrorMessages(body: string): ReadonlyArray<string> | undefined {
   });
 }
 
+/**
+ * A read of one repository's data, which every reader that can see the repository gets alike, so
+ * the installation read token may answer it. Reviews hold a pending review only for its author,
+ * and a subscription is the viewer's own.
+ */
+function isShareableRead(method: string, path: string): boolean {
+  const [route = ""] = path.replace(/^\/+/, "").split("?");
+  return (
+    method === "GET" &&
+    /^repos\/[^/]+\/[^/]+(\/|$)/.test(route) &&
+    !/\/(reviews|subscription)(\/|$)/.test(route)
+  );
+}
+
 /** Accept 304 only for cache revalidation. */
 function classify(input: {
   readonly answer: GitHubRestResponse;
@@ -129,6 +143,7 @@ export const make = Effect.gen(function* () {
     readonly allowReserve: boolean;
     readonly acceptNotModified: boolean;
     readonly discardSuccessBody: boolean;
+    readonly shareable: boolean;
   }) {
     const host = normalizeHost(input.host);
     // Query strings can expose SHAs or branches in traces.
@@ -145,6 +160,7 @@ export const make = Effect.gen(function* () {
         resource: "core",
         allowReserve: input.allowReserve,
         timeout: input.timeout,
+        shareable: input.shareable,
       },
       (headers) =>
         Effect.gen(function* () {
@@ -215,6 +231,7 @@ export const make = Effect.gen(function* () {
           allowReserve: input.allowReserve ?? interactive,
           acceptNotModified: input.ifNoneMatch !== undefined,
           discardSuccessBody: input.discardSuccessBody === true,
+          shareable: isShareableRead(input.method ?? "GET", input.path),
         }),
       ),
     );
