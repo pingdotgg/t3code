@@ -68,9 +68,14 @@ export function kinCheckInDays(days: ReadonlyArray<number>): string {
 }
 
 /** "Around 09:30 · Weekdays · Chief of staff": the row's one line. */
-export function kinCheckInLine(checkIn: KinCheckIn): string {
-  return `${checkIn.around === true ? "Around " : ""}${checkIn.at} · ${kinCheckInDays(checkIn.days)} · ${checkIn.agentName}`;
+export function kinCheckInLine(checkIn: KinCheckIn, withAgent = true): string {
+  const line = `${checkIn.around === true ? "Around " : ""}${checkIn.at} · ${kinCheckInDays(checkIn.days)}`;
+  return withAgent ? `${line} · ${checkIn.agentName}` : line;
 }
+
+/** Whether a list of check-ins names each one's agent: only when they aren't all one agent's. */
+export const kinCheckInsNameAgents = (checkIns: ReadonlyArray<Pick<KinCheckIn, "agentId">>) =>
+  new Set(checkIns.map((checkIn) => checkIn.agentId)).size > 1;
 
 const COVERED: Record<KinCoveringBrief, string> = {
   weekly: "The weekly brief covers it today.",
