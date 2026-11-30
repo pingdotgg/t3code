@@ -95,8 +95,8 @@ export function createOptimisticThreadLifecycle(
                 snapshot.snapshotSequence >= sequence ||
                 (previousSequence !== undefined && snapshot.snapshotSequence < previousSequence)
               ) {
-                unsubscribe();
                 remove();
+                unsubscribe();
               } else {
                 previousSequence = snapshot.snapshotSequence;
               }
