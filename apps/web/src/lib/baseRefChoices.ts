@@ -16,6 +16,26 @@ export function comparisonBranchRef(name: string | undefined, kind: "local" | "r
   return name.includes("/") && !name.startsWith("refs/") ? name : `refs/remotes/${name}`;
 }
 
+export function selectedBaseRefItem(
+  selectedBaseRef: string | null,
+  resolvedBaseRef: string | undefined,
+): string | null {
+  if (resolvedBaseRef?.startsWith("refs/heads/")) {
+    return comparisonBranchRef(resolvedBaseRef.slice("refs/heads/".length), "local") ?? null;
+  }
+  if (resolvedBaseRef?.startsWith("refs/remotes/")) {
+    return comparisonBranchRef(resolvedBaseRef.slice("refs/remotes/".length), "remote") ?? null;
+  }
+  return selectedBaseRef;
+}
+
+export function baseRefChoiceValue(choice: BaseRefChoice, selectedItem: string | null): string {
+  const remoteRef = comparisonBranchRef(choice.remote?.name, "remote");
+  return selectedItem === remoteRef
+    ? remoteRef
+    : (comparisonBranchRef(choice.local?.name, "local") ?? remoteRef ?? choice.id);
+}
+
 function remoteBranchName(ref: VcsRef): string | null {
   if (ref.remoteName && ref.name.startsWith(`${ref.remoteName}/`)) {
     return ref.name.slice(ref.remoteName.length + 1);

@@ -118,9 +118,11 @@ import { reviewEnvironment } from "../state/review";
 import { filesystemEnvironment } from "../state/filesystem";
 import { vcsEnvironment } from "../state/vcs";
 import {
+  baseRefChoiceValue,
   buildBaseRefChoices,
   comparisonBranchRef,
   filterBaseRefChoices,
+  selectedBaseRefItem,
 } from "../lib/baseRefChoices";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
@@ -707,21 +709,14 @@ export default function DiffPanel({
     remoteBranchRefs.data?.refs ?? [],
   );
   const matchingBaseRefChoices = filterBaseRefChoices(baseRefChoices, baseRefQuery);
-  const resolvedBaseRef =
+  const baseRefItem = selectedBaseRefItem(
+    selectedBaseRef,
     selectedBaseRef !== null && selectedGitSource?.baseRef === selectedBaseRef
       ? selectedGitSource.resolvedBaseRef
-      : undefined;
-  const selectedBaseRefItem = resolvedBaseRef?.startsWith("refs/heads/")
-    ? comparisonBranchRef(resolvedBaseRef.slice("refs/heads/".length), "local")
-    : resolvedBaseRef?.startsWith("refs/remotes/")
-      ? comparisonBranchRef(resolvedBaseRef.slice("refs/remotes/".length), "remote")
-      : selectedBaseRef;
-  const valueForBaseRefChoice = (choice: (typeof baseRefChoices)[number]) => {
-    const remoteRef = comparisonBranchRef(choice.remote?.name, "remote");
-    return selectedBaseRefItem === remoteRef
-      ? remoteRef
-      : (comparisonBranchRef(choice.local?.name, "local") ?? remoteRef ?? choice.id);
-  };
+      : undefined,
+  );
+  const valueForBaseRefChoice = (choice: (typeof baseRefChoices)[number]) =>
+    baseRefChoiceValue(choice, baseRefItem);
   const baseRefChoiceByItem = new Map(
     baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
   );
@@ -1356,7 +1351,7 @@ export default function DiffPanel({
             <Combobox
               items={baseRefItems}
               filteredItems={filteredBaseRefItems}
-              value={selectedBaseRefItem ?? AUTOMATIC_BASE_REF}
+              value={baseRefItem ?? AUTOMATIC_BASE_REF}
               onOpenChange={(open) => {
                 if (!open) setBaseRefQuery("");
               }}
