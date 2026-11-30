@@ -50,6 +50,7 @@ import {
   KIN_WORK_NEW_COPY,
   KIN_WORK_NOTES_MAX,
   kinWorkEntryKind,
+  kinWorkBackTo,
   kinWorkGone,
   kinWorkItemFailed,
   kinWorkOnlyOwner,
@@ -76,6 +77,7 @@ import {
   kinWorkStatusOffer,
   kinWorkItemNotice,
   kinWorkTakeLabel,
+  kinWorkUndoInToast,
   type KinWorkAction,
   type KinWorkNotice,
 } from "@t3tools/client-runtime/kin/kinWorkChanges";
@@ -173,6 +175,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { KinWatchLine } from "./KinWatchLine";
 import { KinSinceLookedLine, useKinScreenVisible } from "./components/KinSinceLookedLine";
 import { KinTaskWithRow } from "./components/KinTaskWithRow";
+import { KinTasksUndoToast } from "./components/KinTasksUndoToast";
 import { kinTaskLeftAtom } from "./state/kinTaskLeft";
 import { useKinSectionOn, useKinShell } from "./state/useKinShell";
 
@@ -392,7 +395,17 @@ function KinWorkItemBody(props: ItemTarget) {
         {state._tag === "loading" ? (
           <KinWorkLoading label={`Loading ${kinSectionNamed(shell, kind.noun)}`} />
         ) : state._tag === "gone" ? (
-          <EmptyState variant="plain" {...gone} />
+          <EmptyState
+            variant="plain"
+            {...gone}
+            action={
+              <Button
+                tone="secondary"
+                label={kinWorkBackTo(kinSectionNamed(shell, kind.place))}
+                onPress={back}
+              />
+            }
+          />
         ) : (
           <EmptyState
             variant="plain"
@@ -783,21 +796,39 @@ function KinWorkItemBody(props: ItemTarget) {
         ),
     });
   const connected = host._tag === "host" && host.connected;
+  // A change with a way back, such as Mark done or a new due date, offers it in a toast.
+  const undoToast =
+    notice !== null && kinWorkUndoInToast(notice) ? (
+      <KinTasksUndoToast
+        key={`${notice.key}:${notice.text}`}
+        text={notice.text}
+        bottom={null}
+        onUndo={saving ? null : () => void changes.undo(names, item)}
+        onDismiss={changes.dismiss}
+      />
+    ) : null;
+  const composer =
+    canComment && edit === null ? (
+      <KinTaskNoteComposer
+        environmentId={environmentId}
+        orgId={orgId}
+        itemKey={itemKey}
+        connected={connected}
+        bottomInset={Math.max(insets.bottom, 12)}
+      />
+    ) : null;
   const footer =
-    canComment && edit === null
-      ? {
+    composer === null && undoToast === null
+      ? undefined
+      : {
           node: (
-            <KinTaskNoteComposer
-              environmentId={environmentId}
-              orgId={orgId}
-              itemKey={itemKey}
-              connected={connected}
-              bottomInset={Math.max(insets.bottom, 12)}
-            />
+            <View>
+              {undoToast}
+              {composer ?? <View style={{ height: Math.max(insets.bottom, 12) }} />}
+            </View>
           ),
           bottomInset: Math.max(insets.bottom, 12),
-        }
-      : undefined;
+        };
   return (
     <KinWorkFrame
       // The page's own title says which task; the bar names the kind, as Client and Project do.
@@ -987,7 +1018,7 @@ function KinWorkItemBody(props: ItemTarget) {
           step.acts.some((one) => one.id === "done" || one.id === "reopen") ? view.leadNote : null
         }
       />
-      {notice === null ? null : (
+      {notice === null || undoToast !== null ? null : (
         <KinWorkNoticeLine
           notice={notice}
           saving={saving}

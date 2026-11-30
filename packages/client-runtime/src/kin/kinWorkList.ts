@@ -17,7 +17,8 @@ import {
   type KinWorkRowMove,
   type KinWorkRows,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import {
@@ -970,6 +971,37 @@ export function kinPeoplePicker(input: {
     empty: words !== "" && none ? KIN_PEOPLE_PICKER.nothing(words) : null,
   };
 }
+
+/**
+ * What a read already answered and the registry still keeps, without reading: null when nothing
+ * mounted it or its cache has gone, so opening a picker never sends a request.
+ */
+export function kinHeldAnswer<A>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, unknown>>,
+): A | null {
+  const held = registry.getNodes().get(atom)?.valueOption() ?? Option.none();
+  return Option.getOrNull(
+    Option.flatMap(held, (result) =>
+      AsyncResult.value(result as AsyncResult.AsyncResult<A, unknown>),
+    ),
+  );
+}
+
+/** A held project's lead and people, as the picker's Suggested says them. */
+export const kinProjectSuggest = (
+  project: {
+    readonly name: string;
+    readonly owner: KinWorkPrincipal;
+    readonly members?: ReadonlyArray<KinWorkPrincipal> | undefined;
+  } | null,
+) =>
+  project === null
+    ? []
+    : [project.owner, ...(project.members ?? [])].map((who) => ({
+        who,
+        line: KIN_PEOPLE_PICKER.onProject(project.name),
+      }));
 
 /** New task's few likely picks before "Someone else…": the picker's own order, first `count`. */
 export const kinPeoplePickerLikely = (

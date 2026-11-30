@@ -362,9 +362,13 @@ describe("Tasks on the web, by whose move", () => {
         page.getByText("You see tasks you hold, tasks you asked for, and tasks on your projects."),
       )
       .toBeVisible();
-    expect(headings()).toEqual(["Waiting on you", "Your projects"]);
+    // Mine is theirs; their projects' tasks are under Team.
+    expect(headings()).toEqual(["Waiting on you"]);
     expect(page.getByRole("button", { name: /^Approve and send/ }).elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: /^Nudge/ }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: /^Team/ }));
+    await expect.element(page.getByText(draft.title)).toBeVisible();
+    expect(headings()).not.toContain("Waiting on you");
   });
 
   it("lists a teammate's deal with no next step under Needs you, with What's next?", async () => {
@@ -409,7 +413,7 @@ describe("Tasks on the web, by whose move", () => {
     expect(onOpen).toHaveBeenCalledWith("DL-1");
   });
 
-  it("groups by project from the filter, and the chip puts Me first back", async () => {
+  it("groups Team by project from the filter, the chip puts it back by person, and Mine is Me first", async () => {
     setup({
       ownerLevel: true,
       records: [draft, lateWithMeera, bakeryForm],
@@ -419,7 +423,12 @@ describe("Tasks on the web, by whose move", () => {
     await using _screen = await render(<Tasks me={rhea.personId} org="ambermill-5" />);
     await expect.element(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
 
+    await userEvent.click(page.getByRole("button", { name: /^Team/ }));
+    await expect
+      .element(page.getByRole("heading", { name: "Waiting on you" }))
+      .not.toBeInTheDocument();
     await userEvent.click(page.getByRole("button", { name: "Filter" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /^Group by/ }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "Project" }));
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("heading", { name: "Not in a project" })).toBeVisible();
@@ -427,7 +436,13 @@ describe("Tasks on the web, by whose move", () => {
     expect(localStorage.getItem("kin:tasks:groupBy")).toContain("project");
 
     await userEvent.click(page.getByRole("button", { name: "Grouped by project. Clear grouping" }));
-    await expect.element(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Not in a project" }))
+      .not.toBeInTheDocument();
+    expect(localStorage.getItem("kin:tasks:groupBy")).toContain("person");
     expect(page.getByRole("button", { name: /Clear grouping/ }).elements()).toHaveLength(0);
+
+    await userEvent.click(page.getByRole("button", { name: /^Mine/ }));
+    await expect.element(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
   });
 });

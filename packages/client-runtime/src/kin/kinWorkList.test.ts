@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { AtomCommandResult } from "../state/runtime.ts";
@@ -38,8 +38,10 @@ import {
   type KinWorkList,
   type KinWorkListState,
   KIN_PEOPLE_PICKER,
+  kinHeldAnswer,
   kinPeoplePicker,
   kinPeoplePickerLikely,
+  kinProjectSuggest,
 } from "./kinWorkList.ts";
 
 const isChatError = Schema.is(KinChatError);
@@ -613,6 +615,32 @@ describe("kinListShown", () => {
     ],
   ] as const)("%s", (_, state, link, shown) => {
     expect(kinListShown(state, link)).toBe(shown);
+  });
+});
+
+describe("kinHeldAnswer and a held project's people", () => {
+  it("reads only what a read already holds, and never starts one", () => {
+    const registry = AtomRegistry.make();
+    let reads = 0;
+    const project = Atom.make(() => {
+      reads += 1;
+      return AsyncResult.success({
+        name: "Bakery launch",
+        owner: { _tag: "person" as const, personId: KinPersonId.make("meera") },
+        members: [{ _tag: "agent" as const, agentId: KinAgentId.make("chief") }],
+      });
+    });
+    expect(kinHeldAnswer(registry, project)).toBeNull();
+    expect(reads).toBe(0);
+    const unmount = registry.mount(project);
+    const held = kinHeldAnswer(registry, project);
+    expect(reads).toBe(1);
+    expect(kinProjectSuggest(held).map((one) => [one.who._tag, one.line])).toEqual([
+      ["person", "On Bakery launch"],
+      ["agent", "On Bakery launch"],
+    ]);
+    unmount();
+    expect(kinProjectSuggest(null)).toEqual([]);
   });
 });
 

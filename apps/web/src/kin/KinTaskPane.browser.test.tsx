@@ -50,7 +50,7 @@ vi.mock(import("./KinWorkTasks"), async (importOriginal) => {
       readonly onOpen: (key: string) => void;
     }) => (
       <ul>
-        {[row("T-12", "Send the Pinecrest quote"), row("T-13", "Book the Ambermill van")].map(
+        {[row("W-12", "Send the Pinecrest quote"), row("W-13", "Book the Ambermill van")].map(
           (held: { readonly key: string }) => (
             <li key={held.key}>
               <real.KinWorkRow
@@ -108,7 +108,7 @@ describe("a task on a wide window", () => {
     const row = page.getByRole("button", { name: "Send the Pinecrest quote" });
     await userEvent.click(row);
 
-    const pane = page.getByRole("region", { name: "T-12" });
+    const pane = page.getByRole("region", { name: "W-12" });
     await expect.element(pane).toHaveFocus();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect

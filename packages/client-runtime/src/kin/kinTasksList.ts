@@ -25,6 +25,7 @@ import {
 } from "./kinAttention.ts";
 import { kinMayHaveGoneLine } from "./kinChoicePresentation.ts";
 import { kinLateWords } from "./kinTaskRecord.ts";
+import { kinWorkFilterCleared, kinWorkFilterLabel } from "./kinWorkHome.ts";
 import type { KinWorkAction, KinWorkChangesState, KinWorkNotice } from "./kinWorkChanges.ts";
 import {
   KIN_WORK_STEPS,
@@ -35,6 +36,7 @@ import {
   kinWorkName,
   kinWorkPrincipalKey,
   kinWorkStatusText,
+  kinWorkSameFilter,
   kinWorkWaitsOnMe,
   type KinTaskGroupBy,
   type KinWorkFilter,
@@ -61,8 +63,6 @@ export const KIN_TASKS = {
   teammateFoot: "You see tasks you hold, tasks you asked for, and tasks on your projects.",
   teammateFootWithoutClients: "You see tasks you hold and tasks you asked for.",
   groupBy: "Group by",
-  showOnly: "Show only",
-  order: "Inside each group: late first, then soonest due, then tasks with no date.",
   approve: "Approve and send",
   review: "Review",
   other: "Other…",
@@ -97,79 +97,101 @@ export const KIN_TASK_GROUP_BY: ReadonlyArray<{
   { id: "status", label: "Status" },
 ];
 
-/** Tasks' Filter at a glance; client, project, who has it and grouping are under More filters. */
+/** Tasks' Mine | Team switch and its one Filter. */
 export const KIN_TASK_FILTER = {
-  all: "All open",
   mine: "Mine",
-  week: "This week",
+  team: "Team",
+  scope: "Whose list",
+  status: "Show",
+  open: "Open",
+  done: "Done",
+  only: "Only show",
+  any: "Anything open",
+  week: "Due this week",
   waiting: "Marked waiting",
   late: "Late",
-  more: "More filters",
+  doing: "In progress",
+  reset: "Reset",
+  showing: (shown: number, of: number) => `Showing ${shown} of ${of}`,
+  of: (shown: number, of: number) => `${shown} of ${of}`,
 } as const;
 
-/** The views More filters still offers, besides those at a glance. */
-export const KIN_TASK_MORE_VIEWS: ReadonlyArray<KinWorkViewId> = ["doing", "closed"];
+export type KinTasksScope = "mine" | "team";
 
-export interface KinTaskQuickFilter {
-  readonly id: "all" | "mine" | "week" | "waiting" | "late";
-  readonly label: string;
-  readonly count: number | null;
-  readonly selected: boolean;
-  /** What a tap reads; a tap on a chosen one takes it off again. */
-  readonly next: KinWorkFilter;
-}
+/** Mine is Me first, by whose move it is; Team is everyone's, by person or another grouping. */
+export const kinTasksScope = (filter: KinWorkFilter): KinTasksScope =>
+  (filter.groupBy ?? "me") === "me" ? "mine" : "team";
+
+export const kinTasksScoped = (filter: KinWorkFilter, scope: KinTasksScope): KinWorkFilter =>
+  kinTasksScope(filter) === scope
+    ? filter
+    : { ...filter, groupBy: scope === "mine" ? "me" : "person" };
 
 /**
- * The Filter's first five: everything open, your own (kept with a view), and Due this week,
- * Waiting and Late. Mine is left out until the reader is known.
+ * The totals beside Mine and Team: Mine is every task in its groups, from the by-move read's
+ * `counts`, so it has no number while Team shows or an older host answers; Team is every open task
+ * the reader can see. `overview` is read unnarrowed.
  */
-export function kinTaskQuickFilters(
-  filter: KinWorkFilter,
+export function kinTasksScopeTotals(
   overview: KinWorkOverview,
-  me: KinWorkNames["me"],
-): ReadonlyArray<KinTaskQuickFilter> {
-  const chip = (view: KinWorkViewId) => overview.chips.find((one) => one.id === view);
-  const isMine = filter.owner?._tag === "person" && filter.owner.personId === me;
-  const view = (id: "week" | "waiting" | "late"): KinTaskQuickFilter => ({
-    id,
-    label: KIN_TASK_FILTER[id],
-    count: chip(id)?.count ?? null,
-    selected: filter.view === id,
-    next: { ...filter, view: filter.view === id ? "open" : id },
-  });
-  const known = chip("open")?.count ?? null;
-  return [
-    {
-      id: "all",
-      label: KIN_TASK_FILTER.all,
-      count: filter.owner === null ? known : null,
-      selected: filter.view === "open" && filter.owner === null,
-      next: { ...filter, view: "open", owner: null },
-    },
-    ...(me === null
+  counts: KinWorkMoveCounts | null,
+): Record<KinTasksScope, number | null> {
+  const team = overview.chips.find((one) => one.id === "open")?.count ?? null;
+  const mine =
+    counts === null
+      ? null
+      : counts.needsYou + counts.waiting + (counts.noDate ?? 0) + (counts.comingUp ?? 0);
+  return { mine, team };
+}
+
+const ONLY_VIEWS = ["late", "week", "waiting", "doing"] as const;
+
+/**
+ * Tasks' one Filter: Open or Done, Only show one of Late, Due this week, Marked waiting and In
+ * progress (a second tap takes it off), how many of how many it shows, and the one chip saying
+ * what it is narrowed to. `of` is every task in Open or Done, unnarrowed; `shown` the host's total.
+ */
+export function kinTaskFilter(input: {
+  readonly filter: KinWorkFilter;
+  readonly overview: KinWorkOverview;
+  readonly names: KinWorkNames;
+  readonly shown: number | null;
+  readonly of: number | null;
+}) {
+  const { filter, overview } = input;
+  const count = (view: KinWorkViewId) =>
+    overview.chips.find((one) => one.id === view)?.count ?? null;
+  const done = filter.view === "closed";
+  const label = kinWorkFilterLabel(filter, input.names);
+  const known = input.shown !== null && input.of !== null;
+  const cleared = kinWorkFilterCleared(filter);
+  return {
+    status: (["open", "closed"] as const).map((view) => ({
+      id: view,
+      label: view === "open" ? KIN_TASK_FILTER.open : KIN_TASK_FILTER.done,
+      count: count(view),
+      selected: view === "closed" ? done : !done,
+      next: { ...filter, view } satisfies KinWorkFilter,
+    })),
+    only: done
       ? []
-      : [
-          {
-            id: "mine" as const,
-            label: KIN_TASK_FILTER.mine,
-            count:
-              known === null
-                ? null
-                : // Held or on it, when the overview was given what the reader is on (`onMine`).
-                  (overview.owners.find(
-                    (one) => one.owner._tag === "person" && one.owner.personId === me,
-                  )?.open ?? 0),
-            selected: isMine,
-            next: {
-              ...filter,
-              owner: isMine ? null : { _tag: "person" as const, personId: me },
-            },
-          },
-        ]),
-    view("week"),
-    view("waiting"),
-    view("late"),
-  ];
+      : ONLY_VIEWS.map((view) => ({
+          id: view,
+          label: KIN_TASK_FILTER[view],
+          count: count(view),
+          selected: filter.view === view,
+          next: { ...filter, view: filter.view === view ? "open" : view } satisfies KinWorkFilter,
+        })),
+    showing: known ? KIN_TASK_FILTER.showing(input.shown!, input.of!) : null,
+    chip:
+      label === null
+        ? null
+        : known
+          ? `${label} · ${KIN_TASK_FILTER.of(input.shown!, input.of!)}`
+          : label,
+    /** Null when there is nothing to take off. */
+    reset: kinWorkSameFilter(cleared, filter) ? null : cleared,
+  };
 }
 
 /**
@@ -184,9 +206,9 @@ export function kinTasksOnCount(records: ReadonlyArray<KinRecord>, me: KinWorkNa
   ).length;
 }
 
-/** The chip that says the list is grouped some other way, and clears it; null for Me first. */
+/** The chip that says Team is grouped some other way than by person, and clears it. */
 export const kinTaskGroupedChip = (groupBy: KinTaskGroupBy | undefined): string | null => {
-  if (groupBy === undefined || groupBy === "me") return null;
+  if (groupBy === undefined || groupBy === "me" || groupBy === "person") return null;
   const label = KIN_TASK_GROUP_BY.find((one) => one.id === groupBy)?.label ?? groupBy;
   return `Grouped by ${label.toLowerCase()}`;
 };
@@ -640,6 +662,8 @@ export function kinTasksByMove<R extends KinRecord>(input: {
   readonly facts?: ReadonlyArray<KinAttentionRow>;
   /** Tasks were read for this filter; until then no group is drawn, so none says all clear. */
   readonly read: boolean;
+  /** Mine leaves the rest of the team's tasks to Team. */
+  readonly mine?: boolean;
 }): ReadonlyArray<KinTasksItem<R>> {
   const { records, moves, counts, names, ownerLevel } = input;
   if (!input.read) return [];
@@ -667,6 +691,7 @@ export function kinTasksByMove<R extends KinRecord>(input: {
           : KIN_TASKS.groups[place];
   const items: Array<KinTasksItem<R>> = [];
   for (const place of KIN_WORK_MOVE_PLACES) {
+    if (place === "rest" && input.mine === true) continue;
     const rows = placed.get(place)!;
     const count = place === "needsYou" ? input.needsYou : (counts?.[place] ?? null);
     if (place !== "needsYou" && rows.length === 0 && (count ?? 0) === 0) continue;

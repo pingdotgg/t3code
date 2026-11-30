@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { kinHostLink } from "@t3tools/client-runtime/kin/kinHost";
+import { useKinHostAt } from "./useKinHost";
 import { KIN_DATES } from "@t3tools/client-runtime/kin/kinDates";
 import { kinDocState, type KinDocsUnder } from "@t3tools/client-runtime/kin/kinDocs";
 import { KIN_SUBSCRIPTIONS } from "@t3tools/client-runtime/kin/kinSubscriptions";
@@ -441,6 +443,7 @@ export function KinPlaceView({
   // The web stays on its address: a place the host took away says so here and comes back by itself.
   const placeRefused = kinPlaceInPlace({ held: place, tabs: destinations, known }) === "refused";
   const canAdd = useAtomValue(kinClient.workCreate.permissionAtom(environmentId));
+  const hostLinked = kinHostLink(useKinHostAt(environmentId)) === "connected";
   // The host takes a new client from the owner level, and a prospect from a teammate with Clients on.
   const canAddClient = useKinSeesClients(environmentId);
   // Deals are for someone with Clients on, while the company runs deals; a deals address
@@ -644,7 +647,8 @@ export function KinPlaceView({
             <SearchIcon />
           </Button>
           {place === "tasks" && addTask !== null ? (
-            <Button size="sm" onClick={() => addTask(KIN_WORK_NO_DRAFT)}>
+            // Nothing can be saved without the host, so it waits greyed.
+            <Button size="sm" disabled={!hostLinked} onClick={() => addTask(KIN_WORK_NO_DRAFT)}>
               <PlusIcon />
               {KIN_WORK_NEW}
             </Button>

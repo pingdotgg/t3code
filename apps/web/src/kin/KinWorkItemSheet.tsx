@@ -14,6 +14,7 @@ import {
   KIN_WORK_URGENT,
   kinSameRepeat,
   kinWorkEntryKind,
+  kinWorkBackTo,
   kinWorkGone,
   kinWorkItemFailed,
   kinWorkStepProblem,
@@ -63,6 +64,7 @@ import {
   kinWorkStatusOffer,
   kinWorkEditMoved,
   kinWorkTakeLabel,
+  kinWorkUndoInToast,
   type KinWorkAction,
   type KinWorkEdit,
   type KinWorkNotice,
@@ -78,7 +80,9 @@ import { kinTaskProjectMenu } from "@t3tools/client-runtime/kin/kinWorkForms";
 import {
   KIN_PEOPLE_PICKER,
   KIN_PICKER_COPY,
+  kinHeldAnswer,
   kinPickerSearchView,
+  kinProjectSuggest,
 } from "@t3tools/client-runtime/kin/kinWorkList";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -169,7 +173,7 @@ import {
 import { KinListEntry } from "./KinWorkEntry";
 import { KinPeoplePickerMenu } from "./KinPeoplePicker";
 import { KinWorkAudienceRow } from "./KinWorkShareRow";
-import { KinWorkRow } from "./KinWorkTasks";
+import { KinTasksUndoToast, KinWorkRow } from "./KinWorkTasks";
 import { KinWorkSection as Section } from "./KinWorkParts";
 import { KinWorkStateIcon } from "./KinWorkStateIcon";
 import { KinAskRecord } from "./KinAskRecord";
@@ -390,6 +394,7 @@ export function KinWorkItemSheet(
           })
         }
         onUndo={() => void changes.undo(names, state.item)}
+        onDismiss={changes.dismiss}
         onStartEdit={() => changes.startEdit(state.item)}
         onEdit={changes.setEdit}
         onCancelEdit={changes.cancelEdit}
@@ -428,7 +433,11 @@ export function KinWorkItemSheet(
             <Button size="sm" variant="outline" onClick={() => appAtomRegistry.refresh(itemAtom)}>
               Retry
             </Button>
-          ) : null}
+          ) : (
+            <Button size="sm" variant="outline" onClick={close}>
+              {kinWorkBackTo(kinSectionNamed(shell, entryKind.place))}
+            </Button>
+          )}
         </div>
       </>
     );
@@ -552,8 +561,14 @@ function KinWorkNoticeLine(props: {
   readonly notice: KinWorkNotice;
   readonly saving: boolean;
   readonly onUndo: () => void;
+  readonly onDismiss: () => void;
 }) {
   const { notice } = props;
+  // A change with a way back, such as Mark done or a new due date, offers it in the toast.
+  if (kinWorkUndoInToast(notice))
+    return (
+      <KinTasksUndoToast text={notice.text} onUndo={props.onUndo} onDismiss={props.onDismiss} />
+    );
   if (notice.kind !== "saved") {
     return (
       <Alert variant={notice.kind === "failed" ? "error" : "warning"}>
@@ -729,6 +744,7 @@ function KinWorkItem(
     readonly onAct: (action: KinWorkAction) => void;
     readonly onLeave: (action: KinWorkAction) => void;
     readonly onUndo: () => void;
+    readonly onDismiss: () => void;
     readonly onStartEdit: () => void;
     readonly onEdit: (patch: Partial<Pick<KinWorkEdit, "title" | "notes">>) => void;
     readonly onCancelEdit: () => void;
@@ -845,11 +861,21 @@ function KinWorkItem(
   const hasOtherMenu = Object.values(menu).some(Boolean);
   const due = kinTaskDue({ view, edit: reword !== null });
   const setLine = kinTaskSetLine({ view, with: withView.people });
+  // The project's people, only from a project page this client already holds: no read here.
+  const suggest = kinProjectSuggest(
+    shown.project == null
+      ? null
+      : (kinHeldAnswer(
+          appAtomRegistry,
+          kinClient.workProject({ environmentId, input: { orgId, key: shown.project.key } }),
+        )?.project ?? null),
+  );
   const givePicker =
     give === null ? null : (
       <KinPeoplePickerMenu
         choices={assignees}
         me={names.me}
+        suggest={suggest}
         agentLine={KIN_PEOPLE_PICKER.agentStarts}
         onPick={(to) => give({ type: "give", to: to.principal })}
       />
@@ -1047,7 +1073,12 @@ function KinWorkItem(
               )}
             </div>
             {props.notice === null ? null : (
-              <KinWorkNoticeLine notice={props.notice} saving={saving} onUndo={props.onUndo} />
+              <KinWorkNoticeLine
+                notice={props.notice}
+                saving={saving}
+                onUndo={props.onUndo}
+                onDismiss={props.onDismiss}
+              />
             )}
             <div className="flex justify-end gap-2">
               <Button
@@ -1200,7 +1231,12 @@ function KinWorkItem(
             )}
           </KinNextStepCard>
           {props.notice === null || edit !== null ? null : (
-            <KinWorkNoticeLine notice={props.notice} saving={saving} onUndo={props.onUndo} />
+            <KinWorkNoticeLine
+              notice={props.notice}
+              saving={saving}
+              onUndo={props.onUndo}
+              onDismiss={props.onDismiss}
+            />
           )}
         </div>
         {view.steps === null ? null : (
@@ -1220,6 +1256,7 @@ function KinWorkItem(
                   <KinPeoplePickerMenu
                     choices={withChoices}
                     me={names.me}
+                    suggest={suggest}
                     agentLine={null}
                     onPick={(to) => setWith("added", to.principal)}
                   />

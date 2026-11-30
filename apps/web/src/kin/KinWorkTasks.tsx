@@ -7,7 +7,13 @@ import { useKinOwnerLevel, useKinViewerScope } from "./useKinOwnerLevel";
 import { KIN_MORE_FAILED, KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  KIN_TASK_FILTER,
   KIN_TASK_GROUP_BY,
+  kinTaskFilter,
+  kinTasksScope,
+  kinTasksScoped,
+  kinTasksScopeTotals,
+  type KinTasksScope,
   kinTaskFilterProjects,
   KIN_TASKS,
   kinNeedsYouCount,
@@ -38,6 +44,7 @@ import {
   kinWorkListFooter,
   kinWorkNothing,
   kinWorkOffline,
+  KIN_WORK_DEFAULT_FILTER,
   kinWorkOverview,
   kinWorkRow,
   kinWorkShown,
@@ -67,7 +74,6 @@ import {
 import {
   KIN_WORK_HOME,
   kinWorkFilterCleared,
-  kinWorkFilterLabel,
   kinWorkOwnerSelected,
 } from "@t3tools/client-runtime/kin/kinWorkHome";
 import type { KinWorkLive } from "@t3tools/client-runtime/kin/kinWorkStream";
@@ -96,6 +102,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { toastManager } from "../components/ui/toast";
+import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { cn } from "../lib/utils";
@@ -255,6 +262,13 @@ export function KinWorkTaskList(
     names,
     kinTasksOnCount(listState.records, names.me),
   );
+  // Mine and Team's totals and the Filter's "of": every task the reader sees, unnarrowed.
+  const unnarrowed = kinWorkOverview(
+    live.summary,
+    KIN_WORK_DEFAULT_FILTER,
+    names,
+    kinTasksOnCount(listState.records, names.me),
+  );
   const clientsOn = useKinSectionOn(environmentId, "clients");
   const previousClientsOn = useRef(clientsOn);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- section saves do not change task sequence numbers
@@ -292,6 +306,7 @@ export function KinWorkTaskList(
           names,
           facts,
           read: listState.seq !== null,
+          mine: kinWorkByMove(filter),
         })
       : within === undefined && groupBy !== "me" && !searching
         ? kinTasksGroupedBy({ records, groupBy, summary: live.summary, names, now })
@@ -366,6 +381,13 @@ export function KinWorkTaskList(
               choices={within === undefined ? props.choices : null}
               records={records}
               everyone={within === undefined}
+              scope={within === undefined ? kinTasksScopeTotals(unnarrowed, counts) : null}
+              shown={listState.total}
+              of={
+                unnarrowed.chips.find(
+                  (chip) => chip.id === (filter.view === "closed" ? "closed" : "open"),
+                )?.count ?? null
+              }
               grouped={grouped}
               named={named}
               onChange={setFilter}
@@ -592,8 +614,8 @@ export function KinWorkTaskList(
   );
 }
 
-/** The way back from marking a task done or reopening it, for eight seconds, in the toast. */
-function KinTasksUndoToast(props: {
+/** The way back from marking a task done or re-dating it, for eight seconds, in the toast. */
+export function KinTasksUndoToast(props: {
   readonly text: string;
   readonly onUndo: () => void;
   readonly onDismiss: () => void;
@@ -902,7 +924,10 @@ function KinTaskStepButtons(props: {
 
 const EVERYONE = "all";
 
-/** Search, and the one Filter holding what to show, who has it, and which client or project. */
+/**
+ * Mine | Team, search, and the one Filter: Open or Done, Only show, who has it, which client or
+ * project, Team's grouping, and how many of how many it shows with Reset.
+ */
 function KinWorkFilters(props: {
   readonly overview: KinWorkOverview;
   readonly filter: KinWorkFilter;
@@ -912,12 +937,24 @@ function KinWorkFilters(props: {
   readonly records: ReadonlyArray<KinRecord>;
   /** Whether to narrow by who has what across all of Work, which a project's own list doesn't. */
   readonly everyone: boolean;
-  /** The chip saying the list is grouped some other way than Me first; null when it isn't. */
+  /** Mine | Team with their totals; null on a project's own list. */
+  readonly scope: Record<KinTasksScope, number | null> | null;
+  /** The chip saying Team is grouped some other way than by person; null when it isn't. */
   readonly grouped: string | null;
+  /** The host's total for this filter, and every task in Open or Done. */
+  readonly shown: number | null;
+  readonly of: number | null;
   readonly named: (text: string) => string;
   readonly onChange: (filter: KinWorkFilter) => void;
 }) {
   const { overview, filter, choices } = props;
+  const sheet = kinTaskFilter({
+    filter,
+    overview,
+    names: props.names,
+    shown: props.shown,
+    of: props.of,
+  });
   // One it is already narrowed to stays pickable after it closes or passes the first hundred.
   const withHeld = (held: ReadonlyArray<KinWorkRef>, value: KinWorkRef | null) =>
     value === null || held.some((choice) => choice.key === value.key) ? held : [value, ...held];
@@ -943,8 +980,35 @@ function KinWorkFilters(props: {
     ],
     onChange: (key) => props.onChange(set(held.find((choice) => choice.key === key) ?? null)),
   });
+  const counted = (label: string, count: number | null) =>
+    count === null ? label : `${label}, ${count}`;
+  const team = props.scope !== null && kinTasksScope(filter) === "team";
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      {props.scope === null ? null : (
+        <ToggleGroup
+          aria-label={KIN_TASK_FILTER.scope}
+          value={[kinTasksScope(filter)]}
+          onValueChange={(value) => {
+            const picked = value[0];
+            if (picked === "mine" || picked === "team")
+              props.onChange(kinTasksScoped(filter, picked));
+          }}
+        >
+          {(["mine", "team"] as const).map((one) => (
+            <Toggle
+              key={one}
+              value={one}
+              aria-label={counted(KIN_TASK_FILTER[one], props.scope![one])}
+            >
+              {KIN_TASK_FILTER[one]}
+              {props.scope![one] === null ? null : (
+                <span className="text-muted-foreground tabular-nums">{props.scope![one]}</span>
+              )}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      )}
       <div className="min-w-0 flex-1">
         <Input
           type="search"
@@ -955,41 +1019,46 @@ function KinWorkFilters(props: {
         />
       </div>
       <KinFilter
-        chip={kinWorkFilterLabel(filter, props.names)}
+        chip={sheet.chip}
         onClear={() => props.onChange(kinWorkFilterCleared(filter))}
         grouped={
           props.grouped === null
             ? null
-            : { label: props.grouped, onClear: () => props.onChange({ ...filter, groupBy: "me" }) }
+            : {
+                label: props.grouped,
+                onClear: () => props.onChange({ ...filter, groupBy: "person" }),
+              }
         }
         groups={[
-          // Only all of Work groups; a project's own list leaves Group by out.
-          ...(props.everyone
-            ? [
-                {
-                  label: KIN_TASKS.groupBy,
-                  value: filter.groupBy ?? "me",
-                  options: KIN_TASK_GROUP_BY.map((one) => ({ value: one.id, label: one.label })),
-                  onChange: (id: string) => {
-                    const one = KIN_TASK_GROUP_BY.find((option) => option.id === id);
-                    if (one !== undefined) props.onChange({ ...filter, groupBy: one.id });
-                  },
-                  // Said once, here: the order never changes.
-                  note: KIN_TASKS.order,
-                } satisfies KinFilterGroup,
-              ]
-            : []),
           {
-            label: props.everyone ? KIN_TASKS.showOnly : KIN_WORK_HOME.show,
-            value: filter.view,
-            options: overview.chips.map((chip) => ({
-              value: chip.id,
-              label: chip.label,
-              detail: chip.count === null ? null : String(chip.count),
+            label: KIN_TASK_FILTER.status,
+            value: filter.view === "closed" ? "closed" : "open",
+            options: sheet.status.map((one) => ({
+              value: one.id,
+              label: one.label,
+              detail: one.count === null ? null : String(one.count),
             })),
             onChange: (id) => {
-              const view = overview.chips.find((chip) => chip.id === id);
-              if (view !== undefined) props.onChange({ ...filter, view: view.id });
+              const one = sheet.status.find((option) => option.id === id);
+              if (one !== undefined) props.onChange(one.next);
+            },
+          },
+          {
+            label: KIN_TASK_FILTER.only,
+            value: filter.view,
+            options: [
+              { value: "open", label: KIN_TASK_FILTER.any },
+              ...sheet.only.map((one) => ({
+                value: one.id,
+                label: one.label,
+                detail: one.count === null ? null : String(one.count),
+              })),
+            ],
+            onChange: (id) => {
+              const one = sheet.only.find((option) => option.id === id);
+              props.onChange(
+                one === undefined ? { ...filter, view: "open" } : { ...filter, view: one.id },
+              );
             },
           },
           {
@@ -1028,7 +1097,42 @@ function KinWorkFilters(props: {
             filter.project,
             (project) => ({ ...filter, project }),
           ),
+          // Mine is always by whose move it is; Team groups by person or another way.
+          ...(team
+            ? [
+                {
+                  label: KIN_TASKS.groupBy,
+                  long: true,
+                  value: filter.groupBy ?? "person",
+                  options: KIN_TASK_GROUP_BY.filter((one) => one.id !== "me").map((one) => ({
+                    value: one.id,
+                    label: one.label,
+                  })),
+                  onChange: (id: string) => {
+                    const one = KIN_TASK_GROUP_BY.find((option) => option.id === id);
+                    if (one !== undefined) props.onChange({ ...filter, groupBy: one.id });
+                  },
+                } satisfies KinFilterGroup,
+              ]
+            : []),
         ]}
+        footer={
+          <div className="flex items-center justify-between gap-4 px-2 py-1.5">
+            <span className="text-xs text-muted-foreground tabular-nums" role="status">
+              {sheet.showing}
+            </span>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={sheet.reset === null}
+              onClick={() => {
+                if (sheet.reset !== null) props.onChange(sheet.reset);
+              }}
+            >
+              {KIN_TASK_FILTER.reset}
+            </Button>
+          </div>
+        }
       />
     </div>
   );
