@@ -117,6 +117,8 @@ export class BaseUnavailable extends Schema.TaggedError<BaseUnavailable>()("Base
 class BaseBuildFailed extends Schema.TaggedError<BaseBuildFailed>()("BaseBuildFailed", {
   step: Schema.Literals(["fetch", "pack", "create", "checkout", "prepare", "snapshot", "record"]),
   cause: Schema.Defect(),
+  /** A prepare failure on an image built from an older base, which the platform image may not share. */
+  layered: Schema.optional(Schema.Boolean),
 }) {
   override get message(): string {
     return `Building the repository's base failed at its ${this.step} step.`;
@@ -291,10 +293,14 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       });
   });
 
-  const build = Effect.fn("WorktreeForks.buildBase")(function* (checkout: Checkout) {
+  /** A `fresh` build starts from the platform image, never from an older base. */
+  const build = Effect.fn("WorktreeForks.buildBase")(function* (
+    checkout: Checkout,
+    fresh: boolean,
+  ) {
     const { repository, root } = checkout;
     const record = yield* readRecord(repository);
-    const from = pickBase(record, keyOf(repository), yield* Clock.currentTimeMillis);
+    const from = fresh ? null : pickBase(record, keyOf(repository), yield* Clock.currentTimeMillis);
     const originHead = yield* runner
       .run({
         command: "git",
@@ -312,7 +318,7 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       `refs/remotes/origin/${branch}`,
     ])).trim();
     const now = yield* Clock.currentTimeMillis;
-    if (from !== null && record !== null && !rebuildDue(from, tip, now)) {
+    if (!fresh && from !== null && record !== null && !rebuildDue(from, tip, now)) {
       yield* writeRecord(repository, { ...record, checkedAt: now });
       return from;
     }
@@ -395,7 +401,12 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       yield* inSandbox("prepare", sandboxId, ["bash", "-lc", command], {
         env: prepareEnvironment,
         workdir: repository.workDir,
-      });
+      }).pipe(
+        Effect.mapError(
+          (error) =>
+            new BaseBuildFailed({ step: error.step, cause: error.cause, layered: from !== null }),
+        ),
+      );
     yield* inSandbox("snapshot", sandboxId, [
       "sh",
       "-c",
@@ -434,8 +445,28 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
     return built;
   }, Effect.scoped);
 
+  /**
+   * Bases layer on each other, so one keeps the toolchain of the template it first came from. A
+   * prepare that fails on such a base is retried once from the platform image, which may have moved on.
+   */
+  const buildHealing = (checkout: Checkout) =>
+    build(checkout, false).pipe(
+      Effect.catchIf(
+        (error) => error.step === "prepare" && error.layered === true,
+        (error) =>
+          Effect.logInfo(
+            "worktree fork base prepare failed on its base; rebuilding from the platform image",
+            {
+              repository: checkout.repository.repository,
+              platform: platform.kind,
+              cause: error.cause,
+            },
+          ).pipe(Effect.andThen(build(checkout, true))),
+      ),
+    );
+
   const settle = (checkout: Checkout) =>
-    build(checkout).pipe(
+    buildHealing(checkout).pipe(
       Effect.tapError((error) =>
         Effect.gen(function* () {
           const { repository } = checkout;

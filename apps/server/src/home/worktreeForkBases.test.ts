@@ -404,12 +404,13 @@ it.effect("a failed refresh keeps the previous base in use and is tried again an
     yield* bases.idle;
     expect(yield* bases.current(checkout, false)).toEqual(first);
     yield* bases.idle;
-    expect(creates(fake)).toHaveLength(2);
+    // The failed refresh on the old base, then its one retry from the platform image.
+    expect(creates(fake)).toHaveLength(3);
 
     yield* TestClock.adjust("1 hour");
     expect(yield* bases.current(checkout, false)).toEqual(first);
     yield* bases.idle;
-    expect(creates(fake)).toHaveLength(3);
+    expect(creates(fake)).toHaveLength(5);
   }).pipe(Effect.scoped, Effect.provide(layer())),
 );
 
@@ -450,5 +451,120 @@ it.effect(
           .filter((name) => name.endsWith(".json"))
           .sort(),
       ).toEqual(["acme__widgets.json", "acme__widgets.modal.json"]);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+/** What each base build's uploaded bundle asks the image to already hold: the `^sha` prerequisites. */
+const bundlePrerequisites = (fake: ReturnType<typeof makeFakeSandboxes>) => {
+  const seen: Array<Array<string>> = [];
+  fake.onExec(isStep("t3-build"), {
+    run: (argv, uploaded) => {
+      const out = tempDir("bundle");
+      NodeChildProcess.execFileSync("tar", ["-xf", uploaded.get("/tmp/t3-base.tar")!, "-C", out]);
+      const header = NodeFS.readFileSync(NodePath.join(out, "base.bundle"), "latin1");
+      seen.push(
+        header
+          .split("\n")
+          .filter((line) => line.startsWith("-"))
+          .map((line) => line.slice(1, 41)),
+      );
+      return runLocally(argv, uploaded);
+    },
+  });
+  return seen;
+};
+
+const readRecord = (stateDir: string) =>
+  JSON.parse(
+    NodeFS.readFileSync(
+      NodePath.join(stateDir, "worktree-forks", "acme__widgets.modal.json"),
+      "utf8",
+    ),
+  ) as ForkBaseRecord;
+
+/** Fails the next `count` runs of the repository's prepare command, then lets it pass. */
+const failPrepare = (fake: ReturnType<typeof makeFakeSandboxes>, count: number) => {
+  let remaining = count;
+  fake.onExec(isCommand("make prepare"), {
+    run: () => (remaining-- > 0 ? 1 : 0),
+  });
+};
+
+it.effect(
+  "a refresh whose prepare fails on its old base rebuilds once from the platform image, keeping the old base meanwhile",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const first = yield* bases.current(checkout, true);
+
+      const moved = commit(upstream, "b.txt", "two\n");
+      const prerequisites = bundlePrerequisites(fake);
+      failPrepare(fake, 1);
+      yield* TestClock.adjust("1 hour");
+      expect(yield* bases.current(checkout, false)).toEqual(first);
+      yield* bases.idle;
+
+      expect(creates(fake).map((call) => call.imageId)).toEqual([
+        "im-template",
+        first.imageId,
+        "im-template",
+      ]);
+      expect(prerequisites).toEqual([[first.sha], []]);
+      const rebuilt = yield* bases.current(checkout, false);
+      expect(rebuilt.sha).toBe(moved);
+      expect(rebuilt.imageId).not.toBe(first.imageId);
+      const { stateDir } = yield* ServerConfig;
+      expect(readRecord(stateDir)).toMatchObject({
+        bases: [{ imageId: rebuilt.imageId }, { imageId: first.imageId }],
+        failure: null,
+      });
+      expect(fake.running().size).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect("a build that started from the platform image does not retry when prepare fails", () =>
+  Effect.gen(function* () {
+    const { host, checkout, fake } = setup();
+    failPrepare(fake, 1);
+    const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+
+    expect((yield* bases.current(checkout, true).pipe(Effect.flip)).reason).toBe("failed");
+
+    expect(creates(fake).map((call) => call.imageId)).toEqual(["im-template"]);
+    const { stateDir } = yield* ServerConfig;
+    expect(readRecord(stateDir).failure).toMatchObject({
+      key: baseKey(host.platforms[0], checkout.repository),
+    });
+  }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "when the rebuild from the platform image also fails, the failure is recorded and backs off",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const first = yield* bases.current(checkout, true);
+
+      commit(upstream, "b.txt", "two\n");
+      failPrepare(fake, 2);
+      yield* TestClock.adjust("1 hour");
+      yield* bases.current(checkout, false);
+      yield* bases.idle;
+
+      expect(creates(fake).map((call) => call.imageId)).toEqual([
+        "im-template",
+        first.imageId,
+        "im-template",
+      ]);
+      const { stateDir } = yield* ServerConfig;
+      const record = readRecord(stateDir);
+      expect(record.bases).toEqual([first]);
+      expect(record.failure).toMatchObject({ key: record.key });
+
+      expect(yield* bases.current(checkout, false)).toEqual(first);
+      yield* bases.idle;
+      expect(creates(fake)).toHaveLength(3);
     }).pipe(Effect.scoped, Effect.provide(layer())),
 );
