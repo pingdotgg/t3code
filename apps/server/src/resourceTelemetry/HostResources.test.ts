@@ -398,6 +398,12 @@ describe("pressure levels", () => {
       expected: { cpu: "severe" },
     },
     {
+      name: "CPU PSI from one cgroup held at its own cpu.max while most CPUs sit idle",
+      previous: {},
+      sample: { ...quiet, cpuSome: 59.5, cpuIdle: 0.78 },
+      expected: {},
+    },
+    {
       name: "a load average three times the CPUs, without PSI",
       previous: {},
       sample: { ...unread, loadPerCpu: 3.2, cpuIdle: 0.02 },
