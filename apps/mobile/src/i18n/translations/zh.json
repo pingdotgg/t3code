@@ -1787,6 +1787,7 @@
   "bdb25fc7329e1ea7": "未报告每周限制",
   "2a868f5893b8a3d0": "订阅剩余",
   "07f5912af296f9ea": "剩余 {remaining}%",
+  "de040014896526eb": "已用 {used}% · 剩余 {remaining}%",
   "f60ed5fcf4fd471c": "{window} · 剩余 {remaining}%",
   "30106fc3a8643199": "剩余",
   "bd8554c7671b01a1": "不适用",
