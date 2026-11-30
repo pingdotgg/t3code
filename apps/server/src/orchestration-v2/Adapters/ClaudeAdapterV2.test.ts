@@ -18000,6 +18000,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       diffStr: "--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
     },
     {
+      case: "a Write to a filename containing a tab",
+      toolName: "Write",
+      toolInput: { file_path: "/w/name\tpart.txt", content: "hello\n" },
+      toolUseResult: {
+        type: "create",
+        filePath: "/w/name\tpart.txt",
+        content: "hello\n",
+        structuredPatch: [],
+        originalFile: null,
+        userModified: false,
+      },
+      diffStr: '--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n',
+    },
+    {
       case: "a Write that creates an empty file",
       toolName: "Write",
       toolInput: { file_path: "/workspace/.keep", content: "" },

@@ -5632,7 +5632,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Anexar um merge request por URL ou número} cr {Anexar uma solicitação de alteração por URL ou número} other {Anexar um pull request por URL ou número}}",
   "a7ae53d702ca2548": "Remover desta thread",
   "ae76dd262f9f5a43": "O repositório continua rastreado pelo projeto",
-  "518ca475a032d313": "{terms} vinculados",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Atualizar status do repositório",
   "94662355bd93e456": "Não é um repositório Git",
