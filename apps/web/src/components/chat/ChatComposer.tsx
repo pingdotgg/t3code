@@ -330,7 +330,11 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
-import { ComposerControlsBar, ComposerPinnedModelsRow } from "./ComposerControlsBar";
+import {
+  ComposerControlsBar,
+  ComposerPinnedModelsRow,
+  resolveVisiblePinnedModels,
+} from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -2348,8 +2352,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       options?: {
         readonly afterDictation?: boolean;
       },
-    ) => void
-  >(() => {});
+    ) => boolean
+  >(() => false);
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -2426,7 +2430,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (isPinViewOpenRef.current) {
       event?.preventDefault();
-      return false;
+      if (
+        (!hasMessageToSend && promptRef.current.trim().length === 0 && !showResumeAction) ||
+        providerCatalogPending ||
+        !canOperateThread ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      ) {
+        return false;
+      }
+      const firstVisiblePin = resolveVisiblePinnedModels({
+        pins: settings.pins,
+        pendingPinnedModel,
+        providerInstanceEntries,
+        modelOptionsByInstance,
+      })[0];
+      if (
+        !firstVisiblePin ||
+        getModelDisabledReason(firstVisiblePin.pin.provider, firstVisiblePin.resolvedSlug) !== null
+      ) {
+        return false;
+      }
+      // Flush the selected pin before submitting so getSendContext reads the new model synchronously.
+      flushSync(() => {
+        handleSelectPinnedModel(firstVisiblePin.pin, firstVisiblePin.resolvedSlug, {
+          focus: false,
+        });
+      });
+      return submitComposerRef.current(dispatchMode, submissionIntent, options);
     }
     if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
@@ -2541,7 +2571,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
-  const handleSelectPinnedModel = (pin: ModelPin, resolvedSlug: string) => {
+  const handleSelectPinnedModel = (
+    pin: ModelPin,
+    resolvedSlug: string,
+    options?: { readonly focus?: boolean },
+  ) => {
     const entry = providerInstanceEntries.find(
       (candidate) => candidate.instanceId === pin.provider,
     );
@@ -2570,7 +2604,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       scopeKey: composerPinModeScopeKey,
       mode: "custom",
     });
-    scheduleComposerFocus();
+    if (options?.focus !== false) {
+      scheduleComposerFocus();
+    }
   };
   const handleSelectPinnedModelStable = useStableCallback(handleSelectPinnedModel);
   const submitCitationAndSend = () => {

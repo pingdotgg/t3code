@@ -17,6 +17,7 @@ import {
   getComposerReasoningStep,
   resolveComposerBottomRowMode,
 } from "./composerProviderState";
+import { resolveVisiblePinnedModels } from "./ComposerControlsBar";
 import { readPromptUltrathink } from "./TraitsPicker";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
@@ -582,5 +583,60 @@ describe("applyPinnedModelToDraft", () => {
     expect(
       useComposerDraftStore.getState().stickyModelSelectionByProvider[pinned.instanceId]?.model,
     ).toBe("gpt-5-mini");
+  });
+});
+
+describe("resolveVisiblePinnedModels", () => {
+  const codexId = ProviderInstanceId.make("codex");
+  const missingId = ProviderInstanceId.make("missing");
+  const providerInstanceEntries = [
+    {
+      instanceId: codexId,
+      driverKind: PROVIDER,
+      displayName: "Codex",
+      snapshot: {
+        provider: PROVIDER,
+        instanceId: codexId,
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready" as const,
+        auth: { status: "authenticated" as const },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [
+          { slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: {} },
+          { slug: "gpt-5-mini", name: "GPT-5 Mini", isCustom: false, capabilities: {} },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    },
+  ];
+  const modelOptionsByInstance = new Map([
+    [
+      codexId,
+      [
+        { slug: "gpt-5", name: "GPT-5", isCustom: false },
+        { slug: "gpt-5-mini", name: "GPT-5 Mini", isCustom: false },
+      ],
+    ],
+  ]);
+
+  it("preserves full-array source indices while skipping unavailable provider instances", () => {
+    const resolved = resolveVisiblePinnedModels({
+      pins: [
+        { id: "p-missing", provider: missingId, model: "other" },
+        { id: "p-first", provider: codexId, model: "gpt-5-mini" },
+        { id: "p-second", provider: codexId, model: "gpt-5" },
+      ],
+      providerInstanceEntries,
+      modelOptionsByInstance,
+    });
+
+    expect(resolved.map((item) => ({ id: item.pin.id, sourceIndex: item.sourceIndex }))).toEqual([
+      { id: "p-first", sourceIndex: 1 },
+      { id: "p-second", sourceIndex: 2 },
+    ]);
   });
 });

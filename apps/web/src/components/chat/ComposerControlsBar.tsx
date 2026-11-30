@@ -35,9 +35,22 @@ import {
 } from "@t3tools/shared/model";
 import { modelPinsEqual } from "@t3tools/shared/serverSettings";
 import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { AsyncResult } from "effect/reactivity";
+import {
   useAddEnvironmentModelPin,
   useEnvironmentModelPreferences,
   useRenameEnvironmentModelPin,
+  useReorderEnvironmentModelPins,
   useToggleEnvironmentModelPin,
 } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
@@ -115,6 +128,86 @@ function PinnedModelRenameInput(props: {
   );
 }
 
+export function resolveVisiblePinnedModels(input: {
+  pins: ReadonlyArray<ModelPin>;
+  pendingPinnedModel?: {
+    pin: ModelPin;
+    phase: "waiting" | "entering";
+  } | null;
+  filter?: "all" | "custom-label" | "default-label";
+  providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+  modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
+}) {
+  const {
+    pins,
+    pendingPinnedModel = null,
+    filter = "all",
+    providerInstanceEntries,
+    modelOptionsByInstance,
+  } = input;
+  const indexedPins: Array<{ pin: ModelPin; sourceIndex: number }> = [];
+  for (let index = 0; index < pins.length; index += 1) {
+    const pin = pins[index]!;
+    if (filter === "custom-label" && !pin.label) continue;
+    if (filter === "default-label" && pin.label) continue;
+    if (pendingPinnedModel?.phase === "waiting" && modelPinsEqual(pin, pendingPinnedModel.pin)) {
+      continue;
+    }
+    indexedPins.push({ pin, sourceIndex: index });
+  }
+  if (
+    pendingPinnedModel?.phase === "entering" &&
+    !indexedPins.some(({ pin }) => modelPinsEqual(pin, pendingPinnedModel.pin)) &&
+    (filter === "all" ||
+      (filter === "custom-label" && Boolean(pendingPinnedModel.pin.label)) ||
+      (filter === "default-label" && !pendingPinnedModel.pin.label))
+  ) {
+    indexedPins.push({ pin: pendingPinnedModel.pin, sourceIndex: -1 });
+  }
+
+  return indexedPins.flatMap(({ pin, sourceIndex }, pinIndex) => {
+    const entry = providerInstanceEntries.find(
+      (candidate) => candidate.instanceId === pin.provider,
+    );
+    if (!entry) return [];
+    const instanceOptions = modelOptionsByInstance.get(pin.provider) ?? [];
+    const resolvedModelOption = resolveModelPickerSelectedModel({
+      driverKind: entry.driverKind,
+      model: pin.model,
+      options: instanceOptions,
+    });
+    const resolvedSlug = resolvedModelOption?.slug ?? pin.model;
+    const pinKey =
+      pin.id ?? `${pin.provider}:${pin.model}:${JSON.stringify(pin.options ?? [])}:${pinIndex}`;
+    return [{ pin, pinKey, sourceIndex, entry, resolvedModelOption, resolvedSlug }];
+  });
+}
+
+function SortablePinnedModelSlot(props: { id: string; disabled: boolean; children: ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: props.id,
+    disabled: props.disabled,
+    animateLayoutChanges: () => false,
+  });
+  return (
+    <span
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Translate.toString(transform),
+        transition: isDragging ? undefined : transition,
+      }}
+      className={cn(
+        "inline-flex shrink-0",
+        isDragging ? "relative z-20 cursor-grabbing opacity-85" : !props.disabled && "cursor-grab",
+      )}
+      {...attributes}
+      {...listeners}
+    >
+      {props.children}
+    </span>
+  );
+}
+
 export function ComposerPinnedModelsRow(props: {
   environmentId: EnvironmentId;
   showProviderUnavailable: boolean;
@@ -153,9 +246,24 @@ export function ComposerPinnedModelsRow(props: {
   const { pins } = useEnvironmentModelPreferences(environmentId);
   const togglePin = useToggleEnvironmentModelPin(environmentId);
   const renamePin = useRenameEnvironmentModelPin(environmentId);
+  const reorderPins = useReorderEnvironmentModelPins(environmentId);
   const [renamingPinKey, setRenamingPinKey] = useState<string | null>(null);
+  const [activeDragPinKey, setActiveDragPinKey] = useState<string | null>(null);
+  const [optimisticOrder, setOptimisticOrder] = useState<{
+    basePins: ReadonlyArray<ModelPin>;
+    orderedPins: ReadonlyArray<ModelPin>;
+  } | null>(null);
+  const suppressClickAfterDragRef = useRef(false);
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 5 },
+    }),
+  );
 
-  if (showProviderUnavailable || (pins.length === 0 && !pendingPinnedModel)) {
+  const activePins =
+    optimisticOrder && optimisticOrder.basePins === pins ? optimisticOrder.orderedPins : pins;
+
+  if (showProviderUnavailable || (activePins.length === 0 && !pendingPinnedModel)) {
     return null;
   }
 
@@ -176,32 +284,51 @@ export function ComposerPinnedModelsRow(props: {
     })();
   };
 
-  const filteredPins = pins.filter((pin) => {
-    if (filter === "custom-label") return Boolean(pin.label);
-    if (filter === "default-label") return !pin.label;
-    return true;
+  const resolvedPins = resolveVisiblePinnedModels({
+    pins: activePins,
+    pendingPinnedModel,
+    filter,
+    providerInstanceEntries,
+    modelOptionsByInstance,
   });
+  const canReorder =
+    !disabled && !providerCatalogPending && renamingPinKey === null && resolvedPins.length > 1;
+  const sortableIds = resolvedPins.map((item) => item.pinKey);
 
-  const visiblePins =
-    pendingPinnedModel?.phase === "waiting"
-      ? filteredPins.filter((pin) => !modelPinsEqual(pin, pendingPinnedModel.pin))
-      : pendingPinnedModel?.phase === "entering" &&
-          !filteredPins.some((pin) => modelPinsEqual(pin, pendingPinnedModel.pin))
-        ? [...filteredPins, pendingPinnedModel.pin]
-        : filteredPins;
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveDragPinKey(String(event.active.id));
+  };
 
-  const pinnedModelButtons = visiblePins.flatMap((pin, pinIndex) => {
-    const entry = providerInstanceEntries.find(
-      (candidate) => candidate.instanceId === pin.provider,
-    );
-    if (!entry) return [];
-    const instanceOptions = modelOptionsByInstance.get(pin.provider) ?? [];
-    const resolvedModelOption = resolveModelPickerSelectedModel({
-      driverKind: entry.driverKind,
-      model: pin.model,
-      options: instanceOptions,
+  const handleDragEnd = (event: DragEndEvent) => {
+    setActiveDragPinKey(null);
+    suppressClickAfterDragRef.current = true;
+    window.requestAnimationFrame(() => {
+      suppressClickAfterDragRef.current = false;
     });
-    const resolvedSlug = resolvedModelOption?.slug ?? pin.model;
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const activeItem = resolvedPins.find((item) => item.pinKey === String(active.id));
+    const overItem = resolvedPins.find((item) => item.pinKey === String(over.id));
+    if (!activeItem || !overItem || activeItem.sourceIndex < 0 || overItem.sourceIndex < 0) {
+      return;
+    }
+    if (activeItem.sourceIndex === overItem.sourceIndex) return;
+    const nextPins = arrayMove([...activePins], activeItem.sourceIndex, overItem.sourceIndex);
+    setOptimisticOrder({ basePins: pins, orderedPins: nextPins });
+    void reorderPins(nextPins).then((result) => {
+      if (!result || AsyncResult.isFailure(result)) {
+        setOptimisticOrder((current) => (current?.orderedPins === nextPins ? null : current));
+      }
+    });
+  };
+
+  const handleDragCancel = () => {
+    setActiveDragPinKey(null);
+    suppressClickAfterDragRef.current = false;
+  };
+
+  const pinnedModelButtons = resolvedPins.map((resolved) => {
+    const { pin, pinKey, entry, resolvedModelOption, resolvedSlug } = resolved;
     const disabledReason = getModelDisabledReason(pin.provider, resolvedSlug);
     const pinCaps = getProviderModelCapabilities(
       entry.snapshot.models,
@@ -228,8 +355,6 @@ export function ComposerPinnedModelsRow(props: {
       ? getDisplayModelName(resolvedModelOption)
       : defaultTriggerTitle;
     const showInstanceBadge = shouldShowInstanceBadge(entry, providerInstanceEntries);
-    const pinKey =
-      pin.id ?? `${pin.provider}:${pin.model}:${JSON.stringify(pin.options ?? [])}:${pinIndex}`;
     const isRenaming = renamingPinKey === pinKey;
     const selectTargetLabel = [triggerLabel, pinEffort.detail].filter(Boolean).join(" \u00b7 ");
     const tooltipSuffix = [`\u00b7 ${selectTargetLabel}`, disabledReason]
@@ -276,35 +401,35 @@ export function ComposerPinnedModelsRow(props: {
       />
     );
     if (isRenaming) {
-      return [
-        <div
-          key={pinKey}
-          data-chat-model-pin="true"
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-(--control-radius) border border-input bg-popover px-2 text-sm font-medium text-foreground shadow-xs/5 sm:h-7 dark:bg-input/32"
-        >
-          {pinIconElement}
-          <PinnedModelRenameInput
-            initialValue={pin.label ?? defaultTriggerTitle}
-            placeholder={defaultTriggerTitle}
-            onCommit={(nextValue) => {
-              setRenamingPinKey(null);
-              const trimmed = nextValue.trim();
-              const nextLabel =
-                trimmed.length === 0 || trimmed === defaultTriggerTitle ? null : trimmed;
-              if ((nextLabel ?? undefined) === pin.label) return;
-              void renamePin(pin.provider, pin.model, pin.options, nextLabel, pin.id);
-            }}
-            onCancel={() => setRenamingPinKey(null)}
-          />
-        </div>,
-      ];
+      return (
+        <SortablePinnedModelSlot key={pinKey} id={pinKey} disabled>
+          <div
+            data-chat-model-pin="true"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-(--control-radius) border border-input bg-popover px-2 text-sm font-medium text-foreground shadow-xs/5 sm:h-7 dark:bg-input/32"
+          >
+            {pinIconElement}
+            <PinnedModelRenameInput
+              initialValue={pin.label ?? defaultTriggerTitle}
+              placeholder={defaultTriggerTitle}
+              onCommit={(nextValue) => {
+                setRenamingPinKey(null);
+                const trimmed = nextValue.trim();
+                const nextLabel =
+                  trimmed.length === 0 || trimmed === defaultTriggerTitle ? null : trimmed;
+                if ((nextLabel ?? undefined) === pin.label) return;
+                void renamePin(pin.provider, pin.model, pin.options, nextLabel, pin.id);
+              }}
+              onCancel={() => setRenamingPinKey(null)}
+            />
+          </div>
+        </SortablePinnedModelSlot>
+      );
     }
     const isDisabled = providerCatalogPending || disabled || Boolean(disabledReason);
     const isEntering =
       pendingPinnedModel?.phase === "entering" && modelPinsEqual(pin, pendingPinnedModel.pin);
     const button = (
       <Button
-        key={pinKey}
         type="button"
         variant="outline"
         size="sm"
@@ -312,7 +437,7 @@ export function ComposerPinnedModelsRow(props: {
         data-chat-model-pin="true"
         disabled={isDisabled}
         onClick={() => {
-          if (isDisabled) return;
+          if (isDisabled || suppressClickAfterDragRef.current) return;
           onSelectPin(pin, resolvedSlug);
         }}
         onContextMenu={handleContextMenu}
@@ -325,7 +450,6 @@ export function ComposerPinnedModelsRow(props: {
     );
     const wrappedButton = isEntering ? (
       <span
-        key={pinKey}
         onTransitionEnd={() => onPendingPinnedModelEntered?.()}
         style={{ transitionTimingFunction: "cubic-bezier(0.215, 0.61, 0.355, 1)" }}
         className="inline-flex origin-center transition-all duration-200 ease-out starting:scale-80 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-100 motion-reduce:starting:opacity-100"
@@ -335,18 +459,24 @@ export function ComposerPinnedModelsRow(props: {
     ) : (
       button
     );
-    return [
-      <Tooltip key={pinKey}>
-        <TooltipTrigger render={wrappedButton} />
-        <TooltipPopup side="top">
-          <span className="inline-flex flex-wrap items-center gap-1">
-            <T>Select</T>
-            {pinIconElement}
-            <span>{tooltipSuffix}</span>
-          </span>
-        </TooltipPopup>
-      </Tooltip>,
-    ];
+    return (
+      <SortablePinnedModelSlot
+        key={pinKey}
+        id={pinKey}
+        disabled={!canReorder || resolved.sourceIndex < 0}
+      >
+        <Tooltip open={activeDragPinKey !== null ? false : undefined}>
+          <TooltipTrigger render={wrappedButton} />
+          <TooltipPopup side="top">
+            <span className="inline-flex flex-wrap items-center gap-1">
+              <T>Select</T>
+              {pinIconElement}
+              <span>{tooltipSuffix}</span>
+            </span>
+          </TooltipPopup>
+        </Tooltip>
+      </SortablePinnedModelSlot>
+    );
   });
 
   if (pinnedModelButtons.length === 0 && !pendingPinnedModel) {
@@ -354,19 +484,29 @@ export function ComposerPinnedModelsRow(props: {
   }
 
   return (
-    <div
-      ref={observePinnedModelsRowWrap}
-      data-chat-model-pins="true"
-      className={cn(
-        inline
-          ? "flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1.5 in-data-[pinned-models-wrapped=true]:justify-center sm:min-h-8"
-          : "flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1.5 px-2 pb-1.5 sm:min-h-8",
-        props.className,
-      )}
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+      onDragCancel={handleDragCancel}
     >
-      {pinnedModelButtons}
-      {trailingAccessory}
-    </div>
+      <SortableContext items={sortableIds} strategy={rectSortingStrategy}>
+        <div
+          ref={observePinnedModelsRowWrap}
+          data-chat-model-pins="true"
+          className={cn(
+            inline
+              ? "flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1.5 in-data-[pinned-models-wrapped=true]:justify-center sm:min-h-8"
+              : "flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1.5 px-2 pb-1.5 sm:min-h-8",
+            props.className,
+          )}
+        >
+          {pinnedModelButtons}
+          {trailingAccessory}
+        </div>
+      </SortableContext>
+    </DndContext>
   );
 }
 

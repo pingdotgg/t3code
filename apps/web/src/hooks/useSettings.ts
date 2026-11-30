@@ -683,6 +683,14 @@ export function useRenameEnvironmentModelPin(environmentId: EnvironmentId | null
   };
 }
 
+export function useReorderEnvironmentModelPins(environmentId: EnvironmentId | null) {
+  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  return async (pins: ReadonlyArray<ModelPin>) => {
+    if (!environmentId) return;
+    return save({ pins: [...pins] });
+  };
+}
+
 const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
 
 export function useEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
