@@ -160,8 +160,9 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     }
     offset += 512 + Math.ceil(size / 512) * 512;
   }
-  if (entries.length === 0) throw new PreviewError({ code: "archive-empty" });
-  return entries;
+  const listed = entries.filter((entry) => entry.directory || files.has(entry.path));
+  if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
+  return listed;
 }
 
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
