@@ -6576,6 +6576,7 @@ describe("AcpAdapterV2", () => {
       const [silent, next] = yield* harness.terminals(2);
       assert.equal(silent?.status, "failed");
       assert.include(silent?.failure?.message, "15 minutes");
+      assert.isTrue(silent?.failure?.retryable);
       assert.equal(next?.status, "completed");
       assert.lengthOf(harness.natives, 2);
     }).pipe(Effect.provide(layerTest)),
