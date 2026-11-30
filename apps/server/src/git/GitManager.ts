@@ -3230,8 +3230,8 @@ export const make = Effect.gen(function* () {
         )
       : null;
     const result = yield* Effect.gen(function* () {
-      // The PR step reads the checkout again, and a push leaves time for it to change.
-      if (push !== null && input.headBranch !== undefined) {
+      // The PR step reads the checkout again, and the steps above leave time for it to change.
+      if (input.headBranch !== undefined) {
         yield* requireHeadBranch(input, yield* gitCore.readCurrentBranch(input.cwd));
       }
       // Publishing records the upstream, which the PR step needs to find the head branch.
