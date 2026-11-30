@@ -7,6 +7,7 @@ import {
   type KinBillBatchSummary,
   type KinBillRow,
   type KinBillsAddResult,
+  type KinBillsListResult,
   type KinRecordKey,
   type KinWidget,
 } from "@t3tools/contracts";
@@ -16,6 +17,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   KIN_BILLS,
+  createKinBillBatchesList,
   kinBillBatchCardView,
   kinBillBatchSentence,
   kinBillCardButtons,
@@ -696,6 +698,54 @@ describe("a batch", () => {
       },
     }) as KinBillBatchSummary;
   const now = new Date("2026-11-24T12:00:00");
+
+  it("lists every batch a page at a time, past the newest 50, and reads again only when bills change", async () => {
+    const all = Array.from({ length: 120 }, (_, n) =>
+      summary(`b-${n}`, "2026-11-01T10:00:00", { kept: 4 }),
+    );
+    const asked: Array<number | undefined> = [];
+    const waiting: Array<() => void> = [];
+    let changes = 1;
+    const list = createKinBillBatchesList({
+      read: (cursor) => {
+        asked.push(cursor);
+        const from = cursor ?? 0;
+        const answer: KinBillsListResult = {
+          batches: all.slice(from, from + 50),
+          bills: [],
+          ...(from + 50 < all.length ? { next: from + 50 } : {}),
+        };
+        return new Promise((resolve) => waiting.push(() => resolve(AsyncResult.success(answer))));
+      },
+      changes: () => changes,
+      onChange: () => {},
+      schedule: () => () => {},
+    });
+    const answer = async () => {
+      waiting.shift()?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    list.start();
+    await answer();
+    expect(list.getState()).toMatchObject({ more: true, seq: 1 });
+    expect(list.getState().records).toHaveLength(50);
+    void list.loadMore();
+    await answer();
+    void list.loadMore();
+    await answer();
+    expect(asked).toEqual([undefined, 50, 100]);
+    expect(list.getState().records.map((batch) => batch.batchId)).toEqual(
+      all.map((batch) => batch.batchId),
+    );
+    expect(list.getState().more).toBe(false);
+
+    list.changed(1);
+    expect(waiting).toHaveLength(0);
+    changes = 2;
+    list.changed(2);
+    expect(waiting).toHaveLength(1);
+  });
 
   it("is reached from Expenses only once there is one, straight when there is only one", () => {
     expect(kinBillsEntry([], now)).toBeNull();

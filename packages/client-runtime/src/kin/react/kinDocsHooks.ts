@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 import { runKinCommand } from "../kinRunCommand.ts";
 import {
   KIN_DOCS_DEFAULT_FILTER,
+  KIN_DOCS_UNDER_SHOWN,
   KIN_SEARCH_INITIAL,
   createKinSearch,
   kinDocState,
@@ -25,6 +26,7 @@ import {
   kinWhatWeSellAgent,
   kinWhatWeSellQuery,
   type KinDocsFilter,
+  type KinDocsShow,
   type KinSearchState,
 } from "../kinDocs.ts";
 import { kinCaughtUp } from "../kinCaughtUp.ts";
@@ -108,9 +110,11 @@ export function makeKinDocsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinDocsUse
     /** What the search bar already holds when the list opens. */
     text = "",
     active = true,
+    /** Where it starts: one client's or project's docs, when its page opened it. */
+    show: KinDocsShow = KIN_DOCS_DEFAULT_FILTER.show,
   ) {
     const { environmentId, orgId } = target;
-    const initial = { ...KIN_DOCS_DEFAULT_FILTER, text };
+    const initial = { ...KIN_DOCS_DEFAULT_FILTER, text, show };
     return useKinPagedList<KinDocsFilter, KinDocListRow>(
       initial,
       (onChange) => {
@@ -140,14 +144,17 @@ export function makeKinDocsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinDocsUse
       seq,
       {
         keeper: docLists,
-        key: JSON.stringify([environmentId, orgId, text]),
+        key: JSON.stringify([environmentId, orgId, text, kinDocsQuery(orgId, initial)]),
         viewer: useKinViewer(app.runtime, environmentId),
       },
       active,
     );
   }
 
-  /** The docs linked to one client or project, read again when any doc changes. */
+  /**
+   * The first few docs linked to one client or project and how many there are, read again when
+   * any doc changes; null until read.
+   */
   function useKinDocsUnder(
     target: KinScreenTarget,
     under: { readonly party: KinRecordKey } | { readonly project: KinRecordKey },
@@ -157,11 +164,11 @@ export function makeKinDocsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinDocsUse
       target,
       kinClient.docsUnder({
         environmentId: target.environmentId,
-        input: { orgId: target.orgId, limit: 100, ...under },
+        input: { orgId: target.orgId, limit: KIN_DOCS_UNDER_SHOWN, ...under },
       }),
     );
-    const result = useAtomValue(refused ? noDocsAtom : atom);
-    return Option.getOrNull(AsyncResult.value(result))?.docs ?? null;
+    const read = Option.getOrNull(AsyncResult.value(useAtomValue(refused ? noDocsAtom : atom)));
+    return read === null ? null : { docs: read.docs, total: read.total };
   }
 
   /**
@@ -317,13 +324,14 @@ export function makeKinDocsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinDocsUse
       createKinSearch({
         onChange: setState,
         schedule: kinSchedule,
-        read: ({ text, closed }) =>
+        read: ({ text, closed, limit }) =>
           runKinCommand(registry, kinClient.search, {
             environmentId,
             input: {
               orgId,
               text,
               closed,
+              limit,
               ...(kinds === null ? { everything: true } : { kinds }),
               ...(deals ? { deals: true } : {}),
             },

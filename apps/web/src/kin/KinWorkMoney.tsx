@@ -570,7 +570,13 @@ function MoneyScreen(props: MoneyProps) {
             onChanged={refresh}
           />
         )}
-        <KinOutlookSection {...props} seq={seq} rates={rates} onOpenKey={props.onOpenKey} />
+        <KinOutlookSection
+          {...props}
+          seq={seq}
+          rates={rates}
+          onOpenKey={props.onOpenKey}
+          onOpenList={props.onOpenList}
+        />
         <KinCashSection {...props} seq={seq} rates={rates} />
         <div className="flex flex-col gap-1">
           <KinWorkSection

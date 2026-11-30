@@ -59,6 +59,8 @@ export type KinMarketingListParams = {
   readonly title: string;
   readonly tag?: string;
   readonly campaign?: string;
+  /** One client's contacts, every one, from its page. */
+  readonly party?: string;
   readonly deals?: "open" | "won";
   /** With `cameFrom`, the clients and prospects that came from there. */
   readonly cameFrom?: string;
@@ -111,9 +113,11 @@ export function KinMarketingListScreen({ route }: StaticScreenProps<KinMarketing
             <ContactList
               {...target}
               input={
-                params.campaign !== undefined
-                  ? { orgId: target.orgId, campaign: params.campaign }
-                  : { orgId: target.orgId, tag: params.tag ?? "" }
+                params.party !== undefined
+                  ? { orgId: target.orgId, party: params.party }
+                  : params.campaign !== undefined
+                    ? { orgId: target.orgId, campaign: params.campaign }
+                    : { orgId: target.orgId, tag: params.tag ?? "" }
               }
             />
           )}

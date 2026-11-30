@@ -1401,8 +1401,12 @@ export const KinPartyPage = Schema.Struct({
   party: KinPartyDetail,
   /** Active first, then by name. */
   contacts: Schema.Array(KinContact),
+  /** How many contacts this reader sees; sent only when that is more than `contacts` holds. */
+  contactsTotal: Schema.optional(NonNegativeInt),
   /** Open first, then by target date. */
   projects: Schema.Array(KinProjectRow),
+  /** How many projects this reader sees; sent only when that is more than `projects` holds. */
+  projectsTotal: Schema.optional(NonNegativeInt),
   weOwe: Capped(KinRecord),
   theyOwe: Capped(KinRecord),
   /** Newest first, a few; absent from hosts before contact logs. */
@@ -1849,12 +1853,14 @@ const KinPartiesFilter = Schema.Struct({
 });
 /**
  * A list: a saved filter, read again each time, never a stored copy. The open contacts carrying a
- * tag, a campaign's audience, or the contacts at the clients and prospects a Clients filter shows.
+ * tag, a campaign's audience, or the contacts at the clients and prospects a Clients filter shows;
+ * or every contact of one client, closed ones too, as its page counts them.
  */
 export const KinContactListInput = Schema.Union([
   Schema.Struct({ orgId: KinOrgId, tag: KinPartyTag }),
   Schema.Struct({ orgId: KinOrgId, campaign: KinRecordKey }),
   Schema.Struct({ orgId: KinOrgId, parties: KinPartiesFilter }),
+  Schema.Struct({ orgId: KinOrgId, party: KinRecordKey }),
 ]);
 export type KinContactListInput = typeof KinContactListInput.Type;
 export const KIN_CONTACT_LIST_SHOWN = 200;

@@ -52,6 +52,11 @@ vi.mock(import("./useKinBills"), () => ({
     state: { _tag: "ready", value: { batches: [state.batch], bills: [] }, stale: false },
     refresh: () => {},
   })) as never,
+  useKinBillBatchesList: (() => ({
+    allowed: true,
+    state: { records: [state.batch], more: false, loading: false, failed: null },
+    list: { loadMore: async () => {}, refresh: () => {} },
+  })) as never,
   useKinBillBatch: (() => ({
     state: { _tag: "ready", value: { batches: [], bills: state.rows }, stale: false },
     rows: state.rows,

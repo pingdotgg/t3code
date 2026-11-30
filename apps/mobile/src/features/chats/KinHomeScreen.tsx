@@ -189,12 +189,13 @@ function KinHomeTabs(props: {
     if (id !== "chats" && !kinIsListSection(id) && workTarget !== null) {
       return (
         <KinPlace
-          // Asked again to narrow Tasks, it starts again from what it was asked.
-          key={id === "tasks" ? held.opened : 0}
+          // Asked again to narrow Tasks or Docs, it starts again from what it was asked.
+          key={id === "tasks" || id === "docs" ? held.opened : 0}
           {...workTarget}
           place={{ place: id, projects: false }}
-          party={id === "tasks" ? (held.tasks?.party ?? null) : null}
-          project={id === "tasks" ? (held.tasks?.project ?? null) : null}
+          party={id === "tasks" || id === "docs" ? (held[id]?.party ?? null) : null}
+          project={id === "tasks" || id === "docs" ? (held[id]?.project ?? null) : null}
+          view={id === "tasks" ? held.tasks?.view : undefined}
         />
       );
     }

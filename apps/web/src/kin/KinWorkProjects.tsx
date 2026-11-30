@@ -1,3 +1,4 @@
+import type { KinDocsUnder as KinDocsUnderOf } from "@t3tools/client-runtime/kin/kinDocs";
 import { useAtomValue } from "@effect/atom-react";
 import { KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
 import {
@@ -10,6 +11,7 @@ import {
   kinWorkDraftFor,
   type KinWorkDraft,
   type KinWorkNames,
+  type KinWorkRef,
 } from "@t3tools/client-runtime/kin/kinWork";
 import { kinFeedViewer } from "@t3tools/client-runtime/kin/kinChatFeed";
 import {
@@ -112,6 +114,10 @@ type PageProps = KinWorkTarget & {
   readonly onOpenClient: (key: KinRecordKey) => void;
   readonly onOpenProject: (key: KinRecordKey) => void;
   readonly onOpenDoc: (key: KinRecordKey) => void;
+  /** Opens Docs narrowed to this project. */
+  readonly onSeeAllDocs: (under: KinDocsUnderOf) => void;
+  /** Opens Tasks narrowed to this project's waiting ones. */
+  readonly onSeeWaiting: (project: KinWorkRef) => void;
   /** Opens the new-task form already in this project; null where tasks can't be added. */
   readonly onAddTask:
     | ((draft: KinWorkDraft) => void)
@@ -465,6 +471,13 @@ function ProjectPage(
               </li>
             ))}
           </ul>
+          {view.blockedMore === null ? null : (
+            <div>
+              <Button size="xs" variant="ghost" onClick={() => props.onSeeWaiting(view.ref)}>
+                {view.blockedMore}
+              </Button>
+            </div>
+          )}
         </KinWorkSection>
       )}
       {view.money.length === 0 ? null : (
@@ -559,8 +572,9 @@ function ProjectPage(
         environmentId={props.environmentId}
         orgId={props.orgId}
         directory={props.directory}
-        under={{ project: props.projectKey }}
+        under={{ project: view.ref }}
         onOpen={props.onOpenDoc}
+        onSeeAll={props.onSeeAllDocs}
       />
       <div ref={changedRef}>
         <KinWorkSection

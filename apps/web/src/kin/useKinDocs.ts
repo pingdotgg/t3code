@@ -56,10 +56,10 @@ export function useKinPaletteHits(target: KinWorkTarget | null, text: string) {
           : createKinSearch({
               onChange: setState,
               schedule: kinSchedule,
-              read: ({ text: asked, closed }) =>
+              read: ({ text: asked, closed, limit }) =>
                 runKinCommand(appAtomRegistry, kinClient.search, {
                   environmentId,
-                  input: { orgId, text: asked, closed, everything: true },
+                  input: { orgId, text: asked, closed, limit, everything: true },
                 }),
             }),
     });

@@ -1120,6 +1120,9 @@ it.effect("the client page shows both directions, its contacts, projects and one
       page.projects.map((project) => [project.key, project.health, project.open]),
       [["P-1", "on_track", 1]],
     );
+    // Everything fit, so nothing says there is more.
+    assert.notProperty(page, "contactsTotal");
+    assert.notProperty(page, "projectsTotal");
     // The history is the change log of the client and everything pointing at it, newest first.
     yield* OwnerWork.update([owner], { orgId, key: "W-2", rev: 1, state: "done" });
     const first = yield* Clients.history([owner], { orgId, key: "C-1", limit: 3 });
@@ -1161,6 +1164,62 @@ it.effect("the client page shows both directions, its contacts, projects and one
       ["W-6"],
     );
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a client page past its cap says how many contacts and projects there are, of what its reader sees",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      yield* setup("ask-event");
+      yield* sql`UPDATE kin_people SET sees_clients = 1 WHERE person_id = ${mateId}`;
+      const acme = (yield* Clients.party([owner], { orgId, key: "C-1" })).party;
+      yield* Clients.updateParty([owner], {
+        orgId,
+        key: "C-1",
+        rev: acme.rev,
+        owner: { _tag: "person", personId: mateId },
+      });
+      // The seed's two contacts and one project, then past the page's 100 of each; the private
+      // ones only the owner counts.
+      for (let n = 0; n < 103; n += 1)
+        yield* Clients.createContact([owner], {
+          orgId,
+          party: "C-1",
+          name: `Invented contact ${n}`,
+          sensitive: n >= 101,
+          clientRequestId: `contact-${n}`,
+        });
+      // Theirs to lead, but for two the owner keeps.
+      for (let n = 0; n < 103; n += 1)
+        yield* Clients.createProject([owner], {
+          orgId,
+          name: `Invented project ${n}`,
+          party: "C-1",
+          ...(n >= 101 ? {} : { owner: { _tag: "person", personId: mateId } }),
+          clientRequestId: `project-${n}`,
+        });
+      const owners = yield* Clients.party([owner], { orgId, key: "C-1" });
+      assert.lengthOf(owners.contacts, 100);
+      assert.lengthOf(owners.projects, 100);
+      assert.include(owners, { contactsTotal: 105, projectsTotal: 104 });
+      const mates = yield* Clients.party([mate], { orgId, key: "C-1" });
+      assert.lengthOf(mates.contacts, 100);
+      assert.lengthOf(mates.projects, 100);
+      assert.include(mates, { contactsTotal: 103, projectsTotal: 101 });
+      // "All 105 contacts" opens the one client's list, closed ones too, counted the same way.
+      const list = (who: typeof owner) => Marketing.contactList([who], { orgId, party: "C-1" });
+      assert.include(yield* list(owner), { total: 105, title: "Invented Acme" });
+      assert.lengthOf((yield* list(owner)).contacts, 105);
+      assert.include(yield* list(mate), { total: 103 });
+      // Without Clients, the names they see themselves, counted the same way.
+      yield* sql`UPDATE kin_people SET sees_clients = 0 WHERE person_id = ${mateId}`;
+      const named = yield* Clients.party([mate], { orgId, key: "C-1" });
+      assert.lengthOf(named.contacts, 100);
+      assert.include(named, { contactsTotal: 103, projectsTotal: 101 });
+      assert.include(yield* list(mate), { total: 103 });
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("a due window lists soonest due first, whatever is under way or waiting", () =>
@@ -1281,6 +1340,42 @@ it.effect("project health moves on read as entries go late or wait, with no turn
       yield* Clients.updateProject([owner], { orgId, key: project.key, rev: 2, state: "open" }),
       { state: "open" },
     );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a project page past 50 waiting tasks still counts every one its reader sees", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const project = yield* Clients.createProject([owner], {
+      orgId,
+      name: "Invented harbour rollout",
+      members: [mate],
+      clientRequestId: "rollout",
+    });
+    // Fifty-three waiting, two of them private to the owner.
+    for (let n = 0; n < 53; n += 1) {
+      const row = yield* OwnerWork.create([owner], {
+        orgId,
+        project: project.key,
+        title: `Invented waiting step ${n}`,
+        clientRequestId: `waiting-${n}`,
+      });
+      yield* OwnerWork.update([owner], {
+        orgId,
+        key: row.key,
+        rev: row.rev,
+        state: "waiting",
+        waitingOn: owner,
+        ...(n >= 51 ? { sensitive: true } : {}),
+      });
+    }
+    const owners = yield* Clients.project([owner], { orgId, key: project.key });
+    const mates = yield* Clients.project([mate], { orgId, key: project.key });
+    // The list stops at 50; its count, read under the same rule, says how many wait in all.
+    assert.lengthOf(owners.blocked, 50);
+    assert.strictEqual(owners.counts.waiting, 53);
+    assert.lengthOf(mates.blocked, 50);
+    assert.strictEqual(mates.counts.waiting, 51);
   }).pipe(Effect.provide(layer)),
 );
 
