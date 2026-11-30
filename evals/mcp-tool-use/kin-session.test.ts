@@ -60,8 +60,8 @@ it("places every legacy wake-up block exactly once, splitting the server's tagge
   assert.deepEqual(failures, []);
 });
 
-const legacyRequestPin = "36052a4f1b72d248b1e15f041b1554dd57223357559eb640dd1cb5bfcfd01d08";
-const sessionRequestPin = "ff5068f996b844539b27a6266b2320157af700397c8c5e16e9bbb0acab3f3eaa";
+const legacyRequestPin = "a3c8618a11707c2b7aabb4e47f419f67222bb3cca1660cc3422eeb9f72f4b697";
+const sessionRequestPin = "529369ec502f13e0aebb3992bc214354901acdcf8102e6397e202494ff85293b";
 const pinnedIds = [
   "kin-lead-rereads-github-hint",
   "kin-lead-uses-display-name",
@@ -599,7 +599,7 @@ it("lets the run override Kin's default effort", () => {
   assert.equal(ownerFirstRequest("low").output_config.effort, "low");
 });
 
-it("uses the fourteen-tool Claude owner core, keeps WebSearch deferred, and drops WebFetch", () => {
+it("uses the thirteen-tool Claude owner core, keeps WebSearch deferred, and drops WebFetch", () => {
   const { tools, messages } = ownerFirstRequest();
   assert.sameMembers(
     tools
@@ -608,7 +608,6 @@ it("uses the fourteen-tool Claude owner core, keeps WebSearch deferred, and drop
     [
       "record_update",
       "record_assign",
-      "kin_ask_person",
       "kin_relay",
       "kin_defer",
       "records_query",
