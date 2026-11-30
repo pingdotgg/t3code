@@ -299,6 +299,19 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       yield* fixture.build(stock).pipe(Effect.ignore);
       sh(stock, [...allowFile, "submodule", "update", "--init"]);
       assert.match(sh(stock, ["submodule", "status"]), /^ [0-9a-f]{40} lib/u);
+      // A newer submodule commit makes the fast checkout move the cached one to another tree.
+      NodeFS.writeFileSync(NodePath.join(library, "lib.txt"), "newer\n");
+      sh(library, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@test.com",
+        "commit",
+        "-qam",
+        "newer",
+      ]);
+      sh(NodePath.join(fixture.repo, "lib"), ["pull", "-q"]);
+      sh(fixture.repo, ["commit", "-qam", "bump lib"]);
 
       const fast = yield* fixture.create("fast");
       assert.isFalse(fixture.checkedOutWithGit("fast"));
