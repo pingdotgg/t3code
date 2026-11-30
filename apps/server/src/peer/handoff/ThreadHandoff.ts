@@ -397,7 +397,10 @@ const make = Effect.gen(function* () {
                         createdAt: DateTime.formatIso(now),
                       },
                     ];
-              let bytes = Buffer.byteLength(reports ?? "");
+              let bytes = messages.reduce(
+                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+                0,
+              );
               for (const message of records.messages.toReversed()) {
                 if (messages.length === 2_000) break;
                 if (
