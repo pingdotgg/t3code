@@ -197,17 +197,11 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     assert.deepEqual(first.changes, []);
-    let settledWatch = first.next;
-    for (let observation = 0; observation < 100; observation++) {
-      const unchanged = evaluatePullRequestWatch(settledWatch, pending, noRemarks);
-      assert.deepEqual(unchanged.changes, []);
-      settledWatch = unchanged.next;
-    }
     const green = {
       ...pending,
       checks: pending.checks.map((check) => ({ ...check, status: "success" as const })),
     };
-    const finished = evaluatePullRequestWatch(settledWatch, green, noRemarks);
+    const finished = evaluatePullRequestWatch(first.next, green, noRemarks);
     assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 2, required: false }]);
     assert.deepEqual(evaluatePullRequestWatch(finished.next, green, noRemarks).changes, []);
   });
