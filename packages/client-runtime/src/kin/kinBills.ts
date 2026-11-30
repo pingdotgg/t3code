@@ -162,6 +162,8 @@ export const KIN_BILLS = {
   },
   /** What Money's Add › Bills readies in the chat with the agent that reads bills. */
   composer: "Bills to add",
+  /** Under that chat's composer: a browser opens no file picker after the chat loads. */
+  attachLine: "Attach the bills with the paperclip, then send.",
   /** A company with no live agent: no chat to add bills in. */
   noReader: "There's no agent to add bills with yet.",
   /** Beside a bill's figures when its currency was not printed and Kin took the company's. */

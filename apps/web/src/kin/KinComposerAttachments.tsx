@@ -453,26 +453,37 @@ const noCopy = () => Promise.resolve();
 export function KinAttachButton(props: {
   readonly addComposerAttachments: (files: File[]) => Promise<boolean>;
   readonly focusComposer: () => void;
-  /** Opens the file picker once on arrival, as Money's Add › Bills asks. */
-  readonly pickOnArrival?: { readonly ask: boolean; readonly asked: () => void };
+  /** Money's Add › Bills: one line beside the paperclip until files are attached. */
+  readonly pickOnArrival?: {
+    readonly ask: boolean;
+    readonly asked: () => void;
+    readonly line: string;
+  };
 }) {
   const input = useRef<HTMLInputElement>(null);
   const ask = props.pickOnArrival?.ask === true;
   const asked = props.pickOnArrival?.asked;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the browser's file picker once, when the screen that opened this chat asked for it
+  const [line, setLine] = useState(ask ? (props.pickOnArrival?.line ?? null) : null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a browser opens a picker only inside a click, so this opens it only while the click that opened the chat still counts
   useEffect(() => {
     if (!ask) return;
     asked?.();
-    input.current?.click();
+    if (navigator.userActivation?.isActive === true) input.current?.click();
   }, [ask, asked]);
+  const add = (files: File[]) =>
+    props.addComposerAttachments(files).then((inserted) => {
+      if (inserted) setLine(null);
+      return inserted;
+    });
   return (
     <>
       <ComposerAttachInput
         ref={input}
-        addComposerAttachments={props.addComposerAttachments}
+        addComposerAttachments={add}
         focusComposer={props.focusComposer}
       />
       <ComposerAttachButton onOpenPicker={() => input.current?.click()} />
+      {line === null ? null : <span className="text-muted-foreground text-xs">{line}</span>}
     </>
   );
 }

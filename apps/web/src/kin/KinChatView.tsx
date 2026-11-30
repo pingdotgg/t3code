@@ -210,6 +210,7 @@ import { openKinSettings } from "./kinSettingsAddress";
 import { useKinProfiles } from "./kinPictures";
 import { kinDraftAtom, kinDraftKey, restoreDraft } from "./kinDraft";
 import { kinPickPhotosAtom } from "@t3tools/client-runtime/kin/kinDraft";
+import { KIN_BILLS } from "@t3tools/client-runtime/kin/kinBills";
 import { KIN_CHAT_PHOTO_MAX_EDGE } from "@t3tools/client-runtime/kin/kinPhotoFit";
 import { Skeleton } from "../components/ui/skeleton";
 import { runKinCommand } from "@t3tools/client-runtime/kin/kinRunCommand";
@@ -1807,7 +1808,11 @@ function KinComposer(props: {
                     <KinAttachButton
                       addComposerAttachments={(picked) => files.add(picked)}
                       focusComposer={() => textareaRef.current?.focus()}
-                      pickOnArrival={{ ask: pickPhotos, asked: pickedOnArrival }}
+                      pickOnArrival={{
+                        ask: pickPhotos,
+                        asked: pickedOnArrival,
+                        line: KIN_BILLS.attachLine,
+                      }}
                     />
                   ) : null}
                 </div>
