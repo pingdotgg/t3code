@@ -4,10 +4,21 @@ import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   getAddProjectInitialQuery,
+  getCloneDestinationForPickedFolder,
   getCloneDestinationPath,
+  getCloneDirectoryLeafName,
   getCloneDirectoryPath,
 } from "@t3tools/client-runtime/operations/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import {
+  filterFilesystemBrowseEntries,
+  getFilesystemBrowsePath,
+} from "@t3tools/client-runtime/state/filesystem";
+import {
+  ensureBrowseDirectoryPath,
+  getBrowseParentPath,
+  isExplicitRelativeProjectPath,
+} from "@t3tools/client-runtime/state/projects";
+import { isAbsolutePath, resolvePastedPath } from "@t3tools/shared/path";
 import {
   type EnvironmentId,
   type ProjectIgnoredFile,
@@ -20,8 +31,8 @@ import {
   cloneUrlProtocol,
   withoutRemoteUrlCredentials,
 } from "@t3tools/shared/cloneUrl";
-import { ArrowRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { ArrowRightIcon, FolderIcon, FolderOpenIcon } from "lucide-react";
+import { useId, useRef, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 import { create } from "zustand";
 
@@ -37,13 +48,15 @@ import {
 } from "../lib/addProjectToMachine";
 import { formatBytes } from "../lib/formatBytes";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
-import { newProjectId } from "../lib/utils";
+import { isWindowsPlatform, newProjectId } from "../lib/utils";
 import { readProject, subscribeProject, useProject } from "../state/entities";
 import { useEnvironments } from "../state/environments";
+import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
+import { getEnvironmentBrowsePlatform } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -67,6 +80,8 @@ interface AddProjectToMachineRequest {
   readonly targetEnvironmentId: EnvironmentId | null;
   readonly onReady?: (target: ScopedProjectRef) => void;
 }
+
+const FOLDER_LIST_LIMIT = 100;
 
 const useRequest = create<{ request: AddProjectToMachineRequest | null; session: number }>(() => ({
   request: null,
@@ -127,15 +142,26 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     (protocol === "ssh" ? sshUrl : protocol === "https" ? httpsUrl : null) ?? sourceUrl;
 
   const targetEnvironment = environments.find((env) => env.environmentId === target?.environmentId);
+  const platform = getEnvironmentBrowsePlatform(
+    targetEnvironment?.serverConfig?.environment.platform.os,
+  );
+  const ghqCloneLayout = targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true;
   const defaultPath = getCloneDestinationPath(
     getAddProjectInitialQuery(targetEnvironment?.serverConfig?.settings.addProjectBaseDirectory),
-    getCloneDirectoryPath(
-      sourceUrl,
-      targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true,
-    ),
+    getCloneDirectoryPath(sourceUrl, ghqCloneLayout),
   );
-  const [pathOverride, setPathOverride] = useState<string | null>(null);
-  const destinationPath = pathOverride ?? defaultPath;
+  const [pathByTarget, setPathByTarget] = useState<Partial<Record<EnvironmentId, string>>>({});
+  const [browseTargetId, setBrowseTargetId] = useState<EnvironmentId | null>(null);
+  const browseButton = useRef<HTMLButtonElement>(null);
+  const browsing = target !== null && target.environmentId === browseTargetId;
+  const destinationPath = (target && pathByTarget[target.environmentId]) ?? defaultPath;
+  const setDestinationPath = (path: string) => {
+    if (target) setPathByTarget((paths) => ({ ...paths, [target.environmentId]: path }));
+  };
+  const closeFolderPicker = () => {
+    setBrowseTargetId(null);
+    browseButton.current?.focus();
+  };
 
   const capabilities = source?.serverConfig?.environment.capabilities;
   const canListFiles = capabilities?.ignoredFileListing === true;
@@ -222,7 +248,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   };
 
   const submit = async () => {
-    if (!project || !target || submitting) return;
+    if (!project || !target || submitting || browsing) return;
     if (destinationPath.trim().length === 0) {
       setError(gt("Choose a folder on the other machine."));
       return;
@@ -270,8 +296,14 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open) close();
+      onOpenChange={(open, eventDetails) => {
+        if (open) return;
+        if (eventDetails.reason === "escape-key" && (browsing || eventDetails.event.repeat)) {
+          eventDetails.cancel();
+          if (browsing) closeFolderPicker();
+          return;
+        }
+        close();
       }}
     >
       <DialogPopup className="sm:max-w-xl">
@@ -327,7 +359,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   <Select
                     value={target?.environmentId ?? null}
                     onValueChange={(value) => {
-                      if (value) setTargetId(value);
+                      if (value) {
+                        setTargetId(value);
+                        setBrowseTargetId(null);
+                      }
                     }}
                     items={targets.map((t) => ({ value: t.environmentId, label: t.label }))}
                   >
@@ -388,15 +423,52 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   ? gt("Folder on {machine}", { machine: target.label })
                   : gt("Folder on the other machine")}
               </Label>
-              <Input
-                id={`${id}-path`}
-                value={destinationPath}
-                onChange={(event) =>
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value))
-                }
-                spellCheck={false}
-                autoComplete="off"
-              />
+              <div className="flex gap-2">
+                <Input
+                  id={`${id}-path`}
+                  value={destinationPath}
+                  onChange={(event) =>
+                    setDestinationPath(resolvePastedPath(destinationPath, event.target.value))
+                  }
+                  disabled={!target || submitting}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {target ? (
+                  <Button
+                    ref={browseButton}
+                    type="button"
+                    variant="outline"
+                    disabled={submitting}
+                    aria-expanded={browsing}
+                    aria-controls={browsing ? `${id}-picker` : undefined}
+                    onClick={() => setBrowseTargetId(browsing ? null : target.environmentId)}
+                  >
+                    <FolderOpenIcon />
+                    <T>Browse</T>
+                  </Button>
+                ) : null}
+              </div>
+              {browsing ? (
+                <CloneFolderPicker
+                  key={target.environmentId}
+                  id={`${id}-picker`}
+                  environmentId={target.environmentId}
+                  platform={platform}
+                  destinationPath={destinationPath}
+                  onClose={closeFolderPicker}
+                  onChoose={(pickedPath) => {
+                    setDestinationPath(
+                      getCloneDestinationForPickedFolder({
+                        pickedPath,
+                        cloneDirectoryName: getCloneDirectoryLeafName(sourceUrl, ghqCloneLayout),
+                        caseSensitive: !isWindowsPlatform(platform),
+                      }),
+                    );
+                    closeFolderPicker();
+                  }}
+                />
+              ) : null}
             </div>
 
             {canListFiles ? (
@@ -501,7 +573,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             <Button type="button" variant="outline" onClick={close}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={unavailable || submitting}>
+            <Button type="submit" disabled={unavailable || submitting || browsing}>
               {submitting
                 ? gt("Starting…")
                 : target
@@ -512,6 +584,128 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         </form>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function CloneFolderPicker(props: {
+  readonly id: string;
+  readonly environmentId: EnvironmentId;
+  readonly platform: string;
+  readonly destinationPath: string;
+  readonly onClose: () => void;
+  readonly onChoose: (directory: string) => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState(() => {
+    const path = props.destinationPath.trim();
+    const directory = getBrowseParentPath(path) ?? (isAbsolutePath(path) ? path : "~/");
+    return isExplicitRelativeProjectPath(directory) ? "~/" : ensureBrowseDirectoryPath(directory);
+  });
+  const access = useFilesystemReadAccess(props.environmentId);
+  const browsePath = getFilesystemBrowsePath(query, props.platform, access.canReadFiles);
+  const listing = useEnvironmentQuery(
+    browsePath.isBrowsing &&
+      browsePath.directoryPath &&
+      !isExplicitRelativeProjectPath(browsePath.directoryPath)
+      ? filesystemEnvironment.browse({
+          environmentId: props.environmentId,
+          input: { partialPath: browsePath.directoryPath },
+        })
+      : null,
+  );
+  const directory = listing.data?.parentPath ?? null;
+  const parent = directory && getBrowseParentPath(directory);
+  const { visibleEntries, exactEntry } = filterFilesystemBrowseEntries(
+    listing.data?.entries ?? [],
+    browsePath.filterQuery,
+  );
+  const selected = browsePath.filterQuery ? exactEntry?.fullPath : directory;
+  const error = access.error ?? listing.error;
+  const pending = access.isPending || listing.isPending;
+
+  return (
+    <section
+      id={props.id}
+      aria-label={gt("Choose clone location")}
+      className="flex flex-col gap-2 rounded-md border p-3"
+    >
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={`${props.id}-path`}>
+          <T>Folder path</T>
+        </Label>
+        <Input
+          id={`${props.id}-path`}
+          font="mono"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          disabled={!access.canReadFiles}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </div>
+      <div className="flex max-h-40 min-h-16 flex-col overflow-y-auto">
+        {parent ? (
+          <FolderBrowseRow label={gt("Parent folder")} onClick={() => setQuery(parent)} />
+        ) : null}
+        {visibleEntries.slice(0, FOLDER_LIST_LIMIT).map((entry) => (
+          <FolderBrowseRow
+            key={entry.fullPath}
+            label={entry.name}
+            onClick={() => setQuery(ensureBrowseDirectoryPath(entry.fullPath))}
+          />
+        ))}
+        {error ? (
+          <p role="alert" className="text-destructive-foreground text-sm">
+            {error}
+          </p>
+        ) : pending ? (
+          <p role="status" className="text-muted-foreground text-sm">
+            <T>Loading folders…</T>
+          </p>
+        ) : !access.canReadFiles ? (
+          <p className="text-muted-foreground text-sm">
+            {gt("This connection cannot browse host folders.")}
+          </p>
+        ) : visibleEntries.length > FOLDER_LIST_LIMIT ? (
+          <p className="text-muted-foreground text-sm">
+            <T>
+              <Var>{visibleEntries.length - FOLDER_LIST_LIMIT}</Var> more. Keep typing to narrow the
+              list.
+            </T>
+          </p>
+        ) : directory && visibleEntries.length === 0 ? (
+          <p className="text-muted-foreground text-sm">
+            <T>No folders found.</T>
+          </p>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={props.onClose}>
+          <T>Cancel</T>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={!selected || !!error || pending}
+          onClick={() => selected && props.onChoose(selected)}
+        >
+          <T>Set clone location</T>
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function FolderBrowseRow({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+      onClick={onClick}
+    >
+      <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 truncate">{label}</span>
+    </button>
   );
 }
 
