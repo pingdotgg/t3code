@@ -203,7 +203,7 @@
   "pins.member.read.bytes": 814,
   "pins.owner.read.bytes": 814,
   "reconnect.coOwner.pulseBytes": 42,
-  "reconnect.coOwner.refreshBytes": 324,
+  "reconnect.coOwner.refreshBytes": 344,
   "reconnect.coOwner.topicsMoved": 0,
   "reconnect.member.pulseBytes": 42,
   "reconnect.member.refreshBytes": 180,
