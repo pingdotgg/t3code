@@ -115,12 +115,16 @@ function scanSnapshotContinuation(state: number, data: string, limit = data.leng
     }
     replacementCount = remainingBytes;
   };
+  // Inside a CSI Ghostty executes 0x00-0x0F as they arrive, so a dropped CSI keeps them.
+  let executed = "";
   let end = 0;
   while (state !== TERMINAL_SEQUENCE_GROUND && end < limit) {
-    state = nextTerminalSequenceState(state, data.charCodeAt(end), replayC1);
+    const unit = data.charCodeAt(end);
+    if ((state & 7) === SEQUENCE_CSI && unit < 0x10) executed += data[end];
+    state = nextTerminalSequenceState(state, unit, replayC1);
     end += 1;
   }
-  return { state, end, control, replacementCount };
+  return { state, end, control: executed + control, replacementCount };
 }
 
 /** Skip the continuation of an omitted snapshot prefix, retaining any new escape sequence. */
@@ -144,10 +148,10 @@ export function skipTerminalSnapshotContinuation(state: number, data: string) {
     return { state: next, data: control + "\ufffd".repeat(replacementCount) + data.slice(end) };
   }
   // Hold a final ESC until we know whether it starts a new sequence or completes ST.
-  if (end + 1 === data.length) return { state: SEQUENCE_ESCAPE, data: "" };
+  if (end + 1 === data.length) return { state: SEQUENCE_ESCAPE, data: control };
   return {
     state: TERMINAL_SEQUENCE_GROUND,
-    data: data.slice(data[end + 1] === "\\" ? end + 2 : end),
+    data: control + data.slice(data[end + 1] === "\\" ? end + 2 : end),
   };
 }
 
@@ -193,17 +197,19 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
 /** Keep a whole unfinished prefix when possible, or skip its continuation during replay. */
 export function retainTerminalSnapshotHistory(history: string, maxBytes: number) {
   const retained = retainedTerminalHistory(history, maxBytes);
-  if (retained.length > 0) return { history: retained };
-
-  // The last ESC starts a sequence independently of the discarded prefix.
+  // The last ESC starts a sequence independently of the discarded prefix. Without one in
+  // the retained text, a history ending outside ground was cut inside its final sequence.
   const start = history.lastIndexOf("\u001b");
-  if (start < 0) return { history: retained };
+  if (start < 0 || retained.includes("\u001b")) return { history: retained };
   const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history, start);
   if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
   const pending = history.slice(start);
-  return historyEncoder.encode(pending).byteLength <= maxBytes
-    ? { history: pending }
-    : { history: "", historySequenceState: state };
+  const pendingBytes = historyEncoder.encode(pending).byteLength;
+  if (pendingBytes > maxBytes) return { history: retained, historySequenceState: state };
+  // Keep controls recovered from the clipped prefix that still fit beside the pending sequence.
+  return {
+    history: retainedTerminalHistory(history.slice(0, start), maxBytes - pendingBytes) + pending,
+  };
 }
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
@@ -273,11 +279,15 @@ export type TerminalAttachInput = typeof TerminalAttachInput.Type;
 /** Longest `data` one `terminal.write` carries, in UTF-16 code units. */
 export const TERMINAL_WRITE_MAX_LENGTH = 65_536;
 
+export const TERMINAL_BRACKETED_PASTE_START = "\x1b[200~";
+export const TERMINAL_BRACKETED_PASTE_END = "\x1b[201~";
+
 export const TerminalWriteInput = Schema.Struct({
   ...TerminalSessionInput.fields,
-  data: Schema.String.check(Schema.isNonEmpty()).check(
-    Schema.isMaxLength(TERMINAL_WRITE_MAX_LENGTH),
-  ),
+  data: Schema.String.check(Schema.isMaxLength(TERMINAL_WRITE_MAX_LENGTH)),
+  // Older servers ignore the phase and still receive the bracket markers in data.
+  bracketedPaste: Schema.optionalKey(Schema.Literals(["start", "continue", "end", "abort"])),
+  plainWrite: Schema.optionalKey(Schema.Literals(["start", "continue", "end", "abort"])),
   // `data` holds one byte per UTF-16 code unit; older servers write it as UTF-8 text.
   binary: Schema.optionalKey(Schema.Boolean),
   // A renderer's answer to a terminal query (DA, DSR, DECRQM). Every attached renderer
@@ -285,7 +295,9 @@ export const TerminalWriteInput = Schema.Struct({
   reply: Schema.optionalKey(Schema.Boolean),
   // Reject the write if the process that owns the paste has gone.
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-});
+}).check(
+  Schema.makeFilter(({ data, plainWrite }) => (plainWrite === "abort") === (data.length === 0)),
+);
 export type TerminalWriteInput = Schema.Codec.Encoded<typeof TerminalWriteInput>;
 
 /** Splits input into writes that fit `TerminalWriteInput`, never between a surrogate pair. */
@@ -302,6 +314,11 @@ export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
     start = end;
   }
   return chunks;
+}
+
+export function terminalWritePhase(index: number, count: number) {
+  if (count <= 1) return undefined;
+  return index === 0 ? "start" : index === count - 1 ? "end" : "continue";
 }
 
 export const TerminalResizeInput = Schema.Struct({

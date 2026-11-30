@@ -567,6 +567,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   artifactDirectory: string,
   pictureInPicturePreloadPath: string,
 ) {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const hostPlatform = yield* HostProcess.Platform;
@@ -3265,7 +3266,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         event.preventDefault();
         return;
       }
-      hardenPreviewWebviewPreferences(webPreferences, passkeys.bridgeEnabled, primaryPaste.enabled);
+      hardenPreviewWebviewPreferences(
+        webPreferences,
+        environment.previewPickPreloadPath,
+        passkeys.bridgeEnabled,
+        primaryPaste.enabled,
+      );
     });
     host.on("did-attach-webview", (_event, contents) => {
       // The tab was closed or recreated since this window opened; never bind to the replacement.
