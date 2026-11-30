@@ -889,6 +889,28 @@ describe("VoiceInputController", () => {
     expect(releaseRecording).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["finish", [{ text: "hello new text", selection: { start: 14, end: 14 } }], null],
+    ["discard", [], "Voice recording was interrupted."],
+  ] as const)(
+    "applies the %s policy when recording moves to the background",
+    async (recording, commits, error) => {
+      const transcript = deferred<string>();
+      const prepared = {
+        ...preparedTranscription(async () => ""),
+        start: () => transcript.promise,
+      };
+      const harness = createHarness({ getTranscriber: () => ({ prepare: async () => prepared }) });
+      harness.recorder.stop.mockImplementation(async () => void transcript.resolve("new text"));
+      await harness.controller.start();
+      expect(harness.controller.currentState.phase).toBe("recording");
+      await harness.controller.appMovedToBackground(recording);
+      expect(harness.commits).toEqual(commits);
+      expect(harness.controller.currentState.error).toBe(error);
+      expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    },
+  );
+
   it("cancels preparation when the app reaches the background", async () => {
     const preparation = deferred<PreparedVoiceTranscription>();
     const preparationEntered = deferred<AbortSignal>();
@@ -902,7 +924,7 @@ describe("VoiceInputController", () => {
     });
     const starting = harness.controller.start();
     const signal = await preparationEntered.promise;
-    harness.controller.appMovedToBackground();
+    harness.controller.appMovedToBackground("finish");
     expect(signal.aborted).toBe(true);
     preparation.resolve(preparedTranscription());
     await starting;
