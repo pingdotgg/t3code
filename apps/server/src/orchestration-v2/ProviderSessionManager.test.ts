@@ -3617,7 +3617,64 @@ it.effect(
         yield* suggest("add tests");
         assert.deepEqual(yield* Queue.take(received), { runId, text: "add tests" });
 
-        // Tab sends text only, so a repeat of a prompt that carried a screenshot is never offered.
+        yield* eventSink.write({
+          events: [
+            {
+              ...created,
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.deleted",
+              payload: { ...created.payload, deletedAt: now },
+            },
+          ],
+        });
+        // A late Codex sample can land after deletion; the open subscription must drop it.
+        yield* suggest("ship it");
+        assert.isNull(yield* Queue.take(received));
+      });
+
+      yield* effect.pipe(Effect.scoped, Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 offers no prompt suggestion while recent prompts carried attachments",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-suggestion-attachment");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const suggest = (text: string) =>
+          Queue.offer(queue!, {
+            type: "prompt_suggestion.updated",
+            driver: CODEX_DRIVER,
+            threadId,
+            runId,
+            text,
+          });
+        const received = yield* Queue.unbounded<OrchestrationV2PromptSuggestion>();
+        yield* manager.subscribePromptSuggestion(threadId).pipe(
+          Stream.runForEach((suggestion) => Queue.offer(received, suggestion)),
+          Effect.forkScoped,
+        );
+        assert.isNull(yield* Queue.take(received));
+
+        yield* suggest("add tests");
+        assert.deepEqual(yield* Queue.take(received), { runId, text: "add tests" });
+
         yield* eventSink.write({
           events: [
             {
@@ -3650,22 +3707,8 @@ it.effect(
             },
           ],
         });
-        yield* suggest("Explain  this");
-        yield* suggest("explain this error");
-        assert.deepEqual(yield* Queue.take(received), { runId, text: "explain this error" });
-
-        yield* eventSink.write({
-          events: [
-            {
-              ...created,
-              id: yield* idAllocator.allocate.event({ threadId }),
-              type: "thread.deleted",
-              payload: { ...created.payload, deletedAt: now },
-            },
-          ],
-        });
-        // A late Codex sample can land after deletion; the open subscription must drop it.
-        yield* suggest("ship it");
+        // Tab sends text only, so a prediction that may refer to a new screenshot is not offered.
+        yield* suggest("explain this one");
         assert.isNull(yield* Queue.take(received));
       });
 

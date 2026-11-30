@@ -124,7 +124,6 @@ type ProviderRetryItem = ProviderErrorItem & {
 /** Suggestions outlive their sessions, so keep only the most recently updated threads. */
 const MAX_PROMPT_SUGGESTIONS = 256;
 const PROMPT_SUGGESTION_ATTACHMENT_LOOKBACK = 20;
-const normalizePromptText = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
 const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "starting",
@@ -3194,9 +3193,8 @@ export const layerWithOptions = (
               );
             }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              // Providers predict a repeat of a prompt the user sent with attachments, but Tab
-              // sends text only, so that suggestion would arrive without what it refers to.
-              const suggested = normalizePromptText(nativeEvent.text);
+              // Providers predict the next message from the user's recent ones, but Tab sends text
+              // only. While those carried attachments, a prediction may need one, so offer none.
               return projectionStore
                 .getThreadRecords(nativeEvent.threadId, ["messages"], {
                   messageRoles: ["user"],
@@ -3204,29 +3202,24 @@ export const layerWithOptions = (
                 })
                 .pipe(
                   Effect.map(({ messages }) =>
-                    messages.some(
-                      (message) =>
-                        message.attachments.length > 0 &&
-                        normalizePromptText(message.text) === suggested,
-                    ),
+                    messages.some((message) => message.attachments.length > 0),
                   ),
                   Effect.orElseSucceed(() => false),
-                  Effect.flatMap((needsAttachment) =>
-                    needsAttachment
-                      ? Effect.void
-                      : SubscriptionRef.update(promptSuggestionStore, (current) => {
-                          const next = new Map(current);
-                          next.delete(nativeEvent.threadId);
-                          next.set(nativeEvent.threadId, {
-                            runId: nativeEvent.runId,
-                            text: nativeEvent.text,
-                          });
-                          for (const threadId of next.keys()) {
-                            if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                            next.delete(threadId);
-                          }
-                          return next;
-                        }),
+                  Effect.flatMap((attachmentsInUse) =>
+                    SubscriptionRef.update(promptSuggestionStore, (current) => {
+                      const next = new Map(current);
+                      next.delete(nativeEvent.threadId);
+                      if (attachmentsInUse) return next;
+                      next.set(nativeEvent.threadId, {
+                        runId: nativeEvent.runId,
+                        text: nativeEvent.text,
+                      });
+                      for (const threadId of next.keys()) {
+                        if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+                        next.delete(threadId);
+                      }
+                      return next;
+                    }),
                   ),
                 );
             }
