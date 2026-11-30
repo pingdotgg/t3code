@@ -23,8 +23,14 @@ interface Project {
 // language service does. Without it, building 17 programs took about 13 s.
 const registry = ts.createDocumentRegistry();
 
-// Returns each file with those of its names that are Effect schemas.
+// Repo-relative with "/" on every platform, so cache keys match across machines.
+const repoPath = (cwd: string, file: string) =>
+  NodePath.relative(cwd, NodePath.resolve(cwd, file)).split(NodePath.sep).join("/");
+
+// Returns each file with those of its names that are Effect schemas, and the
+// repo files its verdict depends on: its tsconfig chain and what it imports.
 function findSchemas({ cwd, configPath, files }: Project) {
+  const extendedConfigs = new Map<string, ts.ExtendedConfigCacheEntry>();
   const config = configPath
     ? ts.getParsedCommandLineOfConfigFile(
         configPath,
@@ -35,6 +41,7 @@ function findSchemas({ cwd, configPath, files }: Project) {
             throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
           },
         },
+        extendedConfigs,
       )
     : undefined;
   if (config?.errors.length) {
@@ -73,6 +80,24 @@ function findSchemas({ cwd, configPath, files }: Project) {
     host,
   );
   const checker = program.getTypeChecker();
+  const configFiles = configPath ? [configPath, ...extendedConfigs.keys()] : [];
+  // Packages are covered by the lockfile in the cache salt.
+  const imports = (source: ts.SourceFile, seen: Set<string>) => {
+    for (const statement of source.statements) {
+      const specifier =
+        ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
+          ? statement.moduleSpecifier
+          : undefined;
+      const imported = specifier
+        ? checker.getSymbolAtLocation(specifier)?.declarations?.[0]?.getSourceFile()
+        : undefined;
+      if (!imported || imported.fileName.includes("/node_modules/")) continue;
+      if (seen.has(imported.fileName)) continue;
+      seen.add(imported.fileName);
+      imports(imported, seen);
+    }
+    return seen;
+  };
   return files.flatMap(([filePath, names]) => {
     const source = program.getSourceFile(NodePath.resolve(cwd, filePath));
     const module = source && checker.getSymbolAtLocation(source);
@@ -96,7 +121,10 @@ function findSchemas({ cwd, configPath, files }: Project) {
           ? [symbol.name]
           : [];
       });
-    return [[filePath, schemas] as const];
+    const dependencies = [...configFiles, ...imports(source, new Set())].map((file) =>
+      repoPath(cwd, file),
+    );
+    return [[filePath, schemas, dependencies] as const];
   });
 }
 
@@ -112,11 +140,16 @@ const WORKERS = Math.min(3, NodeOS.availableParallelism());
 
 // Verdicts are keyed by repo-relative path and file content, so a small diff
 // type-checks only the files it touched, and worktrees can share one cache
-// through T3_KNIP_SCHEMA_CACHE. A verdict can go stale only when another file
-// changes an export's type; CI starts without the cache.
+// through T3_KNIP_SCHEMA_CACHE. A verdict also records the hashes of the repo
+// files it depends on, so editing an imported schema or a tsconfig re-checks it.
+interface Verdict {
+  hash: string;
+  dependencies: Record<string, string>;
+  schema: Record<string, boolean>;
+}
 interface Verdicts {
   salt: string;
-  files: Record<string, { hash: string; schema: Record<string, boolean> }>;
+  files: Record<string, Verdict>;
 }
 const sha1 = (data: string | Buffer) => NodeCrypto.createHash("sha1").update(data).digest("hex");
 const readOrEmpty = (file: string) => {
@@ -173,19 +206,30 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
     ]),
   );
   const verdicts = readVerdicts(cachePath, salt);
+  const hashes = new Map<string, string>();
+  const hashOf = (key: string) => {
+    let hash = hashes.get(key);
+    if (hash === undefined) {
+      hash = sha1(readOrEmpty(NodePath.resolve(options.cwd, key)));
+      hashes.set(key, hash);
+    }
+    return hash;
+  };
+  const isFresh = (entry: Verdict | undefined, key: string, names: Set<string>) =>
+    entry?.hash === hashOf(key) &&
+    Object.entries(entry.dependencies).every(([file, hash]) => hashOf(file) === hash) &&
+    [...names].every((name) => Object.hasOwn(entry.schema, name));
   const cached: Array<readonly [string, ReadonlyArray<string>]> = [];
   const checked: Array<readonly [string, string, Set<string>]> = [];
   for (const [configPath, files] of projects) {
     for (const [filePath, names] of files) {
-      const absolute = NodePath.resolve(options.cwd, filePath);
-      const key = NodePath.relative(options.cwd, absolute);
-      const hash = sha1(readOrEmpty(absolute));
-      const entry = verdicts.files[key];
-      if (entry?.hash === hash && [...names].every((name) => name in entry.schema)) {
+      const key = repoPath(options.cwd, filePath);
+      const entry = Object.hasOwn(verdicts.files, key) ? verdicts.files[key] : undefined;
+      if (entry && isFresh(entry, key, names)) {
         cached.push([filePath, [...names].filter((name) => entry.schema[name])]);
         files.delete(filePath);
       } else {
-        checked.push([filePath, hash, names]);
+        checked.push([filePath, key, names]);
       }
     }
     if (files.size === 0) projects.delete(configPath);
@@ -223,12 +267,19 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
     throw error;
   });
 
-  const found = new Map(results.flat());
-  for (const [filePath, hash, names] of checked) {
-    const schemas = found.get(filePath) ?? [];
-    verdicts.files[NodePath.relative(options.cwd, NodePath.resolve(options.cwd, filePath))] = {
-      hash,
-      schema: Object.fromEntries([...names].map((name) => [name, schemas.includes(name)])),
+  const found = new Map(
+    results
+      .flat()
+      .map(([filePath, schemas, dependencies]) => [filePath, { schemas, dependencies }]),
+  );
+  for (const [filePath, key, names] of checked) {
+    const result = found.get(filePath);
+    // A file the program could not load gets no verdict and is checked again next run.
+    if (!result) continue;
+    verdicts.files[key] = {
+      hash: hashOf(key),
+      dependencies: Object.fromEntries(result.dependencies.map((file) => [file, hashOf(file)])),
+      schema: Object.fromEntries([...names].map((name) => [name, result.schemas.includes(name)])),
     };
   }
   if (checked.length > 0) writeVerdicts(cachePath, verdicts);

@@ -57,7 +57,9 @@ const EXPORT_CATEGORIES = [
 const preprocess = (options: Parameters<Preprocessor>[0]) => {
   for (const category of EXPORT_CATEGORIES) {
     for (const [filePath, issues] of Object.entries(options.issues[category])) {
-      const relative = NodePath.relative(options.cwd, NodePath.resolve(options.cwd, filePath));
+      const relative = NodePath.relative(options.cwd, NodePath.resolve(options.cwd, filePath))
+        .split(NodePath.sep)
+        .join("/");
       if (EXPORT_WORKSPACES.some((dir) => relative.startsWith(`${dir}/`))) continue;
       options.counters[category] -= Object.keys(issues).length;
       delete options.issues[category][filePath];

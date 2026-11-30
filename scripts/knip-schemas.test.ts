@@ -81,14 +81,16 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
       export interface UnusedInterface { name: string }
     `,
     );
-    write(
-      "remote.ts",
-      `
+    const remote = (value: string) =>
+      write(
+        "remote.ts",
+        `
       import { Schema as S } from "effect";
-      export const Remote = S.Struct({ id: S.Number });
+      export const Remote = ${value};
       throw new Error("The preprocessor must never evaluate application modules");
     `,
-    );
+      );
+    remote("S.Struct({ id: S.Number })");
     write(
       "namespace.ts",
       `
@@ -103,12 +105,12 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
     const allowed = run(true);
     expect(allowed.status, allowed.stderr + allowed.stdout).toBe(0);
     expect(JSON.parse(allowed.stdout).issues).toEqual([]);
-    // The second run reads its schema verdicts from the cache the first one wrote.
-    expect(NodeFS.existsSync(NodePath.join(cwd, "node_modules/.cache/knip/schemas.json"))).toBe(
-      true,
-    );
-    const cached = run(true);
-    expect(cached.status, cached.stderr + cached.stdout).toBe(0);
+    // entry.ts is unchanged, but its cached verdict for Reexported must not outlive remote.ts.
+    remote("{ id: 1 }");
+    const stale = run(true);
+    expect(stale.status, stale.stderr).toBe(1);
+    expect(stale.stdout).toContain('"Reexported"');
+    remote("S.Struct({ id: S.Number })");
 
     NodeFS.appendFileSync(
       NodePath.join(cwd, "entry.ts"),
