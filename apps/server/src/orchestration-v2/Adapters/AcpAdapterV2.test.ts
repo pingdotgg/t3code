@@ -1551,6 +1551,8 @@ describe("AcpAdapterV2", () => {
       const promptTexts: Array<string> = [];
       // Checks 1, 3 and 4 fail: turn 1 resumes and completes, turn 2 fails after one resume.
       let checks = 0;
+      const watchedChecks: Array<unknown> = [];
+      const turnStarts: Array<unknown> = [];
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -1558,7 +1560,7 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           steersWithPrompt: () => true,
-          watchPromptOutcome: () =>
+          watchPromptOutcome: (_sessionId, turnStart) =>
             Effect.sync(() => {
               checks += 1;
               const outcome =
@@ -1569,7 +1571,10 @@ describe("AcpAdapterV2", () => {
                       threadDisposition: "reusable" as const,
                       resumeWith: "continue",
                     };
-              return () => Effect.succeed(outcome);
+              const check = () => Effect.succeed(outcome);
+              watchedChecks.push(check);
+              turnStarts.push(turnStart);
+              return check;
             }),
           makeRuntime: makeMockRuntime({
             childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
@@ -1647,6 +1652,8 @@ describe("AcpAdapterV2", () => {
       }
       assert.deepEqual(failed.failure, notFound);
       assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn resumes only once");
+      // The resume reads evidence from its whole turn, and a new turn starts over.
+      assert.deepEqual(turnStarts, [undefined, watchedChecks[0], undefined, watchedChecks[2]]);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -2439,6 +2446,7 @@ describe("AcpAdapterV2", () => {
     },
     {
       scenario: "falls back for an unrelated form",
+      reopenRuntime: true,
       schema: { type: "object", properties: { name: { type: "string" } } },
       questions: [
         {
@@ -2517,7 +2525,6 @@ describe("AcpAdapterV2", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-registry-form-" });
-      const statusPath = path.join(directory, "status.json");
       const expectedResult = typeof result === "function" ? result(directory) : result;
       let preparedAnswers: ProviderUserInputAnswers | undefined = answers;
       if (withAttachments && answers !== undefined) {
@@ -2618,71 +2625,89 @@ describe("AcpAdapterV2", () => {
         driver,
       );
       const instanceId = ProviderInstanceId.make("droid-form-test");
-      const adapter = yield* makeAcpRegistryAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        settings,
-        environment: {},
-        makeRuntime: makeAcpReplayRuntime({
-          transcript,
-          statusPath,
-          fileSystem,
-          scriptPath: yield* bundledReplayAgentPath,
-          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-        }),
-      }).pipe(
-        Effect.provide(
-          Layer.mock(AcpRegistryCatalog)({ resolve: () => Effect.die("runtime is injected") }),
-        ),
-      );
-      const threadId = ThreadId.make("registry-form-thread");
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "approval-required",
-        interactionMode: "default",
-        cwd: directory,
-      });
-      const runtime = yield* adapter.openSession({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-        providerSessionId: ProviderSessionId.make("droid-form-session"),
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-        }),
-      );
-      const item = Option.getOrThrow(
-        yield* runtime.events.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
-          ),
-          Stream.runHead,
-        ),
-      );
-      if (item.type !== "turn_item.updated" || item.turnItem.type !== "user_input_request")
-        return yield* Effect.die("Expected a user input question");
-      assert.deepEqual(item.turnItem.questions, questions);
-      yield* runtime.respondToRuntimeRequest({
-        requestId: item.turnItem.requestId,
-        ...(preparedAnswers === undefined ? {} : { answers: preparedAnswers }),
-      });
-      const terminal = yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.runHead,
-      );
-      assert.equal(Option.getOrThrow(terminal).status, "completed");
+      const runElicitation = (ordinal: number) =>
+        Effect.gen(function* () {
+          const adapter = yield* makeAcpRegistryAdapterV2({
+            instanceId,
+            selfInvocation: yield* resolveSelfInvocation(),
+            settings,
+            environment: {},
+            makeRuntime: makeAcpReplayRuntime({
+              transcript,
+              statusPath: path.join(directory, `status-${ordinal}.json`),
+              fileSystem,
+              scriptPath: yield* bundledReplayAgentPath,
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            }),
+          }).pipe(
+            Effect.provide(
+              Layer.mock(AcpRegistryCatalog)({ resolve: () => Effect.die("runtime is injected") }),
+            ),
+          );
+          const threadId = ThreadId.make("registry-form-thread");
+          const modelSelection = { instanceId, model: "default" } as const;
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: directory,
+          });
+          const runtime = yield* adapter.openSession({
+            threadId,
+            modelSelection,
+            runtimePolicy,
+            providerSessionId: ProviderSessionId.make(`droid-form-session-${ordinal}`),
+          });
+          const providerThread = yield* runtime.ensureThread({
+            threadId,
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              ordinal,
+              now: yield* DateTime.now,
+            }),
+          );
+          const item = Option.getOrThrow(
+            yield* runtime.events.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.type === "user_input_request",
+              ),
+              Stream.runHead,
+            ),
+          );
+          if (item.type !== "turn_item.updated" || item.turnItem.type !== "user_input_request")
+            return yield* Effect.die("Expected a user input question");
+          assert.deepEqual(item.turnItem.questions, questions);
+          yield* runtime.respondToRuntimeRequest({
+            requestId: item.turnItem.requestId,
+            ...(preparedAnswers === undefined ? {} : { answers: preparedAnswers }),
+          });
+          const terminal = yield* runtime.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+          );
+          assert.equal(Option.getOrThrow(terminal).status, "completed");
+          return {
+            nativeSessionId: providerThread.nativeThreadRef?.nativeId,
+            itemId: item.turnItem.id,
+            nodeId: item.turnItem.nodeId,
+          };
+        }).pipe(Effect.scoped);
+      const first = yield* runElicitation(1);
+      if ("reopenRuntime" in fixture && fixture.reopenRuntime) {
+        const reopened = yield* runElicitation(2);
+        assert.equal(first.nativeSessionId, "droid-session");
+        assert.equal(reopened.nativeSessionId, first.nativeSessionId);
+        assert.notEqual(reopened.itemId, first.itemId);
+        assert.notEqual(reopened.nodeId, first.nodeId);
+      }
     }).pipe(Effect.provide(layerTest));
   });
 
@@ -3896,6 +3921,253 @@ describe("AcpAdapterV2", () => {
         ["ABCDE", true],
         ["ABCDE", false],
       ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    {
+      label: "a brand-new interleaved tool call arrives mid-inline-code token",
+      steps: [
+        answer(undefined, "Check permissions (bootstrap `umask 027` app `0750` & keyring `0"),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "interleaved-cmd-1",
+          title: "ls -la ./config",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "ls -la ./config" },
+        },
+        answer(undefined, "640`, OpenSSH `01-` ordering + `sshd -T`)."),
+      ],
+      expectedAssistants: [
+        "Check permissions (bootstrap `umask 027` app `0750` & keyring `0640`, OpenSSH `01-` ordering + `sshd -T`).",
+      ],
+    },
+    {
+      label: "an already-tracked background tool reports progress and completion mid-answer",
+      steps: [
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "bg-1",
+          title: "sleep 3 && echo done",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "sleep 3 && echo done" },
+        },
+        answer(undefined, "First sentence done."),
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "bg-1",
+          status: "in_progress",
+          rawOutput: { stdout: "." },
+        },
+        answer(undefined, " Second sentence "),
+        {
+          sessionUpdate: "tool_call_content_chunk",
+          toolCallId: "bg-1",
+          content: { type: "content", content: { type: "text", text: "more" } },
+        },
+        answer(undefined, "continues cleanly."),
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "bg-1",
+          status: "completed",
+          rawOutput: { stdout: "done" },
+        },
+        answer(undefined, " Final tail."),
+      ],
+      expectedAssistants: ["First sentence done. Second sentence continues cleanly. Final tail."],
+    },
+    {
+      label: "a preamble with trailing whitespace precedes a sequential tool call and reply",
+      steps: [
+        answer(undefined, "Let me check the config file. "),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "seq-ws",
+          title: "Read config.json",
+          kind: "read",
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "seq-ws",
+          status: "completed",
+        },
+        answer(undefined, "Found the issue."),
+      ],
+      expectedAssistants: ["Let me check the config file. ", "Found the issue."],
+    },
+    {
+      label: "a preamble containing an unpaired ** precedes a sequential tool call and reply",
+      steps: [
+        answer(undefined, "I'll search **/*.ts for usages."),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "seq-glob",
+          title: "Read **/*.ts",
+          kind: "read",
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "seq-glob",
+          status: "completed",
+        },
+        answer(undefined, "Found 3 usages."),
+      ],
+      expectedAssistants: ["I'll search **/*.ts for usages.", "Found 3 usages."],
+    },
+    {
+      label: "a clean preamble precedes a sequential tool call and follow-up reply",
+      steps: [
+        answer(undefined, "Let me check the config file."),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "seq-1",
+          title: "Read config.json",
+          kind: "read",
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "seq-1",
+          status: "completed",
+        },
+        answer(undefined, "The config looks good."),
+      ],
+      expectedAssistants: ["Let me check the config file.", "The config looks good."],
+    },
+    {
+      label: "a terse preamble without punctuation precedes a tool call and fresh reply",
+      steps: [
+        answer(undefined, "Checking"),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "seq-2",
+          title: "Read config.json",
+          kind: "read",
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "seq-2",
+          status: "completed",
+        },
+        answer(undefined, "Found the issue."),
+      ],
+      expectedAssistants: ["Checking", "Found the issue."],
+    },
+    {
+      label: "a terse unnamed preamble precedes a tool call and an identified reply",
+      steps: [
+        answer(undefined, "Checking"),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "seq-3",
+          title: "Read config.json",
+          kind: "read",
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "seq-3",
+          status: "completed",
+        },
+        answer("reply-1", "Found the issue."),
+      ],
+      expectedAssistants: ["Checking", "Found the issue."],
+    },
+    {
+      label: "a terse preamble precedes a tool call and a lowercase reply",
+      steps: [
+        answer(undefined, "Checking"),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "seq-lower",
+          title: "Read config.json",
+          kind: "read",
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "seq-lower",
+          status: "completed",
+        },
+        answer(undefined, "found the issue."),
+      ],
+      expectedAssistants: ["Checking", "found the issue."],
+    },
+    {
+      label: "a preamble without punctuation precedes a tool call and a digit-led reply",
+      steps: [
+        answer(undefined, "Running the tests"),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "seq-digit",
+          title: "Read config.json",
+          kind: "read",
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "seq-digit",
+          status: "completed",
+        },
+        answer(undefined, "2 tests failed."),
+      ],
+      expectedAssistants: ["Running the tests", "2 tests failed."],
+    },
+    {
+      label: "a preamble without punctuation precedes a still-running tool and a reply",
+      steps: [
+        answer(undefined, "Let me start the dev server with `vp run dev`"),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "seq-running",
+          title: "vp run dev",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "vp run dev" },
+        },
+        answer(undefined, "The server is starting in the background."),
+      ],
+      expectedAssistants: [
+        "Let me start the dev server with `vp run dev`",
+        "The server is starting in the background.",
+      ],
+    },
+  ] satisfies ReadonlyArray<{
+    readonly label: string;
+    readonly steps: ReadonlyArray<ScriptedTextStep>;
+    readonly expectedAssistants: ReadonlyArray<string>;
+  }>)("preserves unnamed ACP assistant streams when $label", ({ steps, expectedAssistants }) =>
+    Effect.gen(function* () {
+      const events = yield* runScriptedTextTurn(steps);
+      const latestById = new Map<string, OrchestrationV2TurnItem>();
+      for (const event of events) {
+        if (event.type !== "turn_item.updated") continue;
+        latestById.set(String(event.turnItem.id), event.turnItem);
+      }
+      const ordered = [...latestById.values()].toSorted((a, b) => a.ordinal - b.ordinal);
+      const assistants = ordered.flatMap((item) =>
+        item.type === "assistant_message" ? [item] : [],
+      );
+      assert.deepEqual(
+        assistants.map((item) => item.text),
+        expectedAssistants,
+      );
+      for (const item of assistants) {
+        assert.equal(item.status, "completed");
+      }
+      if (expectedAssistants.length === 2) {
+        const tool = ordered.find(
+          (item) => item.type === "dynamic_tool" || item.type === "command_execution",
+        );
+        assert.isDefined(tool);
+        assert.isBelow(assistants[0]!.ordinal, tool!.ordinal);
+        assert.isBelow(tool!.ordinal, assistants[1]!.ordinal);
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -5373,6 +5645,16 @@ describe("AcpAdapterV2", () => {
         input: { file_path: "/workspace/mockup.png", start_line: 0, end_line: 799 },
         viewedImagePath: "/workspace/mockup.png",
       });
+      assert.deepEqual(readItem("structured-padded-read"), {
+        title: "Read /workspace/report.txt",
+        input: { file_path: "/workspace/report.txt " },
+        viewedImagePath: undefined,
+      });
+      assert.deepEqual(readItem("structured-padded-location-read"), {
+        title: "Read /workspace/report.txt",
+        input: { path: "/workspace/report.txt " },
+        viewedImagePath: undefined,
+      });
       const search = items.find((item) => item.type === "file_search");
       assert.deepEqual(
         search?.type === "file_search" ? { title: search.title, pattern: search.pattern } : null,
@@ -6181,6 +6463,18 @@ describe("AcpAdapterV2", () => {
           cause: "test",
         }),
       );
+      // Clients see the next send launch an agent before the server opens its turn.
+      const gone = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "provider_session.updated"),
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      assert.deepEqual(
+        Array.from(gone, (event) =>
+          event.type === "provider_session.updated" ? event.providerSession.startupPhase : null,
+        ),
+        ["launch"],
+      );
 
       yield* runtime.startTurn(
         makeTurnInput({
@@ -6211,6 +6505,57 @@ describe("AcpAdapterV2", () => {
         ).slice(0, 3),
         ["resume", null, "turn running"],
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("clears the launch step once a replacement session replaces a terminated agent", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const runtimeInputs: AcpAdapterV2RuntimeInput[] = [];
+      const baseMakeRuntime = makeMockRuntime({ childProcessSpawner, mockAgentPath });
+      const instanceId = ProviderInstanceId.make("acp-test-replacement-clears-launch");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (runtimeInput) =>
+            Effect.sync(() => {
+              runtimeInputs.push(runtimeInput);
+            }).pipe(Effect.andThen(baseMakeRuntime(runtimeInput))),
+        },
+        selfInvocation,
+      });
+      const threadId = ThreadId.make("thread-acp-replacement-clears-launch");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-replacement-clears-launch"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const original = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+      yield* runtimeInputs[0]!.onTermination!(
+        new EffectAcpErrors.AcpTransportError({ detail: "Injected termination", cause: "test" }),
+      );
+      assert.equal(runtime.providerSession.startupPhase, "launch");
+
+      yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+        existingProviderThread: { ...original, nativeThreadRef: null },
+        forceNewNativeThread: true,
+      });
+      // The replacement agent is running, so the next send does not show it starting.
+      assert.isUndefined(runtime.providerSession.startupPhase);
     }).pipe(Effect.provide(layerTest)),
   );
 
