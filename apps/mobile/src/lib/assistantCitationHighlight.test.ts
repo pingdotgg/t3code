@@ -32,6 +32,7 @@ describe("highlightAssistantCitation", () => {
       "here. Second",
       "First line ==here.==\n\n==Second== line here.",
     ],
+    ["a whole code span", "Call `clamp` here.", "clamp", "Call ==`clamp`== here."],
     [
       "literal equals signs",
       "If a == b then mark it.",
@@ -50,7 +51,6 @@ describe("highlightAssistantCitation", () => {
   });
 
   it.each([
-    ["inline code", "Call `clamp` here.", "clamp"],
     ["an autolink", "Open https://example.com now.", "example.com"],
     ["an entity", "Tom &amp; Jerry", "Tom & Jerry"],
   ])("leaves %s unmarked", (_, markdown, selected) => {

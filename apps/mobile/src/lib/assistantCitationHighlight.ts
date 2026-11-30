@@ -14,10 +14,15 @@ const INLINE_PARENTS = new Set([
   "tableCell",
 ]);
 
-/** Rendered text, and where a text node's characters sit in the source when they map one to one. */
+/**
+ * Rendered text, and how a mark can reach it: inside a text node whose characters map one to one
+ * onto the source, or around a whole code span.
+ */
 interface Piece {
   readonly text: string;
-  readonly sourceStart?: number;
+  readonly source?:
+    | { readonly kind: "text"; readonly start: number }
+    | { readonly kind: "code"; readonly start: number; readonly end: number };
 }
 
 function rewritable(node: MarkdownNode, parent: MarkdownNode | null, markdown: string) {
@@ -50,10 +55,22 @@ function collectPieces(
     pieces.push({ text: "\n" });
     return;
   }
-  if ("value" in node) {
-    const sourceStart = rewritable(node, parent, markdown);
+  if (node.type === "inlineCode") {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
     pieces.push(
-      sourceStart === undefined ? { text: node.value } : { text: node.value, sourceStart },
+      start === undefined || end === undefined
+        ? { text: node.value }
+        : { text: node.value, source: { kind: "code", start, end } },
+    );
+    return;
+  }
+  if ("value" in node) {
+    const start = rewritable(node, parent, markdown);
+    pieces.push(
+      start === undefined
+        ? { text: node.value }
+        : { text: node.value, source: { kind: "text", start } },
     );
     return;
   }
@@ -67,8 +84,8 @@ function collectPieces(
 
 /**
  * Wraps the cited passage of an assistant reply in `==` highlight marks for the markdown renderer.
- * Only text that maps one to one onto the source is marked, so links, code and escapes stay intact;
- * returns null when none of the passage can be marked.
+ * Text is marked only where it maps one to one onto the source and a code span only as a whole, so
+ * link destinations, code and escapes stay intact; returns null when none of the passage can be marked.
  */
 export function highlightAssistantCitation(
   markdown: string,
@@ -101,18 +118,19 @@ export function highlightAssistantCitation(
   let pieceStart = 0;
   for (const piece of pieces) {
     const pieceEnd = pieceStart + piece.text.length;
-    if (piece.sourceStart !== undefined) {
-      const from = Math.max(rawStart, pieceStart) - pieceStart;
-      const to = Math.min(rawEnd, pieceEnd) - pieceStart;
-      const marked = from < to ? markedRange(piece.text, from, to) : null;
+    const from = Math.max(rawStart, pieceStart) - pieceStart;
+    const to = Math.min(rawEnd, pieceEnd) - pieceStart;
+    const marked = from < to ? markedRange(piece.text, from, to) : null;
+    if (piece.source?.kind === "code" && marked) {
+      const { start, end } = piece.source;
+      edits.push({ start, end, content: `==${markdown.slice(start, end)}==` });
+    } else if (piece.source?.kind === "text" && (marked || piece.text.includes("=="))) {
       // Literal `==` would also become a mark once highlighting is on, so it is escaped.
-      if (marked || piece.text.includes("==")) {
-        edits.push({
-          start: piece.sourceStart,
-          end: piece.sourceStart + piece.text.length,
-          content: rewriteText(piece.text, marked),
-        });
-      }
+      edits.push({
+        start: piece.source.start,
+        end: piece.source.start + piece.text.length,
+        content: rewriteText(piece.text, marked),
+      });
     }
     pieceStart = pieceEnd;
   }
