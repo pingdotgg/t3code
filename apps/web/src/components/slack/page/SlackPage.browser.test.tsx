@@ -609,6 +609,34 @@ it("gives another pending tab its own deadline and surfaces a Slack error after 
   await expect.element(screen.getByText("Slack is busy. Try again in 12 seconds.")).toBeVisible();
 });
 
+it("gives each new search its own 30-second deadline", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  using _timers = fakeTimers();
+  const busyView = screen.getByText("Slack is busy. Try again in a moment.");
+  const searchFor = async (text: string) => {
+    await userEvent.fill(searchBox(screen), text);
+    await userEvent.keyboard("{Enter}");
+  };
+
+  await searchFor("alpha");
+  await act(() => vi.advanceTimersByTime(30_000));
+  await expect.element(busyView).toBeVisible();
+
+  await searchFor("beta");
+  expect(skeletons(screen)).toBe(12);
+  await expect.element(busyView).not.toBeInTheDocument();
+
+  await act(() => vi.advanceTimersByTime(20_000));
+  await searchFor("gamma");
+  await act(() => vi.advanceTimersByTime(29_999));
+  expect(skeletons(screen)).toBe(12);
+  await expect.element(busyView).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTime(1));
+  await expect.element(busyView).toBeVisible();
+  expect(state.searchReads).toEqual(["alpha", "beta", "gamma"]);
+});
+
 it("marks a stale list as possibly out of date", async () => {
   const { registry } = setup();
   state.lists.dms = list("dms", dmRows, true);

@@ -211,6 +211,7 @@ export function SlackPage() {
               searchResults={
                 search.q === undefined ? null : (
                   <SlackPageSearchResults
+                    key={search.q}
                     environmentId={environmentId}
                     query={search.q}
                     selectedConversationKey={selectedKey}

@@ -564,13 +564,12 @@ describe("SlackReads.listConversations cache", () => {
           yield* reads.setIdentity(to);
           yield* Deferred.succeed(release, undefined);
           const result = yield* Fiber.join(pending);
-          expect(result._tag === "Success" ? result.success.rows : undefined).toMatchObject([
-            {
-              key: "DADA@20.000000",
-              preview: "Lunch @me?",
-              conversation: from.teamId === undefined ? { id: "DADA" } : { teamId: team },
-            },
-          ]);
+          const delivered = result._tag === "Success" ? result.success.rows : [];
+          expect(delivered).toMatchObject([{ key: "DADA@20.000000", preview: "Lunch @me?" }]);
+          expect(delivered.map((row) => row.conversation.teamId)).toEqual([from.teamId]);
+          const next = yield* reads.listConversations({ tab: "dms" });
+          expect(next.rows.map((row) => row.conversation.teamId)).toEqual([to.teamId]);
+          expect(argsOf("slack_search")).toHaveLength(1);
           return;
         }
         const queued = yield* reads
