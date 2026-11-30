@@ -23,6 +23,15 @@ import {
   kinClientContactLine,
   kinClientPageKeys,
   kinClientPageView,
+  kinClientNextList,
+  kinClientOwes,
+  kinClientCloseDetail,
+  kinClientsSearchLabel,
+  KIN_CLIENT_PAGE,
+  kinProjectsChip,
+  kinProjectsQuery,
+  kinProjectsSameFilter,
+  KIN_PROJECTS_DEFAULT_FILTER,
   kinClientsChosenAtom,
   kinClientsChosenKey,
   kinClientRow,
@@ -38,6 +47,11 @@ import {
   KIN_CLIENTS_DEFAULT_FILTER,
   kinLastContactLine,
   kinProjectPageView,
+  kinProjectPeopleFold,
+  kinProjectsEnd,
+  kinFormDayText,
+  kinProjectsGroupCount,
+  kinProjectTasks,
   kinProjectsByClient,
   kinTaskProjectsAllowed,
   kinTouchAt,
@@ -192,6 +206,30 @@ describe("kinClientRow", () => {
     ]);
   });
 
+  it("leads with one urgent fact: red for overdue money, amber past a month without contact", () => {
+    const owing = {
+      ...row,
+      owed: [{ currency: "INR", minor: 24_800_000 }],
+      owedOverdue: [{ currency: "INR", minor: 9_600_000 }],
+      oldestOverdueDays: 18,
+    };
+    const red = kinClientRow(owing, names, now);
+    expect(red.tone).toBe("bad");
+    expect(red.line).toMatch(/96,000 overdue · 18 days$/);
+    const quiet = kinClientRow(
+      { ...row, lastContactAt: new Date(now.getTime() - 34 * 86_400_000).toISOString() },
+      names,
+      now,
+    );
+    expect([quiet.tone, quiet.line.endsWith("Last contact 34 days ago")]).toEqual(["warn", true]);
+    expect(kinClientRow(row, names, now).tone).toBeNull();
+    // The search box says how many it covers, in the company's own word for clients.
+    expect(kinClientsSearchLabel("Search clients", "", 150)).toBe("Search 150 clients");
+    expect(kinClientsSearchLabel("Search patients", "", 150)).toBe("Search 150 patients");
+    expect(kinClientsSearchLabel("Search clients", "har", 150)).toBe("Search clients");
+    expect(kinClientsSearchLabel("Search clients", "", null)).toBe("Search clients");
+  });
+
   it("names the next step it has, late or not, and never says there is none", () => {
     const next = {
       key: KinRecordKey.make("W-4"),
@@ -203,6 +241,7 @@ describe("kinClientRow", () => {
     expect(kinClientRow({ ...prospect, next }, named, now)).toMatchObject({
       next: "Late: Send the plan",
       noNext: false,
+      nextLate: true,
     });
   });
 });
@@ -337,6 +376,19 @@ describe("kinClientsChosenAtom", () => {
   });
 });
 
+describe("the projects list", () => {
+  it("narrows to one client when that client's page opens it, and the chip clears it", () => {
+    const orgId = KinOrgId.make("org");
+    const acme = { key: KinRecordKey.make("C-4"), title: "Acme Freight" };
+    const narrowed = { ...KIN_PROJECTS_DEFAULT_FILTER, party: acme };
+    expect(kinProjectsQuery(orgId, narrowed)).toEqual({ orgId, state: "open", party: "C-4" });
+    expect(kinProjectsChip(narrowed)).toBe("Acme Freight");
+    expect(kinProjectsChip({ ...narrowed, view: "done" })).toBe("Done · Acme Freight");
+    expect(kinProjectsChip(KIN_PROJECTS_DEFAULT_FILTER)).toBeNull();
+    expect(kinProjectsSameFilter(narrowed, KIN_PROJECTS_DEFAULT_FILTER)).toBe(false);
+  });
+});
+
 describe("kinClientPageView", () => {
   const now = new Date("2026-11-20T10:00:00.000Z");
   const zoya = KinPersonId.make("zoya");
@@ -400,6 +452,65 @@ describe("kinClientPageView", () => {
     });
   });
 
+  it("folds a client's contacts and projects past ten into one counted row", () => {
+    const contact = (n: number) => ({
+      key: `CT-${n}`,
+      rev: 1,
+      name: `Contact ${n}`,
+      role: null,
+      email: null,
+      phone: null,
+      emails: [],
+      phones: [],
+      notes: "",
+      active: true,
+    });
+    const project = (n: number) => ({
+      key: `P-${n}`,
+      name: `Project ${n}`,
+      party: null,
+      owner: { _tag: "person", personId: zoya },
+      state: "open",
+      targetAt: null,
+      targetAllDay: false,
+      health: null,
+      open: 0,
+      late: 0,
+      sensitive: false,
+      sensitiveInherited: false,
+    });
+    const capped = {
+      ...page({}),
+      contacts: Array.from({ length: 100 }, (_, n) => contact(n + 1)),
+      contactsTotal: 240,
+      projects: Array.from({ length: 100 }, (_, n) => project(n + 1)),
+      projectsTotal: 130,
+    } as unknown as KinPartyPage;
+    const view = kinClientPageView(capped, names, now, true);
+    expect(view.contacts).toHaveLength(100);
+    expect(view.contactsMore).toEqual({ label: "All 240 contacts", shown: 10, list: true });
+    expect(view.projects.map((one) => one.key)).toEqual(
+      Array.from({ length: 10 }, (_, n) => `P-${n + 1}`),
+    );
+    expect(view.projectsMore).toBe("All 130 projects");
+    // Every contact came, so they unfold here, where each can still be edited.
+    const eleven = {
+      ...capped,
+      contactsTotal: undefined,
+      contacts: capped.contacts.slice(0, 11),
+      projectsTotal: undefined,
+      projects: capped.projects.slice(0, 11),
+    } as unknown as KinPartyPage;
+    expect(kinClientPageView(eleven, names, now, true)).toMatchObject({
+      contactsMore: { label: "All 11 contacts", shown: 10, list: false },
+      projectsMore: "All 11 projects",
+    });
+    expect(kinClientPageView(page({}), names, now, true)).toMatchObject({
+      contactsMore: null,
+      projectsMore: null,
+    });
+  });
+
   it("opens with the soonest thing owed, and a vendor has no Next step row", () => {
     const next = {
       key: KinRecordKey.make("W-38"),
@@ -410,7 +521,9 @@ describe("kinClientPageView", () => {
     };
     const step = kinClientPageView(page({ next }), names, now, true).nextStep?.next;
     expect(step).toMatchObject({ title: "Send the revised proposal", late: true });
-    expect(step?.line).toMatch(/^Was due .+ · W-38$/);
+    // No task codes: the line says when, and who has it.
+    expect(step?.line).toMatch(/^Was due \S+ \S+ \S+$/);
+    expect(step?.line).not.toContain("W-38");
     expect(kinClientPageView(page({ kind: "vendor" }), names, now, true).nextStep).toBeNull();
   });
 
@@ -460,6 +573,132 @@ describe("kinClientPageView", () => {
     ]);
     expect(view.contract).toEqual({ text: "Renews 1 Mar · notice by 31 Dec", soon: false });
     expect(kinClientPageView(page({}), names, now, true).contract).toBeNull();
+  });
+
+  it("opens short: one Next list of both sides, late, today, waiting on them, then by date", () => {
+    const task = (
+      key: string,
+      side: "ours" | "theirs",
+      dueAt: string | null,
+      extra: object = {},
+    ) => ({
+      recordId: `r-${key}`,
+      orgId: "org",
+      key,
+      title: `Invented ${key}`,
+      state: "open",
+      waitingOn: null,
+      owner: { _tag: "person", personId: zoya },
+      category: "task",
+      side,
+      dueAt,
+      dueAllDay: true,
+      late: false,
+      confirmed: true,
+      sensitive: false,
+      working: false,
+      pullRequest: null,
+      rev: 1,
+      createdAt: "2026-11-10T10:00:00.000Z",
+      updatedAt: "2026-11-10T10:00:00.000Z",
+      closedAt: null,
+      ...extra,
+    });
+    const both = {
+      ...page({}),
+      weOwe: {
+        records: [
+          task("W-1", "ours", "2026-12-04T23:59:59.000Z"),
+          task("W-2", "ours", "2026-11-20T23:59:59.000Z"),
+          task("W-3", "ours", "2026-11-18T23:59:59.000Z", { late: true }),
+          task("W-4", "ours", null),
+          task("W-5", "ours", "2026-11-25T23:59:59.000Z"),
+        ],
+        total: 14,
+      },
+      theyOwe: {
+        records: [
+          task("W-6", "theirs", null, { createdAt: "2026-11-16T10:00:00.000Z" }),
+          task("W-7", "theirs", null, { createdAt: "2026-11-11T10:00:00.000Z" }),
+        ],
+        total: 6,
+      },
+    } as unknown as KinPartyPage;
+    const next = kinClientNextList(both, names, now);
+    expect(next.rows.map((row) => row.key)).toEqual(["W-3", "W-2", "W-7", "W-6", "W-5"]);
+    expect(next.more).toBe("All 20 open tasks");
+    // What waits on them says so where a holder would be, and how long ago it was asked.
+    expect(next.rows[2]).toMatchObject({
+      theirs: true,
+      holder: "Waiting on them",
+      detail: "asked 9 days ago",
+    });
+    expect(next.rows[0]).toMatchObject({ theirs: false, holder: "Zoya" });
+    // Everything shows when it fits, with no "All" row.
+    expect(kinClientNextList(page({}), names, now)).toEqual({ rows: [], total: 0, more: null });
+  });
+
+  it("says what a client owes from its own figures, and nothing where Money isn't seen", () => {
+    const owing = {
+      kind: "client" as const,
+      owed: [{ currency: "INR", minor: 24_800_000 }],
+      owedOverdue: [{ currency: "INR", minor: 9_600_000 }],
+      oldestOverdueDays: 18,
+    };
+    const owes = kinClientOwes(owing, true);
+    expect(owes?.line).toMatch(/^Owes .*2,48,000/);
+    expect(owes?.overdue).toMatch(/96,000 overdue by 18 days$/);
+    expect(kinClientOwes({ kind: "client" }, true)).toEqual({
+      line: "Nothing owed",
+      overdue: null,
+    });
+    expect(kinClientOwes(owing, false)).toBeNull();
+    expect(kinClientOwes({ ...owing, kind: "vendor" }, true)).toBeNull();
+    // Closing says what stays where; money only to whoever sees it.
+    expect(kinClientCloseDetail(owes, owing, 20)).toMatch(
+      /^It still owes .*2,48,000, of which .*96,000 is overdue; that stays in Money\. Its 20 open tasks stay in Tasks\. You can reopen it from More\.$/,
+    );
+    expect(kinClientCloseDetail(null, owing, 1)).toBe(
+      "Its 1 open task stays in Tasks. You can reopen it from More.",
+    );
+  });
+
+  it("counts contacts in one line, and shows fewer projects on the phone", () => {
+    expect(KIN_CLIENT_PAGE.contactsSummary(["Kavya Menon", "Asha Rao"], 12)).toBe(
+      "12 · Kavya Menon, Asha Rao and 10 more",
+    );
+    expect(KIN_CLIENT_PAGE.contactsSummary(["Kavya Menon", "Asha Rao"], 2)).toBe(
+      "2 · Kavya Menon and Asha Rao",
+    );
+    expect(KIN_CLIENT_PAGE.contactsSummary(["Kavya Menon"], 1)).toBe("Kavya Menon");
+    expect(KIN_CLIENT_PAGE.lastContactSummary("Last contact 21 Nov, 9 days ago: Call")).toBe(
+      "21 Nov, 9 days ago: Call",
+    );
+    // Past its last few, the row counts the whole log.
+    expect(KIN_CLIENT_PAGE.lastContactSummary("Last contact 21 Nov, 9 days ago: Call", 50)).toBe(
+      "21 Nov, 9 days ago: Call · 50 logged",
+    );
+    const project = (n: number) => ({
+      key: `P-${n}`,
+      name: `Project ${n}`,
+      party: null,
+      owner: { _tag: "person", personId: zoya },
+      state: "open",
+      targetAt: null,
+      targetAllDay: false,
+      health: null,
+      open: 0,
+      late: 0,
+      sensitive: false,
+      sensitiveInherited: false,
+    });
+    const nine = {
+      ...page({}),
+      projects: Array.from({ length: 9 }, (_, n) => project(n + 1)),
+    } as unknown as KinPartyPage;
+    const phone = kinClientPageView(nine, names, now, true, null, null, 3);
+    expect(phone.projects).toHaveLength(3);
+    expect(phone.projectsMore).toBe("All 9 projects");
   });
 
   it("says who adds its contacts to a reader who can't", () => {
@@ -700,14 +939,14 @@ describe("kinShortFormFold", () => {
   it("asks the few first and folds the rest, in order, showing what the form opened holding", () => {
     expect(kinShortFormFold("task")).toEqual({
       first: ["title", "owner", "due"],
-      more: ["repeat", "client", "project", "notes"],
-      moreLine: "Repeats, client, project and notes",
+      more: ["repeat", "with", "client", "project", "notes"],
+      moreLine: "Repeats, with, client, project and notes",
     });
     // Opened from a client's page: the client it holds stays in sight; with no projects, none.
     expect(kinShortFormFold("task", { held: ["client"], absent: ["project"] })).toEqual({
       first: ["title", "owner", "due", "client"],
-      more: ["repeat", "notes"],
-      moreLine: "Repeats and notes",
+      more: ["repeat", "with", "notes"],
+      moreLine: "Repeats, with and notes",
     });
     // A teammate's prospect: no kind to pick and no owner's fields.
     expect(
@@ -844,6 +1083,19 @@ describe("kinProjectPageView", () => {
     ).toEqual(["Nothing is late."]);
   });
 
+  it("shows the five longest waiting, and past them how many there are in all", () => {
+    const rows = Array.from({ length: 50 }, (_, n) => ({
+      record: { ...waiting, key: `W-${n + 1}` },
+      on: null,
+      since: "2026-11-17T09:00:00.000Z",
+    }));
+    const capped = { ...page(rows), counts: { ...page(rows).counts, waiting: 52 } };
+    const view = kinProjectPageView(capped, names, now);
+    expect(view.blocked.map((row) => row.key)).toEqual(["W-1", "W-2", "W-3", "W-4", "W-5"]);
+    expect(view.blockedMore).toBe("All 52 waiting");
+    expect(kinProjectPageView(page(rows.slice(0, 5)), names, now).blockedMore).toBeNull();
+  });
+
   it("leaves the money and overdue invoices off the page with Invoices and quotes off", () => {
     const base = page([]);
     const billed: KinProjectPage = {
@@ -875,10 +1127,109 @@ describe("kinProjectPageView", () => {
     expect(hidden.why).not.toContain("1 invoice for this project is overdue.");
   });
 
+  it("opens on done of the counted tasks, the next milestone and money as one row", () => {
+    const base = page([]);
+    const milestone = (key: string, state: "open" | "done", done: number) => ({
+      recordId: KinRecordId.make(`rec-${key}`),
+      key: KinRecordKey.make(key),
+      title: `Invented ${key}`,
+      state,
+      dueAt: null,
+      dueAllDay: true,
+      total: 10,
+      done,
+      late: false,
+      atRisk: false,
+      rev: 1,
+    });
+    const full: KinProjectPage = {
+      ...base,
+      counts: { open: 20, doing: 8, waiting: 5, done: 25, dropped: 2, late: 0 },
+      milestones: [milestone("M-1", "done", 10), milestone("M-2", "open", 4)],
+      money: {
+        quoted: [{ minor: 106200000, currency: "INR" }],
+        invoiced: [{ minor: 31860000, currency: "INR" }],
+        received: [{ minor: 31860000, currency: "INR" }],
+        unpaid: [{ minor: 0, currency: "INR" }],
+      },
+    };
+    const view = kinProjectPageView(full, names, now);
+    // Dropped tasks are neither done nor still to do, so the count leaves them out.
+    expect(view.progress?.line).toBe("25 of 58 done");
+    expect(view.openTasks).toBe(33);
+    expect(view.closedTasks).toEqual({
+      label: "27 done and dropped",
+      detail: "25 done · 2 dropped",
+    });
+    expect(view.nextMilestone?.key).toBe("M-2");
+    expect(view.milestones.map((one) => one.next)).toEqual([false, true]);
+    expect(view.money.map((line) => line.label)).toEqual(["Value", "Invoiced", "Received"]);
+    expect(view.moneyLine).toEqual({ text: "₹10,62,000 value · nothing owed now", owed: false });
+    const owing = kinProjectPageView(
+      {
+        ...full,
+        money: { ...full.money!, unpaid: [{ minor: 962500, currency: "EUR" }] },
+      },
+      names,
+      now,
+    );
+    expect(owing.moneyLine).toEqual({ text: "Client owes €9,625", owed: true });
+    expect(owing.money.at(-1)).toEqual({ label: "Client owes", value: "€9,625" });
+    expect(kinProjectPageView(base, names, now).closedTasks).toBeNull();
+    expect(
+      kinProjectPageView({ ...base, counts: { ...base.counts, open: 0 } }, names, now).progress,
+    ).toBeNull();
+  });
+
+  it("shows a few open tasks and people, then one row that says how many more", () => {
+    const records = ["W-1", "W-2", "W-3", "W-4"];
+    expect(kinProjectTasks({ records, total: 33 }, 30)).toEqual({
+      records,
+      open: 33,
+      all: "All 33 open tasks",
+    });
+    expect(kinProjectTasks({ records, total: 4 }, 4).all).toBeNull();
+    // Before the read lands, the page's own count titles the section and no row promises more.
+    expect(kinProjectTasks(null, 33)).toEqual({ records: [], open: 33, all: null });
+    const people = Array.from({ length: 25 }, (_, n) => n);
+    expect(kinProjectPeopleFold(people, 8, false)).toEqual({
+      rows: people.slice(0, 8),
+      toggle: "Show 17 more people",
+    });
+    expect(kinProjectPeopleFold(people, 8, true)).toEqual({ rows: people, toggle: "Show fewer" });
+    expect(kinProjectPeopleFold(people.slice(0, 8), 8, false).toggle).toBeNull();
+  });
+
   it("offers nothing new under a project opened by its link while Clients is off", () => {
     const clientsOff = { rev: 3, sections: [{ id: "clients", on: false }] };
     expect(kinProjectPageView(page([]), names, now).adds).toBe(true);
     expect(kinProjectPageView(page([]), names, now, clientsOff).adds).toBe(false);
+  });
+});
+
+describe("the projects list's end", () => {
+  it("counts a client's projects and marks the end only once the whole list has come", () => {
+    const group = (rows: number) => ({
+      id: "client:C-1",
+      title: "Invented Clinics",
+      party: null,
+      rows: Array.from({ length: rows }) as never,
+    });
+    expect(kinProjectsGroupCount(group(3), false)).toBe(3);
+    expect(kinProjectsGroupCount(group(1), false)).toBeNull();
+    expect(kinProjectsGroupCount(group(3), true)).toBeNull();
+    expect(kinProjectsEnd({ view: "open", text: "" }, 14, false)).toBe(
+      "14 open projects. That's everything.",
+    );
+    expect(kinProjectsEnd({ view: "done", text: "" }, 1, false)).toBe(
+      "1 done project. That's everything.",
+    );
+    expect(kinProjectsEnd({ view: "open", text: "" }, 50, true)).toBeNull();
+    expect(kinProjectsEnd({ view: "open", text: "" }, 0, false)).toBeNull();
+  });
+
+  it("writes a form's day in words, the same wherever the reader is", () => {
+    expect(kinFormDayText("2026-12-01")).toBe("Dec 1, 2026");
   });
 });
 

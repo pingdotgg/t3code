@@ -3,6 +3,7 @@ import {
   KIN_RECORD_CHANGES_CAP,
   KinChatError,
   type KinOrgId,
+  type KinRecordKey,
   type KinRecord,
   type KinRecordCan,
   type KinRecordDetail,
@@ -779,6 +780,35 @@ const found = Effect.fn("KinWork.found")(function* (
 
 export { found };
 /** With a coding agent's connection, also only an entry its key reaches; any other is unknown. */
+/** The most of a task's history one sheet reads, past which older changes go uncounted. */
+const KIN_TASK_HISTORY_READ_MAX = 1_000;
+
+/** The newest page of a sheet's changes, before `beforeSeq` when given, and how many precede it. */
+const changesPageOf = <A extends Pick<KinRecordDetail, "changes">>(
+  read: A,
+  beforeSeq: number | undefined,
+): A & Pick<KinRecordDetail, "olderChanges"> => {
+  const before =
+    beforeSeq === undefined ? read.changes : read.changes.filter((one) => one.seq < beforeSeq);
+  const changes = before.slice(0, KIN_RECORD_CHANGES_CAP);
+  const older = before.length - changes.length;
+  return { ...read, changes, ...(older === 0 ? {} : { olderChanges: older }) };
+};
+
+/** The page of an entry's changes before `beforeSeq`, as its sheet shows them to this person. */
+export const changesPage = Effect.fn("KinWork.changesPage")(function* (
+  people: ReadonlyArray<PersonIdentity>,
+  input: { readonly orgId: KinOrgId; readonly key: KinRecordKey; readonly beforeSeq: number },
+) {
+  const sheet = yield* getAs(
+    yield* viewerOf(people, input.orgId),
+    { orgId: input.orgId, key: input.key },
+    undefined,
+    input.beforeSeq,
+  );
+  return { changes: sheet.changes, older: sheet.olderChanges ?? 0 };
+});
+
 export const get = Effect.fn("KinWork.get")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinWorkGetInput,
@@ -818,6 +848,8 @@ const getAs = Effect.fn("KinWork.getAs")(function* (
   viewer: Viewer,
   input: KinWorkGetInput,
   connection?: CodingAgentConnection,
+  /** Only its changes before this one, for the next page of its history. */
+  changesBeforeSeq?: number,
 ) {
   const records = yield* KinRecords;
   const seq = viewer.teammate
@@ -838,13 +870,21 @@ const getAs = Effect.fn("KinWork.getAs")(function* (
         ? "withoutNotes"
         : "team"
       : undefined;
-  const shown = yield* shownTo(
+  // A task's sheet reads its whole history as this viewer may see it, then sends one page and how
+  // many came before it: a count off the raw rows would differ from what a teammate is shown.
+  const task = row.registerId === "work";
+  const read = yield* shownTo(
     viewer,
-    yield* records.detail(row, KIN_RECORD_CHANGES_CAP, projectHistory),
+    yield* records.detail(
+      row,
+      task ? KIN_TASK_HISTORY_READ_MAX : KIN_RECORD_CHANGES_CAP,
+      projectHistory,
+    ),
     row,
     input,
     seq,
   );
+  const shown = task ? changesPageOf(read, changesBeforeSeq) : read;
   const { milestone, tasks } = yield* milestoneLinks(
     row,
     viewer.teammate ? viewerOfPeople([viewer.person.personId]) : KIN_OWNER_LEVEL,

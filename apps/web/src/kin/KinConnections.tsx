@@ -1,46 +1,53 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
+import { KIN_BANK_SENDERS as BANK } from "@t3tools/client-runtime/kin/kinBankSenders";
+import { KIN_BILL_SENDERS as BILLS } from "@t3tools/client-runtime/kin/kinBillSenders";
 import {
   KIN_CONNECTIONS_COPY as COPY,
+  KIN_CONNECTIONS_LIST as LIST,
   KIN_MAIL_COPY as MAIL,
-  KIN_MY_MAILBOX_COPY as MINE,
-  KIN_MAIL_PERMISSIONS,
   createKinConnectionActions,
   KIN_OWNER_CLIENT_SETUP,
   kinAddableServices,
+  kinCompanyMail,
   kinConnectionDraft,
   kinConnectionDraftTyped,
   kinConnectionProvider,
   kinConnectionStatus,
+  kinHeldSince,
   kinIsMailConnection,
   kinIsOwnerClientService,
-  kinMailModes,
-  kinMailPermission,
+  kinMailNeedingSignIn,
   kinServiceNote,
+  kinServicesToAdd,
+  kinWaitingCount,
   type KinConnectionDraft,
   type KinConnectionStatus,
-  type KinMailPermission,
 } from "@t3tools/client-runtime/kin/kinConnections";
-import { KIN_MAIL_RULES as RULES } from "@t3tools/client-runtime/kin/kinMailRules";
+import {
+  KIN_MAIL_RULES as RULES,
+  KIN_MAIL_RULES_IDLE,
+  kinMailRulesRead,
+} from "@t3tools/client-runtime/kin/kinMailRules";
+import { kinFold } from "@t3tools/client-runtime/kin/kinFold";
+import { formatKinTime } from "@t3tools/client-runtime/kin/kinScreenState";
 import { KIN_SETTINGS_COPY } from "@t3tools/client-runtime/kin/kinSettingsSpread";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   KinConnection,
-  KinConnectionDetail,
   KinConnectionId,
   KinConnectionService,
   KinConnectionsView,
-  KinConnectionToolMode,
   KinOrgId,
 } from "@t3tools/contracts";
 import { useLocation } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { PlusIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 
 import { useSearchableSetting } from "../components/settings/settingsSearch";
-import { Alert, AlertDescription } from "../components/ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -61,7 +68,7 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { useAtomCommand } from "../state/use-atom-command";
-import { KinConnectionPage, type KinMailDiffers } from "./KinConnectionPage";
+import { KinConnectionPage } from "./KinConnectionPage";
 import { OwnerClientSetup, openSignInWindow, SignInWaiting } from "./KinConnectionSignIn";
 import { KinGitHubConnect, KinGitHubPage } from "./KinGitHubConnect";
 import { KinMyMailbox, KinPeopleMailboxes } from "./KinMyMailbox";
@@ -72,8 +79,9 @@ import { KinPicturesConnect } from "./KinPicturesConnect";
 import { KinVisualHosts } from "./KinVisualHosts";
 import { kinClient } from "./kinClient";
 import { kinSettingsAtIn, kinSettingsFindIn } from "./kinSettingsAddress";
-import { KinMailRulePage, useKinMailRulesLanding } from "./settings/KinMailRules";
-import { KinSettingsChoice, useKinSettingsSave } from "./settings/KinSettingsControls";
+import { KinBankSendersSection } from "./settings/KinBankSendersSection";
+import { KinBillSendersSection } from "./settings/KinBillSendersSection";
+import { KinMailRulePage, KinMailRulesBlock } from "./settings/KinMailRules";
 import {
   KinSettingsEmpty,
   KinSettingsLoadFailed,
@@ -81,22 +89,34 @@ import {
   KinSettingsPage,
   KinSettingsRow,
   KinSettingsSection,
+  KinSettingsShowAll,
   KinSettingsStatus,
 } from "./settings/KinSettingsLayout";
 import { KinSettingsSubpage } from "./settings/KinSettingsSubpage";
-import { useKinHost } from "./useKinHost";
+import { useKinHost, useKinHostAt } from "./useKinHost";
+import { useKinBankSenders, useKinBillSenders } from "./useKinMoney";
 
 type Target = { readonly environmentId: EnvironmentId; readonly orgId: KinOrgId };
 /** The drill-in that replaces the list: one connection's page, or GitHub's. */
 type Open =
-  | { readonly kind: "connection"; readonly id: string }
+  | {
+      readonly kind: "connection";
+      readonly id: string;
+      /** Opened from the Needs attention notice: its sign-in confirmation opens with the page. */
+      readonly signIn?: boolean;
+    }
   | { readonly kind: "github" }
+  | { readonly kind: "mailRules" }
+  | { readonly kind: "bank" }
+  | { readonly kind: "bills" }
   | {
       readonly kind: "rule";
       readonly id: string;
       readonly ruleId: string;
       /** Opened from the mailbox's Removed group. */
       readonly removed: boolean;
+      /** Opened from every mailbox's rules, so Back returns there. */
+      readonly fromAll: boolean;
     }
   /** Back on the list, so a search that landed on one mailbox's rules doesn't open it again. */
   | { readonly kind: "list" };
@@ -121,73 +141,20 @@ export function KinConnectionsSettings() {
 
 function Connections(props: Target) {
   const { environmentId, orgId } = props;
-  const listAtom = kinClient.connections({ environmentId, input: { orgId } });
-  const result = useAtomValue(listAtom);
+  const result = useAtomValue(kinClient.connections({ environmentId, input: { orgId } }));
+  // A failed re-read keeps the last list; its time says how old it is.
   const view = Option.getOrNull(AsyncResult.value(result));
-  const accounts = (view?.connections ?? []).filter(kinIsMailConnection);
+  const host = useKinHostAt(environmentId);
+  // Stale only when the host is known and not answering: a host this page can't place says nothing.
+  const answering = !(host._tag === "host" && !host.connected) && !AsyncResult.isFailure(result);
+  const heldAt = kinHeldSince(result);
   return (
-    <EachDetail
-      environmentId={environmentId}
-      orgId={orgId}
-      ids={accounts.map((account) => account.connectionId)}
-      got={[]}
-    >
-      {(details) => (
-        <ConnectionsBody
-          {...props}
-          view={view}
-          failed={AsyncResult.isFailure(result)}
-          details={details}
-        />
-      )}
-    </EachDetail>
-  );
-}
-
-/**
- * Reads every mail account's tools, one hook per account, so the three rows said once can count
- * them. Each level reads one account and hands the rest down.
- */
-function EachDetail(props: {
-  readonly environmentId: EnvironmentId;
-  readonly orgId: KinOrgId;
-  readonly ids: ReadonlyArray<KinConnectionId>;
-  readonly got: ReadonlyArray<KinConnectionDetail | null>;
-  readonly children: (details: ReadonlyArray<KinConnectionDetail | null>) => ReactNode;
-}) {
-  const [first, ...rest] = props.ids;
-  return first === undefined ? (
-    props.children(props.got)
-  ) : (
-    <OneDetail {...props} id={first} rest={rest} />
-  );
-}
-
-function OneDetail(
-  props: Parameters<typeof EachDetail>[0] & {
-    readonly id: KinConnectionId;
-    readonly rest: ReadonlyArray<KinConnectionId>;
-  },
-) {
-  const detail = Option.getOrNull(
-    AsyncResult.value(
-      useAtomValue(
-        kinClient.connection({
-          environmentId: props.environmentId,
-          input: { orgId: props.orgId, connectionId: props.id },
-        }),
-      ),
-    ),
-  );
-  return (
-    <EachDetail
-      environmentId={props.environmentId}
-      orgId={props.orgId}
-      ids={props.rest}
-      got={[...props.got, detail]}
-    >
-      {props.children}
-    </EachDetail>
+    <ConnectionsBody
+      {...props}
+      view={view}
+      failed={AsyncResult.isFailure(result)}
+      staleSince={view === null || answering || heldAt === null ? null : heldAt}
+    />
   );
 }
 
@@ -210,22 +177,32 @@ function ConnectionsBody(
   props: Target & {
     readonly view: KinConnectionsView | null;
     readonly failed: boolean;
-    readonly details: ReadonlyArray<KinConnectionDetail | null>;
+    /** When Kin's computer last answered, while it isn't answering now. */
+    readonly staleSince: number | null;
   },
 ) {
   const searchableSetting = useSearchableSetting();
-  const { environmentId, orgId, view, details } = props;
+  const { environmentId, orgId, view } = props;
+  const stale = props.staleSince !== null;
   const reload = useAtomRefresh(kinClient.connections({ environmentId, input: { orgId } }));
   // A link into Settings can name the connection to open at, as a done suggestion does.
   const named = useLocation({ select: (location) => kinSettingsFindIn(location.searchStr) });
-  const [open, setOpen] = useState<Open | null>(
-    named === "" ? null : { kind: "connection", id: named },
-  );
-  // A search for mail rules opens the company mailbox they live under. As the address said on
+  // A settings search for mail rules or a sender list opens that list. As the address said on
   // arrival: the landing takes `at` away at the first scroll or click.
   const searched = useLocation({ select: (location) => kinSettingsAtIn(location.searchStr) });
-  const [findingRules] = useState(searched === "kin-mail-rules");
+  const [open, setOpen] = useState<Open | null>(() =>
+    named !== ""
+      ? { kind: "connection", id: named }
+      : searched === "kin-mail-rules"
+        ? { kind: "mailRules" }
+        : searched === "kin-bank-senders"
+          ? { kind: "bank" }
+          : searched === "kin-bill-senders"
+            ? { kind: "bills" }
+            : null,
+  );
   const [adding, setAdding] = useState<Adding | null>(null);
+  const [allMail, setAllMail] = useState(false);
   const add = useAtomCommand(kinClient.connectionAdd, { reportFailure: false });
   const remove = useAtomCommand(kinClient.connectionRemove, { reportFailure: false });
   const signInStart = useAtomCommand(kinClient.connectionSignInStart, { reportFailure: false });
@@ -233,8 +210,6 @@ function ConnectionsBody(
   const setSignInClient = useAtomCommand(kinClient.connectionSetSignInClient, {
     reportFailure: false,
   });
-  const setModes = useAtomCommand(kinClient.connectionSetToolModes, { reportFailure: false });
-  const save = useKinSettingsSave();
   const actions = createKinConnectionActions({
     orgId,
     add: (input) => add({ environmentId, input }),
@@ -245,57 +220,34 @@ function ConnectionsBody(
     refresh: reload,
   });
   const connections = view?.connections ?? [];
-  const accounts = connections.filter(kinIsMailConnection);
+  const accounts = kinCompanyMail(connections);
+  // Accounts needing a sign-in sort first, so a fold never hides one.
+  const mailFold = kinFold(accounts, LIST.companyMailShown, allMail, {
+    more: LIST.moreMail,
+    fewer: LIST.fewerMail,
+  });
+  const stopped = kinMailNeedingSignIn(accounts);
   const others = connections.filter((connection) => !kinIsMailConnection(connection));
-  const loaded = details.every((detail) => detail !== null);
-  const toolsOf = details.flatMap((detail) => (detail === null ? [] : [detail.tools]));
-  const said = KIN_MAIL_PERMISSIONS.map((one) => ({
-    ...one,
-    row: loaded ? kinMailPermission(toolsOf, one.permission) : null,
-  }));
-  const differs: KinMailDiffers = (permission, tools) =>
-    said.find((one) => one.permission === permission)?.row?.differs(tools) ?? false;
   const services = view?.services ?? [];
   const mailServices = kinAddableServices(services.filter(isMailService));
-  const otherServices = services.filter((service) => !isMailService(service));
+  const servicesToAdd = kinServicesToAdd(services, connections);
 
-  const setAll = (permission: KinMailPermission, mode: KinConnectionToolMode) =>
-    void save.run(`all:${permission}`, MAIL.allFailed, async () => {
-      let last: AtomCommandResult<unknown, unknown> = AsyncResult.success(null);
-      for (const detail of details) {
-        if (detail === null) continue;
-        const modes = kinMailModes(detail.tools, permission, mode);
-        if (modes.length === 0) continue;
-        last = await setModes({
-          environmentId,
-          input: { orgId, connectionId: detail.connection.connectionId, modes },
-        });
-        if (!AsyncResult.isSuccess(last)) return last;
-      }
-      return last;
-    });
-
-  const rulesAt = useKinMailRulesLanding(
-    props,
-    open === null && findingRules && accounts.length > 1,
-  );
-  const landed =
-    open !== null || !findingRules
-      ? null
-      : accounts.length === 1
-        ? accounts[0]
-        : accounts.find((account) => account.connectionId === rulesAt);
   const opened =
     open?.kind === "connection" || open?.kind === "rule"
       ? (connections.find((connection) => connection.connectionId === open.id) ?? null)
-      : (landed ?? null);
+      : null;
+  const back = () => setOpen({ kind: "list" });
   if (opened !== null && open?.kind === "rule") {
     const address = opened.accountLabel ?? opened.label;
     return (
       <KinSettingsSubpage
         title={RULES.pageTitle}
-        backTo={address}
-        onBack={() => setOpen({ kind: "connection", id: opened.connectionId })}
+        backTo={open.fromAll ? RULES.allTitle : address}
+        onBack={() =>
+          setOpen(
+            open.fromAll ? { kind: "mailRules" } : { kind: "connection", id: opened.connectionId },
+          )
+        }
       >
         <KinMailRulePage
           environmentId={environmentId}
@@ -304,7 +256,13 @@ function ConnectionsBody(
           ruleId={open.ruleId}
           removed={open.removed}
           mailbox={address}
-          onGone={() => setOpen({ kind: "connection", id: opened.connectionId })}
+          onGone={() =>
+            setOpen(
+              open.fromAll
+                ? { kind: "mailRules" }
+                : { kind: "connection", id: opened.connectionId },
+            )
+          }
         />
       </KinSettingsSubpage>
     );
@@ -312,21 +270,17 @@ function ConnectionsBody(
   if (opened !== null) {
     const address = opened.accountLabel ?? opened.label;
     return (
-      <KinSettingsSubpage
-        title={address}
-        backTo={COPY.title}
-        onBack={() => setOpen({ kind: "list" })}
-      >
+      <KinSettingsSubpage title={address} backTo={COPY.title} onBack={back}>
         <KinConnectionPage
           environmentId={environmentId}
           orgId={orgId}
           connection={opened}
           actions={actions}
           signInAddress={view?.signInAddress ?? ""}
-          differs={differs}
-          onRemoved={() => setOpen({ kind: "list" })}
+          askSignIn={open?.kind === "connection" && open.signIn === true}
+          onRemoved={back}
           onOpenRule={(ruleId, removed) =>
-            setOpen({ kind: "rule", id: opened.connectionId, ruleId, removed })
+            setOpen({ kind: "rule", id: opened.connectionId, ruleId, removed, fromAll: false })
           }
         />
       </KinSettingsSubpage>
@@ -334,12 +288,42 @@ function ConnectionsBody(
   }
   if (open?.kind === "github")
     return (
-      <KinSettingsSubpage
-        title={COPY.github}
-        backTo={COPY.title}
-        onBack={() => setOpen({ kind: "list" })}
-      >
+      <KinSettingsSubpage title={COPY.github} backTo={COPY.title} onBack={back}>
         <KinGitHubPage environmentId={environmentId} orgId={orgId} />
+      </KinSettingsSubpage>
+    );
+  if (open?.kind === "mailRules")
+    return (
+      <KinSettingsSubpage title={RULES.allTitle} backTo={COPY.title} onBack={back}>
+        <KinSettingsPage purpose={RULES.allDescription}>
+          <KinMailRulesBlock
+            environmentId={environmentId}
+            orgId={orgId}
+            mailboxName={(connectionId) => {
+              const found = connections.find((one) => one.connectionId === connectionId);
+              return found === undefined ? RULES.goneMailbox : (found.accountLabel ?? found.label);
+            }}
+            onOpen={(ruleId, removed, connectionId) =>
+              setOpen({ kind: "rule", id: connectionId, ruleId, removed, fromAll: true })
+            }
+          />
+        </KinSettingsPage>
+      </KinSettingsSubpage>
+    );
+  if (open?.kind === "bank")
+    return (
+      <KinSettingsSubpage title={BANK.title} backTo={COPY.title} onBack={back}>
+        <KinSettingsPage>
+          <KinBankSendersSection environmentId={environmentId} orgId={orgId} />
+        </KinSettingsPage>
+      </KinSettingsSubpage>
+    );
+  if (open?.kind === "bills")
+    return (
+      <KinSettingsSubpage title={BILLS.title} backTo={COPY.title} onBack={back}>
+        <KinSettingsPage>
+          <KinBillSendersSection environmentId={environmentId} orgId={orgId} />
+        </KinSettingsPage>
       </KinSettingsSubpage>
     );
 
@@ -353,66 +337,65 @@ function ConnectionsBody(
       onOpen={() => setOpen({ kind: "connection", id: connection.connectionId })}
     />
   );
-  // Accounts by provider; a provider with an account that needs you comes first.
-  const byProvider = (["google", "microsoft"] as const)
-    .flatMap((preset) => {
-      const list = accounts
-        .filter((account) => account.preset === preset)
-        .toSorted(
-          (a, b) =>
-            needsLook(a) - needsLook(b) ||
-            (a.accountLabel ?? a.label).localeCompare(b.accountLabel ?? b.label),
-        );
-      return list.length === 0 ? [] : [{ preset, list, fine: Math.min(...list.map(needsLook)) }];
-    })
-    .toSorted((a, b) => a.fine - b.fine);
-
-  const providerSection = ({ preset, list }: (typeof byProvider)[number], index: number) => (
-    <KinSettingsSection
-      key={preset}
-      title={MAIL.providerAccounts(preset)}
-      // With several company mailboxes and no rule yet, a search for mail rules lands here.
-      {...(index === 0 ? { searchId: searchableSetting("kin-mail-rules").id } : {})}
-    >
-      {list.map((account) => {
-        const address = account.accountLabel ?? account.label;
-        const label =
-          account.label === address || account.label === kinConnectionProvider(account)
-            ? undefined
-            : account.label;
-        return openRow(
-          account,
-          address,
-          label === undefined ? MINE.companys : `${label} · ${MINE.companys}`,
-        );
-      })}
-    </KinSettingsSection>
-  );
-  // An account that needs signing in comes before everything else on the page.
-  const needing = byProvider.filter((group) => group.fine === 0);
-  const fine = byProvider.filter((group) => group.fine !== 0);
+  const firstStopped = stopped[0];
 
   return (
     <KinSettingsPage purpose={COPY.purpose}>
+      {props.staleSince === null ? null : (
+        <Alert>
+          <AlertTitle>{LIST.stale(formatKinTime(new Date(props.staleSince)))}</AlertTitle>
+          <AlertDescription>{LIST.staleDetail}</AlertDescription>
+          <AlertAction>
+            <Button size="sm" variant="outline" onClick={reload}>
+              {KIN_RETRY}
+            </Button>
+          </AlertAction>
+        </Alert>
+      )}
+      {firstStopped === undefined ? null : (
+        <section aria-label={LIST.attention}>
+          <Alert variant="error">
+            <AlertTitle>
+              {stopped.length === 1
+                ? LIST.stopped(firstStopped.accountLabel ?? firstStopped.label)
+                : LIST.stoppedSeveral(stopped.length)}
+            </AlertTitle>
+            <AlertDescription>
+              {stopped.length === 1 ? LIST.stoppedDetail : LIST.stoppedSeveralDetail}
+            </AlertDescription>
+            {stopped.length === 1 ? (
+              <AlertAction>
+                <Button
+                  size="sm"
+                  disabled={stale}
+                  onClick={() =>
+                    setOpen({ kind: "connection", id: firstStopped.connectionId, signIn: true })
+                  }
+                >
+                  {COPY.signInAgain}
+                </Button>
+              </AlertAction>
+            ) : null}
+          </Alert>
+        </section>
+      )}
       <div className="flex flex-col gap-5">
-        {needing.map(providerSection)}
-        <KinMyMailbox environmentId={environmentId} orgId={orgId} />
+        <KinMyMailbox environmentId={environmentId} orgId={orgId} title={LIST.ownMail} />
         <KinPeopleMailboxes
           environmentId={environmentId}
           orgId={orgId}
           mailboxes={view?.mailboxes ?? []}
         />
         <KinSettingsSection
-          title={MAIL.section}
-          description={accounts.length === 0 ? undefined : MAIL.sectionDetail}
+          title={LIST.companyMail}
+          description={accounts.length === 0 ? undefined : LIST.companyMailDetail}
           searchId={searchableSetting("kin-connections").id}
-          problem={save.problem}
           action={
             mailServices.length === 0 ? undefined : (
               <Menu>
-                <MenuTrigger render={<Button size="xs" variant="outline" />}>
+                <MenuTrigger render={<Button size="xs" variant="outline" disabled={stale} />}>
                   <PlusIcon />
-                  {MAIL.add}
+                  {LIST.addCompanyMail}
                 </MenuTrigger>
                 <MenuPopup align="end">
                   {mailServices.map((service) => (
@@ -439,31 +422,36 @@ function ConnectionsBody(
             )
           ) : accounts.length === 0 ? (
             <KinSettingsEmpty>{MAIL.empty}</KinSettingsEmpty>
-          ) : !loaded ? (
-            <KinSettingsLoading rows={3} />
           ) : (
-            said.map((one) =>
-              one.row === null ? null : (
+            mailFold.rows.map((account) => {
+              const address = account.accountLabel ?? account.label;
+              const label =
+                account.label === address || account.label === kinConnectionProvider(account)
+                  ? null
+                  : account.label;
+              return (
                 <KinSettingsRow
-                  key={one.permission}
-                  wrap
-                  title={one.title}
-                  detail={one.row.value === null ? MAIL.differsByAccount : undefined}
-                  control={
-                    <KinSettingsChoice
-                      label={`${one.title}, every account`}
-                      value={one.row.value}
-                      options={one.options}
-                      disabled={save.busy !== null}
-                      onChange={(mode) => setAll(one.permission, mode)}
-                    />
-                  }
+                  key={account.connectionId}
+                  title={address}
+                  detail={[label, kinConnectionProvider(account)]
+                    .filter((part) => part !== null)
+                    .join(" · ")}
+                  status={rowStatus(kinConnectionStatus(account))}
+                  openLabel={`${MAIL.open}: ${address}`}
+                  onOpen={() => setOpen({ kind: "connection", id: account.connectionId })}
                 />
-              ),
-            )
+              );
+            })
+          )}
+          {view === null || mailFold.toggle === null ? null : (
+            <KinSettingsShowAll label={mailFold.toggle} onShow={() => setAllMail(!allMail)} />
           )}
         </KinSettingsSection>
-        {fine.map((group, index) => providerSection(group, needing.length + index))}
+        <MailWorkSection
+          environmentId={environmentId}
+          orgId={orgId}
+          onOpen={(kind) => setOpen({ kind })}
+        />
       </div>
       <KinGitHubConnect
         environmentId={environmentId}
@@ -476,11 +464,12 @@ function ConnectionsBody(
         <KinSettingsSection
           title={MAIL.otherServices}
           action={
-            otherServices.length === 0 ? undefined : (
+            servicesToAdd.length === 0 ? undefined : (
               <Button
                 size="xs"
                 variant="outline"
-                onClick={() => setAdding({ title: MAIL.addServiceTitle, offered: otherServices })}
+                disabled={stale}
+                onClick={() => setAdding({ title: MAIL.addServiceTitle, offered: servicesToAdd })}
               >
                 <PlusIcon />
                 {MAIL.addService}
@@ -518,6 +507,80 @@ function ConnectionsBody(
   );
 }
 
+/**
+ * Mail rules, bank alert addresses and billing senders, one row each with what it means and how
+ * many wait for an answer. Each shows to whoever its own list shows to, and opens that list.
+ */
+function MailWorkSection(
+  props: Target & { readonly onOpen: (kind: "mailRules" | "bank" | "bills") => void },
+) {
+  const { environmentId, orgId } = props;
+  const rulesPermission = useAtomValue(kinClient.mailRulesList.permissionStateAtom(environmentId));
+  const bankPermission = useAtomValue(kinClient.bankSendersList.permissionStateAtom(environmentId));
+  const billPermission = useAtomValue(kinClient.billSendersList.permissionStateAtom(environmentId));
+  const rules = kinMailRulesRead(
+    rulesPermission,
+    useAtomValue(
+      rulesPermission === "granted"
+        ? kinClient.mailRules({ environmentId, input: { orgId } })
+        : KIN_MAIL_RULES_IDLE,
+    ),
+  );
+  const bank = useKinBankSenders(props, bankPermission === "granted").state;
+  const bills = useKinBillSenders(props, billPermission === "granted").state;
+  const rows = [
+    {
+      kind: "mailRules" as const,
+      shown: rules._tag !== "absent",
+      title: RULES.allTitle,
+      detail: LIST.mailRulesDetail,
+      waiting: kinWaitingCount(
+        rules._tag === "ready" ? rules.rules : rules._tag === "empty" ? [] : null,
+        (rule) => rule.state === "proposed",
+      ),
+    },
+    {
+      kind: "bank" as const,
+      shown: bankPermission !== "refused" && bank._tag !== "refused",
+      title: BANK.title,
+      detail: LIST.bankDetail,
+      waiting: kinWaitingCount(
+        bank._tag === "ready" ? bank.value.rows : null,
+        (row) => row.state === "waiting",
+      ),
+    },
+    {
+      kind: "bills" as const,
+      shown: billPermission !== "refused" && bills._tag !== "refused",
+      title: BILLS.title,
+      detail: LIST.billsDetail,
+      waiting: kinWaitingCount(
+        bills._tag === "ready" ? bills.value.rows : null,
+        (row) => row.state === "waiting",
+      ),
+    },
+  ].filter((row) => row.shown);
+  if (rows.length === 0) return null;
+  return (
+    <KinSettingsSection title={LIST.mailWork}>
+      {rows.map((row) => (
+        <KinSettingsRow
+          key={row.kind}
+          title={row.title}
+          detail={row.detail}
+          status={
+            row.waiting === null || row.waiting === 0 ? null : (
+              <KinSettingsStatus tone="attention">{LIST.waiting(row.waiting)}</KinSettingsStatus>
+            )
+          }
+          openLabel={`${MAIL.open}: ${row.title}`}
+          onOpen={() => props.onOpen(row.kind)}
+        />
+      ))}
+    </KinSettingsSection>
+  );
+}
+
 type Waiting = { readonly host: string; readonly url: string; readonly opened: boolean };
 
 function AddDialog(props: {
@@ -533,6 +596,8 @@ function AddDialog(props: {
   const services = kinAddableServices(props.offered);
   const first = services.find((entry) => entry.available)?.service ?? "custom";
   const [draft, setDraft] = useState<KinConnectionDraft>(() => kinConnectionDraft(first));
+  // With a list to pick from, nothing is picked for the person.
+  const [chosen, setChosen] = useState(services.length === 1);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
@@ -613,10 +678,11 @@ function AddDialog(props: {
                         value: entry.service,
                         label: entry.label,
                       }))}
-                      value={draft.service}
+                      value={chosen ? draft.service : null}
                       onValueChange={(value) => {
                         const picked = services.find((entry) => entry.service === value);
                         if (picked === undefined || !picked.available) return;
+                        setChosen(true);
                         setProblem(null);
                         setWaiting(null);
                         setChangingClient(false);
@@ -625,7 +691,7 @@ function AddDialog(props: {
                       }}
                     >
                       <SelectTrigger id={ids.service} aria-label={COPY.serviceLabel}>
-                        <SelectValue />
+                        <SelectValue placeholder={COPY.chooseService} />
                       </SelectTrigger>
                       <SelectPopup>
                         {services.map((entry) => (
@@ -643,7 +709,7 @@ function AddDialog(props: {
                     </Select>
                   </>
                 )}
-                {service?.setup == null ? null : (
+                {!chosen || service?.setup == null ? null : (
                   <p className="text-xs text-muted-foreground">{service.setup}</p>
                 )}
                 {signIn && !setup && waiting === null && service !== undefined ? (
@@ -656,7 +722,7 @@ function AddDialog(props: {
                   </p>
                 ) : null}
               </div>
-              {custom ? (
+              {!chosen ? null : custom ? (
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor={ids.url}>{COPY.urlLabel}</Label>
                   <Input
@@ -670,18 +736,21 @@ function AddDialog(props: {
                   />
                 </div>
               ) : null}
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor={ids.name}>{custom ? COPY.nameLabel : COPY.nameOptional}</Label>
-                <Input
-                  id={ids.name}
-                  value={draft.label}
-                  maxLength={80}
-                  placeholder={custom ? COPY.namePlaceholder : (service?.label ?? "")}
-                  autoComplete="off"
-                  onChange={(event) => setDraft({ ...draft, label: event.target.value })}
-                />
-              </div>
-              {signIn ? null : (
+              {/* A named service's name only repeated it; a server of your own needs one. */}
+              {chosen && custom ? (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor={ids.name}>{COPY.nameLabel}</Label>
+                  <Input
+                    id={ids.name}
+                    value={draft.label}
+                    maxLength={80}
+                    placeholder={COPY.namePlaceholder}
+                    autoComplete="off"
+                    onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+                  />
+                </div>
+              ) : null}
+              {!chosen || signIn ? null : (
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor={ids.key}>{COPY.keyLabel}</Label>
                   <Input
@@ -840,7 +909,7 @@ function AddDialog(props: {
             {setup || waiting !== null ? null : (
               <Button
                 type="submit"
-                disabled={busy || (!signIn && !custom && draft.key.trim() === "")}
+                disabled={busy || !chosen || (!signIn && !custom && draft.key.trim() === "")}
                 aria-busy={busy}
               >
                 {busy ? COPY.connecting : signIn ? COPY.signIn : COPY.connect}

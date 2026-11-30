@@ -23,21 +23,25 @@ export function KinNextStep(props: {
   readonly footnote?: string | null;
   /** The chat with the agent holding it: the card's secondary action, after its own. */
   readonly chat?: { readonly label: string; readonly onPress: () => void } | null;
+  /** The card's first lines in place of who and what: a task's holder and due rows. */
+  readonly head?: React.ReactNode;
 }) {
   const chat = props.chat ?? null;
   const { step } = props;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <View className="flex-row items-center gap-2">
-        {step.who === null ? null : <KinAvatar avatar={step.who.avatar} size="mini" />}
-        <Text textRole="footnote" className="min-w-0 flex-1 text-foreground">
-          {step.who === null ? null : <Text className="font-t3-medium">{step.who.name} </Text>}
-          {step.line}
-          {step.when === null ? null : (
-            <Text className="text-foreground-muted"> · {step.when}</Text>
-          )}
-        </Text>
-      </View>
+      {props.head ?? (
+        <View className="flex-row items-center gap-2">
+          {step.who === null ? null : <KinAvatar avatar={step.who.avatar} size="mini" />}
+          <Text textRole="footnote" className="min-w-0 flex-1 text-foreground">
+            {step.who === null ? null : <Text className="font-t3-medium">{step.who.name} </Text>}
+            {step.line}
+            {step.when === null ? null : (
+              <Text className="text-foreground-muted"> · {step.when}</Text>
+            )}
+          </Text>
+        </View>
+      )}
       {step.words === null ? null : (
         <Text textRole="body" selectable className="text-foreground">
           “{step.words}”

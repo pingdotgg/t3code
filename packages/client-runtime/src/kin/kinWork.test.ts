@@ -328,8 +328,8 @@ describe("kinWorkScreenState", () => {
 
 describe("kinWorkStaleNotice", () => {
   it.each([
-    ["offline", { message: KIN_WORK_STALE, retry: false }],
-    ["connected", { message: KIN_WORK_REFRESH_FAILED, retry: true }],
+    ["offline", { message: KIN_WORK_STALE, retry: false, tone: "offline" }],
+    ["connected", { message: KIN_WORK_REFRESH_FAILED, retry: true, tone: "unanswered" }],
     ["connecting", null],
   ] as const)("on a held page that is behind, with the link %s, says %j", (link, notice) => {
     expect(kinWorkStaleNotice(link)).toEqual(notice);
@@ -340,6 +340,13 @@ describe("kinWorkStaleNotice", () => {
     expect(kinWorkStaleNotice("offline", readAt, (date) => date.toISOString())).toEqual({
       message: "Offline. Last updated 2026-11-11T08:00:00.000Z.",
       retry: false,
+      tone: "offline",
+    });
+    // Kin not answering keeps the rows too, says their time, and offers one Try again.
+    expect(kinWorkStaleNotice("connected", readAt, (date) => date.toISOString())).toEqual({
+      message: "Kin isn't answering. Last updated 2026-11-11T08:00:00.000Z.",
+      retry: true,
+      tone: "unanswered",
     });
   });
 });
@@ -786,8 +793,8 @@ describe("kinWorkItemView", () => {
     );
     // She may make it private; un-marking and sharing stay the owner's.
     expect(hers.choices.map((one) => one.id)).toEqual(["people", "me"]);
-    // Picking it reads "Only me" to her as to the owner.
-    expect(hers.choices.find((one) => one.id === "me")?.label).toBe("Only me");
+    // Picking it reads "Private" to her as to the owner.
+    expect(hers.choices.find((one) => one.id === "me")?.label).toBe("Private");
     const marked = kinWorkAudience(at(true, false), lead, priyas);
     expect(marked.answer).toBe("Only Invented Owner, co-owners and whoever has it or is with it");
     expect(marked.choices).toEqual([]);
@@ -798,14 +805,14 @@ describe("kinWorkItemView", () => {
       answer: "Only you, co-owners and whoever has it or is with it",
       choices: [
         { id: "people", label: "People on it" },
-        { id: "me", label: "Only me" },
+        { id: "me", label: "Private" },
       ],
     });
     expect(
       kinWorkAudience(herMark, owner, { ...names, owner: me.personId }).choices.find(
         (one) => one.id === "me",
       )?.label,
-    ).toBe("Only Priya");
+    ).toBe("Private");
     expect(kinWorkAudience(at(true, false), owner, { ...names, owner: me.personId }).answer).toBe(
       "Only you, co-owners and whoever has it or is with it",
     );

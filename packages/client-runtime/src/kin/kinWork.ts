@@ -62,7 +62,9 @@ export const KIN_WORK_NEW = "New task";
 export const KIN_WORK_SEARCH_PLACEHOLDER = "Search tasks";
 export const KIN_WORK_LOAD_FAILED = "Couldn't load tasks";
 export const KIN_WORK_STALE = "Offline. Showing the last update.";
-export const KIN_WORK_REFRESH_FAILED = "Couldn't refresh. Showing the last update.";
+export const KIN_WORK_REFRESH_FAILED = "Kin isn't answering. Showing the last update.";
+/** The way back from an entry that isn't there, to the place it lives. */
+export const kinWorkBackTo = (place: string) => `Back to ${place}`;
 
 /**
  * The line over rows older than the host's: offline only when the link is down; a read that failed
@@ -73,12 +75,26 @@ export function kinWorkStaleNotice(
   /** When the rows shown were last read, as the chat's offline line says it; null unknown. */
   readAt: number | null = null,
   formatTime: (date: Date) => string = formatKinTime,
-): { readonly message: string; readonly retry: boolean } | null {
+): {
+  readonly message: string;
+  readonly retry: boolean;
+  /** Kin not answering reads warmer than being offline, so the two never look alike. */
+  readonly tone: "offline" | "unanswered";
+} | null {
   if (link === "connecting") return null;
-  if (link !== "offline") return { message: KIN_WORK_REFRESH_FAILED, retry: true };
+  if (link !== "offline")
+    return {
+      message:
+        readAt === null
+          ? KIN_WORK_REFRESH_FAILED
+          : `Kin isn't answering. ${kinLastUpdated(readAt, formatTime)}`,
+      retry: true,
+      tone: "unanswered",
+    };
   return {
     message: readAt === null ? KIN_WORK_STALE : `Offline. ${kinLastUpdated(readAt, formatTime)}`,
     retry: false,
+    tone: "offline",
   };
 }
 /** Kin's work pages, each reached from the sidebar. */
@@ -1345,7 +1361,7 @@ export function kinWorkAudience(
   const people = view.project === null ? "People on it" : "People on it and the project";
   const current: KinWorkAudience = view.privacy.private ? "me" : view.shared ? "team" : "people";
   const owner = names === undefined ? null : ownerWord(names);
-  // Kept to whoever marked it: "Only me" to them, their name to anyone else who sees it.
+  // Kept to whoever marked it: "you" to them, their name to anyone else who sees it.
   const marker =
     names === undefined || current !== "me" ? null : markerWord(view.markedBy ?? null, names);
   const answer =
@@ -1359,7 +1375,7 @@ export function kinWorkAudience(
   const label = {
     people,
     team: "The whole team",
-    me: marker === null ? "Only me" : `Only ${marker}`,
+    me: "Private",
   };
   const now = { private: view.privacy.private && !view.privacy.inherited, shared: view.shared };
   // A choice is offered only when the host takes every change it makes.

@@ -7,6 +7,7 @@ import {
   KIN_BILL_SENDER_METHODS,
   kinBillSenderAddInput,
   kinBillSenderConfirm,
+  kinBillSenderFold,
   kinBillSenderGroups,
   kinBillSenderPermissions,
   kinBillSenderReadResult,
@@ -113,14 +114,57 @@ describe("billing sender groups", () => {
       OPTIONS,
     );
     expect(groups.map((group) => [group.title, group.rows.map((row) => row.address)])).toEqual([
-      ["Waiting for an answer", ["a@inkspot.example", "billing@inkspot.example"]],
-      ["Approved", ["bills@harborpower.example"]],
-      ["Declined", ["z@harborpower.example"]],
+      ["Waiting for you", ["a@inkspot.example", "billing@inkspot.example"]],
+      ["Reading bills", ["bills@harborpower.example"]],
+      ["Not reading", ["z@harborpower.example"]],
     ]);
     expect(
       kinBillSenderGroups([makeRow({ state: "approved" })], OPTIONS).map((g) => g.state),
     ).toEqual(["approved"]);
     expect(kinBillSenderGroups([], OPTIONS)).toEqual([]);
+    // A search keeps only the senders whose address has every word typed.
+    expect(
+      kinBillSenderGroups([makeRow({ address: "bills@harborpower.example", state: "approved" })], {
+        ...OPTIONS,
+        query: "HARBOR bills",
+      }).map((group) => group.rows.length),
+    ).toEqual([1]);
+    expect(
+      kinBillSenderGroups([makeRow({ address: "a@inkspot.example" })], {
+        ...OPTIONS,
+        query: "harbor",
+      }),
+    ).toEqual([]);
+    expect(
+      kinBillSenderGroups(
+        [
+          makeRow({ address: "a@inkspot.example", lastSeenAt: NOV_20 }),
+          makeRow({ address: "never@inkspot.example", firstSeenAt: null, lastSeenAt: null }),
+          makeRow({ address: "z@inkspot.example", lastSeenAt: NOV_24 }),
+        ],
+        OPTIONS,
+      )[0]!.rows.map((row) => row.address),
+    ).toEqual(["z@inkspot.example", "a@inkspot.example", "never@inkspot.example"]);
+  });
+
+  it("shows the first senders in order and folds the rest behind one count", () => {
+    const groups = [
+      { state: "waiting", rows: ["w1", "w2", "w3"] },
+      { state: "approved", rows: ["a1", "a2", "a3", "a4"] },
+      { state: "declined", rows: ["d1", "d2"] },
+    ];
+    const folded = kinBillSenderFold(groups, 5, false);
+    expect(folded.groups.map((group) => group.rows)).toEqual([
+      ["w1", "w2", "w3"],
+      ["a1", "a2"],
+    ]);
+    expect(folded.toggle).toBe("Show 4 more senders");
+    expect(kinBillSenderFold(groups, 5, true)).toEqual({ groups, toggle: "Show fewer" });
+    expect(kinBillSenderFold(groups, 9, false)).toEqual({ groups, toggle: null });
+    expect([KIN_BILL_SENDERS.more(4), KIN_BILL_SENDERS.more(1)]).toEqual([
+      "Show 4 more senders",
+      "Show 1 more sender",
+    ]);
   });
 });
 

@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  KinAgentId,
   KinChatError,
   kinApplyWorkRow,
   kinCompactRecord,
@@ -18,11 +19,11 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { AtomCommandResult } from "../state/runtime.ts";
-import { KIN_WORK_DEFAULT_FILTER } from "./kinWork.ts";
+import { KIN_WORK_DEFAULT_FILTER, type KinWorkAssignee } from "./kinWork.ts";
 import {
   KIN_PICKER_COPY,
   KIN_PICKER_SEARCH_CAP,
@@ -36,6 +37,11 @@ import {
   createKinWorkList,
   type KinWorkList,
   type KinWorkListState,
+  KIN_PEOPLE_PICKER,
+  kinHeldAnswer,
+  kinPeoplePicker,
+  kinPeoplePickerLikely,
+  kinProjectSuggest,
 } from "./kinWorkList.ts";
 
 const isChatError = Schema.is(KinChatError);
@@ -609,5 +615,118 @@ describe("kinListShown", () => {
     ],
   ] as const)("%s", (_, state, link, shown) => {
     expect(kinListShown(state, link)).toBe(shown);
+  });
+});
+
+describe("kinHeldAnswer and a held project's people", () => {
+  it("reads only what a read already holds, and never starts one", () => {
+    const registry = AtomRegistry.make();
+    let reads = 0;
+    const project = Atom.make(() => {
+      reads += 1;
+      return AsyncResult.success({
+        name: "Bakery launch",
+        owner: { _tag: "person" as const, personId: KinPersonId.make("meera") },
+        members: [{ _tag: "agent" as const, agentId: KinAgentId.make("chief") }],
+      });
+    });
+    expect(kinHeldAnswer(registry, project)).toBeNull();
+    expect(reads).toBe(0);
+    const unmount = registry.mount(project);
+    const held = kinHeldAnswer(registry, project);
+    expect(reads).toBe(1);
+    expect(kinProjectSuggest(held).map((one) => [one.who._tag, one.line])).toEqual([
+      ["person", "On Bakery launch"],
+      ["agent", "On Bakery launch"],
+    ]);
+    unmount();
+    expect(kinProjectSuggest(null)).toEqual([]);
+  });
+});
+
+describe("kinPeoplePicker", () => {
+  const person = (id: string, name: string, extra: Partial<KinWorkAssignee> = {}) => ({
+    key: `person:${id}`,
+    principal: { _tag: "person" as const, personId: KinPersonId.make(id) },
+    name,
+    avatar: { kind: "person" as const, seed: id },
+    current: false,
+    ...extra,
+  });
+  const agent = (id: string, name: string) => ({
+    key: `agent:${id}`,
+    principal: { _tag: "agent" as const, agentId: KinAgentId.make(id) },
+    name,
+    avatar: { kind: "agent" as const, agentId: KinAgentId.make(id), seed: id },
+    current: false,
+  });
+  const choices = {
+    leads: [agent("chief", "Chief of staff"), agent("finance", "Finance")],
+    people: [
+      person("rhea", "You"),
+      person("zoya", "Zoya Sheikh"),
+      person("arjun", "Arjun Rao"),
+      person("meera", "Meera Iyer", { current: true }),
+      person("dev", "Dev Malhotra"),
+      person("aanya", "Aanya Desai", { invited: true }),
+    ],
+  };
+  const picker = (query = "") =>
+    kinPeoplePicker({
+      choices,
+      me: KinPersonId.make("rhea"),
+      suggest: [
+        { who: { _tag: "person", personId: KinPersonId.make("dev") }, line: "On Lumen Grove" },
+        { who: { _tag: "person", personId: KinPersonId.make("meera") }, line: "On Lumen Grove" },
+      ],
+      agentLine: KIN_PEOPLE_PICKER.agentStarts,
+      query,
+    });
+  const names = (rows: ReadonlyArray<{ readonly name: string }>) => rows.map((row) => row.name);
+
+  it("suggests who has it, you, then the project's people; agents say what happens; the rest A to Z", () => {
+    const view = picker();
+    expect(view.suggested.map((row) => [row.name, row.line])).toEqual([
+      ["Meera Iyer", "Has it"],
+      ["You", null],
+      ["Dev Malhotra", "On Lumen Grove"],
+    ]);
+    expect(view.agents.map((row) => row.line)).toEqual([
+      KIN_PEOPLE_PICKER.agentStarts,
+      KIN_PEOPLE_PICKER.agentStarts,
+    ]);
+    expect(names(view.everyone)).toEqual(["Aanya Desai", "Arjun Rao", "Zoya Sheikh"]);
+    expect(view.everyone[0]?.line).toBe("Invited, hasn't joined yet");
+    expect(view.everyoneTitle).toBe("Everyone else · 3");
+    expect(view.empty).toBeNull();
+  });
+
+  it("narrows every group by what is typed, and says when nobody matches", () => {
+    const view = picker("ra");
+    expect(names(view.suggested)).toEqual(["Meera Iyer", "Dev Malhotra"]);
+    expect(names(view.everyone)).toEqual(["Arjun Rao"]);
+    expect(names(picker("de").suggested)).toEqual(["Dev Malhotra"]);
+    expect(names(picker("de").everyone)).toEqual(["Aanya Desai"]);
+    expect(picker("zz").empty).toBe("No one named “zz”");
+    // With nobody suggested the rest is just People.
+    expect(picker("zoya").everyoneTitle).toBe("People");
+  });
+
+  it("offers only what it is given, and New task's likely five skip the invited", () => {
+    const withOnly = kinPeoplePicker({
+      choices: { leads: [], people: [person("zoya", "Zoya Sheikh")] },
+      me: KinPersonId.make("rhea"),
+      agentLine: null,
+      query: "",
+    });
+    expect(names(withOnly.suggested)).toEqual([]);
+    expect(names(withOnly.everyone)).toEqual(["Zoya Sheikh"]);
+    expect(names(kinPeoplePickerLikely(picker(), 5))).toEqual([
+      "Meera Iyer",
+      "You",
+      "Dev Malhotra",
+      "Chief of staff",
+      "Finance",
+    ]);
   });
 });

@@ -256,12 +256,15 @@ export const party = Effect.fn("KinWork.party")(function* (
   yield* unseen(viewer, row, input);
   const { now, seq } = yield* asOf(input.orgId, viewer);
   const readers = people.filter((one) => one.orgId === input.orgId).map((one) => one.personId);
-  const page = yield* read(Crm.partyPage(row, now, seq, viewer, readers));
-  if (viewer._tag === "ownerLevel")
+  if (viewer._tag === "ownerLevel") {
+    const page = yield* read(Crm.partyPage(row, now, seq, viewer, readers));
     return { ...page, can: { edit: true, log: true, owner: true } } satisfies KinPartyPage;
+  }
   const [team] = viewer.people;
   if (team === undefined) return yield* noClients;
-  if (yield* switchedOn(input.orgId, viewer)) return yield* read(memberPage(page, team, row));
+  const member = yield* switchedOn(input.orgId, viewer);
+  const page = yield* read(Crm.partyPage(row, now, seq, viewer, readers, member ? null : team));
+  if (member) return yield* read(memberPage(page, team, row));
   // Built from what it may carry, so nothing added to the page later reaches a name-only reader.
   const shown = yield* read(
     teamVisible(input.orgId, team, [
@@ -288,7 +291,9 @@ export const party = Effect.fn("KinWork.party")(function* (
     contacts: page.contacts
       .filter((one) => shown.has(one.recordId))
       .map((one) => ({ ...one, email: null, phone: null, emails: [], phones: [] })),
+    ...(page.contactsTotal === undefined ? {} : { contactsTotal: page.contactsTotal }),
     projects: page.projects.filter((one) => shown.has(one.recordId)),
+    ...(page.projectsTotal === undefined ? {} : { projectsTotal: page.projectsTotal }),
     weOwe: none,
     theyOwe: none,
     ...(page.touches === undefined ? {} : { touches: [] }),
@@ -302,6 +307,17 @@ export const party = Effect.fn("KinWork.party")(function* (
  * The client page for a member with the Clients switch on: everything but its terms and tax
  * details, its work and Kin's own contact lines only as far as they see them.
  */
+/** The contacts a teammate sees, and the log's count less any of those they don't. */
+const touchesShown = (page: KinPartyPage, shown: ReadonlySet<string>) => {
+  const all = page.touches ?? [];
+  const touches = all.filter((one) => one.record === null || shown.has(one.record.recordId));
+  const total = (page.touchesTotal ?? 0) - (all.length - touches.length);
+  return {
+    touches,
+    ...(page.touchesTotal === undefined || total <= touches.length ? {} : { touchesTotal: total }),
+  };
+};
+
 const memberPage = Effect.fn("KinWork.crm.memberPage")(function* (
   page: KinPartyPage,
   personId: KinPersonId,
@@ -327,13 +343,7 @@ const memberPage = Effect.fn("KinWork.crm.memberPage")(function* (
     projects: page.projects.filter((one) => shown.has(one.recordId)),
     weOwe: owed(page.weOwe),
     theyOwe: owed(page.theyOwe),
-    ...(page.touches === undefined
-      ? {}
-      : {
-          touches: page.touches.filter(
-            (one) => one.record === null || shown.has(one.record.recordId),
-          ),
-        }),
+    ...(page.touches === undefined ? {} : touchesShown(page, shown)),
     can: {
       edit: looksAfter(row, personId),
       log: true,

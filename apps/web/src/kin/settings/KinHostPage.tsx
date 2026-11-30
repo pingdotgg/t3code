@@ -14,7 +14,6 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -230,12 +229,20 @@ function SpaceBlock(props: { readonly space: KinHostSpaceView; readonly done: st
   return (
     <div className="flex flex-col gap-3 px-4 py-3">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-sm font-medium text-foreground tabular-nums">{space.line}</span>
-        {space.level === "ok" ? null : (
-          <Badge variant={space.level === "out" ? "error" : "warning"}>
-            {space.level === "out" ? KIN_HOST_COPY.out : KIN_HOST_COPY.low}
-          </Badge>
-        )}
+        <span
+          className={cn(
+            "text-sm font-medium tabular-nums",
+            space.level === "out"
+              ? "text-destructive-foreground"
+              : space.level === "low"
+                ? "text-warning-foreground"
+                : "text-foreground",
+          )}
+        >
+          {space.level === "ok"
+            ? space.line
+            : `${space.level === "out" ? KIN_HOST_COPY.out : KIN_HOST_COPY.low}: ${space.line}`}
+        </span>
       </div>
       <div
         role="meter"

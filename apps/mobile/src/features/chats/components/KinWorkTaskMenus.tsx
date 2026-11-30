@@ -31,6 +31,8 @@ export function KinWorkStatusRow(props: {
   readonly people: ReadonlyArray<KinWorkAssignee>;
   readonly disabled: boolean;
   readonly onAct: (action: KinWorkAction) => void;
+  /** What opens the menu in place of the Status row, such as the task's chip. */
+  readonly children?: React.ReactNode;
 }) {
   const { view, people, offer, status } = props;
   const note = view.leadNote === null ? {} : { subtitle: view.leadNote };
@@ -82,22 +84,24 @@ export function KinWorkStatusRow(props: {
       }}
     >
       <View pointerEvents="none">
-        <ListRowLayout
-          icon="circle.dashed"
-          label={KIN_WORK_COPY.status}
-          detail={view.status}
-          detailEllipsizeMode="tail"
-          disabled={props.disabled}
-          accessory={
-            <SymbolView
-              name="chevron.right"
-              size={16}
-              tintColorClassName="accent-chevron"
-              type="monochrome"
-              weight="semibold"
-            />
-          }
-        />
+        {props.children ?? (
+          <ListRowLayout
+            icon="circle.dashed"
+            label={KIN_WORK_COPY.status}
+            detail={view.status}
+            detailEllipsizeMode="tail"
+            disabled={props.disabled}
+            accessory={
+              <SymbolView
+                name="chevron.right"
+                size={16}
+                tintColorClassName="accent-chevron"
+                type="monochrome"
+                weight="semibold"
+              />
+            }
+          />
+        )}
       </View>
     </Menu>
   );

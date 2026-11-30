@@ -11,6 +11,7 @@ import type { Atom } from "effect/reactivity";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { createKinQueryAtomFamily, createKinRpcCommand, type KinPermission } from "./kinAccess.ts";
 import { kinBankSenderAddressSegments } from "./kinBankSenders.ts";
+import { kinFold } from "./kinFold.ts";
 import type { kinGuardedRead } from "./kinClient.ts";
 import { createKinRefreshTriggers } from "./kinRefresh.ts";
 
@@ -42,6 +43,10 @@ const READS =
 
 export const KIN_BILL_SENDERS = {
   title: "Billing senders",
+  /** The heading once there are any, with how many. */
+  titleCount: (count: number) => `Billing senders · ${count}`,
+  more: (count: number) => `Show ${count} more ${count === 1 ? "sender" : "senders"}`,
+  fewer: "Show fewer",
   description:
     "Addresses whose mailed bills Kin reads into suggested expenses. Nothing counts in Money until it is kept.",
   /** Under the heading while Money is off; approving, declining and adding still save. */
@@ -52,9 +57,9 @@ export const KIN_BILL_SENDERS = {
   empty:
     "No billing senders yet. When Kin sees mail that looks like a bill from a new address, a card in chat asks whether to read its bills.",
   groups: {
-    waiting: "Waiting for an answer",
-    approved: "Approved",
-    declined: "Declined",
+    waiting: "Waiting for you",
+    approved: "Reading bills",
+    declined: "Not reading",
   } satisfies Readonly<Record<KinBillSenderState, string>>,
   action: {
     approve: "Approve",
@@ -112,6 +117,8 @@ export const KIN_BILL_SENDERS = {
     day: "Since",
     submit: "Read bills",
     working: "Looking through mail…",
+    /** Under the row while Kin reads, and after: where what it finds shows up. */
+    reading: "Reading its bills. Suggestions appear in Money.",
     failed: "Couldn't read this sender's mail.",
     choices: {
       lastMonth: "First of last month",
@@ -275,24 +282,82 @@ export function kinBillSenderRowView(
 
 const GROUP_ORDER: ReadonlyArray<KinBillSenderState> = ["waiting", "approved", "declined"];
 
-/** Waiting for an answer, then Approved, then Declined; empty groups left out; by address within. */
+/** The list's search, its end line, and the fold the senders not read sit behind. */
+export const KIN_BILL_SENDER_LIST = {
+  search: "Search senders",
+  /** A search box only once the list is long enough to need one. */
+  searchFrom: 10,
+  hide: "Hide",
+  noMatch: (query: string) => `No sender matches “${query}”.`,
+  end: (count: number) =>
+    count === 1 ? "1 sender. That's everything." : `${count} senders. That's everything.`,
+  matched: (shown: number, count: number) => `${shown} of ${count} senders match.`,
+} as const;
+
+/** Every word typed appears in the address, in any order. */
+const kinBillSenderMatches = (address: string, query: string) => {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const text = address.toLowerCase();
+  return words.every((word) => text.includes(word));
+};
+
+/**
+ * Waiting for you, then Reading bills, then Not reading (folded where it's drawn); empty groups
+ * left out; newest mail first within; only senders matching `query` when one is typed.
+ */
 export function kinBillSenderGroups(
   rows: ReadonlyArray<KinBillSenderRow>,
-  options: { readonly now: number; readonly words?: KinBillSenderWords | undefined },
+  options: {
+    readonly now: number;
+    readonly words?: KinBillSenderWords | undefined;
+    readonly query?: string | undefined;
+  },
 ): ReadonlyArray<{
   readonly state: KinBillSenderState;
   readonly title: string;
   readonly rows: ReadonlyArray<KinBillSenderRowView>;
 }> {
+  const query = options.query ?? "";
   return GROUP_ORDER.flatMap((state) => {
     const inGroup = rows
-      .filter((row) => row.state === state)
-      .sort((a, b) => a.address.localeCompare(b.address))
+      .filter((row) => row.state === state && kinBillSenderMatches(row.address, query))
+      .sort(
+        (a, b) =>
+          (b.lastSeenAt ?? b.firstSeenAt ?? -1) - (a.lastSeenAt ?? a.firstSeenAt ?? -1) ||
+          a.address.localeCompare(b.address),
+      )
       .map((row) => kinBillSenderRowView(row, options));
     return inGroup.length === 0
       ? []
       : [{ state, title: KIN_BILL_SENDERS.groups[state], rows: inGroup }];
   });
+}
+
+/** How many senders Company details shows before "Show N more": about a screen's worth. */
+export const KIN_BILL_SENDERS_SHOWN = { web: 8, phone: 5 } as const;
+
+/**
+ * The groups as shown: the first `limit` senders in order, the rest behind one "Show N more" that
+ * opens in place (`kinFold`). A group left with no rows is left out; an open list shows every row.
+ */
+export function kinBillSenderFold<G extends { readonly rows: ReadonlyArray<unknown> }>(
+  groups: ReadonlyArray<G>,
+  limit: number,
+  open: boolean,
+): { readonly groups: ReadonlyArray<G>; readonly toggle: string | null } {
+  const { rows, toggle } = kinFold(
+    groups.flatMap((group) => group.rows),
+    limit,
+    open,
+    { more: KIN_BILL_SENDERS.more, fewer: KIN_BILL_SENDERS.fewer },
+  );
+  let left = rows.length;
+  const shown = groups.flatMap((group) => {
+    const kept = group.rows.slice(0, left);
+    left -= kept.length;
+    return kept.length === 0 ? [] : [{ ...group, rows: kept }];
+  });
+  return { groups: shown, toggle };
 }
 
 /** Whether the section shows at all, and which taps it offers, from the commands' permissions. */

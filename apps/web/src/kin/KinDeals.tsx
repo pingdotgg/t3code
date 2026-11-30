@@ -1,3 +1,4 @@
+import { KIN_CLIENT_PAGE } from "@t3tools/client-runtime/kin/kinWorkClients";
 import { KIN_MARKETING } from "@t3tools/client-runtime/kin/kinMarketing";
 import {
   KIN_DEAL_NUMBERS,
@@ -1024,15 +1025,28 @@ export function KinClientDeals(
     readonly directory: KinWorkDirectory;
     readonly onOpen: (key: KinRecordKey) => void;
     readonly onNew: (() => void) | null;
+    /** One counted row that unfolds in place, as a client's page shows its deals. */
+    readonly fold?: boolean;
   },
 ) {
   const { state } = useKinDeals(props, { orgId: props.orgId, party: props.party.key });
   const now = new Date(useNowMinuteMs());
   if (state._tag !== "ready") return null;
   const section = kinDealsSection(state.value.deals, props.directory.names, now, props.party.key);
+  const first = section.rows[0];
   return (
     <KinWorkSection
       title={KIN_DEALS.section}
+      {...(props.fold === true
+        ? {
+            fold: {
+              summary:
+                first === undefined
+                  ? KIN_DEALS.sectionNone
+                  : KIN_CLIENT_PAGE.dealsSummary(first, state.value.deals.length),
+            },
+          }
+        : {})}
       action={
         state.value.canCreate && !props.closed && props.onNew !== null ? (
           <Button size="xs" variant="ghost" onClick={props.onNew}>

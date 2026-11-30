@@ -392,9 +392,12 @@ const noticeHeading = (body: string) => {
 const NO_AGENT_NOTICE = "kin-no-lead:";
 
 // The host's notices for a reply that never came (KinReplyBridge); their ids carry the wake-up.
-const RETRY_NOTICES = ["kin-no-reply:", "kin-partway:", "kin-retrying:", "kin-failed:"];
+const FAILED_NOTICES = ["kin-no-reply:", "kin-partway:", "kin-failed:"];
 const retryNotice = (message: KinMessage) =>
-  RETRY_NOTICES.some((prefix) => message.messageId.startsWith(prefix));
+  kinFailedTurnNotice(message) || message.messageId.startsWith("kin-retrying:");
+/** The host's notice for a turn that ended without its reply; "trying again" is not one. */
+export const kinFailedTurnNotice = (message: Pick<KinMessage, "messageId">) =>
+  FAILED_NOTICES.some((prefix) => message.messageId.startsWith(prefix));
 /**
  * What each retry notice could send again: the viewer's words when the last thing they sent before
  * it was typed. The notice names only its wake-up, so this is the feed's best reading; after a tap

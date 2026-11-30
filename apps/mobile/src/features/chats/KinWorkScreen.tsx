@@ -1,3 +1,5 @@
+import { kinTasksNarrowedTo } from "@t3tools/client-runtime/kin/kinTasksList";
+import { kinDocsUnderOf } from "@t3tools/client-runtime/kin/kinDocs";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   KIN_WORK_DEFAULT_FILTER,
@@ -8,6 +10,7 @@ import {
   kinWorkOffline,
   kinWorkOnlyOwner,
   type KinWorkRef,
+  type KinWorkViewId,
 } from "@t3tools/client-runtime/kin/kinWork";
 import { KIN_CLIENTS_OLDER_HOST } from "@t3tools/client-runtime/kin/kinWorkClients";
 import {
@@ -51,7 +54,7 @@ import {
   type KinWorkTarget,
 } from "./state/useKinWork";
 import { useKinClientCounts, useKinDocsRecent } from "./state/useKinWorkHome";
-import { kinWorkRefParam, type KinWorkParams } from "./state/kinWorkParams";
+import { kinWorkRefParam, kinWorkViewParam, type KinWorkParams } from "./state/kinWorkParams";
 import { useKinSectionNamed, useKinSectionOn, useKinShell } from "./state/useKinShell";
 import {
   kinSectionNamed,
@@ -238,6 +241,7 @@ export function KinWorkScreen({ route }: StaticScreenProps<KinWorkParams>) {
       party={kinWorkRefParam(route.params.party, route.params.partyName)}
       project={kinWorkRefParam(route.params.project, route.params.projectName)}
       person={Option.getOrNull(decodePerson(route.params.person))}
+      view={kinWorkViewParam(route.params.view)}
     />
   );
 }
@@ -274,6 +278,8 @@ export function KinPlace(
     readonly project: KinWorkRef | null;
     /** Narrows Tasks to what this person holds. */
     readonly person?: KinPersonId | null;
+    /** Tasks' view to start on. */
+    readonly view?: KinWorkViewId | undefined;
   },
 ) {
   const target = { environmentId: props.environmentId, orgId: props.orgId };
@@ -312,22 +318,36 @@ export function KinPlace(
         </KinWorkMessage>
       );
     }
-    if (place.place === "docs")
-      return <KinDocsList key={`${target.environmentId}:${target.orgId}`} {...shared} />;
-    if (place.place === "clients") return <KinClientsList {...shared} projects={place.projects} />;
+    if (place.place === "docs") {
+      const under = kinDocsUnderOf(props.party, props.project);
+      return (
+        <KinDocsList
+          key={`${target.environmentId}:${target.orgId}:${JSON.stringify(under)}`}
+          {...shared}
+          {...(under === null ? {} : { initialShow: { _tag: "under", under } })}
+        />
+      );
+    }
+    if (place.place === "clients")
+      return <KinClientsList {...shared} projects={place.projects} party={props.party} />;
     if (place.place === "money") return <KinMoneyArea {...shared} />;
     return (
       <KinTasksList
         {...shared}
         title={title}
         choices={hostClients && clientsOn ? choices : null}
-        initial={{
-          ...KIN_WORK_DEFAULT_FILTER,
-          party: props.party,
-          project: props.project,
-          ...(props.person == null ? {} : { owner: { _tag: "person", personId: props.person } }),
-          groupBy: "me",
-        }}
+        initial={
+          props.party !== null || props.project !== null
+            ? kinTasksNarrowedTo(props, props.view)
+            : {
+                ...KIN_WORK_DEFAULT_FILTER,
+                ...(props.person == null
+                  ? {}
+                  : { owner: { _tag: "person", personId: props.person } }),
+                ...(props.view === undefined ? {} : { view: props.view }),
+                groupBy: "me",
+              }
+        }
       />
     );
   }

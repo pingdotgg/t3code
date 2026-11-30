@@ -1,6 +1,7 @@
 import { KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
 import { KIN_SETTINGS_COPY } from "@t3tools/client-runtime/kin/kinSettingsSpread";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
+import type * as React from "react";
 import type { ReactNode } from "react";
 
 import { SettingsGroup } from "../../components/settings/SettingsGroup";
@@ -109,6 +110,8 @@ export function KinSettingsRow(props: {
   readonly stack?: boolean;
   /** `useSearchableSetting(...).id`, so a settings search lands on this row. */
   readonly searchId?: string;
+  /** A right-click on the row: the row's own menu, where it has one. */
+  readonly onContextMenu?: (event: React.MouseEvent<HTMLDivElement>) => void;
 }) {
   const stack = props.stack === true;
   const text =
@@ -117,6 +120,7 @@ export function KinSettingsRow(props: {
     <div
       data-slot="kin-settings-row"
       id={props.searchId}
+      onContextMenu={props.onContextMenu}
       tabIndex={props.searchId === undefined ? undefined : -1}
       // A found row rings inside the card, so the ring never covers the rows beside it.
       className={`relative flex min-h-12 items-center gap-3 px-4 py-2.5 outline-none first:rounded-t-xl last:rounded-b-xl has-[[data-kin-row-open]:hover]:bg-accent/50 data-[kin-setting-found]:ring-inset! data-[kin-setting-found]:ring-offset-0!${stack ? " flex-wrap" : ""}`}
@@ -271,4 +275,46 @@ function KinSettingsProblem(props: { readonly children: ReactNode }) {
       {props.children}
     </p>
   );
+}
+
+/**
+ * Finished or quiet rows folded into one counted row that opens in place and closes from the same
+ * row, or from `hideLabel` under what it opened: "Paused · 6".
+ */
+export function KinSettingsFold(props: {
+  readonly title: string;
+  readonly count: number;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly hideLabel: string;
+  readonly children: ReactNode;
+}) {
+  const Chevron = props.open ? ChevronUpIcon : ChevronDownIcon;
+  return (
+    <KinSettingsSection>
+      <button
+        type="button"
+        aria-expanded={props.open}
+        onClick={() => props.onOpenChange(!props.open)}
+        className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-start text-sm outline-none ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
+      >
+        <span className="text-foreground">
+          {props.title}
+          <span className="text-muted-foreground">{` · ${props.count}`}</span>
+        </span>
+        <Chevron aria-hidden className="ms-auto size-4 shrink-0 text-muted-foreground" />
+      </button>
+      {props.open ? (
+        <>
+          {props.children}
+          <KinSettingsShowAll label={props.hideLabel} onShow={() => props.onOpenChange(false)} />
+        </>
+      ) : null}
+    </KinSettingsSection>
+  );
+}
+
+/** The honest last line of a list that is the whole page: how many, and that nothing is cut off. */
+export function KinSettingsEnd(props: { readonly children: ReactNode }) {
+  return <p className="px-1 text-xs text-muted-foreground">{props.children}</p>;
 }

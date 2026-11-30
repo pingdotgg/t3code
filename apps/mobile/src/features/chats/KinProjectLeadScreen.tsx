@@ -4,6 +4,7 @@ import {
   kinProjectLeadChoices,
   kinProjectPageView,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
+import { kinPeoplePickerChoices } from "@t3tools/client-runtime/kin/kinWorkList";
 import { kinWorkSend, type KinWorkFormProblem } from "@t3tools/client-runtime/kin/kinWorkForms";
 import { EnvironmentId, KinOrgId, KinRecordKey, type KinPersonId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -14,13 +15,14 @@ import { View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { KinLoadFailed } from "./components/KinLoadFailed";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
-import { ListSection } from "../../components/ui/ListSection";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { KinMissingLink, KinWorkProblemNotice } from "./components/KinWorkPieces";
+import { KinPeoplePicker } from "./components/KinPeoplePicker";
 import { kinClient } from "./state/kinClient";
 import { kinHostConnected } from "./state/useKinHost";
 import { useKinProjectPage, useKinWorkDirectory, type KinWorkTarget } from "./state/useKinWork";
@@ -76,6 +78,7 @@ function KinProjectLeadChoices(props: KinWorkTarget & { readonly projectKey: Kin
   const now = new Date(useNowMinuteMs());
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<KinWorkFormProblem | null>(null);
+  const [picked, setPicked] = useState<KinPersonId | null>(null);
   if (state._tag !== "ready") {
     return state._tag === "loading" ? (
       <View className="items-center py-12">
@@ -116,18 +119,38 @@ function KinProjectLeadChoices(props: KinWorkTarget & { readonly projectKey: Kin
       {problem === null ? null : (
         <KinWorkProblemNotice problem={problem} onDismiss={() => setProblem(null)} />
       )}
-      <ListSection title={KIN_PROJECT_LEAD.choose} footer={KIN_PROJECT_LEAD.detail}>
-        {kinProjectLeadChoices(directory.people).map((choice, index) => (
-          <ListChoiceRow
-            key={choice.personId}
-            label={choice.name}
-            selected={choice.personId === view.lead.personId}
-            separated={index > 0}
-            disabled={busy}
-            onPress={() => void choose(choice.personId)}
-          />
-        ))}
-      </ListSection>
+      <Text textRole="footnote" className="px-2 text-foreground-muted">
+        {KIN_PROJECT_LEAD.detail}
+      </Text>
+      <KinPeoplePicker
+        choices={kinPeoplePickerChoices(
+          kinProjectLeadChoices(directory.people).map((choice) => ({
+            who: { _tag: "person", personId: choice.personId },
+            name: choice.name,
+          })),
+          view.lead.personId === null ? null : { _tag: "person", personId: view.lead.personId },
+        )}
+        me={directory.names.me}
+        agentLine={null}
+        currentLine={KIN_PROJECT_LEAD.leads}
+        picked={[`person:${picked ?? view.lead.personId ?? ""}`]}
+        disabled={busy}
+        onPress={(row) => {
+          if (row.principal._tag === "person") setPicked(row.principal.personId);
+        }}
+      />
+      <Text textRole="footnote" className="px-2 text-foreground-muted">
+        {KIN_PROJECT_LEAD.pick}
+      </Text>
+      <Button
+        tone="primary"
+        label={KIN_PROJECT_LEAD.save}
+        loading={busy}
+        disabled={busy || picked === null || picked === view.lead.personId}
+        onPress={() => {
+          if (picked !== null) void choose(picked);
+        }}
+      />
     </>
   );
 }

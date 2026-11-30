@@ -381,6 +381,59 @@ export function kinMailRuleRowView(
   };
 }
 
+/** Every company mailbox's rules as one list: what waits for you, what runs, what is paused. */
+export const KIN_MAIL_RULE_LIST = {
+  waiting: "Waiting for you",
+  on: "Turned on",
+  paused: "Paused",
+  hide: "Hide",
+  search: "Search rules",
+  /** A search box only once the list is long enough to need one. */
+  searchFrom: 10,
+  noMatch: (query: string) => `No rule matches “${query}”.`,
+  end: (count: number) =>
+    count === 1 ? "1 rule. That's everything." : `${count} rules. That's everything.`,
+  matched: (shown: number, count: number) => `${shown} of ${count} rules match.`,
+} as const;
+
+/**
+ * The list split three ways, keeping only rules with every typed word in what they match, what
+ * they ask, their lead or their mailbox. A rule changed outside Kin stays in its state's group.
+ */
+export function kinMailRuleList(
+  rules: ReadonlyArray<KinMailRule>,
+  options: {
+    readonly query: string;
+    readonly leads: ReadonlyArray<KinMailRuleLead>;
+    readonly mailboxName: (connectionId: string) => string;
+  },
+): {
+  readonly waiting: ReadonlyArray<KinMailRule>;
+  readonly on: ReadonlyArray<KinMailRule>;
+  readonly paused: ReadonlyArray<KinMailRule>;
+  readonly shown: number;
+} {
+  const words = options.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const kept = rules.filter((rule) => {
+    if (words.length === 0) return true;
+    const text = [
+      kinMailRuleMatchLine(rule.match),
+      rule.what,
+      leadName(options.leads, rule.agentId),
+      options.mailboxName(rule.connectionId),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+  return {
+    waiting: kept.filter((rule) => rule.state === "proposed"),
+    on: kept.filter((rule) => rule.state === "on"),
+    paused: kept.filter((rule) => rule.state === "paused"),
+    shown: kept.filter((rule) => rule.state !== "removed").length,
+  };
+}
+
 export interface KinMailRulePageView {
   readonly title: string;
   readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;

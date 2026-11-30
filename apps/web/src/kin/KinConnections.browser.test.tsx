@@ -29,8 +29,8 @@ vi.mock(
 // A mailbox's Rules block has its own test; here it only says which mailbox it is under.
 vi.mock(import("./settings/KinMailRules"), async (importOriginal) => ({
   ...(await importOriginal()),
-  KinMailRulesBlock: ((props: { readonly connectionId: string }) => (
-    <p>{`Rules under ${props.connectionId}`}</p>
+  KinMailRulesBlock: ((props: { readonly connectionId?: string }) => (
+    <p>{`Rules under ${props.connectionId ?? "every mailbox"}`}</p>
   )) as never,
 }));
 vi.mock(import("./kinClient"), async (importOriginal) => {
@@ -160,10 +160,8 @@ const screen = () => (
 async function addWithKey() {
   await userEvent.click(page.getByRole("button", { name: "Add service" }));
   const dialog = page.getByRole("dialog");
-  await userEvent.type(
-    dialog.getByRole("textbox", { name: "Name (optional)" }),
-    "Ambermill errors",
-  );
+  // One service not yet connected opens on it; a named service needs no name of its own.
+  expect(dialog.getByRole("textbox", { name: "Name" }).query()).toBeNull();
   await userEvent.type(dialog.getByLabelText("Key"), KEY);
   return dialog;
 }
@@ -176,14 +174,10 @@ describe("adding a connection with a key", () => {
 
     await userEvent.dblClick(dialog.getByRole("button", { name: "Connect" }));
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    await expect.element(page.getByText("Ambermill errors").first()).toBeVisible();
+    await expect.element(page.getByText("Sentry").first()).toBeVisible();
     expect(host.adds).toHaveLength(1);
     const { key, ...rest } = host.adds[0]!;
-    expect(rest).toEqual({
-      orgId: KinOrgId.make("org-1"),
-      service: "sentry",
-      label: "Ambermill errors",
-    });
+    expect(rest).toEqual({ orgId: KinOrgId.make("org-1"), service: "sentry" });
     expect(Redacted.isRedacted(key)).toBe(true);
     expect(Redacted.value(key as Redacted.Redacted<string>)).toBe(KEY);
     expect(document.body.innerHTML).not.toContain(KEY);
@@ -206,9 +200,6 @@ describe("adding a connection with a key", () => {
         ),
       )
       .toBeVisible();
-    await expect
-      .element(dialog.getByRole("textbox", { name: "Name (optional)" }))
-      .toHaveValue("Ambermill errors");
     await expect.element(dialog.getByLabelText("Key")).toHaveValue(KEY);
   });
 
@@ -234,7 +225,7 @@ describe("adding a connection with a key", () => {
 });
 
 describe("a settings search for mail rules", () => {
-  it("opens the company mailbox its rules are under, and stays there once the address lets go", async () => {
+  it("opens every company mailbox's rules, and stays there once the address lets go", async () => {
     setup(null, {
       connections: [
         mailbox("conn-g", "google", "accounts@ambermill.example"),
@@ -243,10 +234,27 @@ describe("a settings search for mail rules", () => {
       rules: [{ connectionId: "conn-m" }],
     });
     await using view = await render(screen(), { router: "/?at=kin-mail-rules" });
-    await expect.element(page.getByText("Rules under conn-m")).toBeVisible();
+    await expect.element(page.getByText("Rules under every mailbox")).toBeVisible();
     // The landing takes `at` away at the person's first scroll, click or key.
     await view.router!.history.replace("/");
-    await expect.element(page.getByText("Rules under conn-m")).toBeVisible();
-    expect(page.getByText("Rules under conn-g").query()).toBeNull();
+    await expect.element(page.getByText("Rules under every mailbox")).toBeVisible();
+  });
+});
+
+describe("company mail", () => {
+  it("shows eight mailboxes with one that needs a sign-in among them, and the rest in place", async () => {
+    const boxes = Array.from({ length: 10 }, (_, index) =>
+      mailbox(`conn-${index}`, "google", `box${index}@ambermill.example`),
+    );
+    boxes[9] = { ...boxes[9]!, state: "needs_sign_in" } as KinConnection;
+    setup(null, { connections: boxes });
+    await using _view = await render(screen());
+    const company = page.getByRole("region", { name: "Company mail" });
+    await expect.element(company.getByText("box9@ambermill.example")).toBeVisible();
+    expect(company.getByText("box8@ambermill.example").query()).toBeNull();
+    await userEvent.click(company.getByRole("button", { name: "Show 2 more mailboxes" }));
+    await expect.element(company.getByText("box8@ambermill.example")).toBeVisible();
+    await userEvent.click(company.getByRole("button", { name: "Show fewer" }));
+    expect(company.getByText("box8@ambermill.example").query()).toBeNull();
   });
 });

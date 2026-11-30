@@ -15,6 +15,7 @@ import type { AtomCommandResult } from "../state/runtime.ts";
 
 import {
   KIN_NEW_TEAMMATE_SEES,
+  KIN_TEAM_GROUPS,
   KIN_TEAM_NO_EDITS,
   createKinTeamActions,
   kinInviteLink,
@@ -26,6 +27,7 @@ import {
   kinPickLine,
   kinRemovedNamesake,
   kinTeamEntrySummary,
+  kinTeamSearch,
   kinTeamView,
   kinTeammateActions,
   kinTeammateKind,
@@ -106,6 +108,15 @@ describe("kinTeamView", () => {
     ).toBe("Add the people you work with");
   });
 
+  it("finds people by every typed word in their name, roles or line", () => {
+    const rows = kinTeamView(list, KIN_TEAM_NO_EDITS, owner);
+    const first = rows[1]!;
+    const word = first.name.split(" ")[0]!.toUpperCase();
+    expect(kinTeamSearch(rows, word).map((row) => row.key)).toContain(first.key);
+    expect(kinTeamSearch(rows, `${word} nobody-has-this`)).toEqual([]);
+    expect(kinTeamSearch(rows, "  ")).toBe(rows);
+  });
+
   it("offers the way back that fits where each person stands", () => {
     const [you, joined, invited, noAccess] = kinTeamView(list, KIN_TEAM_NO_EDITS, owner);
     expect(kinTeammateActions(you!)).toEqual({ link: null, cancel: null, remove: false });
@@ -149,6 +160,16 @@ describe("kinTeamView", () => {
     expect(kinTeammateKindEditable(theOwner!, "owner")).toBe(false);
     const [, coOwner] = kinTeamView(kinds, KIN_TEAM_NO_EDITS, owner);
     expect([coOwner?.detail, coOwner?.line]).toEqual(["Co-owner", "Co-owner"]);
+    // Their kind comes first and their role after, written the same way on every row.
+    const [, withRole] = kinTeamView(
+      { ...kinds, profiles: [{ personId: mira, roleTags: ["design"] }] as never },
+      KIN_TEAM_NO_EDITS,
+      owner,
+    );
+    expect(withRole?.line).toBe("Co-owner · Design");
+    expect(KIN_TEAM_GROUPS.seesDefault(KIN_NEW_TEAMMATE_SEES)).toBe(
+      "Member · can also see Clients and Docs",
+    );
     expect(kinTeammateActions(coOwner!, "co_owner").remove).toBe(false);
     expect(kinTeammateActions(coOwner!, "owner").remove).toBe(true);
     expect(kinTeammateKindEditable(coOwner!, "owner")).toBe(true);

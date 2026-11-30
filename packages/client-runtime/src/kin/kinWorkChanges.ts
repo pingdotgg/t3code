@@ -244,6 +244,24 @@ export const kinWorkListNotice = (
     : null;
 };
 
+/** A list notice names its task by title, never by its code; unknown here, it says just what happened. */
+export const kinWorkNoticeLine = (
+  notice: Pick<KinWorkNotice, "key" | "text">,
+  records: ReadonlyArray<Pick<KinRecord, "key" | "title">>,
+) => {
+  const title = records.find((record) => record.key === notice.key)?.title;
+  return title === undefined ? notice.text : `${title}: ${notice.text}`;
+};
+
+/**
+ * Closing a task (Mark done) and re-dating it offer their Undo in a toast; the other ways back,
+ * such as a removed step, stay on the screen beside what changed.
+ */
+export const kinWorkUndoInToast = (notice: KinWorkNotice | null) =>
+  notice !== null &&
+  notice.kind === "saved" &&
+  (notice.undo?.type === "dueBack" || notice.undo?.type === "state");
+
 /** What a task's own screen says about it: nothing once a later change, such as Give to, is held. */
 export const kinWorkItemNotice = (
   state: KinWorkChangesState,

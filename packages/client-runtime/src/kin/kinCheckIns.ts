@@ -1,6 +1,6 @@
 import type { KinBrief, KinBriefSaveInput, KinCheckIn, KinCoveringBrief } from "@t3tools/contracts";
 
-import { kinZoneLabel } from "./kinTimeZone.ts";
+import { kinClockText, kinZoneLabel } from "./kinTimeZone.ts";
 
 export const KIN_CHECK_INS = {
   title: "Check-ins",
@@ -11,6 +11,13 @@ export const KIN_CHECK_INS = {
   edit: "Edit check-in",
   save: "Save check-in",
   runNow: "Run now",
+  /** The row's ⋯ menu, which right-click opens too. */
+  menu: (title: string) => `More for ${title}`,
+  editMenu: "Edit…",
+  changeTime: "Change time",
+  pause: "Pause",
+  resume: "Resume",
+  removeMenu: "Remove…",
   runNowPending: "Starting…",
   turnOff: "Turn off",
   turnOn: "Turn on",
@@ -67,9 +74,9 @@ export function kinCheckInDays(days: ReadonlyArray<number>): string {
   return named.length === 1 ? `${named[0]!.long}s` : named.map(({ short }) => short).join(", ");
 }
 
-/** "Around 09:30 · Weekdays · Chief of staff": the row's one line. */
-export function kinCheckInLine(checkIn: KinCheckIn, withAgent = true): string {
-  const line = `${checkIn.around === true ? "Around " : ""}${checkIn.at} · ${kinCheckInDays(checkIn.days)}`;
+/** "Around 9:30 AM · Weekdays · Chief of staff": the row's one line. */
+export function kinCheckInLine(checkIn: KinCheckIn, withAgent = true, locale?: string): string {
+  const line = `${checkIn.around === true ? "Around " : ""}${kinClockText(checkIn.at, locale)} · ${kinCheckInDays(checkIn.days)}`;
   return withAgent ? `${line} · ${checkIn.agentName}` : line;
 }
 
@@ -145,9 +152,9 @@ export const KIN_BRIEFS = {
   failed: "Couldn't change your check-in. It stays as it was.",
 } as const;
 
-/** "Around 09:30 · Every day", or "Off · Around 18:30 · Weekdays". */
-export function kinBriefLine(brief: KinBrief): string {
-  const line = `${brief.around ? "Around " : ""}${brief.at} · ${kinCheckInDays(brief.days)}`;
+/** "Around 9:30 AM · Every day", or "Off · Around 6:30 PM · Weekdays". */
+export function kinBriefLine(brief: KinBrief, locale?: string): string {
+  const line = `${brief.around ? "Around " : ""}${kinClockText(brief.at, locale)} · ${kinCheckInDays(brief.days)}`;
   return brief.on ? line : `${KIN_BRIEFS.off} · ${line}`;
 }
 
@@ -166,11 +173,12 @@ export function kinClockChoices(at: string): ReadonlyArray<string> {
   return CLOCK.test(at) && !grid.includes(at) ? [...grid, at].sort() : grid;
 }
 
-export type KinBriefSheetField = "on" | "time" | "days" | "pipeline" | "runNow";
+export type KinBriefSheetField = "on" | "time" | "days" | "pipeline";
 
 /**
- * What one brief's sheet holds on the phone: on or off, the time and the days, plus Run now and the
- * weekly brief's pipeline switch for a check-in. Its name, what it's for and Remove are on the computer.
+ * What one brief's sheet holds on the phone: on or off, the time and the days, plus the weekly
+ * brief's pipeline switch for a check-in. Run now is on the row's long press, so it always runs the
+ * saved check-in. Its name, what it's for and Remove are on the computer.
  */
 export function kinBriefSheetFields(
   sheet:
@@ -188,7 +196,6 @@ export function kinBriefSheetFields(
     "time",
     "days",
     ...(kinCheckInPipeline(sheet.checkIn) === null ? [] : (["pipeline"] as const)),
-    "runNow",
   ];
 }
 

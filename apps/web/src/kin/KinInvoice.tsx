@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   KIN_CREDIT_NOTES_LIST,
+  KIN_INVOICE_PAGE,
   KIN_INVOICES,
   kinBase64Bytes,
   kinConfirmTotal,
   kinDocFileLine,
   kinInvoiceActions,
   kinInvoiceMissingClient,
+  kinInvoicePaymentsFold,
   kinTemplatesFor,
   type KinInvoiceView,
 } from "@t3tools/client-runtime/kin/kinInvoices";
@@ -43,13 +45,14 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   DownloadIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   FileTextIcon,
   ReceiptIcon,
   RotateCcwIcon,
   StampIcon,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useAtomCommand } from "../state/use-atom-command";
 import { kinHostConnected } from "./useKinHost";
@@ -68,6 +71,7 @@ import {
 import { Button } from "../components/ui/button";
 import { SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { Label } from "../components/ui/label";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import {
   Select,
   SelectItem,
@@ -130,6 +134,8 @@ export function KinInvoiceActions(
     readonly onMake: () => void;
     /** Opens the small form to draft a credit note on an issued open invoice. */
     readonly onCreditNote?: () => void;
+    /** The entry's status choices, as items of this More menu; null where this reader has none. */
+    readonly status?: ReactNode;
   },
 ) {
   const { environmentId, orgId, invoice, actions } = props;
@@ -154,47 +160,17 @@ export function KinInvoiceActions(
   };
   const busy = props.busy || actions.busy;
   const offersCreditNote = can.creditNote && props.onCreditNote !== undefined;
-  if (!can.make && !can.issue && !can.void && !can.unvoid && !offersCreditNote) return null;
+  const status = props.status ?? null;
+  // Issue is this page's one filled button on a draft; Record payment, beside it, is the entry's.
+  const inMenu = can.make || offersCreditNote || can.void || status !== null;
+  if (!can.issue && !can.unvoid && !inMenu) return null;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        {can.make ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              actions.dismiss();
-              props.onMake();
-            }}
-          >
-            <FileTextIcon />
-            {KIN_INVOICES.makePdf}
-          </Button>
-        ) : null}
         {can.issue ? (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void askIssue()}>
+          <Button size="sm" disabled={busy} onClick={() => void askIssue()}>
             <StampIcon />
-            {KIN_INVOICES.issue}
-          </Button>
-        ) : null}
-        {offersCreditNote ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              actions.dismiss();
-              props.onCreditNote?.();
-            }}
-          >
-            {KIN_INVOICES.creditNoteButton}
-          </Button>
-        ) : null}
-        {can.void ? (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsking("void")}>
-            <BanIcon />
-            {KIN_INVOICES.voidAction}
+            {KIN_INVOICE_PAGE.issue}
           </Button>
         ) : null}
         {can.unvoid ? (
@@ -208,6 +184,48 @@ export function KinInvoiceActions(
             {KIN_INVOICES.unvoid}
           </Button>
         ) : null}
+        {!inMenu ? null : (
+          <Menu>
+            <MenuTrigger render={<Button size="sm" variant="outline" disabled={busy} />}>
+              <EllipsisIcon />
+              {KIN_INVOICE_PAGE.more}
+            </MenuTrigger>
+            <MenuPopup align="start">
+              {can.make ? (
+                <MenuItem
+                  onClick={() => {
+                    actions.dismiss();
+                    props.onMake();
+                  }}
+                >
+                  <FileTextIcon />
+                  {KIN_INVOICES.makePdf}
+                </MenuItem>
+              ) : null}
+              {offersCreditNote ? (
+                <MenuItem
+                  onClick={() => {
+                    actions.dismiss();
+                    props.onCreditNote?.();
+                  }}
+                >
+                  <ReceiptIcon />
+                  {KIN_INVOICES.creditNoteButton}
+                </MenuItem>
+              ) : null}
+              {status}
+              {can.void ? (
+                <>
+                  <MenuSeparator />
+                  <MenuItem variant="destructive" onClick={() => setAsking("void")}>
+                    <BanIcon />
+                    {KIN_INVOICES.voidAction}
+                  </MenuItem>
+                </>
+              ) : null}
+            </MenuPopup>
+          </Menu>
+        )}
       </div>
       <AlertDialog
         open={asking !== null}
@@ -782,13 +800,15 @@ export function KinInvoicePayments(
     readonly run: () => void;
   } | null>(null);
   const busy = props.busy || actions.busy;
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  const fold = kinInvoicePaymentsFold(invoice.payments, earlierOpen);
   return (
     <Section title={KIN_INVOICES.payments}>
       {invoice.payments.length === 0 ? (
         <p className="text-sm text-muted-foreground">{KIN_INVOICES.noPayments}</p>
       ) : (
         <ul className="flex flex-col divide-y divide-border/60">
-          {invoice.payments.map((payment) => {
+          {fold.shown.map((payment) => {
             const { receipt, creditNote, splitCredit, appliedCredit } = payment;
             const number = receipt === null || receipt._tag === "none" ? null : receipt.number;
             return (
@@ -928,6 +948,18 @@ export function KinInvoicePayments(
             );
           })}
         </ul>
+      )}
+      {fold.earlier === null && fold.hide === null ? null : (
+        <div>
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-expanded={earlierOpen}
+            onClick={() => setEarlierOpen(!earlierOpen)}
+          >
+            {fold.earlier ?? fold.hide}
+          </Button>
+        </div>
       )}
       <KinConfirm
         ask={confirming?.ask ?? null}

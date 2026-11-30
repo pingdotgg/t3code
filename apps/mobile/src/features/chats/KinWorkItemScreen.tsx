@@ -30,14 +30,19 @@ import {
   kinTaskBrief,
   kinTaskControls,
   kinTaskActivity,
+  kinTaskActivityFold,
+  kinTaskDue,
+  kinTaskOlder,
   kinTaskOrigin,
   kinTaskPeopleRows,
+  kinTaskSetLine,
+  kinTaskStepsFold,
+  KIN_TASK_STEPS_SHOWN,
   kinTaskWith,
   kinTaskWithout,
   type KinActivityLine,
   type KinNextStepAct,
   type KinRecordChipTone,
-  type KinRecordWho,
 } from "@t3tools/client-runtime/kin/kinTaskRecord";
 import {
   KIN_WORK_HAND_BACK,
@@ -45,6 +50,7 @@ import {
   KIN_WORK_NEW_COPY,
   KIN_WORK_NOTES_MAX,
   kinWorkEntryKind,
+  kinWorkBackTo,
   kinWorkGone,
   kinWorkItemFailed,
   kinWorkOnlyOwner,
@@ -71,6 +77,7 @@ import {
   kinWorkStatusOffer,
   kinWorkItemNotice,
   kinWorkTakeLabel,
+  kinWorkUndoInToast,
   type KinWorkAction,
   type KinWorkNotice,
 } from "@t3tools/client-runtime/kin/kinWorkChanges";
@@ -82,6 +89,7 @@ import {
   KinRecordKey,
   type KinAgentId,
   type KinChatId,
+  type KinRecordChange,
   type KinRecordComment,
   type KinRecordDetail,
 } from "@t3tools/contracts";
@@ -121,6 +129,7 @@ import { KinAvatar } from "./components/KinAvatar";
 import { KinAttachments } from "./components/KinMessageBubble";
 import { KinTaskNoteComposer } from "./components/KinTaskNoteComposer";
 import { KinNextStep } from "./components/KinNextStep";
+import { KinPageFold } from "./components/KinPageFold";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { KinDayField } from "./components/KinDayField";
 import { KinWorkStatusRow } from "./components/KinWorkTaskMenus";
@@ -166,6 +175,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { KinWatchLine } from "./KinWatchLine";
 import { KinSinceLookedLine, useKinScreenVisible } from "./components/KinSinceLookedLine";
 import { KinTaskWithRow } from "./components/KinTaskWithRow";
+import { KinTasksUndoToast } from "./components/KinTasksUndoToast";
 import { kinTaskLeftAtom } from "./state/kinTaskLeft";
 import { useKinSectionOn, useKinShell } from "./state/useKinShell";
 
@@ -314,7 +324,12 @@ function KinWorkItemBody(props: ItemTarget) {
   const [older, setOlder] = useState<{
     readonly comments: ReadonlyArray<KinRecordComment>;
     readonly more: boolean;
+    /** Changes before the sheet's, newest first, and how many the host still holds of each. */
+    readonly changes: ReadonlyArray<KinRecordChange>;
+    readonly olderChanges: number;
+    readonly olderComments: number | null;
   } | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
   const readOlder = useAtomCommand(kinClient.workComments, { reportFailure: false });
   const removeComment = useAtomCommand(kinClient.workCommentRemove, { reportFailure: false });
   const addLink = useAtomCommand(kinClient.workLinkAdd, { reportFailure: false });
@@ -380,7 +395,17 @@ function KinWorkItemBody(props: ItemTarget) {
         {state._tag === "loading" ? (
           <KinWorkLoading label={`Loading ${kinSectionNamed(shell, kind.noun)}`} />
         ) : state._tag === "gone" ? (
-          <EmptyState variant="plain" {...gone} />
+          <EmptyState
+            variant="plain"
+            {...gone}
+            action={
+              <Button
+                tone="secondary"
+                label={kinWorkBackTo(kinSectionNamed(shell, kind.place))}
+                onPress={back}
+              />
+            }
+          />
         ) : (
           <EmptyState
             variant="plain"
@@ -627,6 +652,11 @@ function KinWorkItemBody(props: ItemTarget) {
     give: canGive,
     step: step.acts,
   });
+  // Who has it and when it is due sit on the card, one tap each, wherever it names its holder.
+  const holderOnCard =
+    step.kind === "yours" || step.kind === "held" || step.kind === "late" || step.kind === "agent";
+  const due = kinTaskDue({ view, edit: reword !== null });
+  const setLine = kinTaskSetLine({ view, with: withView.people });
   const dated = view.due !== null;
   const repeats = act !== null && view.can.repeat === true && !view.closed;
   const repeatMenu: ReadonlyArray<AppBarMenuItem> = !repeats
@@ -688,7 +718,8 @@ function KinWorkItemBody(props: ItemTarget) {
       ? [
           {
             id: "dropped",
-            title: KIN_WORK_COPY.drop,
+            title: KIN_TASK_RECORD.drop,
+            subtitle: KIN_TASK_RECORD.dropNote,
             destructive: true,
             onPress: () => act({ type: "state", state: "dropped" }),
           },
@@ -706,15 +737,49 @@ function KinWorkItemBody(props: ItemTarget) {
   );
   const comments = [...earlier, ...sheetComments];
   const moreComments = older === null ? item.olderComments === true : older.more;
+  const history = [...item.changes, ...(older?.changes ?? [])];
+  const activity = kinTaskActivity(
+    { changes: history, comments },
+    names,
+    now,
+    // The card on top quotes it already when it is all there is to say.
+    step.words === view.reason ? null : view.reason,
+  );
+  const notesFold = kinTaskActivityFold(activity, {
+    open: notesOpen,
+    older:
+      older === null
+        ? kinTaskOlder(item, null)
+        : older.olderComments === null && older.more
+          ? null
+          : kinTaskOlder(item, { changes: older.olderChanges, comments: older.olderComments ?? 0 }),
+  });
+  // One page back of both its notes and its changes, so neither is left out of the thread.
   const loadOlder = async () => {
-    const before = comments[0]?.seq;
-    if (before === undefined) return;
+    const before = comments[0]?.seq ?? 0;
+    const changesBefore = history.at(-1)?.seq;
     const outcome = await readOlder({
       environmentId,
-      input: { orgId, key: itemKey, beforeSeq: before },
+      input: {
+        orgId,
+        key: itemKey,
+        beforeSeq: moreComments ? before : 0,
+        ...(changesBefore === undefined ? {} : { changesBeforeSeq: changesBefore }),
+      },
     });
     if (AsyncResult.isFailure(outcome)) return;
-    setOlder({ comments: [...outcome.value.comments, ...earlier], more: outcome.value.older });
+    const page = outcome.value;
+    setOlder({
+      comments: [...page.comments, ...earlier],
+      more: moreComments && page.older,
+      changes: [...(older?.changes ?? []), ...(page.changes ?? [])],
+      olderChanges: page.olderChanges ?? 0,
+      olderComments: moreComments ? (page.olderCount ?? null) : 0,
+    });
+  };
+  const showEarlier = () => {
+    if (notesFold.earlier?.loads === true) void loadOlder();
+    setNotesOpen(true);
   };
   const askRemove = (commentId: string) =>
     Dialog.confirm({
@@ -731,21 +796,39 @@ function KinWorkItemBody(props: ItemTarget) {
         ),
     });
   const connected = host._tag === "host" && host.connected;
+  // A change with a way back, such as Mark done or a new due date, offers it in a toast.
+  const undoToast =
+    notice !== null && kinWorkUndoInToast(notice) ? (
+      <KinTasksUndoToast
+        key={`${notice.key}:${notice.text}`}
+        text={notice.text}
+        bottom={null}
+        onUndo={saving ? null : () => void changes.undo(names, item)}
+        onDismiss={changes.dismiss}
+      />
+    ) : null;
+  const composer =
+    canComment && edit === null ? (
+      <KinTaskNoteComposer
+        environmentId={environmentId}
+        orgId={orgId}
+        itemKey={itemKey}
+        connected={connected}
+        bottomInset={Math.max(insets.bottom, 12)}
+      />
+    ) : null;
   const footer =
-    canComment && edit === null
-      ? {
+    composer === null && undoToast === null
+      ? undefined
+      : {
           node: (
-            <KinTaskNoteComposer
-              environmentId={environmentId}
-              orgId={orgId}
-              itemKey={itemKey}
-              connected={connected}
-              bottomInset={Math.max(insets.bottom, 12)}
-            />
+            <View>
+              {undoToast}
+              {composer ?? <View style={{ height: Math.max(insets.bottom, 12) }} />}
+            </View>
           ),
           bottomInset: Math.max(insets.bottom, 12),
-        }
-      : undefined;
+        };
   return (
     <KinWorkFrame
       // The page's own title says which task; the bar names the kind, as Client and Project do.
@@ -761,11 +844,26 @@ function KinWorkItemBody(props: ItemTarget) {
     >
       <View className="gap-2.5 px-1">
         <View className="flex-row flex-wrap items-center gap-2">
-          <KinRecordChip tone={chip.tone} label={chip.label} />
+          {act !== null && controls.page.status !== null ? (
+            <KinWorkStatusRow
+              view={view}
+              offer={offer}
+              status={controls.page.status}
+              people={[...waitingOn.people, ...waitingOn.leads]}
+              disabled={saving}
+              onAct={act}
+            >
+              <KinRecordChip tone={chip.tone} label={chip.label} />
+            </KinWorkStatusRow>
+          ) : (
+            <KinRecordChip tone={chip.tone} label={chip.label} />
+          )}
           {view.urgent && !view.closed ? <KinUrgentFlag /> : null}
-          <Text textRole="footnote" className="text-foreground-muted">
-            {view.heading === "Task" ? item.key : `${item.key} · ${view.heading}`}
-          </Text>
+          {view.heading === "Task" ? null : (
+            <Text textRole="footnote" className="text-foreground-muted">
+              {view.heading}
+            </Text>
+          )}
         </View>
         {edit !== null ? null : (
           <Text
@@ -775,6 +873,11 @@ function KinWorkItemBody(props: ItemTarget) {
             className="font-t3-medium text-foreground"
           >
             {view.title}
+          </Text>
+        )}
+        {edit !== null || setLine === null ? null : (
+          <Text textRole="footnote" className="text-foreground-muted">
+            {setLine}
           </Text>
         )}
         {view.remarks.map((line) => (
@@ -865,6 +968,47 @@ function KinWorkItemBody(props: ItemTarget) {
         step={step}
         busy={saving}
         onAct={onStep}
+        head={
+          !holderOnCard && due === null ? undefined : (
+            <View className="overflow-hidden rounded-xl">
+              {!holderOnCard || step.who === null ? null : peopleRows.held.opens ? (
+                <ListRow
+                  leading={<KinAvatar avatar={step.who.avatar} size="mini" />}
+                  label={`${step.who.name} ${step.line}`}
+                  disabled={saving}
+                  onPress={giveTo}
+                />
+              ) : (
+                <ListRowLayout
+                  leading={<KinAvatar avatar={step.who.avatar} size="mini" />}
+                  label={`${step.who.name} ${step.line}`}
+                />
+              )}
+              {due === null ? null : due.opens && reword !== null ? (
+                <KinDayField
+                  icon="clock"
+                  label={KIN_TASK_RECORD.due}
+                  day={view.dueDay}
+                  // A timed date has no one day to mark, so the row says it as it is.
+                  {...(view.due !== null && view.dueDay === null
+                    ? { detail: capital(view.due) }
+                    : {})}
+                  none={KIN_WORK_COPY.noDate}
+                  zone={names.zone}
+                  now={now}
+                  disabled={saving}
+                  onPick={(day) => reword({ type: "due", day })}
+                />
+              ) : (
+                <ListRowLayout
+                  icon="clock"
+                  label={due.label}
+                  {...(due.late ? { tone: "danger" as const } : {})}
+                />
+              )}
+            </View>
+          )
+        }
         chat={
           leadChat === null || view.owner.principal._tag !== "agent"
             ? null
@@ -874,7 +1018,7 @@ function KinWorkItemBody(props: ItemTarget) {
           step.acts.some((one) => one.id === "done" || one.id === "reopen") ? view.leadNote : null
         }
       />
-      {notice === null ? null : (
+      {notice === null || undoToast !== null ? null : (
         <KinWorkNoticeLine
           notice={notice}
           saving={saving}
@@ -898,172 +1042,129 @@ function KinWorkItemBody(props: ItemTarget) {
           }
         />
       )}
-      <ListSection title={KIN_TASK_RECORD.details} {...(origin === null ? {} : { footer: origin })}>
-        {act !== null && controls.page.status !== null ? (
-          <KinWorkStatusRow
-            view={view}
-            offer={offer}
-            status={controls.page.status}
-            people={[...waitingOn.people, ...waitingOn.leads]}
-            disabled={saving}
-            onAct={act}
-          />
-        ) : (
-          <ListRowLayout
-            icon="circle.dashed"
-            label={KIN_WORK_COPY.status}
-            detail={view.status}
-            detailEllipsizeMode="tail"
-          />
-        )}
-        <KinDetailPerson
-          icon="person.fill.checkmark"
-          label={KIN_TASK_RECORD.heldBy}
-          who={peopleRows.held}
-          disabled={saving}
-          {...(peopleRows.held.opens ? { onPress: giveTo } : {})}
-        />
-        {peopleRows.with === null ? null : (
-          <KinTaskWithRow
-            value={peopleRows.with.value}
-            opens={peopleRows.with.opens}
-            with={withView}
-            saving={saving}
-            onAdd={putOn}
-            onRemove={(key) => setWith("removed", key)}
-            onLeave={() => {
-              const me = withView.people.find((one) => one.act === "leave");
-              if (me !== undefined) setWith("left", me.key);
-            }}
-          />
-        )}
-        {reword !== null && !view.closed ? (
-          <KinDayField
-            icon="clock"
-            label={KIN_TASK_RECORD.due}
-            day={view.dueDay}
-            // A timed date has no one day to mark, so the row says it as it is.
-            {...(view.due !== null && view.dueDay === null ? { detail: capital(view.due) } : {})}
-            none={KIN_WORK_COPY.noDate}
-            zone={names.zone}
-            now={now}
-            disabled={saving}
-            onPick={(day) => reword({ type: "due", day })}
-          />
-        ) : view.due === null ? null : (
-          <ListRowLayout
-            icon="clock"
-            label={KIN_TASK_RECORD.due}
-            detail={capital(view.due)}
-            {...(view.late ? { tone: "danger" as const } : {})}
-          />
-        )}
-        {act === null || view.steps?.editable !== true || view.closed ? null : (
-          <KinWorkToggleRow
-            icon={KIN_URGENT_SYMBOL}
-            label={KIN_WORK_URGENT.label}
-            value={view.urgent}
-            disabled={saving}
-            onValueChange={(urgent) => act({ type: "urgent", urgent })}
-          />
-        )}
-        {!hostClients ? null : act === null || !view.can.project ? (
-          view.project === null ? null : (
-            <ListRow
+      <KinPageFold title={KIN_TASK_RECORD.more} summary={KIN_TASK_RECORD.moreHint}>
+        <ListSection {...(origin === null ? {} : { footer: origin })}>
+          {peopleRows.with === null ? null : (
+            <KinTaskWithRow
+              value={peopleRows.with.value}
+              opens={peopleRows.with.opens}
+              with={withView}
+              saving={saving}
+              onAdd={putOn}
+              onRemove={(key) => setWith("removed", key)}
+              onLeave={() => {
+                const me = withView.people.find((one) => one.act === "leave");
+                if (me !== undefined) setWith("left", me.key);
+              }}
+            />
+          )}
+          {act === null || view.steps?.editable !== true || view.closed ? null : (
+            <KinWorkToggleRow
+              icon={KIN_URGENT_SYMBOL}
+              label={KIN_WORK_URGENT.label}
+              value={view.urgent}
+              disabled={saving}
+              onValueChange={(urgent) => act({ type: "urgent", urgent })}
+            />
+          )}
+          {!hostClients ? null : act === null || !view.can.project ? (
+            view.project === null ? null : (
+              <ListRow
+                icon="folder"
+                label={KIN_WORK_NEW_COPY.projectLabel}
+                detail={view.project.title}
+                detailEllipsizeMode="tail"
+                onPress={openProject}
+              />
+            )
+          ) : (
+            <KinWorkPlacePicker
+              target={props}
+              noun="project"
               icon="folder"
               label={KIN_WORK_NEW_COPY.projectLabel}
-              detail={view.project.title}
-              detailEllipsizeMode="tail"
-              onPress={openProject}
+              held={view.project}
+              choices={choices.projects}
+              done={choices.doneProjects}
+              only={projectsAllowed}
+              clearable={view.can.clearProject}
+              disabled={saving}
+              onPick={(project) => act({ type: "place", project })}
+              onOpen={openProject}
             />
-          )
-        ) : (
-          <KinWorkPlacePicker
-            target={props}
-            noun="project"
-            icon="folder"
-            label={KIN_WORK_NEW_COPY.projectLabel}
-            held={view.project}
-            choices={choices.projects}
-            done={choices.doneProjects}
-            only={projectsAllowed}
-            clearable={view.can.clearProject}
-            disabled={saving}
-            onPick={(project) => act({ type: "place", project })}
-            onOpen={openProject}
-          />
-        )}
-        {!hostClients ? null : act === null || !view.can.party ? (
-          view.party === null ? null : opensClients ? (
-            <ListRow
-              icon="person.crop.circle"
-              label={KIN_WORK_NEW_COPY.clientLabel}
-              detail={view.party.title}
-              detailEllipsizeMode="tail"
-              {...(view.side === "theirs" ? { description: KIN_WORK_NEW_COPY.sideTheirs } : {})}
-              onPress={openParty}
-            />
+          )}
+          {!hostClients ? null : act === null || !view.can.party ? (
+            view.party === null ? null : opensClients ? (
+              <ListRow
+                icon="person.crop.circle"
+                label={KIN_WORK_NEW_COPY.clientLabel}
+                detail={view.party.title}
+                detailEllipsizeMode="tail"
+                {...(view.side === "theirs" ? { description: KIN_WORK_NEW_COPY.sideTheirs } : {})}
+                onPress={openParty}
+              />
+            ) : (
+              <ListRowLayout
+                icon="person.crop.circle"
+                label={KIN_WORK_NEW_COPY.clientLabel}
+                detail={view.party.title}
+                detailEllipsizeMode="tail"
+                {...(view.side === "theirs" ? { description: KIN_WORK_NEW_COPY.sideTheirs } : {})}
+              />
+            )
           ) : (
-            <ListRowLayout
+            <KinWorkPlacePicker
+              target={props}
+              noun="client"
               icon="person.crop.circle"
               label={KIN_WORK_NEW_COPY.clientLabel}
-              detail={view.party.title}
-              detailEllipsizeMode="tail"
-              {...(view.side === "theirs" ? { description: KIN_WORK_NEW_COPY.sideTheirs } : {})}
+              held={view.party}
+              choices={choices.clients}
+              disabled={saving}
+              onPick={(party) => act({ type: "place", party })}
+              onOpen={openParty}
+              side={{ value: view.side, onPick: (side) => act({ type: "place", side }) }}
             />
-          )
-        ) : (
-          <KinWorkPlacePicker
-            target={props}
-            noun="client"
-            icon="person.crop.circle"
-            label={KIN_WORK_NEW_COPY.clientLabel}
-            held={view.party}
-            choices={choices.clients}
-            disabled={saving}
-            onPick={(party) => act({ type: "place", party })}
-            onOpen={openParty}
-            side={{ value: view.side, onPick: (side) => act({ type: "place", side }) }}
-          />
-        )}
-        {clientStays === null ? null : (
-          <Text textRole="footnote" className="px-4 pb-3 text-foreground-muted">
-            {clientStays}
-          </Text>
-        )}
-        {view.milestone === null ? null : (
-          <ListRow
-            icon="list.bullet"
-            label={KIN_WORK_MILESTONE.label}
-            detail={view.milestone.title}
-            onPress={() =>
-              openRecord("KinWorkItem", {
-                environmentId,
-                orgId,
-                task: view.milestone?.key ?? "",
-              })
-            }
-          />
-        )}
-        {repeats || view.repeat === null ? null : (
-          <ListRowLayout
-            icon="arrow.clockwise"
-            label={KIN_WORK_REPEAT.label}
-            detail={view.repeat.text}
-          />
-        )}
-        {!hostClients ? null : (
-          <KinWorkAudienceRow
-            environmentId={environmentId}
-            orgId={orgId}
-            itemKey={item.key}
-            view={view}
-            names={names}
-            disabled={saving}
-            onMark={act === null ? null : (on) => act({ type: "private", private: on })}
-          />
-        )}
-      </ListSection>
+          )}
+          {clientStays === null ? null : (
+            <Text textRole="footnote" className="px-4 pb-3 text-foreground-muted">
+              {clientStays}
+            </Text>
+          )}
+          {view.milestone === null ? null : (
+            <ListRow
+              icon="list.bullet"
+              label={KIN_WORK_MILESTONE.label}
+              detail={view.milestone.title}
+              onPress={() =>
+                openRecord("KinWorkItem", {
+                  environmentId,
+                  orgId,
+                  task: view.milestone?.key ?? "",
+                })
+              }
+            />
+          )}
+          {repeats || view.repeat === null ? null : (
+            <ListRowLayout
+              icon="arrow.clockwise"
+              label={KIN_WORK_REPEAT.label}
+              detail={view.repeat.text}
+            />
+          )}
+          {!hostClients ? null : (
+            <KinWorkAudienceRow
+              environmentId={environmentId}
+              orgId={orgId}
+              itemKey={item.key}
+              view={view}
+              names={names}
+              disabled={saving}
+              onMark={act === null ? null : (on) => act({ type: "private", private: on })}
+            />
+          )}
+        </ListSection>
+      </KinPageFold>
       {view.tasks === null ? null : (
         <ListSection title={KIN_WORK_MILESTONE.tasks}>
           {view.tasks.length === 0 ? (
@@ -1137,18 +1238,23 @@ function KinWorkItemBody(props: ItemTarget) {
         }}
       >
         <KinActivity
-          lines={kinTaskActivity(
-            { changes: item.changes, comments },
-            names,
-            now,
-            // The card on top quotes it already when it is all there is to say.
-            step.words === view.reason ? null : view.reason,
-          )}
+          lines={notesFold.lines}
           note={view.historyNote}
           environmentId={environmentId}
           onPressPreview={setPreviewFile}
           onRemove={askRemove}
-          {...(moreComments ? { onOlder: () => void loadOlder() } : {})}
+          earlier={
+            notesFold.earlier === null
+              ? null
+              : {
+                  label: notesFold.earlier.label,
+                  disabled: notesFold.earlier.loads && !connected,
+                  onPress: showEarlier,
+                }
+          }
+          {...(notesFold.hide === null
+            ? {}
+            : { hide: { label: notesFold.hide, onPress: () => setNotesOpen(false) } })}
           {...(item.projectNote === undefined
             ? {}
             : { projectNote: kinProjectNoteLine(item.projectNote, names, now) })}
@@ -1206,73 +1312,87 @@ function KinTaskSteps(props: {
 }) {
   const { steps, onTick, onChange } = props;
   const [draft, setDraft] = useState("");
+  const [allOpen, setAllOpen] = useState(false);
+  const [doneOpen, setDoneOpen] = useState(false);
   const held = steps.items.map((item) => ({ title: item.title, done: item.done }));
   const problem = draft.trim() === "" ? null : kinWorkStepProblem(draft, held.length);
+  const fold = kinTaskStepsFold(steps.items, {
+    cap: KIN_TASK_STEPS_SHOWN.phone,
+    allOpen,
+    doneOpen,
+  });
   const add = () => {
     const title = draft.trim();
     if (onChange === null || title === "" || problem !== null) return;
     onChange([...held, { title, done: false }], "added");
     setDraft("");
   };
+  const row = (item: KinWorkStepsView["items"][number]) => (
+    <View key={`${item.index}:${item.title}`} className="min-h-12 flex-row items-center">
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: item.done, disabled: onTick === null }}
+        accessibilityLabel={onTick === null ? item.title : item.label}
+        disabled={onTick === null || props.disabled}
+        onPress={() => onTick?.(item.index, item.title, !item.done)}
+        className="min-w-0 flex-1 flex-row items-center gap-3 py-3 pl-4 active:opacity-60"
+      >
+        <SymbolView
+          name={item.done ? "checkmark.circle.fill" : "circle"}
+          size={20}
+          tintColorClassName={item.done ? "accent-icon" : "accent-icon-muted"}
+          type="monochrome"
+        />
+        <Text
+          textRole="body"
+          className={cn(
+            "min-w-0 flex-1",
+            item.done ? "text-foreground-muted line-through" : "text-foreground",
+          )}
+        >
+          {item.title}
+        </Text>
+      </Pressable>
+      {onChange === null ? (
+        <View className="w-4" />
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${KIN_WORK_STEPS.remove}: ${item.title}`}
+          disabled={props.disabled}
+          hitSlop={8}
+          onPress={() =>
+            onChange(
+              held.filter((_, index) => index !== item.index),
+              "removed",
+            )
+          }
+          className="px-4 py-3 active:opacity-60"
+        >
+          <SymbolView
+            name="xmark"
+            size={12}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      )}
+    </View>
+  );
   return (
     <View className="gap-2">
       <ListSection
-        title={
-          steps.count === null ? KIN_WORK_STEPS.title : `${KIN_WORK_STEPS.title} · ${steps.count}`
-        }
+        // No steps yet: "Add a step" is enough, without a heading over nothing.
+        {...(steps.count === null ? {} : { title: `${KIN_WORK_STEPS.title} · ${steps.count}` })}
       >
-        {steps.items.map((item) => (
-          <View key={`${item.index}:${item.title}`} className="min-h-12 flex-row items-center">
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: item.done, disabled: onTick === null }}
-              accessibilityLabel={onTick === null ? item.title : item.label}
-              disabled={onTick === null || props.disabled}
-              onPress={() => onTick?.(item.index, item.title, !item.done)}
-              className="min-w-0 flex-1 flex-row items-center gap-3 py-3 pl-4 active:opacity-60"
-            >
-              <SymbolView
-                name={item.done ? "checkmark.circle.fill" : "circle"}
-                size={20}
-                tintColorClassName={item.done ? "accent-icon" : "accent-icon-muted"}
-                type="monochrome"
-              />
-              <Text
-                textRole="body"
-                className={cn(
-                  "min-w-0 flex-1",
-                  item.done ? "text-foreground-muted line-through" : "text-foreground",
-                )}
-              >
-                {item.title}
-              </Text>
-            </Pressable>
-            {onChange === null ? (
-              <View className="w-4" />
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${KIN_WORK_STEPS.remove}: ${item.title}`}
-                disabled={props.disabled}
-                hitSlop={8}
-                onPress={() =>
-                  onChange(
-                    held.filter((_, index) => index !== item.index),
-                    "removed",
-                  )
-                }
-                className="px-4 py-3 active:opacity-60"
-              >
-                <SymbolView
-                  name="xmark"
-                  size={12}
-                  tintColorClassName="accent-icon-muted"
-                  type="monochrome"
-                />
-              </Pressable>
-            )}
-          </View>
-        ))}
+        {fold.open.map(row)}
+        {fold.more === null ? null : (
+          <ListRow
+            icon={allOpen ? "chevron.up" : "chevron.down"}
+            label={fold.more}
+            onPress={() => setAllOpen(!allOpen)}
+          />
+        )}
         {onChange === null ? null : (
           <View className="min-h-12 flex-row items-center gap-3 px-4 py-2">
             <SymbolView
@@ -1302,6 +1422,31 @@ function KinTaskSteps(props: {
           {problem}
         </Text>
       )}
+      {fold.done === null ? null : (
+        <ListSection>
+          <RowPressable
+            accessibilityRole="button"
+            accessibilityLabel={fold.done.label}
+            accessibilityState={{ expanded: fold.done.open }}
+            onPress={() => setDoneOpen(!doneOpen)}
+            className="bg-grouped-card"
+          >
+            <ListRowLayout
+              icon="checkmark.circle"
+              label={fold.done.label}
+              accessory={
+                <SymbolView
+                  name={fold.done.open ? "chevron.up" : "chevron.down"}
+                  size={13}
+                  tintColorClassName="accent-icon-muted"
+                  type="monochrome"
+                />
+              }
+            />
+          </RowPressable>
+          {fold.done.items.map(row)}
+        </ListSection>
+      )}
       {steps.allDone === null ? null : (
         <Text textRole="footnote" className="px-2 text-foreground-muted">
           {steps.allDone}
@@ -1324,64 +1469,6 @@ function KinRecordChip(props: { readonly tone: KinRecordChipTone; readonly label
   );
 }
 
-/**
- * Held by: the holder's picture and name, with a chevron and the hand-over behind it only for a
- * reader who may give the task; otherwise plain text that doesn't look pressable.
- */
-function KinDetailPerson(props: {
-  readonly icon: AppSymbolName;
-  readonly label: string;
-  readonly who: KinRecordWho;
-  readonly disabled?: boolean;
-  readonly onPress?: () => void;
-}) {
-  const grows = useKinTextGrows();
-  const row = (
-    <ListRowLayout
-      icon={props.icon}
-      label={props.label}
-      accessory={
-        <View className="max-w-[55%] shrink flex-row items-center gap-1.5">
-          <KinAvatar avatar={props.who.avatar} size="mini" />
-          <Text
-            textRole="footnote"
-            numberOfLines={kinLines(1, grows)}
-            className="shrink text-foreground-muted"
-          >
-            {props.who.name}
-          </Text>
-          {props.onPress === undefined ? null : (
-            <SymbolView
-              name="chevron.right"
-              size={16}
-              tintColorClassName="accent-chevron"
-              type="monochrome"
-              weight="semibold"
-            />
-          )}
-        </View>
-      }
-    />
-  );
-  const label = `${props.label}: ${props.who.name}`;
-  return props.onPress === undefined ? (
-    <View accessible accessibilityLabel={label}>
-      {row}
-    </View>
-  ) : (
-    <RowPressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: props.disabled === true }}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      className="bg-grouped-card"
-    >
-      {row}
-    </RowPressable>
-  );
-}
-
 /** Who did what to the task and when, oldest first: its changes and its notes in one thread. */
 function KinActivity(props: {
   readonly lines: ReadonlyArray<KinActivityLine>;
@@ -1389,7 +1476,13 @@ function KinActivity(props: {
   readonly environmentId: EnvironmentId;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onRemove: (commentId: string) => void;
-  readonly onOlder?: () => void;
+  /** "Earlier notes · 27": opens the rest in place, reading a page once all held show. */
+  readonly earlier: {
+    readonly label: string;
+    readonly disabled: boolean;
+    readonly onPress: () => void;
+  } | null;
+  readonly hide?: { readonly label: string; readonly onPress: () => void };
   readonly projectNote?: ReturnType<typeof kinProjectNoteLine>;
   readonly onOpenProject: (key: KinRecordKey) => void;
 }) {
@@ -1435,14 +1528,27 @@ function KinActivity(props: {
           </View>
         </View>
       )}
-      {props.onOlder === undefined ? null : (
-        <View className="px-1">
-          <Button
-            tone="text"
-            size="compact"
-            label={KIN_TASK_RECORD.older}
-            onPress={props.onOlder}
-          />
+      {props.earlier === null && props.hide === undefined ? null : (
+        <View className="flex-row flex-wrap px-1">
+          {props.hide === undefined ? null : (
+            <Button
+              tone="text"
+              size="compact"
+              icon="chevron.up"
+              label={props.hide.label}
+              onPress={props.hide.onPress}
+            />
+          )}
+          {props.earlier === null ? null : (
+            <Button
+              tone="text"
+              size="compact"
+              icon="chevron.down"
+              label={props.earlier.label}
+              disabled={props.earlier.disabled}
+              onPress={props.earlier.onPress}
+            />
+          )}
         </View>
       )}
       {props.lines.length === 0 ? (

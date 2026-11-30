@@ -1,3 +1,6 @@
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -19,6 +22,8 @@ import {
   kinWatchLimitLine,
   kinWatchLine,
   kinWatchLogDay,
+  kinWatchLogDaySummary,
+  kinWatchLogHeld,
   kinWatchLogLines,
   kinWatchEmptyLine,
 } from "./kinWatches.ts";
@@ -289,6 +294,41 @@ describe("the log", () => {
         words,
       ),
     ).toBe("No checks yet today. The next round is about 14:55.");
+  });
+
+  it("folds an earlier day to what Kin did and the checks that found nothing, grey when quiet", () => {
+    const did = look("14:10", { did: "closed", outcome: "closed", line: "paid" });
+    const folded = { at: at("13:00"), count: 30, looks: [] };
+    expect(
+      kinWatchLogDaySummary([
+        { _tag: "look", look: did },
+        { _tag: "look", look: { ...did, lookId: "l-2", did: "checked_work" } },
+        { _tag: "folded", folded },
+        { _tag: "look", look: look("09:00") },
+      ]),
+    ).toEqual({ line: "2 things Kin did · 31 checks, nothing new", quiet: false });
+    expect(kinWatchLogDaySummary([{ _tag: "folded", folded }])).toEqual({
+      line: "30 checks, nothing new",
+      quiet: true,
+    });
+    expect(kinWatchLogDaySummary([])).toEqual({ line: "Nothing checked", quiet: true });
+  });
+
+  it("keeps a day's last list up, saying when it is from, once a read fails", () => {
+    const log = { day: "2026-11-25", rows: [], earlier: null, nextLookAt: null, watching: 0 };
+    const answered = AsyncResult.success(log, { timestamp: 1_000 });
+    expect(kinWatchLogHeld("kept-day", answered)).toEqual({ log, since: null });
+    const failed = AsyncResult.failure(Cause.fail("no answer"), {
+      previousSuccess: Option.some(answered),
+    });
+    expect(kinWatchLogHeld("kept-day", failed)).toEqual({ log, since: 1_000 });
+    // Opened again on this device: the kept list shows while the read goes, and stays if it fails.
+    expect(kinWatchLogHeld("kept-day", AsyncResult.initial(true))).toEqual({ log, since: null });
+    expect(kinWatchLogHeld("kept-day", AsyncResult.failure(Cause.fail("no answer")))).toEqual({
+      log,
+      since: 1_000,
+    });
+    expect(kinWatchLogHeld("never-read", AsyncResult.failure(Cause.fail("no answer")))).toBeNull();
   });
 });
 

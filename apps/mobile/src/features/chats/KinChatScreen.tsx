@@ -103,6 +103,7 @@ import { resetRootStack } from "../../lib/root-stack-reset";
 import { KinMessageSheet } from "./components/KinMessageSheet";
 import { useKinOpenTarget } from "./components/KinMessagePage";
 import { KinTurnReceiptSheet } from "./components/KinTurnReceiptSheet";
+import type { KinFace } from "./components/KinAgentFace";
 import { KinChatTitle } from "./components/KinChatTitle";
 import {
   KinOfflineState,
@@ -166,14 +167,23 @@ import {
   kinPresenceLine,
   kinPresenceNeedsClock,
   kinLatestReadableSeq,
+  kinWorkingLines,
+  type KinLabelHoldSnapshot,
   type KinStopState,
 } from "@t3tools/client-runtime/kin/kinLive";
+import { useKinLabelHold } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
 import {
   kinAgentAvatar,
   type KinAvatarView,
   kinStaleNotice,
 } from "@t3tools/client-runtime/kin/kinScreenState";
+import {
+  kinAgentFaceState,
+  kinFaceTurn,
+  kinLastTurnFailed,
+  kinLiveFaces,
+} from "@t3tools/client-runtime/kin/kinFaces";
 import {
   kinHeldCardAgent,
   kinRetiredChatLine,
@@ -626,6 +636,7 @@ const KIN_BAR_MAX_FONT_SCALE = 1.5;
 function KinChatAppBar(props: {
   readonly title: string;
   readonly avatar: KinAvatarView;
+  readonly face: KinFace | undefined;
   readonly presence: KinPresence | undefined;
   readonly tasks: string | null;
   readonly onBack: () => void;
@@ -636,9 +647,15 @@ function KinChatAppBar(props: {
   const subtitle = ios ? null : (kinPresenceLine(props.presence, now)?.subtitle ?? props.tasks);
   // The native bar sets fixed font sizes, so it follows Dynamic Type only through these.
   const scale = useNativeFontScale(KIN_BAR_MAX_FONT_SCALE);
-  const { title, avatar, tasks, details } = props;
+  const { title, avatar, face, tasks, details } = props;
   const renderTitle = () => (
-    <KinChatHeaderTitle title={title} avatar={avatar} detail={tasks} details={details} />
+    <KinChatHeaderTitle
+      title={title}
+      avatar={avatar}
+      face={face}
+      detail={tasks}
+      details={details}
+    />
   );
   return (
     <>
@@ -650,6 +667,7 @@ function KinChatAppBar(props: {
           <KinChatTitle
             title={title}
             avatar={avatar}
+            face={face}
             detail={null}
             onPress={details?.open}
             accessibilityHint={details?.hint}
@@ -658,7 +676,16 @@ function KinChatAppBar(props: {
       />
       {/* Always set, so going back to the default size resets the bar. */}
       <NativeStackScreenOptions
-        optionsVersion={[title, avatar.seed, avatar.kind, tasks, details?.hint]}
+        optionsVersion={[
+          title,
+          avatar.seed,
+          avatar.kind,
+          tasks,
+          details?.hint,
+          face?.state,
+          face?.live,
+          face?.quietSince,
+        ]}
         options={{
           headerTitleStyle: { fontSize: KIN_BAR_TITLE_SIZE * scale, fontWeight: "800" },
           headerSubtitleStyle: { fontSize: KIN_BAR_SUBTITLE_SIZE * scale },
@@ -675,6 +702,7 @@ type KinChatDetails = { readonly open: () => void; readonly hint: string };
 function KinChatHeaderTitle(props: {
   readonly title: string;
   readonly avatar: KinAvatarView;
+  readonly face: KinFace | undefined;
   readonly detail: string | null;
   readonly details: KinChatDetails | null;
 }) {
@@ -684,6 +712,7 @@ function KinChatHeaderTitle(props: {
     <KinChatTitle
       title={props.title}
       avatar={props.avatar}
+      face={props.face}
       detail={props.detail}
       maxWidth={maxWidth}
       onPress={props.details?.open}
@@ -774,13 +803,34 @@ function KinChatPage(props: {
                   }),
               };
   const topInset = useContentTopInset();
+  const pageFocused = useIsFocused();
   const { state } = props;
   const tasks = state._tag === "ready" ? kinChatStatusLine(state.chat.value.widgets) : null;
+  const avatar = props.avatar ?? { kind: "agent", seed: `chat:${props.chatId}` };
+  const messages = state._tag === "ready" ? state.chat.value.messages : null;
+  const presenceAll = livePresenceAll(state);
+  const held = useKinLabelHold(presenceAll);
+  // The face reads only the line's words, which no clock changes.
+  const faceNow = useKinPresenceNow(false);
+  const headerRow = kinWorkingLines(presenceAll, faceNow, noStop, held).find(
+    (row) => kinAgentAvatar(row.presence.agentId).seed === avatar.seed,
+  );
+  // A direct chat's agent: alive in the bar while the chat is on screen.
+  const headerFace: KinFace | undefined =
+    avatar.kind !== "agent" || props.direct !== true || messages === null
+      ? undefined
+      : {
+          state: kinAgentFaceState(headerRow, kinLastTurnFailed(messages)),
+          landing: { turn: headerRow === undefined ? null : kinFaceTurn(headerRow), messages },
+          live: pageFocused && kinLiveFaces({ direct: true, lines: [] }).header,
+          quietSince: messages.at(-1)?.createdAt ?? null,
+        };
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <KinChatAppBar
         title={props.title}
-        avatar={props.avatar ?? { kind: "agent", seed: `chat:${props.chatId}` }}
+        avatar={avatar}
+        face={headerFace}
         presence={livePresence(state)}
         tasks={tasks ?? props.pair?.privacy ?? null}
         onBack={() => navigation.goBack()}
@@ -808,7 +858,8 @@ function KinChatPage(props: {
             unread={props.unread}
             teamRoomId={props.teamRoomId ?? null}
             markRead={props.markRead}
-            presence={livePresenceAll(state)}
+            presence={presenceAll}
+            held={held}
             mayStop={props.mayStop ?? noStop}
             stopLead={props.stopLead ?? null}
             members={props.members ?? []}
@@ -986,6 +1037,8 @@ function KinChatFeed(props: {
   readonly teamRoomId: KinChatId | null;
   readonly markRead: MarkRead | null;
   readonly presence: ReadonlyArray<KinPresence>;
+  /** The chat's label hold, shared with the bar's face. */
+  readonly held: KinLabelHoldSnapshot;
   readonly mayStop: (agentId: string) => boolean;
   readonly stopLead: StopLead | null;
   readonly members: ReadonlyArray<KinChatMember>;
@@ -1950,6 +2003,9 @@ function KinChatFeed(props: {
           >
             <KinPresenceLines
               presence={props.presence}
+              held={props.held}
+              direct={props.direct}
+              messages={props.chat.value.messages}
               visible={focused && followsEnd}
               showName={!props.direct}
               agentNames={props.viewer.agentNames}

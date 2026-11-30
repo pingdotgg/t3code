@@ -2,7 +2,7 @@ import { KIN_MARKETING } from "@t3tools/client-runtime/kin/kinMarketing";
 import { KIN_RETRY, kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { KIN_PROMISES, type KinPromiseView } from "@t3tools/client-runtime/kin/kinPromises";
 import { kinWorkHostEdits } from "@t3tools/client-runtime/kin/kinWork";
 import {
@@ -16,6 +16,12 @@ import {
   KIN_CLIENT_REFUSED,
   KIN_CLIENT_GONE,
   KIN_PROJECTS,
+  KIN_CLIENT_PAGE,
+  KIN_CLIENT_PROJECTS_SHOWN,
+  kinClientCloseDetail,
+  kinClientMainContact,
+  kinClientNextList,
+  kinClientOwes,
   kinClientPageView,
   kinWorkTimeline,
   type KinContactView,
@@ -82,8 +88,8 @@ import {
 import { KinWorkNamedRow } from "./KinWorkLists";
 import { KinAvatar } from "./components/KinAvatar";
 import { kinLines, useKinTextGrows } from "./components/kinTextGrows";
-import { useKinIsOwnerLevel } from "./state/kinChatOnly";
-import { KinPlaceLists } from "./KinPlaceLists";
+import { useKinIsOwnerLevel, useKinPlaceReach } from "./state/kinChatOnly";
+import { KinPlaceLists, KinPlaceOwedRow } from "./KinPlaceLists";
 import { KinDocsUnder } from "./KinDocsList";
 import { kinClient } from "./state/kinClient";
 import { kinHostConnected } from "./state/useKinHost";
@@ -96,7 +102,7 @@ import {
   useKinWorkHistory,
   type KinWorkTarget,
 } from "./state/useKinWork";
-import { KinAsideNote, KinAttentionSection } from "./KinAttention";
+import { KinAsideNote } from "./KinAttention";
 import { useKinOpenPlace } from "./state/kinHomeTab";
 import { useKinWorkLink } from "./state/kinWorkLink";
 import { KinWatchLine } from "./KinWatchLine";
@@ -208,6 +214,8 @@ function KinClientBody(
     useAtomValue(kinClient.workNewInvoice.permissionAtom(environmentId)) &&
     kinSectionOn(shell, "invoices");
   const dealsOn = useKinSectionOn(environmentId, "deals");
+  const reach = useKinPlaceReach(environmentId);
+  const seesMoney = ownerLevel || reach?.money === true;
   const canChangeTasks =
     useAtomValue(kinClient.workUpdate.permissionAtom(environmentId)) &&
     kinWorkHostEdits(work._tag === "ready" ? work.live.summary : null);
@@ -219,6 +227,7 @@ function KinClientBody(
   const history = useKinWorkHistory(target, props.clientKey, page.seq);
   const removeTouch = useAtomCommand(kinClient.workTouchRemove, { reportFailure: false });
   const [refused, setRefused] = useState<string | null>(null);
+  const [allContacts, setAllContacts] = useState(false);
   const grows = useKinTextGrows();
   // A logged contact taken back, after a plain confirm; what Kin read from its records stays.
   const askRemoveTouch = (touch: KinTouchView) =>
@@ -255,11 +264,144 @@ function KinClientBody(
     ownerLevel,
     shell,
     country,
+    KIN_CLIENT_PROJECTS_SHOWN.phone,
   );
   const { can } = view;
   // Clients on, or the owner level: what's owed, the contact log, notes and history show.
   const full = can.log;
   const keepsContacts = can.contacts ?? can.edit;
+  const next = kinClientNextList(
+    {
+      ...page,
+      weOwe: { ...page.weOwe, records: applied(page.weOwe.records) },
+      theyOwe: { ...page.theyOwe, records: applied(page.theyOwe.records) },
+    },
+    names,
+    now,
+  );
+  const main = kinClientMainContact(view.contacts);
+  const invoicesOn = kinSectionOn(shell, "invoices");
+  const owes = full && invoicesOn ? kinClientOwes(page.party, seesMoney) : null;
+  const contactsTotal = page.contactsTotal ?? page.contacts.length;
+  const projectsTotal = page.projectsTotal ?? page.projects.length;
+  const canAdd = canAddTask && view.adds && !view.closed;
+  const addTask = (side: "ours" | "theirs") =>
+    navigation.navigate("KinWorkNew", {
+      environmentId,
+      orgId,
+      party: view.key,
+      partyName: view.name,
+      side,
+    });
+  // Adding sits under ＋, each offered to whoever today's page offered it to.
+  const addItems = [
+    ...(full && !view.closed
+      ? [
+          {
+            id: "log",
+            title: KIN_CLIENTS.logContact,
+            onPress: () =>
+              navigation.navigate("KinTouchForm", { environmentId, orgId, party: view.key }),
+          },
+        ]
+      : []),
+    ...(canAdd && full
+      ? [
+          { id: "task", title: KIN_CLIENTS.addWeOwe, onPress: () => addTask("ours") },
+          ...(view.vendor
+            ? []
+            : [{ id: "waiting", title: KIN_CLIENTS.addTheyOwe, onPress: () => addTask("theirs") }]),
+        ]
+      : []),
+    ...(keepsContacts && view.adds
+      ? [
+          {
+            id: "contact",
+            title: KIN_CLIENTS.addContact,
+            onPress: () =>
+              navigation.navigate("KinContactForm", { environmentId, orgId, party: view.key }),
+          },
+        ]
+      : []),
+    ...(can.owner && view.adds && !view.closed
+      ? [
+          {
+            id: "project",
+            title: KIN_PROJECTS.add,
+            onPress: () =>
+              navigation.navigate("KinProjectForm", {
+                environmentId,
+                orgId,
+                party: view.key,
+                partyName: view.name,
+              }),
+          },
+        ]
+      : []),
+  ];
+  const moreItems = [
+    ...(can.edit
+      ? [
+          {
+            id: "edit",
+            title: KIN_CLIENTS.edit,
+            disabled: busy,
+            onPress: () =>
+              navigation.navigate("KinClientForm", { environmentId, orgId, party: view.key }),
+          },
+        ]
+      : []),
+    ...(canInvoice && !view.vendor && !view.closed
+      ? [
+          {
+            id: "invoice",
+            title: KIN_MONEY_FORMS.invoice.title,
+            disabled: busy,
+            onPress: () =>
+              navigation.navigate("KinInvoiceNew", {
+                environmentId,
+                orgId,
+                party: view.key,
+                partyName: view.name,
+              }),
+          },
+        ]
+      : []),
+    ...(can.edit && !view.vendor
+      ? [
+          {
+            id: "kind",
+            title: view.prospect ? KIN_CLIENTS.makeClient : KIN_CLIENTS.makeProspect,
+            disabled: busy,
+            onPress: () => void change({ prospect: !view.prospect }),
+          },
+        ]
+      : []),
+    ...(can.owner
+      ? [
+          {
+            id: "close",
+            title: view.closed ? KIN_CLIENTS.reopen : KIN_CLIENTS.close,
+            disabled: busy,
+            onPress: () =>
+              view.closed
+                ? void change({ active: true })
+                : Alert.alert(
+                    KIN_CLIENTS.closeAsk(view.name),
+                    kinClientCloseDetail(owes, page.party, page.weOwe.total + page.theyOwe.total),
+                    [
+                      { text: KIN_WORK_COPY.cancel, style: "cancel" },
+                      {
+                        text: KIN_CLIENTS.close,
+                        style: "destructive",
+                        onPress: () => void change({ active: false }),
+                      },
+                    ],
+                  ),
+          },
+        ]
+      : []),
+  ];
   const act = (key: KinRecordKey, action: KinWorkAction) => {
     const record = [...page.weOwe.records, ...page.theyOwe.records].find(
       (held) => held.key === key,
@@ -361,9 +503,8 @@ function KinClientBody(
       ) : null}
     </ListSection>
   );
-  const waitingNone = view.theyOwe.total === 0 && view.theyOwe.rows.length === 0;
   const contactsFooter = [
-    view.contacts.length === 0 || !full ? null : KIN_CLIENTS.detailsPrivate,
+    view.contacts.length === 0 || !full ? null : KIN_WORK_FORM_COPY.contact.detailsHint,
     view.contactsWho,
   ]
     .filter((line) => line !== null)
@@ -379,83 +520,14 @@ function KinClientBody(
       }
       onBack={() => navigation.goBack()}
       refresh={{ accessibilityLabel: "Refresh", onPress: props.onRefresh }}
-      {...(can.edit || can.owner || canInvoice
-        ? {
-            actions: can.edit
-              ? [
-                  {
-                    accessibilityLabel: KIN_CLIENTS.edit,
-                    icon: "pencil" as const,
-                    disabled: busy,
-                    onPress: () =>
-                      navigation.navigate("KinClientForm", {
-                        environmentId,
-                        orgId,
-                        party: view.key,
-                      }),
-                  },
-                ]
-              : [],
-            menus: [
-              {
-                title: "More",
-                icon: "ellipsis" as const,
-                items: [
-                  ...(canInvoice && !view.vendor && !view.closed
-                    ? [
-                        {
-                          id: "invoice",
-                          title: KIN_MONEY_FORMS.invoice.title,
-                          disabled: busy,
-                          onPress: () =>
-                            navigation.navigate("KinInvoiceNew", {
-                              environmentId,
-                              orgId,
-                              party: view.key,
-                              partyName: view.name,
-                            }),
-                        },
-                      ]
-                    : []),
-                  ...(can.edit && !view.vendor
-                    ? [
-                        {
-                          id: "kind",
-                          title: view.prospect ? KIN_CLIENTS.makeClient : KIN_CLIENTS.makeProspect,
-                          disabled: busy,
-                          onPress: () => void change({ prospect: !view.prospect }),
-                        },
-                      ]
-                    : []),
-                  ...(can.owner
-                    ? [
-                        {
-                          id: "close",
-                          title: view.closed ? KIN_CLIENTS.reopen : KIN_CLIENTS.close,
-                          disabled: busy,
-                          onPress: () =>
-                            view.closed
-                              ? void change({ active: true })
-                              : Alert.alert(
-                                  KIN_CLIENTS.closeAsk(view.name),
-                                  KIN_CLIENTS.closeDetail,
-                                  [
-                                    { text: KIN_WORK_COPY.cancel, style: "cancel" },
-                                    {
-                                      text: KIN_CLIENTS.close,
-                                      style: "destructive",
-                                      onPress: () => void change({ active: false }),
-                                    },
-                                  ],
-                                ),
-                        },
-                      ]
-                    : []),
-                ],
-              },
-            ],
-          }
-        : {})}
+      menus={[
+        ...(addItems.length === 0
+          ? []
+          : [{ title: "Add", icon: "plus" as const, items: addItems }]),
+        ...(moreItems.length === 0
+          ? []
+          : [{ title: "More", icon: "ellipsis" as const, items: moreItems }]),
+      ]}
     >
       {offLine === null ? null : (
         <Text textRole="footnote" className="px-2 text-foreground-muted">
@@ -508,66 +580,107 @@ function KinClientBody(
       )}
       <KinAsideNote {...target} record={view.key} names={names} />
       <KinWatchLine {...target} recordKey={view.key} />
-      <KinAttentionSection
-        {...target}
-        scope={{ type: "client", key: view.key }}
-        names={names}
-        onOpen={(to) => {
-          if (to.type === "record")
-            openRecord("KinWorkItem", { environmentId, orgId, task: to.key });
-        }}
-      />
-      {view.nextStep === null || !full ? null : (
-        <ListSection title={KIN_CLIENTS.nextStep}>
-          {view.nextStep.next === null ? (
+      {main === null && owes === null ? null : (
+        <ListSection>
+          {main === null ? null : (
+            <View className="gap-2 bg-grouped-card px-4 py-3">
+              <View className="gap-0.5">
+                <Text textRole="body" className="text-foreground">
+                  {main.name}
+                </Text>
+                {main.role === null ? null : (
+                  <Text textRole="footnote" className="text-foreground-muted">
+                    {main.role}
+                  </Text>
+                )}
+              </View>
+              {main.phone?.href == null && main.email?.href == null ? null : (
+                <View className="flex-row gap-2">
+                  {main.phone?.href == null ? null : (
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      icon="phone"
+                      label={KIN_CLIENT_PAGE.call}
+                      accessibilityLabel={`${KIN_CLIENT_PAGE.call} ${main.name}`}
+                      onPress={() => void open(main.phone?.href ?? "", "make calls")}
+                    />
+                  )}
+                  {main.email?.href == null ? null : (
+                    <Button
+                      tone="secondary"
+                      size="compact"
+                      icon="envelope"
+                      label={KIN_CLIENT_PAGE.email}
+                      accessibilityLabel={`${KIN_CLIENT_PAGE.email} ${main.name}`}
+                      onPress={() => void open(main.email?.href ?? "", "send email")}
+                    />
+                  )}
+                </View>
+              )}
+            </View>
+          )}
+          {owes === null ? null : (
+            <View className="gap-0.5 bg-grouped-card px-4 py-3">
+              <Text textRole="body" selectable className="tabular-nums text-foreground">
+                {owes.line}
+              </Text>
+              {owes.overdue === null ? null : (
+                <Text textRole="footnote" className="tabular-nums text-danger-foreground">
+                  {owes.overdue}
+                </Text>
+              )}
+            </View>
+          )}
+        </ListSection>
+      )}
+      {!full || view.vendor ? null : (
+        <ListSection title={KIN_CLIENT_PAGE.next}>
+          {next.rows.length === 0 ? (
             <>
               <ListRowLayout label={KIN_CLIENTS.noNextStep} disabled />
-              {canAddTask && view.adds && !view.closed ? (
-                <ListActionRow
-                  label={KIN_CLIENTS.addNextStep}
-                  onPress={() =>
-                    navigation.navigate("KinWorkNew", {
-                      environmentId,
-                      orgId,
-                      ...about,
-                      side: "ours",
-                    })
-                  }
-                />
+              {canAdd ? (
+                <ListActionRow label={KIN_CLIENT_PAGE.addFirst} onPress={() => addTask("ours")} />
               ) : null}
             </>
           ) : (
-            <ListRow
-              label={view.nextStep.next.title}
-              description={view.nextStep.next.line}
-              onPress={() => {
-                const next = view.nextStep?.next;
-                if (next != null)
-                  openRecord("KinWorkItem", { environmentId, orgId, task: next.key });
-              }}
+            next.rows.map((row) => (
+              <KinWorkTaskRow
+                key={row.key}
+                inset
+                row={row}
+                saving={changed.pending[row.key] !== undefined}
+                onPress={() => openRecord("KinWorkItem", { environmentId, orgId, task: row.key })}
+                onAct={canChangeTasks ? (action) => act(row.key, action) : null}
+                promise={promiseRow(row.promise)}
+              />
+            ))
+          )}
+          {next.more === null ? null : (
+            <ListActionRow
+              label={next.more}
+              onPress={() =>
+                openPlace("tasks", { party: { key: view.key, title: view.name }, project: null })
+              }
             />
           )}
         </ListSection>
       )}
-      {/* Tax, terms, Keep private and closing stay the owner level's. */}
-      {!full
-        ? null
-        : owed(
-            KIN_CLIENTS.weOwe,
-            view.weOwe,
-            KIN_CLIENTS.nothingOwed,
-            { label: KIN_CLIENTS.addWeOwe, side: "ours" },
-            // With nothing waiting on them, that section is absent and its add sits here.
-            waitingNone ? { label: KIN_CLIENTS.addTheyOwe, side: "theirs" } : undefined,
-          )}
-      {waitingNone || !full
-        ? null
-        : owed(KIN_CLIENTS.theyOwe, view.theyOwe, KIN_CLIENTS.nothingOwing, {
-            label: KIN_CLIENTS.addTheyOwe,
-            side: "theirs",
-          })}
+      {/* A vendor has what we owe them only, as before. */}
+      {full && view.vendor
+        ? owed(KIN_CLIENTS.weOwe, view.weOwe, KIN_CLIENTS.nothingOwed, {
+            label: KIN_CLIENTS.addWeOwe,
+            side: "ours",
+          })
+        : null}
       {!full && view.projects.length === 0 ? null : (
-        <ListSection title={KIN_CLIENTS.projects}>
+        <ListSection
+          title={
+            projectsTotal === 0
+              ? KIN_CLIENTS.projects
+              : `${KIN_CLIENTS.projects} · ${projectsTotal}`
+          }
+        >
           {view.projects.length === 0 ? (
             <ListRowLayout label={KIN_CLIENTS.noProjects} disabled />
           ) : (
@@ -580,35 +693,44 @@ function KinClientBody(
               />
             ))
           )}
-          {can.owner && view.adds && !view.closed ? (
+          {view.projectsMore === null ? null : (
             <ListActionRow
-              label={KIN_PROJECTS.add}
+              label={view.projectsMore}
               onPress={() =>
-                navigation.navigate("KinProjectForm", { environmentId, orgId, ...about })
+                navigation.dispatch(
+                  StackActions.push("KinWork", {
+                    environmentId,
+                    orgId,
+                    show: "projects",
+                    party: view.key,
+                    partyName: view.name,
+                  }),
+                )
               }
             />
-          ) : null}
+          )}
         </ListSection>
       )}
-      {view.vendor || !dealsOn ? null : (
-        <KinClientDeals
-          {...target}
-          party={{ key: view.key, title: view.name }}
-          closed={view.closed}
-          names={names}
-        />
-      )}
-      <ListSection
-        title={KIN_CLIENTS.contacts}
-        {...(contactsFooter === "" ? {} : { footer: contactsFooter })}
-      >
-        {view.contacts.length === 0 ? (
-          <ListRowLayout
-            label={keepsContacts && view.adds ? KIN_CLIENTS.noContacts : KIN_CLIENTS.noContactsYet}
-            disabled
-          />
-        ) : (
-          view.contacts.map((contact) => (
+      {unopened === null ? null : <Notice message={unopened} onDismiss={() => setUnopened(null)} />}
+      {refused === null ? null : <Notice message={refused} onDismiss={() => setRefused(null)} />}
+      <View className="gap-2">
+        <KinFoldSection
+          title={KIN_CLIENTS.contacts}
+          summary={
+            contactsTotal === 0
+              ? keepsContacts && view.adds
+                ? KIN_CLIENTS.noContacts
+                : KIN_CLIENTS.noContactsYet
+              : KIN_CLIENT_PAGE.contactsSummary(
+                  view.contacts.map((contact) => contact.name),
+                  contactsTotal,
+                )
+          }
+        >
+          {(view.contactsMore === null || allContacts
+            ? view.contacts
+            : view.contacts.slice(0, view.contactsMore.shown)
+          ).map((contact) => (
             <KinContactRows
               key={contact.key}
               contact={contact}
@@ -628,41 +750,57 @@ function KinClientBody(
                   : null
               }
             />
-          ))
-        )}
-        {keepsContacts && view.adds ? (
-          <ListActionRow
-            label={KIN_CLIENTS.addContact}
-            onPress={() =>
-              navigation.navigate("KinContactForm", { environmentId, orgId, party: view.key })
-            }
-          />
-        ) : null}
-      </ListSection>
-      {view.credit.length === 0 ? null : (
-        <ListSection title={KIN_CLIENTS_WORDS.credit}>
-          {view.credit.map((one) => (
-            <ListRow
-              key={one.key}
-              label={one.line}
-              onPress={() => openRecord("KinWorkItem", { environmentId, orgId, task: one.key })}
-            />
           ))}
-        </ListSection>
-      )}
-      <KinPlaceLists
-        environmentId={environmentId}
-        orgId={orgId}
-        place={{ party: { key: view.key, title: view.name } }}
-        seq={props.stale ? null : page.seq}
-        directory={directory}
-      />
-      {unopened === null ? null : <Notice message={unopened} onDismiss={() => setUnopened(null)} />}
-      {refused === null ? null : <Notice message={refused} onDismiss={() => setRefused(null)} />}
-      <KinDocsUnder {...target} names={names} under={{ party: props.clientKey }} />
-      <View className="gap-2">
+          {view.contactsMore === null || allContacts ? null : (
+            <ListActionRow
+              label={view.contactsMore.label}
+              onPress={() =>
+                view.contactsMore?.list
+                  ? navigation.navigate("KinMarketingList", {
+                      environmentId,
+                      orgId,
+                      title: view.name,
+                      party: view.key,
+                    })
+                  : setAllContacts(true)
+              }
+            />
+          )}
+          {contactsFooter === "" ? null : (
+            <Text textRole="footnote" className="bg-grouped-card px-4 py-3 text-foreground-muted">
+              {contactsFooter}
+            </Text>
+          )}
+        </KinFoldSection>
+        {view.vendor || !dealsOn ? null : (
+          <KinClientDeals
+            {...target}
+            fold
+            party={{ key: view.key, title: view.name }}
+            closed={view.closed}
+            names={names}
+          />
+        )}
+        {view.vendor || !invoicesOn || !full ? null : (
+          <KinPlaceOwedRow
+            {...target}
+            place={{ party: view.ref }}
+            party={view.ref}
+            seq={props.stale ? null : page.seq}
+            directory={directory}
+          />
+        )}
+        <KinDocsUnder
+          {...target}
+          names={names}
+          under={{ party: { key: view.key, title: view.name } }}
+          row
+        />
         {view.touches === null || !full ? null : (
-          <KinFoldSection title={KIN_CLIENTS.recentContact} summary={view.lastContact}>
+          <KinFoldSection
+            title={KIN_CLIENT_PAGE.lastContact}
+            summary={KIN_CLIENT_PAGE.lastContactSummary(view.lastContact, page.touchesTotal)}
+          >
             {view.touches.length === 0 ? (
               <ListRowLayout label={KIN_CLIENTS.noTouches} disabled />
             ) : (
@@ -686,16 +824,35 @@ function KinClientBody(
                 ),
               )
             )}
-            {!view.closed ? (
-              <ListActionRow
-                label={KIN_CLIENTS.logContact}
-                onPress={() =>
-                  navigation.navigate("KinTouchForm", { environmentId, orgId, party: view.key })
-                }
+            {page.touchesTotal === undefined ? null : (
+              <ListRowLayout
+                label={KIN_CLIENT_PAGE.newestOf(view.touches.length, page.touchesTotal)}
+                disabled
               />
-            ) : null}
+            )}
           </KinFoldSection>
         )}
+      </View>
+      {view.credit.length === 0 ? null : (
+        <ListSection title={KIN_CLIENTS_WORDS.credit}>
+          {view.credit.map((one) => (
+            <ListRow
+              key={one.key}
+              label={one.line}
+              onPress={() => openRecord("KinWorkItem", { environmentId, orgId, task: one.key })}
+            />
+          ))}
+        </ListSection>
+      )}
+      <KinPlaceLists
+        environmentId={environmentId}
+        orgId={orgId}
+        place={{ party: { key: view.key, title: view.name } }}
+        seq={props.stale ? null : page.seq}
+        directory={directory}
+        owed={false}
+      />
+      <View className="gap-2">
         {!full && view.address === null ? null : (
           <KinFoldSection
             title={KIN_CLIENTS.details}
@@ -797,11 +954,11 @@ function KinClientBody(
             {can.owner ? (
               <KinWorkToggleRow
                 icon="lock"
-                label={KIN_CLIENTS.privateLabel}
+                label={KIN_CLIENTS.visibleLabel}
                 description={view.privacy.note}
-                value={view.privacy.private}
+                value={!view.privacy.private}
                 disabled={busy || view.privacy.inherited}
-                onValueChange={(sensitive) => void change({ sensitive })}
+                onValueChange={(visible) => void change({ sensitive: !visible })}
               />
             ) : null}
           </KinFoldSection>

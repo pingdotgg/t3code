@@ -1,7 +1,7 @@
 [
   {
     "name": "pictures",
-    "approved": "Every agent and every person is drawn as their Blobatar pebble, the same on web, desktop and phone; a picture they chose replaces it, never a robot tile, an icon or initials.",
+    "approved": "A person is the picture they chose, else their initials on a colour their id picks; an agent is its Blobatar pebble, alive in an open direct chat and, in a group, while it works; the same on web, desktop and phone, never a robot tile or an icon.",
     "files": [
       "apps/web/src/kin/KinAvatar.tsx",
       "apps/mobile/src/features/chats/components/KinAvatar.tsx"

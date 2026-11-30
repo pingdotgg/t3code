@@ -7,6 +7,9 @@ import {
   kinTeammateProjects,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
 import {
+  KIN_TEAM_LIST,
+  KIN_TEAM_SEARCH_FROM,
+  kinTeamSearch,
   KIN_TEAM_ADD,
   KIN_TEAM_PAGE,
   KIN_TEAMMATE_PAGE,
@@ -29,6 +32,8 @@ import {
   type KinTeamList,
   type KinTeammate,
   KIN_TEAM_COPY,
+  KIN_TEAM_GROUPS as GROUPS,
+  kinTeamGroups,
 } from "@t3tools/client-runtime/kin/kinTeam";
 import { kinWorkListsMoved } from "@t3tools/client-runtime/kin/kinWorkStream";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -50,6 +55,7 @@ import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { Switch } from "../components/ui/switch";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -80,6 +86,7 @@ import { KinSettingsChoice, useKinSettingsSave } from "./settings/KinSettingsCon
 import { KinSettingsSubpage } from "./settings/KinSettingsSubpage";
 import {
   KinSettingsEmpty,
+  KinSettingsFold,
   KinSettingsLoadFailed,
   KinSettingsLoading,
   KinSettingsPage,
@@ -206,6 +213,8 @@ function KinTeamBody(props: KinTeamTarget) {
   const [made, setMade] = useState<KinInviteDialogState | null>(null);
   const [adding, setAdding] = useState(false);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const [invitesOpen, setInvitesOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const addRequested = useAtomValue(kinTeamAddRequestAtom);
   const mayRestrict = useAtomValue(kinClient.reachSet.permissionAtom(environmentId));
   const reach = useAtomValue(kinClient.reach({ environmentId, input: { orgId } }));
@@ -221,6 +230,30 @@ function KinTeamBody(props: KinTeamTarget) {
   const rows = list === null ? null : kinTeamView(list, edits, team.ownerPersonId);
   const open = rows?.find((row) => row.key === openKey) ?? null;
   const alone = rows !== null && rows.every((row) => row.state === "you");
+  const grouped = kinTeamGroups(rows ?? []);
+  const teammateRow = (row: KinTeammate) => (
+    <KinSettingsRow
+      key={row.key}
+      leading={<KinAvatar avatar={row.avatar} size="sm" />}
+      title={row.name}
+      detail={row.line === "" ? undefined : row.line}
+      status={
+        row.status === null ? undefined : (
+          <KinSettingsStatus tone="quiet">{row.status}</KinSettingsStatus>
+        )
+      }
+      openLabel={KIN_TEAM_PAGE.open(row.name)}
+      onOpen={() => {
+        // Your own row is your profile; there is no access of yours to manage here.
+        if (row.state === "you" && row.personId !== null)
+          openKinProfile({ environmentId, orgId, personId: row.personId });
+        else setOpenKey(row.key);
+      }}
+    />
+  );
+  // A long team gets a search; the list is already all here, so it filters in place.
+  const searchable = grouped.people.length > KIN_TEAM_SEARCH_FROM;
+  const shown = searchable ? kinTeamSearch(grouped.people, query) : grouped.people;
   const limits = Option.getOrNull(AsyncResult.value(reach))?.limits ?? null;
   // Nobody restricted: said once on People. Restrictions, or a failed read, get their own list.
   const reachNone = mayRestrict && limits !== null && limits.length === 0;
@@ -258,14 +291,31 @@ function KinTeamBody(props: KinTeamTarget) {
   return (
     <KinSettingsPage purpose={KIN_TEAM_PAGE.purpose}>
       <KinSettingsSection
-        title={KIN_TEAM_PAGE.people}
-        action={
-          // Alone, adding someone is the one thing to do here.
-          <Button size="xs" variant={alone ? "default" : "outline"} onClick={() => setAdding(true)}>
-            <PlusIcon />
-            {KIN_TEAM_ADD}
-          </Button>
-        }
+        title={rows === null ? KIN_TEAM_PAGE.people : KIN_TEAM_LIST.heading(grouped.people.length)}
+        {...(alone
+          ? {}
+          : {
+              action: (
+                <div className="flex items-center gap-2">
+                  {searchable ? (
+                    <div className="w-48">
+                      <Input
+                        type="search"
+                        size="sm"
+                        aria-label={KIN_TEAM_LIST.search}
+                        placeholder={KIN_TEAM_LIST.search}
+                        value={query}
+                        onChange={(event) => setQuery(event.currentTarget.value)}
+                      />
+                    </div>
+                  ) : null}
+                  <Button size="xs" variant="outline" onClick={() => setAdding(true)}>
+                    <PlusIcon />
+                    {KIN_TEAM_ADD}
+                  </Button>
+                </div>
+              ),
+            })}
         {...(reachNone
           ? { description: KIN_TEAM_PAGE.reachNone, searchId: "kin-who-can-message" }
           : {})}
@@ -281,30 +331,45 @@ function KinTeamBody(props: KinTeamTarget) {
           )
         ) : (
           <>
-            {rows.map((row) => (
-              <KinSettingsRow
-                key={row.key}
-                leading={<KinAvatar avatar={row.avatar} size="sm" />}
-                title={row.name}
-                detail={row.line === "" ? undefined : row.line}
-                status={
-                  row.status === null ? undefined : (
-                    <KinSettingsStatus tone="quiet">{row.status}</KinSettingsStatus>
-                  )
-                }
-                openLabel={KIN_TEAM_PAGE.open(row.name)}
-                onOpen={() => {
-                  // Your own row is your profile; there is no access of yours to manage here.
-                  if (row.state === "you" && row.personId !== null)
-                    openKinProfile({ environmentId, orgId, personId: row.personId });
-                  else setOpenKey(row.key);
-                }}
-              />
-            ))}
-            {alone ? <KinSettingsEmpty>{KIN_TEAM_PAGE.alone}</KinSettingsEmpty> : null}
+            {alone ? (
+              // A new company: one thing to do, not a lone owner row.
+              <div className="flex flex-col items-center gap-2 px-6 py-8 text-center">
+                <p className="text-sm font-medium text-foreground">{GROUPS.aloneTitle}</p>
+                <p className="max-w-sm text-pretty text-sm text-muted-foreground">
+                  {GROUPS.aloneDetail}
+                </p>
+                <Button size="sm" className="mt-2" onClick={() => setAdding(true)}>
+                  <PlusIcon />
+                  {KIN_TEAM_ADD}
+                </Button>
+              </div>
+            ) : shown.length === 0 ? (
+              <KinSettingsEmpty>{KIN_TEAM_LIST.noMatch}</KinSettingsEmpty>
+            ) : (
+              shown.map(teammateRow)
+            )}
           </>
         )}
       </KinSettingsSection>
+      {/* An honest end for a long list, so nobody wonders whether more are below. */}
+      {searchable ? (
+        <p className="-mt-6 px-1 text-xs text-muted-foreground">
+          {query.trim() === ""
+            ? KIN_TEAM_LIST.everyone(grouped.people.length)
+            : KIN_TEAM_LIST.matching(shown.length, grouped.people.length)}
+        </p>
+      ) : null}
+      {grouped.invited.length === 0 ? null : (
+        <KinSettingsFold
+          title={GROUPS.invited}
+          count={grouped.invited.length}
+          open={invitesOpen}
+          onOpenChange={setInvitesOpen}
+          hideLabel={GROUPS.hideInvites}
+        >
+          {grouped.invited.map(teammateRow)}
+        </KinSettingsFold>
+      )}
       {reachList ? <KinReachList environmentId={environmentId} orgId={orgId} /> : null}
       {/* Agents everyone can use mean nothing until there is someone besides you. */}
       {alone ? null : <KinTalkToSection environmentId={environmentId} orgId={orgId} />}

@@ -25,6 +25,7 @@ import {
   KinConnectionEditScreen,
 } from "./connections/KinConnectionFormScreens";
 import { KinConnectionScreen } from "./connections/KinConnectionScreen";
+import { KinConnectionServiceScreen } from "./connections/KinConnectionServiceScreen";
 import { KinConnectionsScreen } from "./connections/KinConnectionsScreen";
 import { KinMailRuleScreen, KinMailRulesScreen } from "./connections/KinMailRules";
 import { KinMyMailboxScreen } from "./connections/KinMyMailboxScreen";
@@ -230,6 +231,10 @@ export const KIN_SCREENS = {
   KinConnection: createNativeStackScreen({
     screen: KinConnectionScreen,
     linking: "kin/:environmentId/:orgId/connections/:connectionId",
+    options: pageRoute({ title: "Connection" }),
+  }),
+  KinConnectionService: createNativeStackScreen({
+    screen: KinConnectionServiceScreen,
     options: pageRoute({ title: "Connection" }),
   }),
   KinMailRules: createNativeStackScreen({

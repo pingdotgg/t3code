@@ -1,3 +1,4 @@
+import { KIN_CLIENT_PAGE, kinClientNewestFile } from "@t3tools/client-runtime/kin/kinWorkClients";
 import type { KinViewerScope } from "@t3tools/client-runtime/kin/kinViewerScope";
 import { kinNothingShown } from "@t3tools/client-runtime/kin/kinViewerScope";
 import { useKinViewerScope } from "./useKinOwnerLevel";
@@ -18,12 +19,14 @@ import {
   kinDocsFooter,
   kinDocsSameShow,
   kinSearchHit,
+  kinSearchFull,
   kinSearchNothing,
   kinWhatWeSellShown,
   kinWhatWeSellWays,
   type KinDocRowView,
   type KinWhatWeSellWay,
   type KinDocsShow,
+  type KinDocsUnder as KinDocsUnderOf,
   type KinSearchHitView,
   type KinSearchState,
 } from "@t3tools/client-runtime/kin/kinDocs";
@@ -290,6 +293,11 @@ export function KinSearchHits(props: {
           </button>
         </li>
       ))}
+      {kinSearchFull(state) === null ? null : (
+        <li>
+          <p className="px-2 py-2 text-xs text-muted-foreground">{kinSearchFull(state)}</p>
+        </li>
+      )}
     </ul>
   );
 }
@@ -345,13 +353,21 @@ export function KinDocsList(
     readonly onAsk: ((message: string) => void) | null;
     /** The doc or list showing beside the list, marked in it. */
     readonly selected?: string | null;
+    /** Where it starts: one client's or project's docs, when its page opened it. */
+    readonly initialShow?: KinDocsShow;
   },
 ) {
   const { names } = props.directory;
   const { onAsk } = props;
   const now = new Date(useNowMinuteMs());
   const { refused, live } = useKinDocsLive(props);
-  const { state, list } = useKinDocsList(props, props.stale ? null : (live?.seq ?? null));
+  const { state, list } = useKinDocsList(
+    props,
+    props.stale ? null : (live?.seq ?? null),
+    "",
+    true,
+    props.initialShow,
+  );
   const { state: found, search } = useKinSearch(props, DOCS_ONLY);
   const [allLists, setAllLists] = useState(false);
   const [playbooksOpen, setPlaybooksOpen] = useState(false);
@@ -770,19 +786,45 @@ export function KinDocsList(
   );
 }
 
-/** The docs linked to a client or a project, on its page. Nothing shows until there is one. */
+/**
+ * The first few docs linked to a client or a project, on its page; past them, one row opens Docs
+ * narrowed to it. Nothing shows until there is one.
+ */
 export function KinDocsUnder(
   props: KinWorkTarget & {
-    readonly under: Parameters<typeof useKinDocsUnder>[1];
+    readonly under: KinDocsUnderOf;
     readonly directory: KinWorkDirectory;
+    /** Fewer than the read holds, newest first, where the page has less room. */
+    readonly shown?: number;
     readonly onOpen: (key: KinRecordKey) => void;
+    readonly onSeeAll: (under: KinDocsUnderOf) => void;
+    /** One counted row that opens Docs narrowed here, as a client's page shows its files. */
+    readonly row?: boolean;
   },
 ) {
   const now = new Date(useNowMinuteMs());
-  const docs = useKinDocsUnder(props, props.under);
-  if (docs === null || docs.length === 0) return null;
+  const read = useKinDocsUnder(
+    props,
+    "party" in props.under
+      ? { party: props.under.party.key }
+      : { project: props.under.project.key },
+  );
+  if (read === null || read.total === 0) return null;
+  if (props.row === true)
+    return (
+      <KinWorkSection
+        title={KIN_CLIENT_PAGE.files}
+        fold={{
+          summary: KIN_CLIENT_PAGE.filesSummary(read.total, kinClientNewestFile(read.docs, now)),
+          onOpen: () => props.onSeeAll(props.under),
+        }}
+      >
+        {null}
+      </KinWorkSection>
+    );
+  const docs = props.shown === undefined ? read.docs : read.docs.slice(0, props.shown);
   return (
-    <KinWorkSection title={`${KIN_DOCS.title} · ${docs.length}`}>
+    <KinWorkSection title={`${KIN_DOCS.title} · ${read.total}`}>
       <ul className="-mx-2 flex flex-col">
         {docs.map((doc) => (
           <li key={doc.recordId}>
@@ -794,6 +836,13 @@ export function KinDocsUnder(
           </li>
         ))}
       </ul>
+      {read.total > docs.length ? (
+        <div>
+          <Button size="xs" variant="ghost" onClick={() => props.onSeeAll(props.under)}>
+            {KIN_DOCS.allUnder(read.total)}
+          </Button>
+        </div>
+      ) : null}
     </KinWorkSection>
   );
 }

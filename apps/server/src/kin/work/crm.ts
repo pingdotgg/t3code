@@ -90,7 +90,7 @@ import {
   lastContacts,
   lastProjectDone,
   quietFor,
-  touchesOf,
+  touchesCounted,
 } from "./touches.ts";
 import { WEEK_MS } from "../durations.ts";
 import { ownerLevelSql } from "../people/KinAccess.ts";
@@ -320,6 +320,7 @@ const partyRowsWhere = Effect.fn("KinCrm.partyRows")(function* (
 });
 
 type ProjectRowSql = {
+  readonly matching: number;
   readonly recordId: string;
   readonly key: string;
   readonly title: string;
@@ -395,7 +396,7 @@ const projectRowsWhere = Effect.fn("KinCrm.projectRows")(function* (
       p.owner_kind AS "ownerKind", p.owner_id AS "ownerId", p.state, p.due_at AS "dueAt",
       p.due_all_day AS "dueAllDay", p.sensitive, p.rev, n.open, n.late, n."waitingLong",
       i.overdue AS "overdueInvoices", lc.at AS "lastContactAt", ${quietFrom} AS "quietFrom",
-      ${quiet} AS quiet
+      ${quiet} AS quiet, COUNT(*) OVER () AS matching
     FROM kin_records p
     LEFT JOIN kin_records pa ON pa.org_id = p.org_id AND pa.record_id = p.party_id
     LEFT JOIN (
@@ -438,6 +439,8 @@ const projectRowsWhere = Effect.fn("KinCrm.projectRows")(function* (
       ...(noContact === undefined ? {} : { noContact }),
     } satisfies KinProjectDetail["healthBecause"];
     return {
+      /** Every project the filter matches, past `limit` too. */
+      matching: row.matching,
       row: {
         recordId: KinRecordId.make(row.recordId),
         key: row.key,
@@ -949,6 +952,13 @@ const privateHides = Effect.fn("KinCrm.privateHides")(function* (
   return rows.map((row) => row.name);
 });
 
+/** A capped list's total, sent only past what was sent, so a page that fits reads as before. */
+const more = <K extends string>(
+  key: K,
+  shown: number,
+  total: number,
+): { readonly [k in K]?: number } => (total > shown ? ({ [key]: total } as Record<K, number>) : {});
+
 export const partyPage = Effect.fn("KinCrm.partyPage")(function* (
   row: RecordRow,
   now: number,
@@ -956,6 +966,8 @@ export const partyPage = Effect.fn("KinCrm.partyPage")(function* (
   viewer: KinViewer,
   /** Who reads it, for a promise's chat they may open; none for an agent. */
   readers: ReadonlyArray<string> = [],
+  /** A teammate without Clients: only the contacts and projects they see themselves. */
+  nameOnly: KinPersonId | null = null,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const orgId = row.orgId as KinOrgId;
@@ -968,9 +980,13 @@ export const partyPage = Effect.fn("KinCrm.partyPage")(function* (
       sql`r.state IN ${sql.in(OPEN)}`,
       crmSeenBy(sql, viewer),
     ]);
-  const contacts = yield* sql<RecordRow>`${selectRecords(sql)}
+  // Counted in the same query as the rows, so a total is only ever of what this reader sees.
+  const contacts = yield* sql<RecordRow & { readonly matching: number }>`${selectRecords(
+    sql,
+    sql`, COUNT(*) OVER () AS matching`,
+  )}
     WHERE r.org_id = ${orgId} AND r.register_id = 'contacts' AND r.party_id = ${row.recordId}
-      AND ${crmSeenBy(sql, viewer)}
+      AND ${crmSeenBy(sql, viewer)} AND ${nameOnly === null ? sql`1 = 1` : personSees(sql, nameOnly)}
     ORDER BY r.state != 'open', lower(r.title), r.key LIMIT ${KIN_RECORDS_PAGE_CAP}`;
   const projectRows = yield* projectRowsWhere(
     orgId,
@@ -980,6 +996,7 @@ export const partyPage = Effect.fn("KinCrm.partyPage")(function* (
       ...(viewer._tag === "ownerLevel"
         ? []
         : viewer.people.map((person) => crmSeesAs(sql, person, "p"))),
+      ...(nameOnly === null ? [] : [personSeesAs(sql, nameOnly, "p")]),
       keyedAs(sql, viewer, "p"),
     ],
     "target",
@@ -1007,6 +1024,7 @@ export const partyPage = Effect.fn("KinCrm.partyPage")(function* (
       return from === undefined ? record : { ...record, from };
     }),
   });
+  const log = yield* touchesCounted(orgId, row.recordId, now, TOUCHES_SHOWN, viewer);
   const contract = yield* contractOf(orgId, row.recordId, viewer, now);
   const credit = yield* usableCredits(orgId, row.recordId, viewer);
   return {
@@ -1015,10 +1033,13 @@ export const partyPage = Effect.fn("KinCrm.partyPage")(function* (
       ? {}
       : { credit: credit.map(({ key, amount, receivedOn }) => ({ key, amount, receivedOn })) }),
     contacts: contacts.map(toContact),
+    ...more("contactsTotal", contacts.length, contacts[0]?.matching ?? 0),
     projects: projectRows.map((project) => project.row),
+    ...more("projectsTotal", projectRows.length, projectRows[0]?.matching ?? 0),
     weOwe: withFrom(weOwe),
     theyOwe: withFrom(theyOwe),
-    touches: yield* touchesOf(orgId, row.recordId, now, TOUCHES_SHOWN, viewer),
+    touches: log.touches,
+    ...more("touchesTotal", log.touches.length, log.total),
     ...(contract === undefined ? {} : { contract }),
     ...(viewer._tag === "ownerLevel" && row.sensitive === 0
       ? { privateHides: yield* privateHides(orgId, row.recordId) }

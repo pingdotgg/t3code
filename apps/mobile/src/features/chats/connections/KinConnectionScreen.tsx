@@ -3,8 +3,10 @@ import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  KIN_ACCOUNT_PAGE as ACCOUNT,
   KIN_CONNECTIONS_COPY as COPY,
   KIN_MY_MAILBOX_COPY as MINE,
+  kinConnectionProvider,
   kinTakesMailbox,
   kinAcceptAll,
   kinCallRow,
@@ -17,8 +19,14 @@ import {
   kinToolModeLabel,
   type KinToolRow,
 } from "@t3tools/client-runtime/kin/kinConnections";
+import { KIN_MAIL_RULES_IDLE } from "@t3tools/client-runtime/kin/kinMailRules";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type { KinConnectionId, KinConnectionToolMode } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  KinConnectionCallsInput,
+  KinConnectionId,
+  KinConnectionToolMode,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -74,11 +82,6 @@ function ConnectionRecord(props: {
   const result = useAtomValue(detailAtom);
   const reload = useAtomRefresh(detailAtom);
   const detail = Option.getOrNull(AsyncResult.value(result));
-  const calls = Option.getOrNull(
-    AsyncResult.value(
-      useAtomValue(kinClient.connectionCalls({ environmentId, input: { ...ref, limit: 20 } })),
-    ),
-  );
   const nowMs = useNowMinuteMs();
   const setModes = useAtomCommand(kinClient.connectionSetToolModes, { reportFailure: false });
   const accept = useAtomCommand(kinClient.connectionAccept, { reportFailure: false });
@@ -91,6 +94,7 @@ function ConnectionRecord(props: {
   const takes = kinTakesMailbox(useAtomValue(kinAccessAtom(connectionAtomRuntime, environmentId)));
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [earlierCalls, setEarlierCalls] = useState(0);
 
   const run = async (
     key: string,
@@ -105,6 +109,18 @@ function ConnectionRecord(props: {
     reload();
     setProblem(failed);
   };
+
+  const rulesListed =
+    useAtomValue(kinClient.mailRulesList.permissionStateAtom(environmentId)) === "granted";
+  const rules = Option.getOrNull(
+    AsyncResult.value(
+      useAtomValue(
+        rulesListed && detail !== null && kinIsMailConnection(detail.connection)
+          ? kinClient.mailRules({ environmentId, input: ref })
+          : KIN_MAIL_RULES_IDLE,
+      ),
+    ),
+  );
 
   if (detail === null)
     return (
@@ -129,6 +145,9 @@ function ConnectionRecord(props: {
 
   const { connection } = detail;
   const status = kinConnectionStatus(connection);
+  // A stopped sign-in says what it stopped and that the account's settings and rules are kept.
+  const stopped =
+    kinIsMailConnection(connection) && connection.state === "needs_sign_in" && !connection.paused;
   const rows = kinToolRows(detail.tools);
   const suggested = kinSuggestedModes(rows);
   const changed = rows.filter((row) => row.state === "changed");
@@ -137,6 +156,17 @@ function ConnectionRecord(props: {
     void run(`tool:${row.name}`, "change that tool", () =>
       setModes({ environmentId, input: { ...ref, modes: kinToolMark(row, mode) } }),
     );
+  };
+  const askSignInAgain = () => {
+    const provider = kinConnectionProvider(connection);
+    Dialog.confirm({
+      title: ACCOUNT.againTitle(connection.accountLabel ?? connection.label),
+      message: ACCOUNT.againDetail(
+        kinIsMailConnection(connection) ? (rules?.rules.length ?? null) : null,
+      ),
+      confirmText: ACCOUNT.againAction(provider ?? COPY.signIn),
+      onConfirm: () => void signInAgain(),
+    });
   };
   const signInAgain = async () => {
     if (busy !== null) return;
@@ -196,12 +226,20 @@ function ConnectionRecord(props: {
         >
           <ListSection>
             <View accessible className="bg-grouped-card">
-              <ListRowLayout
-                icon="link"
-                label={status.label}
-                description={status.detail}
-                detail={connection.urlHost}
-              />
+              {stopped ? (
+                <ListRowLayout
+                  icon="exclamationmark.triangle"
+                  label={ACCOUNT.stoppedTitle}
+                  description={ACCOUNT.stoppedDetail}
+                />
+              ) : (
+                <ListRowLayout
+                  icon="link"
+                  label={status.label}
+                  description={status.detail}
+                  detail={connection.urlHost}
+                />
+              )}
             </View>
           </ListSection>
           {problem === null ? null : <ErrorBanner message={problem} />}
@@ -343,27 +381,15 @@ function ConnectionRecord(props: {
           </ListSection>
 
           <ListSection title={COPY.callsTitle}>
-            {calls === null ? (
-              <AppActivityIndicator />
-            ) : calls.calls.length === 0 ? (
-              <View className="bg-grouped-card">
-                <ListRowLayout label={COPY.noCalls} />
-              </View>
-            ) : (
-              calls.calls.map((call) => {
-                const line = kinCallRow(call, new Date(nowMs), rows);
-                return (
-                  <View key={line.key} accessible className="bg-grouped-card">
-                    <ListRowLayout
-                      icon={line.ok ? "checkmark.circle" : "xmark.circle.fill"}
-                      label={line.title}
-                      description={line.detail}
-                      detail={line.time}
-                    />
-                  </View>
-                );
-              })
-            )}
+            <CallsPage
+              environmentId={environmentId}
+              input={ref}
+              before={null}
+              earlier={earlierCalls}
+              onEarlier={() => setEarlierCalls(earlierCalls + 1)}
+              nowMs={nowMs}
+              rows={rows}
+            />
           </ListSection>
 
           <ListSection footer={COPY.reachDetail}>
@@ -386,7 +412,7 @@ function ConnectionRecord(props: {
           >
             <ListActionRow
               tone="accent"
-              label={COPY.rename}
+              label={kinIsMailConnection(connection) ? ACCOUNT.nameTitle : COPY.rename}
               onPress={() =>
                 navigation.navigate("KinConnectionEdit", { ...props.params, edit: "rename" })
               }
@@ -397,7 +423,7 @@ function ConnectionRecord(props: {
                 label={COPY.signInAgain}
                 loading={busy === "signIn"}
                 disabled={busy !== null}
-                onPress={() => void signInAgain()}
+                onPress={askSignInAgain}
               />
             ) : null}
             {connection.auth === "key" ? (
@@ -450,3 +476,62 @@ const toolLine = (row: KinToolRow) =>
   ]
     .filter((part): part is string => part !== null && part !== "")
     .join(" · ") || undefined;
+
+/**
+ * One page of recent use, then the next one chained off this page's own `next`: a refresh that
+ * shifts page one moves every later page with it, so nothing falls between two pages.
+ */
+function CallsPage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly input: KinConnectionCallsInput;
+  readonly before: string | null;
+  /** How many pages past this one are open. */
+  readonly earlier: number;
+  readonly onEarlier: () => void;
+  readonly nowMs: number;
+  readonly rows: ReadonlyArray<KinToolRow>;
+}) {
+  const calls = Option.getOrNull(
+    AsyncResult.value(
+      useAtomValue(
+        kinClient.connectionCalls({
+          environmentId: props.environmentId,
+          input: {
+            ...props.input,
+            limit: 20,
+            ...(props.before === null ? {} : { before: props.before }),
+          },
+        }),
+      ),
+    ),
+  );
+  if (calls === null) return <AppActivityIndicator />;
+  if (calls.calls.length === 0 && props.before === null)
+    return (
+      <View className="bg-grouped-card">
+        <ListRowLayout label={COPY.noCalls} />
+      </View>
+    );
+  return (
+    <>
+      {calls.calls.map((call) => {
+        const line = kinCallRow(call, new Date(props.nowMs), props.rows);
+        return (
+          <View key={line.key} accessible className="bg-grouped-card">
+            <ListRowLayout
+              icon={line.ok ? "checkmark.circle" : "xmark.circle.fill"}
+              label={line.title}
+              description={line.detail}
+              detail={line.time}
+            />
+          </View>
+        );
+      })}
+      {calls.next === null ? null : props.earlier > 0 ? (
+        <CallsPage {...props} before={calls.next} earlier={props.earlier - 1} />
+      ) : (
+        <ListActionRow label={COPY.earlierCalls} onPress={props.onEarlier} />
+      )}
+    </>
+  );
+}

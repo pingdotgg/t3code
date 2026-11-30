@@ -27,6 +27,7 @@ import {
   kinWorkEditMoved,
   kinWorkItemNotice,
   kinWorkListNotice,
+  kinWorkUndoInToast,
   kinWorkStatusOffer,
   kinWorkTakeLabel,
 } from "./kinWorkChanges.ts";
@@ -134,6 +135,7 @@ describe("createKinWorkChanges", () => {
       text: "Marked done. Tech lead was told to stop.",
       undo: { type: "state", state: "doing" },
     });
+    expect(kinWorkUndoInToast(h.state().notice)).toBe(true);
     // A list says it above its rows, unless the task's own sheet is open to say it.
     expect(kinWorkListNotice(h.state(), null)).not.toBeNull();
     expect(kinWorkListNotice(h.state(), "W-1")).toBeNull();
@@ -190,6 +192,8 @@ describe("createKinWorkChanges", () => {
       text: "Step removed.",
       undo: { type: "steps", steps: after.checklist, said: "back" },
     });
+    // Its way back stays beside the steps, not in the toast.
+    expect(kinWorkUndoInToast(h.state().notice)).toBe(false);
     const urgent = h.changes.run(shorter, { type: "urgent", urgent: true }, names);
     expect(h.sent[2]).toEqual(["update", { orgId, key: "W-1", rev: 5, urgent: true }]);
     h.answer(AsyncResult.success(task({ rev: 6, urgent: true })));
@@ -281,6 +285,7 @@ describe("createKinWorkChanges", () => {
       text: "Due date changed.",
       undo: { type: "dueBack" },
     });
+    expect(kinWorkUndoInToast(h.state().notice)).toBe(true);
 
     const undone = h.changes.undo(names);
     expect(h.sent[1]).toEqual([
@@ -383,6 +388,14 @@ describe("createKinWorkChanges", () => {
     h.answer(AsyncResult.success(task({ rev: 4 })));
     await taken;
     expect(h.state().notice?.text).toBe(said);
+  });
+
+  it("offers no Undo after giving a task: the other side was told, and an agent starts at once", async () => {
+    const h = harness();
+    const given = h.changes.run(task(), { type: "give", to: lead }, names);
+    h.answer(AsyncResult.success(task({ owner: lead, rev: 4, seq: 6 })));
+    await given;
+    expect(h.state().notice).toMatchObject({ kind: "saved", undo: null });
   });
 
   it("says a closed task has to be reopened before it is given to anyone", async () => {

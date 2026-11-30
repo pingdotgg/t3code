@@ -24,19 +24,36 @@ export const KIN_RULES_MAX_BYTES = 256 * 1024;
 /** The owner's standing rules, the same words on web and phone. */
 export const KIN_RULES_COPY = {
   title: "Standing rules",
-  purpose: "What every agent in your company follows, in every chat and task. Only you see them.",
-  /** Above the editor while there are no rules yet. */
+  purpose:
+    "What every agent in your company follows, in every chat and task. Only you and your co-owners see them.",
+  /** Above the list while there are no rules yet. */
   empty:
-    "Standing rules tell every agent how your company works. Write the first ones below, one to a line, in plain words.",
-  placeholder:
-    "For example:\nAsk me before agreeing a price with a client.\nReply to clients within one working day.",
+    "Standing rules tell every agent how your company works. Add your first, or start from an example.",
+  // Said as a hint, so an empty field never reads as one already written.
+  placeholder: "For example, ask me before agreeing a price with a client.",
+  add: "Add rule",
+  /** The field a rule is written in. */
+  field: "Rule",
+  edit: (rule: string) => `Edit rule: ${rule}`,
+  /** The field's ×: the edit goes, the rule stays as it was. */
+  discardEdit: "Discard this edit",
+  remove: "Remove rule",
+  /** A rule added since the last save: its × takes it out again. */
+  drop: (rule: string) => `Take out new rule: ${rule}`,
+  examples: "Examples",
+  addExample: (rule: string) => `Add example: ${rule}`,
+  search: "Search rules",
+  all: (count: number) =>
+    count === 1 ? "1 rule. That's everything." : `${count} rules. That's everything.`,
+  matching: (shown: number, count: number) => `${shown} of ${count} rules match`,
+  noMatch: "No rule has those words.",
   loading: "Loading your standing rules",
   save: "Save rules",
   saving: "Saving…",
   unsaved: "Unsaved changes",
-  saved: "Saved. Your agents follow these from their next turn.",
+  saved: "Saved. Your agents follow these from their next reply.",
   /** After withdrawing every rule: there are no "these" any more. */
-  savedEmpty: "Saved. Your agents follow no standing rules from their next turn.",
+  savedEmpty: "Saved. Your agents follow no standing rules from their next reply.",
   changedBy: (when: string, by: string | null) =>
     by === null ? `Changed ${when}` : `Changed ${when} by ${by}`,
   tooLarge: (over: string, limit: string) =>
@@ -44,7 +61,7 @@ export const KIN_RULES_COPY = {
   /** Saving empty rules withdraws every rule, so it is asked once. */
   withdraw: {
     title: "Withdraw all standing rules?",
-    detail: "Your agents won't follow any standing rules from their next turn.",
+    detail: "Your agents won't follow any standing rules from their next reply.",
     action: "Withdraw rules",
   },
   /** A save found the rules changed since the owner opened them. */
@@ -67,7 +84,8 @@ export const KIN_RULES_COPY = {
     discardDetail: "Your text is replaced with the current rules.",
     emptyCurrent: "There are no standing rules now.",
   },
-  refused: "Only the company's owner can change standing rules, from their own signed-in device.",
+  refused:
+    "Only the company's owner and co-owners can change standing rules, from their own signed-in device.",
   device: "This device isn't allowed to open standing rules.",
   /** A device paired before the host recorded how, which the host asks to be paired again. */
   pairAgain: (device: KinDevice) =>
@@ -87,8 +105,8 @@ export const KIN_RULES_COPY = {
   unavailable: "Kin can't reach your memory repository right now.",
   loadFailed: "Couldn't load your standing rules.",
   saveFailed: "Couldn't save your rules. Your text is kept.",
-  ownerOnly: "Only the owner can open this",
-  ownerOnlyDetail: "Standing rules are shown to the person who owns this company.",
+  ownerOnly: "Only owners can open this",
+  ownerOnlyDetail: "Standing rules are shown to the company's owner and co-owners.",
 } as const;
 
 /** Why the rules couldn't be read or saved, and whether another go could help. */
@@ -255,6 +273,12 @@ export interface KinRulesView {
   readonly held: KinMemoryRules;
   /** What the editor shows. */
   readonly text: string;
+  /** The rules in `text`, one per row. */
+  readonly rows: ReadonlyArray<KinRuleRow>;
+  /** Examples to add from, while no rule is saved; those already added are left out. */
+  readonly examples: ReadonlyArray<string>;
+  /** Whether the list is long enough to search. */
+  readonly searchable: boolean;
   /** No rules yet: the page says what they are for. */
   readonly empty: boolean;
   readonly dirty: boolean;
@@ -286,6 +310,95 @@ export interface KinRulesView {
 const isBlank = (text: string) => text.replace(/^#+[^\n]*$/gm, "").trim() === "";
 /** What the editor shows for rules: nothing at all for an empty rulebook, so the examples show. */
 const shownText = (text: string) => (isBlank(text) ? "" : text);
+
+/** Examples offered while a company has no saved rules; one tap adds one as a new rule. */
+export const KIN_RULES_EXAMPLES: ReadonlyArray<string> = [
+  "Ask me before agreeing a price with a client.",
+  "Reply to clients within one working day.",
+  "Never pay a bill over a set amount without my confirmation.",
+  "Write to clients in English, with prices in their own currency.",
+];
+
+/** Past this many rules the list gets a search; fewer read at a glance. */
+export const KIN_RULES_SEARCH_FROM = 20;
+
+/** One rule as the list shows it: one line of the rules text, without its list mark. */
+export interface KinRuleRow {
+  /** Its line in the rules text, which an edit or removal names. */
+  readonly line: number;
+  readonly text: string;
+  /** Not in the saved rules: added since, so it shows a × until it is saved. */
+  readonly fresh: boolean;
+}
+
+const RULE_MARK = /^\s*(?:[-*+]|\d+[.)])\s+/;
+const HEADING = /^\s*#/;
+const ruleOf = (line: string) => line.replace(RULE_MARK, "").trim();
+/** A rule is one line: what is typed or pasted across lines joins with spaces. */
+export const kinRuleText = (rule: string) => rule.replace(/\s+/g, " ").trim();
+const oneLine = kinRuleText;
+
+const kinRuleTexts = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => !HEADING.test(line))
+    .map(ruleOf)
+    .filter((rule) => rule !== "");
+
+/** Every rule in the text, one per line; headings and blank lines stay in the text, not the list. */
+export function kinRuleRows(text: string, saved: string): ReadonlyArray<KinRuleRow> {
+  const savedRules = new Set(kinRuleTexts(saved));
+  return text.split("\n").flatMap((line, index) => {
+    const rule = ruleOf(line);
+    return rule === "" || HEADING.test(line)
+      ? []
+      : [{ line: index, text: rule, fresh: !savedRules.has(rule) }];
+  });
+}
+
+/** The text with the rule on `line` changed to `rule`, its list mark kept; an emptied rule goes. */
+export function kinRuleSet(text: string, line: number, rule: string): string {
+  const next = oneLine(rule);
+  if (next === "") return kinRuleRemove(text, line);
+  const lines = text.split("\n");
+  const was = lines[line];
+  if (was === undefined) return text;
+  lines[line] = `${RULE_MARK.exec(was)?.[0] ?? ""}${next}`;
+  return lines.join("\n");
+}
+
+/** The text without the rule on `line`. */
+export function kinRuleRemove(text: string, line: number): string {
+  const lines = text.split("\n");
+  if (lines[line] === undefined) return text;
+  return lines.filter((_, index) => index !== line).join("\n");
+}
+
+/** The text with `rule` after the last one, marked as the last one is; nothing for an empty rule. */
+export function kinRuleAdd(text: string, rule: string): string {
+  const next = oneLine(rule);
+  if (next === "") return text;
+  const body = text.replace(/\s+$/, "");
+  const last = body.split("\n").findLast((line) => ruleOf(line) !== "" && !HEADING.test(line));
+  const mark = last === undefined ? "" : (RULE_MARK.exec(last)?.[0] ?? "");
+  return `${body === "" ? "" : `${body}\n`}${mark}${next}\n`;
+}
+
+/** The rules a search shows: every typed word in the rule, in any case. */
+export function kinRuleSearch(
+  rows: ReadonlyArray<KinRuleRow>,
+  query: string,
+): ReadonlyArray<KinRuleRow> {
+  const words = query
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  if (words.length === 0) return rows;
+  return rows.filter((row) => {
+    const rule = row.text.toLocaleLowerCase();
+    return words.every((word) => rule.includes(word));
+  });
+}
 
 /** The rules a replacement starts from: nothing shown, at the revision the host named. */
 const unseen = (refusal: KinMemoryRulesTooLarge): KinMemoryRules => ({
@@ -338,9 +451,17 @@ export function kinRulesView(
   const by = changedBy === "you" ? "You" : (changedBy ?? "Someone");
   const who =
     changedAt === null ? `${by} changed them` : `${by} changed them ${changedWhen(changedAt, now)}`;
+  const rows = kinRuleRows(text, held.text);
+  const added = new Set(rows.map((row) => row.text));
   return {
     held,
     text,
+    rows,
+    examples:
+      replacing === null && changed === null && isBlank(held.text)
+        ? KIN_RULES_EXAMPLES.filter((rule) => !added.has(rule))
+        : [],
+    searchable: rows.length > KIN_RULES_SEARCH_FROM,
     empty: replacing === null && draft === null && isBlank(held.text),
     dirty,
     saving: edits.saving,

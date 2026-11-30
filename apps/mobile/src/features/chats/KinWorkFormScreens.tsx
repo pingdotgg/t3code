@@ -3,7 +3,11 @@ import { KIN_MARKETING } from "@t3tools/client-runtime/kin/kinMarketing";
 import { KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { kinWorkOnlyOwner, type KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
+import {
+  kinWorkName,
+  kinWorkOnlyOwner,
+  type KinWorkRef,
+} from "@t3tools/client-runtime/kin/kinWork";
 import { kinParseMoney } from "@t3tools/client-runtime/kin/kinLists";
 import { KIN_DEALS } from "@t3tools/client-runtime/kin/kinDeals";
 import {
@@ -86,6 +90,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  KinFoldSection,
   KinGateView,
   KinMissingLink,
   KinWorkFrame,
@@ -625,7 +630,7 @@ function ClientForm(props: ClientFormProps & { readonly member: boolean }) {
           <ListSection key={which}>
             <KinWorkToggleRow
               icon="lock"
-              label={KIN_CLIENTS.privateLabel}
+              label={KIN_CLIENTS.visibleLabel}
               description={named(
                 kinClientPrivateNote({
                   private: draft.private,
@@ -633,9 +638,9 @@ function ClientForm(props: ClientFormProps & { readonly member: boolean }) {
                   hides: props.privateHides,
                 }),
               )}
-              value={draft.private}
+              value={!draft.private}
               disabled={state.saving}
-              onValueChange={(on) => form.edit({ private: on })}
+              onValueChange={(visible) => form.edit({ private: !visible })}
             />
           </ListSection>
         );
@@ -1156,6 +1161,7 @@ function ProjectForm(
   const directory = useKinWorkDirectory(props, editing === null);
   const { zone } = useKinWorkZone(props);
   const [members, setMembers] = useState<ReadonlyArray<KinWorkPrincipal>>([]);
+  const [peopleOpen, setPeopleOpen] = useState(false);
   // The form keeps its first `send`, so it reads who was picked from here at save time.
   const picked = useRef(members);
   const create = useAtomCommand(kinClient.workProjectCreate, { reportFailure: false });
@@ -1264,6 +1270,18 @@ function ProjectForm(
         />
       </ListSection>
       {editing === null ? (
+        <KinFoldSection
+          title={KIN_PROJECTS.people}
+          summary={
+            members.length === 0
+              ? KIN_PROJECT_PEOPLE.justYou
+              : members.map((who) => kinWorkName(who, directory.names)).join(", ")
+          }
+          open={peopleOpen}
+          onOpenChange={setPeopleOpen}
+        />
+      ) : null}
+      {editing === null && peopleOpen ? (
         <KinProjectPeoplePicker
           people={directory.people}
           names={directory.names}

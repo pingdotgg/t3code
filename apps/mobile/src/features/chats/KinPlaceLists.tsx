@@ -1,3 +1,4 @@
+import { KIN_CLIENT_PAGE } from "@t3tools/client-runtime/kin/kinWorkClients";
 import { kinSectionListed, kinSectionOn } from "@t3tools/client-runtime/kin/kinShell";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -6,7 +7,7 @@ import {
   kinListRow,
   type KinListFilter,
 } from "@t3tools/client-runtime/kin/kinLists";
-import { KIN_MONEY, kinInMoney, kinMoneyView } from "@t3tools/client-runtime/kin/kinMoney";
+import { KIN_MONEY, kinMoneyView } from "@t3tools/client-runtime/kin/kinMoney";
 import type { KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
 import type { KinListDefinition } from "@t3tools/contracts";
 import { View } from "react-native";
@@ -15,6 +16,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { KinListRowLine } from "./KinListScreen";
+import { KinFoldSection } from "./components/KinWorkPieces";
 import { useKinOpenPlaceList } from "./state/kinHomeTab";
 import {
   kinListsOf,
@@ -41,7 +43,12 @@ type Shared = KinWorkTarget & {
  * A client's or project's entries in every list an agent set up: its invoices, its expenses, or
  * whatever else points at it. A list with nothing for it isn't shown.
  */
-export function KinPlaceLists(props: Shared) {
+export function KinPlaceLists(
+  props: Shared & {
+    /** False where the page says what's owed itself, as a client's page does in its rows. */
+    readonly owed?: boolean;
+  },
+) {
   const lists = useKinLists(props, { enabled: true });
   const shell = useKinShell(props.environmentId);
   const defs = kinListsOf(lists).filter((def) => !def.builtIn && kinSectionListed(shell, def.list));
@@ -49,7 +56,7 @@ export function KinPlaceLists(props: Shared) {
   const invoicesOn = kinSectionOn(shell, "invoices");
   return (
     <>
-      {"party" in props.place && invoicesOn ? (
+      {"party" in props.place && invoicesOn && props.owed !== false ? (
         <PlaceOwed {...props} party={props.place.party} />
       ) : null}
       {defs.map((def) => (
@@ -91,6 +98,39 @@ function PlaceOwed(props: Shared & { readonly party: KinWorkRef }) {
   );
 }
 
+/**
+ * A client's Invoices and quotes as one counted row that opens them, from the same figures as
+ * Money; nothing while they load or where Money doesn't answer this reader.
+ */
+export function KinPlaceOwedRow(props: Shared & { readonly party: KinWorkRef }) {
+  const lists = useKinLists(props, { enabled: true });
+  const { state } = useKinMoneySummary(props, { enabled: true, party: props.party.key });
+  const openList = useKinOpenPlaceList(props);
+  if (state._tag !== "ready") return null;
+  const client = kinMoneyView(state.value, kinListsOf(lists)).clients.find(
+    (held) => held.key === props.party.key,
+  );
+  const invoices = kinListsOf(lists).find((def) => def.list === "invoices");
+  // Owing nothing, the row still opens every invoice and quote they have had.
+  const open =
+    client?.open ??
+    (invoices === undefined
+      ? null
+      : { list: invoices.list, filter: { ...KIN_LIST_DEFAULT_FILTER, party: props.party } });
+  if (open === null) return null;
+  const summary =
+    client === undefined
+      ? KIN_CLIENT_PAGE.nothingOwed
+      : [client.invoices, client.overdue].filter((part) => part !== null).join(" · ");
+  return (
+    <KinFoldSection
+      title={KIN_CLIENT_PAGE.invoices}
+      summary={summary}
+      onOpen={() => openList(open)}
+    />
+  );
+}
+
 function PlaceList(props: Shared & { readonly def: KinListDefinition }) {
   const navigation = useNavigation();
   const { def, place, environmentId, orgId } = props;
@@ -123,7 +163,7 @@ function PlaceList(props: Shared & { readonly def: KinListDefinition }) {
       {state.total > SHOWN ? (
         <ListActionRow
           label={`See all ${state.total}`}
-          onPress={() => openList(kinInMoney(def) ? "money" : "docs", { list: def.list, filter })}
+          onPress={() => openList({ list: def.list, filter })}
         />
       ) : null}
     </ListSection>

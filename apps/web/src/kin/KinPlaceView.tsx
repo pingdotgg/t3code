@@ -1,11 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import { kinHostLink } from "@t3tools/client-runtime/kin/kinHost";
+import { useKinHostAt } from "./useKinHost";
 import { KIN_DATES } from "@t3tools/client-runtime/kin/kinDates";
-import { kinDocState } from "@t3tools/client-runtime/kin/kinDocs";
+import { kinDocState, type KinDocsUnder } from "@t3tools/client-runtime/kin/kinDocs";
 import { KIN_SUBSCRIPTIONS } from "@t3tools/client-runtime/kin/kinSubscriptions";
 import { KIN_BILLS } from "@t3tools/client-runtime/kin/kinBills";
 import { KIN_LIST_DEFAULT_FILTER } from "@t3tools/client-runtime/kin/kinLists";
 import { KIN_MONEY, type KinListOpen } from "@t3tools/client-runtime/kin/kinMoney";
 import { kinPlaceInPlace } from "@t3tools/client-runtime/kin/kinNavigation";
+import { kinTasksNarrowedTo } from "@t3tools/client-runtime/kin/kinTasksList";
 import {
   KIN_UNAVAILABLE_LINK,
   KIN_WORK_DEFAULT_FILTER,
@@ -27,10 +30,15 @@ import {
   KIN_CLIENTS,
   KIN_CLIENTS_OLDER_HOST,
   KIN_PROJECTS,
+  KIN_CLIENTS_DEFAULT_FILTER,
+  kinClientsChosenAtom,
+  kinClientsChosenKey,
+  kinClientsQuery,
   kinClientsTabs,
   kinClientsTabShown,
   type KinClientsTab,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
+import { KIN_MARKETING, kinContactListOfClients } from "@t3tools/client-runtime/kin/kinMarketing";
 import { KIN_WORK_HOME } from "@t3tools/client-runtime/kin/kinWorkHome";
 import {
   KinOrgId,
@@ -49,7 +57,11 @@ import {
 import { ArrowLeftIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+} from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
@@ -57,6 +69,8 @@ import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { hasDesktopWindowChrome } from "./kinDesktopWindow";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { toastManager } from "../components/ui/toast";
+import { useKinExportList } from "./KinMarketing";
 import { KIN_CANVAS } from "@t3tools/client-runtime/kin/kinCanvasView";
 import { KinDocsMap } from "./canvas/KinDocsMap";
 import { KinDocPage } from "./KinDocPage";
@@ -330,14 +344,18 @@ export function KinPlacesRoute() {
         });
       }}
       tab={tab}
-      onTab={(next) => {
+      onTab={(next, closing = false) => {
         const { kinInvalidLink: _cleared, ...keptState } = location.state;
         void navigate({
           to: KIN_PLACE_PATH.clients,
           params,
-          search: { ...kinSearchOf(record), ...(next === "clients" ? {} : { tab: next }) },
-          replace: true,
-          state: keptState,
+          search: {
+            ...(closing ? {} : kinSearchOf(record)),
+            ...(next === "clients" ? {} : { tab: next }),
+          },
+          // Leaving the record open for the tab is a step on, so Back returns to the record.
+          replace: !closing,
+          state: closing ? { kinDepth: 0 } : keptState,
         });
       }}
       openKey={search.task ?? null}
@@ -414,7 +432,8 @@ export function KinPlaceView({
   readonly invalidLink?: KinInvalidLink | null;
   /** Which of Clients and Projects the Clients place lists. */
   readonly tab: KinClientsTab;
-  readonly onTab: (tab: KinClientsTab) => void;
+  /** `closing`: the open record closes as the tab opens. */
+  readonly onTab: (tab: KinClientsTab, closing?: boolean) => void;
   readonly record: KinRecordWhere | null;
   /** `stack`: opened from inside a record, so it is one more step back rather than a swap. */
   readonly onGo: (place: KinPlace, record: KinRecordWhere | null, stack: boolean) => void;
@@ -436,6 +455,7 @@ export function KinPlaceView({
   // The web stays on its address: a place the host took away says so here and comes back by itself.
   const placeRefused = kinPlaceInPlace({ held: place, tabs: destinations, known }) === "refused";
   const canAdd = useAtomValue(kinClient.workCreate.permissionAtom(environmentId));
+  const hostLinked = kinHostLink(useKinHostAt(environmentId)) === "connected";
   // The host takes a new client from the owner level, and a prospect from a teammate with Clients on.
   const canAddClient = useKinSeesClients(environmentId);
   // Deals are for someone with Clients on, while the company runs deals; a deals address
@@ -469,6 +489,14 @@ export function KinPlaceView({
       ? KIN_WORK_DEFAULT_FILTER
       : { ...KIN_WORK_DEFAULT_FILTER, owner: { _tag: "person", personId: person } },
   );
+  // Where Docs starts when a client's or project's page opened it: narrowed to that one.
+  const [docsStart, setDocsStart] = useState<KinDocsUnder | null>(null);
+  const seeAllDocs = (under: KinDocsUnder) => {
+    setDocsStart(under);
+    onGo("docs", null, false);
+  };
+  // Where Projects starts when a client's page opened it: narrowed to that client.
+  const [projectsStart, setProjectsStart] = useState<KinWorkRef | null>(null);
   // Where a list starts when a figure or a client opened it: narrowed to what is behind it.
   const [listStart, setListStart] = useState<KinListOpen | null>(null);
 
@@ -554,13 +582,35 @@ export function KinPlaceView({
       ? (party: KinWorkRef | null) => setAdding({ type: "deal", party })
       : null;
   const opening = record !== null || taskPage;
+  // Money's lists and places open as their own full-width page, never squeezed beside Money.
+  const moneyPage = place === "money" && record !== null && !taskPage;
   // The map stands in for the list only with nothing open over it; a record opens from the list.
   const mapShown = place === "docs" && view === "map" && !opening;
 
+  const exporter = useKinExportList(props);
+  // The list as it is filtered now, as the clients list keeps it for this viewer.
+  const exportClients = async () => {
+    const chosen = appAtomRegistry.get(
+      kinClientsChosenAtom(kinClientsChosenKey(environmentId, directory.names.me)),
+    );
+    const failed = await exporter.run(
+      kinContactListOfClients(
+        kinClientsQuery(props.orgId, { ...(chosen ?? KIN_CLIENTS_DEFAULT_FILTER), text: "" }),
+      ),
+    );
+    if (failed !== null) toastManager.add({ type: "error", title: failed });
+  };
+  const clientsSwitch =
+    place === "clients" &&
+    ready &&
+    hostClients &&
+    !placeRefused &&
+    sectionOff === null &&
+    ((record === null && !taskPage) || wide);
   const header = (
     <WorkspacePageHeader electron={hasDesktopWindowChrome}>
       {/* A place is reached from the sidebar, so only a record has a Back. */}
-      {(record === null && !taskPage) || wide ? null : (
+      {(record === null && !taskPage) || (wide && !moneyPage) ? null : (
         <Button
           size="icon-sm"
           variant="ghost"
@@ -571,24 +621,33 @@ export function KinPlaceView({
         </Button>
       )}
       <WorkspaceBreadcrumb ariaLabel={title}>
+        {!moneyPage || !wide ? null : (
+          <>
+            <WorkspaceBreadcrumbItem>
+              <Button size="xs" variant="ghost" onClick={() => open(null)}>
+                {title}
+              </Button>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator />
+          </>
+        )}
         <WorkspaceBreadcrumbItem current>
-          <h1 className="truncate">
-            {record !== null && !wide && !taskPage && "dates" in record
+          {/* Clients' own switch already says where you are, so the title is for readers only. */}
+          <h1 className={clientsSwitch ? "sr-only" : "truncate"}>
+            {record !== null && (!wide || moneyPage) && !taskPage && "dates" in record
               ? KIN_DATES.title
-              : record !== null && !wide && !taskPage && "subscriptions" in record
+              : record !== null && (!wide || moneyPage) && !taskPage && "subscriptions" in record
                 ? KIN_SUBSCRIPTIONS.title
-                : record !== null && !wide && !taskPage && "bills" in record
-                  ? KIN_BILLS.added
-                  : title}
+                : record !== null && (!wide || moneyPage) && !taskPage && "bills" in record
+                  ? KIN_BILLS.scanned
+                  : moneyPage && record !== null && "list" in record
+                    ? (kinListsOf(moneyLists).find((one) => one.list === record.list)?.name ??
+                      title)
+                    : title}
           </h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {place !== "clients" ||
-      !ready ||
-      !hostClients ||
-      placeRefused ||
-      sectionOff !== null ||
-      ((record !== null || taskPage) && !wide) ? null : (
+      {!clientsSwitch ? null : (
         <ToggleGroup
           aria-label={title}
           value={[tab]}
@@ -631,7 +690,8 @@ export function KinPlaceView({
             <SearchIcon />
           </Button>
           {place === "tasks" && addTask !== null ? (
-            <Button size="sm" onClick={() => addTask(KIN_WORK_NO_DRAFT)}>
+            // Nothing can be saved without the host, so it waits greyed.
+            <Button size="sm" disabled={!hostLinked} onClick={() => addTask(KIN_WORK_NO_DRAFT)}>
               <PlusIcon />
               {KIN_WORK_NEW}
             </Button>
@@ -663,6 +723,14 @@ export function KinPlaceView({
                 <MenuItem onClick={addProject}>{KIN_PROJECTS.add}</MenuItem>
                 {ownerLevel ? (
                   <MenuItem onClick={() => onDialog("import")}>{KIN_IMPORT.entry}</MenuItem>
+                ) : null}
+                {ownerLevel && tab === "clients" ? (
+                  <MenuItem
+                    disabled={exporter.state === "busy"}
+                    onClick={() => void exportClients()}
+                  >
+                    {KIN_MARKETING.exportThisList}
+                  </MenuItem>
                 ) : null}
               </MenuPopup>
             </Menu>
@@ -750,7 +818,10 @@ export function KinPlaceView({
     if (place === "docs")
       return (
         <KinDocsList
+          // Opened from a client or project, the list starts over narrowed to it.
+          key={docsStart === null ? "all" : JSON.stringify(docsStart)}
           {...props}
+          {...(docsStart === null ? {} : { initialShow: { _tag: "under", under: docsStart } })}
           directory={directory}
           stale={state.stale}
           onOpen={openDoc}
@@ -788,7 +859,10 @@ export function KinPlaceView({
         />
       ) : tab === "projects" ? (
         <KinWorkProjectsTab
+          // Opened from a client, the list starts over narrowed to it.
+          key={projectsStart?.key ?? "all"}
           {...props}
+          party={projectsStart}
           live={state.live}
           stale={state.stale}
           directory={directory}
@@ -810,10 +884,13 @@ export function KinPlaceView({
       );
     return (
       <KinWorkTaskList
-        // Opened from a client or a person, the list starts over narrowed to them.
-        key={
-          narrowed.party?.key ?? (narrowed.owner === null ? "all" : JSON.stringify(narrowed.owner))
-        }
+        // Opened from a client, a project or a person, the list starts over narrowed to them.
+        key={JSON.stringify([
+          narrowed.party?.key ?? null,
+          narrowed.project?.key ?? null,
+          narrowed.owner,
+          narrowed.view,
+        ])}
         {...props}
         live={state.live}
         stale={state.stale}
@@ -909,8 +986,13 @@ export function KinPlaceView({
           onOpenClient={fromRecord.party}
           onOpenProject={fromRecord.project}
           onOpenDoc={fromRecord.doc}
+          onSeeAllDocs={seeAllDocs}
+          onSeeAllProjects={(party) => {
+            setProjectsStart(party);
+            onTab("projects", true);
+          }}
           onSeeAll={(party) => {
-            setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, party });
+            setNarrowed(kinTasksNarrowedTo({ party, project: null }));
             onGo("tasks", null, false);
           }}
           onAddTask={addTask}
@@ -933,6 +1015,15 @@ export function KinPlaceView({
         onOpenClient={fromRecord.party}
         onOpenProject={fromRecord.project}
         onOpenDoc={fromRecord.doc}
+        onSeeAllDocs={seeAllDocs}
+        onSeeWaiting={(project) => {
+          setNarrowed(kinTasksNarrowedTo({ party: null, project }, "waiting"));
+          onGo("tasks", null, false);
+        }}
+        onSeeTasks={(project, view) => {
+          setNarrowed(kinTasksNarrowedTo({ party: null, project }, view));
+          onGo("tasks", null, false);
+        }}
         onAddTask={addTask}
         onOpenList={fromRecord.list}
       />
@@ -1033,7 +1124,7 @@ export function KinPlaceView({
       ) : (
         <div className="flex min-h-0 flex-1">
           {/* A record under a place taken away says for itself that it isn't theirs; no list beside it. */}
-          {opening && (!wide || placeRefused || sectionOff !== null) ? null : (
+          {opening && (!wide || placeRefused || sectionOff !== null || moneyPage) ? null : (
             <div
               className={
                 !opening

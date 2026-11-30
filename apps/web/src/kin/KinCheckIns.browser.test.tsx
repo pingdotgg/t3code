@@ -28,7 +28,6 @@ const sheet = (one: KinCheckIn, onPipeline: (id: string, on: boolean) => Promise
     checkIn={one}
     result={result}
     onSave={async () => true}
-    onRunNow={async () => true}
     onRemove={async () => true}
     onPipeline={onPipeline}
     onClose={() => {}}

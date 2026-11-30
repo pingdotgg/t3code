@@ -14,6 +14,7 @@ import {
   kinDockRoom,
   kinListSectionDocked,
   kinPlaceDockDetail,
+  kinPlaceDockLabel,
   kinPlaceDockSwitch,
   kinListCanBeSection,
   kinListSectionId,
@@ -38,8 +39,10 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { ListSection } from "../../../components/ui/ListSection";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
+import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { ListToggleRow } from "../../../components/ui/ListToggleRow";
 import { Notice } from "../../../components/ui/Notice";
+import { RowPressable } from "../../../components/ui/RowPressable";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { kinClient } from "../state/kinClient";
 import { deliverKinOutbox, kinOutbox } from "../state/kinOutboxDelivery";
@@ -140,7 +143,7 @@ function KinPlaceDockToggle(props: {
   const dock = kinPlaceDockSwitch(props.shell, props.id);
   return (
     <ListToggleRow
-      label={KIN_PLACE_DOCK.label}
+      label={kinPlaceDockLabel(props.shell, props.id)}
       description={dock.full ? KIN_PLACE_DOCK.full : kinPlaceDockDetail(props.shell, props.id)}
       disabled={props.busy || dock.disabled}
       labelWholeWords
@@ -206,10 +209,11 @@ export function KinSectionSwitch(props: KinWorkTarget & { readonly id: KinSwitch
   );
 }
 
-/** Clients' own name, and the way back to Kin's. */
+/** Clients' own name in one row; Rename opens the form, with the way back to Kin's. */
 function KinSectionRename(props: { readonly held: Held; readonly shell: KinShell }) {
   const words = KIN_SECTIONS_PAGE.rename;
   const renamed = kinSectionRenamed(props.shell);
+  const [editing, setEditing] = useState(false);
   const [name, setName] = useState(renamed ? kinSectionName(props.shell, "clients") : "");
   const [noun, setNoun] = useState(renamed ? kinSectionNoun(props.shell, "clients") : "");
   const [busy, setBusy] = useState(false);
@@ -222,6 +226,27 @@ function KinSectionRename(props: { readonly held: Held; readonly shell: KinShell
     setBusy(false);
     setProblem(failed);
   };
+  if (!editing)
+    return (
+      <ListSection>
+        <RowPressable
+          accessibilityRole="button"
+          accessibilityLabel={`${words.rename}: ${kinSectionName(props.shell, "clients")}`}
+          onPress={() => setEditing(true)}
+          className="bg-grouped-card"
+        >
+          <ListRowLayout
+            label={words.nameRow}
+            description={kinSectionName(props.shell, "clients")}
+            accessory={
+              <Text textRole="body" className="text-accent-foreground">
+                {words.rename}
+              </Text>
+            }
+          />
+        </RowPressable>
+      </ListSection>
+    );
   return (
     <ListSection title={words.title} footer={words.detail}>
       <View className="gap-3 p-3">
@@ -232,6 +257,7 @@ function KinSectionRename(props: { readonly held: Held; readonly shell: KinShell
           placeholder={words.namePlaceholder}
           maxLength={40}
           disabled={busy}
+          autoFocus
           onChangeText={setName}
         />
         <KinWorkTextField
@@ -264,6 +290,13 @@ function KinSectionRename(props: { readonly held: Held; readonly shell: KinShell
               onPress={() => save("", "")}
             />
           ) : null}
+          <Button
+            label={words.cancel}
+            size="compact"
+            tone="outline"
+            disabled={busy}
+            onPress={() => setEditing(false)}
+          />
         </View>
       </View>
     </ListSection>

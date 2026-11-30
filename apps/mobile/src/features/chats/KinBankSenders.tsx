@@ -155,7 +155,10 @@ export function KinBankSendersSection(props: KinWorkTarget) {
   };
 
   return (
-    <ListSection title={KIN_BANK_SENDERS.title} footer={KIN_BANK_SENDERS.description}>
+    <ListSection
+      title={rows.length > 0 ? KIN_BANK_SENDERS.titleCount(rows.length) : KIN_BANK_SENDERS.title}
+      footer={KIN_BANK_SENDERS.description}
+    >
       {problem === null ? null : (
         <Notice message={problem} tone="danger" onDismiss={() => setProblem(null)} />
       )}

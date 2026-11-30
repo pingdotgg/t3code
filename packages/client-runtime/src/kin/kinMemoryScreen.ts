@@ -585,9 +585,9 @@ export const KIN_MEMORY_SETTINGS = {
   /** Who may know one memory, said on its own page. */
   whoKnows: (state: KinMemoryVisibility, teamOff: boolean) =>
     state === "suggested"
-      ? "Your agents think the team could know this. Until you say yes, only you can."
+      ? `Your agents think the team could know this. Until you say yes, only you can. ${SHARE} moves it to team memory.`
       : state === "only_owner"
-        ? "Your agents use this only when they work with you."
+        ? `Your agents use this only when they work with you. ${SHARE} moves it from Only you to team memory.`
         : teamOff
           ? "The team can know this, once team memory is on for their chats."
           : "Your agents can use this when they work with teammates.",

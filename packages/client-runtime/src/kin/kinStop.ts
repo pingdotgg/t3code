@@ -19,7 +19,7 @@ export const KIN_STOP = {
   ask: {
     title: "Stop all agents?",
     detail:
-      "Every agent stops now, for everyone, until you resume them. Scheduled work due meanwhile is skipped, messages wait for up to a day, and nothing is sent out.",
+      "Every agent stops now, for everyone. Scheduled work due meanwhile is skipped. Messages wait up to a day, and nothing goes out until you resume.",
     reasonLabel: "Reason (optional)",
     reasonHint: "Only owners and co-owners see the reason.",
     confirm: "Stop all agents",

@@ -623,7 +623,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "The owner and co-owners can open Standing rules from their own paired device. Co-owners with an older link need to link their device again. Also in the web command palette. A save checks the revision opened: if the rules changed, the draft stays and the current rules show above it until the next Save. Emptying them asks first. Agents use saved rules from their next turn.",
+    "note": "The owner and co-owners can open Standing rules from their own paired device. Co-owners with an older link need to link their device again. Also in the web command palette. The rules show one per row: a pencil writes one in place, Add rule adds one, and a company with none sees examples to add from. Past twenty rules the list has a search. A save checks the revision opened: if the rules changed, the draft stays and the current rules show above it until the next Save. Emptying them asks first. Agents use saved rules from their next reply.",
     "form": false
   },
   {
@@ -641,7 +641,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A member sees what they hold, made, gave or kept to themselves, their projects' tasks and what is shared with the whole team. Every role reads the same groups: Needs you (due within the week, late, or asking them), No date, Waiting on others, Coming up, then the rest; a row leads with who has it, agents by name, except on the reader's own Tasks for their own.",
+    "note": "A member sees what they hold, made, gave or kept to themselves, their projects' tasks and what is shared with the whole team. Mine | Team sits at the top: Mine reads Waiting on you (due within the week, late, or asking them), No date, Waiting on others and Coming up; Team is everyone's they see, by person or another grouping. One Filter holds Open or Done, Only show, whose tasks, client and project, with \"Showing N of M\" and Reset, and the applied filter reads as one chip such as \"Late · 3 of 12\"; a row leads with who has it, agents by name, except on the reader's own Tasks for their own, and leaves out what its heading or every row already says. On the web the open task's row leaves its question to the task beside it.",
     "form": false
   },
   {
@@ -682,7 +682,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "",
+    "note": "It asks what, who and when; repeats, with, client, project and notes wait under More. Give it to is the people picker on the web, and five likely people plus Someone else… on the phone. The web Due is a date button with a calendar.",
     "form": true
   },
   {
@@ -702,7 +702,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Status and Edit title and brief sit on the page itself; give, hand back, take back and drop are in More (web) and ••• (phone). Each shows only where the host takes it from that person. Its Steps (checklist lines, never tasks) and the Urgent switch are on the page too, for whoever may change the task; all steps ticked leaves it open.",
+    "note": "It opens short: who has it and the due date sit on the card, one tap each, and the status chip at the top is the one status control. Urgent, repeats, who can see it, who asked and the rest wait behind one More row. Give, hand back, take back and drop are in the page's menu (web) and ••• (phone). Each shows only where the host takes it from that person. Steps (checklist lines, never tasks) show open ones first, then Show N more and one \"N done\" row that opens in place; all steps ticked leaves it open. There are no task codes.",
     "form": true
   },
   {
@@ -768,12 +768,12 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Anyone who sees the task adds a note, and whoever holds it is told.",
+    "note": "Anyone who sees the task adds a note, and whoever holds it is told. The newest three show; Earlier notes · N opens the rest in place, and the host counts older notes and changes so nothing is cut silently.",
     "form": false
   },
   {
     "id": "task-private",
-    "name": "Only me, a private task",
+    "name": "Private, a task kept to its people",
     "web": [
       "tasks",
       "?task",
@@ -790,7 +790,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "none"
     },
-    "note": "A lead may mark a task private and undo their own mark; others who see it read whose it is. Sharing with the team is owner-level.",
+    "note": "A lead may mark a task Private and undo their own mark; one line under it says who still sees it. Sharing with the team is owner-level.",
     "form": true
   },
   {
@@ -894,7 +894,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "A draft invoice takes no payment until it is issued, and says so.",
+    "note": "Record payment is an invoice's one main button and the only way to mark it paid; it starts at what is still owed. A draft invoice takes no payment until it is issued, and says what Issue does.",
     "form": true
   },
   {
@@ -904,12 +904,14 @@ export const KIN_PLACES = [
       "money",
       "?list",
       "?task",
+      "menu:More",
       "button:Make its PDF"
     ],
     "phone": [
       "tab:money",
       "KinList",
       "KinWorkItem",
+      "menu:More",
       "button:Make its PDF"
     ],
     "roles": {
@@ -991,12 +993,13 @@ export const KIN_PLACES = [
     "id": "bills-add",
     "name": "Add many bills at once, as photos or PDFs",
     "synonyms": [
-      "Add bills"
+      "Add bills",
+      "Scan bills"
     ],
     "web": [
       "money",
       "menu:Add",
-      "button:Bills"
+      "button:Scan bills"
     ],
     "phone": [
       "tab:money",
@@ -1009,7 +1012,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Add › Bills opens the chat with the agent that reads bills (Finance, else the Chief of staff) with \"Bills to add\" in its box and the photo picker open; nothing goes until the person sends it. A photo or PDF shared into Kin from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Kin reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.",
+    "note": "Add › Scan bills (and Scan bills on an empty Scanned bills page) opens the chat with the agent that reads bills (Finance, else the Chief of staff) with \"Bills to add\" in its box; the phone opens its photo picker, and the web says to attach the bills with the paperclip; nothing goes until the person sends it. A photo or PDF shared into Kin from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Kin reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.",
     "form": false
   },
   {
@@ -1017,7 +1020,8 @@ export const KIN_PLACES = [
     "name": "Review bills added at once, keeping each or every one read cleanly",
     "synonyms": [
       "See bills",
-      "Review bills"
+      "Review bills",
+      "Scanned bills"
     ],
     "web": [
       "money",
@@ -1034,7 +1038,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Reached from Expenses' Bills added and the batch's card in chat. Enter by hand opens New expense with the bill's file and everything read. Read the unread again asks for every bill reading again can change. A bill that came by mail says from which address and the day it arrived.",
+    "note": "Reached from Expenses' Scanned bills row and the batch's card in chat. Enter by hand opens New expense with the bill's file and everything read. Read the unread again asks for every bill reading again can change. A bill that came by mail says from which address and the day it arrived.",
     "form": false
   },
   {
@@ -1222,7 +1226,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A member reaches Clients only with the Clients place on. On the phone a Mine / Everyone switch sits on the tab with each side's count, opening on Mine when it holds something.",
+    "note": "A member reaches Clients only with the Clients place on. On the phone a Mine / Everyone switch sits on the tab with each side's count, opening on Mine when it holds something. Each row leads with one fact: overdue money in red, a month without contact in amber, a late next step in red. The search box says how many clients it covers.",
     "form": false
   },
   {
@@ -1242,7 +1246,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Amounts, contacts and history are owner-level. Someone who can't open it is told so. Its Needs attention section, unfolded at the top, lists the client's late and due tasks.",
+    "note": "Amounts, contacts and history are owner-level. Someone who can't open it is told so. It opens short: who to call with Call and Email, what they owe to whoever sees Money, one Next list of both sides (five, then All N open tasks), a few projects (five on the web, three on the phone), then one counted row each for Contacts, Deals, Invoices and quotes, Docs and Last contact. On the phone adding sits under the bar's Add and Edit under More.",
     "form": false
   },
   {
@@ -1263,7 +1267,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "",
+    "note": "A new client asks for its name, type and main contact; came from, tags, terms, address, tax and who sees it wait behind More details. Who sees it is the \"Visible to the team\" switch, off for a private client.",
     "form": true
   },
   {
@@ -1272,11 +1276,13 @@ export const KIN_PLACES = [
     "web": [
       "clients",
       "?client",
+      "sheet:Contacts",
       "dialog:Add contact"
     ],
     "phone": [
       "tab:clients",
       "KinClient",
+      "menu:Add",
       "KinContactForm"
     ],
     "roles": {
@@ -1299,6 +1305,7 @@ export const KIN_PLACES = [
     "phone": [
       "tab:clients",
       "KinClient",
+      "menu:Add",
       "KinTouchForm"
     ],
     "roles": {
@@ -1327,7 +1334,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Its people list its tasks as they see them; a task marked \"Only me\" stays out.",
+    "note": "Its people list its tasks as they see them; a task marked Private stays out.",
     "form": false
   },
   {
@@ -1567,7 +1574,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A campaign is a project. Its results, lists and exports hold only what the reader sees in Clients; without Clients there are no results or tag lists, and a project's lead exports names.",
+    "note": "A campaign is a project. Its results, lists and exports hold only what the reader sees in Clients; without Clients there are no results or tag lists, and a project's lead exports names. On the web the owner level exports the clients list from the bar's Add menu (\"Export this list\", beside Import); a teammate keeps Export list under the list.",
     "form": false
   },
   {
@@ -1576,7 +1583,7 @@ export const KIN_PLACES = [
     "web": [
       "clients",
       "?project",
-      "sheet:Who's on this project"
+      "sheet:Add people"
     ],
     "phone": [
       "tab:clients",
@@ -1619,11 +1626,13 @@ export const KIN_PLACES = [
     "web": [
       "clients",
       "?project",
+      "section:More",
       "dialog:Add milestone"
     ],
     "phone": [
       "tab:clients",
       "KinProject",
+      "section:More",
       "KinMilestoneForm"
     ],
     "roles": {
@@ -1914,7 +1923,8 @@ export const KIN_PLACES = [
     "name": "Bank alert addresses",
     "web": [
       "settings",
-      "section:Company details",
+      "section:Connections",
+      "section:What agents do with company mail",
       "dialog:Add bank alert address"
     ],
     "phone": [
@@ -1928,7 +1938,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Lists every bank alert address Kin counts, is waiting on the owner for in chat, or declined, with its bank, approved account endings, recorded and held counts, and who decided and when. The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are answered only on the owner's card in chat. Teammates do not see the section.",
+    "note": "Lists, with the count in the heading, every bank alert address Kin counts, is waiting on the owner for in chat, or declined, with its bank, approved account endings, recorded and held counts, and who decided and when. The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are answered only on the owner's card in chat. Teammates do not see the section.",
     "form": true
   },
   {
@@ -1936,7 +1946,8 @@ export const KIN_PLACES = [
     "name": "Billing senders",
     "web": [
       "settings",
-      "section:Company details",
+      "section:Connections",
+      "section:What agents do with company mail",
       "dialog:Add a billing sender"
     ],
     "phone": [
@@ -1950,7 +1961,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Every address whose mailed bills Kin may read, in three groups: waiting for an answer (Approve, Decline), approved (Remove) and declined (Add back), each with mails seen and who decided when. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
+    "note": "Every address whose mailed bills Kin may read, its count in the heading, in three groups: Waiting for you (Approve, Decline), Reading bills (Remove) and Not reading (Add back, folded at the end), newest mail first, each with mails seen and who decided when. Past eight senders on the web (five on the phone) the rest open in place behind \"Show N more senders\"; a search once the list is long, and how many there are at the end. Connections says how many wait on its Billing senders row. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
     "form": true
   },
   {
@@ -2013,7 +2024,7 @@ export const KIN_PLACES = [
     "name": "Stop all agents, and resume them",
     "web": [
       "settings",
-      "section:Company details",
+      "section:Agents",
       "section:All agents"
     ],
     "phone": [
@@ -2026,7 +2037,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "While agents are stopped, every chat with an agent says so above the box, for every member (a member cannot stop or resume them), and it follows the switch without a reload. On the phone it is a Settings row, and still on Company details too.",
+    "note": "While agents are stopped, every chat with an agent says so above the box, for every member (a member cannot stop or resume them), and it follows the switch without a reload. On the web it is the first card on Agents. On the phone it is a Settings row, and still on Company details too.",
     "form": false
   },
   {
@@ -2071,7 +2082,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Settings is a modal, so on web the form opens as a dialog over it; on the phone, a sheet. On the phone the weekly brief sits in Briefs after the person's own briefs; its sheet is time, days, on or off and Run now. Adding one, its words and Remove are on the computer. This includes the afternoon check-in. A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning check-in is the brief; one in quiet hours (22:00 to 07:00 unless set) waits for their end.",
+    "note": "Settings is a modal, so on web the form opens as a dialog over it; on the phone, a sheet. On the web a row's ⋯ menu (or a right-click) holds Run now, Edit… and Remove…, so Run now always runs the saved check-in. On the phone the weekly brief sits in Briefs after the person's own briefs; its sheet is time, days and on or off, and a long press on its row offers Run now, Change time and Pause. Adding one, its words and Remove are on the computer. This includes the afternoon check-in. A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning check-in is the brief; one in quiet hours (22:00 to 07:00 unless set) waits for their end.",
     "form": true
   },
   {
@@ -2113,7 +2124,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "The line sits under a watched record's header (invoices and other entries, tasks, clients, deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate sees only watches on their own things, never money; their log says when there are none.",
+    "note": "The line sits under a watched record's header (invoices and other entries, tasks, clients, deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate sees only watches on their own things, never money; their log says when there are none. The log shows today in full; Earlier adds each day before as one counted row that opens in place. When Kin's computer doesn't answer, the last list this device had stays, with when it is from and Try again.",
     "form": false
   },
   {
@@ -2133,7 +2144,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Set up on the computer. The phone's Settings says so; its Connections screens open only from an old link.",
+    "note": "Set up on the computer. The phone's Settings says so; its Connections screens open only from an old link. Company mail shows eight mailboxes, any needing a sign-in first, then \"Show N more mailboxes\" opens the rest in place.",
     "form": false
   },
   {
@@ -2142,8 +2153,8 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "section:Company mail and calendar",
-      "section:Rules"
+      "section:What agents do with company mail",
+      "section:Mail rules"
     ],
     "phone": [
       "SettingsKin",
@@ -2156,7 +2167,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "A lead proposes a rule as a card in the asker's direct chat; only that person's Turn on makes it. Its runs post in that chat, and Settings lists each rule under its mailbox with Pause, Resume, Remove, Preview, Run now, Change limit and its last 30 days, and rules removed in the last 30 days read-only. A teammate sees none of it.",
+    "note": "A lead proposes a rule as a card in the asker's direct chat; only that person's Turn on makes it. Its runs post in that chat. Connections' Mail rules row says how many wait and opens every company mailbox's rules: waiting, turned on, and paused folded, searchable once long, with Pause, Resume, Remove, Preview, Run now, Change limit and its last 30 days, and rules removed in the last 30 days read-only. A mailbox's own page lists its rules too. A teammate sees none of it.",
     "form": false
   },
   {
@@ -2169,7 +2180,7 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "section:Your mailboxes"
+      "section:Your own mail"
     ],
     "phone": [
       "SettingsKin",
@@ -2193,7 +2204,8 @@ export const KIN_PLACES = [
       "section:Social accounts"
     ],
     "phone": [
-      "KinConnections"
+      "KinConnections",
+      "KinConnectionService"
     ],
     "roles": {
       "owner": "web",
@@ -2214,7 +2226,8 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "SettingsKin",
-      "KinConnections"
+      "KinConnections",
+      "KinConnectionService"
     ],
     "roles": {
       "owner": "both",
@@ -2236,6 +2249,7 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "KinConnections",
+      "KinConnectionService",
       "KinSocialConnect"
     ],
     "roles": {
@@ -2258,6 +2272,7 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "KinConnections",
+      "KinConnectionService",
       "KinSocialLink"
     ],
     "roles": {
@@ -2279,8 +2294,8 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "section:Company mail and calendar",
-      "button:Add company account"
+      "section:Company mail",
+      "button:Add company mail"
     ],
     "phone": [
       "KinConnections",
@@ -2336,7 +2351,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "A mail account's dialog reads Rename account.",
+    "note": "A mail account's dialog reads Name in Kin; its page says when its sign-in stopped, and Sign in again asks first, naming what it keeps. Connections shows a stopped sign-in first.",
     "form": true
   },
   {
@@ -2349,6 +2364,7 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "KinConnections",
+      "KinConnectionService",
       "KinGitHubConnect"
     ],
     "roles": {
@@ -2423,7 +2439,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "",
+    "note": "Each row says who someone is one way (\"Co-owner · Design\"). People's heading carries the count. Past twenty people a search filters the list already held (beside the heading on the web, in the phone's bar), and the end says it is everyone. Invites nobody has opened fold into \"Invited, not joined yet\" after the people, each opening its page with Make a new link and Cancel invite. A new company's Team is one Add teammate button and two lines. On the phone the bar's add-person button adds a teammate.",
     "form": false
   },
   {
@@ -2449,7 +2465,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "With the name, the owner or a co-owner chooses what the new person will see (Money, Clients, Docs), kept with the invite and given when they join; a name that matches someone already on the team or an open invite is a warning, never a block.",
+    "note": "It asks the name; what the new person will see (Money, Clients, Docs) starts at the usual and sits behind More, whose line says it. The owner or a co-owner can change it there; it is kept with the invite and given when they join. A name that matches someone already on the team or an open invite is a warning, never a block.",
     "form": true
   },
   {
@@ -2727,7 +2743,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "",
+    "note": "On the phone a used or expired link says so and offers \"I have a new link\", back to the paste field. Chats then opens with one banner, \"Joined as {name}\", with Change name.",
     "form": false
   },
   {

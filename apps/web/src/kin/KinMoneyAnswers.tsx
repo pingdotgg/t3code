@@ -13,6 +13,7 @@ import {
   KIN_EMPTY_LINE,
   KIN_LINES,
   KIN_OUTLOOK,
+  KIN_OUTLOOK_MORE,
   KIN_QUOTES,
   KIN_QUOTES_LIST,
   kinBudgetCategoryShown,
@@ -298,6 +299,7 @@ function OutlookRows(props: {
   readonly all: boolean;
   readonly more: number;
   readonly onOpenKey: (key: KinRecordKey) => void;
+  readonly onMore: () => void;
 }) {
   if (props.rows.length === 0 || !props.all) return null;
   const shown = props.rows;
@@ -318,7 +320,11 @@ function OutlookRows(props: {
         ))}
       </ul>
       {props.all && props.more > 0 ? (
-        <p className="px-2 text-xs text-muted-foreground">{KIN_OUTLOOK.more(props.more)}</p>
+        <div>
+          <Button size="xs" variant="ghost" onClick={props.onMore}>
+            {KIN_OUTLOOK.more(props.more)}
+          </Button>
+        </div>
       ) : null}
     </div>
   );
@@ -554,7 +560,10 @@ function SayWhoPaid(props: {
 
 /** What is expected in and out over the next 30 days, by currency, and runway. */
 export function KinOutlookSection(
-  props: Section & { readonly onOpenKey: (key: KinRecordKey) => void },
+  props: Section & {
+    readonly onOpenKey: (key: KinRecordKey) => void;
+    readonly onOpenList: (open: KinListOpen) => void;
+  },
 ) {
   const now = new Date(useNowMinuteMs());
   const { state, refresh } = useKinOutlook(props, true);
@@ -620,6 +629,7 @@ export function KinOutlookSection(
             all={all}
             more={view.more.incoming}
             onOpenKey={props.onOpenKey}
+            onMore={() => props.onOpenList(KIN_OUTLOOK_MORE.incoming)}
           />
           <OutlookRows
             title={KIN_OUTLOOK.goingOut}
@@ -627,6 +637,7 @@ export function KinOutlookSection(
             all={all}
             more={view.more.outgoing}
             onOpenKey={props.onOpenKey}
+            onMore={() => props.onOpenList(KIN_OUTLOOK_MORE.outgoing)}
           />
           <PartnersOwed {...props} rows={view.partners} unsaid={view.unsaid} />
           {view.notes.length + view.runway.length === 0 ? null : (
@@ -706,9 +717,15 @@ function QuotesPeek(
         </ul>
       )}
       {rows.length > PEEK ? (
-        <p className="px-2 text-xs text-muted-foreground">
-          {KIN_OUTLOOK.more((state.total ?? rows.length) - PEEK)}
-        </p>
+        <div>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => props.onOpenList({ list: KIN_QUOTES_LIST, filter: OPEN_QUOTES })}
+          >
+            {KIN_OUTLOOK.more((state.total ?? rows.length) - PEEK)}
+          </Button>
+        </div>
       ) : null}
     </KinWorkSection>
   );

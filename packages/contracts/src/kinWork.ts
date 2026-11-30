@@ -503,6 +503,10 @@ export const KinRecordDetail = Schema.Struct({
   comments: Schema.optional(Schema.Array(KinRecordComment)),
   /** There are comments before the first of `comments`. */
   olderComments: Schema.optional(Schema.Boolean),
+  /** How many comments stand before the first of `comments`; absent with none, and from older hosts. */
+  olderCommentCount: Schema.optional(NonNegativeInt),
+  /** How many changes stand before the last of `changes`; absent with none, and from older hosts. */
+  olderChanges: Schema.optional(NonNegativeInt),
   /** The newest card waiting on someone about it, for a viewer who reads its chat. */
   waiting: Schema.optional(KinRecordWaiting),
   /** Its project's note for every task, for a viewer who sees the project; absent with none. */
@@ -1018,6 +1022,8 @@ export const KinWorkCommentsInput = Schema.Struct({
   orgId: KinOrgId,
   key: KinRecordKey,
   beforeSeq: NonNegativeInt,
+  /** Also the page of its changes before this one, as its sheet shows them to this reader. */
+  changesBeforeSeq: Schema.optional(NonNegativeInt),
 });
 export type KinWorkCommentsInput = typeof KinWorkCommentsInput.Type;
 
@@ -1051,6 +1057,12 @@ export type KinProjectNoteResult = typeof KinProjectNoteResult.Type;
 export const KinWorkCommentsResult = Schema.Struct({
   comments: Schema.Array(KinRecordComment),
   older: Schema.Boolean,
+  /** How many comments stand before the first of `comments`; absent from older hosts. */
+  olderCount: Schema.optional(NonNegativeInt),
+  /** With `changesBeforeSeq`: the changes before it, newest first, at most `KIN_RECORD_CHANGES_CAP`. */
+  changes: Schema.optional(Schema.Array(KinRecordChange)),
+  /** With `changesBeforeSeq`: how many changes stand before the last of `changes`. */
+  olderChanges: Schema.optional(NonNegativeInt),
 });
 export type KinWorkCommentsResult = typeof KinWorkCommentsResult.Type;
 
@@ -1389,12 +1401,18 @@ export const KinPartyPage = Schema.Struct({
   party: KinPartyDetail,
   /** Active first, then by name. */
   contacts: Schema.Array(KinContact),
+  /** How many contacts this reader sees; sent only when that is more than `contacts` holds. */
+  contactsTotal: Schema.optional(NonNegativeInt),
   /** Open first, then by target date. */
   projects: Schema.Array(KinProjectRow),
+  /** How many projects this reader sees; sent only when that is more than `projects` holds. */
+  projectsTotal: Schema.optional(NonNegativeInt),
   weOwe: Capped(KinRecord),
   theyOwe: Capped(KinRecord),
   /** Newest first, a few; absent from hosts before contact logs. */
   touches: Schema.optional(Schema.Array(KinClientTouch)),
+  /** How many contacts this reader's log holds; sent only when that is more than `touches` holds. */
+  touchesTotal: Schema.optional(NonNegativeInt),
   can: Schema.optional(KinPartyCan),
   /**
    * The soonest renewal among its open projects the reader sees, with the last day to give notice
@@ -1837,12 +1855,14 @@ const KinPartiesFilter = Schema.Struct({
 });
 /**
  * A list: a saved filter, read again each time, never a stored copy. The open contacts carrying a
- * tag, a campaign's audience, or the contacts at the clients and prospects a Clients filter shows.
+ * tag, a campaign's audience, or the contacts at the clients and prospects a Clients filter shows;
+ * or every contact of one client, closed ones too, as its page counts them.
  */
 export const KinContactListInput = Schema.Union([
   Schema.Struct({ orgId: KinOrgId, tag: KinPartyTag }),
   Schema.Struct({ orgId: KinOrgId, campaign: KinRecordKey }),
   Schema.Struct({ orgId: KinOrgId, parties: KinPartiesFilter }),
+  Schema.Struct({ orgId: KinOrgId, party: KinRecordKey }),
 ]);
 export type KinContactListInput = typeof KinContactListInput.Type;
 export const KIN_CONTACT_LIST_SHOWN = 200;

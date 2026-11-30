@@ -31,10 +31,10 @@ it("finds Kin's own Profile settings only where a host runs Kin", () => {
   expect(first("legal name", false)?.id).not.toBe("company-details");
   expect(first("bank alert address", true)).toMatchObject({
     id: "kin-bank-senders",
-    to: "/settings/company",
+    to: "/settings/kin-connections",
   });
   expect(first("bank alert address", false)?.id).not.toBe("kin-bank-senders");
-  // Mail rules live under their mailbox on Connections.
+  // Mail rules and the sender lists live under What agents do with company mail on Connections.
   expect(first("mail rules", true)).toMatchObject({
     id: "kin-mail-rules",
     to: "/settings/kin-connections",
@@ -42,7 +42,7 @@ it("finds Kin's own Profile settings only where a host runs Kin", () => {
   expect(first("mail rules", false)?.id).not.toBe("kin-mail-rules");
   expect(first("billing sender", true)).toMatchObject({
     id: "kin-bill-senders",
-    to: "/settings/company",
+    to: "/settings/kin-connections",
   });
   expect(first("billing sender", false)?.id).not.toBe("kin-bill-senders");
   // Deal stages go with Deals.

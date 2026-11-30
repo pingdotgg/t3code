@@ -14,6 +14,8 @@ import {
   type KinWorkRowMove,
   type KinWorkSummary,
 } from "@t3tools/contracts";
+import { kinTasksNarrowedTo } from "@t3tools/client-runtime/kin/kinTasksList";
+import type { KinWorkFilter } from "@t3tools/client-runtime/kin/kinWork";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -229,6 +231,7 @@ function Tasks(props: {
   readonly me: KinPersonId;
   readonly org: string;
   readonly onOpen?: (key: KinRecordKey) => void;
+  readonly initial?: KinWorkFilter;
 }) {
   return (
     <AppAtomRegistryProvider>
@@ -262,7 +265,9 @@ function Tasks(props: {
           openKey={null}
           onOpen={props.onOpen ?? (() => {})}
           onAdd={null}
-          initial={{ view: "open", owner: null, text: "", party: null, project: null }}
+          initial={
+            props.initial ?? { view: "open", owner: null, text: "", party: null, project: null }
+          }
           choices={null}
         />
       </div>
@@ -286,7 +291,7 @@ describe("Tasks on the web, by whose move", () => {
     });
     await using _screen = await render(<Tasks me={rhea.personId} org="ambermill-1" />);
     await expect.element(page.getByText("Done in the last 14 days")).toBeVisible();
-    expect(headings()).toEqual(["Needs you", "Waiting on others"]);
+    expect(headings()).toEqual(["Waiting on you", "Waiting on others"]);
     await expect.element(page.getByText("5", { exact: true })).toBeVisible();
     await expect.element(page.getByText("4", { exact: true })).toBeVisible();
     expect(host.reads).toContainEqual(expect.objectContaining({ byMove: true }));
@@ -362,9 +367,13 @@ describe("Tasks on the web, by whose move", () => {
         page.getByText("You see tasks you hold, tasks you asked for, and tasks on your projects."),
       )
       .toBeVisible();
-    expect(headings()).toEqual(["Needs you", "Your projects"]);
+    // Mine is theirs; their projects' tasks are under Team.
+    expect(headings()).toEqual(["Waiting on you"]);
     expect(page.getByRole("button", { name: /^Approve and send/ }).elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: /^Nudge/ }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: /^Team/ }));
+    await expect.element(page.getByText(draft.title)).toBeVisible();
+    expect(headings()).not.toContain("Waiting on you");
   });
 
   it("lists a teammate's deal with no next step under Needs you, with What's next?", async () => {
@@ -409,7 +418,7 @@ describe("Tasks on the web, by whose move", () => {
     expect(onOpen).toHaveBeenCalledWith("DL-1");
   });
 
-  it("groups by project from the filter, and the chip puts Me first back", async () => {
+  it("groups Team by project from the filter, the chip puts it back by person, and Mine is Me first", async () => {
     setup({
       ownerLevel: true,
       records: [draft, lateWithMeera, bakeryForm],
@@ -417,9 +426,14 @@ describe("Tasks on the web, by whose move", () => {
       counts: { needsYou: 2, waiting: 1, rest: 0, doneRecently: 0 },
     });
     await using _screen = await render(<Tasks me={rhea.personId} org="ambermill-5" />);
-    await expect.element(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
 
+    await userEvent.click(page.getByRole("button", { name: /^Team/ }));
+    await expect
+      .element(page.getByRole("heading", { name: "Waiting on you" }))
+      .not.toBeInTheDocument();
     await userEvent.click(page.getByRole("button", { name: "Filter" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /^Group by/ }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "Project" }));
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("heading", { name: "Not in a project" })).toBeVisible();
@@ -427,7 +441,38 @@ describe("Tasks on the web, by whose move", () => {
     expect(localStorage.getItem("kin:tasks:groupBy")).toContain("project");
 
     await userEvent.click(page.getByRole("button", { name: "Grouped by project. Clear grouping" }));
-    await expect.element(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Not in a project" }))
+      .not.toBeInTheDocument();
+    expect(localStorage.getItem("kin:tasks:groupBy")).toContain("person");
     expect(page.getByRole("button", { name: /Clear grouping/ }).elements()).toHaveLength(0);
+
+    await userEvent.click(page.getByRole("button", { name: /^Mine/ }));
+    await expect.element(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
+  });
+
+  it("opens a project's tasks on Team, and Mine there asks for the reader's own", async () => {
+    setup({
+      ownerLevel: true,
+      records: [draft, lateWithMeera, bakeryForm],
+      moves,
+      counts: { needsYou: 2, waiting: 1, rest: 0, doneRecently: 0 },
+    });
+    await using _screen = await render(
+      <Tasks
+        me={rhea.personId}
+        org="ambermill-6"
+        initial={kinTasksNarrowedTo({ party: null, project: bakery })}
+      />,
+    );
+    await expect
+      .element(page.getByRole("button", { name: /^Team/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(host.reads.at(-1)).toMatchObject({ project: bakery.key });
+    expect(JSON.stringify(host.reads.at(-1))).not.toContain(rhea.personId);
+
+    await userEvent.click(page.getByRole("button", { name: /^Mine/ }));
+    await vi.waitFor(() => expect(JSON.stringify(host.reads.at(-1))).toContain(rhea.personId));
+    expect(host.reads.at(-1)).toMatchObject({ project: bakery.key });
   });
 });

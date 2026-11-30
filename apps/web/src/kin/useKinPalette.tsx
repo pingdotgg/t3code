@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { kinSearchHit } from "@t3tools/client-runtime/kin/kinDocs";
+import { KIN_SEARCH, KIN_SEARCH_LIMIT, kinSearchHit } from "@t3tools/client-runtime/kin/kinDocs";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   BotIcon,
@@ -193,6 +193,7 @@ export function useKinPalette(input: {
     });
   }
 
+  const kinNarrow = kinHits.length >= KIN_SEARCH_LIMIT ? KIN_SEARCH.narrow(KIN_SEARCH_LIMIT) : null;
   const kinItems = (inView: boolean): CommandPaletteActionItem[] =>
     kinNewLead === null || inView
       ? []
@@ -255,7 +256,8 @@ export function useKinPalette(input: {
             threadSearchItems: [],
             threadMessageItems: [],
             kinItems: kinItems(inView),
+            kinNarrow,
           }
-        : { kinItems: kinItems(inView) },
+        : { kinItems: kinItems(inView), kinNarrow },
   };
 }

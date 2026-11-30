@@ -67,10 +67,10 @@ export interface KinGroupMemberView {
   readonly retired: boolean;
 }
 
-const avatarOf = (principal: KinPrincipal): KinAvatarView =>
+const avatarOf = (principal: KinPrincipal, name: string): KinAvatarView =>
   principal._tag === "agent"
     ? kinAgentAvatar(principal.agentId)
-    : { kind: "person", seed: `person:${principal.personId}` };
+    : { kind: "person", seed: `person:${principal.personId}`, name };
 
 /** A message author's avatar: the same face their chat row and details show. */
 export const kinAuthorAvatar = (
@@ -120,7 +120,7 @@ export function kinGroupMemberViews(
                 : member.role === "owner"
                   ? "Owner"
                   : null,
-          avatar: avatarOf(principal),
+          avatar: avatarOf(principal, member.displayName),
           principal,
           answers,
           retired,

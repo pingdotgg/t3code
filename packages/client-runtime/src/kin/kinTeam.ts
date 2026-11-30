@@ -91,11 +91,6 @@ export function kinTeammateNameMatch(
     : `${invited.displayName} already has an invite that hasn't been opened. Make the link only if this is someone else.`;
 }
 
-export const KIN_TEAM_EMPTY = {
-  title: "No teammates yet",
-  detail: "Add someone by name and Kin gives you a link to send them.",
-} as const;
-
 export const KIN_TEAM_ONLY_OWNER = {
   title: "Only the owner can open this",
   detail: "The team is managed by the person who runs this workspace.",
@@ -153,7 +148,7 @@ export interface KinTeammate {
   readonly removed: boolean;
   /** Removed, the level a new link brings them back at, as only the owner reads it. */
   readonly backAs: KinPeopleSetAccessInput["access"] | null;
-  /** The Team list's one secondary line: their roles and kind ("design · Co-owner"); "" when none. */
+  /** The Team list's one secondary line: their kind and roles ("Co-owner · Design"); "" when none. */
   readonly line: string;
   /** Said on the Team list only when they can't be reached as usual; null when all is well. */
   readonly status: KinTeammateStatus | null;
@@ -162,13 +157,12 @@ export interface KinTeammate {
 /** What the Team list says beside someone who isn't simply here: quiet words, never a badge. */
 export type KinTeammateStatus = "Away" | "Invited" | "No access";
 
-/** "3 open, 1 late", "2 open" or "Nothing open". */
-const kinLoadLine = (load: { readonly open: number; readonly late: number }) =>
-  load.open === 0
-    ? "Nothing open"
-    : load.late === 0
-      ? `${load.open} open`
-      : `${load.open} open, ${load.late} late`;
+/** "3 open tasks, 1 late", "1 open task" or "Nothing open". */
+const kinLoadLine = (load: { readonly open: number; readonly late: number }) => {
+  if (load.open === 0) return "Nothing open";
+  const open = load.open === 1 ? "1 open task" : `${load.open} open tasks`;
+  return load.late === 0 ? open : `${open}, ${load.late} late`;
+};
 
 /**
  * Open-task counts come with the profiles, which avatars keep alive and only people changes move.
@@ -237,7 +231,7 @@ const KIN_ACCESS_LABELS: Record<KinPersonAccess, string> = {
   member: "Member",
 };
 
-/** "design · Co-owner", "You", "Leads Atlas": who they are, never whether they joined. */
+/** "Co-owner · Design", "You", "Leads Atlas": who they are, never whether they joined. */
 const kinTeammateLine = (
   roles: string,
   state: KinTeammateState,
@@ -252,7 +246,7 @@ const kinTeammateLine = (
         : access === "co_owner"
           ? KIN_ACCESS_LABELS.co_owner
           : "";
-  return [roles, kind].filter((part) => part !== "").join(" · ") || kinLeadsLine(places);
+  return [kind, roles].filter((part) => part !== "").join(" · ") || kinLeadsLine(places);
 };
 
 /** Everyone on the team, joined or not, with the owner first. */
@@ -302,7 +296,7 @@ export function kinTeamView(
     rows.push({
       key: `person:${person.personId}`,
       name: person.displayName,
-      avatar: { kind: "person", seed: `person:${person.personId}` },
+      avatar: { kind: "person", seed: `person:${person.personId}`, name: person.displayName },
       personId: person.personId,
       inviteId: you || state === "owner" ? null : (invite?.inviteId ?? null),
       state,
@@ -345,7 +339,7 @@ export function kinTeamView(
     rows.push({
       key: `invite:${invite.inviteId}`,
       name: invite.displayName,
-      avatar: { kind: "person", seed: `invite:${invite.inviteId}` },
+      avatar: { kind: "person", seed: `invite:${invite.inviteId}`, name: invite.displayName },
       personId: null,
       inviteId: invite.inviteId,
       state: "invited",
@@ -843,6 +837,35 @@ export const KIN_TEAM_COPY = {
   profileRow: "Their skills, how to talk to them, and their hours",
 } as const;
 
+/** Past this many people Team has a search; fewer read at a glance. */
+export const KIN_TEAM_SEARCH_FROM = 20;
+
+/** Team's list once it is long: its search, its count and its honest end, web and phone. */
+export const KIN_TEAM_LIST = {
+  heading: (count: number) => `People · ${count}`,
+  search: "Search people",
+  everyone: (count: number) =>
+    count === 1 ? "1 person. That's everyone." : `${count} people. That's everyone.`,
+  matching: (shown: number, count: number) => `${shown} of ${count} people match`,
+  noMatch: "No one on the team matches.",
+} as const;
+
+/** The people a Team search shows: every typed word in their name, roles or line, in any case. */
+export function kinTeamSearch<R extends Pick<KinTeammate, "name" | "roles" | "line" | "detail">>(
+  rows: ReadonlyArray<R>,
+  query: string,
+): ReadonlyArray<R> {
+  const words = query
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  if (words.length === 0) return rows;
+  return rows.filter((row) => {
+    const text = `${row.name} ${row.roles} ${row.line} ${row.detail}`.toLocaleLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
 /** Settings → Team, the page and its list, in the owner's words. */
 export const KIN_TEAM_PAGE = {
   purpose: "The people in your company, and the agents everyone can use.",
@@ -854,7 +877,6 @@ export const KIN_TEAM_PAGE = {
   suggested: (name: string) => `${name} (suggested)`,
   /** The People section's line while nobody is restricted from messaging anyone. */
   reachNone: "Everyone can message everyone. To limit who someone can message, open their row.",
-  alone: "Only you so far. Add a teammate and Kin gives you a link to send them.",
   loadFailed: "Couldn't load your team.",
   open: (name: string) => `Open ${name}`,
 } as const;
@@ -871,3 +893,36 @@ export const KIN_TEAMMATE_PAGE = {
   removeDetail: "Signs them out everywhere. A new link brings them back.",
   remove: "Remove",
 } as const;
+
+/** Team, read as groups: the people on it, then the invites nobody has opened yet, folded. */
+export const KIN_TEAM_GROUPS = {
+  invited: "Invited, not joined yet",
+  hideInvites: "Hide invites",
+  /** A new company's Team, with only its owner: one thing to do. */
+  aloneTitle: "Add the people you work with",
+  aloneDetail:
+    "You're the only one here so far. Each person gets a link to join and sees only what you let them.",
+  /** Add teammate asks the name; what they see starts at the usual and sits behind More. */
+  more: "More",
+  less: "Less",
+  seesDefault: (sees: KinPersonPlaceSwitches) => {
+    const places = KIN_PLACE_SWITCHES.filter((entry) => sees[entry.place]).map((entry) =>
+      entry.label.replace("Can see ", ""),
+    );
+    const last = places[places.length - 1];
+    return last === undefined
+      ? "Member · sees shared tasks only"
+      : `Member · can also see ${places.length === 1 ? last : `${places.slice(0, -1).join(", ")} and ${last}`}`;
+  },
+} as const;
+
+/** The people on the team, and apart from them the invites nobody has opened yet. */
+export function kinTeamGroups(rows: ReadonlyArray<KinTeammate>): {
+  readonly people: ReadonlyArray<KinTeammate>;
+  readonly invited: ReadonlyArray<KinTeammate>;
+} {
+  return {
+    people: rows.filter((row) => row.state !== "invited"),
+    invited: rows.filter((row) => row.state === "invited"),
+  };
+}

@@ -15,6 +15,7 @@ import {
   type KinBillState,
   type KinBillsAddResult,
   type KinBillsKeepReadResult,
+  type KinBillsListResult,
   type KinFileRef,
   type KinOrgId,
   type KinRecordKey,
@@ -27,6 +28,7 @@ import * as Schema from "effect/Schema";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import { kinCategoryLabel, kinListSend, kinMoneyText } from "./kinLists.ts";
+import { createKinPagedList, mapPage, type KinPagedListState } from "./kinWorkList.ts";
 
 /**
  * Bills added in bulk, as both apps show them: the words, what each bill offers by its state, the
@@ -35,9 +37,9 @@ import { kinCategoryLabel, kinListSend, kinMoneyText } from "./kinLists.ts";
  */
 
 export const KIN_BILLS = {
-  add: "Bills (photos or PDFs)",
-  addDetail: "Kin reads each one",
-  title: "Add bills",
+  add: "Scan bills",
+  addDetail: "Photos or PDFs; Kin reads each one",
+  title: "Scan bills",
   hint: "Each bill Kin reads becomes a suggested expense with its file. Nothing counts in Money until you keep it.",
   drop: "Drop photos or PDFs of bills here, or",
   choose: "choose them",
@@ -48,7 +50,7 @@ export const KIN_BILLS = {
   files: "Files",
   takePhoto: "Take photo",
   cameraRefused: "Kin can't use the camera. Allow it in Settings to take a photo of a bill.",
-  addN: (count: number) => (count === 1 ? "Add 1 bill" : `Add ${count} bills`),
+  addN: (count: number) => (count === 1 ? "Scan 1 bill" : `Scan ${count} bills`),
   remove: "Remove",
   uploading: (done: number, total: number) => `Uploading ${done} of ${total}`,
   adding: "Adding…",
@@ -68,6 +70,10 @@ export const KIN_BILLS = {
   review: "Review",
   /** On Expenses: where bills added in bulk are, once there are any. */
   added: "Bills added",
+  /** Money's own page of every scan: photos Kin reads, never money owed. */
+  scanned: "Scanned bills",
+  /** Below the batches when older ones are still on the host. */
+  earlier: "Earlier bills",
   batchTitle: (addedAt: string, now: Date) =>
     `Bills added on ${kinBillDay(addedAt, now)}, ${timeOfDay.format(new Date(addedAt))}`,
   newest: (addedAt: string, now: Date) => `Newest on ${kinBillDay(addedAt, now)}`,
@@ -128,8 +134,8 @@ export const KIN_BILLS = {
   keepAll: "Keep all that read cleanly",
   loadFailed: "Couldn't load these bills",
   none: {
-    title: "No bills added yet",
-    detail: "Add photos or PDFs of bills from Money's Add, and Kin reads each one.",
+    title: "No bills scanned yet",
+    detail: "Add photos or PDFs of bills. Kin reads each one and suggests an expense.",
   },
   allDismissed: {
     title: "Nothing left here",
@@ -156,6 +162,8 @@ export const KIN_BILLS = {
   },
   /** What Money's Add › Bills readies in the chat with the agent that reads bills. */
   composer: "Bills to add",
+  /** Under that chat's composer: a browser opens no file picker after the chat loads. */
+  attachLine: "Attach the bills with the paperclip, then send.",
   /** A company with no live agent: no chat to add bills in. */
   noReader: "There's no agent to add bills with yet.",
   /** Beside a bill's figures when its currency was not printed and Kin took the company's. */
@@ -565,13 +573,57 @@ export const kinBillsUnreadAgain = (views: ReadonlyArray<KinBillRowView>) =>
 /** Keep all is offered while at least one bill was read cleanly and is still a suggestion. */
 export const kinBillsCanKeepAll = (counts: KinBillCounts) => counts.read > 0;
 
+const ALL_BATCHES = { text: "" };
+
 /**
- * Expenses' quiet way to bills added in bulk: none before the first batch; one batch opens
- * straight; several open their list, newest first.
+ * Every batch, newest first, on Work's pager: Earlier reads the host's next page. The host sends
+ * no total or change number for batches, so `changes` stands in for the number and the rows held
+ * are the total.
  */
-export function kinBillsEntry(batches: ReadonlyArray<KinBillBatchSummary>, now: Date) {
+export function createKinBillBatchesList(options: {
+  readonly read: (
+    cursor: number | undefined,
+  ) => Promise<AtomCommandResult<KinBillsListResult, unknown>>;
+  /** Rises whenever the batches may have changed. */
+  readonly changes: () => number;
+  readonly onChange: (state: KinPagedListState<typeof ALL_BATCHES, KinBillBatchSummary>) => void;
+  readonly schedule: (run: () => void, ms: number) => () => void;
+}) {
+  return createKinPagedList<typeof ALL_BATCHES, KinBillBatchSummary>({
+    initial: ALL_BATCHES,
+    sameFilter: () => true,
+    idOf: (batch) => batch.batchId,
+    onChange: options.onChange,
+    schedule: options.schedule,
+    read: async (_filter, page) => {
+      const seq = options.changes();
+      return mapPage(
+        await options.read(page.cursor === undefined ? undefined : Number(page.cursor)),
+        (value) => ({
+          rows: value.batches,
+          total: value.batches.length,
+          nextCursor: value.next === undefined ? null : String(value.next),
+          seq,
+        }),
+      );
+    },
+  });
+}
+
+/**
+ * Expenses' quiet way to bills added in bulk: before the first batch, the empty page for who may
+ * scan and nothing for anyone else; one batch opens straight; several open their list, newest first.
+ */
+export function kinBillsEntry(
+  batches: ReadonlyArray<KinBillBatchSummary>,
+  now: Date,
+  canScan = false,
+) {
   const [newest] = batches;
-  if (newest === undefined) return null;
+  if (newest === undefined)
+    return canScan
+      ? { batchId: null, label: KIN_BILLS.scanned, detail: KIN_BILLS.none.title }
+      : null;
   if (batches.length === 1)
     return {
       batchId: newest.batchId,
@@ -581,7 +633,7 @@ export function kinBillsEntry(batches: ReadonlyArray<KinBillBatchSummary>, now: 
   const toKeep = batches.reduce((sum, batch) => sum + batch.states.read, 0);
   return {
     batchId: null,
-    label: KIN_BILLS.added,
+    label: KIN_BILLS.scanned,
     detail: [KIN_BILLS.newest(newest.addedAt, now), toKeep === 0 ? null : `${toKeep} to keep`]
       .filter((part) => part !== null)
       .join(" · "),

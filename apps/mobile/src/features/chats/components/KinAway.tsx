@@ -7,6 +7,10 @@ import {
 import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { KIN_HAND_OVER, kinHandOverChoices } from "@t3tools/client-runtime/kin/kinHandOver";
 import { kinWorkAssignees } from "@t3tools/client-runtime/kin/kinWork";
+import {
+  KIN_PEOPLE_PICKER,
+  type KinPeoplePickerRow,
+} from "@t3tools/client-runtime/kin/kinWorkList";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -25,7 +29,6 @@ import { Button } from "../../../components/ui/Button";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ErrorBanner } from "../../../components/ui/ErrorBanner";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
-import { ListChoiceRow } from "../../../components/ui/ListChoiceRow";
 import { ListSection } from "../../../components/ui/ListSection";
 import { Notice } from "../../../components/ui/Notice";
 import { Sheet } from "../../../components/ui/Sheet";
@@ -33,6 +36,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { kinClient } from "../state/kinClient";
 import { useKinWorkDirectory } from "../state/useKinWork";
 import { KinDayField } from "./KinDayField";
+import { KinPeoplePicker } from "./KinPeoplePicker";
 
 /**
  * Away until a day, beside working hours: who is away reads it, whoever may edit the profile sets
@@ -270,16 +274,20 @@ function KinHandOverSheet(props: {
   const handOver = useAtomCommand(kinClient.workHandOver, { reportFailure: false });
   const directory = useKinWorkDirectory({ environmentId, orgId }, true);
   const assignees = kinWorkAssignees({ ...directory, orgId, current: from });
-  const choices = kinHandOverChoices([...assignees.people, ...assignees.leads], from).filter(
-    (choice) => choice.invited !== true,
-  );
+  // Today's choices, through the one picker: anyone but who holds them now, and nobody invited.
+  const open = <T extends { readonly invited?: boolean | undefined }>(rows: ReadonlyArray<T>) =>
+    rows.filter((choice) => choice.invited !== true);
+  const choices = {
+    leads: open(kinHandOverChoices(assignees.leads, from)),
+    people: open(kinHandOverChoices(assignees.people, from)),
+  };
   const counted = props.counted !== null && "keys" in props.counted ? props.counted : null;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const problem =
     failed ?? (props.counted !== null && "problem" in props.counted ? props.counted.problem : null);
   const count = counted?.keys.length ?? 0;
-  const give = async (choice: (typeof choices)[number]) => {
+  const give = async (choice: KinPeoplePickerRow) => {
     if (counted === null || busy) return;
     setBusy(true);
     setFailed(null);
@@ -319,25 +327,21 @@ function KinHandOverSheet(props: {
             <Text textRole="footnote" className="text-foreground-muted">
               {KIN_HAND_OVER.hint}
             </Text>
-            <ListSection title={KIN_HAND_OVER.pick}>
-              {choices.map((choice, index) => (
-                <ListChoiceRow
-                  key={choice.key}
-                  label={choice.name}
-                  selected={false}
-                  separated={index > 0}
-                  disabled={busy}
-                  onPress={() =>
-                    Dialog.confirm({
-                      title: KIN_HAND_OVER.title(count, props.fromName),
-                      message: `${KIN_HAND_OVER.pick} ${choice.name}`,
-                      confirmText: KIN_HAND_OVER.confirm(count),
-                      onConfirm: () => void give(choice),
-                    })
-                  }
-                />
-              ))}
-            </ListSection>
+            <KinPeoplePicker
+              choices={choices}
+              me={directory.names.me}
+              agentLine={KIN_PEOPLE_PICKER.agentStarts}
+              picked={[]}
+              disabled={busy}
+              onPress={(choice) =>
+                Dialog.confirm({
+                  title: KIN_HAND_OVER.title(count, props.fromName),
+                  message: `${KIN_HAND_OVER.pick} ${choice.name}`,
+                  confirmText: KIN_HAND_OVER.confirm(count),
+                  onConfirm: () => void give(choice),
+                })
+              }
+            />
           </>
         )}
         {busy ? (

@@ -18,8 +18,10 @@ import {
   type KinBillRowView,
   type KinBillTone,
 } from "@t3tools/client-runtime/kin/kinBills";
+import { KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
 import { kinCategoryLabel } from "@t3tools/client-runtime/kin/kinLists";
 import { kinExpenseChoices } from "@t3tools/client-runtime/kin/kinMoneyForms";
+import { kinWorkRefused } from "@t3tools/client-runtime/kin/kinWork";
 import {
   KIN_DEFAULT_HOME_CURRENCY,
   type EnvironmentId,
@@ -41,6 +43,7 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../compose
 import { AttachmentImage } from "../components/media/AttachmentImage";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
+import { toastManager } from "../components/ui/toast";
 import {
   Dialog,
   DialogDescription,
@@ -65,8 +68,12 @@ import {
   useKinBillActions,
   useKinBillBatch,
   useKinBillBatches,
+  useKinBillBatchesList,
+  useKinBillReader,
   useKinBillsAdd,
+  useKinCanScanBills,
 } from "./useKinBills";
+import { useKinOpenBillsChat } from "./useKinOpenChat";
 import { useNowMinuteMs } from "./useKinClock";
 import { kinListsOf, useKinHomeCurrency, useKinLists } from "./useKinMoney";
 import type { KinWorkTarget } from "./useKinWork";
@@ -344,14 +351,15 @@ export function KinAddBillsDialog(
   );
 }
 
-/** On Expenses, once there are bills added in bulk: one quiet line to them. */
+/** On Expenses, one quiet line to Scanned bills: once there are any, or for who may scan. */
 export function KinBillsAddedLink(
   props: KinWorkTarget & { readonly onOpen: (batchId: string | null) => void },
 ) {
   const { allowed, state } = useKinBillBatches(props);
+  const canScan = useKinCanScanBills(props);
   const nowMs = useNowMinuteMs();
   if (!allowed || state._tag !== "ready") return null;
-  const entry = kinBillsEntry(state.value.batches, new Date(nowMs));
+  const entry = kinBillsEntry(state.value.batches, new Date(nowMs), canScan);
   if (entry === null) return null;
   return (
     <button
@@ -400,41 +408,72 @@ function Loading() {
 function KinBillBatches(
   props: KinWorkTarget & { readonly onOpenBatch: (batchId: string) => void },
 ) {
-  const { state, refresh } = useKinBillBatches(props);
+  const { allowed, state, list } = useKinBillBatchesList(props);
   const now = new Date(useNowMinuteMs());
-  if (state._tag === "refused") return <KinWorkNotice {...KIN_BILLS.onlyOwner} />;
-  if (state._tag === "loading") return <Loading />;
-  if (state._tag !== "ready")
+  if (!allowed || (state.failed !== null && kinWorkRefused(state.failed)))
+    return <KinWorkNotice {...KIN_BILLS.onlyOwner} />;
+  if (state.loading) return <Loading />;
+  if (state.failed !== null)
     return (
-      <KinLoadFailed
-        what={KIN_BILLS.loadFailed}
-        cause={state._tag === "failed" ? state.cause : null}
-        onRetry={refresh}
-      />
+      <KinLoadFailed what={KIN_BILLS.loadFailed} cause={state.failed} onRetry={list.refresh} />
     );
-  if (state.value.batches.length === 0) return <KinWorkNotice {...KIN_BILLS.none} />;
+  if (state.records.length === 0)
+    return <KinWorkNotice {...KIN_BILLS.none} action={<ScanBills {...props} />} />;
   return (
-    <ul className="flex flex-col">
-      {state.value.batches.map((batch) => (
-        <li key={batch.batchId}>
-          <button
-            type="button"
-            onClick={() => props.onOpenBatch(batch.batchId)}
-            className={cn("flex w-full items-center gap-3 px-2 py-1.5 text-start", OPENS)}
+    <div className="flex flex-col gap-3">
+      <ul className="flex flex-col">
+        {state.records.map((batch) => (
+          <li key={batch.batchId}>
+            <button
+              type="button"
+              onClick={() => props.onOpenBatch(batch.batchId)}
+              className={cn("flex w-full items-center gap-3 px-2 py-1.5 text-start", OPENS)}
+            >
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-sm text-foreground">
+                  {KIN_BILLS.batchTitle(batch.addedAt, now)}
+                </span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {kinBillBatchSentence(batch.states, batch.bills)}
+                </span>
+              </span>
+              <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {state.more ? (
+        <div className="px-2">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={state.loadingMore}
+            aria-busy={state.loadingMore}
+            onClick={() => void list.loadMore()}
           >
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-sm text-foreground">
-                {KIN_BILLS.batchTitle(batch.addedAt, now)}
-              </span>
-              <span className="truncate text-xs text-muted-foreground">
-                {kinBillBatchSentence(batch.states, batch.bills)}
-              </span>
-            </span>
-            <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-        </li>
-      ))}
-    </ul>
+            {state.moreFailed ? KIN_RETRY : KIN_BILLS.earlier}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The empty page's way in: the same chat Money's Add › Scan bills opens, for who may add bills. */
+function ScanBills(props: KinWorkTarget) {
+  const reader = useKinBillReader(props);
+  const openBills = useKinOpenBillsChat();
+  if (!useKinCanScanBills(props) || reader == null) return null;
+  return (
+    <Button
+      onClick={() =>
+        void openBills(props.environmentId, props.orgId, reader.agentId).then((problem) => {
+          if (problem !== null) toastManager.add({ type: "error", title: problem });
+        })
+      }
+    >
+      {KIN_BILLS.add}
+    </Button>
   );
 }
 
@@ -515,7 +554,7 @@ function KinBillBatchReview(
     <>
       <section className="flex flex-col gap-2">
         <h2 className="text-base font-medium text-foreground">
-          {batch === null ? KIN_BILLS.added : KIN_BILLS.batchTitle(batch.addedAt, now)}
+          {batch === null ? KIN_BILLS.scanned : KIN_BILLS.batchTitle(batch.addedAt, now)}
         </h2>
         <p className="text-sm text-muted-foreground">
           {kinBillBatchSentence(counts, batch?.bills ?? rows.length)}
@@ -556,7 +595,7 @@ function KinBillBatchReview(
         ) : null}
       </section>
       {views.length === 0 ? <KinWorkNotice {...KIN_BILLS.allDismissed} /> : null}
-      <ul aria-label={KIN_BILLS.added} className="flex flex-col divide-y divide-border">
+      <ul aria-label={KIN_BILLS.scanned} className="flex flex-col divide-y divide-border">
         {views.map((view, index) => (
           <BillRow
             key={view.key}

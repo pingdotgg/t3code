@@ -220,7 +220,7 @@ export const KIN_OTHER_PROVIDER_AGENTS = {
 export const KIN_CLEAR_UPDATES = {
   section: "Chats",
   row: "Hide progress updates once the agent replies",
-  rowDetail: "For everyone's chats in this company. Nothing is deleted.",
+  rowDetail: "For everyone's chats. Updates stay when no reply comes. Nothing is deleted.",
 };
 
 /** What an agent on this provider can't do, from the providers table; null when nothing. */

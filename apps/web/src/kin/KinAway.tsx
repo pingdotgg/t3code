@@ -8,6 +8,7 @@ import {
 import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { KIN_HAND_OVER, kinHandOverChoices } from "@t3tools/client-runtime/kin/kinHandOver";
 import { kinWorkAssignees } from "@t3tools/client-runtime/kin/kinWork";
+import { KIN_PEOPLE_PICKER } from "@t3tools/client-runtime/kin/kinWorkList";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -31,20 +32,13 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
-import { Label } from "../components/ui/label";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
 import { toastManager } from "../components/ui/toast";
 import { useAtomCommand } from "../state/use-atom-command";
 import { kinClient } from "./kinClient";
 import { useKinFormOpen } from "./kinOverlayParts";
 import { KinSettingsField, KinSettingsFormDialog } from "./settings/KinSettingsControls";
 import { KinSettingsRow } from "./settings/KinSettingsLayout";
+import { KinPeoplePickerList } from "./KinPeoplePicker";
 import { useKinWorkDirectory } from "./useKinWork";
 
 /** Away as a profile row: whoever may edit the profile opens it to set a day or say they're back. */
@@ -228,9 +222,14 @@ function KinHandOverDialog(props: {
   const handOver = useAtomCommand(kinClient.workHandOver, { reportFailure: false });
   const directory = useKinWorkDirectory({ environmentId, orgId }, true);
   const assignees = kinWorkAssignees({ ...directory, orgId, current: from });
-  const choices = kinHandOverChoices([...assignees.people, ...assignees.leads], from).filter(
-    (choice) => choice.invited !== true,
-  );
+  // Today's choices, through the one picker: anyone but who holds them now, and nobody invited.
+  const open = <T extends { readonly invited?: boolean | undefined }>(rows: ReadonlyArray<T>) =>
+    rows.filter((choice) => choice.invited !== true);
+  const pickerChoices = {
+    leads: open(kinHandOverChoices(assignees.leads, from)),
+    people: open(kinHandOverChoices(assignees.people, from)),
+  };
+  const choices = [...pickerChoices.people, ...pickerChoices.leads];
   const counted = props.counted !== null && "keys" in props.counted ? props.counted : null;
   const [to, setTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -309,23 +308,16 @@ function KinHandOverDialog(props: {
         </DialogHeader>
         {count === 0 ? null : (
           <DialogPanel>
-            <div className="flex flex-col gap-1.5">
-              <Label>{KIN_HAND_OVER.pick}</Label>
-              <Select
-                value={to ?? ""}
-                onValueChange={(value) => setTo(value === "" ? null : value)}
-              >
-                <SelectTrigger aria-label={KIN_HAND_OVER.pick}>
-                  <SelectValue>{chosen?.name ?? KIN_HAND_OVER.pickPlaceholder}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {choices.map((choice) => (
-                    <SelectItem key={choice.key} value={choice.key}>
-                      {choice.name}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+            <div className="flex max-h-80 flex-col overflow-y-auto">
+              <KinPeoplePickerList
+                choices={pickerChoices}
+                me={directory.names.me}
+                agentLine={KIN_PEOPLE_PICKER.agentStarts}
+                several={false}
+                picked={to}
+                disabled={busy}
+                onPick={setTo}
+              />
             </div>
           </DialogPanel>
         )}

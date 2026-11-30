@@ -24,6 +24,7 @@ import {
   type KinBillTone,
 } from "@t3tools/client-runtime/kin/kinBills";
 import { kinCategoryLabel } from "@t3tools/client-runtime/kin/kinLists";
+import { kinWorkRefused } from "@t3tools/client-runtime/kin/kinWork";
 import { KIN_CHAT_PHOTO_MAX_EDGE } from "@t3tools/client-runtime/kin/kinPhotoFit";
 import {
   EnvironmentId,
@@ -44,6 +45,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { ListRow } from "../../components/ui/ListRow";
@@ -68,8 +70,9 @@ import { useKinHomeCurrency, useKinLists, kinListsOf } from "./state/useKinMoney
 import {
   useKinBillActions,
   useKinBillBatch,
-  useKinBillBatches,
+  useKinBillBatchesList,
   useKinBillReader,
+  useKinCanScanBills,
 } from "./state/useKinBills";
 import { useKinOpenBillsChat } from "./state/useKinOpenChat";
 import type { KinWorkTarget } from "./state/useKinWork";
@@ -190,7 +193,7 @@ export function KinBillsScreen({ route }: StaticScreenProps<KinBillsParams>) {
   const target = targetOf(route.params);
   if (target === null)
     return (
-      <Frame title={KIN_BILLS.added} onBack={() => navigation.goBack()}>
+      <Frame title={KIN_BILLS.scanned} onBack={() => navigation.goBack()}>
         <EmptyState variant="plain" {...KIN_BILLS.gone} />
       </Frame>
     );
@@ -242,9 +245,27 @@ function Failed(props: { readonly cause: unknown; readonly onRetry: () => void }
   );
 }
 
+/** The empty page's way in: the same chat Money's Add › Scan bills opens, for who may add bills. */
+function ScanBills(props: KinWorkTarget) {
+  const reader = useKinBillReader(props);
+  const openBills = useKinOpenBillsChat();
+  if (!useKinCanScanBills(props) || reader == null) return null;
+  return (
+    <Button
+      tone="primary"
+      label={KIN_BILLS.add}
+      onPress={() =>
+        void openBills(props.environmentId, props.orgId, reader.agentId).then((problem) => {
+          if (problem !== null) Dialog.alert(problem);
+        })
+      }
+    />
+  );
+}
+
 function Batches(props: KinWorkTarget) {
   const navigation = useNavigation();
-  const { state, refresh } = useKinBillBatches(props);
+  const { allowed, state, list } = useKinBillBatchesList(props);
   const now = new Date(useNowMinuteMs());
   const back = () => navigation.goBack();
   const open = (batch: string) =>
@@ -256,31 +277,31 @@ function Batches(props: KinWorkTarget) {
       }),
     );
   return (
-    <Frame title={KIN_BILLS.added} onBack={back} onRefresh={refresh}>
-      {state._tag === "refused" ? (
+    <Frame title={KIN_BILLS.scanned} onBack={back} onRefresh={list.refresh}>
+      {!allowed || (state.failed !== null && kinWorkRefused(state.failed)) ? (
         <UnderBar>
           <EmptyState variant="plain" {...KIN_BILLS.onlyOwner} />
         </UnderBar>
-      ) : state._tag === "loading" ? (
+      ) : state.loading ? (
         <UnderBar>
           <KinWorkLoading label="Loading bills" />
         </UnderBar>
-      ) : state._tag !== "ready" ? (
+      ) : state.failed !== null ? (
         <UnderBar>
-          <Failed cause={state._tag === "failed" ? state.cause : null} onRetry={refresh} />
+          <Failed cause={state.failed} onRetry={list.refresh} />
         </UnderBar>
-      ) : state.value.batches.length === 0 ? (
+      ) : state.records.length === 0 ? (
         <UnderBar>
-          <EmptyState variant="plain" {...KIN_BILLS.none} />
+          <EmptyState variant="plain" {...KIN_BILLS.none} action={<ScanBills {...props} />} />
         </UnderBar>
       ) : (
         <NativeScrollView
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 12 }}
         >
           <ListSection>
-            {state.value.batches.map((batch) => (
+            {state.records.map((batch) => (
               <ListRow
                 key={batch.batchId}
                 label={KIN_BILLS.batchTitle(batch.addedAt, now)}
@@ -289,6 +310,16 @@ function Batches(props: KinWorkTarget) {
               />
             ))}
           </ListSection>
+          {state.more ? (
+            <Button
+              tone="secondary"
+              size="compact"
+              label={state.moreFailed ? KIN_RETRY : KIN_BILLS.earlier}
+              loading={state.loadingMore}
+              disabled={state.loadingMore}
+              onPress={() => void list.loadMore()}
+            />
+          ) : null}
         </NativeScrollView>
       )}
     </Frame>
@@ -350,7 +381,7 @@ function Review(props: KinWorkTarget & { readonly batchId: string }) {
         );
     }
   };
-  const title = batch === null ? KIN_BILLS.added : KIN_BILLS.batchTitle(batch.addedAt, now);
+  const title = batch === null ? KIN_BILLS.scanned : KIN_BILLS.batchTitle(batch.addedAt, now);
   const back = () => navigation.goBack();
   if (state._tag !== "ready")
     return (

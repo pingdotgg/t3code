@@ -5,7 +5,9 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import {
+  KIN_JOIN_NEW_LINK,
   KIN_JOIN_NO_LINK,
+  kinJoinNeedsNewLink,
   kinJoinTarget,
   type KinJoinStanding,
   type KinJoinTarget,
@@ -189,6 +191,21 @@ function KinJoinForm(props: { readonly openedLink: string }) {
                   : "Paste the join link your team sent you, or scan it. It works once."}
               </Text>
               {problem === null ? null : <ErrorBanner message={problem} />}
+              {/* A used or expired link dead-ended; a new one goes in the same field. */}
+              {kinJoinNeedsNewLink(problem) && !joining ? (
+                <View className="flex-row px-2">
+                  <Button
+                    tone="outline"
+                    size="compact"
+                    label={KIN_JOIN_NEW_LINK}
+                    onPress={() => {
+                      setText("");
+                      setProblem(null);
+                      linkField.current?.focus();
+                    }}
+                  />
+                </View>
+              ) : null}
               <View className="gap-2">
                 <ListSection>
                   <KinWorkFieldBox label={"Join link"} input={linkField}>

@@ -3,6 +3,8 @@ import {
   kinWorkHeldPage,
   type EnvironmentId,
   type KinOrgId,
+  type KinPersonId,
+  type KinWorkPrincipal,
   type KinPartiesInput,
   type KinPartiesResult,
   type KinProjectsInput,
@@ -15,7 +17,8 @@ import {
   type KinWorkRowMove,
   type KinWorkRows,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import {
@@ -26,6 +29,11 @@ import {
   kinWorkRefsMatching,
   kinWorkRefused,
   kinWorkSameFilter,
+  kinWorkAvatar,
+  kinWorkPrincipalKey,
+  kinWorkSamePrincipal,
+  KIN_WORK_ASSIGN,
+  type KinWorkAssignee,
   type KinWorkFilter,
   type KinWorkRef,
 } from "./kinWork.ts";
@@ -860,5 +868,167 @@ export function kinPickerSearchView(input: {
         : search.found?.more === true
           ? KIN_PICKER_COPY.narrow
           : null,
+  };
+}
+
+/** The one picker for choosing a person or an agent: Give this to, With, a project's people and lead. */
+export const KIN_PEOPLE_PICKER = {
+  search: "Search people and agents",
+  suggested: "Suggested",
+  agents: "Agents",
+  people: "People",
+  everyone: (count: number) => `Everyone else · ${count.toLocaleString()}`,
+  hasIt: "Has it",
+  onIt: "On it",
+  you: "You",
+  onProject: (project: string) => `On ${project}`,
+  /** What an agent given the work does, said once per agent row. */
+  agentStarts: "Starts now and works with your access",
+  someoneElse: "Someone else…",
+  nothing: (words: string) => `No one named “${words}”`,
+} as const;
+
+/** A row of the picker: who, and the one quiet line under their name. */
+export type KinPeoplePickerRow = KinWorkAssignee & { readonly line: string | null };
+
+/**
+ * The picker's groups over the people and agents today's menu offers (`choices`): Suggested
+ * (who has it now, you, then `suggest` in order), Agents with what each does when given the work,
+ * then everyone else A to Z. Typing narrows every group by name; nothing is asked of the host.
+ */
+export function kinPeoplePicker(input: {
+  readonly choices: {
+    readonly leads: ReadonlyArray<KinWorkAssignee>;
+    readonly people: ReadonlyArray<KinWorkAssignee>;
+  };
+  readonly me: KinPersonId | null;
+  /** Others to suggest after the holder and you, with why: a project's people. */
+  readonly suggest?: ReadonlyArray<{ readonly who: KinWorkPrincipal; readonly line: string }>;
+  /** Under each agent; null where the pick doesn't hand it work (With). */
+  readonly agentLine: string | null;
+  /** What `current` reads under the row: "Has it", or "On it" for a project's lead. */
+  readonly currentLine?: string;
+  readonly query: string;
+}): {
+  readonly suggested: ReadonlyArray<KinPeoplePickerRow>;
+  readonly agents: ReadonlyArray<KinPeoplePickerRow>;
+  readonly everyone: ReadonlyArray<KinPeoplePickerRow>;
+  /** "Everyone else · 28", or "People" with nobody suggested. */
+  readonly everyoneTitle: string;
+  /** "No one named …" once typing matches nobody. */
+  readonly empty: string | null;
+} {
+  const all = [...input.choices.leads, ...input.choices.people];
+  const isMe = (row: KinWorkAssignee) =>
+    row.principal._tag === "person" && row.principal.personId === input.me;
+  const lineOf = (row: KinWorkAssignee, why: string | null): string | null =>
+    row.current
+      ? (input.currentLine ?? KIN_PEOPLE_PICKER.hasIt)
+      : row.invited
+        ? KIN_WORK_ASSIGN.invited
+        : why;
+  const suggested: Array<KinPeoplePickerRow> = [];
+  const take = (row: KinWorkAssignee | undefined, why: string | null) => {
+    if (row === undefined || suggested.some((one) => one.key === row.key)) return;
+    suggested.push({ ...row, line: lineOf(row, why) });
+  };
+  for (const row of all) if (row.current) take(row, null);
+  take(all.find(isMe), null);
+  for (const one of input.suggest ?? [])
+    take(
+      all.find((row) => kinWorkSamePrincipal(row.principal, one.who)),
+      one.line,
+    );
+  const rest = (rows: ReadonlyArray<KinWorkAssignee>) =>
+    rows.filter((row) => !suggested.some((one) => one.key === row.key));
+  const agents = rest(input.choices.leads).map((row) => ({
+    ...row,
+    line: lineOf(row, input.agentLine),
+  }));
+  const everyone = rest(input.choices.people)
+    .map((row) => ({ ...row, line: lineOf(row, null) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const words = input.query.trim();
+  const typed = words
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  // As the client and project pickers match: every word typed is somewhere in the name.
+  const matching = (rows: ReadonlyArray<KinPeoplePickerRow>) =>
+    rows.filter((row) => typed.every((word) => row.name.toLowerCase().includes(word)));
+  const shown = {
+    suggested: matching(suggested),
+    agents: matching(agents),
+    everyone: matching(everyone),
+  };
+  const none = shown.suggested.length + shown.agents.length + shown.everyone.length === 0;
+  return {
+    ...shown,
+    everyoneTitle:
+      shown.suggested.length === 0
+        ? KIN_PEOPLE_PICKER.people
+        : KIN_PEOPLE_PICKER.everyone(shown.everyone.length),
+    empty: words !== "" && none ? KIN_PEOPLE_PICKER.nothing(words) : null,
+  };
+}
+
+/**
+ * What a read already answered and the registry still keeps, without reading: null when nothing
+ * mounted it or its cache has gone, so opening a picker never sends a request.
+ */
+export function kinHeldAnswer<A>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, unknown>>,
+): A | null {
+  const held = registry.getNodes().get(atom)?.valueOption() ?? Option.none();
+  return Option.getOrNull(
+    Option.flatMap(held, (result) =>
+      AsyncResult.value(result as AsyncResult.AsyncResult<A, unknown>),
+    ),
+  );
+}
+
+/** A held project's lead and people, as the picker's Suggested says them. */
+export const kinProjectSuggest = (
+  project: {
+    readonly name: string;
+    readonly owner: KinWorkPrincipal;
+    readonly members?: ReadonlyArray<KinWorkPrincipal> | undefined;
+  } | null,
+) =>
+  project === null
+    ? []
+    : [project.owner, ...(project.members ?? [])].map((who) => ({
+        who,
+        line: KIN_PEOPLE_PICKER.onProject(project.name),
+      }));
+
+/** New task's few likely picks before "Someone else…": the picker's own order, first `count`. */
+export const kinPeoplePickerLikely = (
+  picker: Pick<ReturnType<typeof kinPeoplePicker>, "suggested" | "agents" | "everyone">,
+  count: number,
+): ReadonlyArray<KinPeoplePickerRow> =>
+  [...picker.suggested, ...picker.agents, ...picker.everyone]
+    .filter((row) => row.invited !== true)
+    .slice(0, count);
+
+/** Plain choices (a project's people or lead) as the picker's rows, `current` marked. */
+export function kinPeoplePickerChoices(
+  rows: ReadonlyArray<{ readonly who: KinWorkPrincipal; readonly name: string }>,
+  current: KinWorkPrincipal | null = null,
+): {
+  readonly leads: ReadonlyArray<KinWorkAssignee>;
+  readonly people: ReadonlyArray<KinWorkAssignee>;
+} {
+  const view = (row: (typeof rows)[number]): KinWorkAssignee => ({
+    key: kinWorkPrincipalKey(row.who),
+    principal: row.who,
+    name: row.name,
+    avatar: kinWorkAvatar(row.who),
+    current: kinWorkSamePrincipal(row.who, current),
+  });
+  return {
+    leads: rows.filter((row) => row.who._tag === "agent").map(view),
+    people: rows.filter((row) => row.who._tag === "person").map(view),
   };
 }

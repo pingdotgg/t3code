@@ -20,12 +20,15 @@ import {
   KIN_PROJECTS,
   KIN_PROJECT_VIEWS,
   kinClientRow,
+  kinClientsSearchLabel,
   kinClientsChosenAtom,
   kinClientsChosenKey,
   kinClientsQuery,
   kinClientsNothing,
   type KinClientsFilter,
   kinProjectsByClient,
+  kinProjectsEnd,
+  kinProjectsGroupCount,
   kinProjectsNothing,
   type KinClientsTab,
   type KinHealthView,
@@ -35,7 +38,7 @@ import { KIN_WORK_HOME, kinWorkAskDraft } from "@t3tools/client-runtime/kin/kinW
 import { kinHostLink } from "@t3tools/client-runtime/kin/kinHost";
 import { kinListShown } from "@t3tools/client-runtime/kin/kinWorkList";
 import type { KinWorkLive } from "@t3tools/client-runtime/kin/kinWorkStream";
-import { kinWorkOffline } from "@t3tools/client-runtime/kin/kinWork";
+import { kinWorkOffline, type KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
 import type { EnvironmentId, KinPersonId, KinRecordKey } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
@@ -46,6 +49,7 @@ import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types"
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -97,6 +101,9 @@ interface NamedRow {
   /** `next` says there is no next step: amber. */
   readonly noNext?: boolean;
   readonly late?: boolean;
+  /** A client's one urgent fact: red for overdue money, amber for a quiet month. */
+  readonly tone?: "bad" | "warn" | null;
+  readonly nextLate?: boolean;
   readonly health?: KinHealthView | null;
   readonly private: boolean;
   readonly accessibilityLabel: string;
@@ -137,7 +144,13 @@ export function KinWorkNamedRow(props: {
             <Text
               textRole="footnote"
               numberOfLines={kinLines(1, grows)}
-              className="text-foreground-muted"
+              className={
+                row.tone === "bad"
+                  ? "text-danger-foreground"
+                  : row.tone === "warn"
+                    ? "text-warning-foreground"
+                    : "text-foreground-muted"
+              }
             >
               {row.mark == null ? null : (
                 <Text textRole="footnote" className="font-t3-medium text-primary-text">
@@ -152,7 +165,13 @@ export function KinWorkNamedRow(props: {
             <Text
               textRole="footnote"
               numberOfLines={kinLines(1, grows)}
-              className={row.noNext ? "text-warning-foreground" : "text-foreground-muted"}
+              className={
+                row.nextLate === true
+                  ? "text-danger-foreground"
+                  : row.noNext
+                    ? "text-warning-foreground"
+                    : "text-foreground-muted"
+              }
             >
               {row.next}
             </Text>
@@ -185,6 +204,8 @@ type ListItem =
       readonly title: string;
       /** The client the heading opens; null for projects not for a client. */
       readonly party: KinRecordKey | null;
+      /** How many projects it holds, once there are two or more. */
+      readonly count?: number | null;
     };
 
 /** Clients or projects as a list: only the rows in view mount, and more load at the foot. */
@@ -221,6 +242,8 @@ function NamedList(props: {
   readonly extra: unknown;
   readonly onOpen: (key: KinRecordKey) => void;
   readonly onOpenClient: (key: KinRecordKey) => void;
+  /** Said under the last row once everything has come. */
+  readonly end?: string | null;
 }) {
   const shell = useKinShell(props.environmentId);
   const named = <Words extends object>(words: Words) => kinSectionNamedWords(shell, words);
@@ -301,7 +324,13 @@ function NamedList(props: {
             </View>
           }
           ListFooterComponent={
-            !state.more ? null : (
+            !state.more ? (
+              props.end === undefined || props.end === null ? null : (
+                <Text textRole="footnote" className="px-5 py-4 text-foreground-muted">
+                  {props.end}
+                </Text>
+              )
+            ) : (
               <View className="items-start gap-2 px-5 py-4">
                 <Text textRole="footnote" className="text-foreground-muted">
                   {state.moreFailed
@@ -337,7 +366,7 @@ function KinProjectsGroupHeading(props: {
   readonly item: Extract<ListItem, { readonly type: "group" }>;
   readonly onOpen: (key: KinRecordKey) => void;
 }) {
-  const { title, party } = props.item;
+  const { title, party, count } = props.item;
   const text = (
     <Text
       textRole="footnote"
@@ -346,6 +375,9 @@ function KinProjectsGroupHeading(props: {
       className="min-w-0 shrink font-t3-medium text-foreground-muted"
     >
       {title}
+      {count === undefined || count === null ? null : (
+        <Text textRole="footnote" className="text-foreground-muted">{`  ${count}`}</Text>
+      )}
     </Text>
   );
   return party === null ? (
@@ -479,7 +511,13 @@ function showMenu(
 }
 
 /** Clients, or their projects grouped under them, one segment at a time. */
-export function KinClientsList(props: ListProps & { readonly projects: boolean }) {
+export function KinClientsList(
+  props: ListProps & {
+    readonly projects: boolean;
+    /** Projects start narrowed to this client, as its page's "All N projects" asks. */
+    readonly party?: KinWorkRef | null;
+  },
+) {
   const named = useKinSectionNamed(props.environmentId);
   const { me } = props.directory.names;
   const remembered = kinClientsTabAtom(`${props.environmentId}:${me ?? ""}`);
@@ -568,6 +606,7 @@ export function KinClientsList(props: ListProps & { readonly projects: boolean }
         ask={ask}
         header={header}
         view={showing.view}
+        party={props.party ?? null}
       />
     );
   const key = `clients:${showing.clients.show}:${showing.clients.cameFrom ?? ""}:${showing.clients.tag ?? ""}`;
@@ -710,7 +749,10 @@ function ClientsView(
         },
       }}
       extra={state}
-      search={{ text: filter.text, placeholder: KIN_CLIENTS.search }}
+      search={{
+        text: filter.text,
+        placeholder: kinClientsSearchLabel(KIN_CLIENTS.search, filter.text, state.total),
+      }}
       // Both sides search alike, so each count says where the matches are.
       onSearch={(text) => {
         props.mine?.list.setFilter({ ...props.mine.state.filter, text });
@@ -748,7 +790,12 @@ function ClientsView(
   );
 }
 
-function ProjectsView(props: ViewProps & { readonly view: KinProjectsFilter["view"] }) {
+function ProjectsView(
+  props: ViewProps & {
+    readonly view: KinProjectsFilter["view"];
+    readonly party: KinWorkRef | null;
+  },
+) {
   const KIN_CLIENTS = useKinSectionWords(props.environmentId, KIN_CLIENTS_WORDS);
   const navigation = useNavigation();
   const { environmentId, orgId } = props;
@@ -759,21 +806,48 @@ function ProjectsView(props: ViewProps & { readonly view: KinProjectsFilter["vie
     props,
     props.stale ? null : props.live.seq,
     props.view,
+    true,
+    props.party,
   );
   const { filter } = state;
+  const { party } = filter;
   const items = kinProjectsByClient(state.records, props.directory.names, now).flatMap(
     (group): ReadonlyArray<ListItem> => [
-      { type: "group", id: `group:${group.id}`, title: group.title, party: group.party },
+      {
+        type: "group",
+        id: `group:${group.id}`,
+        title: group.title,
+        party: group.party,
+        count: kinProjectsGroupCount(group, state.more),
+      },
       ...group.rows.map((row): ListItem => ({ type: "row", id: row.key, row })),
     ],
   );
   return (
     <NamedList
+      end={kinProjectsEnd(filter, state.records.length, state.more)}
       environmentId={environmentId}
       title={KIN_CLIENTS.title}
       menu={props.menu}
       ask={props.ask}
-      header={props.header}
+      header={
+        party === undefined ? (
+          props.header
+        ) : (
+          <View className="gap-3">
+            {props.header}
+            <View className="flex-row">
+              <Chip
+                label={party.title}
+                selected
+                trailingIcon="xmark"
+                accessibilityLabel={`Showing ${party.title}. ${KIN_WORK_HOME.clearFilter}`}
+                onPress={() => list.setFilter({ view: filter.view, text: filter.text })}
+              />
+            </View>
+          </View>
+        )
+      }
       stale={props.stale || state.stale}
       items={items}
       shown={state.records.length}

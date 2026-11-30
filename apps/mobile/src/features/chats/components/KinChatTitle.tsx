@@ -2,6 +2,7 @@ import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { kinSentences, type KinAvatarView } from "@t3tools/client-runtime/kin/kinScreenState";
+import type { KinFace } from "./KinAgentFace";
 import { KinAvatar } from "./KinAvatar";
 
 /**
@@ -11,6 +12,8 @@ import { KinAvatar } from "./KinAvatar";
 export function KinChatTitle(props: {
   readonly title: string;
   readonly avatar: KinAvatarView;
+  /** A direct chat's agent, alive while its chat is open. */
+  readonly face?: KinFace | undefined;
   /** Open tasks, such as "Working on 2 tasks"; null hides the second line. */
   readonly detail: string | null;
   readonly maxWidth?: number;
@@ -26,7 +29,7 @@ export function KinChatTitle(props: {
       className="flex-row items-center gap-2"
       style={{ maxWidth: props.maxWidth }}
     >
-      <KinAvatar avatar={props.avatar} size="small" />
+      <KinAvatar avatar={props.avatar} size="small" face={props.face} />
       <View className="shrink">
         <Text
           textRole="body"
