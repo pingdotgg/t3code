@@ -247,4 +247,10 @@ impl ConnApp {
     pub(crate) fn preview_hosted_for_test(&self) -> Vec<(BrowserTabId, Option<String>)> {
         self.preview_host.hosted_for_test()
     }
+
+    /// The address desktop tab `id` reports to its thread's agent.
+    #[cfg(test)]
+    pub(crate) fn preview_url_for_test(&self, id: BrowserTabId) -> String {
+        self.preview_host.handles().get_or_create(id).facts().url
+    }
 }

@@ -1248,6 +1248,14 @@ impl RightPanel {
         self.addons = addons;
     }
 
+    /// Stands in for a main-frame load of `url` in add-on `id`'s mounted panel.
+    #[cfg(test)]
+    pub(crate) fn addon_page_loaded_for_test(&self, id: &str, url: &str, cx: &mut App) {
+        if let Some(host) = self.addon_hosts.get(id) {
+            host.update(cx, |host, _| host.page_loaded_for_test(url));
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn addon_mounted_for_test(&self, id: &str) -> bool {
         self.addon_hosts.contains_key(id)
@@ -1341,7 +1349,7 @@ impl RightPanel {
             .get(id)
             .into_iter()
             .flatten()
-            .map(|tab| handles.get_or_create(*tab))
+            .map(|tab| (*tab, handles.get_or_create(*tab)))
             .collect();
         let policy = addon.preview_policy(None);
         host.update(cx, |host, cx| host.set_preview_handles(tabs, policy, cx));
@@ -1362,9 +1370,10 @@ impl RightPanel {
         true
     }
 
-    /// The address add-on `id`'s panel shows (without bridge credentials), the origin agents may
-    /// navigate it within, and its desktop tabs' title. A panel served by the local bridge has
-    /// neither address nor origin until it mounts.
+    /// The address add-on `id`'s panel rests at (without bridge credentials), the origin agents
+    /// may navigate it within, and its desktop tabs' title. A panel served by the local bridge has
+    /// neither address nor origin until it mounts. Not the shared page's current address: that
+    /// belongs to the thread it shows.
     pub(crate) fn addon_preview_facts(
         &self,
         id: &str,
@@ -1373,7 +1382,7 @@ impl RightPanel {
         if let Some(host) = self.addon_hosts.get(id) {
             let host = host.read(cx);
             return Some((
-                host.current_url(),
+                host.resting_url(),
                 host.origin(),
                 host.preview_title().to_owned(),
             ));

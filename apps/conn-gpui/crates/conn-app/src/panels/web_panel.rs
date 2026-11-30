@@ -550,7 +550,7 @@ pub(crate) struct WebPanelHost {
     /// The name agents see for this panel's desktop tabs, such as "Orbit (panel)".
     preview_title: String,
     /// The desktop tabs agents drive this panel through: one per thread that holds it.
-    preview_handles: Vec<Arc<BrowserHandle>>,
+    preview_handles: Vec<(BrowserTabId, Arc<BrowserHandle>)>,
     /// Whether the page's control went to the handles since the page was made.
     control_attached: bool,
     /// The desktop tab whose thread the shared page shows now. Agents of other threads holding
@@ -563,7 +563,7 @@ impl EventEmitter<WebPanelEvent> for WebPanelHost {}
 impl Drop for WebPanelHost {
     fn drop(&mut self) {
         self.serving.send_replace(None);
-        for handle in &self.preview_handles {
+        for (_, handle) in &self.preview_handles {
             handle.set_control(None);
             handle.set_panel_gate(None);
         }
@@ -668,11 +668,15 @@ impl WebPanelHost {
     /// Records whose thread the shared page shows now: `tab` is that thread's desktop tab for
     /// this panel, `None` for no thread (a draft).
     pub(crate) fn set_serving_tab(&self, tab: Option<BrowserTabId>) {
-        self.serving.send_if_modified(|held| {
+        let changed = self.serving.send_if_modified(|held| {
             let changed = *held != tab;
             *held = tab;
             changed
         });
+        if changed {
+            // The page is now the new thread's; the others keep what they last saw.
+            self.write_preview_facts();
+        }
     }
 
     /// The title of this panel's desktop tabs, which tells agents it is a panel.
@@ -694,7 +698,7 @@ impl WebPanelHost {
     /// The panel's page, once it exists, is theirs; tabs no longer listed let go of it.
     pub(crate) fn set_preview_handles(
         &mut self,
-        handles: Vec<Arc<BrowserHandle>>,
+        handles: Vec<(BrowserTabId, Arc<BrowserHandle>)>,
         policy: PagePolicy,
         cx: &mut Context<'_, Self>,
     ) {
@@ -704,20 +708,20 @@ impl WebPanelHost {
             ..policy
         };
         let control = self.surface.read(cx).control();
-        for old in &self.preview_handles {
-            if !handles.iter().any(|handle| Arc::ptr_eq(handle, old)) {
+        for (_, old) in &self.preview_handles {
+            if !handles.iter().any(|(_, handle)| Arc::ptr_eq(handle, old)) {
                 old.set_control(None);
                 old.set_panel_gate(None);
             }
         }
-        for handle in &handles {
+        for (_, handle) in &handles {
             handle.set_policy(policy.clone());
             // Before the page: no request may reach it unchecked.
             handle.set_panel_gate(Some(self.serving.subscribe()));
             let known = self
                 .preview_handles
                 .iter()
-                .any(|old| Arc::ptr_eq(handle, old));
+                .any(|(_, old)| Arc::ptr_eq(handle, old));
             if (!known || !self.control_attached) && control.is_some() {
                 handle.set_control(control.clone());
             }
@@ -739,7 +743,7 @@ impl WebPanelHost {
         if !self.control_attached
             && let Some(control) = self.surface.read(cx).control()
         {
-            for handle in &self.preview_handles {
+            for (_, handle) in &self.preview_handles {
                 handle.set_control(Some(control.clone()));
             }
             self.control_attached = true;
@@ -747,15 +751,33 @@ impl WebPanelHost {
         self.write_preview_facts();
     }
 
+    /// The page's address and title go to the tab of the thread it shows. The other threads'
+    /// tabs keep their own last facts: the page is not theirs now.
     fn write_preview_facts(&self) {
-        let facts = PageFacts {
+        let Some(serving) = *self.serving.borrow() else {
+            return;
+        };
+        let Some((_, handle)) = self.preview_handles.iter().find(|(id, _)| *id == serving) else {
+            return;
+        };
+        handle.set_facts(PageFacts {
             url: self.current_url(),
             title: self.preview_title.clone(),
             ..PageFacts::default()
-        };
-        for handle in &self.preview_handles {
-            handle.set_facts(facts.clone());
-        }
+        });
+    }
+
+    /// The address the panel was made with, without bridge credentials: what a thread's tab
+    /// shows before the shared page serves it.
+    pub(crate) fn resting_url(&self) -> String {
+        public_panel_url(&self.target_url)
+    }
+
+    /// Stands in for a main-frame load of `url`.
+    #[cfg(test)]
+    pub(crate) fn page_loaded_for_test(&mut self, url: &str) {
+        self.loaded_url = Some(url.to_owned());
+        self.write_preview_facts();
     }
 
     pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {

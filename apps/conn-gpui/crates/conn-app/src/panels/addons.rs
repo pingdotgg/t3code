@@ -133,11 +133,13 @@ impl PanelAddon {
     }
 
     /// Whether a mounted host for `self` can keep serving `next`: same page, same files and the
-    /// same bridge grant, so a revoked or added capability remounts the panel.
+    /// same effective bridge grant. The grant also follows the configured origin, so a revoked or
+    /// added capability, or a new configured origin, remounts the panel and its script policy
+    /// never disagrees with the bridge it runs with.
     #[must_use]
     pub(crate) fn same_host(&self, next: &Self) -> bool {
         self.external_url() == next.external_url()
-            && self.manifest.capabilities == next.manifest.capabilities
+            && self.bridge_capabilities() == next.bridge_capabilities()
             && self.root_dir == next.root_dir
             && self.entry_rel_path == next.entry_rel_path
     }
@@ -1784,6 +1786,22 @@ mod tests {
             !local.same_host(&revoked),
             "a revoked grant remounts the panel"
         );
+
+        // A rescan moves the configured origin while the panel stays on its route: the grant
+        // goes, so the panel remounts, and its script policy follows the new bridge.
+        let mut routed_home = local;
+        routed_home.manifest.preview_url = Some("https://orbit-panel.test/route".to_owned());
+        let mut moved = routed_home.clone();
+        moved.manifest.url = Some("https://moved.orbit-panel.test".to_owned());
+        assert_eq!(routed_home.external_url(), moved.external_url());
+        assert_eq!(routed_home.bridge_capabilities(), vec![gateway.to_owned()]);
+        assert!(moved.bridge_capabilities().is_empty());
+        assert!(
+            !routed_home.same_host(&moved),
+            "a new configured origin remounts the panel"
+        );
+        assert!(!routed_home.preview_policy(None).scripts);
+        assert!(moved.preview_policy(None).scripts);
     }
 
     #[test]

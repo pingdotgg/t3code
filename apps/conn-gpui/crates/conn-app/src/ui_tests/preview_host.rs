@@ -321,13 +321,63 @@ fn a_threads_web_panel_registers_as_a_desktop_tab(cx: &mut TestAppContext) {
         [(id, Some(server.registrations()[0].1.clone()))]
     );
 
+    // Thread B opens the same panel and its page moves on: only B's tab reports the new address.
+    // A's agent still sees the address its own tab last had, not the page B shows.
+    let other = cx.update(|cx| app.read(cx).panel_owner_for_test("thread-other"));
+    let other_id = panel_tab_id(&other, "gateway-demo");
     cx.update(|cx| {
         app.update(cx, |app, cx| {
-            app.close_right_panel_tab(&PanelSurface::Kind(tab), cx)
+            app.select_thread("thread-other", cx);
+            app.add_right_panel_tab(tab.clone(), cx);
+        })
+    });
+    frames(cx);
+    wait_for("thread B's panel registration", || {
+        server.registrations().len() == 2
+    });
+    let route = "https://gateway-demo.example/b-route";
+    cx.update(|cx| {
+        let panel = app.read(cx).right_panel_for_test().clone();
+        panel.update(cx, |panel, cx| {
+            panel.addon_page_loaded_for_test("gateway-demo", route, cx)
+        });
+    });
+    let url_of =
+        |cx: &mut TestAppContext, id| cx.update(|cx| app.read(cx).preview_url_for_test(id));
+    assert_eq!(url_of(cx, other_id), route);
+    assert_eq!(url_of(cx, id), "https://gateway-demo.example/");
+
+    // Back on A, the page is A's: A's tab reports it, and B's keeps its own last address.
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-selected", cx)));
+    frames(cx);
+    assert_eq!(url_of(cx, id), route);
+    let a_route = "https://gateway-demo.example/a-route";
+    cx.update(|cx| {
+        let panel = app.read(cx).right_panel_for_test().clone();
+        panel.update(cx, |panel, cx| {
+            panel.addon_page_loaded_for_test("gateway-demo", a_route, cx)
+        });
+    });
+    assert_eq!(url_of(cx, id), a_route);
+    assert_eq!(url_of(cx, other_id), route);
+
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.close_right_panel_tab(&PanelSurface::Kind(tab.clone()), cx)
         })
     });
     frames(cx);
     wait_for("the panel's close", || server.closed().len() == 1);
     assert_eq!(server.closed()[0], server.registrations()[0].1);
-    wait_for("its stream to end", || server.live_streams() == 0);
+    wait_for("its stream to end", || server.live_streams() == 1);
+
+    // No run may outlive the app: B's panel closes too.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_thread("thread-other", cx);
+            app.close_right_panel_tab(&PanelSurface::Kind(tab), cx)
+        })
+    });
+    frames(cx);
+    wait_for("B's stream to end", || server.live_streams() == 0);
 }
