@@ -19,6 +19,7 @@ import { escapeMarkdown } from "../lead/routines.ts";
 import { mayActAsOwner } from "../people/KinAccess.ts";
 import { commentFailKey, ownerFlagKey } from "./boundIssue.ts";
 import { blocksKey, headKey, receiptOf } from "./boundReview.ts";
+import { CHECKS_OFFER, claimChecksOffer } from "./headChecks.ts";
 
 /** A trigger's key as handled for an ask whose turn didn't finish: asking again retries it. */
 export const UNFINISHED = "unfinished";
@@ -200,6 +201,8 @@ export const settleReviews = Effect.fn("KinGitHubReviewAsk.settle")(function* (
     author: string | null;
     askerName: string | null;
     accessRefused: number;
+    checks: string | null;
+    offer: number | null;
   }>`SELECT e.event_id AS "eventId", e.agent_id AS "agentId",
       json_extract(e.json, '$.askedBy') AS "personId",
       json_extract(e.json, '$.trigger.key') AS key, json_extract(e.json, '$.repo') AS repo,
@@ -213,7 +216,9 @@ export const settleReviews = Effect.fn("KinGitHubReviewAsk.settle")(function* (
       COALESCE(ap.display_name, json_extract(e.json, '$.trigger.author')) AS author,
       p.display_name AS "askerName",
       json_extract(e.json, '$._reviewAccessRefusedIn') IS e.wakeup_id
-        AND e.wakeup_id IS NOT NULL AS "accessRefused"
+        AND e.wakeup_id IS NOT NULL AS "accessRefused",
+      json_extract(e.json, '$._reviewChecks.line') AS checks,
+      json_extract(e.json, '$._reviewChecks.offer') AS offer
     FROM kin_events e
     LEFT JOIN kin_leads l ON l.org_id = e.org_id AND l.agent_id = e.agent_id
     LEFT JOIN kin_agents a ON a.org_id = e.org_id AND a.agent_id = e.agent_id
@@ -322,7 +327,9 @@ export const settleReviews = Effect.fn("KinGitHubReviewAsk.settle")(function* (
         id: `kin-review-settled:${event.eventId}`,
         body:
           receipt._tag === "posted"
-            ? postedLine(ref, event.head ?? "", receipt.url)
+            ? `${postedLine(ref, event.head ?? "", receipt.url)}${
+                event.checks === null ? "" : `\n\n${event.checks}`
+              }${event.offer === 1 && (yield* claimChecksOffer(orgId, event.repo)) ? `\n\n${CHECKS_OFFER}` : ""}`
             : receipt._tag === "unknown"
               ? unsureLine(ref)
               : event.accessRefused === 1

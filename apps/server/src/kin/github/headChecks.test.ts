@@ -97,6 +97,10 @@ it.effect("done, running, none and unavailable map to their lines", () =>
         answer: ok({ check_runs: [run("dispatch", "success"), run("unit", null, "in_progress")] }),
         line: "Checks at 1234567: 1 of 2 finished; this review didn't wait for the rest.",
       },
+      {
+        answer: ok({ check_runs: [run(`unit ${"x".repeat(100)}`, "failure")] }),
+        line: `Checks at 1234567: 0 passed, 1 failed (unit ${"x".repeat(74)}…).`,
+      },
       { answer: ok({ check_runs: [] }), line: "Checks at 1234567: none ran on this change." },
       ...[
         { ...ok({ check_runs: [] }), status: 403 },

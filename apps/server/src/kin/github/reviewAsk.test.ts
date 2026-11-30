@@ -1035,7 +1035,7 @@ it.effect(
       );
       yield* end("completed");
       assert.deepStrictEqual(yield* told(devChat), [
-        postedLine(refOf(posted), admitted, String(done.value.url)),
+        `${postedLine(refOf(posted), admitted, String(done.value.url))}\n\n${checks}`,
       ]);
       // Nothing blocking: the owner's chat hears nothing of it.
       assert.deepStrictEqual(yield* told(ownerChat), []);
@@ -1062,7 +1062,7 @@ it.effect(
       yield* end("failed");
       assert.strictEqual(
         (yield* told(devChat)).at(-1),
-        postedLine(refOf(failed), headOf(github, APP, failed), String(went.value.url)),
+        `${postedLine(refOf(failed), headOf(github, APP, failed), String(went.value.url))}\n\nChecks at ${headOf(github, APP, failed).slice(0, 7)}: none ran on this change.`,
       );
       assert.deepStrictEqual(yield* told(ownerChat), [
         blocksLine({
@@ -1196,7 +1196,7 @@ it.effect.each([
 ])("$name", ({ unavailable }) => {
   const { github, layer } = harness();
   return Effect.gen(function* () {
-    const { review, ask, end, runReview, directOf, githubEvents } = yield* ambermill(github);
+    const { review, ask, end, runReview, directOf, githubEvents, told } = yield* ambermill(github);
     const chat = yield* directOf("dev");
     const offer =
       "This repository has no checks set up, so no tests ran. I can open a pull request that adds them so they run on GitHub; say if you want it.";
@@ -1228,13 +1228,14 @@ it.effect.each([
         signed(`One nit.\n\n${checks}`, "Tech lead"),
       );
       yield* end("completed");
+      assert.strictEqual(
+        (yield* told(chat)).at(-1),
+        `${postedLine(`${APP}#${number}`, head, String(sent.value.url))}\n\n${checks}${!unavailable && index === 1 ? `\n\n${offer}` : ""}`,
+      );
 
       yield* ask("dev", chat, `Did PR ${index} get a review?`);
       assert.deepStrictEqual(outcomes((yield* review({ repo: APP, number })).value), [
-        [
-          `${APP}#${number}`,
-          `${already(head)}\n\n${checks}${!unavailable && index === 1 ? `\n\n${offer}` : ""}`,
-        ],
+        [`${APP}#${number}`, `${already(head)}\n\n${checks}`],
       ]);
       yield* end("completed");
     }
@@ -1519,18 +1520,16 @@ it.effect(
         return String(done.value.url);
       });
 
+      // An outsider's pull request is never offered checks.
+      const settled = (number: number, url: string) =>
+        `${postedLine(`${APP}#${number}`, headOf(github, APP, number), url)}\n\nChecks at ${headOf(github, APP, number).slice(0, 7)}: none ran on this change.`;
       const cleanUrl = yield* run(clean!, "COMMENT");
-      assert.deepStrictEqual(yield* told(devChat), [
-        postedLine(`${APP}#${clean}`, headOf(github, APP, clean!), cleanUrl),
-      ]);
+      assert.deepStrictEqual(yield* told(devChat), [settled(clean!, cleanUrl)]);
       assert.deepStrictEqual(yield* told(ownerChat), []);
 
       const blockedUrl = yield* run(blocked!, "REQUEST_CHANGES");
       assert.strictEqual(github.world.reviews.at(-1)?.event, "COMMENT");
-      assert.strictEqual(
-        (yield* told(devChat)).at(-1),
-        postedLine(`${APP}#${blocked}`, headOf(github, APP, blocked!), blockedUrl),
-      );
+      assert.strictEqual((yield* told(devChat)).at(-1), settled(blocked!, blockedUrl));
       assert.deepStrictEqual(yield* told(ownerChat), [
         blocksLine({
           agent: "Tech lead",

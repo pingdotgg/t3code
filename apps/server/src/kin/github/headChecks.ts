@@ -65,13 +65,22 @@ export const checksAt = Effect.fn("KinGitHubChecks.at")(
   Effect.catchDefect(() => Effect.succeed<HeadChecks>({ _tag: "unavailable" })),
 );
 
+// A check's name can come from an outsider's own workflow file.
+const NAME_MAX = 80;
+
 export const checksLine = (checks: HeadChecks, headSha: string) => {
   const at = `Checks at ${headSha.slice(0, 7)}:`;
   switch (checks._tag) {
     case "done": {
       if (checks.failed.length === 0) return `${at} ${checks.passed} passed.`;
       const names = checks.failed
-        .map((name) => escapeMarkdown(name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim()))
+        .map((name) => {
+          const one = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+          const chars = [...one];
+          return escapeMarkdown(
+            chars.length > NAME_MAX ? `${chars.slice(0, NAME_MAX - 1).join("")}…` : one,
+          );
+        })
         .join(", ");
       return `${at} ${checks.passed} passed, ${checks.failedCount ?? checks.failed.length} failed (${names}).`;
     }
