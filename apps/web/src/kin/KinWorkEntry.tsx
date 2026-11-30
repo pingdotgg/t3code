@@ -1065,7 +1065,7 @@ export function KinListEntry(
                   {KIN_INVOICES.void}
                 </Badge>
               )
-            ) : entry.late && quote === null && creditNote === null ? (
+            ) : entry.late && quote === null && creditNote === null && due === null ? (
               <Badge size="sm" variant="error">
                 {KIN_LISTS.late}
               </Badge>

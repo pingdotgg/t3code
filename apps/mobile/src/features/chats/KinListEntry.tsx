@@ -850,7 +850,7 @@ export function KinListEntryBody(
                 {KIN_INVOICES.void}
               </Text>
             )
-          ) : entry.late && quote === null && creditNote === null ? (
+          ) : entry.late && quote === null && creditNote === null && due === null ? (
             <Text textRole="footnote" className="font-t3-medium text-danger-foreground">
               {KIN_LISTS.late}
             </Text>
