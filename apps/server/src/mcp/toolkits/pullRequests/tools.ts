@@ -399,20 +399,20 @@ const WatchPullRequestInput = Schema.Struct({
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+        '"checks" (default): work until checks finish, then hand off. "merged": work until merge, close or unwatch, e.g. to merge after approval. Omit to keep current.',
     }),
   ),
   wakeOn: Schema.optional(
     PullRequestWatchWakeOn.annotate({
       description:
-        '"failures": wake only on newly failed checks, if the user asks for just that. Omit to keep the current value.',
+        '"failures": wake only on newly failed checks if asked. Omit to keep current (default: "changes").',
     }),
   ),
 });
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
+    'Watch an open PR, linking it if needed. In "changes" mode, wakes on failed checks, required checks passing, new comments/reviews, conflicts, and once on merge/close unless you did it via CLI. Handle old comments first. End your turn after calling; the watch stays on, do not call again on wake. Check readiness before merging.',
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
