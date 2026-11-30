@@ -8,6 +8,7 @@ import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
+import { connectionRoutes, hasRelayRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -28,10 +29,12 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
           for (const entry of current.environments.values()) {
             const status = Option.getOrUndefined(entry.status);
             const environmentId = entry.environment.environmentId;
+            const saved = registered.get(environmentId);
             if (
               status?.descriptor === undefined ||
-              !registered.has(environmentId) ||
-              registry.hasSeenRelayCheck(environmentId, status)
+              saved === undefined ||
+              connectionRoutes(saved).length !== 1 ||
+              !hasRelayRoute(saved)
             )
               continue;
             yield* registry.setCompatibility(environmentId, {

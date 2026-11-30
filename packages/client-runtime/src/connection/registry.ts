@@ -194,10 +194,6 @@ export class EnvironmentRegistry extends Context.Service<
       | Persistence.ConnectionPersistenceError
       | ConnectionBlockedError
     >;
-    readonly hasSeenRelayCheck: (
-      environmentId: EnvironmentId,
-      status: RelayEnvironmentStatusResponse,
-    ) => boolean;
     readonly setCompatibility: (
       environmentId: EnvironmentId,
       decision: ConnectionBlockedError | RelayCompatibilitySource | null,
@@ -532,10 +528,8 @@ export const make = Effect.gen(function* () {
     }
 
     yield* closeServiceScope(target.environmentId);
-    if (
-      previous !== undefined &&
-      pullRequestRoutingConnectionKey(previous) !== pullRequestRoutingConnectionKey(entry)
-    ) {
+    // The relay route is keyed by environment ID and survives fallback edits.
+    if (!hasRelayRoute(entry)) {
       seenRelayChecks.delete(target.environmentId);
     }
     yield* SubscriptionRef.update(entries, (current) => {
@@ -1251,6 +1245,14 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     decision: ConnectionBlockedError | RelayCompatibilitySource | null,
   ) {
+    if (
+      decision !== null &&
+      "readStatus" in decision &&
+      decision.observedStatus !== undefined &&
+      hasSeenRelayCheck(environmentId, decision.observedStatus)
+    )
+      return;
+
     yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
@@ -1326,7 +1328,6 @@ export const make = Effect.gen(function* () {
     removeRelayEnvironments,
     retryNow,
     setEnabled,
-    hasSeenRelayCheck,
     setCompatibility,
     state,
     stateChanges,
