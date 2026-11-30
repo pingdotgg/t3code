@@ -384,7 +384,6 @@ export const make = Effect.gen(function* () {
         query: { startAt, maxResults: PAGE, orderBy: "name" },
         credential,
       });
-      if (page.values.length === 0) return [...items.values()];
       if (page.startAt !== undefined && page.startAt !== startAt) {
         return yield* fail("projects", "failed", "Jira returned an unexpected project page.");
       }

@@ -184,6 +184,47 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  const listedProject = { key: "ENG", name: "Engineering" };
+
+  it.effect.each([
+    {
+      startAt: 1,
+      isLast: true,
+      expected: { _tag: "Success", success: { scopes: [listedProject] } },
+    },
+    {
+      startAt: 0,
+      isLast: true,
+      expected: {
+        _tag: "Failure",
+        failure: { detail: "Jira returned an unexpected project page." },
+      },
+    },
+    {
+      startAt: 1,
+      isLast: false,
+      expected: {
+        _tag: "Failure",
+        failure: { detail: "Jira did not advance to the next project page." },
+      },
+    },
+  ])(
+    "validates an empty project page at offset $startAt with isLast=$isLast",
+    ({ startAt, isLast, expected }) =>
+      Effect.gen(function* () {
+        const { tracker } = fakeJira({
+          "GET /rest/api/3/myself": () => JULIUS,
+          "GET /rest/api/3/project/search": ({ query }) =>
+            query.get("startAt") === "0"
+              ? { startAt: 0, isLast: false, values: [listedProject] }
+              : { startAt, isLast, values: [] },
+        });
+        const api = yield* tracker;
+        const result = yield* api.probeCredential(STORED).pipe(Effect.result);
+        expect(result).toMatchObject(expected);
+      }),
+  );
+
   it.effect("stops when Jira repeats a project page", () =>
     Effect.gen(function* () {
       const projects = Array.from({ length: 100 }, (_, index) => ({
