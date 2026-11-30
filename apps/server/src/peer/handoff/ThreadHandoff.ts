@@ -812,18 +812,12 @@ const make = Effect.gen(function* () {
             message: SUBAGENTS_STILL_WORK,
           });
         }
-        yield* setHandoff(
-          input.threadId,
-          current,
-          { state: "departing", ...base },
-          "departing",
-          undefined,
-          request?.id,
-        );
+        const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
+        yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
         }
-        return (yield* depart(input.threadId)) ?? { state: "departing", ...base };
+        return (yield* depart(input.threadId)) ?? moving;
       }).pipe(Effect.forkIn(handoffs), Effect.flatMap(Fiber.join));
     },
   );
