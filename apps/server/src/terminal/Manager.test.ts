@@ -1270,6 +1270,31 @@ it.layer(
   );
 
   it.effect.each([
+    ["turns stop on settle on", false, true, true],
+    ["turns stop on settle off", true, false, false],
+    ["keeps stop on settle when omitted", true, undefined, true],
+  ] as const)("attaching to a running command %s", ([, openedWith, attachedWith, stopsOnSettle]) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 100, ppid: 9000, name: "node" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      yield* manager.open(openInput({ stopOnSettle: openedWith }));
+      const stop = yield* manager.attachStream(
+        openInput(attachedWith === undefined ? {} : { stopOnSettle: attachedWith }),
+        () => Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+
+      expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(!stopsOnSettle);
+      yield* manager.closeOnSettle({ threadId: "thread-1" });
+      expect(ptyAdapter.processes[0]?.killed).toBe(stopsOnSettle);
+    }),
+  );
+
+  it.effect.each([
     ["linux", ["SIGHUP", "SIGTERM"]],
     ["win32", ["SIGTERM"]],
   ] as const)("closing a %s terminal hangs up the shell's jobs", ([platform, signals]) =>
