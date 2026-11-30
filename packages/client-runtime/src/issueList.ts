@@ -302,11 +302,8 @@ export function continueIssuePage(
     if (failed.has(key)) continue;
     const reached = (depth[key] ?? 0) + 1;
     depth[key] = reached;
-    const held = fallback.get(key);
-    if (!held) continue;
-    if (reached >= held.target || !(key in next.nextCursors)) {
-      fallback.delete(key);
-    }
+    const target = fallback.get(key)?.target ?? 0;
+    if (reached >= target || !(key in next.nextCursors)) fallback.delete(key);
   }
   return entriesWithFallback({
     ...page,
