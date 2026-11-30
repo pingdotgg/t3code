@@ -8713,10 +8713,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       runtimePolicy: threadInput.runtimePolicy,
                       reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                     }),
-                    // Codex tags the child's MCP calls with thread_source "subagent".
-                    ...(IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? { threadSource: "subagent" }
-                      : {}),
+                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                      ? "subagent"
+                      : "user",
                   })
                   .pipe(
                     Effect.tap((response) =>
