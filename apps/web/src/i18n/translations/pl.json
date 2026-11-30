@@ -24809,5 +24809,16 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "169c47b517da71bc": "Obraz",
+  "280c97ea2a4db41e": "Wczytywanie obrazu…",
+  "0611cd78088f956b": "Obraz niedostępny",
+  "e17bae3a53e3c4b3": "Pogrubienie",
+  "87c4a6e8013172f4": "Kursywa",
+  "109351f62a9135ff": "Przekreślenie",
+  "b370ba1ec6be6df9": "Lista punktowana",
+  "1f5ee607795f69d4": "Lista numerowana",
+  "f5ee86444d3e6bac": "Formatowanie",
+  "3c81db63513b8f5f": "Wstaw tabelę",
+  "cd98f9268eebd233": "Wstaw rozwijany blok"
 }

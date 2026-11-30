@@ -9,8 +9,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts";
+import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { type IssueCommentAudience, IssueImage, IssueTrackerKind } from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -21,6 +22,8 @@ import type { AdfNode } from "./adf.ts";
 
 export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
+const THUMBNAIL_LIMIT = 512 * 1024;
+const NO_REDIRECT = { redirect: "error" } as const;
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
@@ -62,6 +65,26 @@ const IssueProject = Schema.Struct({
   projectTypeKey: Schema.optional(Schema.String),
 });
 
+const Attachments = Schema.Struct({
+  fields: Schema.Struct({
+    attachment: Schema.optional(
+      Schema.NullOr(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.Union([Schema.String, Schema.Number]),
+          }),
+        ),
+      ),
+    ),
+  }),
+  renderedFields: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        description: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+});
 const Issue = Schema.Struct({
   id: Schema.String,
   key: Schema.String,
@@ -77,6 +100,7 @@ const Issue = Schema.Struct({
     resolutiondate: Schema.optional(Schema.NullOr(Schema.String)),
     description: Schema.optional(Schema.Unknown),
   }),
+  renderedFields: Attachments.fields.renderedFields,
   transitions: Schema.optional(Schema.Array(Transition)),
   changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
 });
@@ -86,6 +110,7 @@ const Comment = Schema.Struct({
   id: Schema.String,
   author: Schema.optional(Schema.NullOr(User)),
   body: Schema.optional(Schema.Unknown),
+  renderedBody: Schema.optional(Schema.NullOr(Schema.String)),
   created: Schema.String,
   /** False on a Service Management internal note. */
   jsdPublic: Schema.optional(Schema.NullOr(Schema.Boolean)),
@@ -193,6 +218,12 @@ export class JiraApi extends Context.Service<
     >;
     /** With the description, the transitions the account may make, and the change history. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    readonly getAttachments: (
+      key: string,
+      includeDescription: boolean,
+    ) => Effect.Effect<(typeof Attachments)["Type"], IssueTrackerError>;
+    readonly getComment: (key: string, id: string) => Effect.Effect<JiraComment, IssueTrackerError>;
+    readonly getImage: (id: string) => Effect.Effect<IssueImage | null, IssueTrackerError>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -407,15 +438,70 @@ export const make = Effect.gen(function* () {
       path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
       query: {
         fields: [...ISSUE_FIELDS, "description"].join(","),
-        expand: "transitions,changelog",
+        expand: "transitions,changelog,renderedFields",
       },
     });
+
+  const getAttachments: JiraApi["Service"]["getAttachments"] = (key, includeDescription) =>
+    send("getAttachments", Attachments, {
+      method: "GET",
+      path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
+      query: includeDescription
+        ? { fields: "attachment,description", expand: "renderedFields" }
+        : { fields: "attachment" },
+    });
+
+  const getComment: JiraApi["Service"]["getComment"] = (key, id) =>
+    send("getComment", Comment, {
+      method: "GET",
+      path: `/rest/api/3/issue/${encodeURIComponent(key)}/comment/${encodeURIComponent(id)}`,
+      query: { expand: "renderedBody" },
+    });
+
+  const decodeMime = Schema.decodeUnknownOption(IssueImage.fields.mimeType);
+  const getImage: JiraApi["Service"]["getImage"] = Effect.fn("JiraApi.getImage")(function* (id) {
+    const site = yield* storedSite("getImage");
+    const request = HttpClientRequest.get(
+      `${site.origin}/rest/api/3/attachment/thumbnail/${encodeURIComponent(id)}`,
+      {
+        urlParams: { redirect: "false", fallbackToDefault: "false", width: "960", height: "960" },
+      },
+    ).pipe(HttpClientRequest.basicAuth(site.email, site.token));
+    return yield* Effect.gen(function* () {
+      const response = yield* httpClient.execute(request);
+      const mime = decodeMime(response.headers["content-type"]?.split(";", 1)[0]?.trim());
+      if (response.status !== 200 || Option.isNone(mime)) return null;
+      if (Number(response.headers["content-length"]) > THUMBNAIL_LIMIT) return null;
+      const chunks: Uint8Array[] = [];
+      const length = yield* Stream.runFoldEffect(
+        response.stream,
+        () => 0,
+        (total, chunk) => {
+          const next = total + chunk.byteLength;
+          if (next > THUMBNAIL_LIMIT) return Effect.fail("thumbnail-too-large" as const);
+          chunks.push(chunk);
+          return Effect.succeed(next);
+        },
+      );
+      if (length === 0) return null;
+      return { mimeType: mime.value, base64: Buffer.concat(chunks, length).toString("base64") };
+    }).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.orElseSucceed(() => null),
+    );
+  });
 
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
     send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {
       method: "GET",
       path: `/rest/api/3/issue/${encodeURIComponent(input.key)}/comment`,
-      query: { startAt: input.startAt, maxResults: input.limit, orderBy: "-created" },
+      query: {
+        startAt: input.startAt,
+        maxResults: input.limit,
+        orderBy: "-created",
+        expand: "renderedBody",
+      },
     });
 
   const permissions: JiraApi["Service"]["permissions"] = (key, names) =>
@@ -552,6 +638,9 @@ export const make = Effect.gen(function* () {
     projects,
     search,
     getIssue,
+    getAttachments,
+    getComment,
+    getImage,
     getComments,
     permissions,
     issueTypes,

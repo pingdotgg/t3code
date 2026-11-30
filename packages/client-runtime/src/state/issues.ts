@@ -364,6 +364,11 @@ export function createIssueEnvironmentAtoms<R, E>(
       },
     }),
     detail,
+    image: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:issues:image",
+      tag: WS_METHODS.issuesImage,
+      staleTimeMs: 30_000,
+    }),
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */

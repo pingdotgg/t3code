@@ -8,6 +8,7 @@ import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestSheetContent } from "../pull-requests/PullRequestSheetContent";
+import { IssueRichTextEditor } from "./IssueRichTextEditor";
 import { issueTarget, type IssueParams } from "./issueParams";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
@@ -23,7 +24,14 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const access = useIssueAccess(params, detail);
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const isTitle = params.field === "title";
-  const original = detail ? (isTitle ? detail.title : detail.body) : null;
+  const useRichText = !isTitle && typeof detail?.bodyEditorHtml === "string";
+  const original = detail
+    ? isTitle
+      ? detail.title
+      : detail.bodyEditorHtml === undefined
+        ? detail.body
+        : detail.bodyEditorHtml
+    : null;
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
   const [busy, setBusy] = useState(false);
@@ -40,7 +48,11 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
     const failure = issueCommandError(
       await update({
         ...target,
-        input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
+        input: {
+          ...target.input,
+          ...(isTitle ? { title: value.trim() } : { body: value }),
+          ...(useRichText ? { bodyFormat: "html" as const } : {}),
+        },
       }),
     );
     inFlight.current = false;
@@ -68,25 +80,38 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         />
       }
     >
-      <TextInput
-        multiline={!isTitle}
-        editable={!busy && original !== null}
-        autoFocus
-        accessibilityLabel={isTitle ? gt`Issue title` : gt`Issue description`}
-        placeholder={isTitle ? gt({ context: "issue title field" })`Title` : gt`Write in Markdown…`}
-        placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={isTitle ? 1024 : 65536}
-        value={value}
-        onChangeText={setDraft}
-        returnKeyType={isTitle ? "done" : undefined}
-        onSubmitEditing={isTitle ? () => void save() : undefined}
-        className={
-          isTitle
-            ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
-            : "min-h-48 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
-        }
-        style={isTitle ? undefined : { textAlignVertical: "top" }}
-      />
+      {useRichText ? (
+        <IssueRichTextEditor
+          initialHtml={original ?? ""}
+          label={gt("Issue description")}
+          disabled={busy || !allowed}
+          autofocus
+          onChange={setDraft}
+          onSubmit={() => void save()}
+        />
+      ) : (
+        <TextInput
+          multiline={!isTitle}
+          editable={!busy && original !== null}
+          autoFocus
+          accessibilityLabel={isTitle ? gt("Issue title") : gt("Issue description")}
+          placeholder={
+            isTitle ? gt("Title", { $context: "issue title field" }) : gt("Write in Markdown…")
+          }
+          placeholderTextColorClassName="accent-foreground-muted"
+          maxLength={isTitle ? 1024 : 65536}
+          value={value}
+          onChangeText={setDraft}
+          returnKeyType={isTitle ? "done" : undefined}
+          onSubmitEditing={isTitle ? () => void save() : undefined}
+          className={
+            isTitle
+              ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
+              : "min-h-48 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
+          }
+          style={isTitle ? undefined : { textAlignVertical: "top" }}
+        />
+      )}
       {detail && !allowed ? (
         <Text className="text-xs text-foreground-muted">
           {access?.blocked ?? gt`You can't edit this issue.`}

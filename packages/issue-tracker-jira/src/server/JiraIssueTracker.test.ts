@@ -125,6 +125,121 @@ const listInput = {
 } as const;
 
 describe("JiraIssueTracker", () => {
+  it.effect("keeps Jira table spans, expand blocks, and internal-note image references", () =>
+    Effect.gen(function* () {
+      const paragraph = (text: string) => ({
+        type: "paragraph",
+        content: [{ type: "text", text }],
+      });
+      const description = {
+        type: "doc",
+        version: 1,
+        content: [
+          {
+            type: "expand",
+            attrs: { title: "More information" },
+            content: [
+              {
+                type: "table",
+                content: [
+                  {
+                    type: "tableRow",
+                    content: [
+                      {
+                        type: "tableHeader",
+                        attrs: { colspan: 2 },
+                        content: [paragraph("First line"), paragraph("Second line")],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+      const note = {
+        id: "123",
+        jsdPublic: false,
+        created: "2026-07-02T10:00:00.000+0000",
+        body: {
+          type: "doc",
+          content: [
+            {
+              type: "mediaSingle",
+              content: [{ type: "media", attrs: { id: "media-one", type: "file" } }],
+            },
+            {
+              type: "mediaSingle",
+              content: [{ type: "media", attrs: { id: "media-two", type: "file" } }],
+            },
+          ],
+        },
+        renderedBody:
+          '<p><img src="/rest/api/3/attachment/content/11" alt="First"></p><p><img src="/rest/api/3/attachment/content/12" alt="Second"></p>',
+      };
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () =>
+          issue("ENG-7", { description, attachment: [{ id: "11" }, { id: "12" }] }),
+        "GET /rest/api/3/issue/ENG-7/comment": () => ({ comments: [note], total: 1 }),
+        "GET /rest/api/3/issue/ENG-7/comment/123": () => note,
+        "GET /rest/api/3/issue/ENG-7/comment/124": () => new Response(null, { status: 403 }),
+        "GET /rest/api/3/issue/ENG-7/comment/125": () => ({
+          ...note,
+          id: "125",
+          renderedBody: '<img src="/rest/api/3/attachment/content/13">',
+        }),
+        "GET /rest/api/3/attachment/thumbnail/11": () =>
+          new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), {
+            headers: { "content-type": "image/png" },
+          }),
+      });
+      const api = yield* tracker;
+      const ref = { ...target, key: "ENG-7" };
+      const detail = yield* api.getIssue(ref);
+      expect(detail.richBody).toEqual([
+        {
+          kind: "expand",
+          title: "More information",
+          blocks: [
+            {
+              kind: "table",
+              rows: [
+                [
+                  {
+                    header: true,
+                    colSpan: 2,
+                    rowSpan: 1,
+                    blocks: [{ kind: "markdown", text: "First line\n\nSecond line" }],
+                  },
+                ],
+              ],
+            },
+          ],
+        },
+      ]);
+      expect(detail.comments[0]).toMatchObject({
+        internal: true,
+        richBody: [
+          { kind: "image", attachmentId: "11", alt: "First" },
+          { kind: "image", attachmentId: "12", alt: "Second" },
+        ],
+      });
+      expect(yield* api.getImage!({ ...ref, attachmentId: "11" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "11", commentId: "124" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "13", commentId: "123" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "13", commentId: "125" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "11", commentId: "123" })).toEqual({
+        mimeType: "image/png",
+        base64: "iVBORw0KGgo=",
+      });
+      const downloads = requests.filter(({ path }) => path.includes("/attachment/"));
+      expect(downloads.map(({ path }) => path)).toEqual(["/rest/api/3/attachment/thumbnail/11"]);
+      expect(downloads[0]?.query.get("redirect")).toBe("false");
+      expect(downloads[0]?.authorization).toMatch(/^Basic /);
+    }),
+  );
+
   it.effect("vets a credential against its own site before anything is stored", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira(
@@ -214,7 +329,7 @@ describe("JiraIssueTracker", () => {
       const { tracker } = fakeJira({
         "GET /rest/api/3/myself": () => JULIUS,
         "GET /rest/api/3/issue/ENG-7": ({ query }) => {
-          expect(query.get("expand")).toBe("transitions,changelog");
+          expect(query.get("expand")).toBe("transitions,changelog,renderedFields");
           return issue(
             "ENG-7",
             {

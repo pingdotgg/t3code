@@ -142,10 +142,57 @@ export const IssueListEntry = Schema.Struct({
 });
 export type IssueListEntry = typeof IssueListEntry.Type;
 
+type IssueRichBlockShape =
+  | { readonly kind: "markdown"; readonly text: string }
+  | {
+      readonly kind: "expand";
+      readonly title: string;
+      readonly blocks: ReadonlyArray<IssueRichBlockShape>;
+    }
+  | { readonly kind: "image"; readonly attachmentId: string; readonly alt: string }
+  | {
+      readonly kind: "table";
+      readonly rows: ReadonlyArray<
+        ReadonlyArray<{
+          readonly header: boolean;
+          readonly colSpan: number;
+          readonly rowSpan: number;
+          readonly blocks: ReadonlyArray<IssueRichBlockShape>;
+        }>
+      >;
+    };
+
+export const IssueRichBlock = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("markdown"), text: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("expand"),
+    title: Schema.String,
+    blocks: Schema.Array(Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock)),
+  }),
+  Schema.Struct({ kind: Schema.Literal("image"), attachmentId: Schema.String, alt: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("table"),
+    rows: Schema.Array(
+      Schema.Array(
+        Schema.Struct({
+          header: Schema.Boolean,
+          colSpan: Schema.Number,
+          rowSpan: Schema.Number,
+          blocks: Schema.Array(
+            Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock),
+          ),
+        }),
+      ),
+    ),
+  }),
+]);
+export type IssueRichBlock = typeof IssueRichBlock.Type;
+
 export const IssueComment = Schema.Struct({
   id: TrimmedNonEmptyString,
   author: Schema.NullOr(IssueActor),
   body: Schema.String,
+  richBody: Schema.optional(Schema.Array(IssueRichBlock)),
   createdAt: IsoDateTime,
   url: Schema.NullOr(Schema.String),
   /** Absent from a tracker with no reactions, which differs from none on this comment. */
@@ -266,6 +313,8 @@ export const IssueDetail = Schema.Struct({
   /** The signed-in account, so a comment edit is offered only on the viewer's own remarks. */
   viewer: Schema.NullOr(TrimmedNonEmptyString),
   body: Schema.String,
+  richBody: Schema.optional(Schema.Array(IssueRichBlock)),
+  bodyEditorHtml: Schema.optional(Schema.NullOr(Schema.String)),
   reactions: Schema.optional(Schema.Array(IssueReaction)),
   comments: Schema.Array(IssueComment),
   /** A new comment here is an internal note unless its audience is public. */
@@ -285,6 +334,19 @@ export const IssueDetailInput = Schema.Struct({
   refresh: Schema.optional(Schema.Boolean),
 });
 export type IssueDetailInput = typeof IssueDetailInput.Type;
+
+export const IssueImageInput = Schema.Struct({
+  ...IssueRef.fields,
+  attachmentId: Schema.String.check(Schema.isPattern(/^\d{1,32}$/u)),
+  commentId: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{1,32}$/u))),
+});
+export type IssueImageInput = typeof IssueImageInput.Type;
+
+export const IssueImage = Schema.Struct({
+  mimeType: Schema.Literals(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+  base64: Schema.String,
+});
+export type IssueImage = typeof IssueImage.Type;
 
 /** Older comments, one page past a cursor the detail or a previous page handed over. */
 export const IssueCommentsPageInput = Schema.Struct({
@@ -401,6 +463,7 @@ export type IssueCreateResult = typeof IssueCreateResult.Type;
 export const IssueCommentInput = Schema.Struct({
   ...IssueRef.fields,
   body: CommentBody,
+  bodyFormat: Schema.optional(Schema.Literal("html")),
   /** Internal unless public where the detail has `commentAudiences`; internal is refused elsewhere. */
   audience: Schema.optional(IssueCommentAudience),
 });
@@ -415,6 +478,7 @@ export const IssueUpdateInput = Schema.Struct({
   ...IssueRef.fields,
   title: Schema.optional(IssueTitle),
   body: Schema.optional(IssueBody),
+  bodyFormat: Schema.optional(Schema.Literal("html")),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
 });

@@ -61,6 +61,7 @@ import { ReactionPills } from "../pull-requests/PullRequestReactions";
 import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHeading";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
+import { IssueRichBody } from "./IssueRichBody";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { issueIdentity, issueParamsKey, issueTarget, type IssueParams } from "./issueParams";
 import {
@@ -395,7 +396,14 @@ function IssueCommentCard(props: {
           {relativeTime(comment.createdAt, undefined, messages)}
         </Text>
       </View>
-      <PullRequestMarkdown markdown={comment.body} />
+      {comment.richBody ? (
+        <IssueRichBody
+          blocks={comment.richBody}
+          context={{ params: props.params, commentId: comment.id }}
+        />
+      ) : (
+        <PullRequestMarkdown markdown={comment.body} />
+      )}
       {comment.reactions !== undefined ? (
         <IssueReactions
           params={props.params}
@@ -589,9 +597,27 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     });
     if (failure) setOlderCommentsError(gt`Older comments could not be read.`);
   };
+  const descriptionReactions =
+    detail?.reactions === undefined ? undefined : (
+      <IssueReactions
+        params={params}
+        reactions={detail.reactions}
+        canReact={access?.react === true}
+      />
+    );
   const submitComment = (body: string, audience?: IssueCommentAudience) =>
     access?.comment === true
-      ? run("comment", () => postComment({ ...target, input: { ...target.input, body, audience } }))
+      ? run("comment", () =>
+          postComment({
+            ...target,
+            input: {
+              ...target.input,
+              body,
+              audience,
+              ...(detail?.bodyEditorHtml !== undefined ? { bodyFormat: "html" as const } : {}),
+            },
+          }),
+        )
       : Promise.resolve(false);
   const moveTo = (state: string) =>
     void run("state", () => setState({ ...target, input: { ...target.input, state } }));
@@ -635,13 +661,17 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                         onPress: () =>
                           navigation.navigate("IssueEdit", { ...identity, field: "title" }),
                       },
-                      {
-                        id: "edit-description",
-                        title: gt`Edit description`,
-                        icon: "doc.text",
-                        onPress: () =>
-                          navigation.navigate("IssueEdit", { ...identity, field: "body" }),
-                      },
+                      ...(detail?.bodyEditorHtml === null
+                        ? []
+                        : [
+                            {
+                              id: "edit-description",
+                              title: gt("Edit description"),
+                              icon: "doc.text",
+                              onPress: () =>
+                                navigation.navigate("IssueEdit", { ...identity, field: "body" }),
+                            },
+                          ]),
                     ]
                   : []),
                 ...(url
@@ -739,18 +769,18 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   )
                 ) : (
                   <>
-                    <PullRequestDescription
-                      markdown={detail.body}
-                      footer={
-                        detail.reactions !== undefined ? (
-                          <IssueReactions
-                            params={params}
-                            reactions={detail.reactions}
-                            canReact={access?.react === true}
-                          />
-                        ) : undefined
-                      }
-                    />
+                    {detail.richBody ? (
+                      <View className="gap-3">
+                        <PullRequestSectionHeading>{gt("Description")}</PullRequestSectionHeading>
+                        <IssueRichBody blocks={detail.richBody} context={{ params }} />
+                        {descriptionReactions}
+                      </View>
+                    ) : (
+                      <PullRequestDescription
+                        markdown={detail.body}
+                        footer={descriptionReactions}
+                      />
+                    )}
                     {detail.linkedPullRequests.length > 0 ? (
                       <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
                     ) : null}
@@ -826,6 +856,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   label={issue?.displayKey ?? params.issueKey}
                   blocked={commentBlocked}
                   audiences={detail.commentAudiences === true}
+                  richText={detail.bodyEditorHtml !== undefined}
                   bottomInset={composerBottomInset}
                   contentMaxWidth={contentMaxWidth}
                   onSubmit={submitComment}

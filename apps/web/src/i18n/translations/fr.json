@@ -23283,5 +23283,16 @@
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
   "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
-  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin"
+  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
+  "169c47b517da71bc": "Image",
+  "280c97ea2a4db41e": "Chargement de l’image…",
+  "0611cd78088f956b": "Image indisponible",
+  "e17bae3a53e3c4b3": "Gras",
+  "87c4a6e8013172f4": "Italique",
+  "109351f62a9135ff": "Barré",
+  "b370ba1ec6be6df9": "Liste à puces",
+  "1f5ee607795f69d4": "Liste numérotée",
+  "f5ee86444d3e6bac": "Mise en forme",
+  "3c81db63513b8f5f": "Insérer un tableau",
+  "cd98f9268eebd233": "Insérer un bloc dépliable"
 }

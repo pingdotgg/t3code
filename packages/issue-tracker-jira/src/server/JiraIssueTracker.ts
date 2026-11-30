@@ -23,6 +23,8 @@ import type {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
+import { richBody, hasRenderedImage } from "./richBody.ts";
+import { editorDocument, editorHtml } from "./richEditor.ts";
 import * as JiraApi from "./JiraApi.ts";
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
@@ -149,11 +151,13 @@ function toStates(issue: JiraApi.JiraIssue): IssueState[] {
   return [...byName.values()].toSorted((a, b) => rank(a) - rank(b)).map(toState);
 }
 
-function toComment(comment: JiraApi.JiraComment, issueUrl: string): IssueComment {
+function toComment(comment: JiraApi.JiraComment, issueUrl: string, origin: string): IssueComment {
+  const rich = richBody(comment.body, comment.renderedBody, origin);
   return {
     id: comment.id,
     author: actorOf(comment.author),
     body: adfToMarkdown(comment.body),
+    ...(rich === undefined ? {} : { richBody: rich }),
     createdAt: iso(comment.created),
     url: `${issueUrl}?focusedCommentId=${comment.id}`,
     ...(comment.jsdPublic === false ? { internal: true } : {}),
@@ -413,9 +417,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           { concurrency: 5 },
         );
         const summary = toSummary(issue, origin, page.total);
+        const rich = richBody(issue.fields.description, issue.renderedFields?.description, origin);
         return {
           ...summary,
           body: adfToMarkdown(issue.fields.description),
+          bodyEditorHtml: editorHtml(issue.fields.description),
+          ...(rich === undefined ? {} : { richBody: rich }),
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions:
             allowed === null
@@ -428,7 +435,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                   assignees: allowed["ASSIGN_ISSUES"] === true,
                 },
           states: toStates(issue),
-          comments: page.comments.map((comment) => toComment(comment, summary.url)),
+          comments: page.comments.map((comment) => toComment(comment, summary.url, origin)),
           ...(issue.fields.project?.projectTypeKey === "service_desk"
             ? { commentAudiences: true }
             : {}),
@@ -447,9 +454,37 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         ]);
         const read = startAt + page.comments.length;
         return {
-          comments: page.comments.map((comment) => toComment(comment, `${origin}/browse/${key}`)),
+          comments: page.comments.map((comment) =>
+            toComment(comment, `${origin}/browse/${key}`, origin),
+          ),
           nextCursor: page.comments.length > 0 && read < page.total ? String(read) : null,
         };
+      }),
+
+      getImage: Effect.fn("JiraIssueTracker.getImage")(function* (input) {
+        const key = yield* requireKey("getImage", input.key);
+        const origin = yield* jira.origin;
+        const [issue, comment] = yield* Effect.all(
+          [
+            jira
+              .getAttachments(key, input.commentId === undefined)
+              .pipe(Effect.orElseSucceed(() => null)),
+            input.commentId === undefined
+              ? Effect.succeed(null)
+              : jira.getComment(key, input.commentId).pipe(Effect.orElseSucceed(() => null)),
+          ],
+          { concurrency: 2 },
+        );
+        if (!issue?.fields.attachment?.some(({ id }) => String(id) === input.attachmentId))
+          return null;
+        const rendered =
+          input.commentId === undefined
+            ? issue.renderedFields?.description
+            : comment?.id === input.commentId
+              ? comment.renderedBody
+              : null;
+        if (!hasRenderedImage(rendered, origin, input.attachmentId)) return null;
+        return yield* jira.getImage(input.attachmentId);
       }),
 
       create: Effect.fn("JiraIssueTracker.create")(function* (input) {
@@ -488,24 +523,41 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       comment: Effect.fn("JiraIssueTracker.comment")(function* (input) {
         const key = yield* requireProjectKey("comment", input);
-        yield* jira.addComment(key, markdownToAdf(input.body), input.audience);
+        const body =
+          input.bodyFormat === "html" ? editorDocument(input.body) : markdownToAdf(input.body);
+        if (body === null || adfToMarkdown(body).trim().length === 0) {
+          return yield* JiraApi.fail("comment", "failed", "A comment needs some text.");
+        }
+        yield* jira.addComment(key, body, input.audience);
       }),
 
       update: Effect.fn("JiraIssueTracker.update")(function* (input) {
         const key = yield* requireProjectKey("update", input);
+        let description;
         if (input.body !== undefined) {
           const current = yield* jira.getIssue(key);
-          if (hasUnwritableContent(current.fields.description)) {
+          if (input.bodyFormat === "html") {
+            description = editorDocument(input.body, current.fields.description);
+            if (description === null || editorHtml(current.fields.description) === null) {
+              return yield* JiraApi.fail(
+                "update",
+                "failed",
+                "The description contains Jira content that changed or was removed. Reload it and keep the Jira content, or edit it in Jira.",
+              );
+            }
+          } else if (hasUnwritableContent(current.fields.description)) {
             return yield* JiraApi.fail(
               "update",
               "failed",
               "This description holds formatting Markdown cannot keep, such as attachments, mentions, panels or colored text. Edit it in Jira.",
             );
+          } else {
+            description = markdownToAdf(input.body);
           }
         }
         yield* jira.updateIssue(key, {
           ...(input.title === undefined ? {} : { summary: input.title }),
-          ...(input.body === undefined ? {} : { description: markdownToAdf(input.body) }),
+          ...(description === undefined ? {} : { description }),
           ...(input.labels === undefined
             ? {}
             : { labels: yield* labelNames("update", input.labels) }),

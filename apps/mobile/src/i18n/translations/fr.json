@@ -14045,5 +14045,15 @@
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "20102b1884591f73": "Pas encore d’agent"
+  "20102b1884591f73": "Pas encore d’agent",
+  "33591d9596fb7cb7": "Ajouter un commentaire",
+  "0611cd78088f956b": "Image indisponible",
+  "f5ee86444d3e6bac": "Mise en forme",
+  "e17bae3a53e3c4b3": "Gras",
+  "87c4a6e8013172f4": "Italique",
+  "109351f62a9135ff": "Barré",
+  "b370ba1ec6be6df9": "Liste à puces",
+  "1f5ee607795f69d4": "Liste numérotée",
+  "3c81db63513b8f5f": "Insérer un tableau",
+  "cd98f9268eebd233": "Insérer un bloc dépliable"
 }

@@ -15083,5 +15083,15 @@
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "20102b1884591f73": "Brak agentów"
+  "20102b1884591f73": "Brak agentów",
+  "33591d9596fb7cb7": "Dodaj komentarz",
+  "0611cd78088f956b": "Obraz niedostępny",
+  "f5ee86444d3e6bac": "Formatowanie",
+  "e17bae3a53e3c4b3": "Pogrubienie",
+  "87c4a6e8013172f4": "Kursywa",
+  "109351f62a9135ff": "Przekreślenie",
+  "b370ba1ec6be6df9": "Lista punktowana",
+  "1f5ee607795f69d4": "Lista numerowana",
+  "3c81db63513b8f5f": "Wstaw tabelę",
+  "cd98f9268eebd233": "Wstaw rozwijany blok"
 }

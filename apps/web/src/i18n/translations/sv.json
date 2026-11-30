@@ -23017,5 +23017,16 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "169c47b517da71bc": "Bild",
+  "280c97ea2a4db41e": "Läser in bild…",
+  "0611cd78088f956b": "Bilden är inte tillgänglig",
+  "e17bae3a53e3c4b3": "Fetstil",
+  "87c4a6e8013172f4": "Kursiv",
+  "109351f62a9135ff": "Genomstruken",
+  "b370ba1ec6be6df9": "Punktlista",
+  "1f5ee607795f69d4": "Numrerad lista",
+  "f5ee86444d3e6bac": "Formatering",
+  "3c81db63513b8f5f": "Infoga tabell",
+  "cd98f9268eebd233": "Infoga expanderbart block"
 }

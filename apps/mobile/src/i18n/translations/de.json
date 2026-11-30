@@ -14038,5 +14038,15 @@
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "20102b1884591f73": "Noch keine Agenten"
+  "20102b1884591f73": "Noch keine Agenten",
+  "33591d9596fb7cb7": "Kommentar hinzufügen",
+  "0611cd78088f956b": "Bild nicht verfügbar",
+  "f5ee86444d3e6bac": "Formatierung",
+  "e17bae3a53e3c4b3": "Fett",
+  "87c4a6e8013172f4": "Kursiv",
+  "109351f62a9135ff": "Durchgestrichen",
+  "b370ba1ec6be6df9": "Aufzählung",
+  "1f5ee607795f69d4": "Nummerierte Liste",
+  "3c81db63513b8f5f": "Tabelle einfügen",
+  "cd98f9268eebd233": "Aufklappbaren Abschnitt einfügen"
 }

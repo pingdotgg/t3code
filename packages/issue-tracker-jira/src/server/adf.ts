@@ -1,5 +1,5 @@
 /**
- * Jira Cloud's rich text (Atlassian Document Format) to and from the markdown every client edits.
+ * Jira Cloud's rich text (Atlassian Document Format) to and from the Markdown used by issue tools and older clients.
  * Reading keeps what markdown can say and names the rest; writing produces only nodes Jira's
  * schema accepts where markdown put them, since Jira refuses a whole document over one bad node.
  */
@@ -20,14 +20,14 @@ export interface AdfNode {
   readonly content?: ReadonlyArray<AdfNode>;
 }
 
-function isNode(value: unknown): value is AdfNode {
+export function isNode(value: unknown): value is AdfNode {
   return typeof value === "object" && value !== null && typeof (value as AdfNode).type === "string";
 }
 
-const children = (node: AdfNode): ReadonlyArray<AdfNode> =>
+export const children = (node: AdfNode): ReadonlyArray<AdfNode> =>
   Array.isArray(node.content) ? node.content.filter(isNode) : [];
 
-const attr = (node: AdfNode, key: string): string | null => {
+export const attr = (node: AdfNode, key: string): string | null => {
   const value = node.attrs?.[key];
   return typeof value === "string" && value.length > 0 ? value : null;
 };
@@ -190,6 +190,7 @@ function block(node: AdfNode): string {
     }
     case "table":
       return table(node);
+    case "media":
     case "mediaSingle":
     case "mediaGroup":
       return ATTACHMENT;
@@ -201,7 +202,7 @@ function block(node: AdfNode): string {
   }
 }
 
-const blocks = (nodes: ReadonlyArray<AdfNode>, separator = "\n\n") =>
+export const blocks = (nodes: ReadonlyArray<AdfNode>, separator = "\n\n") =>
   nodes
     .map(block)
     .filter((text) => text.length > 0)

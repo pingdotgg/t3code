@@ -14004,5 +14004,15 @@
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "20102b1884591f73": "Aún no hay agentes"
+  "20102b1884591f73": "Aún no hay agentes",
+  "33591d9596fb7cb7": "Añadir un comentario",
+  "0611cd78088f956b": "Imagen no disponible",
+  "f5ee86444d3e6bac": "Formato",
+  "e17bae3a53e3c4b3": "Negrita",
+  "87c4a6e8013172f4": "Cursiva",
+  "109351f62a9135ff": "Tachado",
+  "b370ba1ec6be6df9": "Lista con viñetas",
+  "1f5ee607795f69d4": "Lista numerada",
+  "3c81db63513b8f5f": "Insertar tabla",
+  "cd98f9268eebd233": "Insertar bloque desplegable"
 }

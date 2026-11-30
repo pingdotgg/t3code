@@ -9,6 +9,8 @@ import type {
   IssueCandidates,
   IssueCapabilities,
   IssueComment,
+  IssueImage,
+  IssueRichBlock,
   IssueCommentAudience,
   IssueCommentsPage,
   IssueCreateResult,
@@ -84,6 +86,8 @@ export interface TrackerIssuePage {
 
 export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly body: string;
+  readonly richBody?: ReadonlyArray<IssueRichBlock> | undefined;
+  readonly bodyEditorHtml?: string | null | undefined;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;
   /** Every state the issue can be in, in workflow order; `setState` is asked for one by name. */
@@ -149,6 +153,10 @@ export interface IssueTrackerApi {
     input: IssueTarget & { readonly cursor: string },
   ) => Effect.Effect<IssueCommentsPage, IssueTrackerError>;
 
+  readonly getImage?: (
+    input: IssueTarget & { readonly attachmentId: string; readonly commentId?: string | undefined },
+  ) => Effect.Effect<IssueImage | null, IssueTrackerError>;
+
   /** Only called when `capabilities.create` is true. */
   readonly create?: (
     input: IssueScopeTarget & {
@@ -163,6 +171,7 @@ export interface IssueTrackerApi {
   readonly comment?: (
     input: IssueTarget & {
       readonly body: string;
+      readonly bodyFormat?: "html" | undefined;
       readonly audience?: IssueCommentAudience | undefined;
     },
   ) => Effect.Effect<void, IssueTrackerError>;
@@ -175,6 +184,7 @@ export interface IssueTrackerApi {
     input: IssueTarget & {
       readonly title?: string | undefined;
       readonly body?: string | undefined;
+      readonly bodyFormat?: "html" | undefined;
       readonly labels?: ReadonlyArray<string> | undefined;
       readonly assignees?: ReadonlyArray<string> | undefined;
     },

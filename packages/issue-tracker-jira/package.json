@@ -13,9 +13,11 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/source-control-core": "workspace:*",
     "effect": "catalog:",
+    "parse5": "8.0.1",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:"
