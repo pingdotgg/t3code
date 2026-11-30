@@ -72,6 +72,12 @@ import { isInSideChatPane } from "../../lib/sideChatPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 /**
+ * The edit's closer once its message left the queue; "queued" when the message is still queued
+ * and its edit open; "gone" when the edit ended meanwhile and no longer holds the text.
+ */
+export type QueuedMessageRemoval = (() => void) | "queued" | "gone";
+
+/**
  * The prompt stash: saving the draft aside, restoring or deleting an entry, the badge pulse,
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
  */
@@ -108,8 +114,8 @@ export function useComposerStash(input: {
   readonly editingQueuedMessage?: {
     /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
-    /** Ends the edit and removes the queued message once its text is stashed. */
-    readonly onMovedToStash: () => void;
+    /** Removes the queued message once its text is stashed. */
+    readonly removeFromQueue: () => Promise<QueuedMessageRemoval>;
   } | null;
 }) {
   const {
@@ -640,7 +646,9 @@ export function useComposerStash(input: {
         });
         return;
       }
-      if (!written) {
+      // A queued message is durable on the server; it only moves to a stash that survives a reload.
+      if (!written || (movedQueuedMessage !== null && !durable)) {
+        if (written) takeStashEntry(entryId);
         toastManager.add({
           type: "error",
           title: m(msg("Could not stash this prompt")),
@@ -648,6 +656,21 @@ export function useComposerStash(input: {
             msg(
               "Browser storage rejected the write, so the composer was left as-is. Free up site data and try again.",
             ),
+          ),
+          data: { hideCopyButton: true },
+        });
+        return;
+      }
+      // The entry is written first, so a rejected write leaves the message queued. The edit is
+      // cleared only once the message left the queue: until then it is the copy to retry from.
+      const removal = movedQueuedMessage ? await movedQueuedMessage.removeFromQueue() : null;
+      if (removal === "queued") {
+        takeStashEntry(entryId);
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not stash this prompt")),
+          description: m(
+            msg("The message could not be removed from the queue, so your edit was left as-is."),
           ),
           data: { hideCopyButton: true },
         });
@@ -666,28 +689,33 @@ export function useComposerStash(input: {
         });
       }
 
-      promptRef.current = "";
-      clearComposerDraftPromptAndImages(stashTarget);
-      clearComposerDraftTerminalContexts(stashTarget);
-      setComposerDraftThreadContexts(stashTarget, []);
-      setComposerDraftEnvironmentContexts(stashTarget, []);
-      setComposerDraftReplyTo(stashTarget, null);
-      for (const comment of composerReviewComments) {
-        removeComposerDraftReviewComment(stashTarget, comment.id);
+      // An edit that ended meanwhile took its draft with it; only the stash entry is left to finish.
+      if (removal !== "gone") {
+        clearComposerDraftPromptAndImages(stashTarget);
+        clearComposerDraftTerminalContexts(stashTarget);
+        setComposerDraftThreadContexts(stashTarget, []);
+        setComposerDraftEnvironmentContexts(stashTarget, []);
+        setComposerDraftReplyTo(stashTarget, null);
+        for (const comment of composerReviewComments) {
+          removeComposerDraftReviewComment(stashTarget, comment.id);
+        }
+        for (const annotation of composerPreviewAnnotations) {
+          releaseAttachmentUpload(annotation.id);
+          removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
+        }
+        setComposerDraftPrompt(stashTarget, "");
+        for (const image of images) {
+          releaseAttachmentUpload(image.id);
+        }
+        // Removing a queued message is awaited, and the user may have left its thread by now.
+        if (removal === null || isComposerDraftTargetOpen(composerTargetKey(stashTarget))) {
+          promptRef.current = "";
+          setComposerCursor(0);
+          setComposerTrigger(null);
+        }
+        removal?.();
       }
-      for (const annotation of composerPreviewAnnotations) {
-        releaseAttachmentUpload(annotation.id);
-        removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
-      }
-      setComposerDraftPrompt(stashTarget, "");
-      for (const image of images) {
-        releaseAttachmentUpload(image.id);
-      }
-      setComposerCursor(0);
-      setComposerTrigger(null);
       pulseStashBadge();
-      // The stash now holds the edited text; leaving the message queued would still send it.
-      movedQueuedMessage?.onMovedToStash();
 
       // Images are re-encoded for the stash rather than stored verbatim: the
       // composer allows up to 10MB per image, but localStorage gives the whole

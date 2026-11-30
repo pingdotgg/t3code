@@ -5010,6 +5010,7 @@
   "120167bbfb6d5939": "Wait for file uploads before stashing this prompt",
   "afdf475db3ca2af7": "Could not stash this prompt",
   "3f5c37167aa5034f": "Browser storage rejected the write, so the composer was left as-is. Free up site data and try again.",
+  "718ac11846af6876": "The message could not be removed from the queue, so your edit was left as-is.",
   "41ba6c0b5c5e8b22": "Stashed prompt will not survive a reload",
   "94d7f150b3f7b291": "Browser storage is unavailable, so this stash is kept in memory only for this session.",
   "c3a8f9b1b2e7d588": "Stashed images were not saved",

@@ -5008,6 +5008,7 @@
   "120167bbfb6d5939": "Espera a que se suban los archivos antes de guardar este prompt en el stash",
   "afdf475db3ca2af7": "No se pudo guardar este prompt en el stash",
   "3f5c37167aa5034f": "El almacenamiento del navegador rechazó la escritura, así que el cuadro de mensaje se quedó como estaba. Libera datos del sitio y vuelve a intentarlo.",
+  "718ac11846af6876": "No se pudo quitar el mensaje de la cola, así que tu edición se dejó como estaba.",
   "41ba6c0b5c5e8b22": "El prompt del stash no sobrevivirá a una recarga",
   "94d7f150b3f7b291": "El almacenamiento del navegador no está disponible, así que este stash solo se guarda en memoria durante esta sesión.",
   "c3a8f9b1b2e7d588": "Las imágenes del stash no se guardaron",

@@ -76,6 +76,7 @@ import {
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
+import type { QueuedMessageRemoval } from "./useComposerStash";
 
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
@@ -259,6 +260,7 @@ export function useQueuedRunEdit(input: {
   // machine records and the referenced reply live in the draft; any other kept record does not.
   const canMoveEditToStash =
     editing !== null &&
+    !isSaving &&
     editing.existingAttachments.length === 0 &&
     (editing.context?.records ?? []).every(
       (record) =>
@@ -409,11 +411,21 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  const removeEditedRun = useStableCallback(() => {
-    if (editing === null) return;
+  // Takes the edited message off the queue for a caller that already holds its content elsewhere.
+  const removeEditedRun = useStableCallback(async (): Promise<QueuedMessageRemoval> => {
+    if (editing === null) return "gone";
+    // The claim pauses the exit watch, so this removal's own projection update is not taken for
+    // the run leaving the queue from elsewhere, and keeps the draft from changing under the caller.
+    const finishRemoval = queuedRunEdits.startSave(editKey);
+    if (finishRemoval === null) return "queued";
     const { threadId, runId } = editing;
-    cancelEdit();
-    void cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    if (result._tag !== "Success") return finishRemoval(false) ? "queued" : "gone";
+    return () => {
+      if (!finishRemoval(true)) return;
+      discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
+      focusComposerSoon();
+    };
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(

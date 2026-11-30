@@ -5009,6 +5009,7 @@
   "120167bbfb6d5939": "Attendez la fin de l’envoi des fichiers avant de mettre ce prompt de côté",
   "afdf475db3ca2af7": "Impossible de mettre ce prompt de côté",
   "3f5c37167aa5034f": "Le stockage du navigateur a refusé l’écriture ; la zone de saisie a donc été laissée telle quelle. Libérez des données de site et réessayez.",
+  "718ac11846af6876": "Le message n’a pas pu être retiré de la file d’attente, votre modification a donc été laissée telle quelle.",
   "41ba6c0b5c5e8b22": "Le prompt mis de côté ne survivra pas à un rechargement",
   "94d7f150b3f7b291": "Le stockage du navigateur est indisponible ; cette réserve est donc gardée en mémoire pour cette session uniquement.",
   "c3a8f9b1b2e7d588": "Les images mises de côté n’ont pas été enregistrées",

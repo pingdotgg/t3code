@@ -46,6 +46,7 @@ import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFix
 import {
   archiveThread,
   interruptThreadTurn,
+  cancelQueuedRun,
   promoteQueuedRun,
   revertThreadCheckpoint,
   resumeThreadQueue,
@@ -688,6 +689,12 @@ describe("V2 environment commands", () => {
           queuedRunId: RunId.make("queued"),
           targetRunId: RunId.make("running"),
         }),
+    },
+    {
+      name: "queued message removed",
+      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      send: (commandId: CommandId) =>
+        cancelQueuedRun({ commandId, threadId: v2ThreadId, runId: RunId.make("queued") }),
     },
   ] as const;
 

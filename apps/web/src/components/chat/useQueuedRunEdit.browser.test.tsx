@@ -48,7 +48,7 @@ const mocks = await vi.hoisted(async () => {
     editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     promoteCommand: {},
-    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -415,7 +415,8 @@ describe("useQueuedRunEdit", () => {
 
   it("ends the edit and removes the queued message once it moved to the stash", async () => {
     const { hook } = setup();
-    mocks.cancelQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const removal = Promise.withResolvers<{ readonly _tag: "Success" }>();
+    mocks.cancelQueuedRun.mockReturnValue(removal.promise);
     const composer: ComposerRefs = {
       promptRef: { current: "changed" },
       composerRef: { current: null },
@@ -424,14 +425,40 @@ describe("useQueuedRunEdit", () => {
     await beginChangedEdit(hook);
     const editTarget = requireHook(hook).draftTarget;
 
-    await act(() => requireHook(hook).removeEditedRun());
+    using addToast = vi.spyOn(toastManager, "add");
+    const removing = await act(() => ({ result: requireHook(hook).removeEditedRun() }));
+    // The removal's own projection update must not read as the run leaving the queue elsewhere.
+    await act(() => setRuns(THREAD_A, "cancelled"));
+    removal.resolve({ _tag: "Success" });
+    const closeEdit = await act(() => removing.result);
+
+    expect(addToast).not.toHaveBeenCalled();
+    expect(requireHook(hook).isEditing).toBe(true);
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe("changed");
+    if (typeof closeEdit !== "function") throw new Error("Expected the edit's closer.");
+    await act(closeEdit);
 
     expect(requireHook(hook).isEditing).toBe(false);
     expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
+    expect(useComposerDraftStore.getState().getComposerDraft(THREAD_A)).toBeNull();
     expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
       environmentId: THREAD_A.environmentId,
       input: { threadId: THREAD_A.threadId, runId: RUN },
     });
+  });
+
+  it("keeps the edit open when its message could not be removed from the queue", async () => {
+    const { hook } = setup();
+    mocks.cancelQueuedRun.mockResolvedValue({ _tag: "Failure" });
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    const editTarget = requireHook(hook).draftTarget;
+
+    expect(await act(() => requireHook(hook).removeEditedRun())).toBe("queued");
+
+    expect(requireHook(hook).isEditing).toBe(true);
+    expect(requireHook(hook).isSaving).toBe(false);
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe("changed");
   });
 
   it("lets an edit move to the stash only when the stash can hold all of the message", async () => {

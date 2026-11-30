@@ -5009,6 +5009,7 @@
   "120167bbfb6d5939": "Vänta på filuppladdningarna innan du lägger undan den här prompten",
   "afdf475db3ca2af7": "Kunde inte lägga undan den här prompten",
   "3f5c37167aa5034f": "Webbläsarens lagring avvisade skrivningen, så inmatningsfältet lämnades som det var. Frigör webbplatsdata och försök igen.",
+  "718ac11846af6876": "Meddelandet kunde inte tas bort från kön, så din redigering lämnades som den var.",
   "41ba6c0b5c5e8b22": "Den undanlagda prompten överlever inte en omladdning",
   "94d7f150b3f7b291": "Webbläsarens lagring är inte tillgänglig, så undanlagda promptar finns bara i minnet under den här sessionen.",
   "c3a8f9b1b2e7d588": "Undanlagda bilder sparades inte",

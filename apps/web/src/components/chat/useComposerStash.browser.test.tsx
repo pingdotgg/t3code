@@ -16,7 +16,7 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { BackgroundThreadContext } from "./backgroundThread";
-import { useComposerStash } from "./useComposerStash";
+import { useComposerStash, type QueuedMessageRemoval } from "./useComposerStash";
 
 type StashInput = Parameters<typeof useComposerStash>[0];
 
@@ -208,22 +208,93 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
     },
   };
   const promptRef = { current: "Queued follow-up, edited" };
-  const onMovedToStash = vi.fn();
+  const closeEdit = vi.fn();
+  const removal = Promise.withResolvers<QueuedMessageRemoval>();
+  const removeFromQueue = vi.fn(() => removal.promise);
   await using _screen = await render(
     <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash })}
+      input={queuedEditInput(target, promptRef, { canMoveToStash: true, removeFromQueue })}
     />,
   );
 
   await act(pressStashShortcut);
 
-  await vi.waitFor(() => {
-    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
-      "Queued follow-up, edited",
-    ]);
-  });
-  expect(onMovedToStash).toHaveBeenCalledTimes(1);
+  // Until the message has left the queue, the edit is the copy a failed removal retries from.
+  expect(removeFromQueue).toHaveBeenCalledTimes(1);
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+    "Queued follow-up, edited",
+  ]);
+  expect(promptRef.current).toBe("Queued follow-up, edited");
+
+  await act(async () => removal.resolve(closeEdit));
+
+  expect(closeEdit).toHaveBeenCalledTimes(1);
   expect(promptRef.current).toBe("");
+  expect(usePromptStashStore.getState().entries).toHaveLength(1);
+});
+
+it("keeps a queued edit open and unstashed when its message cannot leave the queue", async () => {
+  const target = DraftId.make("stash-queued-edit-still-queued");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "Queued follow-up, edited" };
+  const removeFromQueue = vi.fn(async (): Promise<QueuedMessageRemoval> => "queued");
+  await using _screen = await render(
+    <Harness
+      input={queuedEditInput(target, promptRef, { canMoveToStash: true, removeFromQueue })}
+    />,
+  );
+
+  await act(pressStashShortcut);
+
+  await vi.waitFor(() => expect(removeFromQueue).toHaveBeenCalledTimes(1));
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(localStorage.getItem(PROMPT_STASH_STORAGE_KEY)).not.toContain("Queued follow-up, edited");
+  expect(promptRef.current).toBe("Queued follow-up, edited");
+});
+
+it("leaves a queued message queued when storage rejects its stash entry", async () => {
+  const target = DraftId.make("stash-queued-edit-rejected-write");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "Queued follow-up, edited" };
+  const removeFromQueue = vi.fn(async (): Promise<QueuedMessageRemoval> => () => {});
+  await using _screen = await render(
+    <Harness
+      input={queuedEditInput(target, promptRef, { canMoveToStash: true, removeFromQueue })}
+    />,
+  );
+  const setItem = Storage.prototype.setItem;
+  using _quota = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key === PROMPT_STASH_STORAGE_KEY) throw new DOMException("full", "QuotaExceededError");
+    setItem.call(this, key, value);
+  });
+  using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  await act(pressStashShortcut);
+
+  // Nothing would survive a reload, so the queued message has to stay where it is.
+  expect(removeFromQueue).not.toHaveBeenCalled();
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(promptRef.current).toBe("Queued follow-up, edited");
 });
 
 it("leaves an edited queued message alone when the stash cannot hold all of it", async () => {
@@ -238,17 +309,17 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
     },
   };
   const promptRef = { current: "Queued follow-up with a screenshot" };
-  const onMovedToStash = vi.fn();
+  const removeFromQueue = vi.fn(async (): Promise<QueuedMessageRemoval> => "queued");
   await using _screen = await render(
     <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: false, onMovedToStash })}
+      input={queuedEditInput(target, promptRef, { canMoveToStash: false, removeFromQueue })}
     />,
   );
 
   await act(pressStashShortcut);
 
   expect(usePromptStashStore.getState().entries).toEqual([]);
-  expect(onMovedToStash).not.toHaveBeenCalled();
+  expect(removeFromQueue).not.toHaveBeenCalled();
   expect(promptRef.current).toBe("Queued follow-up with a screenshot");
 });
 

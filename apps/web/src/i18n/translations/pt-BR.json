@@ -5008,6 +5008,7 @@
   "120167bbfb6d5939": "Aguarde o upload dos arquivos antes de guardar este prompt",
   "afdf475db3ca2af7": "Não foi possível guardar este prompt",
   "3f5c37167aa5034f": "O armazenamento do navegador rejeitou a gravação, então o editor de mensagens ficou como estava. Libere dados do site e tente novamente.",
+  "718ac11846af6876": "Não foi possível remover a mensagem da fila, então sua edição foi mantida como estava.",
   "41ba6c0b5c5e8b22": "O prompt guardado não vai sobreviver a uma recarga",
   "94d7f150b3f7b291": "O armazenamento do navegador não está disponível, então estes guardados ficam só na memória durante esta sessão.",
   "c3a8f9b1b2e7d588": "As imagens guardadas não foram salvas",

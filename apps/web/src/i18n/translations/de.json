@@ -5011,6 +5011,7 @@
   "120167bbfb6d5939": "Warte auf die Datei-Uploads, bevor du diesen Prompt ablegst",
   "afdf475db3ca2af7": "Dieser Prompt konnte nicht abgelegt werden",
   "3f5c37167aa5034f": "Der Browserspeicher hat das Schreiben abgelehnt, daher wurde das Eingabefeld unverändert gelassen. Gib Websitedaten frei und versuche es erneut.",
+  "718ac11846af6876": "Die Nachricht konnte nicht aus der Warteschlange entfernt werden, daher wurde deine Bearbeitung unverändert gelassen.",
   "41ba6c0b5c5e8b22": "Abgelegter Prompt übersteht kein Neuladen",
   "94d7f150b3f7b291": "Der Browserspeicher ist nicht verfügbar, daher wird diese Ablage nur für diese Sitzung im Arbeitsspeicher gehalten.",
   "c3a8f9b1b2e7d588": "Abgelegte Bilder wurden nicht gespeichert",
