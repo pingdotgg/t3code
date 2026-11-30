@@ -61,9 +61,9 @@ describe("breakdownHourLabel", () => {
     const last = hours.at(-1) ?? "";
     expect([first, last]).toEqual(["2026-03-07T14:30:00.000Z", "2026-03-08T13:30:00.000Z"]);
 
-    expect(breakdownHourLabel(first, hours, window, true)).toBe("Mar 7, 9 AM");
-    expect(breakdownHourLabel(last, hours, window, true)).toBe("Mar 8, 9 AM");
-    expect(breakdownHourLabel(hours[1] ?? "", hours, window, true)).toBe("10 AM");
+    expect(breakdownHourLabel(first, hours, window.timeZone, true)).toBe("Mar 7, 9 AM");
+    expect(breakdownHourLabel(last, hours, window.timeZone, true)).toBe("Mar 8, 9 AM");
+    expect(breakdownHourLabel(hours[1] ?? "", hours, window.timeZone, true)).toBe("10 AM");
   });
 
   it("keeps hour-only labels when the window's ends differ", () => {
@@ -72,7 +72,7 @@ describe("breakdownHourLabel", () => {
       timeZone: "America/New_York",
     };
     const hours = enumerateHourStarts(window.sinceTime ?? "", window.untilTime ?? "");
-    expect(hours.map((hour) => breakdownHourLabel(hour, hours, window, true))).toEqual(
+    expect(hours.map((hour) => breakdownHourLabel(hour, hours, window.timeZone, true))).toEqual(
       hours.map((hour) => formatHourShort(hour, window.timeZone, true)),
     );
   });

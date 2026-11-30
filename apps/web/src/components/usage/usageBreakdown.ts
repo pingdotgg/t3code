@@ -11,17 +11,20 @@ import { msg } from "gt-react";
 
 import type { ShareSegment } from "./UsageShareBar";
 
-/** Spring-forward can open and close a 24-hour window on the same wall-clock hour; date those rows. */
+// A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
 export function breakdownHourLabel(
   hourStart: string,
   hours: readonly string[],
-  { timeZone }: { readonly timeZone: string },
+  timeZone: string,
   hour12: boolean,
   locale?: string,
 ) {
   const label = (hour: string) => formatHourShort(hour, timeZone, hour12, locale);
-  const [first = "", last = ""] = [hours[0], hours.at(-1)];
-  return (hourStart === first || hourStart === last) && label(first) === label(last)
+  const first = hours[0];
+  const last = hours.at(-1);
+  const endsCollide =
+    first !== undefined && last !== undefined && first !== last && label(first) === label(last);
+  return endsCollide && (hourStart === first || hourStart === last)
     ? formatDateTimeShort(hourStart, timeZone, hour12, locale)
     : label(hourStart);
 }
