@@ -249,11 +249,12 @@ describe("ranking what a search found", () => {
     },
   );
 
-  it("matches pull requests across NFC and NFD Unicode forms", () => {
-    const precomposed = row({ number: 1, title: "Fix caf\u00e9" });
-    const decomposed = row({ number: 2, title: "Fix cafe\u0301" });
-    expect(matchesPullRequestQuery(precomposed, "cafe\u0301")).toBe(true);
-    expect(matchesPullRequestQuery(decomposed, "caf\u00e9")).toBe(true);
+  it.each([
+    ["cafe\u0301", "Fix caf\u00e9"],
+    ["caf\u00e9", "Fix cafe\u0301"],
+    ["έλεγχοσ", "Έλεγχος σύνδεσης"],
+  ])("matches a pull request title for query %s", (query, title) => {
+    expect(matchesPullRequestQuery(row({ title }), query)).toBe(true);
   });
 
   it("keeps loaded partial-word matches the host's whole-word search missed, after its answer", () => {
