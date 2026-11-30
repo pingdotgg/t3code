@@ -95,6 +95,20 @@ describe("threadHistoryMerge", () => {
     );
   });
 
+  it("clears the top cursor when a lower gap has already reached the start", () => {
+    const history = {
+      ...EMPTY_THREAD_HISTORY_META,
+      historyCursor: "before-10",
+      hasMoreHistory: true,
+      gaps: [{ cursor: "before-90", seamItemId: "item-90" }],
+    };
+    const page = { items: [row(10)], nextCursor: null, hasMoreHistory: false };
+    expect(applyHistoryRangeMeta(history, [row(10), row(90)], page, "before-90")).toMatchObject({
+      historyCursor: null,
+      hasMoreHistory: false,
+    });
+  });
+
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
     const initial = { ...v2Projection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
     const preview = [row(1), row(3)];

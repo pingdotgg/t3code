@@ -130,6 +130,7 @@ import {
   selectDeferredWorkPage,
   encodeThreadHistoryCursor,
   olderHistoryPagePolicy,
+  projectedRowEncodedBytes,
   selectHistoryPageFromCursor,
   selectRecentTimelineWindow,
   THREAD_HISTORY_PAGE_POLICY,
@@ -7966,6 +7967,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       mode?: "deferred" | "work" | "detached",
       /** Replaces the policy an older page takes from its cursor and target. */
       pagePolicy?: ThreadHistoryPagePolicy,
+      retainEntryId = throughEntryId,
     ) =>
       sql
         .withTransaction(
@@ -8003,6 +8005,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ? deferWorkHistoryRows(
                           indexed,
                           throughEntryId === undefined || detach ? undefined : 1,
+                          retainEntryId,
                         )
                       : indexed;
                   const policy =
@@ -8074,15 +8077,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (row) => row.canonicalPosition < end && isThreadHistoryUserTurn(row.item),
               ) ||
                 (yield* olderUserTurn));
+            const encodeSources = (rows: ReadonlyArray<IndexedTimelineRow>) =>
+              encodeTimelineSources(
+                rows.flatMap((row) =>
+                  row.synthetic ? [] : [{ threadId: row.sourceThreadId, id: row.sourceItemId }],
+                ),
+              );
             const materialize = Effect.fn("ProjectionStore.materializeHistoryRows")(function* (
               rows: ReadonlyArray<IndexedTimelineRow>,
             ) {
               if (rows.length === 0) return [];
-              const sources = yield* encodeTimelineSources(
-                rows
-                  .filter((row) => !row.synthetic)
-                  .map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
-              );
+              const sources = yield* encodeSources(rows);
               const payloads = yield* sql<{
                 thread_id: string;
                 turn_item_id: string;
@@ -8122,15 +8127,63 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : new ProjectionStoreReadError({ threadId, cause }),
               });
             });
-            const items = yield* materialize(
-              hasUserTurns
-                ? page.items.filter((row) => isConversationHistoryItem(row.item))
-                : page.items,
-            );
+            const candidates = hasUserTurns
+              ? page.items.filter((row) => isConversationHistoryItem(row.item))
+              : page.items;
+            const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
+            const materializeJump = Effect.gen(function* () {
+              if (candidates.length === 0) return [];
+              const sources = yield* encodeSources(candidates);
+              const sizes = yield* sql<{ thread_id: string; turn_item_id: string; bytes: number }>`
+                SELECT item.thread_id, item.turn_item_id, octet_length(item.payload_json) AS bytes
+                FROM json_each(${sources}) AS wanted
+                CROSS JOIN orchestration_v2_projection_turn_items AS item
+                  ON item.turn_item_id = json_extract(wanted.value, '$.id')
+                  AND item.thread_id = json_extract(wanted.value, '$.threadId')`;
+              const rawSizes = new Map(
+                sizes.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.bytes]),
+              );
+              const loaded: OrchestrationV2ProjectedTurnItem[] = [];
+              let wireBytes = 0;
+              let exhaustedBudget = false;
+              let end = candidates.length;
+              while (end > 0 && !exhaustedBudget) {
+                const remainingBytes = policy.maxEncodedBytes - wireBytes;
+                let start = end;
+                let rawBytes = 0;
+                while (start > 0) {
+                  const row = candidates[start - 1]!;
+                  const bytes = rawSizes.get(`${row.sourceThreadId}:${row.sourceItemId}`) ?? 0;
+                  if (start < end && rawBytes + bytes > remainingBytes) break;
+                  rawBytes += bytes;
+                  start -= 1;
+                }
+                const batch = yield* materialize(candidates.slice(start, end));
+                for (const row of batch.reverse()) {
+                  const bytes = projectedRowEncodedBytes(row);
+                  projectedBytes.set(row, bytes);
+                  wireBytes += bytes;
+                  // Keep the first excluded row so the selector knows to emit a continuation.
+                  exhaustedBudget = loaded.length > 0 && wireBytes > policy.maxEncodedBytes;
+                  loaded.push(row);
+                  if (exhaustedBudget) break;
+                }
+                end = start;
+              }
+              return loaded.reverse();
+            });
+            const jumping = throughEntryId !== undefined && workMode !== "work";
+            const items = yield* jumping ? materializeJump : materialize(candidates);
             const bounded = selectRecentTimelineWindow({
               items,
               snapshotSequence,
               policy,
+              ...(jumping
+                ? {
+                    rowEncodedBytes: (row) =>
+                      projectedBytes.get(row) ?? projectedRowEncodedBytes(row),
+                  }
+                : {}),
             });
             const requests =
               workMode === "work"
@@ -8216,8 +8269,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           );
         if (from === undefined || target === undefined || target >= from) return null;
         const [between] = yield* sql<{ rows: number }>`
-          SELECT COUNT(*) AS rows FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND ordinal > ${target} AND ordinal < ${from}`;
+          SELECT COUNT(*) AS rows FROM (
+            SELECT 1 FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND ordinal > ${target} AND ordinal < ${from}
+            LIMIT ${THREAD_HISTORY_DETACH_MIN_ROWS + 1}
+          )`;
         if ((between?.rows ?? 0) <= THREAD_HISTORY_DETACH_MIN_ROWS) return null;
         // Matches are stepped through forwards, and what follows one is read with it, so the
         // page runs well past the match and keeps only a little before it.
@@ -8270,6 +8326,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             conversationOnly,
             "deferred",
             THREAD_HISTORY_DETACHED_PAGE_POLICY,
+            throughEntryId,
           );
           const reached = page.items.some(
             ({ item }) =>

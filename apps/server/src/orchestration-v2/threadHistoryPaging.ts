@@ -237,6 +237,7 @@ export function isFoldableWorkItem(item: HistoryRow["item"]): boolean {
 export function deferWorkHistoryRows<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
   inlineLimit = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  retainEntryId?: string,
 ): Row[] {
   const blocked = new Set(
     items.flatMap(({ item }) =>
@@ -266,7 +267,9 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
     if (group.length <= inlineLimit) continue;
     const first = group[0]!;
     const last = group.at(-1)!;
-    for (const row of group.slice(1)) omitted.add(row);
+    for (const row of group.slice(1)) {
+      if (row.sourceItemId !== retainEntryId) omitted.add(row);
+    }
     anchors.set(first, {
       ...first,
       item: {

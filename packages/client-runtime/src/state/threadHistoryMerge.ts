@@ -306,7 +306,10 @@ export function applyHistoryRangeMeta(
     const landed = fresh.filter((row) => row.item.ordinal > above && row.item.ordinal < below);
     if (landed.length === 0) {
       // A page asked from this stretch that brought nothing new for it has closed it.
-      if (stretch.cursor !== requestCursor || page.detached === true) {
+      if (stretch.top && reachesStart) {
+        historyCursor = null;
+        hasMoreHistory = false;
+      } else if (stretch.cursor !== requestCursor || page.detached === true) {
         if (!stretch.top) gaps.push({ cursor: stretch.cursor, seamItemId: seamRow.sourceItemId });
       } else if (stretch.top) {
         historyCursor = page.nextCursor;

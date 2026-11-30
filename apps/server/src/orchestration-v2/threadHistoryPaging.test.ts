@@ -188,6 +188,11 @@ describe("threadHistoryPaging", () => {
     // A jump to an entry folds the smaller groups on its way too.
     const folded = deferWorkHistoryRows(work.slice(0, 2), 1);
     expect(folded.map((row) => row.item.deferredWork?.itemCount)).toEqual([2]);
+    const target = work[1]!;
+    expect(deferWorkHistoryRows(work.slice(0, 2), 1, target.sourceItemId)).toEqual([
+      ...folded,
+      target,
+    ]);
     expect(deferWorkHistoryRows(work.slice(0, 1), 1)[0]!.item.deferredWork).toBeUndefined();
     const deferredWork = deferWorkHistoryRows(work)[0]!.item.deferredWork!;
     expect(deferredWork.itemCount).toBe(151);

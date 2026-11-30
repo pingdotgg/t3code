@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -1062,11 +1063,21 @@ describe("V2 history materialization", () => {
         sourceItemId: "absent",
         position: items.length,
       });
-      const page = yield* projection.getThreadHistoryPage(threadId, cursor, "wide:0");
+      const fullPayloadReads: number[] = [];
+      const page = yield* projection.getThreadHistoryPage(threadId, cursor, "wide:0").pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+            fullPayloadReads.push((JSON.parse(String(params[0])) as unknown[]).length);
+          }
+          return Effect.succeed(statement);
+        }),
+      );
       assert.deepEqual(
         page.items.map((row) => row.sourceItemId),
         ["wide:2", "wide:3"],
       );
+      assert.deepEqual(fullPayloadReads, [2, 1]);
       assert.isAtMost(Buffer.byteLength(JSON.stringify(page.items)), 8 * 1_048_576);
       assert.isTrue(page.hasMoreHistory);
     }).pipe(Effect.provide(layerTest)),

@@ -2218,39 +2218,36 @@ describe("EnvironmentThreads", () => {
         sourceItemId: item.id,
         item,
       });
-      const [target, between, recent] = [
+      const [target, between, late, recent] = [
         command("item:target", 1),
         command("item:between", 2),
+        command("item:late", 20),
         command("item:recent", 50),
       ];
       const requests: Array<Record<string, string | null>> = [];
       const harness = yield* makeHarness({
         historyHttpClient: HttpClient.make((request, url) => {
+          const cursor = url.searchParams.get("cursor");
           const through = url.searchParams.get("throughEntryId");
           requests.push({
-            cursor: url.searchParams.get("cursor"),
+            cursor,
             through,
             detach: url.searchParams.get("detach"),
           });
+          const page =
+            through === between.id
+              ? cursor === "before-late"
+                ? { items: [projected(between)], nextCursor: "before-between" }
+                : { items: [projected(late)], nextCursor: "before-late" }
+              : {
+                  items: [projected(target)],
+                  nextCursor: "before-target",
+                  ...(through === null ? {} : { detached: true }),
+                };
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
-              Response.json(
-                through === null
-                  ? {
-                      snapshotSequence: 14,
-                      items: [projected(target), projected(between)],
-                      nextCursor: "before-target",
-                      hasMoreHistory: true,
-                    }
-                  : {
-                      snapshotSequence: 14,
-                      items: [projected(target)],
-                      nextCursor: "before-target",
-                      hasMoreHistory: true,
-                      detached: true,
-                    },
-              ),
+              Response.json({ ...page, snapshotSequence: 14, hasMoreHistory: true }),
             ),
           );
         }),
@@ -2289,11 +2286,17 @@ describe("EnvironmentThreads", () => {
         },
       });
 
-      expect(yield* harness.loadEarlier(undefined, { gapSeamItemId: recent.id })).toEqual({
+      expect(yield* harness.loadEarlier(between.id, { detach: true })).toEqual({ _tag: "loaded" });
+      expect(yield* shown).toMatchObject({
+        rows: [target.id, between.id, late.id, recent.id],
+        history: { gaps: [{ cursor: "before-between", seamItemId: between.id }] },
+      });
+
+      expect(yield* harness.loadEarlier(undefined, { gapSeamItemId: between.id })).toEqual({
         _tag: "loaded",
       });
       const filled = yield* shown;
-      expect(filled.rows).toEqual([target.id, between.id, recent.id]);
+      expect(filled.rows).toEqual([target.id, between.id, late.id, recent.id]);
       expect(filled.history.gaps).toBeUndefined();
       expect(filled.history).toMatchObject({
         historyCursor: "before-target",
@@ -2301,7 +2304,9 @@ describe("EnvironmentThreads", () => {
       });
       expect(requests).toEqual([
         { cursor: "top-cursor", through: target.id, detach: "1" },
-        { cursor: "top-cursor", through: null, detach: null },
+        { cursor: "top-cursor", through: between.id, detach: "1" },
+        { cursor: "before-late", through: between.id, detach: "1" },
+        { cursor: "before-between", through: null, detach: null },
       ]);
     }),
   );

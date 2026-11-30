@@ -893,15 +893,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (Result.isFailure(pageResult))
           return yield* failLoad(formatHistoryError(pageResult.failure));
         const page = pageResult.success;
-        // A page beside a gap is one step: it goes where its rows belong, and the gaps
-        // around it record what it left unloaded.
-        const placed = fromGap || page.detached === true;
         const keepPaging =
           workAnchorId !== undefined
             ? page.nextCursor !== null
-            : !placed &&
+            : page.detached !== true &&
               page.hasMoreHistory &&
-              !page.items.some(({ item }) => (jumping ? reachesTarget(item) : startsTurn(item)));
+              (jumping
+                ? !page.items.some(({ item }) => reachesTarget(item))
+                : !fromGap && !page.items.some(({ item }) => startsTurn(item)));
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined
@@ -927,39 +926,42 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               if (!isCurrent(latest)) return [staleResult(latest), latest];
               if (Option.isNone(latest.data) || latest.status === "deleted")
                 return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
+              let projection = latest.data.value;
+              let history = latest.history;
+              let pageCursor = requestCursor;
+              for (const entry of pages) {
+                const placed = fromGap || entry.detached === true;
+                history =
+                  workAnchorId !== undefined
+                    ? { ...history, expanded: true }
+                    : placed
+                      ? applyHistoryRangeMeta(
+                          history,
+                          projection.visibleTurnItems,
+                          entry,
+                          pageCursor,
+                        )
+                      : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
+                projection = mergeOlderSubagentsIntoProjection(
+                  mergeOlderHistoryIntoProjection(
+                    projection,
+                    entry.items,
+                    workAnchorId === undefined
+                      ? undefined
+                      : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
+                    placed,
+                  ),
+                  entry.subagents,
+                );
+                pageCursor = entry.nextCursor ?? pageCursor;
+              }
               return [
                 { _tag: "loaded" },
                 {
                   ...latest,
-                  data: Option.some(
-                    pages.reduce(
-                      (projection, { items, subagents, nextCursor }) =>
-                        mergeOlderSubagentsIntoProjection(
-                          mergeOlderHistoryIntoProjection(
-                            projection,
-                            items,
-                            workAnchorId === undefined
-                              ? undefined
-                              : { anchorId: workAnchorId, nextCursor },
-                            placed,
-                          ),
-                          subagents,
-                        ),
-                      latest.data.value,
-                    ),
-                  ),
+                  data: Option.some(projection),
                   status: workAnchorId === undefined && waiting ? "synchronizing" : latest.status,
-                  history:
-                    workAnchorId !== undefined
-                      ? { ...latest.history, expanded: true }
-                      : placed
-                        ? applyHistoryRangeMeta(
-                            latest.history,
-                            latest.data.value.visibleTurnItems,
-                            page,
-                            requestCursor,
-                          )
-                        : { ...applyHistoryPageMeta(latest.history, page), loading: keepPaging },
+                  history,
                 },
               ];
             },
