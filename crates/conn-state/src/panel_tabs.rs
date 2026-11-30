@@ -367,24 +367,42 @@ impl ThreadPanels {
             .unwrap_or_default()
     }
 
+    /// Every thread's tabs: the shown thread's (`shown`) first, then each parked thread's.
+    fn every_panel<'a>(
+        &'a self,
+        shown: &'a RightPanelTabs,
+    ) -> impl Iterator<Item = (&'a PanelOwner, &'a RightPanelTabs)> + 'a {
+        let current = self.owner.as_ref().map(|owner| (owner, shown));
+        let parked = self
+            .parked
+            .iter()
+            .filter(|(owner, _)| self.owner.as_ref() != Some(*owner))
+            .map(|(owner, panel)| (owner, &panel.tabs));
+        current.into_iter().chain(parked)
+    }
+
     /// Lists every open `(owner, browser_tab_id)` across the shown thread and all parked threads.
     #[must_use]
     pub fn all_browser_tabs(&self, shown: &RightPanelTabs) -> Vec<(PanelOwner, BrowserTabId)> {
-        let mut out = Vec::new();
-        if let Some(owner) = &self.owner {
-            for id in shown.browser_ids() {
-                out.push((owner.clone(), id));
-            }
-        }
-        for (owner, panel) in &self.parked {
-            if self.owner.as_ref() == Some(owner) {
-                continue;
-            }
-            for id in panel.tabs.browser_ids() {
-                out.push((owner.clone(), id));
-            }
-        }
-        out
+        self.every_panel(shown)
+            .flat_map(|(owner, tabs)| tabs.browser_ids().map(|id| (owner.clone(), id)))
+            .collect()
+    }
+
+    /// Lists every open `(owner, add-on id)` web-panel tab across the shown thread and all
+    /// parked threads.
+    #[must_use]
+    pub fn all_addon_tabs(&self, shown: &RightPanelTabs) -> Vec<(PanelOwner, String)> {
+        self.every_panel(shown)
+            .flat_map(|(owner, tabs)| {
+                tabs.tabs().iter().filter_map(|tab| match tab {
+                    PanelSurface::Kind(RightPanelTab::Addon(id)) => {
+                        Some((owner.clone(), id.clone()))
+                    }
+                    _ => None,
+                })
+            })
+            .collect()
     }
 
     /// Finds the [`PanelOwner`] that owns browser tab `tab_id`, searching the shown thread first
@@ -1130,6 +1148,28 @@ mod tests {
             "localhost:3000/a"
         );
         assert_eq!(browser_tab_title("", ""), "Browser");
+    }
+
+    #[test]
+    fn all_addon_tabs_lists_each_thread_s_web_panels() {
+        let mut panels = ThreadPanels::default();
+        let mut shown = ThreadPanel::default();
+        panels.switch(Some("a".into()), &mut shown);
+        shown.tabs.add(RightPanelTab::Addon("orbit".to_owned()));
+        shown.tabs.new_browser();
+        panels.switch(Some("b".into()), &mut shown);
+        shown.tabs.add(RightPanelTab::Files);
+        shown.tabs.add(RightPanelTab::Addon("radar".to_owned()));
+
+        let mut listed = panels.all_addon_tabs(&shown.tabs);
+        listed.sort_by(|x, y| x.1.cmp(&y.1));
+        assert_eq!(
+            listed,
+            vec![
+                (PanelOwner::from("a"), "orbit".to_owned()),
+                (PanelOwner::from("b"), "radar".to_owned()),
+            ]
+        );
     }
 
     #[test]

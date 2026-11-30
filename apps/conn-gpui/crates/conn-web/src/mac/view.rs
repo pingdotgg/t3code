@@ -40,6 +40,8 @@ type ContextMenuCallback = Arc<dyn Fn(ContextMenuEvent) + Send + Sync>;
 type OpenTabCallback = Arc<dyn Fn(crate::NewTabRequest) + Send + Sync>;
 /// The host's new-tab handler, shared by the popup and request handlers.
 pub(crate) type OpenTabSlot = Arc<Mutex<Option<OpenTabCallback>>>;
+/// The origin a view's main frame is held to, shared with the request handler.
+pub(crate) type NavigationOriginSlot = Arc<Mutex<Option<String>>>;
 
 /// Ref-counted CEF `Browser` handle marshaled onto `ThreadId::UI` for CDP dispatch.
 #[derive(Clone)]
@@ -126,6 +128,8 @@ struct Shared {
     on_favicon: Mutex<Option<FaviconCallback>>,
     on_context_menu: Mutex<Option<ContextMenuCallback>>,
     on_open_tab: OpenTabSlot,
+    /// The only origin the main frame may load, for a view held to one (a web panel).
+    navigation_origin: NavigationOriginSlot,
     /// When the last `load_url` was called, and how many paints came since (trace only).
     load_began: Mutex<Option<std::time::Instant>>,
     paints_since_load: AtomicU32,
@@ -338,6 +342,7 @@ impl MacBrowserView {
             on_favicon: Mutex::new(None),
             on_context_menu: Mutex::new(None),
             on_open_tab: Arc::new(Mutex::new(None)),
+            navigation_origin: Arc::new(Mutex::new(None)),
             load_began: Mutex::new(None),
             paints_since_load: AtomicU32::new(0),
             load_error: Mutex::new(None),
@@ -370,6 +375,7 @@ impl MacBrowserView {
             super::toolbar_hooks::ToolbarRequestHandler::new(
                 shared.toolbar_response.clone(),
                 shared.on_open_tab.clone(),
+                shared.navigation_origin.clone(),
             ),
             ViewJsDialogHandler::new(shared.clone()),
             ViewDialogHandler::new(shared.clone()),
@@ -609,6 +615,12 @@ impl MacBrowserView {
     ) {
         if let Ok(mut slot) = self.shared.on_open_tab.lock() {
             *slot = Some(Arc::new(callback));
+        }
+    }
+
+    pub(crate) fn set_navigation_origin(&self, origin: Option<String>) {
+        if let Ok(mut slot) = self.shared.navigation_origin.lock() {
+            *slot = origin;
         }
     }
 

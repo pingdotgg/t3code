@@ -80,6 +80,9 @@ pub(crate) enum SurfaceEvent {
     /// The reader pressed a mouse button or key in the surface. Owners use it to allow
     /// actions that need a recent user gesture, such as opening a link.
     UserInput,
+    /// A surface held to one origin asked to show a link in a browser tab: a user's click off
+    /// that origin, or a new-tab link.
+    OpenTab(conn_web::NewTabRequest),
 }
 
 pub(crate) struct IsolatedSurface {
@@ -106,6 +109,10 @@ pub(crate) struct IsolatedSurface {
     applied_hidden: Rc<Cell<Option<bool>>>,
     creating_view: Rc<Cell<bool>>,
     visible: Rc<Cell<bool>>,
+    /// Make the page even while hidden, so an agent can drive it.
+    view_while_hidden: Rc<Cell<bool>>,
+    /// The only origin the page's main frame may load (a web panel's); `None` leaves it open.
+    navigation_origin: Rc<RefCell<Option<String>>>,
     phase: SurfacePhase,
     polling_runtime: bool,
     wake_task: Option<Task<()>>,
@@ -218,6 +225,8 @@ impl IsolatedSurface {
             applied_hidden: Rc::new(Cell::new(None)),
             creating_view: Rc::new(Cell::new(false)),
             visible: Rc::new(Cell::new(true)),
+            view_while_hidden: Rc::new(Cell::new(false)),
+            navigation_origin: Rc::new(RefCell::new(None)),
             phase,
             polling_runtime: false,
             wake_task: None,
@@ -273,6 +282,8 @@ impl IsolatedSurface {
             applied_hidden: Rc::new(Cell::new(None)),
             creating_view: Rc::new(Cell::new(false)),
             visible: Rc::new(Cell::new(true)),
+            view_while_hidden: Rc::new(Cell::new(false)),
+            navigation_origin: Rc::new(RefCell::new(None)),
             phase,
             polling_runtime: false,
             wake_task: None,
@@ -311,6 +322,46 @@ impl IsolatedSurface {
     #[must_use]
     pub(crate) fn cdp(&self) -> Option<conn_web::CdpHandle> {
         self.view.borrow().as_ref().and_then(BrowserView::cdp)
+    }
+
+    /// The page's automation channel once the offscreen view exists, for the preview host.
+    #[must_use]
+    pub(crate) fn control(&self) -> Option<conn_web::PageControl> {
+        self.view.borrow().as_ref().and_then(BrowserView::control)
+    }
+
+    /// Holds the page's main frame to `origin`: Chromium cancels every navigation and redirect
+    /// off it before it commits, and a user's click there becomes [`SurfaceEvent::OpenTab`].
+    pub(crate) fn set_navigation_origin(&mut self, origin: Option<String>) {
+        if let Some(view) = self.view.borrow().as_ref() {
+            view.set_navigation_origin(origin.clone());
+        }
+        *self.navigation_origin.borrow_mut() = origin;
+    }
+
+    /// Makes the page while the surface is hidden, at `bounds` until it is laid out, so an
+    /// agent can drive it. Chromium starts first if it is not running yet.
+    pub(crate) fn make_view_while_hidden(&mut self, bounds: WebRect, cx: &mut Context<'_, Self>) {
+        self.view_while_hidden.set(true);
+        if self.last_bounds.get().is_none() {
+            self.last_bounds.set(Some(bounds));
+        }
+        if self.view.borrow().is_some() {
+            return;
+        }
+        // Hidden surfaces never started Chromium; this is the same start a shown one makes.
+        if self.page_url.is_empty() || runtime_warmup::disabled() {
+            self.start_runtime(cx);
+            return;
+        }
+        if WebRuntime::global().state() == WebRuntimeState::Running {
+            self.phase = SurfacePhase::Running;
+            self.maybe_create_view_deferred(cx);
+        } else {
+            runtime_warmup::begin(cx);
+            self.phase = runtime_phase(&WebRuntime::global().state());
+            self.poll_runtime_ready(cx);
+        }
     }
 
     /// Returns an error message when this surface cannot load its page (for example, Chromium
@@ -466,13 +517,18 @@ impl IsolatedSurface {
         let last_bounds = self.last_bounds.clone();
         let last_scale = self.last_scale.clone();
         let visible = self.visible.clone();
+        let view_while_hidden = self.view_while_hidden.clone();
         let applied_hidden = self.applied_hidden.clone();
+        let navigation_origin = self.navigation_origin.clone();
         let entity = cx.entity().downgrade();
 
         // Defer BrowserView creation until after GPUI finishes the current frame.
         cx.defer(move |cx| {
             creating_flag.set(false);
-            if view_slot.borrow().is_some() || entity.upgrade().is_none() || !visible.get() {
+            if view_slot.borrow().is_some()
+                || entity.upgrade().is_none()
+                || !(visible.get() || view_while_hidden.get())
+            {
                 return;
             }
             let rect = last_bounds.get().unwrap_or(bounds);
@@ -502,6 +558,15 @@ impl IsolatedSurface {
                         }
                         true
                     });
+                    // Read now, not when the view was asked for: the owner may set it after.
+                    let navigation_origin = navigation_origin.borrow().clone();
+                    if navigation_origin.is_some() {
+                        let tab_tx = event_tx.clone();
+                        browser_view.on_open_tab(move |request| {
+                            let _ = tab_tx.try_send(SurfaceEvent::OpenTab(request));
+                        });
+                        browser_view.set_navigation_origin(navigation_origin);
+                    }
                     browser_view.on_load_end(move |url, _status| {
                         let _ = event_tx.try_send(SurfaceEvent::PageLoaded {
                             url: url.to_owned(),

@@ -75,6 +75,7 @@ wrap_request_handler! {
     pub(crate) struct ToolbarRequestHandler {
         slot: ToolbarResponseSlot,
         open_tab: super::view::OpenTabSlot,
+        navigation_origin: super::view::NavigationOriginSlot,
     }
 
     impl RequestHandler {
@@ -97,7 +98,8 @@ wrap_request_handler! {
             super::view::offer_tab(&self.open_tab, decision)
         }
 
-        // Logged for `CONN_WEB_TRACE`: every navigation the browser process is about to start.
+        // Every navigation the browser process is about to start, redirects included. A view
+        // held to one origin cancels a main-frame load off it here, before it commits.
         fn on_before_browse(
             &self,
             _browser: Option<&mut Browser>,
@@ -106,15 +108,29 @@ wrap_request_handler! {
             user_gesture: c_int,
             is_redirect: c_int,
         ) -> c_int {
-            if frame.is_some_and(|f| f.is_main() == 1)
-                && let Some(request) = request
-            {
+            let main_frame = frame.is_some_and(|f| f.is_main() == 1);
+            let Some(request) = request else {
+                return 0;
+            };
+            let url = CefString::from(&request.url()).to_string();
+            if main_frame {
                 super::view::trace(&format!(
-                    "on_before_browse {} gesture={user_gesture} redirect={is_redirect}",
-                    CefString::from(&request.url())
+                    "on_before_browse {url} gesture={user_gesture} redirect={is_redirect}"
                 ));
             }
-            0
+            let origin = self
+                .navigation_origin
+                .lock()
+                .ok()
+                .and_then(|origin| origin.clone());
+            let decision = crate::popup::before_browse(
+                origin.as_deref(),
+                &url,
+                main_frame,
+                user_gesture == 1,
+                is_redirect == 1,
+            );
+            super::view::offer_tab(&self.open_tab, decision)
         }
 
         // A crashed or killed renderer ends every load that was waiting on it.

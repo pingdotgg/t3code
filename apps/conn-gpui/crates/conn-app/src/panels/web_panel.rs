@@ -8,12 +8,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
+use conn_preview_driver::PagePolicy;
+use conn_state::BrowserTabId;
 use conn_theme::{Appearance, Rgba, Tokens};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window, div,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window, div,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -24,6 +27,7 @@ use super::addons::PanelAddon;
 use super::web_bridge::CAPABILITY_API_SEND;
 use super::web_bridge::{CAPABILITY_ORBIT_GATEWAY, StaticAddonRoot, WebBridge, WebBridgeConfig};
 use crate::chat::embedded_document::{IsolatedSurface, SurfaceEvent};
+use crate::preview_host::{BrowserHandle, PageFacts};
 
 /// Environment variable that opts the API right-panel tab into the web panel host.
 /// When unset or blank, `RightPanelTab::Api` renders native `conn-panel-api` identically to today.
@@ -482,6 +486,42 @@ fn evaluate_tool_call_on_cdp(
     result_rx
 }
 
+/// The size a hidden panel's page gets until the panel is laid out.
+const HIDDEN_PAGE_BOUNDS: conn_web::Rect = conn_web::Rect {
+    x: 0.0,
+    y: 0.0,
+    width: 900.0,
+    height: 700.0,
+};
+
+/// The query parameters that carry a loopback panel's bridge credentials in its address.
+pub(crate) const BRIDGE_URL_PARAMS: [&str; 2] = ["bridge", "token"];
+
+/// [`BRIDGE_URL_PARAMS`] as the preview policy's private parameters, which the preview host
+/// cuts from every answer a panel tab gives.
+pub(crate) fn bridge_url_params() -> Vec<String> {
+    BRIDGE_URL_PARAMS
+        .iter()
+        .map(|&key| key.to_owned())
+        .collect()
+}
+
+/// `raw` without the bridge credentials a loopback panel's address carries, so they never reach
+/// the server or an agent through the tab's reported address. The same cut as every answer's.
+fn public_panel_url(raw: &str) -> String {
+    conn_preview_driver::strip_query_params(raw, &bridge_url_params())
+}
+
+/// What a web panel tells its owner.
+#[derive(Debug)]
+pub(crate) enum WebPanelEvent {
+    /// The panel loaded a page; the preview host reports its address.
+    PageChanged,
+    /// The user clicked a link off the panel's origin, or a new-tab link: it opens in a browser
+    /// tab, and the panel stays where it is.
+    OpenTab { url: String, background: bool },
+}
+
 struct PendingToolCall {
     id: u64,
     tool: String,
@@ -503,6 +543,31 @@ pub(crate) struct WebPanelHost {
     page_loaded: bool,
     next_tool_call_id: u64,
     pending_tool_calls: Vec<PendingToolCall>,
+    /// The address the panel was made with, credentials included.
+    target_url: String,
+    /// The main frame's address after the last load.
+    loaded_url: Option<String>,
+    /// The name agents see for this panel's desktop tabs, such as "Orbit (panel)".
+    preview_title: String,
+    /// The desktop tabs agents drive this panel through: one per thread that holds it.
+    preview_handles: Vec<Arc<BrowserHandle>>,
+    /// Whether the page's control went to the handles since the page was made.
+    control_attached: bool,
+    /// The desktop tab whose thread the shared page shows now. Agents of other threads holding
+    /// this panel are refused while it shows someone else's.
+    serving: tokio::sync::watch::Sender<Option<BrowserTabId>>,
+}
+
+impl EventEmitter<WebPanelEvent> for WebPanelHost {}
+
+impl Drop for WebPanelHost {
+    fn drop(&mut self) {
+        self.serving.send_replace(None);
+        for handle in &self.preview_handles {
+            handle.set_control(None);
+            handle.set_panel_gate(None);
+        }
+    }
 }
 
 impl fmt::Debug for WebPanelHost {
@@ -545,9 +610,12 @@ impl WebPanelHost {
         let ax_id = format!("web-panel-{}", config.id);
         let annotator_id = format!("web-panel.{}", config.id);
         let label = config.label;
+        let preview_title = format!("{label} (panel)");
+        let surface_url = target_url.clone();
+        let surface_url_origin = target_url.clone();
         let surface = cx.new(|cx| {
             let mut surface = IsolatedSurface::new_url(
-                target_url,
+                surface_url,
                 ax_id,
                 label.clone(),
                 tokens.clone(),
@@ -555,16 +623,26 @@ impl WebPanelHost {
                 cx,
             );
             surface.set_annotator_surface(annotator_id, label);
+            // The panel never leaves the origin it was made with, whatever it clicks or follows.
+            surface.set_navigation_origin(super::addons::origin_of_url(&surface_url_origin));
             surface
         });
-        let surface_sub = cx.subscribe(&surface, |this, _, event: &SurfaceEvent, cx| {
-            if let SurfaceEvent::PageLoaded { url } = event {
+        let surface_sub = cx.subscribe(&surface, |this, _, event: &SurfaceEvent, cx| match event {
+            SurfaceEvent::PageLoaded { url } => {
                 this.page_loaded = true;
+                this.loaded_url = Some(url.clone());
                 this.push_bridge(url, cx);
                 this.push_theme(cx);
                 this.push_context(cx);
                 this.flush_pending_tool_calls(cx);
+                this.sync_preview_handles(cx);
+                cx.emit(WebPanelEvent::PageChanged);
             }
+            SurfaceEvent::OpenTab(request) => cx.emit(WebPanelEvent::OpenTab {
+                url: request.url.clone(),
+                background: request.background,
+            }),
+            SurfaceEvent::Message(_) | SurfaceEvent::UserInput => {}
         });
 
         Self {
@@ -578,6 +656,105 @@ impl WebPanelHost {
             page_loaded: false,
             next_tool_call_id: 1,
             pending_tool_calls: Vec::new(),
+            target_url,
+            loaded_url: None,
+            preview_title,
+            preview_handles: Vec::new(),
+            control_attached: false,
+            serving: tokio::sync::watch::Sender::new(None),
+        }
+    }
+
+    /// Records whose thread the shared page shows now: `tab` is that thread's desktop tab for
+    /// this panel, `None` for no thread (a draft).
+    pub(crate) fn set_serving_tab(&self, tab: Option<BrowserTabId>) {
+        self.serving.send_if_modified(|held| {
+            let changed = *held != tab;
+            *held = tab;
+            changed
+        });
+    }
+
+    /// The title of this panel's desktop tabs, which tells agents it is a panel.
+    pub(crate) fn preview_title(&self) -> &str {
+        &self.preview_title
+    }
+
+    /// The origin agents may navigate this panel within: the one it was made with.
+    pub(crate) fn origin(&self) -> Option<String> {
+        super::addons::origin_of_url(&self.target_url)
+    }
+
+    /// The address the panel shows, without bridge credentials.
+    pub(crate) fn current_url(&self) -> String {
+        public_panel_url(self.loaded_url.as_deref().unwrap_or(&self.target_url))
+    }
+
+    /// Hands the panel the desktop tabs agents drive it through, with what they may do there.
+    /// The panel's page, once it exists, is theirs; tabs no longer listed let go of it.
+    pub(crate) fn set_preview_handles(
+        &mut self,
+        handles: Vec<Arc<BrowserHandle>>,
+        policy: PagePolicy,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let policy = PagePolicy {
+            origin: self.origin(),
+            name: format!("the {} tab", self.preview_title),
+            ..policy
+        };
+        let control = self.surface.read(cx).control();
+        for old in &self.preview_handles {
+            if !handles.iter().any(|handle| Arc::ptr_eq(handle, old)) {
+                old.set_control(None);
+                old.set_panel_gate(None);
+            }
+        }
+        for handle in &handles {
+            handle.set_policy(policy.clone());
+            // Before the page: no request may reach it unchecked.
+            handle.set_panel_gate(Some(self.serving.subscribe()));
+            let known = self
+                .preview_handles
+                .iter()
+                .any(|old| Arc::ptr_eq(handle, old));
+            if (!known || !self.control_attached) && control.is_some() {
+                handle.set_control(control.clone());
+            }
+        }
+        self.preview_handles = handles;
+        self.control_attached = control.is_some();
+        self.write_preview_facts();
+    }
+
+    /// Makes the panel's page even while it is hidden, for an agent's request.
+    pub(crate) fn make_page_for_agent(&mut self, cx: &mut Context<'_, Self>) {
+        self.surface.update(cx, |surface, cx| {
+            surface.make_view_while_hidden(HIDDEN_PAGE_BOUNDS, cx);
+        });
+    }
+
+    /// Gives the handles the page once it exists, and the panel's address and title.
+    fn sync_preview_handles(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.control_attached
+            && let Some(control) = self.surface.read(cx).control()
+        {
+            for handle in &self.preview_handles {
+                handle.set_control(Some(control.clone()));
+            }
+            self.control_attached = true;
+        }
+        self.write_preview_facts();
+    }
+
+    fn write_preview_facts(&self) {
+        let facts = PageFacts {
+            url: self.current_url(),
+            title: self.preview_title.clone(),
+            ..PageFacts::default()
+        };
+        for handle in &self.preview_handles {
+            handle.set_facts(facts.clone());
         }
     }
 
@@ -991,6 +1168,24 @@ mod tests {
         let bundled = config(None).bridge_config();
         assert!(bundled.static_roots.contains_key("orbit"));
         assert!(bundled.allowed_origins.is_empty());
+    }
+
+    #[test]
+    fn a_panels_reported_url_never_carries_bridge_credentials() {
+        assert_eq!(
+            public_panel_url(
+                "http://127.0.0.1:5000/panels/api/dist/index.html?bridge=http%3A%2F%2F127.0.0.1%3A5000&token=secret"
+            ),
+            "http://127.0.0.1:5000/panels/api/dist/index.html"
+        );
+        assert_eq!(
+            public_panel_url("http://127.0.0.1:5000/a?view=nodes&token=secret"),
+            "http://127.0.0.1:5000/a?view=nodes"
+        );
+        assert_eq!(
+            public_panel_url("https://orbit-panel.test/nodes?view=all"),
+            "https://orbit-panel.test/nodes?view=all"
+        );
     }
 
     #[test]

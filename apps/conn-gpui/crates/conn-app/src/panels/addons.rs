@@ -173,6 +173,21 @@ impl PanelAddon {
         }
     }
 
+    /// What agents may do on this panel's desktop tabs. A panel whose bridge grants any
+    /// capability (`api.send`, `orbit.gateway`, ...) runs no agent scripts: a script could read
+    /// the bridge token and act as this Mac. Every panel stays on `origin`, and its answers never
+    /// carry the bridge credentials of its address.
+    #[must_use]
+    pub(crate) fn preview_policy(&self, origin: Option<String>) -> conn_preview_driver::PagePolicy {
+        let config = super::web_panel::WebPanelConfig::for_addon(self);
+        conn_preview_driver::PagePolicy {
+            scripts: config.bridge_config().capabilities.is_empty(),
+            origin,
+            name: format!("the {} (panel) tab", self.manifest.name),
+            private_params: super::web_panel::bridge_url_params(),
+        }
+    }
+
     /// Returns the active external URL (`CONN_WEB_PANEL_<UPPER_ID>_URL`, else `manifest.previewUrl`,
     /// else `manifest.devUrl`, else `manifest.url`), or `None` when the add-on should be served
     /// from `WebBridge`'s loopback static file server.
@@ -1097,6 +1112,50 @@ mod tests {
             fs::create_dir_all(parent).expect("create parent dirs");
         }
         fs::write(path, content).expect("write file");
+    }
+
+    /// Manifests as installed on a Mac (`~/.conn/panels/<id>/conn-panel.json`), loaded the way
+    /// the app loads them.
+    fn installed_addon(id: &str, manifest: &str) -> (TempDir, PanelAddon) {
+        let dir = TempDir::new().expect("temp dir");
+        let addon_dir = dir.path().join(id);
+        write_file(&addon_dir.join(MANIFEST_FILENAME), manifest);
+        write_file(&addon_dir.join("dist/index.html"), "<!doctype html>");
+        let addon = load_addon_dir(&addon_dir).expect("the manifest loads");
+        (dir, addon)
+    }
+
+    /// Any capability on a panel's bridge stops agent scripts on its desktop tabs: a script
+    /// could read the bridge token from the page and use it as this Mac.
+    #[test]
+    fn a_panel_whose_bridge_grants_any_capability_runs_no_agent_scripts() {
+        for (id, manifest, scripts) in [
+            (
+                "api-addon",
+                include_str!("fixtures/api-addon/conn-panel.json"),
+                false,
+            ),
+            (
+                "orbit",
+                include_str!("fixtures/orbit/conn-panel.json"),
+                false,
+            ),
+            (
+                "radar",
+                include_str!("fixtures/radar/conn-panel.json"),
+                true,
+            ),
+        ] {
+            let (_dir, addon) = installed_addon(id, manifest);
+            let policy = addon.preview_policy(None);
+            assert_eq!(policy.scripts, scripts, "{id}");
+            assert_eq!(policy.private_params, ["bridge", "token"], "{id}");
+        }
+        let (_dir, api) = installed_addon(
+            "api-addon",
+            include_str!("fixtures/api-addon/conn-panel.json"),
+        );
+        assert_eq!(api.manifest.capabilities, ["api.send"]);
     }
 
     #[test]

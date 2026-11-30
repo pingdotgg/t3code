@@ -609,6 +609,15 @@ pub(crate) fn compact_accessibility_tree(tree: &str, view: &Viewport<'_>) -> Str
     out
 }
 
+/// Embeds agent `input` in page JavaScript as `JSON.parse("…")`. An object literal would let a
+/// `__proto__` key set the prototype, so `input.urlIncludes` and the like could come from a key
+/// the policy never saw; `JSON.parse` keeps `__proto__` an own, inert property.
+pub(crate) fn js_input(input: &Value) -> String {
+    // A JSON string is a valid JS string literal.
+    let literal = Value::String(input.to_string()).to_string();
+    format!("JSON.parse({literal})")
+}
+
 const LOCATOR_JS: &str = r#"const raw=input.locator??input.selector;let selector=raw;if(selector?.startsWith('aria-ref=')){const match=/^aria-ref=t3-(\S+?)-((?:f\d+)?e\d+)$/.exec(selector);if(!match||match[1]!==globalThis.__connRefGeneration)throw Error('__conn_stale_ref');selector='aria-ref='+match[2];}const parsed=selector===undefined?null:injected.parseSelector(selector);const element=parsed===null?document.activeElement:injected.querySelector(parsed,document,true);"#;
 
 /// The absolute upload paths in `input`.
@@ -637,7 +646,7 @@ pub(crate) async fn action(
     input: &Value,
     sent: &AtomicBool,
 ) -> Result<Value, PageError> {
-    let input_json = serde_json::to_string(input).map_err(err)?;
+    let input_json = js_input(input);
     if action == "press" {
         return press(cdp, input).await;
     }
@@ -726,7 +735,7 @@ async fn point(cdp: &dyn Cdp, input: &Value) -> Result<Value, PageError> {
     if input.get("x").is_some() && input.get("y").is_some() {
         return Ok(json!({"x": input.get("x"), "y": input.get("y")}));
     }
-    let input = serde_json::to_string(input).map_err(err)?;
+    let input = js_input(input);
     loop {
         let result = utility(cdp, &format!("const input={input};{LOCATOR_JS}if(!element)throw Error('The target element is not attached.');const state=await injected.checkElementStates(element,['visible','stable','enabled']);if(state)throw Error('The target element is not ready.');element.scrollIntoView({{block:'center',inline:'center'}});const rect=element.getBoundingClientRect();const point={{x:Math.max(0,rect.x)+Math.min(rect.width,innerWidth-Math.max(0,rect.x))/2,y:Math.max(0,rect.y)+Math.min(rect.height,innerHeight-Math.max(0,rect.y))/2}};const hit=injected.expectHitTarget(point,element);if(hit!=='done')throw Error('The target element is obscured.');return point;")).await;
         match result {
@@ -854,6 +863,7 @@ pub(crate) async fn wait_for(cdp: &dyn Cdp, input: &Value) -> Result<Value, Page
         .get("timeoutMs")
         .and_then(Value::as_u64)
         .unwrap_or(15_000);
+    let input = js_input(input);
     let script = format!(
         "const input={input};{LOCATOR_JS}return (parsed===null||injected.querySelectorAll(parsed,document).length>0)&&(input.text===undefined||(document.body?.innerText??'').includes(input.text))&&(input.urlIncludes===undefined||location.href.includes(input.urlIncludes));"
     );
@@ -889,6 +899,7 @@ pub(crate) async fn target_timeout(cdp: &dyn Cdp, input: &Value) -> String {
     } else {
         target
     };
+    let input = js_input(input);
     let script = format!(
         "const input={input};{LOCATOR_JS}return injected.querySelectorAll(parsed,document).length;"
     );

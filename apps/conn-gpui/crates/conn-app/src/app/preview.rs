@@ -1,13 +1,16 @@
 //! The app's side of hosting browser tabs for agents (see [`crate::preview_host`]): which tabs
 //! and connections the host serves, and the pages it asks the window to make.
 
+use std::collections::HashMap;
+
 use conn_client::ConnectionStatus;
-use conn_state::BrowserTabId;
+use conn_preview_driver::PagePolicy;
+use conn_state::{BrowserTabId, PanelOwner};
 use gpui_kit::Context;
 use tokio::sync::mpsc;
 
 use super::ConnApp;
-use crate::preview_host::{DesiredTab, EnvConnection, UiRequest};
+use crate::preview_host::{DesiredTab, EnvConnection, UiRequest, is_panel_tab, panel_tab_id};
 
 impl ConnApp {
     /// Brings the preview host in line with the tabs of every thread and the connections of
@@ -15,7 +18,7 @@ impl ConnApp {
     pub(super) fn sync_preview_host(&mut self, cx: &mut Context<'_, Self>) {
         let envs = self.preview_envs();
         let panel = self.right_panel.read(cx);
-        let tabs: Vec<DesiredTab> = self
+        let mut tabs: Vec<DesiredTab> = self
             .thread_panels
             .all_browser_tabs(&self.right_panel_tabs)
             .into_iter()
@@ -28,12 +31,45 @@ impl ConnApp {
                     id,
                     url,
                     title,
+                    policy: PagePolicy::default(),
                 }
             })
             .collect();
+        // Each thread's open web panel is a desktop tab of its own, so agents drive it as they
+        // drive Browser tabs.
+        let addons = panel.addons_arc();
+        let mut panel_tabs: HashMap<String, Vec<BrowserTabId>> = HashMap::new();
+        for (owner, addon_id) in self.preview_panel_tabs() {
+            let Some(addon) = addons.iter().find(|addon| addon.manifest.id == addon_id) else {
+                continue;
+            };
+            let Some((url, origin, title)) = panel.addon_preview_facts(&addon_id, cx) else {
+                continue;
+            };
+            let id = panel_tab_id(&owner, &addon_id);
+            panel_tabs.entry(addon_id).or_default().push(id);
+            tabs.push(DesiredTab {
+                owner,
+                id,
+                url,
+                title,
+                policy: addon.preview_policy(origin),
+            });
+        }
         let device = self.device_name();
         self.preview_host.set_device_name(device);
         self.preview_host.sync(envs, tabs);
+        self.right_panel
+            .update(cx, |panel, cx| panel.set_addon_preview_tabs(panel_tabs, cx));
+    }
+
+    /// Every thread's open web-panel tab, as `(owner, add-on id)`. Drafts have no server thread.
+    fn preview_panel_tabs(&self) -> Vec<(PanelOwner, String)> {
+        self.thread_panels
+            .all_addon_tabs(&self.right_panel_tabs)
+            .into_iter()
+            .filter(|(owner, _)| self.shell.find_thread(&owner.thread).is_some())
+            .collect()
     }
 
     /// The connections the host registers tabs through: the primary server's and each linked
@@ -121,13 +157,27 @@ impl ConnApp {
             .find_map(|(owner, tab)| (tab == id).then(|| format!("thread:{}", owner.thread)))
     }
 
-    /// Makes browser tab `id`'s page while it is hidden, if a thread still holds the tab.
+    /// Makes browser tab `id`'s page while it is hidden, if a thread still holds the tab. A
+    /// web-panel tab mounts its panel and makes the panel's page.
     fn materialize_preview_tab(
         &mut self,
         id: BrowserTabId,
         window: &mut gpui_kit::Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if is_panel_tab(id) {
+            let addon = self
+                .preview_panel_tabs()
+                .into_iter()
+                .find_map(|(owner, addon)| (panel_tab_id(&owner, &addon) == id).then_some(addon));
+            if let Some(addon) = addon {
+                self.right_panel.update(cx, |panel, cx| {
+                    panel.host_addon_preview(&addon, window, cx);
+                });
+                self.sync_preview_host(cx);
+            }
+            return;
+        }
         if let Some(owner_key) = self.preview_tab_owner_key(id) {
             self.right_panel.update(cx, |panel, cx| {
                 panel.host_preview_tab(id, Some(owner_key), window, cx);
@@ -157,6 +207,10 @@ impl ConnApp {
         navigated_url: Option<String>,
         cx: &mut Context<'_, Self>,
     ) {
+        // A web panel reports its own loads.
+        if is_panel_tab(id) {
+            return;
+        }
         self.right_panel.update(cx, |panel, cx| {
             panel.sync_preview_tab(id, navigated_url, cx);
         });
@@ -169,6 +223,9 @@ impl ConnApp {
         scheme: &str,
         cx: &mut Context<'_, Self>,
     ) {
+        if is_panel_tab(id) {
+            return;
+        }
         self.right_panel.update(cx, |panel, cx| {
             panel.set_preview_color_scheme(id, scheme, cx);
         });

@@ -12,7 +12,10 @@ mod runner;
 mod spec;
 
 pub use cdp::{Cdp, CdpFuture, EventListener, Subscription};
-pub use runner::{DesktopTabRunner, DialogInfo, FileChooserInfo, OperationError, PageTarget};
+pub use runner::{
+    DesktopTabRunner, DialogInfo, FileChooserInfo, OperationError, PagePolicy, PageTarget,
+    strip_query_params,
+};
 
 /// A page operation failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

@@ -6,6 +6,9 @@
 //! always suppressed, and a tab opens only for a user gesture, so a script cannot open tabs on
 //! its own. `OnOpenURLFromTab` covers Cmd-click and middle-click on ordinary links; a tab
 //! request there is consumed so the page does not also navigate.
+//!
+//! A view held to one origin (a Conn web panel) also passes every main-frame navigation and
+//! redirect through [`before_browse`], which `OnBeforeBrowse` runs before the load commits.
 
 /// How the page asked to open the URL (the parts of CEF's `WindowOpenDisposition` that matter).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +73,33 @@ pub(crate) fn open_url_from_tab(
     Decision {
         tab: new_tab_for(disposition, url, user_gesture),
         cancel: tab_request,
+    }
+}
+
+/// Whether `url` is on `origin` (`scheme://host[:port]`).
+fn on_origin(url: &str, origin: &str) -> bool {
+    url::Url::parse(url.trim()).is_ok_and(|parsed| {
+        let found = parsed.origin();
+        found.is_tuple() && found.ascii_serialization() == origin
+    })
+}
+
+/// `OnBeforeBrowse` for a view held to `origin`: a main-frame navigation or redirect off it is
+/// cancelled. A user's click on such a link opens it as a browser tab instead; a redirect or a
+/// script's navigation opens nothing. Subframes, and views without an origin, go on.
+pub(crate) fn before_browse(
+    origin: Option<&str>,
+    url: &str,
+    main_frame: bool,
+    user_gesture: bool,
+    redirect: bool,
+) -> Decision {
+    let off_origin = main_frame && origin.is_some_and(|origin| !on_origin(url, origin));
+    Decision {
+        tab: (off_origin && !redirect)
+            .then(|| new_tab_for(Disposition::ForegroundTab, url, user_gesture))
+            .flatten(),
+        cancel: off_origin,
     }
 }
 
@@ -174,5 +204,63 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn a_view_held_to_an_origin_never_leaves_it_in_the_main_frame() {
+        let origin = Some("https://orbit-panel.test");
+        let go_on = Decision {
+            tab: None,
+            cancel: false,
+        };
+        // On the origin, any path, query or fragment goes on.
+        assert_eq!(
+            before_browse(
+                origin,
+                "https://orbit-panel.test/nodes?x=1#a",
+                true,
+                true,
+                false
+            ),
+            go_on
+        );
+        // A click off the origin opens a browser tab; the panel stays.
+        assert_eq!(
+            before_browse(origin, "https://example.com/docs", true, true, false),
+            Decision {
+                tab: tab("https://example.com/docs", false),
+                cancel: true
+            }
+        );
+        // A redirect, a script's navigation, a look-alike host, another scheme or port, and
+        // non-web schemes are cancelled without a tab.
+        for (url, gesture, redirect) in [
+            ("https://example.com/", true, true),
+            ("https://example.com/", false, false),
+            ("https://orbit-panel.test.evil.com/", false, false),
+            ("http://orbit-panel.test/", false, true),
+            ("https://orbit-panel.test:8443/", false, false),
+            ("data:text/html,hi", true, false),
+            ("file:///etc/hosts", true, false),
+            ("about:blank", false, false),
+        ] {
+            assert_eq!(
+                before_browse(origin, url, true, gesture, redirect),
+                Decision {
+                    tab: None,
+                    cancel: true
+                },
+                "{url}"
+            );
+        }
+        // Subframes and views without an origin are not held.
+        assert_eq!(
+            before_browse(origin, "https://example.com/", false, true, false),
+            go_on
+        );
+        assert_eq!(
+            before_browse(None, "https://example.com/", true, true, false),
+            go_on
+        );
     }
 }

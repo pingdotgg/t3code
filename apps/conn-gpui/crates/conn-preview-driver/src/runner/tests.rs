@@ -811,6 +811,187 @@ async fn closing_the_runner_releases_dialogs_and_refuses_new_work() {
 }
 
 #[test]
+fn a_page_policy_gates_scripts_and_off_origin_navigation() {
+    use PreviewAutomationOperation as Op;
+    let panel = PagePolicy {
+        scripts: false,
+        origin: Some("https://orbit-panel.test".to_owned()),
+        name: "the Orbit panel".to_owned(),
+        ..PagePolicy::default()
+    };
+    let refused = |policy: &PagePolicy, op, input| policy.refusal(&request(op, input)).is_some();
+    for op in [Op::Evaluate, Op::CdpEndpoint, Op::CredentialFill] {
+        assert!(refused(&panel, op, json!({})), "{op:?} runs scripts");
+    }
+    for op in [
+        Op::Snapshot,
+        Op::Click,
+        Op::Type,
+        Op::Scroll,
+        Op::WaitFor,
+        Op::Status,
+    ] {
+        assert!(!refused(&panel, op, json!({})), "{op:?} is allowed");
+    }
+    assert!(
+        refused(&panel, Op::WaitFor, json!({"urlIncludes": "token=a"})),
+        "urlIncludes reads the raw address inside the page"
+    );
+    assert!(!refused(&panel, Op::WaitFor, json!({"text": "Nodes"})));
+    let proto = json!({"__proto__": {"urlIncludes": "token=a"}});
+    assert!(
+        refused(&panel, Op::WaitFor, proto.clone()),
+        "a __proto__ key would set the prototype in an object literal"
+    );
+    assert!(refused(
+        &panel,
+        Op::Click,
+        json!({"locator": "a", "options": [{"__proto__": {}}]})
+    ));
+    let token_only = PagePolicy {
+        private_params: vec!["token".to_owned()],
+        ..PagePolicy::default()
+    };
+    assert!(refused(
+        &token_only,
+        Op::WaitFor,
+        json!({"urlIncludes": "t"})
+    ));
+    assert!(
+        !refused(
+            &PagePolicy::default(),
+            Op::WaitFor,
+            json!({"urlIncludes": "x"})
+        ),
+        "a Browser tab keeps urlIncludes"
+    );
+    assert!(refused(&token_only, Op::WaitFor, proto.clone()));
+    assert!(
+        !refused(&PagePolicy::default(), Op::WaitFor, proto),
+        "a Browser tab runs scripts anyway; JSON.parse keeps __proto__ inert"
+    );
+    let same = json!({"url": "https://orbit-panel.test/nodes?x=1"});
+    assert!(!refused(&panel, Op::Navigate, same.clone()));
+    assert!(!refused(&panel, Op::Open, same));
+    assert!(
+        !refused(&panel, Op::Open, json!({})),
+        "open without a target shows the tab"
+    );
+    for off in [
+        json!({"url": "https://example.com"}),
+        json!({"url": "http://orbit-panel.test"}),
+        json!({"url": "https://orbit-panel.test.evil.com/"}),
+        json!({"target": {"kind": "port", "port": 5173}}),
+        json!({}),
+    ] {
+        assert!(refused(&panel, Op::Navigate, off.clone()), "{off}");
+    }
+    let message = panel
+        .refusal(&request(Op::Evaluate, json!({})))
+        .map(|error| error.message)
+        .unwrap_or_default();
+    assert!(message.contains("the Orbit panel"), "{message}");
+
+    // A panel whose bridge grants nothing may run scripts but still stays on its origin.
+    let open = PagePolicy {
+        scripts: true,
+        ..panel
+    };
+    assert!(!refused(&open, Op::Evaluate, json!({})));
+    assert!(refused(
+        &open,
+        Op::Navigate,
+        json!({"url": "https://example.com"})
+    ));
+    // A browser tab is not limited.
+    let tab = PagePolicy::default();
+    assert!(!refused(&tab, Op::Evaluate, json!({})));
+    assert!(!refused(
+        &tab,
+        Op::Navigate,
+        json!({"url": "https://example.com"})
+    ));
+}
+
+/// A panel's bridge credentials never leave the host: not in an address, page text or an error.
+#[tokio::test]
+async fn a_page_policy_scrubs_private_params_from_every_answer() {
+    let page = FakePage::new(page_script(|_, _| Ok(json!({}))));
+    *page.url.lock().unwrap() =
+        "http://127.0.0.1:5000/panels/api/index.html?bridge=http%3A%2F%2F127.0.0.1%3A5000&token=secret&view=nodes".to_owned();
+    let runner = runner(&page);
+    let panel = PagePolicy {
+        private_params: vec!["bridge".to_owned(), "token".to_owned()],
+        ..PagePolicy::default()
+    };
+
+    let mut status = runner
+        .respond(request(PreviewAutomationOperation::Status, json!({})))
+        .await;
+    panel.scrub(&mut status);
+    let result = result(&status);
+    assert_eq!(
+        result["url"],
+        "http://127.0.0.1:5000/panels/api/index.html?view=nodes"
+    );
+    assert_eq!(result["tabs"][0]["url"], result["url"]);
+
+    let mut failed = runner.refuse(
+        &request(PreviewAutomationOperation::Navigate, json!({})),
+        OperationError::execution(
+            "Could not load http://127.0.0.1:5000/a?token=secret (net::ERR_FAILED).",
+        ),
+    );
+    panel.scrub(&mut failed);
+    let text = serde_json::to_string(&failed).unwrap();
+    assert!(
+        !text.contains("secret") && !text.contains("token="),
+        "{text}"
+    );
+    assert!(
+        text.contains("http://127.0.0.1:5000/a (net::ERR_FAILED)"),
+        "{text}"
+    );
+
+    // A Browser tab's answer is left alone.
+    let mut tab = runner
+        .respond(request(PreviewAutomationOperation::Status, json!({})))
+        .await;
+    PagePolicy::default().scrub(&mut tab);
+    assert!(
+        serde_json::to_string(&tab)
+            .unwrap()
+            .contains("token=secret")
+    );
+}
+
+#[test]
+fn strip_query_params_cuts_only_the_named_params() {
+    let keys = ["bridge".to_owned(), "token".to_owned()];
+    for (text, want) in [
+        ("http://h/p?bridge=b&token=t", "http://h/p"),
+        ("http://h/p?token=t#top", "http://h/p#top"),
+        ("http://h/p?a=1&token=t&b=2", "http://h/p?a=1&b=2"),
+        ("http://h/p?token=t&a=1", "http://h/p?a=1"),
+        (
+            "see http://h/?token=t and http://g/?bridge=x",
+            "see http://h/ and http://g/",
+        ),
+        (
+            "{\"href\":\"http://h/?token=t\"}",
+            "{\"href\":\"http://h/\"}",
+        ),
+        (
+            "http://h/p?access_token=t&tokens=1",
+            "http://h/p?access_token=t&tokens=1",
+        ),
+        ("no address here", "no address here"),
+    ] {
+        assert_eq!(strip_query_params(text, &keys), want, "{text}");
+    }
+}
+
+#[test]
 fn normalizes_preview_urls_like_t3() {
     assert_eq!(
         normalize_preview_url("localhost:5173").unwrap(),
@@ -1141,4 +1322,27 @@ async fn a_dialog_answer_that_times_out_stops_intercepting() {
         "PreviewAutomationTimeoutError"
     );
     assert!(!page.intercepting.load(Ordering::SeqCst));
+}
+
+#[test]
+fn page_input_is_embedded_through_json_parse() {
+    let input = json!({"__proto__": {"urlIncludes": "token=a"}, "text": "a\"b</script>\u{2028}"});
+    let embedded = crate::page::js_input(&input);
+    let literal = embedded
+        .strip_prefix("JSON.parse(")
+        .and_then(|s| s.strip_suffix(')'))
+        .expect("input goes through JSON.parse, never a bare object literal");
+    assert!(!embedded.starts_with('{'));
+    // The literal is one JSON (and JS) string whose text is the input's JSON.
+    let text: String = serde_json::from_str(literal).unwrap();
+    let parsed: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(parsed, input);
+    assert!(
+        parsed.as_object().unwrap().contains_key("__proto__"),
+        "__proto__ stays an own key"
+    );
+    assert_eq!(
+        crate::page::js_input(&json!({"selector": "#a"})),
+        r##"JSON.parse("{\"selector\":\"#a\"}")"##
+    );
 }

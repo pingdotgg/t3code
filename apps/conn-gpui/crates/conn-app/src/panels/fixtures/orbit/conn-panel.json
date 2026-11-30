@@ -1,0 +1,87 @@
+{
+  "id": "orbit",
+  "name": "Orbit",
+  "icon": "orbit",
+  "orbitProject": "orbit-panel",
+  "needsProject": false,
+  "entry": "dist/index.html",
+  "devUrl": "https://panel-dev.orbit-panel.test:5173",
+  "capabilities": ["orbit.gateway"],
+  "tools": [
+    {
+      "name": "orbit_navigate",
+      "description": "Switch the Orbit panel to a specific view tab and optionally filter by search query, node, project, or status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "nodes",
+              "projects",
+              "instances",
+              "processes",
+              "routes",
+              "operations",
+              "activity"
+            ],
+            "description": "Orbit panel section to display."
+          },
+          "query": {
+            "type": "string",
+            "description": "Optional search filter text."
+          },
+          "node": {
+            "type": "string",
+            "description": "Optional node name to filter instances or processes."
+          },
+          "project": {
+            "type": "string",
+            "description": "Optional project slug or name to filter instances."
+          },
+          "status": {
+            "type": "string",
+            "description": "Optional status filter (e.g. running, stopped, failed, active)."
+          }
+        }
+      }
+    },
+    {
+      "name": "orbit_inspect",
+      "description": "Open the detail inspector drawer in the Orbit panel for a specific node, project, instance, or process (optionally loading logs).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["node", "project", "instance", "process"],
+            "description": "Resource type to inspect."
+          },
+          "id": {
+            "type": "integer",
+            "description": "Numeric resource ID."
+          },
+          "name": {
+            "type": "string",
+            "description": "Resource name or slug (matched if id is omitted)."
+          },
+          "logs": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true and kind is process or instance, also fetch live logs."
+          }
+        },
+        "required": ["kind"]
+      }
+    },
+    {
+      "name": "orbit_refresh",
+      "description": "Refresh live fleet data from Orbit Gateway and return a structured health summary.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

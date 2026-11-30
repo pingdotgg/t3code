@@ -12,6 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+url.workspace = true
 
 # CEF download/verify/unpack dependencies. CEF itself downloads on first use at runtime.
 bzip2.workspace = true

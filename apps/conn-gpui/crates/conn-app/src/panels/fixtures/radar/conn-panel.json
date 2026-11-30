@@ -1,0 +1,85 @@
+{
+  "id": "radar",
+  "name": "Radar",
+  "icon": "radar",
+  "url": "https://conn-radar.test",
+  "devUrl": "https://panel-dev.conn-radar.test",
+  "orbitProject": "conn-radar",
+  "needsProject": false,
+  "tools": [
+    {
+      "name": "radar_open",
+      "description": "Open a specific feature explainer in the Conn Radar panel immediately by slug or numeric ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Feature slug to open (for example, 't3code-worktree-presets')."
+          },
+          "id": {
+            "type": "integer",
+            "description": "Numeric feature ID to open when slug is omitted."
+          }
+        }
+      }
+    },
+    {
+      "name": "radar_filter",
+      "description": "Filter the Conn Radar feature feed live by source, release, status, kind, target surface, or search query.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Source slug (or 'all' to clear)."
+          },
+          "release": {
+            "type": "string",
+            "description": "Release tag (or 'all' to clear)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "all",
+              "new",
+              "shortlisted",
+              "deferred",
+              "in_progress",
+              "adopted",
+              "dismissed"
+            ],
+            "description": "Triage status filter."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "all",
+              "feature",
+              "security",
+              "fix",
+              "ux_pattern"
+            ],
+            "description": "Feature kind filter."
+          },
+          "surface": {
+            "type": "string",
+            "description": "Target surface filter such as 'conn-gpui', 'conn-server', 'apps/ios', or 'orbit' (or 'all' to clear)."
+          },
+          "query": {
+            "type": "string",
+            "description": "Free-text search query across title, tagline, description, Conn notes, and tags."
+          }
+        }
+      }
+    },
+    {
+      "name": "radar_refresh",
+      "description": "Reload fresh sources, releases, features, and counts from Conn Radar.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

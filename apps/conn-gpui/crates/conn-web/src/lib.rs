@@ -789,6 +789,17 @@ impl BrowserView {
         let _ = callback;
     }
 
+    /// Holds the main frame to `origin` (`scheme://host[:port]`): every main-frame navigation
+    /// and redirect off it is cancelled before it commits, and a user's click on such a link
+    /// goes to [`Self::on_open_tab`] instead. Subframes and subresources are not affected.
+    /// `None` lifts the hold.
+    pub fn set_navigation_origin(&self, origin: Option<String>) {
+        #[cfg(target_os = "macos")]
+        self.inner.set_navigation_origin(origin);
+        #[cfg(not(target_os = "macos"))]
+        let _ = origin;
+    }
+
     /// Registers the host's handler for links the page opens in a new tab (`target=_blank`,
     /// Cmd-click, middle click). Without one they do nothing. The callback runs on the main
     /// thread.

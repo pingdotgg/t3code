@@ -65,6 +65,163 @@ pub trait PageTarget: Send + Sync + 'static {
     fn set_agent_active(&self, _active: bool) {}
 }
 
+/// Limits on what agents may do on a page, such as a Conn web panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PagePolicy {
+    /// Whether operations that run the agent's own script (`evaluate`, `cdpEndpoint`,
+    /// `credentialFill`) may run.
+    pub scripts: bool,
+    /// The only origin navigation may reach. `None` leaves navigation open.
+    pub origin: Option<String>,
+    /// What the refusals call the page, such as "the Orbit panel".
+    pub name: String,
+    /// Query parameters that never leave the host, such as a panel's bridge credentials. They
+    /// are cut from every answer by [`Self::scrub`].
+    pub private_params: Vec<String>,
+}
+
+impl Default for PagePolicy {
+    fn default() -> Self {
+        Self {
+            scripts: true,
+            origin: None,
+            name: "this tab".to_owned(),
+            private_params: Vec::new(),
+        }
+    }
+}
+
+impl PagePolicy {
+    /// The refusal for `request`, or `None` when the policy allows it.
+    #[must_use]
+    pub fn refusal(&self, request: &PreviewAutomationRequest) -> Option<OperationError> {
+        let input = &request.input;
+        let guarded = !self.scripts || !self.private_params.is_empty();
+        match request.operation {
+            // Page scripts get the input via `JSON.parse`, where `__proto__` stays an own key,
+            // but a guarded panel refuses it outright: no input needs it.
+            _ if guarded && has_proto_key(input) => Some(OperationError::execution(format!(
+                "__proto__ is not allowed in requests on {}. Remove that key.",
+                self.name
+            ))),
+            PreviewAutomationOperation::Evaluate
+            | PreviewAutomationOperation::CdpEndpoint
+            | PreviewAutomationOperation::CredentialFill
+                if !self.scripts =>
+            {
+                Some(OperationError::execution(format!(
+                    "Scripts are not allowed on {}: its bridge holds access to this Mac. Use preview_snapshot and preview_act, or the panel's tools.",
+                    self.name
+                )))
+            }
+            // `urlIncludes` is matched inside the page against the raw address, private
+            // params included, so it would leak a bridge credential one guess at a time.
+            PreviewAutomationOperation::WaitFor
+                if guarded && input.get("urlIncludes").is_some_and(|v| !v.is_null()) =>
+            {
+                Some(OperationError::execution(format!(
+                    "urlIncludes is not allowed on {}: its address holds credentials. Wait for a selector or text instead.",
+                    self.name
+                )))
+            }
+            PreviewAutomationOperation::Navigate => self.navigation_refusal(navigation_url(input)),
+            PreviewAutomationOperation::Open if open_names_a_target(input) => {
+                self.navigation_refusal(navigation_url(input))
+            }
+            _ => None,
+        }
+    }
+
+    /// Cuts [`Self::private_params`] out of every string in `response`: an address, page text
+    /// or an error. Every answer for the page passes here before it leaves the host.
+    pub fn scrub(&self, response: &mut PreviewAutomationResponse) {
+        if self.private_params.is_empty() {
+            return;
+        }
+        if let Some(Some(result)) = response.result.as_mut() {
+            scrub_value(result, &self.private_params);
+        }
+        if let Some(error) = response.error.as_mut() {
+            error.message = strip_query_params(&error.message, &self.private_params);
+            if let Some(Some(detail)) = error.detail.as_mut() {
+                scrub_value(detail, &self.private_params);
+            }
+        }
+    }
+
+    fn navigation_refusal(&self, url: Option<&str>) -> Option<OperationError> {
+        let origin = self.origin.as_deref()?;
+        let target = url
+            .and_then(|url| normalize_preview_url(url).ok())
+            .and_then(|url| origin_of(&url));
+        (target.as_deref() != Some(origin)).then(|| {
+            OperationError::execution(format!(
+                "Navigation is limited to {origin} on {}. Pass a URL on that origin.",
+                self.name
+            ))
+        })
+    }
+}
+
+fn scrub_value(value: &mut Value, keys: &[String]) {
+    match value {
+        Value::String(text) => {
+            let scrubbed = strip_query_params(text, keys);
+            if scrubbed != *text {
+                *text = scrubbed;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| scrub_value(item, keys)),
+        Value::Object(map) => map.values_mut().for_each(|item| scrub_value(item, keys)),
+        _ => {}
+    }
+}
+
+/// `text` without any `?key=value` or `&key=value` for `keys`, wherever it sits: a whole
+/// address or one inside other text. A `?` that loses its first parameter keeps the next one.
+#[must_use]
+pub fn strip_query_params(text: &str, keys: &[String]) -> String {
+    let mut out = text.to_owned();
+    let mut from = 0;
+    while let Some((at, key)) = next_param(&out, from, keys) {
+        let value_start = at + 1 + key.len() + 1;
+        let end = out[value_start..]
+            .find(|c: char| {
+                c == '&'
+                    || c == '#'
+                    || c.is_whitespace()
+                    || matches!(c, '"' | '\'' | '<' | '>' | '`')
+            })
+            .map_or(out.len(), |offset| value_start + offset);
+        if out.as_bytes()[at] == b'?' {
+            if out.as_bytes().get(end) == Some(&b'&') {
+                // `?key=v&next` keeps `?next`.
+                out.replace_range(at + 1..=end, "");
+            } else {
+                out.replace_range(at..end, "");
+            }
+        } else {
+            out.replace_range(at..end, "");
+        }
+        from = at;
+    }
+    out
+}
+
+/// The first `?key=` or `&key=` at or after byte `from`, as its separator's index and key.
+fn next_param<'k>(text: &str, from: usize, keys: &'k [String]) -> Option<(usize, &'k str)> {
+    let bytes = text.as_bytes();
+    (from..bytes.len())
+        .filter(|&at| matches!(bytes[at], b'?' | b'&'))
+        .find_map(|at| {
+            let rest = &bytes[at + 1..];
+            keys.iter().find_map(|key| {
+                (rest.starts_with(key.as_bytes()) && rest.get(key.len()) == Some(&b'='))
+                    .then_some((at, key.as_str()))
+            })
+        })
+}
+
 /// A failed operation: T3's `ServerBrowserOperationError`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OperationError {
@@ -82,7 +239,9 @@ impl OperationError {
         }
     }
 
-    fn execution(message: impl Into<String>) -> Self {
+    /// An operation that could not run, for `message`'s reason.
+    #[must_use]
+    pub fn execution(message: impl Into<String>) -> Self {
         Self::new("PreviewAutomationExecutionError", message, None)
     }
 
@@ -385,20 +544,31 @@ impl DesktopTabRunner {
                     ..identity(true)
                 }
             }
-            Err(error) => {
-                let mut detail = with_reason(&error);
-                if let Some(detail) = detail.as_mut() {
-                    page::redact(detail, &self.lock().secrets.clone());
-                }
-                PreviewAutomationResponse {
-                    error: Some(PreviewAutomationResponseError {
-                        tag: error.tag,
-                        message: "Desktop tab operation failed.".to_owned(),
-                        detail: detail.map(Some),
-                    }),
-                    ..identity(false)
-                }
-            }
+            Err(error) => self.refuse(&request, error),
+        }
+    }
+
+    /// Answers `request` with `error`, as a failed operation answers.
+    pub fn refuse(
+        &self,
+        request: &PreviewAutomationRequest,
+        error: OperationError,
+    ) -> PreviewAutomationResponse {
+        let mut detail = with_reason(&error);
+        if let Some(detail) = detail.as_mut() {
+            page::redact(detail, &self.lock().secrets.clone());
+        }
+        PreviewAutomationResponse {
+            client_id: "desktop".to_owned(),
+            connection_id: self.connection_id.clone(),
+            request_id: request.request_id.clone(),
+            ok: false,
+            result: None,
+            error: Some(PreviewAutomationResponseError {
+                tag: error.tag,
+                message: "Desktop tab operation failed.".to_owned(),
+                detail: detail.map(Some),
+            }),
         }
     }
 
@@ -919,6 +1089,17 @@ async fn document_ready(cdp: &dyn Cdp) -> bool {
 }
 
 /// The address a `navigate` loads: its `url`, else a `target` of kind `url`.
+/// Whether `value` holds a `__proto__` key at any depth.
+fn has_proto_key(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, value)| key == "__proto__" || has_proto_key(value)),
+        Value::Array(items) => items.iter().any(has_proto_key),
+        _ => false,
+    }
+}
+
 fn navigation_url(input: &Value) -> Option<&str> {
     input.get("url").and_then(Value::as_str).or_else(|| {
         let target = input.get("target")?;
