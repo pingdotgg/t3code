@@ -37,6 +37,11 @@ export function createRunsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pluginCardsDropInitiative,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    closePair: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugin-cards:close-pair",
+      tag: WS_METHODS.pluginCardsClosePair,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     refreshDispatchReadiness: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:plugin-cards:refresh-dispatch-readiness",
       tag: WS_METHODS.pluginCardsRefreshDispatchReadiness,

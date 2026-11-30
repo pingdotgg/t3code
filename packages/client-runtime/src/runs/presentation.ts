@@ -1,6 +1,4 @@
 import {
-  RUN_MESSAGE_MAX_CHARS,
-  flattenRunMessage,
   runMessageDelivery,
   runMessageRefusal,
   type PluginCardId,
@@ -254,12 +252,6 @@ export function replyQuote(question: string): string {
       .map((line) => `> ${line}`)
       .join("\n") + "\n\n"
   );
-}
-
-export function closePairRequestText(reason: string | null): string {
-  const request = "Please close this pair now";
-  const detail = reason === null ? "" : flattenRunMessage(reason).text;
-  return detail ? `${request}: ${detail}`.slice(0, RUN_MESSAGE_MAX_CHARS) : request;
 }
 
 export type RunsAvailability =

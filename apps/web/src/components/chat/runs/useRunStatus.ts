@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  runStatus,
-  runsAvailability,
-  type RunStatus,
-} from "@t3tools/client-runtime/runs/presentation";
+import { runStatus, type RunStatus } from "@t3tools/client-runtime/runs/presentation";
 import type {
   EnvironmentId,
   PluginLiveState,
@@ -39,15 +35,6 @@ const readLiveState = (
   environmentId: EnvironmentId,
 ): PluginLiveState | null =>
   Option.getOrNull(AsyncResult.value(get(pluginLiveStateAtomFamily({ environmentId, input: {} }))));
-
-const steeringReadyAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): boolean => {
-    const live = readLiveState(get, environmentId);
-    if (live === null) return false;
-    const availability = runsAvailability(live, get(claudeProviderAtom(environmentId)));
-    return availability.kind === "ready" && availability.steering;
-  }),
-);
 
 const takeOverAvailableAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.family((threadId: ThreadId) =>
@@ -115,10 +102,6 @@ export function useRunStatus(input: {
     connection: toRunConnection(connection, live.asOf),
     claudeProvider,
   });
-}
-
-export function useRunSteeringReady(environmentId: EnvironmentId | null): boolean {
-  return useAtomValue(environmentId === null ? NOT_AVAILABLE : steeringReadyAtom(environmentId));
 }
 
 export function useRunTakeOverAvailable(

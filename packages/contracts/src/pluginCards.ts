@@ -54,6 +54,9 @@ export const PluginCardErrorReason = Schema.Literals([
   "steering-unavailable",
   "initiative-closed",
   "drop-in-progress",
+  "pair-incomplete",
+  "pair-close-refused",
+  "close-in-progress",
   "message-not-in-transcript",
   "chat-quote-invalid",
   "protected-decision",
@@ -83,6 +86,9 @@ const PLUGIN_CARD_ERROR_MESSAGES = {
   "steering-unavailable": "Steering is unavailable on this server.",
   "initiative-closed": "This initiative has already closed.",
   "drop-in-progress": "This initiative is already being dropped.",
+  "pair-incomplete": "Dispatch still lists unfinished work for this pair.",
+  "pair-close-refused": "Dispatch refused to close this pair.",
+  "close-in-progress": "This pair is already being closed.",
   "message-not-in-transcript": "The answer message has not reached the chat transcript yet.",
   "chat-quote-invalid": "The answer message could not be quoted from the chat transcript.",
   "protected-decision": "This decision is protected and cannot be answered from here.",
@@ -857,6 +863,19 @@ export const PluginInitiativeDropResult = Schema.Struct({
   pairOpen: Schema.Boolean,
 });
 export type PluginInitiativeDropResult = typeof PluginInitiativeDropResult.Type;
+
+export const PluginPairCloseInput = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  abandon: Schema.Boolean,
+  reason: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type PluginPairCloseInput = typeof PluginPairCloseInput.Type;
+
+export const PluginPairCloseResult = Schema.Struct({
+  slug: Schema.String,
+  state: Schema.Literals(["closing", "closed"]),
+});
+export type PluginPairCloseResult = typeof PluginPairCloseResult.Type;
 
 export const PluginRunSessionsInput = Schema.Struct({
   slug: TrimmedNonEmptyString,

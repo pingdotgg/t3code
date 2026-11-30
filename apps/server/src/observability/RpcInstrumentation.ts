@@ -116,6 +116,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pluginCardsCancelRunMessage]: "pluginCards",
   [WS_METHODS.pluginCardsRetryRunMessage]: "pluginCards",
   [WS_METHODS.pluginCardsDropInitiative]: "pluginCards",
+  [WS_METHODS.pluginCardsClosePair]: "pluginCards",
   [WS_METHODS.pluginCardsRefreshDispatchReadiness]: "pluginCards",
   [WS_METHODS.pluginCardsListRunSessions]: "pluginCards",
   [WS_METHODS.iter8SubscribeReview]: "iter8",

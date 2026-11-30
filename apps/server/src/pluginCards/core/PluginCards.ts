@@ -9,6 +9,8 @@ import {
   type PluginDispatchReadiness,
   type PluginInitiativeDropInput,
   type PluginInitiativeDropResult,
+  type PluginPairCloseInput,
+  type PluginPairCloseResult,
   type PluginLiveState,
   type PluginRun,
   type PluginRunAttention,
@@ -44,6 +46,7 @@ import { dispatchInitiativesRoot } from "../dispatch/liveRegistry.ts";
 import { ExternalSessionHolds } from "../../orchestration-v2/ExternalSessionHolds.ts";
 import { pluginLiveSources } from "../live/index.ts";
 import { makeInitiativeDrop } from "../runs/initiativeDrop.ts";
+import { makePairClose } from "../runs/pairClose.ts";
 import { makeDispatchReadiness } from "../runs/readiness.ts";
 import { makeRunsSource, type RunsSource } from "../runs/runsSource.ts";
 import { runAttentionTransitions } from "../runs/runState.ts";
@@ -94,6 +97,9 @@ export class PluginCards extends Context.Service<
     readonly dropInitiative: (
       input: PluginInitiativeDropInput,
     ) => Effect.Effect<PluginInitiativeDropResult, PluginCardError>;
+    readonly closePair: (
+      input: PluginPairCloseInput,
+    ) => Effect.Effect<PluginPairCloseResult, PluginCardError>;
     readonly refreshDispatchReadiness: Effect.Effect<PluginDispatchReadiness, PluginCardError>;
     readonly listRunSessions: (
       input: PluginRunSessionsInput,
@@ -119,6 +125,7 @@ export const unavailable: PluginCards["Service"] = {
   cancelRunMessage: () => Effect.fail(unavailableError),
   retryRunMessage: () => Effect.fail(unavailableError),
   dropInitiative: () => Effect.fail(unavailableError),
+  closePair: () => Effect.fail(unavailableError),
   refreshDispatchReadiness: Effect.fail(unavailableError),
   listRunSessions: () => Effect.fail(unavailableError),
   runAttention: Stream.empty,
@@ -419,12 +426,13 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
             initiativesRoot: runsOptions.initiativesRoot,
           });
           const { drop } = yield* makeInitiativeDrop;
+          const { close } = yield* makePairClose({ readiness });
           const source = yield* makeRunsSource({
             initiativesRoot: runsOptions.initiativesRoot,
             queue,
             readiness,
           });
-          return { readiness, queue, drop, source };
+          return { readiness, queue, drop, close, source };
         });
 
   const live = yield* SubscriptionRef.make<PluginLiveState | null>(null);
@@ -552,6 +560,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     cancelRunMessage: runs === null ? unavailable.cancelRunMessage : runs.queue.cancel,
     retryRunMessage: runs === null ? unavailable.retryRunMessage : runs.queue.retry,
     dropInitiative: runs === null ? unavailable.dropInitiative : runs.drop,
+    closePair: runs === null ? unavailable.closePair : runs.close,
     refreshDispatchReadiness:
       runs === null ? unavailable.refreshDispatchReadiness : runs.readiness.refresh,
     listRunSessions: runs === null ? unavailable.listRunSessions : runs.source.sessions,
