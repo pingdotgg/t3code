@@ -66,6 +66,18 @@ function returnFocus(host: HTMLElement, origin: HTMLElement | null) {
   return toggle !== null && ownerDocument.activeElement === toggle;
 }
 
+// A pointer press on the toggle takes focus from the panel before its click closes it.
+function holdsPanelFocus(host: HTMLElement, blurredTo: EventTarget | null) {
+  const active = host.ownerDocument.activeElement;
+  if (host.contains(active)) return true;
+  return (
+    active instanceof HTMLElement &&
+    active === blurredTo &&
+    active.matches("[data-right-panel-toggle]") &&
+    !active.matches(":focus-visible")
+  );
+}
+
 function PreviewPanelShellFrame(
   props: PreviewPanelShellProps & { inlineSize: PreviewPanelInlineSize },
 ) {
@@ -79,6 +91,7 @@ function PreviewPanelShellFrame(
   const returnedFocus = useRef(false);
   const focusOrigin = useRef<HTMLElement | null>(null);
   const lastBlurred = useRef<EventTarget | null>(null);
+  const blurredTo = useRef<EventTarget | null>(null);
   const { width, handlers, observeRow } = props.inlineSize;
   // Width animates only for an open or close. Any other width change disables
   // the transition in the same commit that changes the width, so the browser
@@ -124,11 +137,15 @@ function PreviewPanelShellFrame(
     const host = hostRef.current;
     if (!host || !collapsible) return;
     return () => {
-      if (!host.contains(host.ownerDocument.activeElement) && !returnedFocus.current) return;
+      const { activeElement } = host.ownerDocument;
+      const heldFocus = holdsPanelFocus(host, blurredTo.current);
+      if (!heldFocus && !returnedFocus.current) return;
+      const pressedToggle = heldFocus && !host.contains(activeElement) ? activeElement : null;
       const origin = focusOrigin.current;
       // Unmount moves the toggle; restore focus at its committed location if removal sent focus to body.
       queueMicrotask(() => {
-        if (host.ownerDocument.activeElement === host.ownerDocument.body) {
+        const active = host.ownerDocument.activeElement;
+        if (active === host.ownerDocument.body || (pressedToggle && active === pressedToggle)) {
           returnFocus(host, origin);
         }
       });
@@ -141,7 +158,7 @@ function PreviewPanelShellFrame(
     const collapsed = collapsible && !open;
     if (!collapsed) returnedFocus.current = false;
     // Move focus before making its current owner inert, while the toggle is reachable.
-    if (collapsed && host.contains(host.ownerDocument.activeElement)) {
+    if (collapsed && holdsPanelFocus(host, blurredTo.current)) {
       returnedFocus.current = returnFocus(host, focusOrigin.current);
     }
     // An origin belongs to one open; the next one records its own.
@@ -154,6 +171,7 @@ function PreviewPanelShellFrame(
       onFocus={rememberFocusOrigin}
       onBlur={(event) => {
         lastBlurred.current = event.target;
+        blurredTo.current = event.relatedTarget;
       }}
       {...(props.workspaceArea ? panelArea : {})}
       data-workspace-focus-key={props.workspaceFocusKey}
