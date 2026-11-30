@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101311" />
+    <title>SimplyCode — Your agents. One simple workspace.</title>
+    <meta
+      name="description"
+      content="A quieter home for your coding agents. Save bots, pick your provider, and keep work moving with SimplyCode, an open-source desktop app."
+    />
+    <meta property="og:title" content="SimplyCode — Your agents. One simple workspace." />
+    <meta
+      property="og:description"
+      content="An open-source desktop workspace for coding agents. Bring your tools. Make it yours."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="./assets/simplycode-logo.png" type="image/png" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="header wrap">
+      <a class="brand" href="./" aria-label="SimplyCode home"
+        ><img src="./assets/simplycode-logo.png" width="42" height="42" alt="" />simplycode<span
+          class="brand-period"
+          >.</span
+        ></a
+      >
+      <nav aria-label="Main navigation">
+        <a href="#features">Why SimplyCode</a><a href="#faq">FAQ</a
+        ><a class="nav-github" href="https://github.com/kodji7202-code/simplycode"
+          >GitHub <span aria-hidden="true">↗</span></a
+        >
+      </nav>
+      <a class="button button-small" href="#download"
+        >Get SimplyCode <span aria-hidden="true">↓</span></a
+      >
+    </header>
+    <main id="main">
+      <section class="hero wrap">
+        <a class="release-pill" data-release href="{{releaseUrl}}"
+          ><span class="status-dot"></span> Public preview <span class="pill-divider"></span
+          ><span data-version>{{version}}</span><span aria-hidden="true">↗</span></a
+        >
+        <h1>Your agents.<br /><span>One simple workspace.</span></h1>
+        <p class="hero-copy">
+          A little less friction. A lot more building.<br class="desktop-break" />
+          Give your coding agents a home that feels like yours.
+        </p>
+        <div class="hero-actions">
+          <a class="button" href="#download"
+            >Download SimplyCode <span aria-hidden="true">↓</span></a
+          ><a class="button button-secondary" href="https://github.com/kodji7202-code/simplycode"
+            ><svg class="icon" aria-hidden="true"><use href="#github-icon" /></svg> View on
+            GitHub</a
+          >
+        </div>
+        <p class="hero-note">
+          Open source <span>·</span> Bring your own agents <span>·</span> No product telemetry
+        </p>
+        <div
+          class="workspace-frame"
+          aria-label="Illustrative SimplyCode workspace, showing saved bots, a conversation, and a code review"
+        >
+          <div class="window-bar">
+            <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <span>simplycode <span class="window-slash">/</span> my-next-idea</span
+            ><span class="local-badge"><span class="status-dot"></span> Local workspace</span>
+          </div>
+          <div class="workspace">
+            <aside class="app-sidebar" aria-hidden="true">
+              <div class="project">
+                <span class="project-icon">s.</span
+                ><span>my-next-idea<small>Personal workspace</small></span
+                ><span class="muted">⌄</span>
+              </div>
+              <div class="sidebar-link">
+                <span>▤</span> Threads <span class="sidebar-count">8</span>
+              </div>
+              <div class="sidebar-link selected">
+                <span>▦</span> Bots <span class="sidebar-count">3</span>
+              </div>
+              <div class="sidebar-label">PINNED BOTS <span>+</span></div>
+              <div class="bot-row active">
+                <span class="bot-avatar mint">⌘</span>
+                <div>Builder<small>Claude Code</small></div>
+                <span class="tiny-dot"></span>
+              </div>
+              <div class="bot-row">
+                <span class="bot-avatar lavender">✳</span>
+                <div>Reviewer<small>Codex</small></div>
+              </div>
+              <div class="bot-row">
+                <span class="bot-avatar peach">↗</span>
+                <div>Explorer<small>OpenCode</small></div>
+              </div>
+              <div class="sidebar-bottom">
+                <span>◷ &nbsp; Scheduled tasks</span><span>⚙ &nbsp; Settings</span>
+                <div class="profile">
+                  <span>J</span> Just you & your ideas <span class="tiny-dot"></span>
+                </div>
+              </div>
+            </aside>
+            <div class="app-chat">
+              <div class="chat-top">
+                <span
+                  ><span class="tiny-dot"></span> Builder <span class="muted">/</span> A fresh
+                  start</span
+                ><span class="muted">···</span>
+              </div>
+              <div class="chat-body">
+                <span class="example-label">WORKSPACE PREVIEW</span>
+                <h2>Big idea. Small first step.</h2>
+                <div class="user-message">
+                  Let’s turn this idea into something real.<br />Start with a clean, simple landing
+                  page.
+                </div>
+                <div class="agent-label">
+                  <span class="bot-avatar mint">⌘</span> Builder <span>Claude Code</span>
+                </div>
+                <p>
+                  I’ll keep it focused: a clear introduction, a look at the product, and one easy
+                  way to get started.
+                </p>
+                <div class="tool-result">
+                  <span>✓</span> Updated <code>src/pages/index.tsx</code
+                  ><span class="diff-stat">+42 −8</span>
+                </div>
+                <div class="agent-summary">
+                  <span class="summary-check">✓</span>
+                  <div>A good place to start.<small>Your changes are ready to review.</small></div>
+                </div>
+              </div>
+              <div class="composer" aria-hidden="true">
+                <span>What should we build next?</span>
+                <div>
+                  <span>Claude Code <span class="muted">⌄</span></span
+                  ><span class="send-arrow">↑</span>
+                </div>
+              </div>
+            </div>
+            <div class="app-review" aria-hidden="true">
+              <div class="review-title">Changes <span>1 file</span></div>
+              <div class="file-name">⌘ &nbsp; index.tsx <span class="diff-stat">+42 −8</span></div>
+              <div class="code-lines">
+                <div><b>1</b><span class="purple">export default</span> function</div>
+                <div><b>2</b> &nbsp; LandingPage() {</div>
+                <div><b>3</b> &nbsp; <span class="purple">return</span> (</div>
+                <div class="added"><b>4</b> + &lt;main&gt;</div>
+                <div class="added"><b>5</b> + &nbsp; &lt;Hero /&gt;</div>
+                <div class="added"><b>6</b> + &nbsp; &lt;Features /&gt;</div>
+                <div class="added"><b>7</b> + &nbsp; &lt;GetStarted /&gt;</div>
+                <div class="added"><b>8</b> + &lt;/main&gt;</div>
+                <div><b>9</b> &nbsp; );</div>
+                <div><b>10</b>}</div>
+              </div>
+              <div class="review-bottom">
+                <span class="tiny-dot"></span> All changes stay in your project
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="providers">
+          <p>YOUR TOOLS. YOUR SUBSCRIPTIONS. YOUR CALL.</p>
+          <div>
+            <span><b class="provider-symbol">✳</b> Claude Code</span
+            ><span><b class="provider-symbol">◉</b> Codex</span
+            ><span><b class="provider-symbol">◈</b> Cursor</span
+            ><span><b class="provider-symbol">⌘</b> OpenCode</span
+            ><a href="https://github.com/kodji7202-code/simplycode#readme"
+              >and more <span aria-hidden="true">↗</span></a
+            >
+          </div>
+        </div>
+      </section>
+      <section class="features wrap section" id="features">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">LESS IN THE WAY</p>
+            <h2>Make room for<br />the work you love.</h2>
+          </div>
+          <p>
+            Your favorite coding agents, without another<br class="desktop-break" />
+            complicated workflow to learn.
+          </p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="mini-bots" aria-hidden="true">
+              <span class="bot-avatar mint">⌘</span><span class="bot-avatar lavender">✳</span
+              ><span class="bot-avatar peach">↗</span><span class="mini-add">+</span>
+            </div>
+            <span class="feature-number">01 / MAKE IT PERSONAL</span>
+            <h3>A bot for the way you work.</h3>
+            <p>
+              Save a role, provider, model, and project defaults. Pin your go-to bots and pick up
+              where you left off.
+            </p>
+          </article>
+          <article class="feature-card">
+            <div class="mini-schedule" aria-hidden="true">
+              <span>◷</span>
+              <div>Weekly code review<small>Every Monday · 09:00</small></div>
+              <span class="schedule-toggle"></span>
+            </div>
+            <span class="feature-number">02 / KEEP THINGS MOVING</span>
+            <h3>Now. Or right on schedule.</h3>
+            <p>
+              Start a conversation when inspiration hits, or give a bot a scheduled task. Every run
+              has its own thread.
+            </p>
+          </article>
+          <article class="feature-card">
+            <div class="mini-local" aria-hidden="true">
+              <svg viewBox="0 0 48 48">
+                <rect x="6" y="8" width="36" height="25" rx="4" />
+                <path d="M17 41h14M24 33v8m-7-20 5 5 9-10" /></svg
+              ><span>On your machine.<br /><b>Under your control.</b></span>
+            </div>
+            <span class="feature-number">03 / KEEP IT YOURS</span>
+            <h3>Your workspace. Not ours.</h3>
+            <p>
+              No product analytics or hosted relay. SimplyCode sends no telemetry; your agents
+              connect to their own providers.
+            </p>
+          </article>
+        </div>
+      </section>
+      <section class="download-section section" id="download">
+        <div class="wrap">
+          <div class="download-heading">
+            <div>
+              <p class="eyebrow">SMALL DOWNLOAD. BIG POSSIBILITIES.</p>
+              <h2>Your next idea<br />starts here<span class="accent">.</span></h2>
+            </div>
+            <div class="download-version">
+              <span class="status-dot"></span> Public preview <span data-version>{{version}}</span
+              ><a data-release href="{{releaseUrl}}"
+                >Release notes <span aria-hidden="true">↗</span></a
+              >
+            </div>
+          </div>
+          <div class="download-grid">
+            <article class="download-card windows">
+              <div class="download-card-top">
+                <svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M2 4.5 10.5 3v8H2zm10-1.8L22 1v10h-10zM2 13h8.5v8L2 19.5zm10 0h10v10l-10-1.7z"
+                  /></svg
+                ><span class="platform-tag" data-availability="windows">{{windowsStatus}}</span>
+              </div>
+              <h3>Windows</h3>
+              <p>x64 installer</p>
+              <a class="button button-dark" data-download="windows" {{windowsHref}}
+                >Download for Windows <span aria-hidden="true">↓</span></a
+              >
+              <p class="install-note">
+                The preview installer is unsigned.<br />Windows SmartScreen may show a warning.
+              </p>
+            </article>
+            <article class="download-card mac">
+              <div class="download-card-top">
+                <svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M17.1 12.6c0-2 1.6-3 1.7-3.1-1-1.5-2.6-1.7-3.2-1.7-1.3-.2-2.5.8-3.2.8s-1.7-.8-2.8-.8c-1.4 0-2.7.8-3.4 2-1.5 2.5-.4 6.2 1 8.2.6 1 1.4 2 2.4 1.9 1-.1 1.4-.6 2.7-.6 1.2 0 1.6.6 2.7.6s1.8-1 2.4-1.9c.8-1.1 1.1-2.2 1.1-2.3-.1 0-2.1-.8-2.1-3.1ZM15 6.5c.5-.7.9-1.6.8-2.5-.8 0-1.8.5-2.4 1.2-.5.6-1 1.6-.9 2.4.9.1 1.9-.4 2.5-1.1Z"
+                  /></svg
+                ><span class="platform-tag" data-availability="mac">{{macStatus}}</span>
+              </div>
+              <h3>macOS</h3>
+              <p>Apple Silicon & Intel</p>
+              <div class="mac-buttons">
+                <a class="button button-secondary" data-download="mac-arm64" {{macArmHref}}
+                  >Apple Silicon <span aria-hidden="true">↓</span></a
+                ><a class="button button-secondary" data-download="mac-x64" {{macIntelHref}}
+                  >Intel <span aria-hidden="true">↓</span></a
+                >
+              </div>
+              <p class="install-note" data-mac-note>{{macNote}}</p>
+            </article>
+          </div>
+          <div class="download-footnote">
+            <p>Direct from GitHub Releases. No account needed to download.</p>
+            <a data-release href="{{releaseUrl}}"
+              >All assets & checksums <span aria-hidden="true">↗</span></a
+            >
+          </div>
+        </div>
+      </section>
+      <section class="faq section wrap" id="faq">
+        <div>
+          <p class="eyebrow">A FEW GOOD QUESTIONS</p>
+          <h2>
+            Before you<br />
+            jump in.
+          </h2>
+          <img
+            class="faq-mascot"
+            src="./assets/simplycode-logo.png"
+            width="144"
+            height="144"
+            alt="SimplyCode's smiling green robot"
+            loading="lazy"
+          />
+        </div>
+        <div class="faq-list">
+          <details open>
+            <summary>What is SimplyCode?<span aria-hidden="true">+</span></summary>
+            <p>
+              SimplyCode is an open-source desktop GUI for coding agents. Use conversations,
+              reusable bots, and scheduled tasks to work with the agent tools you choose. It’s an
+              independent community fork of T3 Code.
+            </p>
+          </details>
+          <details>
+            <summary>Do I need an AI subscription?<span aria-hidden="true">+</span></summary>
+            <p>
+              SimplyCode is a workspace, not a model subscription. Bring a supported agent CLI and
+              its required account, subscription, or API key. Your provider’s pricing and privacy
+              terms still apply.
+            </p>
+          </details>
+          <details>
+            <summary>Where are the macOS downloads?<span aria-hidden="true">+</span></summary>
+            <p data-mac-faq>{{macFaq}}</p>
+          </details>
+          <details>
+            <summary>
+              Why does my computer show an install warning?<span aria-hidden="true">+</span>
+            </summary>
+            <p>
+              This is a public preview. The Windows installer is unsigned, and macOS builds are not
+              notarized. Review the release notes and checksums before installing. On macOS, the
+              first launch may require System Settings → Privacy & Security → Open Anyway.
+            </p>
+          </details>
+          <details>
+            <summary>Is my activity tracked?<span aria-hidden="true">+</span></summary>
+            <p>
+              SimplyCode sends no product telemetry. Diagnostics stay on your machine. Update
+              checks, model price lists, integrations you enable, and the agents themselves may make
+              external requests.
+              <a href="https://github.com/kodji7202-code/simplycode#privacy"
+                >Read the full privacy details ↗</a
+              >
+            </p>
+          </details>
+          <details>
+            <summary>Can I contribute?<span aria-hidden="true">+</span></summary>
+            <p>
+              Absolutely. Read the source, report an issue, or help improve the app. SimplyCode’s
+              source is MIT licensed.
+              <a href="https://github.com/kodji7202-code/simplycode"
+                >Find the project on GitHub ↗</a
+              >
+            </p>
+          </details>
+        </div>
+      </section>
+      <section class="closing wrap">
+        <span class="eyebrow">LESS FRICTION. MORE POSSIBILITY.</span>
+        <h2>Keep it simple.<br /><span class="accent">Build something great.</span></h2>
+        <a class="button" href="#download">Get SimplyCode <span aria-hidden="true">↓</span></a
+        ><span class="closing-decoration" aria-hidden="true">{ s. }</span>
+      </section>
+    </main>
+    <footer class="wrap footer">
+      <div>
+        <a class="brand" href="./"
+          ><img src="./assets/simplycode-logo.png" width="36" height="36" alt="" />simplycode<span
+            class="brand-period"
+            >.</span
+          ></a
+        >
+        <p>
+          An independent community fork of T3 Code.<br />Not affiliated with or endorsed by T3
+          Tools, Inc.
+        </p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/kodji7202-code/simplycode">GitHub ↗</a
+        ><a href="https://github.com/kodji7202-code/simplycode/releases">Releases ↗</a
+        ><a href="https://github.com/kodji7202-code/simplycode/issues">Report an issue ↗</a
+        ><a href="https://github.com/kodji7202-code/simplycode/blob/main/LICENSE">MIT license ↗</a>
+      </div>
+      <p class="footer-bottom">Open source. Made for making.</p>
+    </footer>
+    <svg class="svg-defs" aria-hidden="true">
+      <defs>
+        <symbol id="github-icon" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.86c-2.78.6-3.37-1.18-3.37-1.18-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.6 9.6 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.84-2.34 4.69-4.57 4.94.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"
+          />
+        </symbol>
+      </defs>
+    </svg>
+  </body>
+</html>

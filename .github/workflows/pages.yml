@@ -1,0 +1,67 @@
+name: SimplyCode website
+
+on:
+  pull_request:
+    paths: ["site/**", "assets/brand/simplycode-logo.png", ".github/workflows/pages.yml"]
+  push:
+    branches: [main]
+    paths: ["site/**", "assets/brand/simplycode-logo.png", ".github/workflows/pages.yml"]
+  release:
+    types: [published, edited]
+  # Releases created with GITHUB_TOKEN do not emit another workflow's release event.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.event.pull_request.number || 'production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Release events point at a tag that may predate the website entirely.
+          ref: ${{ github.event_name == 'pull_request' && github.sha || github.event.repository.default_branch }}
+          sparse-checkout: |
+            site
+            assets/brand
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Test release selection and missing-platform states
+        run: node --test site/releases.test.mjs
+      - name: Build with the latest published release
+        run: node site/build.mjs --refresh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Publish website
+        id: deployment
+        uses: actions/deploy-pages@v4
