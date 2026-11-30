@@ -403,7 +403,13 @@ function parsedLinkSource(markdown: string) {
     const node = pending.pop()!;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (node.type === "code" || node.type === "inlineCode" || node.type === "definition") {
+    if (
+      node.type === "code" ||
+      node.type === "inlineCode" ||
+      node.type === "definition" ||
+      node.type === "linkReference" ||
+      node.type === "imageReference"
+    ) {
       if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
       continue;
     }
