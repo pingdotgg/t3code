@@ -16,6 +16,7 @@ import {
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
+import { THEME_CSS_HOOKS } from "@t3tools/shared/themeCss";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -565,7 +566,16 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   });
   await expect.element(page.getByText("older-settled: question 0")).toBeVisible();
 
-  await page.getByRole("button", { name: `Thread actions for ${thread.title}` }).click();
+  const actions = page.getByRole("button", { name: `Thread actions for ${thread.title}` });
+  await expect.element(actions).toBeVisible();
+  // Themes style the chat header through this public hook; source text can't prove it renders.
+  const chatHeaderHook = THEME_CSS_HOOKS.find((hook) => hook.styles === "chat header");
+  expect(chatHeaderHook).toBeDefined();
+  const header = actions.element().closest("header");
+  expect(header).not.toBeNull();
+  expect(header!.matches(chatHeaderHook!.selector)).toBe(true);
+
+  await actions.click();
   // Without a bound the poll runs to the test deadline and reports a bare timeout.
   await expect
     .element(page.getByRole("menuitem", { name: "Rename thread" }), { timeout: 5_000 })
