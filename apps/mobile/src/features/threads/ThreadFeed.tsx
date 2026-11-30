@@ -266,6 +266,7 @@ import {
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
 import { VoiceMessageStatus } from "../voice-input/VoiceMessageStatus";
+import { VoiceMessageWaveform } from "../voice-input/VoiceMessageWaveform";
 import {
   appendGuestPendingMessages,
   appendPendingThreadMessages,
@@ -2487,6 +2488,17 @@ function renderFeedEntry(
               ) : null}
               {bubbleBodyVisible ? (
                 <View className={cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")}>
+                  {presentation.voice ? (
+                    <VoiceMessageWaveform
+                      seed={message.id}
+                      text={presentation.text}
+                      accessibilityLabel={
+                        presentation.author
+                          ? m(msg("Voice message from {author}", { author: presentation.author }))
+                          : m(msg("Voice message"))
+                      }
+                    />
+                  ) : null}
                   {pendingBubbleAttachments.map((attachment) =>
                     attachment.type === "image" && attachment.uploadedAttachmentId ? (
                       <MessageAttachmentImage
@@ -2596,23 +2608,7 @@ function renderFeedEntry(
                   linked={message.linkedSender !== undefined}
                 />
               ) : null}
-              {presentation.voice ? (
-                <View
-                  accessible
-                  accessibilityLabel={
-                    presentation.author
-                      ? m(msg("Voice message from {author}", { author: presentation.author }))
-                      : m(msg("Voice message"))
-                  }
-                  className="flex-row items-center gap-1 pr-1"
-                >
-                  <SymbolView name="mic" size={12} tintColor={iconSubtleColor} />
-                  <Text className="font-t3-medium text-xs text-foreground-secondary">
-                    {presentation.author ??
-                      m(msg("Voice", { $context: "label of a voice message" }))}
-                  </Text>
-                </View>
-              ) : presentation.author ? (
+              {presentation.author ? (
                 <Text
                   accessibilityLabel={m(msg("Sent by {author}", { author: presentation.author }))}
                   className="pr-1 font-t3-medium text-xs text-foreground-secondary"
