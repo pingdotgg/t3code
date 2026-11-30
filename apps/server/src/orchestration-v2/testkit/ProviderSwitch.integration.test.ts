@@ -1336,7 +1336,7 @@ describe("orchestration v2 provider switching", () => {
               (yield* Ref.get(injectedHistory)).slice(historyBeforeRetry),
             );
             if (failure === "large-missed-request") {
-              assert.include(delta, "omitted 1 items");
+              assert.include(delta, "omitted 1 item.");
               const missedRequest = retried.turnItems.find(
                 (item) => item.type === "user_message" && item.text === "x".repeat(7_000),
               )!;

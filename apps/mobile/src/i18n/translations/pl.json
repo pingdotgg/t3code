@@ -510,7 +510,7 @@
   "f5bf314f4bd18441": "To urządzenie czeka na zatwierdzenie na hoście.",
   "94c2caab0a9d17a6": "Środowisko nie mogło autoryzować połączenia.",
   "d084f7f88e5bf041": "{host} zawiśł na {seconds} s",
-  "ca97b6934f016952": "Jego CPU jest przeciążony (obciążenie {load} na {cpuCount} rdzeni).",
+  "08b9f06856f3c309": "Jego CPU jest przeciążony (obciążenie {load} na {cpuCount, plural, one {{cpuCount} rdzeń} few {{cpuCount} rdzenie} many {{cpuCount} rdzeni} other {{cpuCount} rdzenia}}).",
   "93e37fedae7eaa5b": "T3 Code na {host} był zbyt zajęty, żeby odpowiedzieć.",
   "5c5941732d5dfac6": "Dane parowania są nieprawidłowe.",
   "b8ca23ad7dda376e": "Ten adres prowadzi do {host}, innej maszyny. Dodaj go jako osobne środowisko.",
@@ -5867,5 +5867,9 @@
   "5aa50c97d1573919": "Nie udało się rozpocząć klonowania.",
   "38785e57e9d383b9": "Dodaj projekt i przenieś",
   "ebf7cdb4da8f6c59": "Na tej maszynie nie ma dostępnego projektu.",
-  "a0e0e2640219f1b0": "Wybierz projekt"
+  "a0e0e2640219f1b0": "Wybierz projekt",
+  "f8cfb0a4af931a49": "Ulubione",
+  "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
 }
