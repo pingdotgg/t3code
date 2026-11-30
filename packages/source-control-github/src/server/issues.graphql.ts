@@ -64,6 +64,13 @@ export const SearchPageInfoPageInfo = Schema.Struct({
 })
 export interface SearchPageInfoPageInfo extends Schema.Struct.Type<typeof SearchPageInfoPageInfo.fields> {}
 
+/** A repository contains the content for a project. */
+export const NodesRepositoryRepository = Schema.Struct({
+  /** The repository's name with owner. */
+  nameWithOwner: Schema.String
+})
+export interface NodesRepositoryRepository extends Schema.Struct.Type<typeof NodesRepositoryRepository.fields> {}
+
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const AssigneesNodesUser = Schema.Struct({
   /** The username used to login. */
@@ -212,13 +219,6 @@ export const IssueDetailFieldsCommentsIssueCommentConnection = Schema.Struct({
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesIssueComment)))
 })
 export interface IssueDetailFieldsCommentsIssueCommentConnection extends Schema.Struct.Type<typeof IssueDetailFieldsCommentsIssueCommentConnection.fields> {}
-
-/** A repository contains the content for a project. */
-export const NodesRepositoryRepository = Schema.Struct({
-  /** The repository's name with owner. */
-  nameWithOwner: Schema.String
-})
-export interface NodesRepositoryRepository extends Schema.Struct.Type<typeof NodesRepositoryRepository.fields> {}
 
 /** A repository pull request. */
 export const NodesPullRequest = Schema.Struct({
@@ -536,6 +536,8 @@ export interface NodesCommentsIssueCommentConnection extends Schema.Struct.Type<
 export const IssueSearchSearchNodesIssue = Schema.Struct({
   __typename: Schema.Literal("Issue"),
   ...IssueRow.fields,
+  /** The repository associated with this node. */
+  repository: NodesRepositoryRepository,
   /** A list of Users assigned to this object. */
   assignees: NodesAssigneesUserConnection,
   /** A list of labels associated with the object. */
@@ -557,6 +559,11 @@ export interface SearchResultItemOther extends Schema.Struct.Type<typeof SearchR
  * potentially split across many pages.
  */
 export const IssueSearchSearchSearchResultItemConnection = Schema.Struct({
+  /**
+   * The total number of issues that matched the search query. Regardless of the
+   * total number of matches, a maximum of 1,000 results will be available across all types.
+   */
+  issueCount: Shared.Int,
   /** Information to aid in pagination. */
   pageInfo: SearchPageInfoPageInfo,
   /** A list of nodes. */
@@ -572,11 +579,12 @@ export const IssueSearch = GraphQL.query("IssueSearch", {
   document: {
     variables: [
       { name: "q", body: "String!" },
+      { name: "type", body: "SearchType!" },
       { name: "cursor", body: "String" },
       { name: "rows", body: "Int!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "rows", " after:$", "cursor", "){pageInfo{hasNextPage endCursor}nodes{__typename...on Issue{...IssueRow assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}}}"] }
+      { name: "search", body: ["(query:$", "q", " type:$", "type", " first:$", "rows", " after:$", "cursor", "){issueCount pageInfo{hasNextPage endCursor}nodes{__typename...on Issue{...IssueRow repository{nameWithOwner}assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}}}"] }
     ],
     fragments: [
       { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] }
@@ -584,6 +592,7 @@ export const IssueSearch = GraphQL.query("IssueSearch", {
   },
   variables: {
     q: Schema.String,
+    type: Shared.SearchType,
     cursor: Schema.optional(Schema.NullOr(Schema.String)),
     rows: Shared.Int
   },
@@ -1127,6 +1136,8 @@ export declare namespace IssueCollections {
 export const IssueSearchWithStatusSearchNodesIssue = Schema.Struct({
   __typename: Schema.Literal("Issue"),
   ...IssueRow.fields,
+  /** The repository associated with this node. */
+  repository: NodesRepositoryRepository,
   /**
    * The status of this issue, or null when it has none or issue statuses aren't
    * available in the repository. Issue statuses are in preview and only available
@@ -1148,6 +1159,11 @@ export interface IssueSearchWithStatusSearchNodesIssue extends Schema.Struct.Typ
  * potentially split across many pages.
  */
 export const IssueSearchWithStatusSearchSearchResultItemConnection = Schema.Struct({
+  /**
+   * The total number of issues that matched the search query. Regardless of the
+   * total number of matches, a maximum of 1,000 results will be available across all types.
+   */
+  issueCount: Shared.Int,
   /** Information to aid in pagination. */
   pageInfo: SearchPageInfoPageInfo,
   /** A list of nodes. */
@@ -1163,11 +1179,12 @@ export const IssueSearchWithStatus = GraphQL.query("IssueSearchWithStatus", {
   document: {
     variables: [
       { name: "q", body: "String!" },
+      { name: "type", body: "SearchType!" },
       { name: "cursor", body: "String" },
       { name: "rows", body: "Int!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "rows", " after:$", "cursor", "){pageInfo{hasNextPage endCursor}nodes{__typename...on Issue{...IssueRow status{...PlanningStatusFields}assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}}}"] }
+      { name: "search", body: ["(query:$", "q", " type:$", "type", " first:$", "rows", " after:$", "cursor", "){issueCount pageInfo{hasNextPage endCursor}nodes{__typename...on Issue{...IssueRow repository{nameWithOwner}status{...PlanningStatusFields}assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}}}"] }
     ],
     fragments: [
       { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] },
@@ -1176,6 +1193,7 @@ export const IssueSearchWithStatus = GraphQL.query("IssueSearchWithStatus", {
   },
   variables: {
     q: Schema.String,
+    type: Shared.SearchType,
     cursor: Schema.optional(Schema.NullOr(Schema.String)),
     rows: Shared.Int
   },
