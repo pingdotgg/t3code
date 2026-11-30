@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
@@ -23,7 +24,7 @@ import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunT
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
-import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
+import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import { engineTag, type WorkflowDefinition } from "./workflow.ts";
@@ -608,6 +609,119 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
         Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
       );
     }
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const linkedWorkflow = (cleanup: boolean) => `T3.workflow("linked", {
+  version: 1, payload: Schema.Struct({})${cleanup ? ", onEnd: () => Effect.void" : ""}
+}, () => Effect.asVoid(T3.agent("work", { brief: "Do it.", project: "p", environment: "env-b" })));
+`;
+
+it.effect("a pending stop survives removing the last workflow definition", () =>
+  Effect.gen(function* () {
+    const stopped = yield* Deferred.make<string | undefined>();
+    let online = false;
+    const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
+      start: (input) =>
+        Effect.succeed({ threadId: "thread", environment: "env-b", turnId: input.key }),
+      result: () => Effect.never,
+      interrupt: (turn) =>
+        Effect.suspend(() =>
+          online
+            ? Deferred.succeed(stopped, turn.turnId).pipe(Effect.as("stopped" as const))
+            : Effect.fail(new WorkflowAgentError({ reason: "the link is down" })),
+        ),
+    });
+    yield* fileSystem.writeFileString(at("linked.ts"), linkedWorkflow(false));
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const { runId } = yield* workflows.start("linked", {}, { idempotencyKey: "last-definition" });
+      yield* workflows.waitFor(runId, (run) => run.detail === "agent work");
+      yield* workflows.cancel(runId);
+      assert.isTrue((yield* definitions.remove("hold.ts")).changed);
+      assert.isTrue((yield* definitions.remove("linked.ts")).changed);
+      online = true;
+      assert.equal(yield* Deferred.await(stopped), `${runId}/work/0`);
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("cleanup waits for the first recovery stop after cancellation is interrupted", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const recoveryEntered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const swept = yield* Deferred.make<void>();
+    const clock = yield* Latch.make(true);
+    let first = true;
+    let checking = false;
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          pruneSkipped: (...args) =>
+            real
+              .pruneSkipped(...args)
+              .pipe(
+                Effect.tap(() => (checking ? Deferred.succeed(swept, undefined) : Effect.void)),
+              ),
+        }),
+      ),
+    );
+    const { fileSystem, at, runtime } = yield* setup(
+      undefined,
+      undefined,
+      {
+        start: (input) =>
+          Effect.succeed({ threadId: "thread", environment: "env-b", turnId: input.key }),
+        result: () => Effect.never,
+        interrupt: () =>
+          Effect.suspend(() => {
+            if (first) {
+              first = false;
+              return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
+            }
+            return Deferred.succeed(recoveryEntered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as("stopped" as const),
+            );
+          }),
+      },
+      store,
+    );
+    yield* fileSystem.writeFileString(at("linked.ts"), linkedWorkflow(true));
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const { runId } = yield* workflows.start("linked", {}, { idempotencyKey: "unfinished-stop" });
+      yield* workflows.waitFor(runId, (run) => run.detail === "agent work");
+      const cancel = yield* Effect.forkChild(workflows.cancel(runId));
+      yield* Deferred.await(entered);
+      yield* clock.close;
+      yield* Fiber.interrupt(cancel);
+
+      checking = true;
+      const sweep = yield* Effect.forkChild(workflows.sweep);
+      yield* Deferred.await(recoveryEntered);
+      yield* Deferred.await(swept);
+      assert.isFalse((yield* workflows.get(runId)).steps.some((step) => step.name === "onEnd"));
+
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(sweep);
+      yield* workflows.sweep;
+      const cleanup = (yield* workflows.get(runId)).steps.find((step) => step.name === "onEnd");
+      assert.deepStrictEqual([cleanup?.status, cleanup?.attempts], ["completed", 1]);
+    }).pipe(
+      Effect.ensuring(clock.open),
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second")))),
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

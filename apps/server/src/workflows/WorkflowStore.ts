@@ -1227,12 +1227,13 @@ export const make = Effect.gen(function* () {
     stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(
       function* (runId, except, stopped, closeAgentSteps) {
         const at = yield* now;
-        const matches = stopped.map(
-          ({ name, turn }) => sql`
-          (name = ${name} AND thread_id = ${turn.threadId}
-            AND environment_id IS ${turn.environment ?? null}
-            AND turn_id IS ${turn.turnId ?? null})
-        `,
+        const targets = jsonText(
+          stopped.map(({ name, turn }) => [
+            name,
+            turn.threadId,
+            turn.environment ?? null,
+            turn.turnId ?? null,
+          ]),
         );
         const closed = yield* sql
           .withTransaction(
@@ -1242,7 +1243,13 @@ export const make = Effect.gen(function* () {
               WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
                 AND (
                   (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeAgentSteps)} = 1))
-                  OR (${Number(closeAgentSteps)} = 1 AND ${sql.join(" OR ", true, "1=0")(matches)})
+                  OR (${Number(closeAgentSteps)} = 1 AND EXISTS (
+                    SELECT 1 FROM json_each(${targets}) AS target
+                    WHERE workflow_steps.name = json_extract(target.value, '$[0]')
+                      AND thread_id = json_extract(target.value, '$[1]')
+                      AND environment_id IS json_extract(target.value, '$[2]')
+                      AND turn_id IS json_extract(target.value, '$[3]')
+                  ))
                 )
               RETURNING name
             `;
