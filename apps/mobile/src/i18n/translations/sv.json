@@ -3630,6 +3630,8 @@
   "79e87310525279f8": "Styr om",
   "a1e23f7b109d5925": "Ditt meddelande når agenten direkt och ändrar det den arbetar med.",
   "683838755eb7fe37": "Medan agenten körs",
+  "239bad9a7b44f933": "Snabbprompt",
+  "8da25f656c1dd79b": "t.ex. var är vi nu?",
   "afda415d2d75a5d3": "Chatt",
   "85163bc64c8c56a1": [
     "Tryck länge på skicka-knappen för att använda det andra alternativet för ett enskilt meddelande. Med ett fysiskt tangentbord håller du ned ",
@@ -3640,6 +3642,7 @@
     },
     " när du skickar."
   ],
+  "6817888d58a2d190": "Visas i den tomma meddelanderutan efter en tur, även medan agenten arbetar. Tryck på infoga-knappen bredvid skicka för att fylla i den. Töm fältet för att stänga av den.",
   "95ee62a0d6968b89": "Skicka meddelande",
   "1ad8b2750f0d2b17": "{returnKey} skickar meddelandet. {shiftReturn} infogar en ny rad.",
   "92390c8eef972ca0": "Infoga ny rad",
@@ -4828,6 +4831,7 @@
   "e8a736bcf9d2b2b8": "Modellen är inte tillgänglig. Öppna modellinställningarna.",
   "f70c49e9f30807a3": "Den inklistrade texten är för stor för det här meddelandet",
   "a70abf17e99c2d6d": "Ta bort lite text eller en bilaga och klistra sedan in igen.",
+  "98e9e63a4e9bdd45": "Använd föreslagen prompt",
   "94f312446d9f210d": "Stoppa agenten",
   "fbafbe78b5e37966": "Återuppta tråd",
   "c19358bac32e58e8": "Den här anslutningen kan inte styra uppgiften. Du kan fortfarande redigera ditt utkast.",

@@ -3624,6 +3624,8 @@
   "79e87310525279f8": "Réorienter",
   "a1e23f7b109d5925": "Votre message parvient immédiatement à l’agent et modifie ce sur quoi il travaille.",
   "683838755eb7fe37": "Pendant que l’agent travaille",
+  "239bad9a7b44f933": "Prompt rapide",
+  "8da25f656c1dd79b": "ex. : où en est-on ?",
   "afda415d2d75a5d3": "Discussion",
   "85163bc64c8c56a1": [
     "Appuyez longuement sur le bouton d’envoi pour utiliser l’autre option pour un seul message. Avec un clavier physique, maintenez ",
@@ -3634,6 +3636,7 @@
     },
     " pendant l’envoi."
   ],
+  "6817888d58a2d190": "S’affiche dans le champ de saisie vide après un tour, même pendant que l’agent travaille. Touchez le bouton d’insertion à côté d’envoyer pour le remplir. Videz le champ pour le désactiver.",
   "95ee62a0d6968b89": "Envoyer le message",
   "1ad8b2750f0d2b17": "{returnKey} envoie le message. {shiftReturn} insère une nouvelle ligne.",
   "92390c8eef972ca0": "Insérer une nouvelle ligne",
@@ -4822,6 +4825,7 @@
   "e8a736bcf9d2b2b8": "Modèle indisponible. Ouvrez les paramètres du modèle.",
   "f70c49e9f30807a3": "Le texte collé est trop long pour ce message",
   "a70abf17e99c2d6d": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
+  "98e9e63a4e9bdd45": "Utiliser le prompt suggéré",
   "94f312446d9f210d": "Arrêter l’agent",
   "fbafbe78b5e37966": "Reprendre le fil",
   "c19358bac32e58e8": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",

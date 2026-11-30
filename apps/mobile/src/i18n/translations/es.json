@@ -3624,6 +3624,8 @@
   "79e87310525279f8": "Redirigir",
   "a1e23f7b109d5925": "Tu mensaje llega al agente al instante y cambia aquello en lo que está trabajando.",
   "683838755eb7fe37": "Mientras el agente trabaja",
+  "239bad9a7b44f933": "Prompt rápido",
+  "8da25f656c1dd79b": "p. ej., ¿cómo vamos?",
   "afda415d2d75a5d3": "Chat",
   "85163bc64c8c56a1": [
     "Mantén pulsado el botón de enviar para usar la otra opción con un solo mensaje. Con un teclado físico, mantén ",
@@ -3634,6 +3636,7 @@
     },
     " al enviar."
   ],
+  "6817888d58a2d190": "Aparece en el compositor vacío después de un turno, incluso mientras el agente trabaja. Toca el botón de insertar junto a enviar para rellenarlo. Vacía el campo para desactivarlo.",
   "95ee62a0d6968b89": "Enviar mensaje",
   "1ad8b2750f0d2b17": "{returnKey} envía el mensaje. {shiftReturn} inserta una línea nueva.",
   "92390c8eef972ca0": "Insertar línea nueva",
@@ -4821,6 +4824,7 @@
   "e8a736bcf9d2b2b8": "Modelo no disponible. Abre los ajustes del modelo.",
   "f70c49e9f30807a3": "El texto pegado es demasiado grande para este mensaje",
   "a70abf17e99c2d6d": "Quita algo de texto o un adjunto y vuelve a pegar.",
+  "98e9e63a4e9bdd45": "Usar el prompt sugerido",
   "94f312446d9f210d": "Detener agente",
   "fbafbe78b5e37966": "Reanudar hilo",
   "c19358bac32e58e8": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",

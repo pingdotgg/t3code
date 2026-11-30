@@ -3629,6 +3629,8 @@
   "79e87310525279f8": "Umlenken",
   "a1e23f7b109d5925": "Deine Nachricht erreicht den Agenten sofort und ändert, woran er arbeitet.",
   "683838755eb7fe37": "Während der Agent läuft",
+  "239bad9a7b44f933": "Schnell-Prompt",
+  "8da25f656c1dd79b": "z. B. wo stehen wir?",
   "afda415d2d75a5d3": "Chat",
   "85163bc64c8c56a1": [
     "Drücke lange auf die Senden-Schaltfläche, um für eine einzelne Nachricht die andere Option zu verwenden. Mit einer Hardware-Tastatur halte beim Senden ",
@@ -3639,6 +3641,7 @@
     },
     " gedrückt."
   ],
+  "6817888d58a2d190": "Wird nach einem Turn im leeren Eingabefeld angezeigt, auch während der Agent arbeitet. Tippe auf die Einfügen-Schaltfläche neben Senden, um ihn einzusetzen. Leere das Feld, um ihn auszuschalten.",
   "95ee62a0d6968b89": "Nachricht senden",
   "1ad8b2750f0d2b17": "{returnKey} sendet die Nachricht. {shiftReturn} fügt eine neue Zeile ein.",
   "92390c8eef972ca0": "Neue Zeile einfügen",
@@ -4828,6 +4831,7 @@
   "e8a736bcf9d2b2b8": "Modell nicht verfügbar. Modelleinstellungen öffnen.",
   "f70c49e9f30807a3": "Der eingefügte Text ist zu groß für diese Nachricht",
   "a70abf17e99c2d6d": "Entferne etwas Text oder einen Anhang und füge dann erneut ein.",
+  "98e9e63a4e9bdd45": "Vorgeschlagenen Prompt verwenden",
   "94f312446d9f210d": "Agent stoppen",
   "fbafbe78b5e37966": "Thread fortsetzen",
   "c19358bac32e58e8": "Diese Verbindung kann diese Aufgabe nicht steuern. Du kannst deinen Entwurf weiterhin bearbeiten.",

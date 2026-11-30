@@ -3631,6 +3631,8 @@
   "79e87310525279f8": "Steruj",
   "a1e23f7b109d5925": "Twoja wiadomość dociera do agenta od razu, zmieniając to, nad czym pracuje.",
   "683838755eb7fe37": "Gdy agent działa",
+  "239bad9a7b44f933": "Szybki prompt",
+  "8da25f656c1dd79b": "np. na czym stoimy?",
   "afda415d2d75a5d3": "Czat",
   "85163bc64c8c56a1": [
     "Przytrzymaj długo przycisk wysyłania, aby użyć drugiej opcji dla pojedynczej wiadomości. Na klawiaturze sprzętowej przytrzymaj ",
@@ -3641,6 +3643,7 @@
     },
     " podczas wysyłania."
   ],
+  "6817888d58a2d190": "Pojawia się w pustym polu wiadomości po turze, także gdy agent pracuje. Stuknij przycisk wstawiania obok wysyłania, aby go wpisać. Wyczyść pole, aby go wyłączyć.",
   "95ee62a0d6968b89": "Wyślij wiadomość",
   "1ad8b2750f0d2b17": "{returnKey} wysyła wiadomość. {shiftReturn} wstawia nową linię.",
   "92390c8eef972ca0": "Wstaw nową linię",
@@ -4830,6 +4833,7 @@
   "e8a736bcf9d2b2b8": "Model niedostępny. Otwórz ustawienia modelu.",
   "f70c49e9f30807a3": "Wklejony tekst jest za duży dla tej wiadomości",
   "a70abf17e99c2d6d": "Usuń trochę tekstu lub załącznik, a następnie wklej ponownie.",
+  "98e9e63a4e9bdd45": "Użyj sugerowanego promptu",
   "94f312446d9f210d": "Zatrzymaj agenta",
   "fbafbe78b5e37966": "Wznów wątek",
   "c19358bac32e58e8": "To połączenie nie może kontrolować tego zadania. Nadal możesz edytować szkic.",

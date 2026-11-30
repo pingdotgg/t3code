@@ -18,7 +18,7 @@ import {
   composerSubmissionIntentForKey,
 } from "../../composer-logic";
 import { type PendingUserInput } from "../../session-logic";
-import { promptSuggestionToAccept } from "./usePromptSuggestion";
+import { promptSuggestionToAccept } from "@t3tools/client-runtime/state/prompt-suggestion";
 import {
   type EnvironmentContextRecord,
   type PreviewAnnotationPayload,
