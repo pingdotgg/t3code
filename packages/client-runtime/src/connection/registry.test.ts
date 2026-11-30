@@ -1072,6 +1072,7 @@ describe("EnvironmentRegistry", () => {
         label: "Relay route",
       });
       const attempts = yield* Ref.make(0);
+      const initialRouteCount = relayFirst ? 2 : 1;
       const retryStarted = yield* Deferred.make<void>();
       const retryResult = yield* Deferred.make<ConnectionBlockedError | undefined>();
       const harness = yield* makeHarness(
@@ -1081,7 +1082,8 @@ describe("EnvironmentRegistry", () => {
         {
           beforePrepareRoute: () =>
             Effect.gen(function* () {
-              if ((yield* Ref.updateAndGet(attempts, (count) => count + 1)) === 1) return error;
+              if ((yield* Ref.updateAndGet(attempts, (count) => count + 1)) <= initialRouteCount)
+                return error;
               yield* Deferred.succeed(retryStarted, undefined);
               return yield* Deferred.await(retryResult);
             }),
@@ -1103,7 +1105,7 @@ describe("EnvironmentRegistry", () => {
           unsupportedReason: error.message,
           serverUpdateRequired: true,
         });
-        expect(yield* Ref.get(attempts)).toBe(1);
+        expect(yield* Ref.get(attempts)).toBe(initialRouteCount);
 
         yield* registry.setEnabled(environmentId, true);
         yield* Deferred.await(retryStarted);
@@ -1131,7 +1133,7 @@ describe("EnvironmentRegistry", () => {
           expect((yield* Ref.get(harness.storedDisabled)).has(environmentId)).toBe(false);
           expect(yield* Ref.get(harness.sessions)).toHaveLength(0);
         }
-        expect(yield* Ref.get(attempts)).toBe(2);
+        expect(yield* Ref.get(attempts)).toBe(initialRouteCount + 1);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
