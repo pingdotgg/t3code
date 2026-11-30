@@ -48,6 +48,14 @@ export function issueParamsKey(
   ].join("\u0000");
 }
 
+export const isSelectedIssueRow = (
+  selectedKey: string | null | undefined,
+  row: Readonly<Record<"environmentId" | "projectId" | "host" | "scope" | "key", string>>,
+) =>
+  [row.host, ""].some(
+    (host) => selectedKey === issueParamsKey({ ...row, issueKey: row.key, host }),
+  );
+
 /** The selected issue's key from a route's params, when they name one. */
 export function selectedIssueKeyOf(params: object | undefined) {
   const value = params as Partial<Record<keyof IssueParams, unknown>> | undefined;
