@@ -25,6 +25,7 @@ export type StepKind = "start" | "page" | "record" | "sheet" | "inline";
 export interface Feature {
   readonly id: string;
   readonly name: string;
+  readonly synonyms?: ReadonlyArray<string>;
   readonly tab: string;
   readonly web?: ReadonlyArray<string> | undefined;
   readonly phone?: ReadonlyArray<string> | undefined;

@@ -90,7 +90,7 @@ describe("kin_place", () => {
     const { matches, note } = findPlaces(about, "owner");
     const first = matches[0];
     expect(note).toBe(
-      "Candidates from Kin's map. Use one only when its name is what the person asked for; otherwise say you don't know where that is in Kin.",
+      "Candidates from Kin's map. Use one only when its name is what the person asked for. If none is, say you don't know where that is in Kin and do not name these.",
     );
     expect(first).toMatchObject({ id, say, reach: "yes" });
     expect(first?.phone).toBe(say.startsWith("Settings") ? settingsGear : undefined);
@@ -133,24 +133,97 @@ describe("kin_place", () => {
     );
   });
 
+  const noPlace = {
+    matches: [],
+    note: "Kin's map has no place for that. If the person asked where something is, say you don't know where it is in Kin. Otherwise don't mention this lookup.",
+  };
+
+  const cardButton = {
+    matches: [],
+    note: "Kin's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
+  };
+
+  describe.each(["owner", "member"] as const)("as %s", (role) => {
+    const owner = role === "owner";
+    const pair = owner
+      ? "Settings › Sharing & access"
+      : "Settings › Profile › Your devices › Link a device";
+    const remove = owner ? pair : "Settings › Profile › Your devices";
+    const devices = owner ? "owner-linked-devices" : "linked-devices";
+
+    it.each([
+      ["remove a teammate", "team", "Settings › Team", owner ? "yes" : "owner"],
+      ["take someone off the team", "team", "Settings › Team", owner ? "yes" : "owner"],
+      ["delete a teammate", "team", "Settings › Team", owner ? "yes" : "owner"],
+      ["pair my phone", devices, pair, "yes"],
+      ["link my phone", devices, pair, "yes"],
+      ["add a device", devices, pair, "yes"],
+      ["remove a device", devices, remove, "yes"],
+      [
+        "export my data",
+        "company-export",
+        "Settings › Company details › Download everything",
+        owner ? "yes" : "owner",
+      ],
+      [
+        "download everything",
+        "company-export",
+        "Settings › Company details › Download everything",
+        owner ? "yes" : "owner",
+      ],
+      [
+        "back up our data",
+        "company-export",
+        "Settings › Company details › Download everything",
+        owner ? "yes" : "owner",
+      ],
+      ["remove a coding agent key", "coding-agent-keys", "Profile › Coding agent keys", "yes"],
+      [
+        "remove a teammate's coding agent key",
+        "teammate-coding-agent-keys",
+        "Profile › Coding agent keys",
+        owner ? "yes" : "owner",
+      ],
+    ])("finds the right action and object for %s, with no extra rows", (ask, id, say, reach) => {
+      const { matches } = findPlaces(ask, role);
+      expect(matches.map(({ id, say, reach }) => [id, say, reach])).toEqual([[id, say, reach]]);
+      if (id === "company-export" && !owner) expect(matches[0]?.note).toBe("The owner does this.");
+      if (id === "owner-linked-devices") expect(matches[0]?.phone).toBeUndefined();
+      if (id === "linked-devices")
+        expect(matches[0]?.phone).toBe(
+          ask === "remove a device"
+            ? "On the phone: Settings › This phone › Your devices."
+            : "On the phone: Settings › This phone › Your devices › Link a device.",
+        );
+    });
+
+    it.each([
+      "how do I stop kin emailing me",
+      "remove a teammate from the billing list",
+      "remove a teammate and export my data",
+      "change my password",
+      "delete the company",
+      "delete an agent",
+    ])("does not offer an unrelated route for %s", (ask) => {
+      expect(findPlaces(ask, role)).toEqual(noPlace);
+    });
+  });
+
+  it.each(["flurble zazzle", "teleport to mars", "where can I find it?"])(
+    "does not guess a path (%s)",
+    (about) => {
+      expect(findPlaces(about, "owner")).toEqual(noPlace);
+    },
+  );
+
   it.each([
-    "flurble zazzle",
-    "change my password",
-    "delete the company",
-    "delete an agent",
-    "teleport to mars",
     "dismiss a card",
     "Where is Dismiss",
-    "where can I find it?",
-
     "Where is Dismiss on the duplicate card?",
     "Cancel the pending email card",
     "Where is the Confirm button?",
     "How do I approve this card?",
-  ])("does not guess a path (%s)", (about) => {
-    expect(findPlaces(about, "owner")).toEqual({
-      matches: [],
-      note: "Kin's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
-    });
+  ])("keeps the card-button guidance (%s)", (about) => {
+    expect(findPlaces(about, "owner")).toEqual(cardButton);
   });
 });

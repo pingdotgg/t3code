@@ -436,6 +436,7 @@ features:
 
   - id: agent-create
     name: Create or edit an agent
+    synonyms: [Add an agent, Add a Dispatch agent]
     tab: chats
     web: [home, menu:New, dialog:New agent]
     phone: [SettingsKin, KinAgents, KinLeadForm]
@@ -463,6 +464,7 @@ features:
 
   - id: standing-rules
     name: Standing rules, the text every agent follows
+    synonyms: [Standing rules]
     tab: settings
     web: [settings, section:Standing rules]
     phone: [SettingsKin, KinRules]
@@ -717,6 +719,7 @@ features:
 
   - id: bills-add
     name: Add many bills at once, as photos or PDFs
+    synonyms: [Add bills]
     tab: money
     web: [money, menu:Add, button:Bills]
     phone: [tab:money, menu:Add, KinChat]
@@ -730,6 +733,7 @@ features:
 
   - id: bills-review
     name: Review bills added at once, keeping each or every one read cleanly
+    synonyms: [See bills, Review bills]
     tab: money
     web: [money, "?bills"]
     phone: [tab:money, KinList, KinBills]
@@ -1072,6 +1076,13 @@ features:
 
   - id: sections-settings
     name: Switch off or remove sections such as Clients, Deals, Money, and Invoices and quotes; rename Clients
+    synonyms:
+      - Remove a section
+      - Remove the Sales section
+      - Remove the Archive section
+      - Rename a section
+      - Turn off a section
+      - Turn off the Money section
     tab: settings
     web: [settings, section:Sections]
     phone: [SettingsKin, KinSections]
@@ -1251,6 +1262,7 @@ features:
 
   - id: list-settings
     name: List settings, set who can see a list
+    synonyms: [Change who can see a list]
     tab: docs
     web: [docs, "?list", dialog:List settings, button:The team works on this list]
     phone: [tab:docs, KinList, KinListSettings]
@@ -1280,6 +1292,7 @@ features:
 
   - id: company
     name: Company details, country, brand and templates
+    synonyms: [Set the country, Set the company country]
     tab: settings
     web: [settings, section:Company details]
     phone: [SettingsKin, KinCompany]
@@ -1297,6 +1310,14 @@ features:
       - packages/client-runtime/src/kin/kinMoney.test.ts
       - packages/client-runtime/src/kin/kinBrand.test.ts
       - packages/client-runtime/src/kin/kinTemplates.test.ts
+
+  - id: company-export
+    name: Download everything in the company's data
+    synonyms: [Export my data, Download everything, Back up our data, Download company data]
+    tab: settings
+    web: [settings, section:Company details, button:Download everything]
+    roles: { owner: web, co_owner: none, lead: none, member: none }
+    proof: [apps/server/src/kin/work/exportBundle.test.ts]
 
   - id: bank-alert-addresses
     name: Bank alert addresses
@@ -1355,6 +1376,7 @@ features:
 
   - id: daily-limit
     name: Time zone and the daily spending limit
+    synonyms: [Set the daily limit]
     tab: settings
     web: [settings, section:Company details, section:Daily limit]
     roles: { owner: web, co_owner: web, lead: none, member: none }
@@ -1411,6 +1433,7 @@ features:
 
   - id: check-ins
     name: Add, change or pause a check-in
+    synonyms: [Add a check-in, Pause a check-in, Pause the afternoon check-in, Change the check-in]
     tab: settings
     web: [settings, section:Check-ins, sheet:Add check-in]
     phone: [SettingsKin, section:Briefs, KinCheckInForm]
@@ -1496,6 +1519,7 @@ features:
 
   - id: own-mailbox
     name: Connect your own mailbox
+    synonyms: [Connect a mailbox, Add a mailbox]
     tab: settings
     web: [settings, section:Connections, section:Your mailboxes]
     phone: [SettingsKin, KinMyMailbox]
@@ -1554,6 +1578,7 @@ features:
 
   - id: connection-add
     name: Connect a company mailbox
+    synonyms: [Connect a mailbox, Add a mailbox]
     tab: settings
     web: [settings, section:Connections, section:Mail and calendar, button:Add account]
     phone: [KinConnections, KinConnectionAdd]
@@ -1564,6 +1589,7 @@ features:
 
   - id: connection-service-add
     name: Connect an external service
+    synonyms: [Connect a service]
     tab: settings
     web: [settings, section:Connections, section:Other services, button:Add service]
     roles: { owner: web, co_owner: web, lead: none, member: none }
@@ -1596,6 +1622,7 @@ features:
 
   - id: github-review-settings
     name: Turn on GitHub reviews for a repo
+    synonyms: [Turn on GitHub reviews, Enable GitHub reviews]
     tab: settings
     web: [settings, section:Connections, section:GitHub, section:Repos Kin watches]
     roles: { owner: web, co_owner: web, lead: none, member: none }
@@ -1676,7 +1703,8 @@ features:
       - .agents/skills/verify-kin/scripts/github-delegated-task.sh
 
   - id: team
-    name: The team
+    name: See the team and remove a teammate
+    synonyms: [Remove a teammate, Take someone off the team]
     tab: settings
     web: [settings, section:Team]
     phone: [SettingsKin, KinTeam]
@@ -1688,6 +1716,7 @@ features:
 
   - id: invite
     name: Add or invite a teammate
+    synonyms: [Add a teammate, Invite a teammate]
     tab: settings
     web: [settings, section:Team, dialog:Add teammate]
     phone: [SettingsKin, KinTeam, KinInvite]
@@ -1739,9 +1768,17 @@ features:
 
   - id: linked-devices
     name: Link and remove your own devices
+    synonyms:
+      - Pair my phone
+      - Link a device
+      - Add a device
+      - Remove a device
+      - Remove my phone
     tab: settings
-    web: [home, sheet:Profile, section:Your devices]
+    web: [settings, section:Profile, section:Your devices, dialog:Link a device]
     phone: [SettingsKin, KinThisPhone, KinDevices]
+    form: true
+    depth_reason: The phone shows the pairing link inside the Your devices page, not in a sheet.
     roles: { owner: none, co_owner: both, lead: both, member: both }
     note: >-
       The owner pairs devices through T3 Code's Sharing & access, so a link is a teammate's.
@@ -1750,6 +1787,15 @@ features:
     proof:
       - apps/server/src/kin/people/KinPeople.test.ts
       - packages/client-runtime/src/kin/kinDevices.test.ts
+
+  - id: owner-linked-devices
+    name: Link and remove the owner's own devices
+    synonyms: [Pair my phone, Link a device, Add a device, Remove a device, Remove my phone]
+    tab: settings
+    web: [settings, section:Sharing & access]
+    roles: { owner: web, co_owner: none, lead: none, member: none }
+    note: On the host computer, T3 Code creates pairing links and revokes paired sessions under Authorized clients.
+    proof: [apps/server/src/kin/people/KinPeople.test.ts]
 
   - id: this-phone
     name: The computers and teams this phone holds, and signing out of each
@@ -1787,6 +1833,7 @@ features:
 
   - id: profile
     name: Change your profile, name, time zone, hours and how to talk to you
+    synonyms: [Change my name]
     tab: settings
     web: [settings, section:Profile]
     phone: [SettingsKin, KinProfile, KinProfileEdit]
@@ -1833,6 +1880,7 @@ features:
 
   - id: coding-agent-keys
     name: Coding agent keys that act as you
+    synonyms: [Remove a coding agent key, Revoke a coding agent key]
     tab: settings
     web: [home, sheet:Profile, section:Coding agent keys]
     roles: { owner: web, co_owner: web, lead: web, member: web }
@@ -1911,6 +1959,7 @@ features:
 
   - id: teammate-coding-agent-keys
     name: See and remove a teammate's coding agent keys
+    synonyms: [Remove a teammate's coding agent key, Revoke a teammate's coding agent key]
     tab: settings
     web: [home, sheet:Profile, section:Coding agent keys]
     roles: { owner: web, co_owner: web, lead: none, member: none }

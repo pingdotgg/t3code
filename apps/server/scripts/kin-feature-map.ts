@@ -19,9 +19,10 @@ const map = loadFeatureMap();
 if (process.argv[2] === "--places") {
   const out = process.argv[3];
   if (!out) throw new Error("--places needs an output path relative to apps/server");
-  const places = map.features.map(({ id, name, web, phone, roles, note, form }) => ({
+  const places = map.features.map(({ id, name, web, phone, roles, note, form, synonyms }) => ({
     id,
     name,
+    ...(synonyms === undefined ? {} : { synonyms }),
     web: web ?? [],
     phone: phone ?? [],
     roles,
