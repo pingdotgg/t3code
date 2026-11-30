@@ -248,9 +248,108 @@ function htmlTagMarkdown(
   return "";
 }
 
+// Anything the parser could read as a tag, comment, declaration or autolink.
+const POSSIBLE_HTML = /<\S/;
+const BLANK_LINE = /^[ \t]*$/;
+const FENCE_START = /^( {0,3})(?:(`{3,})[^`]*$|(~{3,}))/;
+const FENCE_END = /^ *(`{3,}|~{3,})[ \t]*$/;
+const FENCE_RUN = /`{3,}|~{3,}/;
+// A link destination with nothing in it that could hold a backtick or continue past its ")".
+const PLAIN_DESTINATION = /^[^\s()"'`<\\]*$/;
+const PLAIN_LABEL = /^[^`<\\[]*$/;
+const LITERAL_AUTOLINK_START = /^(?:www\.|:\/\/)/i;
+
+// False only when the parser cannot produce an HTML node: each possible tag sits in a fenced
+// block or in a code span that closes on its line. Answers true where that needs more of
+// Markdown: deeper block structure, or a backtick that an escape, link or bare URL may take.
+function mayHaveHtmlNode(source: string): boolean {
+  let fence: { readonly run: string; readonly indent: number } | undefined;
+  // An earlier line of this paragraph may have left a code span, title or label open.
+  let unsure = false;
+  for (const line of source.split(/\r\n|\r|\n/)) {
+    if (fence !== undefined) {
+      const run = FENCE_END.exec(line)?.[1];
+      const closes = run !== undefined && run[0] === fence.run[0] && run.length >= fence.run.length;
+      const indent = line.search(/[^ ]/);
+      if (fence.indent === 0) {
+        if (closes && indent <= 3) fence = undefined;
+        continue;
+      }
+      if (BLANK_LINE.test(line)) continue;
+      // An indented fence may sit in a list item, whose depth is not known here. A line
+      // indented less may end the item, and a closing run past column 3 closes only there.
+      if (indent < fence.indent || line[indent] === "\t" || (closes && indent > 3)) return true;
+      if (closes) fence = undefined;
+      continue;
+    }
+    if (BLANK_LINE.test(line)) {
+      unsure = false;
+      continue;
+    }
+    const start = FENCE_START.exec(line);
+    if (start) {
+      fence = { run: start[2] ?? start[3]!, indent: start[1]!.length };
+      unsure = false;
+      continue;
+    }
+    // A fence this scan does not follow would make its closing line look like an opening one.
+    if (FENCE_RUN.test(line)) return true;
+    if (unsure) {
+      if (POSSIBLE_HTML.test(line)) return true;
+      continue;
+    }
+    for (let index = 0; index < line.length; index += 1) {
+      const char = line[index];
+      let skipTo: number | undefined;
+      if (char === "<") {
+        if (POSSIBLE_HTML.test(line.slice(index, index + 2))) return true;
+        continue;
+      } else if (char === "\\") {
+        if (line[index + 1] !== "`") skipTo = index + 1;
+      } else if (
+        (char === "w" || char === "W" || char === ":") &&
+        LITERAL_AUTOLINK_START.test(line.slice(index, index + 4))
+      ) {
+        // A bare URL takes the backticks and backslashes in its path as text.
+      } else if (char === "`") {
+        let end = index + 1;
+        while (line[end] === "`") end += 1;
+        const run = line.slice(index, end);
+        // The span closes at the next run of the same length.
+        let close = line.indexOf(run, end);
+        while (close !== -1 && (line[close - 1] === "`" || line[close + run.length] === "`")) {
+          while (line[close] === "`") close += 1;
+          close = line.indexOf(run, close);
+        }
+        // A pipe may split the span between two table cells.
+        if (close !== -1 && !line.slice(end, close).includes("|")) skipTo = close + run.length - 1;
+      } else if (char === "]" && line[index + 1] === "(") {
+        const close = line.indexOf(")", index + 2);
+        if (close !== -1 && PLAIN_DESTINATION.test(line.slice(index + 2, close))) skipTo = close;
+      } else if (
+        (char === "]" && line[index + 1] === "[") ||
+        (char === "[" && line[index + 1] === "^")
+      ) {
+        const close = line.indexOf("]", index + 2);
+        if (close !== -1 && PLAIN_LABEL.test(line.slice(index + 2, close))) skipTo = close;
+      } else {
+        continue;
+      }
+      if (skipTo === undefined) {
+        if (POSSIBLE_HTML.test(line.slice(index))) return true;
+        unsure = true;
+        break;
+      }
+      index = skipTo;
+    }
+  }
+  return false;
+}
+
 export function markdownWithHtml(markdown: string): string {
   if (!/<(?:!--|\/?[a-z])/i.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
+  if (!mayHaveHtmlNode(source)) return markdown;
   const edits: Array<{ start: number; end: number; content: string }> = [];
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
     if (!("children" in node)) return;

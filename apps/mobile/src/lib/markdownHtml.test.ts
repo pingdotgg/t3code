@@ -144,6 +144,47 @@ describe("HTML in native Markdown", () => {
     ]);
   });
 
+  it("skips the parse only when every tag is in code", () => {
+    const literal = [
+      "Use `Array<string>` here.\n\n```tsx\n<View>\n  <Text>hi</Text>\n</View>\n```\n\nDone.",
+      "~~~html\n<div>\n```\n</div>\n~~~~\n\n| Type | Note |\n| - | - |\n| `Map<K, V>` | [docs](https://x.test/a) `Set<T>` |",
+      "1. Step\n\n   ```tsx\n   <View />\n   ```\n\n2. `Array<string>`",
+    ];
+    for (const markdown of literal) expect(markdownWithHtml(markdown)).toBe(markdown);
+    // Each has a real tag beside backticks that do not make it code.
+    for (const [markdown, expected] of [
+      ["`Array<string>` then<br>real <!-- note -->HTML", "`Array<string>` then  \nreal HTML"],
+      ["| a | b |\n|---|---|\n| ` | <b>x</b> ` |", "| a | b |\n|---|---|\n| ` | x ` |"],
+      ["[a](b`c) <b> ` x", "[a](b`c)  ` x"],
+      ["[a](b 'x\ny ` z') <b> ` w", "[a](b 'x\ny ` z')  ` w"],
+      ["[a](b 'x\n\u00a0\ny ` z') <b> ` w", "[a](b 'x\n\u00a0\ny ` z')  ` w"],
+      ["[a][b`c] <b> ` x\n\n[b`c]: /u", "[a][b`c]  ` x\n\n[b`c]: /u"],
+      ["[^a`b] <b> ` x\n\n[^a`b]: note", "[^a`b]  ` x\n\n[^a`b]: note"],
+      ["x ` y\na ` <b> `", "x ` y\na `  `"],
+      ["www.a.b/x` <b> ` y", "www.a.b/x`  ` y"],
+      ["<1`@b.co> <b> ` x", "<1`@b.co>  ` x"],
+      ["- a\n  ```\n  code\n<div>x</div>", "- a\n  ```\n  code\n\n\nx\n\n"],
+      [
+        "- ~~~\n  ```\n  <b>x</b>\n  ```\n  ~~~\n\n<b>y</b>",
+        "- ~~~\n  ```\n  <b>x</b>\n  ```\n  ~~~\n\ny",
+      ],
+      ["- ~~~\n  code\n  ~~~\n  <b>y</b>", "- ~~~\n  code\n  ~~~\n  y"],
+      ["- a\n  ```\n  code\n  \t```\n  <b>y</b>", "- a\n  ```\n  code\n  \t```\n  y"],
+      ["a\n    ```\n    <b>x</b>", "a\n    ```\n    x"],
+      [
+        "  ```\n  code\n     ```\n  more\n  ```\n\n  <b>y</b>",
+        "  ```\n  code\n     ```\n  more\n  ```\n\n  y",
+      ],
+      ["```\ncode\n    ```\nmore\n```\n\n<b>y</b>", "```\ncode\n    ```\nmore\n```\n\ny"],
+      ["````\ncode\n```\nmore\n````\n\n<b>y</b>", "````\ncode\n```\nmore\n````\n\ny"],
+      [
+        "```\ncode\n````\n<b>after</b>\n```\n<b>code</b>",
+        "```\ncode\n````\nafter\n```\n<b>code</b>",
+      ],
+    ])
+      expect(markdownWithHtml(markdown!)).toBe(expected);
+  });
+
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
   });

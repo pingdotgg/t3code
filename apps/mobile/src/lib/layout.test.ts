@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   alignListPaneToHinge,
   deriveLayout,
+  fullScreenPadHasColumns,
   deriveThreadArrangementSizing,
   deriveThreadWorkLogSizing,
   deriveWorkspacePaneLayout,
@@ -128,6 +129,44 @@ describe("width classes", () => {
     { width: 900, height: 599, variant: "compact" },
   ] as const)("classes a window without native columns by size: %j", ({ variant, ...size }) => {
     expect(deriveLayout(size).variant).toBe(variant);
+  });
+});
+
+describe("fullScreenPadHasColumns", () => {
+  const screen = { width: 820, height: 1180 };
+  it.each([
+    { name: "a full-screen iPad", isPad: true, window: screen, columns: true },
+    {
+      name: "a full-screen iPad in the other orientation",
+      isPad: true,
+      window: { width: 1180, height: 820 },
+      columns: true,
+    },
+    {
+      name: "an iPad window that shares the screen",
+      isPad: true,
+      window: { width: 780, height: 820 },
+      columns: false,
+    },
+    { name: "a phone", isPad: false, window: screen, columns: false },
+  ])("$name: $columns", ({ isPad, window, columns }) => {
+    expect(fullScreenPadHasColumns({ isPad, window, screen })).toBe(columns);
+  });
+
+  it("agrees with the layout the first metrics give that window", () => {
+    const nativeMetrics = {
+      ...screen,
+      hasHinge: false,
+      horizontalSizeClass: "regular" as const,
+      verticalBarEdge: "none" as const,
+      safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
+      reservedRegions: [],
+    };
+    for (const nativeWorkspace of [true, false]) {
+      expect(deriveLayout({ ...screen, nativeMetrics, nativeWorkspace })).toEqual(
+        deriveLayout(screen),
+      );
+    }
   });
 });
 

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 const native = {
+  selectPlural: Intl.PluralRules.prototype.select,
   localeCompare: String.prototype.localeCompare,
   toLocaleString: Date.prototype.toLocaleString,
   toLocaleDateString: Date.prototype.toLocaleDateString,
@@ -10,17 +11,36 @@ const native = {
 };
 const timeZone = process.env.TZ;
 
-describe("Android Date locale formatter cache", () => {
+describe("Intl polyfill caches", () => {
   beforeAll(async () => {
     await import("./intl-polyfills");
   });
   afterAll(() => {
+    Intl.PluralRules.prototype.select = native.selectPlural;
     String.prototype.localeCompare = native.localeCompare;
     Date.prototype.toLocaleString = native.toLocaleString;
     Date.prototype.toLocaleDateString = native.toLocaleDateString;
     Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
     if (timeZone === undefined) delete process.env.TZ;
     else process.env.TZ = timeZone;
+  });
+
+  it("selects the plural category each set of options gives", () => {
+    const rules = [
+      new Intl.PluralRules("en"),
+      new Intl.PluralRules("en", { type: "ordinal" }),
+      // English "1.0" is `other`; the count 1 alone would say `one`.
+      new Intl.PluralRules("en", { minimumFractionDigits: 1 }),
+      new Intl.PluralRules("ru"),
+      new Intl.PluralRules("pl"),
+    ];
+    for (const rule of rules) {
+      for (const n of [0, 1, 2, 3, 5, 11, 21, 22, 100, 101, 1.5, -1, Number.NaN]) {
+        // Twice, so the second answer comes from the cache.
+        expect(rule.select(n)).toBe(native.selectPlural.call(rule, n));
+        expect(rule.select(n)).toBe(native.selectPlural.call(rule, n));
+      }
+    }
   });
 
   it("keeps different Intl.Locale objects apart", () => {

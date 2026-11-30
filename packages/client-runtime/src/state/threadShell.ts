@@ -17,7 +17,11 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
-import { presentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import {
+  presentThreadShell,
+  threadRuntimeIsActive,
+  threadStatusFollowsConnection,
+} from "./models.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -325,13 +329,20 @@ export function createEnvironmentThreadShellAtoms(input: {
       scopedThreads.set(thread, byEnvironment);
     }
     const request = subagentRequests.get(thread.id) ?? null;
-    const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}`;
-    let value = byEnvironment.get(key);
-    if (value === undefined) {
-      value = { ...presentThreadShell(environmentId, thread, request), connectionPhase };
-      byEnvironment.set(key, value);
+    const key = `${environmentId}:${request ?? ""}`;
+    let shell = byEnvironment.get(key);
+    if (shell === undefined) {
+      shell = presentThreadShell(environmentId, thread, request);
+      byEnvironment.set(key, shell);
     }
-    return value;
+    if (!threadStatusFollowsConnection(shell)) return shell;
+    const phaseKey = `${key}:${connectionPhase ?? ""}`;
+    let withPhase = byEnvironment.get(phaseKey);
+    if (withPhase === undefined) {
+      withPhase = { ...shell, connectionPhase };
+      byEnvironment.set(phaseKey, withPhase);
+    }
+    return withPhase;
   };
 
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>

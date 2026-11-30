@@ -102,6 +102,7 @@ import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
 import { useFabScroll } from "./FabScrollContext";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
+import { perfProbe } from "../development/perf-probe-hooks";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -637,7 +638,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasRowsToLayOut = props.visible && hasAnyThreads && threadListV2Items.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
   useLayoutEffect(() => {
-    return hasRowsToLayOut ? holdLaunchSplashForHomeRows() : undefined;
+    if (!hasRowsToLayOut) return undefined;
+    perfProbe?.mark("home-rows-committed");
+    return holdLaunchSplashForHomeRows();
   }, [hasRowsToLayOut]);
   const selectedEnvironmentLabel =
     props.selectedEnvironmentId === null
@@ -787,6 +790,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 ref={listRef}
                 onLoad={() => {
+                  perfProbe?.mark("home-rows-loaded");
                   settleLaunchSplashHomeRows();
                   activateVisibleRows(threadListV2Items);
                 }}

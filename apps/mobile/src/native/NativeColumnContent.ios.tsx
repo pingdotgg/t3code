@@ -5,6 +5,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { NativeColumnLayoutMetricsContext } from "./native-layout-metrics";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
+import { perfProbe } from "../features/development/perf-probe-hooks";
 import {
   NativeWorkspaceTabActivityContext,
   WorkspaceColumnMetricsContext,
@@ -24,6 +25,7 @@ export function NativeColumnContent(props: {
   const onMetrics = (next: NativeLayoutMetrics) => {
     // A hidden tab's insets lack the bars UIKit lays out only for the selected tab.
     if (tabActivity && !tabActivity.isActive()) return;
+    if (measured === null) perfProbe?.mark(`column-metrics:${props.column ?? "detail"}`);
     setMeasured(next);
     if (props.column !== undefined) shared?.publish(props.column, next);
   };

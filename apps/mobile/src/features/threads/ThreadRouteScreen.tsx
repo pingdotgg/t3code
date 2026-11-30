@@ -52,6 +52,8 @@ import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vc
 import { vcsEnvironment } from "../../state/vcs";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
+import { PerfMark } from "../../components/PerfMark";
+import { perfProbe } from "../development/perf-probe-hooks";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
@@ -241,6 +243,7 @@ function UnavailableThreadDraftRedirect(props: { readonly environmentId: Environ
 export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
   return (
     <ThreadScreenHost>
+      {perfProbe ? <PerfMark probe={perfProbe} name="thread-route-mounted" /> : null}
       {props.route.params?.draft ? (
         <NewTaskDraftRouteScreen
           key={draftRouteIdentity(props.route.params.draft)}
@@ -1031,6 +1034,7 @@ function ThreadRouteContent(
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   return (
     <>
+      {perfProbe ? <PerfMark probe={perfProbe} name="thread-content-mounted" /> : null}
       {inspectorHeader}
       {!props.inspectorPresentation && inspectorContent ? (
         <Inspector

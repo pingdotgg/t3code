@@ -353,6 +353,7 @@ import {
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
+import { PerfMark } from "../../components/PerfMark";
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
   hasThreadLinks(markdown)
@@ -4404,8 +4405,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           className="flex-1"
           style={splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined}
         >
+          {perfProbe && props.feed.length > 0 ? (
+            <PerfMark key={feedThreadKey} probe={perfProbe} name="feed-rows-committed" />
+          ) : null}
           {perfProbe && !settling && props.feed.length > 0 ? (
-            <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
+            <>
+              <PerfMark key={feedThreadKey} probe={perfProbe} name="feed-landed" />
+              <PerfContentMark
+                key={`content:${feedThreadKey}`}
+                probe={perfProbe}
+                thread={feedThreadKey}
+              />
+            </>
           ) : null}
           {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
           <KeyboardAwareLegendList
@@ -4465,10 +4476,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             alignItemsAtEnd
             initialScrollAtEnd
             onReady={() => {
+              perfProbe?.mark("feed-ready");
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);
               // Never leave the feed hidden if end following stalls short of the end.
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              landingFallback.current = setTimeout(() => {
+                perfProbe?.mark("feed-landing-fallback");
+                setLandedListKey(feedThreadKey);
+              }, 1000);
             }}
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}

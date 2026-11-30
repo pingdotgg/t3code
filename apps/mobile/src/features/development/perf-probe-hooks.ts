@@ -6,6 +6,8 @@ export interface PerfProbe {
   readonly menuAction: () => void;
   /** The composer's text changed: one key. */
   readonly key: () => void;
+  /** A named point of a launch or a return to the foreground, for the reopen cases. */
+  readonly mark: (name: string) => void;
   /** A thread's timeline rows became visible. */
   readonly contentShown: (thread: string) => void;
 }

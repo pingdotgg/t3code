@@ -17,6 +17,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { threadKey } from "./entities.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
+import { resolveThreadConnectionStatus } from "./models.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import {
   childThreadInputsTitle,
@@ -115,6 +116,44 @@ describe("v2 thread shell lists", () => {
         registry.get(threads.threadShellAtom({ ...ref, environmentId: remoteEnvironmentId })),
       ).toBe(other);
     }
+    dispose();
+    registry.dispose();
+  });
+
+  it("keeps idle shells and lists across connection phase changes", () => {
+    const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness();
+    const idle = { ...v2ThreadShell, status: "idle" as const };
+    const running = {
+      ...v2ThreadShell,
+      id: ThreadId.make("running"),
+      status: "running" as const,
+      activeRunId: RunId.make("run-running"),
+      latestRunId: RunId.make("run-running"),
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [idle, running] });
+    registry.set(connectionPhaseAtom(environmentId), "connecting");
+    const idleRef = { environmentId, threadId: idle.id };
+    const runningRef = { environmentId, threadId: running.id };
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    const idleBefore = registry.get(threads.threadShellAtom(idleRef));
+    const runningBefore = registry.get(threads.threadShellAtom(runningRef));
+    const navigationBefore = registry.get(threads.navigationThreadShellsAtom);
+    expect(resolveThreadConnectionStatus(runningBefore!)).toBe("connecting");
+
+    registry.set(connectionPhaseAtom(environmentId), "connected");
+
+    const idleAfter = registry.get(threads.threadShellAtom(idleRef));
+    expect(idleAfter).toBe(idleBefore);
+    expect(resolveThreadConnectionStatus(idleAfter!)).toBeNull();
+    expect(registry.get(threads.navigationThreadShellsAtom)[0]).toBe(navigationBefore[0]);
+    const runningAfter = registry.get(threads.threadShellAtom(runningRef));
+    expect(runningAfter).not.toBe(runningBefore);
+    expect(resolveThreadConnectionStatus(runningAfter!)).toBeNull();
+    registry.set(connectionPhaseAtom(environmentId), "reconnecting");
+    expect(resolveThreadConnectionStatus(registry.get(threads.threadShellAtom(runningRef))!)).toBe(
+      "reconnecting",
+    );
+    expect(registry.get(threads.threadShellAtom(idleRef))).toBe(idleBefore);
     dispose();
     registry.dispose();
   });

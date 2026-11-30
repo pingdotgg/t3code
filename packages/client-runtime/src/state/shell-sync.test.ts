@@ -1279,6 +1279,11 @@ describe("environment shell cold start", () => {
       Effect.provideService(Persistence.EnvironmentCacheStore, cache),
       Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
     );
+    const connectWith = (initialConfig: Effect.Effect<object>) =>
+      SubscriptionRef.set(
+        activeSession,
+        Option.some({ ...session(client), initialConfig: initialConfig as never }),
+      );
     const nextConnection = Effect.suspend(() =>
       SubscriptionRef.set(
         prepared,
@@ -1299,16 +1304,12 @@ describe("environment shell cold start", () => {
       ),
       // Resolves `configRead` when the subscription reads the config, just before it claims the load.
       connect: (config: object, configRead?: Deferred.Deferred<void>) =>
-        SubscriptionRef.set(
-          activeSession,
-          Option.some({
-            ...session(client),
-            initialConfig: (configRead === undefined
-              ? Effect.void
-              : Deferred.succeed(configRead, undefined)
-            ).pipe(Effect.as(config as never)),
-          }),
+        connectWith(
+          (configRead === undefined ? Effect.void : Deferred.succeed(configRead, undefined)).pipe(
+            Effect.as(config),
+          ),
         ),
+      connectWith,
       reconnect: SubscriptionRef.set(activeSession, Option.some(session(client))),
       // The registry swaps a rotated bearer into the prepared connection of a live session.
       rotateCredential: SubscriptionRef.update(
@@ -1478,15 +1479,6 @@ describe("environment shell cold start", () => {
       subscribes: {},
       expires: true,
     },
-    {
-      // The rows loaded with the descriptor's omissions are replaced, never kept.
-      label: "a live config with other omissions",
-      origin: undefined,
-      serverResumes: false,
-      config: { environment: { serverVersion: "1.0.0" } },
-      loads: [FAMILY_FLAGS, { omitIdleSubagents: false, omitOlderSettled: false }],
-      subscribes: { afterSequence: HTTP_SEQUENCE + 1, knownProjectIdentities: "identities-2" },
-    },
   ])(
     "asks for the shell once the connection is prepared, with $label",
     ({ origin, serverResumes, config, loads, subscribes, expires }) =>
@@ -1548,6 +1540,33 @@ describe("environment shell cold start", () => {
         yield* h.liveAt(subscribes.afterSequence + 1);
         expect(yield* Ref.get(h.httpLoads)).toBe(loads.length);
       }),
+  );
+
+  it.effect("subscribes before the config arrives and reloads when it disagrees", () =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(undefined, { serverResumes: false });
+      expect(yield* Queue.take(h.loadOptions)).toEqual(FAMILY_FLAGS);
+      const config = yield* Deferred.make<object>();
+      yield* h.connectWith(Deferred.await(config));
+      const first = yield* Queue.take(h.subscriptions);
+      expect(first.input).toMatchObject({ ...FAMILY_FLAGS, afterSequence: HTTP_SEQUENCE });
+
+      // The rows loaded with the descriptor's omissions are replaced, never kept.
+      yield* Deferred.succeed(config, { environment: { serverVersion: "1.0.0" } });
+      const second = yield* Queue.take(h.subscriptions);
+      expect(second.input).toMatchObject({
+        afterSequence: HTTP_SEQUENCE + 1,
+        knownProjectIdentities: "identities-2",
+      });
+      expect(second.input).not.toHaveProperty("omitIdleSubagents");
+      expect(yield* Queue.take(h.loadOptions)).toEqual({
+        omitIdleSubagents: false,
+        omitOlderSettled: false,
+      });
+      yield* Queue.offer(second.events, { kind: "synchronized" });
+      yield* h.liveAt(HTTP_SEQUENCE + 1);
+      expect(yield* Queue.size(h.subscriptions)).toBe(0);
+    }),
   );
 
   it.effect("a replaced session waits for the load its connection already started", () =>

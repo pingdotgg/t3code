@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import { deriveDeviceType, isDuoDevice, type DeviceType } from "../lib/device-type";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
+import { perfProbe } from "../features/development/perf-probe-hooks";
 
 const IS_PAD = Platform.OS === "ios" && Platform.isPad;
 
@@ -44,6 +45,7 @@ export function NativeLayoutMetricsProvider(props: { readonly children: ReactNod
   const [metrics, setMetrics] = useState<NativeLayoutMetrics | null>(null);
   const [metricsDeadline] = useState(() => Date.now() + NATIVE_METRICS_TIMEOUT_MS);
   const publish = (next: NativeLayoutMetrics) => {
+    if (latestMetrics === null) perfProbe?.mark("layout-metrics");
     latestMetrics = next;
     for (const settle of metricsWaiters) settle(next);
     setMetrics(next);

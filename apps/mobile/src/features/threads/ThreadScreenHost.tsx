@@ -8,7 +8,9 @@ import {
 } from "react";
 import { View } from "react-native";
 
+import { PerfMark } from "../../components/PerfMark";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { perfProbe } from "../development/perf-probe-hooks";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
 type ThreadScreenContent =
@@ -119,6 +121,9 @@ function ThreadScreenOutlet() {
   const fallback = "fallback" in content ? content.fallback : null;
   return (
     <>
+      {perfProbe && screenProps !== null ? (
+        <PerfMark probe={perfProbe} name="thread-screen-mounted" />
+      ) : null}
       {content.header}
       <ScreenContent surface="canvas">
         {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}

@@ -38,6 +38,9 @@ interface Atom {
 // Every root React has committed; LogBox and other overlays commit their own.
 const roots = new Set<{ current: Fiber }>();
 
+// Set once the timeline exists; the commit hook is defined above it.
+let timelineMark: ((name: string) => void) | null = null;
+
 function installCommitHook() {
   const hook = (globalThis as { __REACT_DEVTOOLS_GLOBAL_HOOK__?: DevToolsHook })
     .__REACT_DEVTOOLS_GLOBAL_HOOK__;
@@ -50,6 +53,7 @@ function installCommitHook() {
   const original = hook.onCommitFiberRoot.bind(hook);
   hook.onCommitFiberRoot = (id, next, ...rest) => {
     roots.add(next);
+    timelineMark?.("commit");
     // Development builds time each commit's render work on the root fiber.
     if (perf) perf.commits.push({ at: performance.now(), ms: next.current.actualDuration ?? 0 });
     return original(id, next, ...rest);
@@ -67,6 +71,90 @@ interface PerfWindow {
 let perf: PerfWindow | null = null;
 const perfInput = (kind: string) => perf?.inputs.push({ kind, at: performance.now() });
 
+/**
+ * What happened since the process started: app marks, app state changes, and each change of the
+ * open thread's sync state and its environment's connection. mobile:metrics' reopen cases read
+ * it, since no harness call can open a window before a cold start's first frame.
+ */
+const timeline: Array<{ readonly at: number; readonly mark: string }> = [];
+const TIMELINE_LIMIT = 2_000;
+const mark = (name: string) => {
+  if (timeline.length < TIMELINE_LIMIT) timeline.push({ at: performance.now(), mark: name });
+};
+mark("js-start");
+timelineMark = mark;
+
+const lastSync = new Map<string, string>();
+function markChange(key: string, value: string) {
+  if (lastSync.get(key) === value) return;
+  lastSync.set(key, value);
+  mark(`${key}:${value}`);
+}
+
+/**
+ * Marks each change of every enabled environment's connection and thread list, and of the open
+ * thread. The app reads these same atoms for its launch splash and its screens, so sampling them
+ * starts no work the app would not do.
+ */
+function sampleSync() {
+  requestAnimationFrame(sampleSync);
+  const { environmentCatalog } = require("../../connection/catalog") as {
+    environmentCatalog: { catalogValueAtom: Atom };
+  };
+  const { enabledEnvironmentIds } = require("@t3tools/client-runtime/state/connections") as {
+    enabledEnvironmentIds: (catalog: unknown) => Iterable<string>;
+  };
+  const { environmentShell } = require("../../state/shell") as {
+    environmentShell: { stateValueAtom: (environmentId: string) => Atom };
+  };
+  const { environmentPresentations } = require("../../state/presentation") as {
+    environmentPresentations: { presentationAtom: (environmentId: string) => Atom };
+  };
+  const catalog = readAtom<{ readonly isReady: boolean }>(environmentCatalog.catalogValueAtom);
+  if (!catalog.isReady) return;
+  for (const environmentId of enabledEnvironmentIds(catalog)) {
+    const presentation = readAtom<{ connection?: { phase?: string } } | null>(
+      environmentPresentations.presentationAtom(environmentId),
+    );
+    markChange(`connection:${environmentId}`, presentation?.connection?.phase ?? "none");
+    markChange(
+      `shell:${environmentId}`,
+      readAtom<{ status: string }>(environmentShell.stateValueAtom(environmentId)).status,
+    );
+  }
+  const at = route();
+  const threadId = at?.params.threadId;
+  const environmentId = at?.params.environmentId;
+  if (typeof threadId !== "string" || typeof environmentId !== "string") return;
+  const { environmentThreads } = require("../../state/threads") as {
+    environmentThreads: { stateAtom: (environmentId: string, threadId: string) => Atom };
+  };
+  const thread = readAtom<{
+    value?: { status: string; data: { value?: { messages: ReadonlyArray<unknown> } } };
+  }>(environmentThreads.stateAtom(environmentId, threadId)).value;
+  markChange(
+    `thread:${threadId}`,
+    `${thread?.status ?? "none"}:${thread?.data.value?.messages.length ?? 0}`,
+  );
+}
+
+// Marks each stretch where the JS thread held a frame longer than 50 ms.
+let lastJsFrame = 0;
+function watchJsGaps(time: number) {
+  if (lastJsFrame !== 0 && time - lastJsFrame > 50)
+    mark(`js-gap:${Math.round(time - lastJsFrame)}`);
+  lastJsFrame = time;
+  requestAnimationFrame(watchJsGaps);
+}
+requestAnimationFrame(watchJsGaps);
+
+function startTimeline() {
+  const { AppState } = require("react-native") as typeof import("react-native");
+  AppState.addEventListener("change", (state) => mark(`app:${state}`));
+  requestAnimationFrame(sampleSync);
+}
+setTimeout(startTimeline, 0);
+
 // The app's input points (see perf-probe-hooks.ts); they record only inside a window.
 Object.assign(globalThis, {
   __t3PerfProbe: {
@@ -80,7 +168,9 @@ Object.assign(globalThis, {
       window.inputs.push({ kind: "key", at });
       requestAnimationFrame(() => window.keys.push(performance.now() - at));
     },
+    mark,
     contentShown: (thread: string) => {
+      requestAnimationFrame(() => mark(`content:${thread}`));
       const window = perf;
       if (!window) return;
       const entry = { thread, at: performance.now(), frameAt: null as number | null };
@@ -329,6 +419,23 @@ Object.assign(globalThis, {
       return true;
     },
     state: () => JSON.stringify(snapshot()),
+    /** The marks since the process started, on the clock of `nativeStart` (React Native's launch). */
+    timeline() {
+      const startup = (
+        performance as {
+          rnStartupTiming?: {
+            startTime?: number | null;
+            executeJavaScriptBundleEntryPointStart?: number | null;
+          };
+        }
+      ).rnStartupTiming;
+      return JSON.stringify({
+        nativeStart: startup?.startTime ?? null,
+        bundleStart: startup?.executeJavaScriptBundleEntryPointStart ?? null,
+        now: performance.now(),
+        marks: timeline,
+      });
+    },
     /** Removes these saved environments (and their cached threads) through the app's own command. */
     async forgetEnvironments(ids: ReadonlyArray<string>) {
       const { runAtomCommand } = require("@t3tools/client-runtime/state/runtime") as {

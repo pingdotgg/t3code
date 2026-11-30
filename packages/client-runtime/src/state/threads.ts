@@ -1105,18 +1105,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
 
-        const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing;
         yield* Ref.set(resumingLive, false);
 
         // A server that pages snapshots sends the same bounded window over the
-        // socket, so a cold open can skip the HTTP round trip.
+        // socket, so a cold open can skip the HTTP round trip. Only that open reads
+        // the config: a held thread subscribes without waiting for it.
         const socketOnly =
           !recheckDeletion &&
           Option.isNone(current.data) &&
           canLoadHistory &&
-          Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
+          Option.exists(
+            yield* Effect.option(session.initialConfig),
+            (value) => value.threadSnapshotPagination === true,
+          ) &&
           !(yield* Ref.getAndSet(socketOpenTried, true));
         yield* Ref.set(socketOnlyOpen, socketOnly);
 
@@ -1231,6 +1234,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
+        early: true,
       },
     ).pipe(
       Stream.runForEachArray((items) =>

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import {
   CommonActions,
   createPathConfigForStaticNavigation,
@@ -94,7 +94,9 @@ import {
 } from "./features/settings/settings-navigation";
 import {
   hydrateWorkspaceSelections,
+  launchURLNow,
   launchWorkspaceURL,
+  readLaunchLink,
   recordWorkspaceSelections,
   settingsLinkPage,
 } from "./features/layout/workspace/workspace-selection-store";
@@ -110,14 +112,16 @@ import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { perfProbe } from "./features/development/perf-probe-hooks";
+import { PerfMark } from "./components/PerfMark";
 
 import "../global.css";
+// Registers its draft pruner at module scope; resolutions can land before any thread screen loads.
+import "./state/use-selected-thread-requests";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();
 }
 
-void SplashScreen.preventAutoHideAsync().catch(() => {});
 void hydrateWorkspaceSelections();
 
 const linkingConfig = {
@@ -138,6 +142,16 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+async function readInitialURL() {
+  const link = await readLaunchLink();
+  perfProbe?.mark("nav-link-read");
+  const url = link ?? (await launchWorkspaceURL());
+  perfProbe?.mark(
+    link ? "nav-initial-url:link" : url ? "nav-initial-url:thread" : "nav-initial-url:none",
+  );
+  return url;
+}
+
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
@@ -148,7 +162,14 @@ const appLinking = {
   ],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  getInitialURL: async () => (await Linking.getInitialURL()) ?? (await launchWorkspaceURL()),
+  // A string, unlike a promise, lets the container render its screens in its first pass.
+  getInitialURL: () => {
+    const url = launchURLNow();
+    if (url === undefined) return readInitialURL();
+    perfProbe?.mark("nav-link-read");
+    perfProbe?.mark(url ? "nav-initial-url:thread-now" : "nav-initial-url:none-now");
+    return url;
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -193,35 +214,49 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
 }
 
 function handleNavigationReady(): void {
+  perfProbe?.mark("nav-ready");
   handleNavigationStateChange(rootNavigationRef.getRootState());
   flushRootNavigationQueue();
 }
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
+// The first frame needs these: the theme, the outbox rows Home shows, and the share, notification
+// and quick action that may have launched the app.
 const appServiceDisposers = [
-  installUiRuntimeMemoryWarningGc(),
-  subscribeComposerDraftModelReconciliation({
-    registry: appAtomRegistry,
-    threadShellAtom: environmentThreadShells.threadShellAtom,
-    threadRefsAtom: environmentThreadShells.threadRefsAtom,
-    shellStateAtom: environmentShell.stateAtom,
-    pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
-  }),
   installAppearanceRuntime(),
-  installSubscriptionUsageRefresh(),
-  installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
-  installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
-  installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];
+let appServicesDisposed = false;
+let deferredAppServicesInstalled = false;
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
+  appServicesDisposed = true;
   for (const dispose of appServiceDisposers) dispose();
 });
+
+// Starts once the splash screen hides, so their reads and requests do not compete with the launch.
+function installDeferredAppServices(): void {
+  if (appServicesDisposed || deferredAppServicesInstalled) return;
+  deferredAppServicesInstalled = true;
+  appServiceDisposers.push(
+    installUiRuntimeMemoryWarningGc(),
+    subscribeComposerDraftModelReconciliation({
+      registry: appAtomRegistry,
+      threadShellAtom: environmentThreadShells.threadShellAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+      shellStateAtom: environmentShell.stateAtom,
+      pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
+    }),
+    installSubscriptionUsageRefresh(),
+    installPermissionUpdateNotice(),
+    installComposerAttachmentUploads(),
+    installAppUpdateChecks(),
+  );
+}
 
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
 // read, or a list that does not lay out, from holding the splash screen.
@@ -253,7 +288,9 @@ function SplashScreenCoordinator() {
     if (!canHide || hidden.current) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
+    perfProbe?.mark("splash-hidden");
     void SplashScreen.hide();
+    setTimeout(installDeferredAppServices, 0);
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded]);
 
   return null;
@@ -276,8 +313,11 @@ export default function App() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
       <CloudAuthProvider>
+        {perfProbe ? <PerfMark probe={perfProbe} name="gate:cloud-auth" /> : null}
         <AppearancePreferencesProvider>
+          {perfProbe ? <PerfMark probe={perfProbe} name="gate:appearance" /> : null}
           <I18nProvider>
+            {perfProbe ? <PerfMark probe={perfProbe} name="gate:i18n" /> : null}
             <AppContent />
           </I18nProvider>
         </AppearancePreferencesProvider>
@@ -310,12 +350,18 @@ function AppContent() {
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
+        {perfProbe ? <PerfMark probe={perfProbe} name="gate:gesture-root" /> : null}
         <KeyboardProvider statusBarTranslucent>
-          <SafeAreaProvider>
+          {perfProbe ? <PerfMark probe={perfProbe} name="gate:keyboard" /> : null}
+          {/* Without initial metrics it renders nothing until native reports the insets. */}
+          <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+            {perfProbe ? <PerfMark probe={perfProbe} name="gate:safe-area" /> : null}
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
+              {perfProbe ? <PerfMark probe={perfProbe} name="gate:voice-input" /> : null}
               <NativeLayoutMetricsProvider>
+                {perfProbe ? <PerfMark probe={perfProbe} name="gate:layout-metrics" /> : null}
                 <Navigation
                   ref={attachRootNavigation}
                   linking={appLinking}

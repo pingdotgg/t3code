@@ -66,7 +66,8 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
     DEFAULT_LOCALE,
   );
   // GT suspends while a locale's catalog loads. Deferring the switch keeps the current language
-  // on screen until then, instead of GT's full-screen spinner.
+  // on screen until then, instead of GT's full-screen spinner. AppRoot renders the first pass as a
+  // transition for the same reason: a synchronous render would commit the fallback.
   const selection = useDeferredValue(
     useMemo(() => ({ catalogLocale, formattingLocale }), [catalogLocale, formattingLocale]),
   );

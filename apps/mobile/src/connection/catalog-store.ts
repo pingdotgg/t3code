@@ -11,6 +11,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { perfProbe } from "../features/development/perf-probe-hooks";
 import { m } from "../i18n/messages";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 import { migrateLegacyConnectionCatalog } from "./migration";
@@ -97,6 +98,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
       return cached.value;
     }
     const raw = yield* getItem(CONNECTION_CATALOG_KEY);
+    perfProbe?.mark("catalog-read");
     let catalog: ConnectionCatalogDocumentType;
     if (raw !== null && raw.trim() !== "") {
       catalog = yield* decodeCatalog(raw).pipe(

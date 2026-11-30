@@ -53,6 +53,50 @@ export const freePort = () =>
     });
   });
 
+/**
+ * A TCP proxy to `target` that holds every chunk for `latencyMs` in each direction, and a new
+ * connection's first bytes for one more round trip, as its handshake would cost. It stands in
+ * for a relay or cellular route; the port it listens on lives as long as the caller's scope.
+ */
+const latencyProxy = Effect.fn("environment.latencyProxy")(function* (
+  target: number,
+  latencyMs: number,
+) {
+  const port = yield* freePort();
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const sockets = new Set<NodeNet.Socket>();
+      const server = NodeNet.createServer((client) => {
+        const upstream = NodeNet.connect(target, "127.0.0.1");
+        const opened = performance.now();
+        for (const [from, to] of [
+          [client, upstream],
+          [upstream, client],
+        ] as const) {
+          sockets.add(from);
+          from.on("data", (chunk) => {
+            // Timers of one length fire in the order set, so chunks keep their order.
+            const handshake =
+              from === client ? Math.max(0, opened + 2 * latencyMs - performance.now()) : 0;
+            setTimeout(() => to.writable && to.write(chunk), latencyMs + handshake);
+          });
+          from.on("end", () => setTimeout(() => to.end(), latencyMs));
+          from.on("error", () => to.destroy());
+          from.on("close", () => sockets.delete(from));
+        }
+      });
+      server.listen(port, "0.0.0.0");
+      return { server, sockets };
+    }),
+    ({ server, sockets }) =>
+      Effect.sync(() => {
+        server.close();
+        for (const socket of sockets) socket.destroy();
+      }),
+  );
+  return port;
+});
+
 const waitForPort = Effect.fn("environment.waitForPort")(function* (port: number) {
   for (let attempt = 0; attempt < 120; attempt++) {
     const open = yield* Effect.callback<boolean>((resume) => {
@@ -129,6 +173,13 @@ export interface EnvironmentOptions {
     workspace: string,
   ) => Effect.Effect<void, { readonly message: string }>;
   readonly serverEnv?: Readonly<Record<string, string>>;
+  /**
+   * A `statev2.sqlite` the server starts on, copied in: a pruned snapshot from `migrate-dev-db`
+   * gives the app a thread list of a real size. Never the live database.
+   */
+  readonly seedDatabase?: string;
+  /** One-way delay, in ms, on the route the app pairs over. The harness's own calls skip it. */
+  readonly latencyMs?: number;
 }
 
 /** Starts the server in the caller's scope; the scope's end stops it. */
@@ -141,6 +192,12 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
 ) {
   NodeFS.rmSync(input.baseDir, { recursive: true, force: true });
   const { workspace, control } = writeScratch(input.baseDir);
+  if (input.seedDatabase)
+    NodeFS.copyFileSync(
+      input.seedDatabase,
+      NodePath.join(input.baseDir, "userdata/statev2.sqlite"),
+      NodeFS.constants.COPYFILE_FICLONE,
+    );
   if (input.prepareWorkspace)
     yield* input
       .prepareWorkspace(workspace)
@@ -183,6 +240,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     (child) => Effect.sync(() => child.kill("SIGTERM")),
   );
   yield* waitForPort(port);
+  const devicePort = input.latencyMs ? yield* latencyProxy(port, input.latencyMs) : port;
   const origin = `http://127.0.0.1:${port}`;
   const issued = yield* runCli([
     "auth",
@@ -467,7 +525,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         "--base-dir",
         input.baseDir,
         "--base-url",
-        `http://${input.deviceHost}:${port}`,
+        `http://${input.deviceHost}:${devicePort}`,
         "--ttl",
         "15m",
         "--label",

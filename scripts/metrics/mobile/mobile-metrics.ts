@@ -35,6 +35,7 @@ import {
   SCROLL_HOME_THREAD_COUNT,
   type CaseContext,
   type CaseName,
+  type CaseRun,
   type Fixtures,
 } from "./cases.ts";
 import {
@@ -45,6 +46,7 @@ import {
   WORKLOAD_KEYS,
   workloadDifferences,
   type Memory,
+  type Reopen,
   type Run,
   type SoakSample,
   type Step,
@@ -144,6 +146,10 @@ interface MeasureOptions {
   readonly host: string;
   readonly soak: number;
   readonly build: Build;
+  readonly seedDatabase: Option.Option<string>;
+  readonly latencyMs: number;
+  readonly reopenThread: Option.Option<string>;
+  readonly profile: boolean;
 }
 
 /** The cases `--soak` repeats: thread switches, the flow whose memory matters most. */
@@ -171,6 +177,8 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
     metroEnv: options.renders ? { EXPO_PUBLIC_T3_RENDER_COUNTER: "1" } : {},
     build: options.build,
     environment: {
+      ...(Option.isSome(options.seedDatabase) ? { seedDatabase: options.seedDatabase.value } : {}),
+      latencyMs: options.latencyMs,
       serverEnv: forge.env,
       prepareWorkspace: (workspace) =>
         prepareBenchProject(forge)(workspace).pipe(
@@ -207,6 +215,17 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
   const steps: Step[] = [];
   const skipped: Array<{ case: string; reason: string }> = [];
   const visited = new Set<string>();
+  const reopens: Reopen[] = [];
+  const reopenThread = Option.getOrNull(options.reopenThread);
+  const saveProfile = options.profile
+    ? (label: string, profile: unknown) =>
+        Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(options.out, `${label}.cpuprofile`),
+            JSON.stringify(profile),
+          ),
+        )
+    : null;
   for (let round = 1; round <= options.rounds; round++) {
     for (const name of options.cases) {
       const ctx: CaseContext = {
@@ -216,8 +235,13 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
         round,
         visited,
         platform: options.platform,
+        reopens,
+        reopenThread,
+        saveProfile,
       };
-      const result = yield* CASES[name](ctx).pipe(
+      // The cases fail in different ways; the shared type is what lets one `pipe` take them all.
+      const run: CaseRun = CASES[name];
+      const result = yield* run(ctx).pipe(
         Effect.map((measured) => ({ measured })),
         Effect.catch((error) => Effect.succeed({ error: error.message })),
       );
@@ -243,6 +267,11 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
         yield* device.reload(session.seeded).pipe(Effect.ignore);
       } else {
         steps.push(...result.measured);
+        const reopened = reopens.at(-1);
+        if (reopened?.case === name && reopened.round === round)
+          yield* log(
+            `${name} r${round}: splash ${reopened.splashMs ?? "–"} cached ${reopened.contentMs ?? "–"} connected ${reopened.connectedMs ?? "–"} list ${reopened.shellMs ?? "–"} fresh ${reopened.freshMs ?? "–"}`,
+          );
         for (const step of result.measured)
           yield* log(
             `${name} ${step.step} r${round}: content ${step.contentMs ?? "–"} settled ${step.settledMs ?? "–"} commits ${step.commits}`,
@@ -278,6 +307,9 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
         round: options.rounds + iteration,
         platform: options.platform,
         visited,
+        reopens,
+        reopenThread,
+        saveProfile: null,
       };
       const ran = yield* CASES[name](ctx).pipe(
         Effect.as(true),
@@ -292,6 +324,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
   return {
     steps,
     memory,
+    ...(reopens.length ? { reopens } : {}),
     ...(soak.length ? { soak } : {}),
     ...(skipped.length ? { skipped } : {}),
   } satisfies Run;
@@ -391,6 +424,8 @@ const metaFor = Effect.fn("mobileMetrics.metaFor")(function* (
     readonly device: string;
     readonly platform: Platform;
     readonly build: Build;
+    readonly seedDatabase: Option.Option<string>;
+    readonly latencyMs: number;
   },
 ) {
   return {
@@ -402,6 +437,8 @@ const metaFor = Effect.fn("mobileMetrics.metaFor")(function* (
     rounds: workload.rounds,
     longTurns: workload.longTurns,
     renders: workload.renders,
+    seeded: Option.isSome(workload.seedDatabase),
+    latencyMs: workload.latencyMs,
     loadBefore: yield* machineLoad,
     measuredAt: DateTime.formatIso(yield* DateTime.now),
   };
@@ -559,6 +596,30 @@ const measureFlags = {
     ),
     Flag.withDefault(0),
   ),
+  seedDatabase: Flag.String("seed-database").pipe(
+    Flag.withDescription(
+      "A statev2.sqlite the test server starts on, copied in. Use a pruned snapshot from `migrate-dev-db --base-dir <dir>` for a thread list of a real size; never the live database.",
+    ),
+    Flag.optional,
+  ),
+  profile: Flag.Boolean("profile").pipe(
+    Flag.withDescription(
+      "Save a CPU profile of each cold reopen, from the app's start until its data is live, next to the results. Set T3_RELEASE_MINIFY=0 with --build release to keep function names.",
+    ),
+    Flag.withDefault(false),
+  ),
+  reopenThread: Flag.String("reopen-thread").pipe(
+    Flag.withDescription(
+      "Thread id in the seeded database that `reopen-cold-thread` opens, for a thread of real size.",
+    ),
+    Flag.optional,
+  ),
+  latencyMs: Flag.Int("latency-ms").pipe(
+    Flag.withDescription(
+      "One-way delay on the route the app pairs over, to stand in for a relay or cellular route. A request then costs twice this, and a new connection twice more.",
+    ),
+    Flag.withDefault(0),
+  ),
   host: Flag.String("host").pipe(
     Flag.withDescription(
       "Address the simulator reaches this machine on; defaults to the tailnet IP.",
@@ -614,6 +675,10 @@ const runCommand = Command.make(
             renders: input.renders,
             soak: input.soak,
             build: input.build,
+            seedDatabase: input.seedDatabase,
+            latencyMs: input.latencyMs,
+            reopenThread: input.reopenThread,
+            profile: input.profile,
             host: Option.getOrElse(input.host, reachableHost),
           });
         }),
@@ -682,6 +747,10 @@ const abCommand = Command.make(
             renders: input.renders,
             soak: input.soak,
             build: input.build,
+            seedDatabase: input.seedDatabase,
+            latencyMs: input.latencyMs,
+            reopenThread: input.reopenThread,
+            profile: input.profile,
             host,
           });
         }),

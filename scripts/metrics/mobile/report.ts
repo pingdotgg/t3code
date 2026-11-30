@@ -62,6 +62,34 @@ const Step = Schema.Struct({
 });
 export type Step = typeof Step.Type;
 
+/** The probe's marks since the app's process started (see behavior-probe.ts). */
+export interface Timeline {
+  /** React Native's launch and the bundle's first statement, on the marks' clock. */
+  readonly nativeStart?: number | null;
+  readonly bundleStart?: number | null;
+  readonly marks: ReadonlyArray<{ readonly at: number; readonly mark: string }>;
+}
+
+/**
+ * One launch after the app's process was ended in the background. Times count from the
+ * bundle's first statement.
+ */
+const Reopen = Schema.Struct({
+  case: Schema.String,
+  round: Schema.Number,
+  /** The launch splash hid. */
+  splashMs: Schema.NullOr(Schema.Number),
+  /** The thread's rows were on screen, from the cache. */
+  contentMs: Schema.NullOr(Schema.Number),
+  /** The environment connected; null when the connection never dropped. */
+  connectedMs: Schema.NullOr(Schema.Number),
+  /** The thread list was live; null when it never left live. */
+  shellMs: Schema.NullOr(Schema.Number),
+  /** The open thread held the message sent while the app was away; null when Home opened. */
+  freshMs: Schema.NullOr(Schema.Number),
+});
+export type Reopen = typeof Reopen.Type;
+
 const Memory = Schema.Struct({
   label: Schema.String,
   /** Hermes heap after a collection. */
@@ -84,6 +112,7 @@ export type SoakSample = typeof SoakSample.Type;
 const Run = Schema.Struct({
   steps: Schema.Array(Step),
   memory: Schema.Array(Memory),
+  reopens: Schema.optional(Schema.Array(Reopen)),
   soak: Schema.optional(Schema.Array(SoakSample)),
   skipped: Schema.optional(
     Schema.Array(Schema.Struct({ case: Schema.String, reason: Schema.String })),
@@ -109,6 +138,8 @@ export const WORKLOAD_KEYS = [
   "device",
   "build",
   "platform",
+  "seeded",
+  "latencyMs",
 ] as const;
 /** Settings that change timing without changing the workload. */
 export const PROBE_KEYS = ["renders"] as const;
@@ -191,6 +222,41 @@ export function stepOf(
   };
 }
 
+/**
+ * One reopen's times from the probe's timeline. `thread` is the open thread and `messages` the
+ * count it holds once the message sent while the app was away has arrived.
+ */
+export function reopenOf(
+  timeline: Timeline,
+  reopen: Pick<Reopen, "case" | "round">,
+  input: {
+    readonly thread: string;
+    /** Absent when no message was sent: the thread then counts as fresh once it is live. */
+    readonly messages?: number;
+  },
+): Reopen {
+  const start = timeline.marks.findLast((entry) => entry.mark === "js-start")?.at;
+  const since = (found: (mark: string) => boolean) => {
+    if (start === undefined) return null;
+    const at = timeline.marks.find((entry) => entry.at >= start && found(entry.mark))?.at;
+    return at === undefined ? null : round(at - start, 0);
+  };
+  return {
+    ...reopen,
+    splashMs: since((mark) => mark === "splash-hidden"),
+    contentMs: since((mark) => mark.startsWith("content:") && mark.endsWith(input.thread)),
+    connectedMs: since((mark) => mark.startsWith("connection:") && mark.endsWith(":connected")),
+    shellMs: since((mark) => mark.startsWith("shell:") && mark.endsWith(":live")),
+    freshMs: since((mark) => {
+      const [kind, thread, status, count] = mark.split(":");
+      if (kind !== "thread" || thread !== input.thread) return false;
+      return input.messages === undefined ? status === "live" : Number(count) >= input.messages;
+    }),
+  };
+}
+
+const REOPEN_NUMERIC = ["splashMs", "contentMs", "connectedMs", "shellMs", "freshMs"] as const;
+
 const NUMERIC = [
   "contentMs",
   "settledMs",
@@ -219,6 +285,8 @@ export function flatten(metrics: MobileMetrics): Map<string, number[]> {
       for (const field of NUMERIC) add(`${key}.${field}`, entry[field]);
       add(`${key}.renders`, entry.renders?.renders);
     }
+    for (const entry of run.reopens ?? [])
+      for (const field of REOPEN_NUMERIC) add(`${entry.case}.${field}`, entry[field]);
     for (const entry of run.memory) {
       add(`memory.${entry.label}.heapMB`, entry.heapMB);
       add(`memory.${entry.label}.processMB`, entry.processMB);
@@ -323,6 +391,22 @@ export function summaryTable(metrics: MobileMetrics) {
         present(rows.map((entry) => entry[field] ?? null));
       lines.push(
         `| ${name} | ${step} | ${visit === "step" ? "" : visit} | ${rows.length} | ${cell(median(pick("contentMs")))} | ${cell(percentile(pick("contentMs"), 90))} | ${cell(median(pick("settledMs")))} | ${cell(percentile(pick("settledMs"), 90))} | ${cell(median(pick("commits")))} | ${cell(median(pick("commitMs")))} | ${cell(median(pick("jsDroppedPct")), 1)} | ${cell(median(pick("jsMaxFrameMs")))} | ${cell(median(pick("uiDroppedPct")), 1)} | ${cell(median(pick("nativeDroppedPct")), 1)} | ${cell(median(pick("keyP50Ms")), 1)} |`,
+      );
+    }
+  }
+  const reopens = metrics.runs.flatMap((run) => run.reopens ?? []);
+  if (reopens.length > 0) {
+    lines.push(
+      "",
+      "| reopen | n | splash hidden p50 | cached rows p50 | connected p50 | list live p50 | thread fresh p50 | thread fresh p90 |",
+      "| :-- | --: | --: | --: | --: | --: | --: | --: |",
+    );
+    for (const name of new Set(reopens.map((entry) => entry.case))) {
+      const rows = reopens.filter((entry) => entry.case === name);
+      const pick = (field: (typeof REOPEN_NUMERIC)[number]) =>
+        present(rows.map((entry) => entry[field]));
+      lines.push(
+        `| ${name} | ${rows.length} | ${cell(median(pick("splashMs")))} | ${cell(median(pick("contentMs")))} | ${cell(median(pick("connectedMs")))} | ${cell(median(pick("shellMs")))} | ${cell(median(pick("freshMs")))} | ${cell(percentile(pick("freshMs"), 90))} |`,
       );
     }
   }

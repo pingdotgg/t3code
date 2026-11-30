@@ -707,6 +707,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     Effect.forkScoped,
   );
 
+  const sessionConfig = yield* Ref.make<{
+    readonly session: RpcSession;
+    readonly identity: Fiber.Fiber<ShellOriginIdentity | null>;
+  } | null>(null);
+
   const resubscriptions = Stream.merge(
     Stream.fromQueue(reloadRequests),
     Option.match(wakeups, {
@@ -721,10 +726,35 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     subscribeDynamicWithSession(
       ORCHESTRATION_V2_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
-        const identity = yield* session.initialConfig.pipe(
-          Effect.map((config) => shellIdentity(config.environment, config)),
-          Effect.orElseSucceed(() => null),
+        const described = descriptorShellIdentity(
+          Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.prepared))?.descriptor,
         );
+        let config = yield* Ref.get(sessionConfig);
+        if (config?.session !== session) {
+          config = {
+            session,
+            identity: yield* session.initialConfig.pipe(
+              Effect.map((value) => shellIdentity(value.environment, value)),
+              Effect.orElseSucceed(() => null),
+              // Subscriptions before the config used the descriptor's identity; one reload
+              // per session replaces what they loaded if the config disagrees.
+              Effect.tap((live) =>
+                described !== null && live !== null && !sameShellIdentity(described, live)
+                  ? Queue.offer(reloadRequests, undefined)
+                  : Effect.void,
+              ),
+              Effect.forkIn(stateScope),
+            ),
+          };
+          yield* Ref.set(sessionConfig, config);
+        }
+        // The config arrives a round trip after the socket opens. A descriptor that names the
+        // shell flags lets the subscription go out without waiting for it.
+        const arrived = config.identity.pollUnsafe();
+        const identity =
+          arrived !== undefined && Exit.isSuccess(arrived)
+            ? arrived.value
+            : (described ?? (yield* Fiber.join(config.identity)));
         const { omitIdleSubagents, omitOlderSettled } = identity ?? {
           omitIdleSubagents: false,
           omitOlderSettled: false,
@@ -805,6 +835,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
         retryExpectedFailureAfter: "250 millis",
         resubscribe: resubscriptions,
+        early: true,
       },
     ).pipe(
       Stream.runForEachArray((entries) =>

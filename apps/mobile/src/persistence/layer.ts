@@ -1,3 +1,4 @@
+import { Persistence } from "@t3tools/client-runtime/platform";
 import * as Layer from "effect/Layer";
 
 import * as PullRequestCacheStore from "../connection/pull-request-cache-store";
@@ -15,4 +16,8 @@ const layerDependent = Layer.mergeAll(
   PullRequestCacheStore.layer,
 ).pipe(Layer.provide(layerBase));
 
-export const layer = Layer.merge(layerBase, layerDependent);
+// A cold start restores the last thread from these caches and then saves them again, which
+// re-encodes every row on the thread that is drawing it. The saves wait until it is on screen.
+const layerFirstCacheSaveDelay = Layer.succeed(Persistence.FirstCacheSaveDelay, "3 seconds");
+
+export const layer = Layer.mergeAll(layerBase, layerDependent, layerFirstCacheSaveDelay);

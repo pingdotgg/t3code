@@ -22,6 +22,8 @@ import { RpcClientError } from "effect/rpc";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
+  type ConnectionAttemptError,
   PrimaryConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
@@ -67,12 +69,16 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
   const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.none(),
   );
+  const earlySession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    Option.none(),
+  );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   const retryCount = yield* Ref.make(0);
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state,
     session: activeSession,
+    earlySession,
     prepared,
     connect: Effect.void,
     disconnect: Effect.void,
@@ -80,9 +86,26 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   return {
     activeSession,
+    earlySession,
     retryCount,
     supervisor,
   };
+});
+
+const LIFECYCLE_VALUE = { source: "early" } as unknown as ServerLifecycleStreamEvent;
+
+/** A session whose subscription sends one value at once, and whose config arrives on `ready`. */
+const makeEarlySession = Effect.fn("TestEnvironmentRpc.makeEarlySession")(function* (
+  ready: Effect.Effect<void, ConnectionAttemptError>,
+) {
+  const sent = yield* Queue.unbounded<void>();
+  const client = {
+    [WS_METHODS.subscribeServerLifecycle]: () => {
+      Queue.offerUnsafe(sent, undefined);
+      return Stream.make(LIFECYCLE_VALUE).pipe(Stream.concat(Stream.never));
+    },
+  } as unknown as WsRpcProtocolClient;
+  return { session: { ...session(client), ready }, sent };
 });
 
 describe("environment RPC", () => {
@@ -225,6 +248,72 @@ describe("environment RPC", () => {
         [firstSession, bufferedFirstValue],
         [secondSession, secondValue],
       ]);
+    }),
+  );
+
+  it.effect("sends an early subscription before the config and holds its items until then", () =>
+    Effect.gen(function* () {
+      const configArrived = yield* Deferred.make<void>();
+      const early = yield* makeEarlySession(Deferred.await(configArrived));
+      const { activeSession, earlySession, supervisor } = yield* makeHarness();
+      const received = yield* Queue.unbounded<unknown>();
+      const subscription = yield* subscribe(
+        WS_METHODS.subscribeServerLifecycle,
+        {},
+        { early: true },
+      ).pipe(
+        Stream.runForEach((value) => Queue.offer(received, value)),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.forkChild,
+      );
+
+      yield* SubscriptionRef.set(earlySession, Option.some(early.session));
+      yield* Queue.take(early.sent);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(received)).toBe(0);
+
+      yield* Deferred.succeed(configArrived, undefined);
+      yield* SubscriptionRef.set(activeSession, Option.some(early.session));
+      expect(yield* Queue.take(received)).toBe(LIFECYCLE_VALUE);
+      // Publishing the validated session does not subscribe it a second time.
+      expect(yield* Queue.size(early.sent)).toBe(0);
+      yield* Fiber.interrupt(subscription);
+    }),
+  );
+
+  it.effect("ends an early subscription whose config fails validation, applying nothing", () =>
+    Effect.gen(function* () {
+      const rejected = yield* makeEarlySession(
+        Effect.fail(
+          new ConnectionBlockedError({ reason: "unsupported", detail: "Wrong environment." }),
+        ),
+      );
+      const replacement = yield* makeEarlySession(Effect.void);
+      const { activeSession, earlySession, supervisor } = yield* makeHarness();
+      const received = yield* Queue.unbounded<RpcSession.RpcSession>();
+      const subscription = yield* subscribeDynamicWithSession(
+        WS_METHODS.subscribeServerLifecycle,
+        () => Effect.succeed({}),
+        { early: true },
+      ).pipe(
+        Stream.runForEach(([producer]) => Queue.offer(received, producer)),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.forkChild,
+      );
+
+      yield* SubscriptionRef.set(earlySession, Option.some(rejected.session));
+      yield* Queue.take(rejected.sent);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(received)).toBe(0);
+      expect(subscription.pollUnsafe()).toBeUndefined();
+
+      yield* SubscriptionRef.set(earlySession, Option.some(replacement.session));
+      yield* Queue.take(replacement.sent);
+      yield* SubscriptionRef.set(activeSession, Option.some(replacement.session));
+      expect(yield* Queue.take(received)).toBe(replacement.session);
+      expect(yield* Queue.size(received)).toBe(0);
+      expect(yield* Queue.size(rejected.sent)).toBe(0);
+      yield* Fiber.interrupt(subscription);
     }),
   );
 

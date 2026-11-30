@@ -5,13 +5,22 @@
  */
 import type { ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Console from "effect/Console";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 
-import type { AxNode, Device, ProbeState } from "../../mobile-behavior/device.ts";
+import { APP_ID, type AxNode, type Device, type ProbeState } from "../../mobile-behavior/device.ts";
 import type { Session } from "../../mobile-behavior/session.ts";
-import { stepOf, type PerfWindow, type Step } from "./report.ts";
+import {
+  reopenOf,
+  stepOf,
+  type PerfWindow,
+  type Reopen,
+  type Step,
+  type Timeline,
+} from "./report.ts";
 
 export class CaseFailure extends Schema.TaggedError<CaseFailure>()("CaseFailure", {
   message: Schema.String,
@@ -33,6 +42,12 @@ export interface CaseContext {
   readonly platform: "ios" | "android";
   /** Threads opened so far in this app launch, for first visit versus revisit. */
   readonly visited: Set<string>;
+  /** What the reopen cases measured; they have no perf window, so they return no steps. */
+  readonly reopens: Reopen[];
+  /** A thread of the seeded database that `reopen-cold-thread` opens, in place of the long one. */
+  readonly reopenThread: string | null;
+  /** Saves a cold reopen's CPU profile; null unless `--profile` asked for one. */
+  readonly saveProfile: ((label: string, profile: unknown) => Effect.Effect<void>) | null;
 }
 
 /** How long the app must stay without input, commits or new content to end a step. */
@@ -197,10 +212,123 @@ const openThread = Effect.fn("metrics.openThread")(function* (
   yield* Effect.sleep("1 second");
 });
 
+const REOPEN_TIMEOUT_MS = 45_000;
+
+/**
+ * Ends the app's process while it is in the background, as iOS does under memory pressure, and
+ * times the next launch. `reopen-cold` leaves the short thread open and sends it a message while
+ * the app is gone: a phone opens Home, so its thread list going live ends the case.
+ */
+const reopen = (name: "reopen-cold" | "reopen-cold-thread") =>
+  Effect.fn(`metrics.${name}`)(function* (ctx: CaseContext) {
+    const { device, session } = ctx;
+    // `reopen-cold-thread` sends nothing: it times a thread of real size, which only a layout
+    // with columns (an iPad, an open iPhone Duo) opens again after a cold start.
+    const sends = name !== "reopen-cold-thread";
+    const thread = sends
+      ? ctx.fixtures.short
+      : { id: ctx.reopenThread ?? ctx.fixtures.long.id, title: "" };
+    if (sends) yield* openThread(ctx, ctx.fixtures.short);
+    else {
+      yield* device.open(`threads/${session.env.environmentId}/${thread.id}`);
+      yield* device.waitFor(
+        "the thread's feed",
+        (state) => state.route?.params.threadId === thread.id && state.feed?.ready === true,
+        45_000,
+      );
+      // The thread and the list save their caches a moment after they go live.
+      yield* Effect.sleep("4 seconds");
+    }
+    // iOS ends an app that is in the background, and the app saves the open thread when it
+    // leaves the foreground, so a cold reopen goes to the home screen first.
+    yield* device.home;
+    yield* Effect.sleep("2 seconds");
+    yield* device.run(["close", APP_ID]);
+    let messages: number | undefined;
+    if (sends) {
+      const text = `While away ${name} ${ctx.round}. [[eval:reply]]`;
+      yield* session.env.send(thread.id as ThreadId, text);
+      // The message and its run land in one command, so once it shows, `settled` sees the run.
+      for (let attempt = 0; attempt < 150; attempt++) {
+        const projection = yield* session.env.projection(thread.id as ThreadId);
+        if (projection.messages.some((message) => message.text === text)) break;
+        yield* Effect.sleep("200 millis");
+      }
+      messages = (yield* session.env.settled(thread.id as ThreadId)).messages.length;
+    }
+    const profiled = ctx.saveProfile !== null;
+    let timeline: Timeline | null = null;
+    if (profiled) {
+      // The closed app's inspector target must be gone, or the profiler would attach to it.
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const gone = yield* device.evaluate("1").pipe(
+          Effect.as(false),
+          Effect.orElseSucceed(() => true),
+        );
+        if (gone) break;
+        yield* Effect.sleep("250 millis");
+      }
+      const relaunching = yield* Effect.forkChild(session.relaunch);
+      const { value, profile } = yield* device.profileUntil(
+        "__t3Behavior.timeline()",
+        (answer) => {
+          if (typeof answer !== "string") return false;
+          const at = reopenOf(
+            JSON.parse(answer) as Timeline,
+            { case: name, round: ctx.round },
+            { thread: thread.id },
+          );
+          return sends ? at.shellMs !== null : at.freshMs !== null;
+        },
+        REOPEN_TIMEOUT_MS,
+      );
+      yield* Fiber.join(relaunching);
+      if (typeof value === "string") timeline = JSON.parse(value) as Timeline;
+      yield* ctx.saveProfile!(`${name}-r${ctx.round}`, profile);
+    } else yield* session.relaunch;
+    ctx.visited.clear();
+    const read = device
+      .evaluate("__t3Behavior.timeline()")
+      .pipe(Effect.map((value) => JSON.parse(String(value)) as Timeline));
+    const measured = (timeline: Timeline) =>
+      reopenOf(
+        timeline,
+        { case: name, round: ctx.round },
+        { thread: thread.id, ...(messages === undefined ? {} : { messages }) },
+      );
+    const deadline = (yield* Clock.currentTimeMillis) + REOPEN_TIMEOUT_MS;
+    let result: Reopen | null = null;
+    while ((yield* Clock.currentTimeMillis) < deadline) {
+      // The inspector is gone until the relaunched app attaches to Metro again.
+      timeline = yield* read.pipe(Effect.orElseSucceed(() => timeline));
+      result = timeline && measured(timeline);
+      if (result && result.freshMs !== null) break;
+      // A phone opens Home after a cold start, so only its thread list can go live.
+      if (result && result.shellMs !== null && (yield* device.state).route?.name === "Home") break;
+      yield* Effect.sleep("500 millis");
+    }
+    const start = timeline?.marks.findLast((entry) => entry.mark === "js-start")?.at;
+    yield* Console.error(
+      `[mobile-metrics] ${name} r${ctx.round} native ${Math.round((timeline?.nativeStart ?? NaN) - (start ?? NaN))} bundle ${Math.round((timeline?.bundleStart ?? NaN) - (start ?? NaN))} marks: ${(
+        timeline?.marks ?? []
+      )
+        .filter((entry) => start === undefined || entry.at >= start)
+        .map((entry) => `${Math.round(entry.at - (start ?? 0))} ${entry.mark}`)
+        .join(" | ")}`,
+    );
+    if (result === null || (result.freshMs === null && result.shellMs === null))
+      return yield* new CaseFailure({
+        message: `${name}: neither the thread nor the thread list showed live data after it.`,
+      });
+    ctx.reopens.push(result);
+    const steps: Step[] = [];
+    return steps;
+  });
+
 const TYPED = "check the helpers";
 export const SCROLL_HOME_THREAD_COUNT = 60;
 
-type CaseRun = (
+export type CaseRun = (
   ctx: CaseContext,
 ) => Effect.Effect<ReadonlyArray<Step>, { readonly message: string }, SecureRandom.SecureRandom>;
 
@@ -320,6 +448,8 @@ const scrollHome = (name: "scroll-home" | "fling-home") =>
 export const CASES = {
   "switch-short": switchTo("short"),
   "switch-long": switchTo("long"),
+  "reopen-cold": reopen("reopen-cold"),
+  "reopen-cold-thread": reopen("reopen-cold-thread"),
   /**
    * A thread streaming a reply, opened twice. Each round starts its own and stops it after, since a
    * stream anywhere keeps Home committing and no other step would ever go quiet.

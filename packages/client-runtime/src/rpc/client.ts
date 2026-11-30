@@ -294,6 +294,42 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   ) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
+  /**
+   * Subscribes beside the server config request instead of after the config
+   * validates the session, saving that round trip. What the session sends is
+   * held until the supervisor publishes it as validated; a session that fails
+   * validation ends the subscription, and the supervisor replaces it.
+   */
+  readonly early?: boolean;
+}
+
+/**
+ * Lets nothing from an early session through before the supervisor publishes
+ * it, so a session that fails validation never reaches cached state.
+ */
+function holdUntilPublished<A, E>(
+  published: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession>>,
+  session: RpcSession,
+  stream: Stream.Stream<A, E>,
+): Stream.Stream<A, E> {
+  let held = true;
+  const isPublished = SubscriptionRef.changes(published).pipe(
+    Stream.filter((current) => Option.isSome(current) && current.value === session),
+    Stream.runHead,
+    Effect.andThen(
+      Effect.sync(() => {
+        held = false;
+      }),
+    ),
+  );
+  const release = <B>(value: B) =>
+    held ? isPublished.pipe(Effect.as(value)) : Effect.succeed(value);
+  return stream.pipe(
+    Stream.mapArrayEffect(release),
+    Stream.catchCause((cause) =>
+      Stream.fromEffect(release(cause)).pipe(Stream.flatMap(Stream.failCause)),
+    ),
+  );
 }
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
@@ -314,15 +350,15 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
     Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const observer = yield* EnvironmentRpcSubscriptionObserver;
-      const sessionChanges = SubscriptionRef.changes(supervisor.session);
+      const early = options?.early === true ? supervisor.earlySession : undefined;
+      const sessionRef = early ?? supervisor.session;
+      const sessionChanges = SubscriptionRef.changes(sessionRef);
       const sessions =
         options?.resubscribe === undefined
           ? sessionChanges
           : Stream.merge(
               sessionChanges,
-              options.resubscribe.pipe(
-                Stream.mapEffect(() => SubscriptionRef.get(supervisor.session)),
-              ),
+              options.resubscribe.pipe(Stream.mapEffect(() => SubscriptionRef.get(sessionRef))),
             );
       return sessions.pipe(
         Stream.switchMap(
@@ -352,10 +388,13 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         method: tag,
                         input,
                       });
+                      const sent = Stream.suspend(() => method(input));
                       const stream = mapStream(
                         session,
                         input,
-                        Stream.suspend(() => method(input)),
+                        early === undefined
+                          ? sent
+                          : holdUntilPublished(supervisor.session, session, sent),
                       ).pipe(
                         Stream.onFirst(() =>
                           Effect.sync(() => {
@@ -467,7 +506,18 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                     }),
                   ),
                 );
-              return subscribeToSession();
+              if (early === undefined) return subscribeToSession();
+              // Also stops an input still loading for a session that failed validation.
+              return subscribeToSession().pipe(
+                Stream.interruptWhen(
+                  session.ready.pipe(
+                    Effect.matchEffect({
+                      onFailure: () => Effect.void,
+                      onSuccess: () => Effect.never,
+                    }),
+                  ),
+                ),
+              );
             },
           }),
         ),

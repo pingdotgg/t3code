@@ -91,6 +91,11 @@ import {
   IDLE_COMPACTING_LABELS,
 } from "@t3tools/client-runtime/user-message";
 
+// msg() with options formats and base64-encodes its text on every call. A long thread asks for
+// these two once per tool row, and they take no variables, so they are encoded once.
+const COMMAND_LABEL = msg("Command", { $context: "noun, a shell command the agent ran" });
+const TOOL_LABEL = msg("Tool", { $context: "noun, an agent tool call" });
+
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
 
@@ -679,7 +684,7 @@ function itemSummary(
     case "reasoning":
       return resolve(msg("Thinking"));
     case "command_execution":
-      return resolve(msg("Command", { $context: "noun, a shell command the agent ran" }));
+      return resolve(COMMAND_LABEL);
     case "file_change":
       return item.changes !== undefined && item.changes.length > 1
         ? resolve(
@@ -846,8 +851,7 @@ function toWorkLogEntry(
         ...common,
         command: item.input,
         rawCommand: item.input,
-        toolTitle:
-          title ?? resolve(msg("Command", { $context: "noun, a shell command the agent ran" })),
+        toolTitle: title ?? resolve(COMMAND_LABEL),
         toolData: item,
       };
     case "file_change":
@@ -885,8 +889,7 @@ function toWorkLogEntry(
     case "dynamic_tool":
       return {
         ...common,
-        toolTitle:
-          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, an agent tool call" })),
+        toolTitle: title ?? item.toolName ?? resolve(TOOL_LABEL),
         toolData: { input: item.input, output: item.output },
       };
     default:

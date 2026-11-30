@@ -149,6 +149,14 @@ thread's rows, composer keys, and JS and UI frames.
   React's dev debug stacks.
 - `settled` is the last commit before a second of quiet. Any streaming thread keeps Home
   committing, so only `switch-working` streams, and it stops its thread when done.
+- `reopen-cold` and `reopen-cold-thread` end the app's process in the background and time the
+  next launch from the probe's timeline, since no harness call can open a window before a cold
+  start's first frame. Only a column layout (an iPad, an open iPhone Duo) reopens the last chat,
+  so `reopen-cold-thread` needs one. A list of realistic size changes the result: seed the server
+  with `--seed-database` (a pruned snapshot from `migrate-dev-db --base-dir <dir>`, never the live
+  database) and name a thread in it with `--reopen-thread`. `--latency-ms` puts a delay on the
+  route the app pairs over; the connect chain makes several round trips in sequence, so a fix
+  that looks neutral on a LAN can matter there. `--profile` saves a CPU profile of each launch.
 
 ## Persistence and background work invariants
 

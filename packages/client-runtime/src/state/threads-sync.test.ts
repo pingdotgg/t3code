@@ -1109,9 +1109,9 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("resumes a warm cache via afterSequence without an HTTP fetch", () =>
+  it.effect("resumes a warm cache via afterSequence without an HTTP fetch or the config", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness({ cached: BASE_PROJECTION });
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, initialConfig: Effect.never });
 
       yield* Queue.offer(harness.inputs, titleUpdated("Live title", CACHED_SNAPSHOT_SEQUENCE + 1));
       const live = yield* awaitThreadState(

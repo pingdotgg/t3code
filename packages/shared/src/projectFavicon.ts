@@ -34,6 +34,9 @@ export function getProjectFaviconCacheKey(
 
 export function isProjectFaviconFallbackUrl(url: string | null | undefined): boolean {
   if (!url) return false;
+  // React Native parses URLs in JS, about 1 ms each, and every project icon asks. Parsing
+  // removes tabs and newlines but adds no text, so a URL without the marker cannot match.
+  if (!url.includes(PROJECT_FAVICON_FALLBACK_MARKER) && !/[\t\n\r]/.test(url)) return false;
 
   try {
     const pathname = new URL(url, "https://t3.invalid").pathname;

@@ -33,22 +33,29 @@ vi.mock("expo-constants", () => ({
   ExecutionEnvironment: { Bare: "bare", Standalone: "standalone", StoreClient: "storeClient" },
 }));
 vi.mock("expo/internal/bundle-origin", () => ({ getBundleOrigin: () => null }));
-vi.mock("expo-linking", () => import(expoLinking.createURL));
+vi.mock("expo-linking", async () => ({
+  ...(await import(expoLinking.createURL)),
+  getInitialURL: async () => null,
+}));
 vi.mock("../../../persistence/imperative", () => ({
   loadPreferences: async () => ({
     workspaceSelections: { threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID } },
   }),
   savePreferencesPatch: async () => undefined,
 }));
+// A full-screen iPad: the first layout metrics never come, and the launch must not wait for them.
 vi.mock("../../../native/native-layout-metrics", () => ({
   currentNativeLayoutMetrics: () => null,
-  firstNativeLayoutMetrics: async () => null,
+  firstNativeLayoutMetrics: () => new Promise(() => {}),
 }));
 vi.mock("../../../native/NativeWorkspaceColumns", () => ({
   NATIVE_METRICS_TIMEOUT_MS: 0,
   nativeWorkspaceColumnsSupportedFor: () => true,
 }));
-vi.mock("../../../lib/layout", () => ({ deriveLayout: () => ({ usesSplitView: true }) }));
+vi.mock("../../../lib/layout", () => ({
+  deriveLayout: () => ({ usesSplitView: true }),
+  fullScreenPadHasColumns: () => true,
+}));
 // The environment catalog and the chat's snapshot have not loaded yet, as on a cold start.
 vi.mock("../../../connection/catalog", () => ({
   environmentCatalog: { catalogValueAtom: { isReady: false } },
@@ -63,7 +70,16 @@ vi.mock("../../../state/threads", () => ({
   threadEnvironment: { snapshotAtom: () => undefined },
 }));
 
-import { launchWorkspaceURL } from "./workspace-selection-store";
+import { launchURLNow, launchWorkspaceURL, readLaunchLink } from "./workspace-selection-store";
+
+it("answers the launch URL synchronously once the launch link and saved selections are read", async () => {
+  expect(launchURLNow()).toBeUndefined();
+
+  await readLaunchLink();
+  await launchWorkspaceURL();
+
+  expect(launchURLNow()).toBe(await launchWorkspaceURL());
+});
 
 it("reopens a remembered chat whose id has reserved characters at that same chat", async () => {
   const url = await launchWorkspaceURL();

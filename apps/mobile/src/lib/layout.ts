@@ -165,6 +165,24 @@ export function deriveLayout(input: {
   };
 }
 
+/**
+ * Whether a window has columns before its native metrics arrive. A full-screen iPad window
+ * does: UIKit gives it a regular width, and an iPad has no hinge. Any other window needs its
+ * metrics for the answer.
+ */
+export function fullScreenPadHasColumns(input: {
+  readonly isPad: boolean;
+  readonly window: { readonly width: number; readonly height: number };
+  readonly screen: { readonly width: number; readonly height: number };
+}): boolean {
+  const { window, screen } = input;
+  // The screen's size can be the one of another orientation.
+  const fullScreen =
+    Math.min(window.width, window.height) === Math.min(screen.width, screen.height) &&
+    Math.max(window.width, window.height) === Math.max(screen.width, screen.height);
+  return input.isPad && fullScreen && deriveLayout(window).variant === "expanded";
+}
+
 export interface VerticalHinge {
   readonly x: number;
   readonly width: number;

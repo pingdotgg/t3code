@@ -155,7 +155,8 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   // agent-device answers iOS's "Open in" prompt; the flags keep dev-menu chrome off the app.
   const metroUrl = new URL(metro);
   const launchUrl = `${SCHEME}://expo-development-client/?url=${encodeURIComponent(metro)}&disableOnboarding=1&__expo_disable_fab=1&__expo_disable_auto_launch=1`;
-  yield* device
+  /** Starts the app's process again on this run's Metro, ending the one that runs. */
+  const relaunch = device
     .run(
       [
         "open",
@@ -171,6 +172,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       240_000,
     )
     .pipe(Effect.retry({ times: 2 }));
+  yield* relaunch;
   for (let attempt = 0; ; attempt++) {
     const loaded = yield* device
       .evaluate("typeof __t3Behavior")
@@ -221,7 +223,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       message: `The app has ${others.length} other saved environment(s). Use a device with no other connections, or pass --forget-other-environments on a disposable device.`,
     });
   if (others.length > 0) yield* forget(others);
-  return { env, device, metro, longThread, longTitle, seeded };
+  return { env, device, metro, longThread, longTitle, seeded, relaunch };
 });
 
 export type Session = Effect.Success<ReturnType<typeof startSession>>;

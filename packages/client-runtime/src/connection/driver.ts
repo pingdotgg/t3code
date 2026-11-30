@@ -11,11 +11,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
-import type {
-  ConnectionAttemptError,
-  ConnectionAttemptStage,
-  PreparedConnection,
-} from "./model.ts";
+import type { ConnectionAttemptError, PreparedConnection } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
@@ -37,8 +33,14 @@ export type ConnectionDriverProgress =
       readonly stage: "preparing";
     }
   | {
-      readonly stage: Exclude<ConnectionAttemptStage, "preparing">;
+      readonly stage: "opening";
       readonly prepared: PreparedConnection;
+    }
+  | {
+      readonly stage: "synchronizing";
+      readonly prepared: PreparedConnection;
+      /** Not validated yet: its server config has not arrived. */
+      readonly session: RpcSession.RpcSession;
     };
 
 export interface RouteConnection {
@@ -273,7 +275,7 @@ export const make = Effect.gen(function* () {
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
         yield* reportProgress({ stage: "opening", prepared });
         const session = yield* sessions.connect(prepared);
-        yield* reportProgress({ stage: "synchronizing", prepared });
+        yield* reportProgress({ stage: "synchronizing", prepared, session });
         yield* session.ready;
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {

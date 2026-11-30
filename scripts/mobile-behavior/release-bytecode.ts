@@ -16,8 +16,8 @@ import * as FileSystem from "effect/FileSystem";
 import { run } from "../scenarios/shell.ts";
 import { DeviceError } from "./device.ts";
 
-const BUNDLE_PATH =
-  "/apps/mobile/index.ts.bundle?platform=ios&dev=false&hot=false&minify=true&transform.engine=hermes&transform.bytecode=1&transform.routerRoot=app&transform.reactCompiler=true&unstable_transformProfile=hermes-stable";
+// T3_RELEASE_MINIFY=0 keeps function names, which a CPU profile of the release bundle needs.
+const BUNDLE_PATH = `/apps/mobile/index.ts.bundle?platform=ios&dev=false&hot=false&minify=${process.env.T3_RELEASE_MINIFY === "0" ? "false" : "true"}&transform.engine=hermes&transform.bytecode=1&transform.routerRoot=app&transform.reactCompiler=true&unstable_transformProfile=hermes-stable`;
 
 /** The checkout's own hermesc, so the bytecode matches the Hermes in its dev client. */
 function hermesc(checkout: string, host: string) {

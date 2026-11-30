@@ -7,6 +7,7 @@ import {
   type VcsListRefsResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -156,3 +157,12 @@ export class EnvironmentOwnedDataCleanup extends Context.Reference<{
     clear: () => Effect.void,
   }),
 }) {}
+
+/**
+ * How long the first cache save of a scope waits after its first value. A platform whose launch
+ * work competes with that save for one thread can move it later; closing the scope still saves.
+ */
+export class FirstCacheSaveDelay extends Context.Reference<Duration.Input>(
+  "@t3tools/client-runtime/platform/persistence/FirstCacheSaveDelay",
+  { defaultValue: () => "500 millis" },
+) {}

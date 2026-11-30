@@ -18,6 +18,8 @@ import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
+import { PerfMark } from "./components/PerfMark";
+import { perfProbe } from "./features/development/perf-probe-hooks";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
 import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
@@ -504,6 +506,7 @@ function RootStackLayout(props: {
       routeDraftId={routeDraftId}
     >
       <HardwareKeyboardCommandProvider pathname={pathname}>
+        {perfProbe ? <PerfMark probe={perfProbe} name="nav-mounted" /> : null}
         <ShowcaseReadyMarker />
         <SettingsEnvironmentFilterProvider open={settingsOpen}>
           <WorkspaceConnectionStatusProvider>

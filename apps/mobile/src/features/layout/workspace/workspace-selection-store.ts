@@ -4,7 +4,7 @@ import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
-import { deriveLayout } from "../../../lib/layout";
+import { deriveLayout, fullScreenPadHasColumns } from "../../../lib/layout";
 import {
   NATIVE_METRICS_TIMEOUT_MS,
   nativeWorkspaceColumnsSupportedFor,
@@ -38,6 +38,7 @@ const REMEMBERS = Platform.OS === "ios";
 let selections: WorkspaceSelections = {};
 let saved = selections;
 let hydration: Promise<void> | null = null;
+let hydrated = false;
 
 function save() {
   const writing = selections;
@@ -82,7 +83,10 @@ export function hydrateWorkspaceSelections() {
         if (status !== "active") save();
       });
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {
+      hydrated = true;
+    });
   return hydration;
 }
 
@@ -143,14 +147,39 @@ export function settingsLinkPage() {
   return REMEMBERS && workspaceHasColumns() ? rememberedSettingsPage(selections) : undefined;
 }
 
+let launchLink: Promise<string | null> | null = null;
+let launchLinkRead: { readonly url: string | null } | null = null;
+
+/**
+ * The link that launched the app, if any. The launch asks for it, and for the saved
+ * selections, before the UI modules load: asked for by the navigation container, both
+ * answers came about 280 ms after its first render, and the tree rendered nothing until then.
+ */
+export function readLaunchLink(): Promise<string | null> {
+  if (launchLink === null) {
+    launchLink = Linking.getInitialURL();
+    launchLink.then(
+      (url) => {
+        launchLinkRead = { url };
+      },
+      () => undefined,
+    );
+    void hydrateWorkspaceSelections();
+  }
+  return launchLink;
+}
+
 /**
  * Where a cold start without a link opens. A window that starts with columns reopens the last
  * chat beside the list instead of an empty detail column; a compact window opens on the list.
- * It waits for the first layout metrics as long as the workspace itself does.
+ * It waits for the first layout metrics as long as the workspace itself does, except in a
+ * full-screen iPad window, whose size alone says it has columns.
  */
 export async function launchWorkspaceURL(): Promise<string | null> {
   if (!REMEMBERS) return null;
-  const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
+  // The navigation tree renders once this resolves, and the first metrics can take 250 ms:
+  // the native view waits that long for a hinge before it reports a window without one.
+  const metrics = launchColumnsKnown() ? null : firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
   // Read the chat's cached copy while the layout metrics are still on their way.
@@ -161,6 +190,33 @@ export async function launchWorkspaceURL(): Promise<string | null> {
     );
   }
   await metrics;
+  return reopenedThreadURL();
+}
+
+/**
+ * The cold start's initial URL when every answer it needs is already in memory, so the navigation
+ * container renders its screens in its first pass; undefined while one is still on its way. A
+ * launch link stays asynchronous: parsing it can alert or connect, which must not run in a render.
+ */
+export function launchURLNow(): string | null | undefined {
+  if (launchLinkRead?.url !== null) return undefined;
+  if (!REMEMBERS || (hydrated && !selections.threads)) return null;
+  if (!hydrated || (!launchColumnsKnown() && currentNativeLayoutMetrics() === null)) {
+    return undefined;
+  }
+  return reopenedThreadURL();
+}
+
+function launchColumnsKnown() {
+  return fullScreenPadHasColumns({
+    isPad: Platform.OS === "ios" && Platform.isPad,
+    window: Dimensions.get("window"),
+    screen: Dimensions.get("screen"),
+  });
+}
+
+function reopenedThreadURL() {
+  const thread = selections.threads;
   if (!thread || !workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
   // createURL runs encodeURI over its path, which would encode each segment a second time.
   return `${Linking.createURL("/")}threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
