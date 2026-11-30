@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -37,9 +38,11 @@ import { projectTurnItemForWire } from "./WireProjection.ts";
 
 vi.mock("@t3tools/shared/threadFindText", { spy: true });
 
-const layerTest = Layer.mergeAll(EventStore.layer, ProjectionStore.layer, ProjectStore.layer).pipe(
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-);
+const layerTest = Layer.mergeAll(
+  EventStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+  ProjectStore.layer,
+).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 const at = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 27, 0, minute));
@@ -414,7 +417,7 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("skips the empty-response fallback the timeline hides beside an HTML render", () =>
+  it.effect.each(["", "\n", "\t\u00a0"])("skips a blank reply with a render (%j)", (text) =>
     Effect.gen(function* () {
       const projection = yield* setup;
       const shownRunId = RunId.make("run:shown");
@@ -427,8 +430,8 @@ describe("V2 thread find", () => {
           input: {},
           output: { htmlRender: { attachmentId: "visual", title: "Result", height: 120 } },
         },
-        item("hidden", 1, ""),
-        { ...item("shown", 2, ""), runId: shownRunId },
+        item("hidden", 1, text),
+        { ...item("shown", 2, text), runId: shownRunId },
       ]);
       const result = yield* projection.searchThread({ threadId, query: "empty" });
       assert.equal(result.totalMatches, 1);
@@ -651,7 +654,8 @@ describe("V2 thread find", () => {
       Effect.gen(function* () {
         const projection = yield* setup;
         const queuedRunId = RunId.make("queued:cancelled");
-        yield* commit([run(threadId, queuedRunId, 2, "cancelled")]);
+        const cancelled = run(threadId, queuedRunId, 2, "cancelled");
+        yield* commit([{ ...cancelled, payload: { ...cancelled.payload, startedAt: null } }]);
         const queued = item("cancelled", 1, "needle", "user_message");
         if (queued.type !== "user_message") return;
         const answer = item("async-answer:question", 2, "needle", "user_message");
