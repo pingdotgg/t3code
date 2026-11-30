@@ -613,6 +613,14 @@ it("keeps uppercase FILE link and image URLs by lowercasing the scheme before sa
   expect(chatMarkdownImageSources(markdown)).toHaveLength(4);
 });
 
+it("finds images whose bare absolute path destinations contain spaces", () => {
+  expect(
+    chatMarkdownImageSources(
+      String.raw`![plot](/Users/me/My Plots/plot.png) ![shot](C:\Users\First Last\shot.png)`,
+    ),
+  ).toEqual(["/Users/me/My%20Plots/plot.png", "C:%5CUsers%5CFirst%20Last%5Cshot.png"]);
+});
+
 it("keeps raw and percent-encoded Windows drive file links through the shared Markdown sanitizer", () => {
   const processor = unified()
     .use(remarkParse)

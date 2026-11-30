@@ -29,6 +29,7 @@ import {
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import {
   absoluteFilePathMatches,
+  markdownWithSpacedPathDestinations,
   SCRIPT_PUNCTUATION,
   scriptPunctuationAfterAscii,
 } from "./markdownLinks.ts";
@@ -748,7 +749,9 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
     }
     node.children?.forEach(visit);
   };
-  visit(imageSourceProcessor.runSync(imageSourceProcessor.parse(markdown)) as ImageSourceNode);
+  // Clients render spaced path destinations as images, so guest media grants must read them too.
+  const source = markdownWithSpacedPathDestinations(markdown).markdown;
+  visit(imageSourceProcessor.runSync(imageSourceProcessor.parse(source)) as ImageSourceNode);
   return sources;
 }
 
