@@ -5,9 +5,14 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { numbersHandlers } from "../../numbers/mcp.ts";
-import { LeadMemory } from "../../lead/LeadMemory.ts";
+import { turnAsker, turnChat } from "../../lead/Audience.ts";
+import { LeadMemory, resolveLead } from "../../lead/LeadMemory.ts";
+import { ownerLevelAsked } from "../../people/KinAccess.ts";
+import { directChatWith } from "../../triggers/deferralOrigin.ts";
+import { isCountryFirst } from "../companyProfile.ts";
 import * as Clients from "../leadClients.ts";
 import * as Money from "../leadMoney.ts";
 import { moneyInCheck } from "../statements/moneyInCheck.ts";
@@ -21,13 +26,30 @@ import { KinWorkToolkit } from "./tools.ts";
 
 const isKinChatError = Schema.is(KinChatError);
 const RELATIONSHIP_ITEMS = 5;
+const countryCardForRefusal = Effect.fn("KinWorkToolkit.countryCardForRefusal")(
+  function* () {
+    const lead = yield* resolveLead(yield* McpInvocationContext);
+    if (!(yield* ownerLevelAsked(lead.orgId, lead.agentId, lead.wakeupId))) return;
+    const chat = yield* turnChat(lead);
+    const asker = yield* turnAsker(lead);
+    if (chat?.asked !== true || asker === null) return;
+    const sql = yield* SqlClient.SqlClient;
+    const direct = yield* directChatWith(sql, lead.orgId, asker, lead.agentId);
+    if (direct !== chat.chatId) return;
+    const { postCountryAskIn } = yield* Effect.promise(() => import("../countryAsk.ts"));
+    yield* postCountryAskIn(lead.orgId, direct);
+  },
+  Effect.catchCause((cause) => Effect.logWarning("Kin could not post the country card", cause)),
+);
 const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.catchCause((cause) => {
       if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
       const error = Option.getOrUndefined(Cause.findErrorOption(cause));
       if (!Cause.hasDies(cause) && !Cause.hasInterrupts(cause) && isKinChatError(error))
-        return Effect.fail(error);
+        return isCountryFirst(error)
+          ? countryCardForRefusal().pipe(Effect.andThen(Effect.fail(error)))
+          : Effect.fail(error);
       return Effect.logWarning("Kin Work failed", cause).pipe(
         Effect.andThen(
           Effect.fail(

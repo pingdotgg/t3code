@@ -28,10 +28,14 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
 import { KinIdentity, type PersonIdentity } from "../chat/KinIdentity.ts";
@@ -69,6 +73,8 @@ import * as LeadMoney from "./leadMoney.ts";
 import { approvalDedupeKey, approvalEventId } from "../questions/approval.ts";
 import * as LeadWork from "./leadWork.ts";
 import * as RecordReads from "./recordReads.ts";
+import { handlers as workHandlers } from "./mcp/handlers.ts";
+import { KinWorkToolkit } from "./mcp/tools.ts";
 import { typedFields } from "./leadFields.ts";
 import { aboutTotal, addUp, dayIn, financialYearOf, formatMinor, parseAmount } from "./money.ts";
 import { aboutInHome, type RecordedRate } from "./recordedRate.ts";
@@ -5488,24 +5494,26 @@ describe("the company profile", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("reading invoices in a company with none answers empty with the note and creates nothing", () =>
-    Effect.gen(function* () {
-      yield* seed;
-      yield* turn(1, "Show invoices");
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO kin_company_profile (org_id, profile_json, rev, updated_at,
+  it.effect(
+    "reading invoices in a company with none answers empty with the note and creates nothing",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* turn(1, "Show invoices");
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO kin_company_profile (org_id, profile_json, rev, updated_at,
           updated_by_kind, updated_by_id)
         VALUES (${orgId}, ${yield* newCompanyProfileJson}, 1, 0, 'person', ${ownerId})`;
-      for (const list of ["invoices", "quotes"]) {
-        const result = yield* RecordReads.query(scope, { list });
-        assert.include(result, {
-          total: 0,
-          note: `No ${list} yet: the list is made with the first one.`,
-        });
-        assert.deepStrictEqual(result.records, []);
-        assert.isUndefined(yield* listDef(orgId, list));
-      }
-    }).pipe(Effect.provide(layer)),
+        for (const list of ["invoices", "quotes"]) {
+          const result = yield* RecordReads.query(scope, { list });
+          assert.include(result, {
+            total: 0,
+            note: `No ${list} yet: the list is made with the first one.`,
+          });
+          assert.deepStrictEqual(result.records, []);
+          assert.isUndefined(yield* listDef(orgId, list));
+        }
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect("records no money for a company created now until its country is chosen", () =>
@@ -5749,6 +5757,117 @@ describe("the company profile", () => {
       yield* OwnerMoney.setCompanyProfile(people, { orgId, rev: yield* rev(), country: null });
       assert.isFalse(yield* countryNeeded(orgId));
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "an owner's invoice create with no country posts the country card once; a teammate's does not",
+    () =>
+      runCountryCards(({ orgId, rhea, cards, sql }) =>
+        Effect.gen(function* () {
+          const agentId = KinAgentId.make("chief");
+          const threadId = ThreadId.make("chief-thread");
+          const thread = { ...scope.thread!, threadId };
+          const toolkit = yield* KinWorkToolkit;
+          const chats = yield* KinChatService;
+          const identity = yield* KinIdentity;
+          yield* sql`INSERT INTO kin_company_profile
+            (org_id, profile_json, rev, updated_at, updated_by_kind, updated_by_id)
+          VALUES (${orgId}, ${yield* newCompanyProfileJson}, 1, 0, 'person', ${rhea.personId})
+          ON CONFLICT(org_id) DO UPDATE SET profile_json = excluded.profile_json`;
+          assert.isTrue(yield* countryNeeded(orgId));
+          const zoya = { _tag: "person" as const, orgId, personId: KinPersonId.make("zoya") };
+          for (const [index, person] of [zoya, rhea].entries()) {
+            const { chatId } = yield* chats.createDirect(person, { orgId, agentId });
+            const [member] = yield* sql<{ id: string }>`SELECT member_id AS id FROM kin_chat_members
+            WHERE org_id = ${orgId} AND chat_id = ${chatId} AND person_id = ${person.personId}`;
+            const wakeupId = `invoice-wake-${index}`;
+            const eventId = `invoice-event-${index}`;
+            const messageId = `invoice-ask-${index}`;
+            yield* sql`UPDATE kin_wakeups SET status = 'completed'
+            WHERE org_id = ${orgId} AND status = 'running'`;
+            yield* sql`UPDATE kin_chats SET last_seq = last_seq + 1
+            WHERE org_id = ${orgId} AND chat_id = ${chatId}`;
+            yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind,
+              author_person_id, author_member_id, author_role, kind, body, mentions_json, status, created_at)
+            SELECT ${messageId}, ${orgId}, ${chatId}, last_seq, 'human', ${person.personId},
+              ${member!.id}, 'member', 'text', 'Invoice Juniper Cold Chain 75.', '[]', 'posted', ${at}
+            FROM kin_chats WHERE org_id = ${orgId} AND chat_id = ${chatId}`;
+            yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, thread_id, model,
+              started_at, status, event_ids, audience)
+            VALUES (${wakeupId}, ${orgId}, ${agentId}, ${threadId}, 'test', 0, 'running',
+              ${JSON.stringify([eventId])}, ${index === 0 ? "shared" : "owner_only"})`;
+            const event = {
+              _tag: "chat.message",
+              orgId,
+              agentId,
+              eventId,
+              receivedAt: at,
+              dedupeKey: null,
+              provenance: { _tag: "human", personId: person.personId, memberId: member!.id },
+              chatId,
+              messageId,
+            };
+            yield* sql`INSERT INTO kin_events (event_id, org_id, agent_id, tag, priority, json,
+              received_at, queued_at, state, wakeup_id)
+            VALUES (${eventId}, ${orgId}, ${agentId}, 'chat.message', 'P0',
+              ${JSON.stringify(event)}, 0, 0, 'claimed', ${wakeupId})`;
+            const call = toolkit
+              .handle("record_create", {
+                sourceEventId: eventId,
+                records: [{ list: "invoices", title: "Invented training", amount: "75" }],
+              })
+              .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+            for (const _ of [1, 2]) {
+              const made = yield* call.pipe(
+                Effect.provideService(McpInvocationContext, { ...scope, thread }),
+                Effect.provideService(KinIdentity, {
+                  ...identity,
+                  resolveAgent: () =>
+                    Effect.succeed({
+                      _tag: "agent",
+                      orgId,
+                      agentId,
+                      threadId,
+                      ownerPersonId: rhea.personId,
+                    }),
+                }),
+                Effect.provide(
+                  Layer.mock(ThreadManagementService)({
+                    getThreadShell: () =>
+                      Effect.succeed({
+                        deletedAt: null,
+                        archivedAt: null,
+                        activeRunId: "fixture",
+                        providerInstanceId: thread.providerInstanceId,
+                        runtimeMode: "full-access",
+                        interactionMode: "default",
+                      } as never),
+                  }),
+                ),
+              );
+              if (index === 1) {
+                assert.deepStrictEqual(made.encodedResult, {
+                  _tag: "KinChatError",
+                  reason: "invalid_state",
+                  message: countryFirstMessage("Rhea", { answeringChooser: true }),
+                });
+                assert.isTrue(made.isFailure);
+              }
+            }
+            assert.deepStrictEqual(
+              (yield* cards).map((card) => card.who),
+              index === 0 ? [] : [rhea.personId],
+            );
+          }
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              HandlersLayer.layer(workHandlers),
+              ServerConfig.layerTest(process.cwd(), { prefix: "kin-country-mcp-" }),
+            ).pipe(Layer.provideMerge(NodeServices.layer)),
+          ),
+        ),
+      ),
   );
 
   it.effect("asks only the owners of an older company without a country, once", () =>
