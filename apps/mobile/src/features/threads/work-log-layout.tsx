@@ -31,13 +31,19 @@ export function WorkLogIconSlot({ children }: { children: ReactNode }) {
 export function WorkLogPressable({
   children,
   rowSizing,
+  trailingAction,
   ...props
 }: Omit<ComponentProps<typeof Pressable>, "children" | "className" | "style" | "hitSlop"> & {
   children: ReactNode;
   rowSizing?: ReturnType<typeof deriveThreadWorkLogSizing>;
+  trailingAction?: ReactNode;
 }) {
-  return (
-    <Pressable {...props} hitSlop={4} className="rounded-md px-0.5 py-0 active:bg-subtle">
+  const row = (
+    <Pressable
+      {...props}
+      hitSlop={4}
+      className={cn("rounded-md px-0.5 py-0 active:bg-subtle", trailingAction && "min-w-0 flex-1")}
+    >
       <View
         className="flex-row items-center gap-1.5"
         style={{ minHeight: rowSizing?.estimatedRowHeight ?? THREAD_WORK_ROW_MIN_HEIGHT }}
@@ -45,6 +51,14 @@ export function WorkLogPressable({
         {children}
       </View>
     </Pressable>
+  );
+  return trailingAction ? (
+    <View className="flex-row items-center gap-1">
+      {row}
+      {trailingAction}
+    </View>
+  ) : (
+    row
   );
 }
 

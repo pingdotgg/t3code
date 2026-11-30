@@ -311,7 +311,8 @@ export function workEntryRowLabel(
   if (commandless) return commandless;
   const action = toolGroupAction(entry);
   const isToolRead = action === "read" && entry.itemType === "dynamic_tool";
-  if (action === "code-search" || action === "search") {
+  const isSearch = action === "file-search" || action === "code-search" || action === "search";
+  if (isSearch) {
     const toolData =
       entry.toolData !== null &&
       typeof entry.toolData === "object" &&
@@ -335,9 +336,7 @@ export function workEntryRowLabel(
   }
   const preview =
     entry.command ??
-    (isToolRead || (!expanded && (action === "code-search" || action === "search"))
-      ? null
-      : entry.detail) ??
+    (isToolRead || (!expanded && isSearch) ? null : entry.detail) ??
     (entry.changedFiles?.length
       ? entry.changedFiles.length === 1
         ? entry.changedFiles[0]!
