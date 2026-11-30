@@ -1923,7 +1923,7 @@ describe("environment shell cold start", () => {
             Effect.provideService(Persistence.EnvironmentCacheStore, cache),
             Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
           );
-          return { subscriptions, saved, shellState, releaseLoad };
+          return { subscriptions, saved, shellState, releaseLoad, openingSession, client };
         });
 
         // 1. Wrong environmentId on opening session must not publish or cache rows.
@@ -2014,6 +2014,42 @@ describe("environment shell cold start", () => {
             (state) =>
               state.status === "live" &&
               Option.exists(state.snapshot, (snapshot) => snapshot.snapshotSequence === 56),
+          ),
+          Stream.runHead,
+        );
+
+        // 4. Cancelled opening session whose initialConfig never settles does not block replacement.
+        const cancelled = yield* makeOpeningHarness(Effect.never);
+        const cancelledSub = yield* Queue.take(cancelled.subscriptions);
+        yield* Queue.offerAll(cancelledSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 77 } },
+          { kind: "synchronized" },
+        ]);
+        yield* TestClock.adjust("1 millis");
+        expect((yield* SubscriptionRef.get(cancelled.shellState)).snapshot).toEqual(Option.none());
+        yield* SubscriptionRef.set(
+          cancelled.openingSession,
+          Option.some({
+            ...session(cancelled.client),
+            initialConfig: Effect.succeed({
+              ...FAMILY_CONFIG,
+              environment: {
+                ...FAMILY_CONFIG.environment,
+                environmentId: TARGET.environmentId,
+              },
+            } as never),
+          }),
+        );
+        const replacementSub = yield* Queue.take(cancelled.subscriptions);
+        yield* Queue.offerAll(replacementSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 78 } },
+          { kind: "synchronized" },
+        ]);
+        yield* SubscriptionRef.changes(cancelled.shellState).pipe(
+          Stream.filter(
+            (state) =>
+              state.status === "live" &&
+              Option.exists(state.snapshot, (snapshot) => snapshot.snapshotSequence === 78),
           ),
           Stream.runHead,
         );

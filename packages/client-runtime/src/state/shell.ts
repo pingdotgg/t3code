@@ -256,6 +256,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
   const awaitingCompletion = yield* Ref.make(false);
   const activeSubscription = yield* Ref.make<ShellSubscription | null>(null);
+  const replaceActiveSubscription = (next: ShellSubscription | null) =>
+    Ref.getAndSet(activeSubscription, next).pipe(
+      Effect.flatMap((previous) =>
+        previous?.verification === undefined || previous.verification === next?.verification
+          ? Effect.void
+          : Deferred.succeed(previous.verification, { kind: "rejected" }).pipe(Effect.asVoid),
+      ),
+    );
   // The server snapshot the in-memory rows descend from, directly or through the cache.
   // Only a server snapshot renews it; `snapshot-required` drops it.
   const origin = yield* Ref.make(cachedOrigin);
@@ -528,8 +536,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       pending?.verification !== undefined &&
       entries.some(([session]) => session === pending.session)
     ) {
-      const outcome = yield* Deferred.await(pending.verification);
-      if (outcome.kind !== "matched") return;
+      yield* Deferred.await(pending.verification);
     }
     yield* snapshotWriteLock.withPermit(
       Effect.gen(function* () {
@@ -701,7 +708,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return [null, null] as const;
         }
         // Items a closed session still has in flight must not land on the rows this loads.
-        yield* Ref.set(activeSubscription, null);
+        yield* replaceActiveSubscription(null);
         const session = yield* Ref.make(claim);
         const fiber = yield* loadOverHttp(prepared, identity, Ref.get(session)).pipe(
           Effect.forkIn(stateScope),
@@ -764,6 +771,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     subscribeDynamicWithSession(
       ORCHESTRATION_V2_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
+        const previousSubscription = yield* Ref.get(activeSubscription);
+        if (
+          previousSubscription !== null &&
+          previousSubscription.session !== session &&
+          previousSubscription.verification !== undefined
+        ) {
+          yield* Deferred.succeed(previousSubscription.verification, { kind: "rejected" });
+        }
         const currentPrepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
         const descriptorIdentity = descriptorShellIdentity(currentPrepared?.descriptor);
         let identity: ShellOriginIdentity | null;
@@ -782,8 +797,22 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           identity = descriptorIdentity;
           verification = yield* Deferred.make<OpeningVerification>();
           const currentVerification = verification;
+          const openingSessionRef = supervisor.openingSession;
+          const sessionSuperseded = SubscriptionRef.changes(openingSessionRef).pipe(
+            Stream.filter((opening) => Option.getOrNull(opening) !== session),
+            Stream.filterEffect(() =>
+              SubscriptionRef.get(supervisor.session).pipe(
+                Effect.map((active) => Option.getOrNull(active) !== session),
+              ),
+            ),
+            Stream.runHead,
+            Effect.andThen(Effect.fail(undefined)),
+          );
           // Verify live config identity and flags in parallel; applyItems buffers until settled.
-          yield* session.initialConfig.pipe(
+          yield* Effect.raceFirst(
+            session.initialConfig,
+            Effect.raceFirst(session.closed, sessionSuperseded),
+          ).pipe(
             Effect.matchEffect({
               onFailure: () =>
                 Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(Effect.asVoid),
@@ -820,6 +849,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 );
               },
             }),
+            Effect.ensuring(
+              Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(Effect.asVoid),
+            ),
             Effect.forkIn(stateScope),
           );
         } else {
@@ -859,7 +891,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               ? earlyExit.value
               : ({ kind: "failed" } satisfies HttpShellOutcome)
             : null;
-        yield* Ref.set(activeSubscription, {
+        yield* replaceActiveSubscription({
           session,
           identity,
           ...(verification === undefined ? {} : { verification }),
