@@ -3129,21 +3129,37 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             // team MCP policy on every run, and the retry must offer the definitions the check saw.
             const workspaceMcpServers = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
             const sessionMcpServers = cursorMcpServers(mcpSession);
-            const rejected = yield* Ref.get(blockedMcpServers);
+            const configuredServers: Record<string, McpServerConfig> = {
+              ...workspaceMcpServers,
+              ...sessionMcpServers,
+            };
+            const isBuiltIn = (name: string) =>
+              sessionMcpServers !== undefined && name === T3_MCP_SERVER;
+            const rejected = yield* Ref.updateAndGet(blockedMcpServers, (previous) =>
+              previous.definitions.size === 0
+                ? previous
+                : {
+                    builtIn: previous.builtIn,
+                    definitions: new Map(
+                      [...previous.definitions].filter(
+                        ([name, config]) =>
+                          isBuiltIn(name) ||
+                          !Object.hasOwn(configuredServers, name) ||
+                          Equal.equals(config, configuredServers[name]),
+                      ),
+                    ),
+                  },
+            );
             const offerMcpServers = (blockedNow: ReadonlyArray<string>) => {
               const hasT3Mcp =
                 sessionMcpServers !== undefined &&
                 !rejected.builtIn &&
                 !blockedNow.includes(T3_MCP_SERVER);
               const servers = Object.fromEntries(
-                Object.entries<McpServerConfig>({
-                  ...workspaceMcpServers,
-                  ...sessionMcpServers,
-                }).filter(([name, config]) =>
-                  sessionMcpServers !== undefined && name === T3_MCP_SERVER
+                Object.entries(configuredServers).filter(([name]) =>
+                  isBuiltIn(name)
                     ? hasT3Mcp
-                    : !blockedNow.includes(name) &&
-                      !Equal.equals(rejected.definitions.get(name), config),
+                    : !blockedNow.includes(name) && !rejected.definitions.has(name),
                 ),
               );
               return { hasT3Mcp, servers };

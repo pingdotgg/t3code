@@ -28,8 +28,8 @@ const ENDPOINT = "http://127.0.0.1:43123/mcp";
 
 /**
  * A Cursor session whose team MCP policy rejects T3 Code's built-in server (when `blockBuiltIn`)
- * and any project server whose command ends in `blocked-docs`. Like the SDK, a rejected run names
- * every blocked server at once. `turn` returns the servers the started run got and the notices.
+ * and any project server whose command ends in `blocked-docs` until `allowDocs` changes the policy.
+ * Like the SDK, a rejected run names every blocked server at once.
  */
 const policyHarness = Effect.fnUntraced(function* (options: {
   readonly blockBuiltIn: boolean;
@@ -73,6 +73,7 @@ const policyHarness = Effect.fnUntraced(function* (options: {
     readonly servers: Record<string, unknown>;
     readonly message: string;
   }> = [];
+  let blockDocs = true;
   const adapter = yield* makeCursorAdapterV2({ instanceId, environment: {} }).pipe(
     Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
       assertComplete: Effect.void,
@@ -86,7 +87,7 @@ const policyHarness = Effect.fnUntraced(function* (options: {
               const servers = input.options?.mcpServers ?? {};
               const blocked = Object.entries(servers).flatMap(([name, server]) =>
                 ("url" in server && server.url === ENDPOINT && options.blockBuiltIn) ||
-                ("command" in server && server.command.endsWith("/blocked-docs"))
+                (blockDocs && "command" in server && server.command.endsWith("/blocked-docs"))
                   ? [{ name, reason: "teamPolicy" }]
                   : [],
               );
@@ -201,7 +202,17 @@ const policyHarness = Effect.fnUntraced(function* (options: {
       ),
     };
   });
-  return { workspace, connectT3, disconnectT3: sessions.clear(threadId), setProjectServers, turn };
+  const allowDocs = Effect.sync(() => {
+    blockDocs = false;
+  });
+  return {
+    workspace,
+    connectT3,
+    disconnectT3: sessions.clear(threadId),
+    setProjectServers,
+    allowDocs,
+    turn,
+  };
 });
 
 const policyLayer = Layer.mergeAll(
@@ -234,7 +245,7 @@ describe("Cursor team MCP policy", () => {
     }).pipe(Effect.scoped, Effect.provide(policyLayer)),
   );
 
-  it.effect("checks a project MCP server again once its command changes", () =>
+  it.effect("checks a project MCP server again after editing and restoring its command", () =>
     Effect.gen(function* () {
       const cursor = yield* policyHarness({ blockBuiltIn: false });
       yield* cursor.connectT3("Bearer token");
@@ -256,6 +267,13 @@ describe("Cursor team MCP policy", () => {
       assert.deepEqual(corrected.servers, ["docs", "t3-code"]);
       assert.equal(corrected.command("docs"), `${cursor.workspace}/allowed-docs`);
       assert.deepEqual(corrected.notices, []);
+
+      yield* cursor.allowDocs;
+      yield* cursor.setProjectServers({ docs: { command: "${workspaceFolder}/blocked-docs" } });
+      const restored = yield* cursor.turn();
+      assert.deepEqual(restored.servers, ["docs", "t3-code"]);
+      assert.equal(restored.command("docs"), `${cursor.workspace}/blocked-docs`);
+      assert.deepEqual(restored.notices, []);
     }).pipe(Effect.scoped, Effect.provide(policyLayer)),
   );
 
