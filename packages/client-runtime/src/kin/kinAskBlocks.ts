@@ -26,8 +26,7 @@ export interface KinAskViewer {
 }
 
 /**
- * Whom the card asks: named people, or anyone at the owner level when the tap comes. Today's
- * cards say only `awaiting`, so `owner_level` waits on the host to say so (`kinAskAddressee`).
+ * Whom the card asks: named people, or anyone at the owner level when the tap comes.
  */
 export type KinAskAddressee =
   | { readonly kind: "person"; readonly personIds: ReadonlyArray<KinPersonId> }
@@ -113,11 +112,15 @@ export interface KinAskCard {
   readonly closed: boolean;
 }
 
-/** Whom a card asks, from what today's host sends. */
-const kinAskAddressee = (widget: Pick<KinWidget, "awaiting">): KinAskAddressee => ({
-  kind: "person",
-  personIds: widget.awaiting,
-});
+/** Whom a card asks: the host's `addressedTo`, else (an older card) whom it awaits. */
+const kinAskAddressee = (
+  state: Pick<KinChoiceCardState, "addressedTo">,
+  widget: Pick<KinWidget, "awaiting">,
+): KinAskAddressee => {
+  const to = state.addressedTo;
+  if (to === undefined) return { kind: "person", personIds: widget.awaiting };
+  return to.kind === "owner_level" ? to : { kind: "person", personIds: [to.personId] };
+};
 
 // Decoded, an unknown block has only `type` and `fallback`, so a field tells the known ones apart.
 const showView = (block: KinAskBlock): KinAskShowView => {
@@ -219,7 +222,7 @@ export function kinAskWidgetView(widget: KinWidget, viewer: KinAskViewer): KinAs
   return state === null
     ? null
     : kinAskView(state, viewer, {
-        addressedTo: kinAskAddressee(widget),
+        addressedTo: kinAskAddressee(state, widget),
         closed: widget.closedAt !== null,
       });
 }
@@ -287,7 +290,13 @@ export function kinAskInPlace(
   viewer: Pick<KinAskViewer, "personId">,
 ): KinAskInPlace {
   const ref = message.askRef;
-  if (ref === undefined || viewer.personId === null || ref.personId !== viewer.personId) {
+  // An owner-level ask is read from Waiting on you; its `personId` is only the card's home.
+  if (
+    ref === undefined ||
+    "ownerLevel" in ref ||
+    viewer.personId === null ||
+    ref.personId !== viewer.personId
+  ) {
     return { kind: "line" };
   }
   return { kind: "card", askId: ref.askId };
@@ -297,6 +306,17 @@ export type KinAsksGetResult = typeof KinAsksGetRpc.successSchema.Type;
 export type KinAskInPlaceCard =
   | { readonly kind: "line" }
   | { readonly kind: "card"; readonly ask: KinAsksGetResult };
+
+/** One in-place read: the card, or a line for an ask the host won't give this reader. */
+export const readKinAskInPlace = <E, R>(read: Effect.Effect<KinAsksGetResult, E, R>) =>
+  read.pipe(
+    Effect.map((ask): KinAskInPlaceCard => ({ kind: "card", ask })),
+    Effect.catchIf(
+      (cause) =>
+        isKinChatError(cause) && (cause.reason === "not_found" || cause.reason === "not_allowed"),
+      () => Effect.succeed<KinAskInPlaceCard>({ kind: "line" }),
+    ),
+  );
 
 /**
  * The in-place cards read so far, by ask id: each read when its line is drawn, then kept. A newer
@@ -313,15 +333,7 @@ export function makeKinAskCards<E, R>(
       Effect.suspend(() => {
         const known = cards.get(askId);
         if (known !== undefined) return Effect.succeed(known);
-        return read(askId).pipe(
-          Effect.map((ask): KinAskInPlaceCard => ({ kind: "card", ask })),
-          // The host is the authority: an ask it won't give this reader stays a line.
-          Effect.catchIf(
-            (cause) =>
-              isKinChatError(cause) &&
-              (cause.reason === "not_found" || cause.reason === "not_allowed"),
-            () => Effect.succeed<KinAskInPlaceCard>({ kind: "line" }),
-          ),
+        return readKinAskInPlace(read(askId)).pipe(
           Effect.tap((card) => Effect.sync(() => cards.set(askId, card))),
         );
       }),

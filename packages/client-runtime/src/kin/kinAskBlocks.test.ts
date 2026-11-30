@@ -223,6 +223,9 @@ describe("an ask line in a group chat", () => {
         expect(kinAskInPlace(line, arjun)).toEqual({ kind: "line" });
         expect(kinAskInPlace({}, zoya)).toEqual({ kind: "line" });
         expect(kinAskInPlace(line, zoya)).toEqual({ kind: "card", askId: "ask-14" });
+        // An owner-level ask's personId is its home, not a reader: it is read from Waiting on you.
+        const owners = { askRef: { ...line.askRef, ownerLevel: true } } as typeof line;
+        expect(kinAskInPlace(owners, zoya)).toEqual({ kind: "line" });
 
         const reads: Array<string> = [];
         let revision = 1;
@@ -255,6 +258,16 @@ describe("an ask line in a group chat", () => {
         expect(down.peek("ask-14")).toBeUndefined();
 
         expect(kinAskWidgetView(widget(1), zoya)?.kind).toBe("blocks");
+        // The host's addressee wins over whom the card awaits.
+        const toOwnerLevel = {
+          ...widget(1),
+          state: card(payment, { addressedTo: { kind: "owner_level" } }),
+        } as KinWidget;
+        expect(kinAskWidgetView(toOwnerLevel, meera)).toMatchObject({
+          addressedTo: { kind: "owner_level" },
+          mayTap: true,
+        });
+        expect(kinAskWidgetView(toOwnerLevel, zoya)?.mayTap).toBe(false);
       }),
   );
 });

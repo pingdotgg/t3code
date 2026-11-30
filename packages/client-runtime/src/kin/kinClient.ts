@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type KinBillsListInput,
   type KinChatHistoryInput,
+  type KinAskId,
   type KinChatId,
   type KinDesktopNotice,
   type KinDesktopNoticesInput,
@@ -88,6 +89,7 @@ import {
   refreshKinAccessMe,
   retryKinAccess,
 } from "./kinAccess.ts";
+import { readKinAskInPlace } from "./kinAskBlocks.ts";
 import { previousKinDay } from "./kinCacheDaily.ts";
 import { KIN_DOCS_LABEL, kinDocsLiveStream } from "./kinDocsStream.ts";
 import { KIN_LIST_ACCEPT } from "./kinLists.ts";
@@ -290,6 +292,11 @@ export function makeKinClient<R, ER>(
     tag: KIN_PEOPLE_WS_METHODS.peopleProfiles,
   });
   const readProfiles = kinGuardedRead(profilesRead);
+  const asksGet = createKinRpcCommand(runtime, {
+    label: "kin:asks:get",
+    tag: KIN_CHAT_WS_METHODS.asksGet,
+  });
+  const readAsk = kinGuardedRead(asksGet);
   const tasksKeysRead = createKinRpcCommand(runtime, {
     label: "kin:tasks-keys:read",
     tag: "kin.tasksKeys.list",
@@ -1287,6 +1294,17 @@ export function makeKinClient<R, ER>(
     markRead: createKinRpcCommand(runtime, {
       label: "kin:mark-read",
       tag: KIN_CHAT_WS_METHODS.messagesMarkRead,
+    }),
+    asksGet,
+    /**
+     * A private ask drawn in place of its group line, read by id for the asked person once per
+     * mounted line; an ask the host won't give this reader is a line.
+     */
+    askCard: createKinQueryAtomFamily(runtime, {
+      label: "kin:ask-card",
+      execute: Effect.fn("KinClient.askCard")(function* (input: { readonly askId: KinAskId }) {
+        return yield* readKinAskInPlace(readAsk(input));
+      }),
     }),
     widgetAction: createKinRpcCommand(runtime, {
       label: "kin:widget-action",
