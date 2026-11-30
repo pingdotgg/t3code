@@ -225,6 +225,13 @@ import {
   FloatingWorkingControl,
 } from "../threads/floating-working-control";
 import { KinWorkingSheet, useKinWorkingStop } from "./components/KinWorkingSheet";
+import { KinWaitingSheet } from "./components/KinWaitingSheet";
+import { kinWaiting } from "./state/kinWaiting";
+import { kinWaitingChat, type KinWaitingChat } from "@t3tools/client-runtime/kin/kinWaiting";
+import {
+  useKinWaiting,
+  type KinWaitingSendResult,
+} from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
 import { KinChatPinsStrip, useKinChatPins } from "./components/KinChatPins";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { runKinCommand } from "@t3tools/client-runtime/kin/kinRunCommand";
@@ -485,6 +492,7 @@ function KinLiveChat(props: {
                 })
         }
         direct={summary?.kind === "direct"}
+        waitingChat={kinWaitingChat(summary)}
         ownsLead={ownedAgentId !== null}
         lead={
           environmentId === null || summary === undefined
@@ -751,6 +759,8 @@ function KinChatPage(props: {
   /** The chat's members from the inbox, for reactions; empty until it loads. */
   readonly members?: ReadonlyArray<KinChatMember>;
   readonly direct?: boolean;
+  /** A direct chat's agent, which messages can wait on; null until the chat is known. */
+  readonly waitingChat?: KinWaitingChat;
   /** The viewer owns this direct chat's lead, so a first run shows the intro. */
   readonly ownsLead?: boolean;
   /** This direct chat's lead, for its details and the owner's intro; null otherwise. */
@@ -864,6 +874,7 @@ function KinChatPage(props: {
             stopLead={props.stopLead ?? null}
             members={props.members ?? []}
             direct={props.direct ?? false}
+            waitingChat={props.waitingChat ?? null}
             ownsLead={props.ownsLead ?? false}
             about={props.about ?? null}
             readOnly={props.readOnly ?? null}
@@ -1043,6 +1054,7 @@ function KinChatFeed(props: {
   readonly stopLead: StopLead | null;
   readonly members: ReadonlyArray<KinChatMember>;
   readonly direct: boolean;
+  readonly waitingChat: KinWaitingChat;
   readonly ownsLead: boolean;
   readonly about: string | null;
   readonly readOnly: string | null;
@@ -1210,12 +1222,32 @@ function KinChatFeed(props: {
   const [sentAt, setSentAt] = useState<number | null>(null);
   const markSent = () => setSentAt(kinNowMs());
   const { stopLead } = props;
+  const waiting = useKinWaiting(kinWaiting, {
+    key:
+      props.viewer.personId === null
+        ? null
+        : {
+            environmentId: props.environmentId,
+            personId: props.viewer.personId,
+            chatId: props.chatId,
+          },
+    chat: props.waitingChat,
+    live: props.connected && props.chat.live,
+    presence: props.presence,
+    messages: props.chat.value.messages,
+    send: (body) => sendWaiting(body),
+  });
+  const [waitingOpen, setWaitingOpen] = useState(false);
+  // The sheet opens from the pill and closes with its last row.
+  if (waitingOpen && waiting.rows.length === 0) setWaitingOpen(false);
   const setStopState = (wakeupId: string, state: KinStopState) =>
     setStops((current) => new Map(current).set(wakeupId, state));
   const onStop =
     stopLead === null
       ? null
       : (wakeupId: string) => {
+          // What waits behind it is held before the Stop goes anywhere.
+          waiting.stopped(wakeupId);
           if (stops.get(wakeupId) === "stopping") return;
           setStopState(wakeupId, "stopping");
           // Stopping holds until the wake-up's presence clears.
@@ -1456,7 +1488,7 @@ function KinChatFeed(props: {
         })
       : [];
   const workingLabel = kinWorkingPillLabel(workingItems);
-  const workingStop = useKinWorkingStop(props.environmentId, props.orgId);
+  const workingStop = useKinWorkingStop(props.environmentId, props.orgId, waiting.stopped);
   const pillStop = kinWorkingPillStop(workingItems, props.canInterrupt);
   const [workingOpen, setWorkingOpen] = useState(false);
   // The sheet opens from the pill and closes with it.
@@ -1509,7 +1541,8 @@ function KinChatFeed(props: {
                 },
         };
   const showScrollToEnd = !followsEnd && rows.length > 0;
-  const floatingShown = workingStatus !== null || showScrollToEnd;
+  const pillShown = workingStatus !== null || waiting.rows.length > 0;
+  const floatingShown = pillShown || showScrollToEnd;
 
   const toggleRun = (runId: string) => {
     setExpandedRuns((current) => {
@@ -1522,6 +1555,21 @@ function KinChatFeed(props: {
   const onLinkPress = (href: string) => {
     const url = kinLinkToOpen(href);
     if (url !== null) void openLink(url);
+  };
+
+  // A waiting message goes as an ordinary message, through the outbox like Send.
+  const sendWaiting = async (body: string): Promise<KinWaitingSendResult> => {
+    const queued = await kinOutbox.enqueue({
+      environmentId: props.environmentId,
+      chatId: props.chatId,
+      body,
+      mentions: kinMentionsIn(body, props.mentionable ?? []),
+    });
+    if (queued._tag !== "queued") return queued._tag;
+    markSent();
+    jumpToEnd();
+    void deliverKinOutbox();
+    return "queued";
   };
 
   const sendingSample = useRef(false);
@@ -1768,6 +1816,7 @@ function KinChatFeed(props: {
         editorRef={editorRef}
         ref={composerRef}
         mentionable={props.mentionable}
+        waiting={waiting.offered ? waiting : null}
         stop={
           // Offline a Stop can't reach the host, and the working state may be stale.
           onStop === null || !props.connected
@@ -1998,7 +2047,7 @@ function KinChatFeed(props: {
           // The pill floats over the feed's end: the line keeps clear of it while it shows.
           <View
             style={{
-              paddingBottom: workingStatus === null ? 0 : FLOATING_WORKING_CONTROL_COVERAGE,
+              paddingBottom: pillShown ? FLOATING_WORKING_CONTROL_COVERAGE : 0,
             }}
           >
             <KinPresenceLines
@@ -2030,8 +2079,9 @@ function KinChatFeed(props: {
             onScrollToEnd={jumpToEnd}
             agents={null}
             onOpenAgents={openWorking}
-            queuedCount={0}
-            onOpenQueue={openWorking}
+            queuedCount={waiting.rows.length}
+            queueLabel={waiting.count}
+            onOpenQueue={() => setWaitingOpen(true)}
           />
           {unseen > 0 ? (
             // Out of the overlay's measured height, so the pill never moves the feed.
@@ -2071,6 +2121,16 @@ function KinChatFeed(props: {
           stop={workingStop}
           onOpen={openWorkingItem}
           onClose={() => setWorkingOpen(false)}
+        />
+      ) : null}
+      {waitingOpen ? (
+        <KinWaitingSheet
+          waiting={waiting}
+          onEdit={(body) => {
+            setWaitingOpen(false);
+            composerRef.current?.fill(body);
+          }}
+          onClose={() => setWaitingOpen(false)}
         />
       ) : null}
       {actionsMessage === null ? null : (
