@@ -153,8 +153,9 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
       : stopping.pipe(Effect.orElseSucceed(() => "failed" as const));
     const late = `it was not done after ${Duration.format(limit)}`;
     if (stop === "ended") {
-      // Allow a final read of an answer that raced the stop, but bound the read because it
-      // can follow a restart continuation that is still running.
+      // The turn ended before it could be stopped, maybe long ago, as a run that resumes late
+      // finds it. What it left is the answer when it is one, read in bounded time: the read can
+      // follow a restart continuation that is still running.
       const read = yield* resultOf(undefined).pipe(Effect.timeoutOption("5 seconds"));
       if (Option.isSome(read)) {
         const ended = read.value;
