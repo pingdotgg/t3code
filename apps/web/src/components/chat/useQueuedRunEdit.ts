@@ -33,6 +33,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useEffect, type RefObject } from "react";
 import {
@@ -550,9 +551,7 @@ export function useQueuedRunEdit(input: {
     const removed = result._tag === "Success";
     const rejected =
       result._tag === "Failure" &&
-      Cause.findErrorOption(result.cause).pipe(
-        (error) => error._tag === "Some" && isDispatchRejection(error.value),
-      );
+      Option.exists(Cause.findErrorOption(result.cause), isDispatchRejection);
     if (rejected) {
       activeStashMoves.delete(editKey);
       if (move) discardQueuedMove(move.id);
