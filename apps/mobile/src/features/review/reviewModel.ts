@@ -45,6 +45,21 @@ export interface ReviewSectionItem {
   readonly unlistedRepositories?: ReadonlyArray<string>;
 }
 
+export function reviewRepositoryDiscoveryVisibility(
+  selected: Pick<ReviewSectionItem, "id" | "kind"> | null,
+  savedSectionId: string | null,
+  repositoryUnresolved: boolean,
+) {
+  // An unresolved repository can leave a turn selected as a fallback.
+  const showRecovery =
+    repositoryUnresolved && !(selected?.kind === "turn" && selected.id === savedSectionId);
+  return {
+    showRecovery,
+    showError:
+      showRecovery || selected?.kind === "working-tree" || selected?.kind === "branch-range",
+  };
+}
+
 export interface ReviewRenderableHunkRow {
   readonly kind: "hunk";
   readonly id: string;

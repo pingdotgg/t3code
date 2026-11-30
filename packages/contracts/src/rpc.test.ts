@@ -1,12 +1,60 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Exit from "effect/Exit";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { ReviewDiffPreviewResult, ReviewRepositoriesResult } from "./review.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
+const decodeReviewRepositories = Schema.decodeUnknownSync(ReviewRepositoriesResult);
+const decodeReviewDiffPreview = Schema.decodeUnknownSync(ReviewDiffPreviewResult);
+
 describe("WebSocket RPC contracts", () => {
+  it("preserves a discovered repository path across review requests and responses", () => {
+    const cwd = "/work/packages/auth ";
+    const path = "packages/auth ";
+    const discovered = decodeReviewRepositories({
+      repositories: [{ cwd, path, name: "auth ", branch: "main" }],
+      truncated: false,
+    });
+    const repository = discovered.repositories[0]!;
+    expect(repository).toMatchObject({ cwd, path });
+
+    for (const [method, fields] of [
+      [WS_METHODS.reviewGetRepositories, {}],
+      [WS_METHODS.reviewGetBranchCommits, { requireRepositoryRoot: true }],
+      [WS_METHODS.reviewGetDiffPreview, { requireRepositoryRoot: true }],
+      [
+        WS_METHODS.reviewGetDiffFileContents,
+        {
+          requireRepositoryRoot: true,
+          sourceKind: "working-tree",
+          changeType: "change",
+          baseRef: "HEAD",
+          headRef: null,
+          oldPath: "README.md",
+          newPath: "README.md",
+        },
+      ],
+    ] as const) {
+      const rpc = WsRpcGroup.requests.get(method);
+      if (rpc === undefined) throw new Error(`Missing RPC ${method}`);
+      const decode = Schema.decodeUnknownExit(rpc.payloadSchema);
+      const valid = decode({ cwd: repository.cwd, ...fields });
+      expect(Exit.isSuccess(valid) && valid.value).toMatchObject({ cwd });
+      expect(Exit.isFailure(decode({ cwd: "", ...fields }))).toBe(true);
+    }
+
+    expect(
+      decodeReviewDiffPreview({
+        cwd: repository.cwd,
+        generatedAt: DateTime.makeUnsafe("2026-12-01T00:00:00.000Z"),
+        sources: [],
+      }).cwd,
+    ).toBe(cwd);
+  });
   it("only accepts asset and upload URLs on their own server routes", () => {
     const decodeAsset = Schema.decodeUnknownExit(AssetCreateUrlResult);
     const decodeUpload = Schema.decodeUnknownExit(AttachmentCreateUploadUrlResult);

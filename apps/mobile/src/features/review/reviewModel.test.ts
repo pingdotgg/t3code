@@ -8,6 +8,7 @@ import {
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
   resolveReviewSelectedSectionId,
+  reviewRepositoryDiscoveryVisibility,
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -22,6 +23,20 @@ function makeSection(id: string): ReviewSectionItem {
     isLoading: false,
   };
 }
+
+it.each([
+  ["git:branch-range", null, false, { showRecovery: false, showError: true }],
+  ["turn:2", "turn:2", true, { showRecovery: false, showError: false }],
+  ["turn:2", null, true, { showRecovery: true, showError: true }],
+  [null, null, false, { showRecovery: false, showError: false }],
+] as const)(
+  "chooses the repository discovery notice for section %s",
+  (id, saved, unresolved, expected) => {
+    expect(
+      reviewRepositoryDiscoveryVisibility(id ? makeSection(id) : null, saved, unresolved),
+    ).toEqual(expected);
+  },
+);
 
 describe("resolveReviewSelectedSectionId", () => {
   const turn = makeSection("turn:2");

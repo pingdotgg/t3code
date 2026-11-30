@@ -392,10 +392,10 @@ export default function DiffPanel({
     (!readsProjectFolders || projectFoldersQuery.data !== null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears a persisted checkout and refs after discovery confirms it is gone
   useEffect(() => {
-    if (repositoryMissing && panelThreadRef) {
-      useDiffPanelStore.getState().clearRepository(panelThreadRef);
+    if (repositoryMissing && panelThreadRef && requestedRepositoryCwd !== undefined) {
+      useDiffPanelStore.getState().clearRepository(panelThreadRef, requestedRepositoryCwd);
     }
-  }, [repositoryMissing, panelThreadRef]);
+  }, [repositoryMissing, panelThreadRef, requestedRepositoryCwd]);
 
   const repositoryUnresolved = repositoryUnavailable && !repositoryMissing;
   const repositoryPending =

@@ -41,7 +41,7 @@ interface DiffPanelStoreState {
   branchBaseRefByThreadKey: Record<string, string | null>;
   repositoryCwdByThreadKey: Record<string, string>;
   selectRepository: (ref: ScopedThreadRef, cwd: string) => void;
-  clearRepository: (ref: ScopedThreadRef) => void;
+  clearRepository: (ref: ScopedThreadRef, expectedCwd?: string) => void;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
   selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
   selectToolCall: (ref: ScopedThreadRef, target: ToolCallDiffTarget) => void;
@@ -88,9 +88,11 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             branchBaseRefByThreadKey: { ...state.branchBaseRefByThreadKey, [key]: null },
           };
         }),
-      clearRepository: (ref) =>
+      clearRepository: (ref, expectedCwd) =>
         set((state) => {
           const key = scopedThreadKey(ref);
+          if (expectedCwd !== undefined && state.repositoryCwdByThreadKey[key] !== expectedCwd)
+            return state;
           const { [key]: _removedRepository, ...repositoryCwdByThreadKey } =
             state.repositoryCwdByThreadKey;
           const previous = state.byThreadKey[key];

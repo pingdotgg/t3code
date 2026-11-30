@@ -3,12 +3,12 @@ import { GitRefName, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { GitCommandError } from "./git.ts";
 import { VcsError } from "./vcs.ts";
 
-export const ReviewRepositoriesInput = Schema.Struct({ cwd: TrimmedNonEmptyString });
+export const ReviewRepositoriesInput = Schema.Struct({ cwd: Schema.NonEmptyString });
 export type ReviewRepositoriesInput = typeof ReviewRepositoriesInput.Type;
 export const ReviewRepositoriesResult = Schema.Struct({
   repositories: Schema.Array(
     Schema.Struct({
-      cwd: TrimmedNonEmptyString,
+      cwd: Schema.NonEmptyString,
       path: Schema.String,
       name: Schema.NonEmptyString,
       branch: Schema.NullOr(TrimmedNonEmptyString),
@@ -32,7 +32,7 @@ export const ReviewDiffChangeType = Schema.Literals([
 export type ReviewDiffChangeType = typeof ReviewDiffChangeType.Type;
 
 export const ReviewDiffPreviewInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: Schema.NonEmptyString,
   requireRepositoryRoot: Schema.optionalKey(Schema.Boolean),
   baseRef: Schema.optional(GitRefName),
   // A branch-range file read reuses its preview's merge base instead of resolving it again.
@@ -57,7 +57,7 @@ export const ReviewDiffPreviewInput = Schema.Struct({
 export type ReviewDiffPreviewInput = typeof ReviewDiffPreviewInput.Type;
 
 export const ReviewBranchCommitsInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: Schema.NonEmptyString,
   requireRepositoryRoot: Schema.optionalKey(Schema.Boolean),
   baseRef: Schema.optional(GitRefName),
 });
@@ -110,7 +110,7 @@ export const ReviewDiffPreviewSource = Schema.Struct({
 export type ReviewDiffPreviewSource = typeof ReviewDiffPreviewSource.Type;
 
 export const ReviewDiffFileContentsInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: Schema.NonEmptyString,
   requireRepositoryRoot: Schema.optionalKey(Schema.Boolean),
   sourceKind: ReviewDiffPreviewSourceKind,
   changeType: ReviewDiffChangeType,
@@ -128,7 +128,7 @@ export const ReviewDiffFileContentsResult = Schema.Struct({
 export type ReviewDiffFileContentsResult = typeof ReviewDiffFileContentsResult.Type;
 
 export const ReviewDiffPreviewResult = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: Schema.NonEmptyString,
   generatedAt: Schema.DateTimeUtc,
   sources: Schema.Array(ReviewDiffPreviewSource),
   incomplete: Schema.optionalKey(Schema.Boolean),

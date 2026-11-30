@@ -38,6 +38,7 @@ import {
   type ReviewDiffChangeType,
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewInput,
+  type ReviewDiffPreviewResult,
   type ReviewDiffFileStat,
   type ReviewDiffPreviewSource,
   trimAsciiWhitespace,
@@ -5401,6 +5402,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     };
     const repositories: Array<ReviewRepositoriesResult["repositories"][number]> = [];
+    const incompleteDiscovery = (candidate: string, error: GitCommandError) =>
+      Effect.logWarning("Could not complete review repository discovery.", {
+        cwd: candidate,
+        detail: error.detail,
+      });
     const seen = new Set<string>();
     let pending = [canonicalRoot];
     let truncated = false;
@@ -5428,128 +5434,154 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 .pipe(Effect.orElseSucceed(() => false)))
             )
               return null;
-            const resolve = resolveRepositoryPathsUncached(real);
-            const repo = yield* real === canonicalRoot
-              ? resolve
-              : resolve.pipe(Effect.orElseSucceed(() => null));
+            const repo = yield* resolveRepositoryPathsUncached(real);
             if (!repo?.worktreeRoot) return null;
             const actualRoot = yield* fileSystem
               .realPath(repo.worktreeRoot)
               .pipe(Effect.orElseSucceed(() => null));
             // Git otherwise walks out of an uninitialized module into its parent repository.
             if (actualRoot !== real) return null;
-            const hasManifest = yield* fileSystem
-              .exists(path.join(real, ".gitmodules"))
-              .pipe(Effect.orElseSucceed(() => false));
-            // A deleted manifest is authoritative. Only a skip-worktree entry means Git hid it.
-            const sparseManifest =
-              !hasManifest &&
-              (yield* runGitStdout("GitVcsDriver.review.repositories.sparse", real, [
-                "ls-files",
-                "-t",
-                "--",
-                ".gitmodules",
-              ])).startsWith("S ");
-            const manifest =
-              hasManifest || sparseManifest
-                ? yield* executeGit(
-                    "GitVcsDriver.review.repositories",
-                    real,
-                    [
-                      "config",
-                      "-z",
-                      ...(sparseManifest ? ["--blob", ":.gitmodules"] : ["--file=.gitmodules"]),
-                      "--get-regexp",
-                      "^submodule\\..*\\.path$",
-                    ],
-                    { allowNonZeroExit: true, maxOutputBytes: 1024 * 1024 },
-                  )
-                : null;
-            if (
-              manifest !== null &&
-              manifest.exitCode !== 0 &&
-              (manifest.exitCode !== 1 || manifest.stderr.trim() !== "")
-            ) {
-              return yield* new GitCommandError({
-                operation: "GitVcsDriver.review.repositories",
-                command: "git config",
-                cwd: real,
-                detail: "Could not read submodule paths from .gitmodules.",
-                exitCode: manifest.exitCode,
-              });
-            }
-            const declaredPaths =
-              manifest?.exitCode === 0
-                ? splitNullSeparatedGitStdoutPaths(manifest).flatMap((record) => {
-                    const separator = record.indexOf("\n");
-                    if (separator < 0) return [];
-                    const relative = record.slice(separator + 1);
-                    if (!relative || path.isAbsolute(relative)) return [];
-                    const child = path.resolve(real, relative);
-                    const local = path.relative(real, child);
-                    return local &&
-                      local !== ".." &&
-                      !local.startsWith(`..${path.sep}`) &&
-                      withinRoot(child)
-                      ? [local.split(path.sep).join("/")]
-                      : [];
-                  })
-                : [];
-            const children: string[] = [];
-            const batch: string[] = [];
-            let batchSize = 0;
-            const readGitlinks = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
-              const result = yield* executeGit(
-                "GitVcsDriver.review.repositories.index",
-                real,
-                ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...paths],
-                { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, appendTruncationMarker: true },
-              );
-              const requested = new Set(paths);
-              for (const entry of splitNullSeparatedGitStdoutPaths(result)) {
-                const separator = entry.indexOf("\t");
-                if (separator === -1 || !/^160000 [a-f0-9]+ 0$/.test(entry.slice(0, separator)))
-                  continue;
-                const indexedPath = entry.slice(separator + 1);
-                if (requested.has(indexedPath)) children.push(path.join(real, indexedPath));
-              }
-              return result.stdoutTruncated;
-            });
-            let indexTruncated = false;
-            // Keep the argument list below Windows' command-line limit.
-            for (const local of new Set(declaredPaths)) {
-              const argSize = local.length * 2 + 3;
-              if (batch.length > 0 && batchSize + argSize > 16_000) {
-                indexTruncated = (yield* readGitlinks(batch)) || indexTruncated;
-                batch.length = 0;
-                batchSize = 0;
-              }
-              batch.push(local);
-              batchSize += argSize;
-            }
-            if (batch.length > 0) indexTruncated = (yield* readGitlinks(batch)) || indexTruncated;
-            return {
-              repository: {
-                cwd:
-                  real === canonicalRoot
-                    ? input.cwd
-                    : path.resolve(input.cwd, path.relative(canonicalWorkspace, real)),
-                path:
-                  real === canonicalRoot
-                    ? ""
-                    : path.relative(canonicalWorkspace, real).split(path.sep).join("/"),
-                name: path.basename(real) || "Repository",
-                branch: yield* readCurrentBranch("GitVcsDriver.review.repositories.branch", real),
-              },
-              children,
-              truncated: indexTruncated || (manifest?.stdoutTruncated ?? false),
+            const repository = {
+              cwd:
+                real === canonicalRoot
+                  ? input.cwd
+                  : path.resolve(input.cwd, path.relative(canonicalWorkspace, real)),
+              path:
+                real === canonicalRoot
+                  ? ""
+                  : path.relative(canonicalWorkspace, real).split(path.sep).join("/"),
+              name: path.basename(real) || "Repository",
+              branch: yield* readCurrentBranch("GitVcsDriver.review.repositories.branch", real),
             };
-          }),
+            return yield* Effect.gen(function* () {
+              const hasManifest = yield* fileSystem
+                .exists(path.join(real, ".gitmodules"))
+                .pipe(Effect.orElseSucceed(() => false));
+              // A deleted manifest is authoritative. Only a skip-worktree entry means Git hid it.
+              const sparseManifest =
+                !hasManifest &&
+                (yield* runGitStdout("GitVcsDriver.review.repositories.sparse", real, [
+                  "ls-files",
+                  "-t",
+                  "--",
+                  ".gitmodules",
+                ])).startsWith("S ");
+              const manifest =
+                hasManifest || sparseManifest
+                  ? yield* executeGit(
+                      "GitVcsDriver.review.repositories",
+                      real,
+                      [
+                        "config",
+                        "-z",
+                        ...(sparseManifest ? ["--blob", ":.gitmodules"] : ["--file=.gitmodules"]),
+                        "--get-regexp",
+                        "^submodule\\..*\\.path$",
+                      ],
+                      {
+                        allowNonZeroExit: true,
+                        maxOutputBytes: 1024 * 1024,
+                        appendTruncationMarker: true,
+                      },
+                    )
+                  : null;
+              if (
+                manifest !== null &&
+                manifest.exitCode !== 0 &&
+                (manifest.exitCode !== 1 || manifest.stderr.trim() !== "")
+              ) {
+                return yield* new GitCommandError({
+                  operation: "GitVcsDriver.review.repositories",
+                  command: "git config",
+                  cwd: real,
+                  detail: "Could not read submodule paths from .gitmodules.",
+                  exitCode: manifest.exitCode,
+                });
+              }
+              const declaredPaths =
+                manifest?.exitCode === 0
+                  ? splitNullSeparatedGitStdoutPaths(manifest).flatMap((record) => {
+                      const separator = record.indexOf("\n");
+                      if (separator < 0) return [];
+                      const relative = record.slice(separator + 1);
+                      if (!relative || path.isAbsolute(relative)) return [];
+                      const child = path.resolve(real, relative);
+                      const local = path.relative(real, child);
+                      return local &&
+                        local !== ".." &&
+                        !local.startsWith(`..${path.sep}`) &&
+                        withinRoot(child)
+                        ? [local.split(path.sep).join("/")]
+                        : [];
+                    })
+                  : [];
+              const children: string[] = [];
+              const batch: string[] = [];
+              let batchSize = 0;
+              const readGitlinks = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
+                const result = yield* executeGit(
+                  "GitVcsDriver.review.repositories.index",
+                  real,
+                  ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...paths],
+                  {
+                    maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+                    appendTruncationMarker: true,
+                  },
+                );
+                const requested = new Set(paths);
+                for (const entry of splitNullSeparatedGitStdoutPaths(result)) {
+                  const separator = entry.indexOf("\t");
+                  if (
+                    separator === -1 ||
+                    !/^160000 [a-f0-9]+ [0-3]$/.test(entry.slice(0, separator))
+                  )
+                    continue;
+                  const indexedPath = entry.slice(separator + 1);
+                  if (requested.has(indexedPath)) children.push(path.join(real, indexedPath));
+                }
+                return result.stdoutTruncated;
+              });
+              let indexTruncated = false;
+              // Keep the argument list below Windows' command-line limit.
+              for (const local of new Set(declaredPaths)) {
+                const argSize = local.length * 2 + 3;
+                if (batch.length > 0 && batchSize + argSize > 16_000) {
+                  indexTruncated = (yield* readGitlinks(batch)) || indexTruncated;
+                  batch.length = 0;
+                  batchSize = 0;
+                }
+                batch.push(local);
+                batchSize += argSize;
+              }
+              if (batch.length > 0) indexTruncated = (yield* readGitlinks(batch)) || indexTruncated;
+              return {
+                repository,
+                children,
+                truncated: indexTruncated || (manifest?.stdoutTruncated ?? false),
+              };
+            }).pipe(
+              Effect.catch((error) =>
+                real === canonicalRoot
+                  ? Effect.fail(error)
+                  : incompleteDiscovery(real, error).pipe(
+                      Effect.as({ repository, children: [], truncated: true }),
+                    ),
+              ),
+            );
+          }).pipe(
+            Effect.catch((error) =>
+              candidate === canonicalRoot
+                ? Effect.fail(error)
+                : incompleteDiscovery(candidate, error).pipe(
+                    Effect.as({ repository: null, children: [], truncated: true }),
+                  ),
+            ),
+          ),
         { concurrency: 8 },
       );
       for (const item of found) {
         if (!item) continue;
-        repositories.push(item.repository);
+        if (item.repository) repositories.push(item.repository);
         truncated ||= item.truncated;
         pending.push(...new Set(item.children.filter((child) => !seen.has(child))));
       }
@@ -5680,6 +5712,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const dotGit = yield* fileSystem.lstat(path.join(worktreeRoot, ".git"));
       const admin = yield* fileSystem.stat(gitDir);
       const head = yield* fileSystem.readFileString(path.join(gitDir, "HEAD"));
+      const commit = yield* executeGit(
+        "GitVcsDriver.review.checkout.head",
+        cwd,
+        ["rev-parse", "--verify", "--quiet", "HEAD"],
+        { allowNonZeroExit: true, timeoutMs: 5_000 },
+      );
+      if (commit.exitCode !== 0 && (commit.exitCode !== 1 || commit.stderr !== "")) return null;
       const identity = (info: typeof worktree) =>
         [
           String(info.dev),
@@ -5699,6 +5738,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         dotGit.type === "File" ? dotGit.mtime.valueOrUndefined?.getTime() : null,
         identity(admin),
         head,
+        commit.stdout.trim(),
       ].join("\0");
     }).pipe(Effect.orElseSucceed(() => null));
   });
@@ -5722,7 +5762,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const getReviewDiffPreview = Effect.fn("getReviewDiffPreview")(function* (
     input: ReviewDiffPreviewInput,
-  ) {
+  ): Effect.fn.Return<ReviewDiffPreviewResult, GitCommandError> {
     const pathArgs = input.file
       ? [input.file.path, ...(input.file.previousPath ? [input.file.previousPath] : [])].map(
           (path) => `:(top,literal)${path}`,
@@ -5926,13 +5966,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return { ...patch, files: stat.files };
     });
-    const [dirtyTrackedResult, baseResult] = yield* Effect.gen(function* () {
+    const diffs = yield* Effect.gen(function* () {
       const untracked =
         input.trackedOnly || indexed
           ? { env: undefined, omitted: false }
           : yield* prepareUntrackedReviewIndex(cwd, pathArgs, input.file?.path);
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = untracked !== null && !untracked.omitted;
+      if (tracked !== undefined) {
+        const identity = yield* readReviewCheckoutIdentity(input.cwd, cwd, tracked.gitDir);
+        if (identity !== tracked.checkoutIdentity) return null;
+      }
       // With no untracked files to add, the tracked read already is the complete diff.
       if (tracked !== undefined && complete && untracked.env === undefined) {
         return [tracked.dirty, tracked.base] as const;
@@ -5955,6 +5999,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
       return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base)] as const;
     }).pipe(Effect.scoped);
+    // The token was consumed before the scan, so the retry resolves the checkout and comparison fresh.
+    if (diffs === null) return yield* getReviewDiffPreview(input);
+    const [dirtyTrackedResult, baseResult] = diffs;
     let completionToken: string | undefined;
     if (checkout && dirtyTrackedResult.files && baseResult.files) {
       completionToken = yield* random.uuidV4();

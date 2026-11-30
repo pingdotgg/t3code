@@ -56,6 +56,29 @@ describe("diffPanelStore", () => {
     store.removeThread(ref);
     expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBeUndefined();
   });
+
+  it("keeps a newer repository and comparison when stale discovery clears a different one", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const key = scopedThreadKey(ref);
+    const store = useDiffPanelStore.getState();
+    store.selectRepository(ref, "/project/auth");
+    store.selectRepository(ref, "/project/ui");
+    store.selectBranchBaseRef(ref, "ui-base");
+    store.selectCommit(ref, "ui-commit");
+
+    store.clearRepository(ref, "/project/auth");
+    const state = useDiffPanelStore.getState();
+    expect(state.repositoryCwdByThreadKey[key]).toBe("/project/ui");
+    expect(state.branchBaseRefByThreadKey[key]).toBe("ui-base");
+    expect(state.byThreadKey[key]).toEqual({
+      kind: "commit",
+      sha: "ui-commit",
+      baseRef: "ui-base",
+    });
+
+    store.clearRepository(ref, "/project/ui");
+    expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBeUndefined();
+  });
   beforeEach(() => {
     useDiffPanelStore.setState({
       byThreadKey: {},

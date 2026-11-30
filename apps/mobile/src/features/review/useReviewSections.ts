@@ -21,6 +21,7 @@ import {
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
   resolveReviewSelectedSectionId,
+  reviewRepositoryDiscoveryVisibility,
   reviewTurnDiffsBySectionId,
   type ReviewGitSectionKind,
   type ReviewSectionItem,
@@ -193,10 +194,12 @@ export function useReviewSections(input: {
   const selectedSection =
     reviewSections.find((section) => section.id === selectedSectionId) ?? null;
 
-  // With a child unresolved there are no Git sections, so a turn can be selected only as a fallback.
-  const repositoryFailureVisible =
-    repositoryUnresolved &&
-    !(selectedSection?.kind === "turn" && reviewCache.selectedSectionId === selectedSection.id);
+  const { showRecovery: repositoryFailureVisible, showError: repositoryErrorVisible } =
+    reviewRepositoryDiscoveryVisibility(
+      selectedSection,
+      reviewCache.selectedSectionId,
+      repositoryUnresolved,
+    );
   const selectedGitPreview =
     selectedSection?.kind === "working-tree"
       ? workingTreePreview
@@ -246,7 +249,7 @@ export function useReviewSections(input: {
     reviewCwd: selectedSection?.kind === "turn" ? selectedThreadCwd : reviewCwd,
     repositoryPath: selectedSection?.kind === "turn" ? "" : repositoryPath,
     error:
-      (repositoryFailureVisible
+      (repositoryErrorVisible
         ? (repositoriesQuery.error ??
           (repositoryTruncated ? messages(msg("Repository discovery reached its limit.")) : null))
         : null) ??
