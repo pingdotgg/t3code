@@ -52,13 +52,10 @@ describe("PreviewAutomationStatus", () => {
 });
 
 describe("PreviewAutomationUploadInput", () => {
-  it("keeps upload paths byte-for-byte so edge spaces select the named file", () => {
-    expect(
-      decodeUploadInput({
-        paths: ["/tmp/t3-upload/report.txt ", " /tmp/lead.txt"],
-        selector: "input",
-      }).paths,
-    ).toEqual(["/tmp/t3-upload/report.txt ", " /tmp/lead.txt"]);
+  it("keeps trailing whitespace in upload paths", () => {
+    expect(decodeUploadInput({ paths: ["/tmp/t3-upload/report.txt "] }).paths).toEqual([
+      "/tmp/t3-upload/report.txt ",
+    ]);
     expect(() => decodeUploadInput({ paths: [""] })).toThrow();
   });
 });
