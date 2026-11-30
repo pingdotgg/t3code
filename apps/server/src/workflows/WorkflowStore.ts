@@ -71,6 +71,17 @@ export interface RunSummaryRow {
 export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
 }
+const CANCEL_STOP_PASS = "engine/cancel-stop-pass";
+
+interface RunningThread {
+  readonly name: string;
+  readonly turn: {
+    readonly threadId: string;
+    readonly environment?: string;
+    readonly turnId?: string;
+  };
+}
+
 export interface StepRow {
   readonly name: string;
   readonly kind: WorkflowStep["kind"];
@@ -335,9 +346,11 @@ export class WorkflowStore extends Context.Service<
     readonly stepsCancelled: (
       runId: string,
       except: string,
-      stopped: ReadonlyArray<string>,
-      closeUnstarted: boolean,
+      stopped: ReadonlyArray<RunningThread>,
+      closeAgentSteps: boolean,
     ) => Effect.Effect<void>;
+    /** Whether cleanup can start after giving recorded turns a chance to stop. */
+    readonly cancelStopReady: (runId: string) => Effect.Effect<boolean>;
     /** Cancelled runs whose `onEnd` has not completed and may still be tried, with its tries. */
     readonly runsToEnd: (
       step: string,
@@ -362,16 +375,7 @@ export class WorkflowStore extends Context.Service<
       turnId: string,
     ) => Effect.Effect<void>;
     /** The threads of agent steps still running in this run, with each step's own turn. */
-    readonly runningThreads: (runId: string) => Effect.Effect<
-      ReadonlyArray<{
-        readonly name: string;
-        readonly turn: {
-          readonly threadId: string;
-          readonly environment?: string;
-          readonly turnId?: string;
-        };
-      }>
-    >;
+    readonly runningThreads: (runId: string) => Effect.Effect<ReadonlyArray<RunningThread>>;
     readonly waitAt: (address: SignalAddress) => Effect.Effect<WaitRow | undefined>;
     /** Every open wait on `key`, in one workflow or in all of them. */
     readonly waitsOn: (
@@ -1221,21 +1225,55 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
     }),
     stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(
-      function* (runId, except, stopped, closeUnstarted) {
+      function* (runId, except, stopped, closeAgentSteps) {
         const at = yield* now;
-        yield* write(
-          runId,
-          sql`
-          UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
-          WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
-            AND (
-              (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeUnstarted)} = 1))
-              OR ${sql.in("name", stopped)}
-            )
+        const matches = stopped.map(
+          ({ name, turn }) => sql`
+          (name = ${name} AND thread_id = ${turn.threadId}
+            AND environment_id IS ${turn.environment ?? null}
+            AND turn_id IS ${turn.turnId ?? null})
         `,
         );
+        const closed = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql`
+              UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
+              WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
+                AND (
+                  (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeAgentSteps)} = 1))
+                  OR (${Number(closeAgentSteps)} = 1 AND ${sql.join(" OR ", true, "1=0")(matches)})
+                )
+              RETURNING name
+            `;
+              if (closeAgentSteps) {
+                yield* sql`
+                INSERT INTO workflow_marks (run_id, name, count)
+                SELECT ${runId}, ${CANCEL_STOP_PASS}, 1 WHERE EXISTS (
+                  SELECT 1 FROM workflow_steps
+                  WHERE run_id = ${runId} AND kind = 'agent' AND status = 'running'
+                )
+                ON CONFLICT (run_id, name) DO NOTHING
+              `;
+              }
+              return rows.length;
+            }),
+          )
+          .pipe(Effect.orDie);
+        if (closed > 0) yield* PubSub.publish(changes, runId);
       },
     ),
+    cancelStopReady: Effect.fn("WorkflowStore.cancelStopReady")(function* (runId) {
+      const rows = yield* sql`
+        SELECT 1 WHERE EXISTS (
+          SELECT 1 FROM workflow_marks WHERE run_id = ${runId} AND name = ${CANCEL_STOP_PASS}
+        ) OR NOT EXISTS (
+          SELECT 1 FROM workflow_steps
+          WHERE run_id = ${runId} AND kind = 'agent' AND status = 'running'
+        )
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
     runsToEnd: Effect.fn("WorkflowStore.runsToEnd")(function* (step, tries) {
       return yield* sql<
         RunRow & { end_attempts: number | bigint | null; end_ended_at: string | null }

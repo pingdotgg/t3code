@@ -28,6 +28,7 @@ import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import { engineTag, type WorkflowDefinition } from "./workflow.ts";
 import * as Workflows from "./Workflows.ts";
+import * as WorkflowStore from "./WorkflowStore.ts";
 
 /** Waits to be let go. */
 const hold = `T3.workflow("hold", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
@@ -48,6 +49,7 @@ const setup = Effect.fn("setup")(function* (
   wrap: (fileSystem: FileSystem.FileSystem) => FileSystem.FileSystem = (fileSystem) => fileSystem,
   engine?: (definitions: ReadonlyArray<WorkflowDefinition>) => Layer.Layer<Workflows.Workflows>,
   agents?: WorkflowAgents["Service"],
+  store?: typeof WorkflowStore.layer,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -70,7 +72,7 @@ const setup = Effect.fn("setup")(function* (
     Effect.succeed(
       (definitions: ReadonlyArray<WorkflowDefinition>) =>
         engine?.(definitions) ??
-        WorkflowEngine.layer(definitions).pipe(
+        WorkflowEngine.layer(definitions, store).pipe(
           Layer.provide(
             agents === undefined
               ? Layer.mock(WorkflowAgents)({})
@@ -530,55 +532,74 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("cancellation stops a linked turn whose launch is acknowledged late", () =>
+it.effect("cancellation stops linked launches and corrections acknowledged late", () =>
   Effect.gen(function* () {
-    const started = yield* Deferred.make<void>();
-    const reply = yield* Deferred.make<void>();
-    const stops: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
-    const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
-      start: (input) =>
-        Deferred.succeed(started, undefined).pipe(
-          Effect.andThen(Deferred.await(reply)),
-          Effect.as({ threadId: "thread", environment: "env-b", turnId: input.key }),
+    for (const late of ["work/0", "work/0/correct/0"]) {
+      const started = yield* Deferred.make<void>();
+      const reply = yield* Deferred.make<void>();
+      const recorded = yield* Deferred.make<void>();
+      const stops: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+      const store = Layer.effect(
+        WorkflowStore.WorkflowStore,
+        Effect.map(WorkflowStore.make, (real) =>
+          WorkflowStore.WorkflowStore.of({
+            ...real,
+            stepThread: (...args) =>
+              real
+                .stepThread(...args)
+                .pipe(
+                  Effect.tap(() =>
+                    args[4].endsWith(`/${late}`)
+                      ? Deferred.succeed(recorded, undefined)
+                      : Effect.void,
+                  ),
+                ),
+          }),
         ),
-      result: () => Effect.never,
-      interrupt: (turn) =>
-        Effect.sync(() => {
-          stops.push(turn);
-          return "stopped" as const;
-        }),
-    });
-    yield* fileSystem.writeFileString(
-      at("helper.ts"),
-      `T3.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
-  Effect.asVoid(T3.agent("work", { brief: "Do it.", project: "p", environment: "env-b" })),
+      );
+      const { fileSystem, at, runtime } = yield* setup(
+        undefined,
+        undefined,
+        {
+          start: (input) =>
+            (input.key.endsWith(`/${late}`)
+              ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(reply)))
+              : Effect.void
+            ).pipe(Effect.as({ threadId: "thread", environment: "env-b", turnId: input.key })),
+          result: () => Effect.succeed({ ending: "completed", detail: "", reply: "" }),
+          interrupt: (turn) =>
+            Effect.sync(() => {
+              if (!turn.turnId?.endsWith(`/${late}`)) return "ended" as const;
+              stops.push(turn);
+              return "stopped" as const;
+            }),
+        },
+        store,
+      );
+      yield* fileSystem.writeFileString(
+        at("helper.ts"),
+        `T3.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
+  Effect.asVoid(T3.agent("work", { brief: "Do it.", project: "p", environment: "env-b", returns: Schema.Struct({ head: Schema.String }) })),
 );
 `,
-    );
-    yield* Effect.gen(function* () {
-      const workflows = yield* Workflows.Workflows;
-      const { runId } = yield* workflows.start(
-        "helper",
-        {},
-        { idempotencyKey: "late-launch-cancel" },
       );
-      yield* Deferred.await(started);
-      yield* workflows.cancel(runId);
-      yield* Deferred.succeed(reply, undefined);
-      yield* workflows.watch.pipe(
-        Stream.mapEffect(() => workflows.get(runId)),
-        Stream.filter(({ steps }) => steps.some((step) => step.threadId === "thread")),
-        Stream.runHead,
+      yield* Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("helper", {}, { idempotencyKey: late });
+        yield* Deferred.await(started);
+        yield* workflows.cancel(runId);
+        yield* Deferred.succeed(reply, undefined);
+        yield* Deferred.await(recorded);
+        yield* workflows.sweep;
+        assert.deepStrictEqual(stops, [
+          { threadId: "thread", environment: "env-b", turnId: `${runId}/${late}` },
+        ]);
+      }).pipe(
+        Effect.provide(runtime),
+        Effect.scoped,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
       );
-      yield* workflows.sweep;
-      assert.deepStrictEqual(stops, [
-        { threadId: "thread", environment: "env-b", turnId: `${runId}/work/0` },
-      ]);
-    }).pipe(
-      Effect.provide(runtime),
-      Effect.scoped,
-      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
-    );
+    }
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
