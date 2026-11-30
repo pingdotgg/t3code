@@ -23,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -343,15 +344,17 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }));
   });
 
+  const directoryMissing = yield* Ref.make(false);
   /** Every name in the folder, or the one file. */
   const entries = Effect.gen(function* () {
-    if (single) {
-      return (yield* fileSystem.exists(target)) ? [path.basename(target)] : [];
-    }
+    if (single && (yield* fileSystem.exists(target))) return [path.basename(target)];
     // A folder that is not there yet is empty. One that cannot be read just now is not: it
     // fails, and what was loaded stays.
-    if (!(yield* fileSystem.exists(directory))) return [];
-    return (yield* fileSystem.readDirectory(directory)).toSorted();
+    if (!(yield* fileSystem.exists(directory))) {
+      yield* Ref.set(directoryMissing, true);
+      return [];
+    }
+    return single ? [] : (yield* fileSystem.readDirectory(directory)).toSorted();
   });
   const definitionNames = (all: ReadonlyArray<string>) =>
     all.filter((entry) => DEFINITION_FILE.test(entry));
@@ -594,7 +597,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     ),
     Stream.repeat(Schedule.spaced(WATCH_RETRY)),
   );
-  yield* watchDirectoryPath(directory, watchFolder, Effect.succeed(false)).pipe(
+  yield* watchDirectoryPath(directory, watchFolder, Ref.getAndSet(directoryMissing, false)).pipe(
     Stream.debounce(RELOAD_SETTLE),
     Stream.runForEach(() =>
       lock

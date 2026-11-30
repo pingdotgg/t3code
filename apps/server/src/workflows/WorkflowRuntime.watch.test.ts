@@ -21,9 +21,12 @@ vi.mock("node:fs", async (importOriginal) => ({
 }));
 
 it.live.each([
-  { name: "the workflow folder", linked: false },
-  ...(symlinksSupported ? [{ name: "the target of the workflow folder link", linked: true }] : []),
-])("keeps loading edits after replacing $name without parent watch events", ({ linked }) =>
+  { name: "the workflow folder", linked: false, restore: false },
+  { name: "the same workflow folder between probes", linked: false, restore: true },
+  ...(symlinksSupported
+    ? [{ name: "the target of the workflow folder link", linked: true, restore: false }]
+    : []),
+])("keeps loading edits after replacing $name without parent watch events", ({ linked, restore }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -38,8 +41,10 @@ it.live.each([
     }
     const source = (version: number) =>
       `T3.workflow("greet", { version: ${version}, payload: Schema.Struct({}) }, () => Effect.void);`;
-    yield* fs.makeDirectory(replacement);
-    yield* fs.writeFileString(path.join(replacement, "greet.ts"), source(1));
+    const first = restore ? target : replacement;
+    yield* fs.makeDirectory(first);
+    yield* fs.writeFileString(path.join(first, "greet.ts"), source(1));
+    const identity = yield* fs.stat(first);
     const runtime = yield* WorkflowRuntime.make(
       Effect.succeed(() => Layer.succeed(Workflows.Workflows, Workflows.disabled)),
       directory,
@@ -47,6 +52,9 @@ it.live.each([
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, {
         ...fs,
+        // The restored folder has the same identity at both probes.
+        stat: (entry) =>
+          restore && entry === directory ? Effect.succeed(identity) : fs.stat(entry),
         watch: (_, options) =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -66,11 +74,17 @@ it.live.each([
         Stream.runHead,
       );
 
-    yield* Queue.take(watches);
-    yield* fs.rename(target, path.join(root, "old"));
-    yield* fs.rename(replacement, target);
+    const old = path.join(root, "old");
+    const initialWatch = yield* Queue.take(watches);
+    const before = (yield* definitions.read).revision;
+    yield* fs.rename(target, old);
+    if (restore) {
+      yield* Queue.offer(initialWatch, { _tag: "Update", path: "greet.ts" });
+      yield* afterReload(before);
+    }
+    yield* fs.rename(restore ? old : replacement, target);
     const replacementWatch = yield* Queue.take(watches);
-    yield* afterReload(0);
+    yield* afterReload(restore ? before + 1 : before);
     const loaded = yield* definitions.read;
     assert.deepEqual(
       loaded.files.map((file) => file.workflows),
