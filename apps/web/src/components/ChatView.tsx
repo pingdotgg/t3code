@@ -121,7 +121,6 @@ import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
   isCompleteTurnItemRow,
-  historyGapSeams,
   shouldShowLoadEarlierControl,
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
@@ -617,7 +616,7 @@ export default function ChatView(props: ChatViewProps) {
       hasMoreHistory: serverThreadHistory.hasMoreHistory,
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
-      gaps: historyGapSeams(serverThreadHistory, serverVisibleTurnItems),
+      gaps: historyGaps,
       onLoadEarlier: (throughEntryId) => {
         void loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,

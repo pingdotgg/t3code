@@ -100,7 +100,6 @@ import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-
 import { threadEnvironment } from "../../state/threads";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
-  historyGapSeams,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { useProjects } from "../../state/entities";
@@ -443,7 +442,7 @@ function ThreadRouteContent(
     if (!selectedThread) {
       return undefined;
     }
-    const gaps = historyGapSeams(history, selectedThreadDetail?.visibleTurnItems ?? []);
+    const gaps = history.gaps ?? [];
     if (!history.hasMoreHistory && history.error === null && gaps.length === 0) {
       return undefined;
     }

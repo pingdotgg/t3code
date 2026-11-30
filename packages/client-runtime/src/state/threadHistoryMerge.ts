@@ -5,14 +5,13 @@ import type {
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 
-/**
- * Rows the timeline skipped to show a page far back: the ones just before the row
- * `seamItemId`, which `cursor` loads from the newest back.
- */
-export type ThreadHistoryGap = {
-  readonly cursor: string;
+export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
+  readonly ordinal: number;
 };
+
+/** The skipped rows before a seam, which `cursor` loads from the newest back. */
+export type ThreadHistoryGap = ThreadHistoryGapSeam & { readonly cursor: string };
 
 export type ThreadHistoryMeta = {
   readonly historyCursor: string | null;
@@ -284,34 +283,44 @@ export function applyHistoryRangeMeta(
   // rows to show, and say nothing of where the page starts.
   const range = page.items.filter((row) => row.item.type !== "run_interrupt_request");
   const loaded = visible.filter((row) => row.item.type !== "run_interrupt_request");
-  const index = new Map(loaded.map((row, position) => [row.sourceItemId as string, position]));
-  const fresh = range.filter((row) => !index.has(row.sourceItemId));
+  const loadedIds = new Set(loaded.map((row) => row.sourceItemId));
+  const fresh = range.filter((row) => !loadedIds.has(row.sourceItemId));
   const reachesStart = !page.hasMoreHistory || page.nextCursor === null;
   let historyCursor = current.historyCursor;
   let hasMoreHistory = current.hasMoreHistory;
   const gaps: ThreadHistoryGap[] = [];
+  const first = loaded[0];
   const stretches = [
-    ...(current.hasMoreHistory && current.historyCursor !== null && loaded.length > 0
-      ? [{ top: true, cursor: current.historyCursor, seam: 0 }]
+    ...(current.hasMoreHistory && current.historyCursor !== null && first !== undefined
+      ? [
+          {
+            top: true,
+            cursor: current.historyCursor,
+            seamItemId: first.sourceItemId,
+            ordinal: first.item.ordinal,
+            above: -1,
+          },
+        ]
       : []),
-    ...(current.gaps ?? []).flatMap((gap) => {
-      const seam = index.get(gap.seamItemId);
-      return seam === undefined ? [] : [{ top: false, cursor: gap.cursor, seam }];
-    }),
+    ...(current.gaps ?? []).map((gap, index, all) => ({
+      ...gap,
+      top: false,
+      above: Math.max(
+        all[index - 1]?.ordinal ?? -1,
+        loaded.findLast((row) => row.item.ordinal < gap.ordinal)?.item.ordinal ?? -1,
+      ),
+    })),
   ];
-  for (const stretch of stretches) {
-    const seamRow = loaded[stretch.seam]!;
-    const below = seamRow.item.ordinal;
-    const above = stretch.seam === 0 ? -1 : loaded[stretch.seam - 1]!.item.ordinal;
+  for (const { top, cursor, seamItemId, ordinal: below, above } of stretches) {
     const landed = fresh.filter((row) => row.item.ordinal > above && row.item.ordinal < below);
     if (landed.length === 0) {
       // A page asked from this stretch that brought nothing new for it has closed it.
-      if (stretch.top && reachesStart) {
+      if (top && reachesStart) {
         historyCursor = null;
         hasMoreHistory = false;
-      } else if (stretch.cursor !== requestCursor || page.detached === true) {
-        if (!stretch.top) gaps.push({ cursor: stretch.cursor, seamItemId: seamRow.sourceItemId });
-      } else if (stretch.top) {
+      } else if (cursor !== requestCursor || page.detached === true) {
+        if (!top) gaps.push({ cursor, seamItemId, ordinal: below });
+      } else if (top) {
         historyCursor = page.nextCursor;
         hasMoreHistory = page.hasMoreHistory;
       }
@@ -319,15 +328,20 @@ export function applyHistoryRangeMeta(
     }
     const openAbove = !reachesStart && !range.some((row) => row.item.ordinal <= above);
     const openBelow =
-      (stretch.cursor !== requestCursor || page.detached === true) &&
+      (cursor !== requestCursor || page.detached === true) &&
       !range.some((row) => row.item.ordinal >= below);
-    if (stretch.top) {
+    if (top) {
       historyCursor = openAbove ? page.nextCursor : null;
       hasMoreHistory = openAbove;
     } else if (openAbove && page.nextCursor !== null) {
-      gaps.push({ cursor: page.nextCursor, seamItemId: landed[0]!.sourceItemId });
+      const seam = landed[0]!;
+      gaps.push({
+        cursor: page.nextCursor,
+        seamItemId: seam.sourceItemId,
+        ordinal: seam.item.ordinal,
+      });
     }
-    if (openBelow) gaps.push({ cursor: stretch.cursor, seamItemId: seamRow.sourceItemId });
+    if (openBelow) gaps.push({ cursor, seamItemId, ordinal: below });
   }
   return {
     historyCursor,
@@ -338,21 +352,6 @@ export function applyHistoryRangeMeta(
     latestLocalTurnOrdinal: current.latestLocalTurnOrdinal,
     ...(gaps.length === 0 ? {} : { gaps }),
   };
-}
-
-export type ThreadHistoryGapSeam = { readonly seamItemId: string; readonly ordinal: number };
-
-export function historyGapSeams(
-  history: ThreadHistoryMeta,
-  visible: ReadonlyArray<{
-    readonly sourceItemId: string;
-    readonly item: { readonly ordinal: number };
-  }>,
-): ReadonlyArray<ThreadHistoryGapSeam> {
-  return (history.gaps ?? []).flatMap((gap) => {
-    const ordinal = visible.find((row) => row.sourceItemId === gap.seamItemId)?.item.ordinal;
-    return ordinal === undefined ? [] : [{ seamItemId: gap.seamItemId, ordinal }];
-  });
 }
 
 /** A folded row can cover multiple seams. A seam past the last rendered item goes in the footer. */
