@@ -510,7 +510,7 @@
   "f5bf314f4bd18441": "Este dispositivo está esperando aprobación en el host.",
   "94c2caab0a9d17a6": "El entorno no pudo autorizar la conexión.",
   "d084f7f88e5bf041": "{host} se bloqueó durante {seconds} s",
-  "ca97b6934f016952": "Su CPU está sobrecargada (carga {load} en {cpuCount} núcleos).",
+  "08b9f06856f3c309": "Su CPU está sobrecargada (carga {load} en {cpuCount, plural, one {{cpuCount} núcleo} other {{cpuCount} núcleos}}).",
   "93e37fedae7eaa5b": "T3 Code en {host} estaba demasiado ocupado para responder.",
   "5c5941732d5dfac6": "Los datos de emparejamiento no son válidos.",
   "b8ca23ad7dda376e": "Esa dirección lleva a {host}, otra máquina. Añádela como un entorno propio.",
@@ -5861,5 +5861,6 @@
   "ebf7cdb4da8f6c59": "No hay ningún proyecto disponible en esta máquina.",
   "a0e0e2640219f1b0": "Elige un proyecto",
   "aabea71b4b26c4ea": "Búsquedas recientes",
-  "33407bb997d2b213": "Borrar historial de búsqueda"
+  "33407bb997d2b213": "Borrar historial de búsqueda",
+  "f8cfb0a4af931a49": "Favoritos"
 }
