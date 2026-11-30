@@ -99,6 +99,8 @@ type HookInput = {
   ) => void;
   /** Names the draft in the indicator shown while a recording's editor is off screen. */
   readonly label?: string | null | undefined;
+  /** Runs when a dictation starts, before its words arrive. */
+  readonly onStart?: (() => void) | undefined;
   /** False while the editor stays mounted out of sight, so the indicator still shows. */
   readonly presented?: boolean | undefined;
   /**
@@ -394,6 +396,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!session || voiceInputBlocksSubmission(session.state)) return;
+    latestRef.current.input.onStart?.();
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
     if (onDevice) {

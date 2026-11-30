@@ -45,7 +45,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -521,6 +521,7 @@ export const WS_METHODS = {
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
   voiceAccess: "voice.access",
+  threadWarmSession: "thread.warmSession",
 
   mcpAppsCallTool: "mcpApps.callTool",
   mcpAppsToolInfo: "mcpApps.toolInfo",
@@ -1809,6 +1810,12 @@ const WsVoiceAccessRpc = Rpc.make(WS_METHODS.voiceAccess, {
   error: Schema.Union([VoiceAccessSigningKeyError, EnvironmentAuthorizationError]),
 });
 
+// Starts the thread's agent session ahead of a message that is still on its way.
+const WsThreadWarmSessionRpc = Rpc.make(WS_METHODS.threadWarmSession, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  error: EnvironmentAuthorizationError,
+});
+
 const WsMcpAppsCallToolRpc = Rpc.make(WS_METHODS.mcpAppsCallTool, {
   payload: McpAppCallToolInput,
   success: McpAppCallToolResult,
@@ -2694,6 +2701,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAttachmentsCreateUploadUrlRpc,
   WsAttachmentsDeleteRpc,
   WsVoiceAccessRpc,
+  WsThreadWarmSessionRpc,
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,

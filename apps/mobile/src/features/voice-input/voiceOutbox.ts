@@ -177,6 +177,8 @@ export type VoiceOutboxDependencies = {
     stop(): void;
     getText(): string;
   };
+  /** Starts the thread's agent session while the words are still being recorded and transcribed. */
+  readonly warmThread?: (environmentId: string, threadId: string) => void;
   readonly newId: () => string;
   readonly language: () => string;
   readonly speaker: () => string | undefined;
@@ -304,11 +306,15 @@ export class VoiceOutbox {
     };
     return {
       recordingLimitSeconds: VOICE_SERVER_RECORDING_LIMIT_SECONDS,
-      recordingStarted: (uri) =>
+      recordingStarted: (uri) => {
+        if (target.threadId !== null) {
+          this.dependencies.warmThread?.(target.environmentId, target.threadId);
+        }
         void this.enqueue(async () => {
           await begin(uri);
           this.dependencies.live.start(id!, uri, this.dependencies.language());
-        }),
+        });
+      },
       recordingFinished: (uri, disposition) => {
         const mode = target.threadId === null || target.sendsThroughDraft() ? "draft" : disposition;
         const prefixText = mode === "send" ? target.readDraftText() : "";

@@ -77,8 +77,13 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+// While the host has memory to spare, an idle session stays open this long, so the next message
+// skips the cold start (resume, MCP connect). Rechecked every idle timeout, so pressure still frees it.
+const DEFAULT_WARM_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_WARM_MIN_AVAILABLE_MEMORY_SHARE = 0.5;
 // Without native resume, a released session comes back as a summary of the thread, so it stays longer.
 const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -364,6 +369,10 @@ type ProviderSessionEventSignal =
 
 export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
+  /** How long an idle session may stay open past `idleTimeoutMs` while memory allows. */
+  readonly warmIdleTimeoutMs?: number;
+  /** Share of the host's memory that must be available for an idle session to stay warm. */
+  readonly warmMinAvailableMemoryShare?: number;
   readonly maxIdlePinMs?: number;
   readonly configureMcp?: boolean;
 }
@@ -478,6 +487,8 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      // Without a memory reading, sessions are released after the plain idle timeout.
+      const hostResources = yield* Effect.serviceOption(HostResources.HostResources);
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -587,6 +598,23 @@ export const layerWithOptions = (
               : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
         );
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
+      const warmIdleTimeoutMs = Math.max(
+        0,
+        options.warmIdleTimeoutMs ?? DEFAULT_WARM_IDLE_TIMEOUT_MS,
+      );
+      const warmMinAvailableMemoryShare =
+        options.warmMinAvailableMemoryShare ?? DEFAULT_WARM_MIN_AVAILABLE_MEMORY_SHARE;
+      const hasMemoryToSpare =
+        Option.isNone(hostResources) || warmIdleTimeoutMs === 0
+          ? Effect.succeed(false)
+          : hostResources.value.read.pipe(
+              Effect.map(
+                (snapshot) =>
+                  snapshot.totalMemoryBytes > 0 &&
+                  snapshot.availableMemoryBytes / snapshot.totalMemoryBytes >=
+                    warmMinAvailableMemoryShare,
+              ),
+            );
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
@@ -1644,6 +1672,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly generation: number;
+          readonly idleSinceMs: number;
         }): Effect.fn.Return<void> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -1671,6 +1700,15 @@ export const layerWithOptions = (
                 ),
               ),
             );
+          if (
+            !hasPendingWork &&
+            (yield* Clock.currentTimeMillis) - input.idleSinceMs < warmIdleTimeoutMs &&
+            (yield* hasMemoryToSpare)
+          ) {
+            // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
+            yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
+            return yield* releaseIfStillIdle(input);
+          }
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -1767,8 +1805,9 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
+        const idleSinceMs = yield* Clock.currentTimeMillis;
         const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
-          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
+          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation, idleSinceMs })),
           Effect.forkIn(layerScope),
         );
         yield* Ref.update(sessions, (latest) => {

@@ -82,6 +82,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
   // The URL it returns sends dictations into threads.
   [WS_METHODS.voiceAccess]: AuthOrchestrationOperateScope,
+  // Starts an agent process for the thread.
+  [WS_METHODS.threadWarmSession]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
