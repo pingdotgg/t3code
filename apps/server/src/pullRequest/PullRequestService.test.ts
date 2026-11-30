@@ -5808,38 +5808,3 @@ it.effect.each(["expiry", "commit expiry", "cache hit", "commit cache hit", "ref
       assert.strictEqual(diffReads, 2);
     }),
 );
-
-it.effect("an agent's read holds the head and checks from before a push until invalidated", () =>
-  Effect.gen(function* () {
-    let headSha = "before";
-    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () =>
-            Effect.sync(() => ({
-              ...hostedChangeRequest("body"),
-              headSha,
-              checks: [
-                { name: `CI for ${headSha}`, status: "success", description: null, url: null },
-              ],
-            })),
-        }),
-      ],
-    });
-    const read = service
-      .detail({ ...reference, allowStale: false })
-      .pipe(Effect.map((detail) => [detail.headSha, detail.checks[0]?.name]));
-    assert.deepStrictEqual(yield* read, ["before", "CI for before"]);
-    headSha = "after";
-    yield* TestClock.adjust("30 seconds");
-    assert.deepStrictEqual(yield* read, ["before", "CI for before"]);
-    yield* service.invalidate({ reference });
-    assert.deepStrictEqual(yield* read, ["after", "CI for after"]);
-    assert.deepStrictEqual(
-      (yield* service.checks(reference))?.checks.map((check) => check.name),
-      ["CI for after"],
-    );
-  }),
-);

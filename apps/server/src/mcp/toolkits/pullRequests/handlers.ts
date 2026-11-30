@@ -702,13 +702,15 @@ const make = Effect.gen(function* () {
       detail.state === "open" &&
       detail.headSha !== undefined &&
       detail.observedAt !== undefined &&
-      detail.observedAt < startedAt
+      detail.observedAt < startedAt &&
+      (yield* git.remoteBranchLeftCommit({
+        cwd,
+        branch: detail.headBranch,
+        commit: detail.headSha,
+      }))
     ) {
-      const pushed = yield* git.remoteTrackingCommits({ cwd, branch: detail.headBranch });
-      if (pushed.length > 0 && !pushed.includes(detail.headSha)) {
-        yield* pullRequests.invalidate({ reference: ref });
-        [detail, activity, diff] = yield* read;
-      }
+      yield* pullRequests.invalidate({ reference: ref });
+      [detail, activity, diff] = yield* read;
     }
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");

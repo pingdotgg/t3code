@@ -1850,7 +1850,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("reports where each remote was last seen holding a branch", () =>
+  it.effect("tells a commit its own push left behind from one it never fetched", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -1859,25 +1859,29 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
       yield* runGit(repoDir, ["remote", "add", "team/fork", forkDir]);
       const { manager } = yield* makeManager();
-      const tracked = manager.remoteTrackingCommits({ cwd: repoDir, branch: "feature" });
+      const left = (commit: string, branch = "feature") =>
+        manager.remoteBranchLeftCommit({ cwd: repoDir, branch, commit });
       const head = runGit(repoDir, ["rev-parse", "HEAD"]).pipe(
         Effect.map((result) => result.stdout.trim()),
       );
-      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/heads/feature/below"]);
-      expect(yield* tracked).toEqual([]);
-
-      yield* runGit(repoDir, ["checkout", "-b", "feature"]);
-      yield* runGit(repoDir, ["push", "team/fork", "feature"]);
       const first = yield* head;
-      expect(yield* tracked).toEqual([first]);
-
+      // A ref below the branch's name is not the branch.
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/heads/feature/below"]);
       yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "next"]);
-      expect(yield* tracked).toEqual([first]);
+      expect(yield* left(first)).toBe(false);
+
+      yield* runGit(repoDir, ["checkout", "-b", "feature", first]);
       yield* runGit(repoDir, ["push", "team/fork", "feature"]);
-      expect(yield* tracked).toEqual([yield* head]);
-      expect(yield* manager.remoteTrackingCommits({ cwd: "/nowhere", branch: "feature" })).toEqual(
-        [],
-      );
+      expect(yield* left(first)).toBe(false);
+
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "pushed"]);
+      expect(yield* left(first)).toBe(false);
+      yield* runGit(repoDir, ["push", "team/fork", "feature"]);
+      expect(yield* left(first)).toBe(true);
+      expect(yield* left(yield* head)).toBe(false);
+      // Someone else's push that this checkout has not fetched.
+      expect(yield* left("0123456789abcdef0123456789abcdef01234567")).toBe(false);
+      expect(yield* left(first, "other")).toBe(false);
     }),
   );
 

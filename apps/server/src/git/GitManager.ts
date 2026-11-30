@@ -203,11 +203,15 @@ export class GitManager extends Context.Service<
       readonly branch: string;
       readonly url: string;
     }) => Effect.Effect<boolean>;
-    /** Where this checkout last saw `branch` on its remotes: what its own push left there. */
-    readonly remoteTrackingCommits: (input: {
+    /**
+     * Whether this checkout holds `commit` and last saw its remotes hold `branch` elsewhere, as
+     * after its own push. A commit it never fetched is someone else's push, which is newer.
+     */
+    readonly remoteBranchLeftCommit: (input: {
       readonly cwd: string;
       readonly branch: string;
-    }) => Effect.Effect<ReadonlyArray<string>>;
+      readonly commit: string;
+    }) => Effect.Effect<boolean>;
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
@@ -3727,26 +3731,35 @@ export const make = Effect.gen(function* () {
     return checkedOutUrl === url;
   });
 
-  const remoteTrackingCommits: GitManager["Service"]["remoteTrackingCommits"] = Effect.fn(
-    "remoteTrackingCommits",
+  const remoteBranchLeftCommit: GitManager["Service"]["remoteBranchLeftCommit"] = Effect.fn(
+    "remoteBranchLeftCommit",
   )(
-    function* ({ cwd, branch }) {
-      const remoteNames = yield* readLookupRemotes(cwd, "GitManager.remoteTrackingCommits.remotes");
-      if (remoteNames.length === 0) return [];
+    function* ({ cwd, branch, commit }) {
+      if (!/^[0-9a-f]{7,64}$/i.test(commit)) return false;
+      const remoteNames = yield* readLookupRemotes(
+        cwd,
+        "GitManager.remoteBranchLeftCommit.remotes",
+      );
+      if (remoteNames.length === 0) return false;
       const refs = new Set(remoteNames.map((name) => `refs/remotes/${name}/${branch}`));
       const listed = yield* gitCore.execute({
-        operation: "GitManager.remoteTrackingCommits",
+        operation: "GitManager.remoteBranchLeftCommit",
         cwd,
         args: ["for-each-ref", "--format=%(refname)%00%(objectname)", ...refs],
         timeoutMs: 5_000,
       });
       // for-each-ref also lists refs below a pattern, such as origin/feature/x for feature.
-      return listed.stdout
+      const tracked = listed.stdout
         .split("\n")
         .map((line) => trimAsciiWhitespace(line).split("\u0000"))
         .flatMap(([ref, oid]) => (ref !== undefined && oid && refs.has(ref) ? [oid] : []));
+      if (tracked.length === 0 || tracked.some((oid) => oid.startsWith(commit.toLowerCase()))) {
+        return false;
+      }
+      yield* gitCore.resolveCommit({ cwd, revision: commit });
+      return true;
     },
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    Effect.orElseSucceed(() => false),
   );
 
   const invalidateLocalStatus: GitManager["Service"]["invalidateLocalStatus"] = Effect.fn(
@@ -4503,7 +4516,7 @@ export const make = Effect.gen(function* () {
     status,
     branchPullRequest,
     checkedOutPullRequest,
-    remoteTrackingCommits,
+    remoteBranchLeftCommit,
     invalidateLocalStatus,
     invalidateRemoteStatus,
     invalidateStatus,

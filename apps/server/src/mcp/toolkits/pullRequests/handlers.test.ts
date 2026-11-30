@@ -962,7 +962,7 @@ describe("source control tools", () => {
       let hostHead = "abc123";
       let held: PullRequestDetail | undefined;
       let hostReads = 0;
-      let pushed: ReadonlyArray<string> = ["abc123"];
+      let left: ReadonlyArray<string> = [];
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
@@ -978,10 +978,10 @@ describe("source control tools", () => {
           invalidate: () => Effect.sync(() => void (held = undefined)),
         },
         git: {
-          remoteTrackingCommits: ({ cwd, branch }) =>
+          remoteBranchLeftCommit: ({ cwd, branch, commit }) =>
             Effect.sync(() => {
               expect({ cwd, branch }).toEqual({ cwd: "/workspace/worktree", branch: "tools" });
-              return pushed;
+              return left.includes(commit);
             }),
         },
       });
@@ -995,21 +995,15 @@ describe("source control tools", () => {
 
       // The agent pushes: the host and the tracking ref move, the cache does not.
       hostHead = "def456";
-      pushed = ["def456"];
+      left = ["abc123"];
       expect(yield* readHead).toBe("def456");
-      expect(yield* readHead).toBe("def456");
-      expect(hostReads).toBe(2);
-
-      // A push from elsewhere that this checkout never fetched leaves no local trace.
-      hostHead = "fed789";
-      expect(yield* readHead).toBe("def456");
-      pushed = [];
       expect(yield* readHead).toBe("def456");
       expect(hostReads).toBe(2);
 
       // The host can lag a push, so a read that still differs is asked again next time,
       // but a read that just came from the host is not repeated.
-      pushed = ["0a0a0a"];
+      hostHead = "fed789";
+      left = ["abc123", "def456", "fed789"];
       expect(yield* readHead).toBe("fed789");
       expect(hostReads).toBe(3);
       held = undefined;
