@@ -11,6 +11,7 @@ import {
   ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -108,6 +109,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
+  readonly family?: (input: {
+    threadId: ThreadId;
+  }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
 }) {
   const requests = yield* Queue.unbounded<{
     command: OrchestrationV2Command;
@@ -122,6 +126,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
           yield* Queue.offer(requests, { command, reply });
           return yield* Deferred.await(reply);
         }),
+      [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { threadId: ThreadId }) =>
+        options?.family?.(input) ?? Effect.die("unused"),
     },
   } as unknown as RpcSession);
   const session = yield* SubscriptionRef.make(
@@ -989,4 +995,91 @@ describe("settle and snooze while the environment is offline", () => {
       expect(yield* queued(h)).toEqual(before);
     }),
   );
+
+  // regression: a reconnect shell that trims older settled threads leaves the snoozed row out
+  describe("when the reconnect shell leaves the thread out as older settled", () => {
+    // The shell keeps the 25 newest settled top-level threads; the host settled a 26th meanwhile.
+    const settled = { ...SNAPSHOT.threads[0]!, settledOverride: "settled" as const };
+    const rows = Array.from({ length: 26 }, (_, index) => {
+      const id = index === 0 ? THREAD_ID : ThreadId.make(`row-${index}`);
+      const lineage = { rootThreadId: id, parentThreadId: null, relationshipToParent: null };
+      return { ...settled, id, lineage, settledAt: DateTime.makeUnsafe(1000 + index) };
+    });
+    const shellAt = (snapshotSequence: number, threads = rows.slice(1), count = 1) => ({
+      ...SNAPSHOT,
+      snapshotSequence,
+      threads,
+      olderSettled: {
+        before: DateTime.formatIso(threads.at(-25)!.settledAt),
+        asOfSequence: snapshotSequence,
+        counts: count === 0 ? [] : [{ projectId: rows[0]!.projectId, count }],
+      },
+    });
+    type Read = (h: Harness) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
+    const family = (snapshotSequence: number, threads = [rows[0]!]) =>
+      Effect.succeed({ snapshotSequence, threads });
+    const unreachable: Read = () =>
+      Effect.fail(
+        new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+      );
+    const replay = Effect.fn("replay")(function* (reads: ReadonlyArray<Read>) {
+      const asks = yield* Queue.unbounded<void>();
+      const ref: { h?: Harness } = {};
+      let call = 0;
+      // Signals once the read has settled, so a failed read is handled before the next reconnect.
+      const family = () =>
+        Effect.suspend(() => reads[call++]!(ref.h!)).pipe(
+          Effect.ensuring(Queue.offer(asks, undefined)),
+        );
+      const h = (ref.h = yield* makeHarness({ connected: false, family }));
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), shellAt(1, rows.slice(0, 25), 0));
+      yield* Effect.exit(h.commands.snooze.run(h.registry, snooze));
+      const [entry] = yield* queued(h);
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), shellAt(2));
+      // A failed read keeps the snooze until the next time the shell is live.
+      for (const _ of [0, ...reads.filter((read) => read === unreachable)]) {
+        yield* h.reconnect("synchronizing");
+        yield* h.reconnect();
+        yield* Effect.raceFirst(Queue.take(asks), nothingPending(h));
+      }
+      const sent: Array<string> = [];
+      yield* Effect.forkChild(
+        Effect.forever(
+          Queue.take(h.requests).pipe(
+            Effect.tap((request) => Effect.sync(() => sent.push(request.command.commandId))),
+            Effect.flatMap((request) => Deferred.succeed(request.reply, { sequence: 9 })),
+          ),
+        ),
+      );
+      yield* nothingPending(h);
+      return { sent, commandId: entry!.commandId, readCount: call };
+    });
+    const moveShell = (h: Harness, threads: typeof rows) =>
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), shellAt(3, threads));
+    const deltaDuringRead: Read = (h) =>
+      Effect.suspend(() => (moveShell(h, rows.slice(1)), family(2)));
+
+    it.effect.each<[string, ReadonlyArray<Read>, boolean]>([
+      ["sends it when the host still has the thread unchanged", [() => family(2)], true],
+      ["keeps it while the host cannot be asked", [unreachable, () => family(2)], true],
+      [
+        "drops it for a host snooze the shell has not caught up with",
+        [
+          (h) =>
+            Effect.suspend(() => {
+              moveShell(h, [{ ...rows[0]!, title: "Renamed" }, ...rows.slice(1)]);
+              return family(4, [{ ...rows[0]!, snoozedUntil: FUTURE, snoozedAt: NOW }]);
+            }),
+        ],
+        false,
+      ],
+      ["reads again after a newer shell, then sends it", [deltaDuringRead, () => family(3)], true],
+    ])("%s", ([, reads, sends]) =>
+      Effect.gen(function* () {
+        const { sent, commandId, readCount } = yield* replay(reads);
+        expect(readCount).toBe(reads.length);
+        expect(sent).toEqual(sends ? [commandId] : []);
+      }),
+    );
+  });
 });
