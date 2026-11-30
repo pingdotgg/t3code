@@ -72,3 +72,30 @@ it("ignores composing keys in the search", async () => {
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
 });
+
+it("keeps focus on the search input after clicking an option toggle while preserving keyboard access", async () => {
+  using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
+  const onOpenChange = vi.fn();
+  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
+  const input = page.getByRole("combobox");
+  const matchCase = page.getByRole("button", { name: "Match case" });
+
+  await input.fill("alph");
+  await userEvent.click(matchCase);
+  await expect.element(matchCase).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.keyboard("a");
+  await expect.element(input).toHaveValue("alpha");
+
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "b.ts", 2);
+
+  await userEvent.tab();
+  await expect.element(matchCase).toHaveFocus();
+  await userEvent.keyboard(" ");
+  await expect.element(matchCase).toHaveAttribute("aria-pressed", "false");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(matchCase).toHaveAttribute("aria-pressed", "true");
+  expect(openFile).toHaveBeenCalledTimes(1);
+});
