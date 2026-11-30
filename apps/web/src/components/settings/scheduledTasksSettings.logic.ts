@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
   EnvironmentId,
@@ -100,14 +102,22 @@ export function matchesScheduledTaskScope(
   return true;
 }
 
-export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeScheduledTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
+
+export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
+  environmentId?: EnvironmentId | undefined;
+  taskId?: ScheduledTaskId | undefined;
+} {
+  const environmentId = Option.getOrUndefined(decodeEnvironmentId(raw.environmentId));
+  const taskId = Option.getOrUndefined(decodeScheduledTaskId(raw.taskId));
   return {
-    ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
-      ? { environmentId: EnvironmentId.make(raw.environmentId) }
+    // Keep invalid present keys as explicit undefined so they override raw parent search values
+    // without forging keys on clean navigations or scope resets.
+    ...(environmentId !== undefined || Object.hasOwn(raw, "environmentId")
+      ? { environmentId }
       : {}),
-    ...(typeof raw.taskId === "string" && raw.taskId.trim()
-      ? { taskId: ScheduledTaskId.make(raw.taskId) }
-      : {}),
+    ...(taskId !== undefined || Object.hasOwn(raw, "taskId") ? { taskId } : {}),
   };
 }
 
