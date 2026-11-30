@@ -2602,7 +2602,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             >;
             readonly saved: Map<string, string>;
             pending: boolean;
-            answer?: { readonly id: string; readonly text: string };
+            answer?: { readonly id: string; readonly text: string; readonly interrupted?: boolean };
           }
         >();
         const imageTurn = (nativeTurnId: string) => {
@@ -4242,7 +4242,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Reasoning and assistant-text coalescers build these artifacts on every streamed update.
         const buildAgentMessageArtifacts = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
-          item: { readonly id: string; readonly text: string },
+          item: { readonly id: string; readonly text: string; readonly interrupted?: boolean },
           completed: boolean,
         ) {
           const updatedAt = yield* DateTime.now;
@@ -4267,7 +4267,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             parentNodeId: context.itemParentNodeId,
             rootNodeId: context.rootNodeId,
             kind: "assistant_message",
-            status: completed ? "completed" : "running",
+            status: item.interrupted ? "interrupted" : completed ? "completed" : "running",
             countsForRun: false,
             providerThreadId: context.providerThread.id,
             providerTurnId: context.providerTurnId,
@@ -4301,7 +4301,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             nativeItemRef: codexNativeItemRef(item.id),
             parentItemId: null,
             ordinal,
-            status: completed ? "completed" : "running",
+            status: item.interrupted ? "interrupted" : completed ? "completed" : "running",
             title: null,
             startedAt,
             completedAt,
@@ -4440,9 +4440,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   return;
                 }
               }
+              const message = {
+                id: update.itemId,
+                text: update.text,
+                interrupted:
+                  update.completed &&
+                  (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId),
+              };
               const artifacts = yield* buildAgentMessageArtifacts(
                 context,
-                { id: update.itemId, text: update.text },
+                message,
                 update.completed,
               );
               yield* emitProviderEvent({
@@ -4463,7 +4470,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 turnItem: artifacts.turnItem,
               });
               if (finalAnswerItem && update.completed) {
-                imageTurn(update.turnId).answer = { id: update.itemId, text: update.text };
+                imageTurn(update.turnId).answer = message;
                 yield* Ref.update(completedFinalAnswerTextsByTurn, (current) => {
                   const updated = new Map(current);
                   const texts = new Set(updated.get(update.turnId) ?? []);
@@ -7377,6 +7384,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const message = {
               id: finalAnswer?.id ?? `generated-image-message:${firstImageItemId}`,
               text,
+              interrupted: finalAnswer?.interrupted === true,
             };
             state.answer = message;
             const artifacts = yield* buildAgentMessageArtifacts(context, message, true);
@@ -8705,10 +8713,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       runtimePolicy: threadInput.runtimePolicy,
                       reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                     }),
-                    // Codex tags the child's MCP calls with thread_source "subagent".
-                    ...(IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? { threadSource: "subagent" }
-                      : {}),
+                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                      ? "subagent"
+                      : "user",
                   })
                   .pipe(
                     Effect.tap((response) =>

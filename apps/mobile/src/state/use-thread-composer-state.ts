@@ -48,7 +48,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   composerContextSendBlockReason,
@@ -161,15 +161,14 @@ const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly text: string;
+  readonly draft: UpgradedLegacyContext;
   readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
 }): void {
   const threadKey = scopedThreadKey(input.environmentId, input.threadId);
-  const upgraded = upgradeLegacyContextMessage(input.text);
   if (
     !insertComposerDraftContext(
       threadKey,
-      reidentifyComposerContext(upgraded.text, upgraded.records, uuidv4),
+      reidentifyComposerContext(input.draft.text, input.draft.records, uuidv4),
     )
   ) {
     Dialog.alert(

@@ -66,4 +66,21 @@ describe("buildChart", () => {
     expect(tokens.scale.ticks).toEqual([0, 1, 2]);
     expect(cost.scale.ticks).toEqual([0, 0.5, 1, 1.5, 2]);
   });
+
+  it("keeps cost ticks on whole cents so labels stay distinct", () => {
+    const oneCentDay = new Map([
+      [
+        "2026-08-01",
+        {
+          day: "2026-08-01",
+          costUsd: 0.01,
+          totalTokens: 10,
+          byProvider: new Map([["claude" as const, { costUsd: 0.01, totalTokens: 10 }]]),
+        },
+      ],
+    ]);
+    const { scale } = buildChart(["2026-08-01"], oneCentDay, "cost", ["claude"], new Set());
+
+    expect(scale.ticks).toEqual([0, 0.01]);
+  });
 });
