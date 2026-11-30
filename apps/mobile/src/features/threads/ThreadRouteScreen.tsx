@@ -9,6 +9,7 @@ import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setu
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
+  useIsFocused,
   useNavigation,
   useRoute,
   type StaticScreenProps,
@@ -216,8 +217,11 @@ function ThreadUnavailableScreen(props: {
 /** A thread that can't load opens a new task in its environment instead of a dead end. */
 function UnavailableThreadDraftRedirect(props: { readonly environmentId: EnvironmentId }) {
   const navigation = useNavigation();
+  const isFocused = useIsFocused();
   const projects = useProjects();
   const openDraft = useEffectEvent(() => {
+    // A retained copy of this route in another tab can see focus in the same commit.
+    if (!navigation.isFocused()) return;
     const project = projects.find((candidate) => candidate.environmentId === props.environmentId);
     navigation.dispatch(
       StackActions.replace("Thread", {
@@ -231,10 +235,11 @@ function UnavailableThreadDraftRedirect(props: { readonly environmentId: Environ
       }),
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces this route with a new draft thread route for the environment's project on mount
+  // A route under another screen waits until it is shown again: replace acts on the focused route.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces this route with a new draft thread route once it is focused
   useEffect(() => {
-    openDraft();
-  }, []);
+    if (isFocused) openDraft();
+  }, [isFocused]);
   return <OpeningThreadLoadingScreen />;
 }
 
