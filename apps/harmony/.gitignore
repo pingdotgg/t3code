@@ -1,0 +1,12 @@
+build/
+.hvigor/
+oh_modules/
+local.properties
+.idea/
+.deveco-cli/
+.DS_Store
+/signing/
+*.jks
+*.p12
+*.p7b
+*.cer

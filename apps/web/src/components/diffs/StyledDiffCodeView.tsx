@@ -227,6 +227,7 @@ type StyledDiffCodeViewProps<LAnnotation> = (
   readonly options?: StyledDiffCodeViewOptions<LAnnotation>;
   readonly viewerRef?: Ref<CodeViewHandle<LAnnotation, undefined>>;
   readonly unsafeCSSExtra?: string;
+  readonly fixedDark?: boolean;
 };
 
 export function StyledDiffCodeView<LAnnotation = undefined>({
@@ -234,6 +235,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   viewerRef,
   className,
   unsafeCSSExtra,
+  fixedDark,
   ...props
 }: StyledDiffCodeViewProps<LAnnotation>) {
   const gt = useGT();
@@ -245,7 +247,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   content: "" / ${JSON.stringify(gt("Added", { $context: "diff line, read by screen readers" }))};
 }`;
   return (
-    <DiffWorkerPoolProvider>
+    <DiffWorkerPoolProvider {...(fixedDark ? { fixedDark } : {})}>
       <CodeView<LAnnotation>
         {...props}
         {...(viewerRef ? { ref: viewerRef } : {})}

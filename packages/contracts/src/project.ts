@@ -481,14 +481,19 @@ export const ProjectReadFileInput = Schema.Struct({
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_READ_FILE_PATH_MAX_LENGTH)),
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
+  includeSha256: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
+
+const ProjectFileSha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 
 export const ProjectReadFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
   contents: Schema.String,
   byteLength: NonNegativeInt,
   truncated: Schema.Boolean,
+  /** Present for complete files on hosts that support conditional writes. */
+  sha256: Schema.optionalKey(ProjectFileSha256),
   // Omitted by older servers; false only for an absent optional file.
   exists: Schema.optional(Schema.Boolean),
 });
@@ -555,6 +560,8 @@ export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
+  /** Only overwrite a file whose bytes still match this read. */
+  expectedSha256: Schema.optionalKey(ProjectFileSha256),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
@@ -590,6 +597,17 @@ export const ProjectCreateFromThreadResult = Schema.Struct({
   projectId: ProjectId,
 });
 export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult.Type;
+
+export class ProjectWriteFileConflictError extends Schema.TaggedError<ProjectWriteFileConflictError>()(
+  "ProjectWriteFileConflictError",
+  { relativePath: Schema.NonEmptyString },
+) {
+  override get message(): string {
+    return `Workspace file '${this.relativePath}' changed since it was read.`;
+  }
+}
+
+export const isProjectWriteFileConflict = Schema.is(ProjectWriteFileConflictError);
 
 export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileError>()(
   "ProjectWriteFileError",

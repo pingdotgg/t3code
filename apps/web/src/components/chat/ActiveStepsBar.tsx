@@ -15,10 +15,12 @@ export function ActiveStepsBar({
   progress,
   activeWorkStartedAt,
   environmentId,
+  size = "default",
 }: {
   progress: NonNullable<ReturnType<typeof deriveActiveSteps>>;
   activeWorkStartedAt: string | null;
   environmentId: EnvironmentId;
+  size?: "default" | "tv";
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -35,25 +37,52 @@ export function ActiveStepsBar({
   const filled = completedCount + steps.filter((step) => step.status === "running").length;
 
   return (
-    <div className="chat-composer-lane shrink-0 pt-2">
-      <div className="chat-content-lane">
-        <div className="rounded-xl border border-border/70 bg-card/80 stock-dark:border-(--silk-glass-border) stock-dark:bg-transparent stock-dark:bg-(image:--silk-progress-bg) stock-dark:shadow-(--silk-settings-card-shadow)">
+    <div className={cn("shrink-0", size === "default" && "chat-composer-lane pt-2")}>
+      <div className={size === "default" ? "chat-content-lane" : undefined}>
+        <div
+          className={cn(
+            "rounded-xl border",
+            size === "tv"
+              ? "border-(--silk-glass-border) bg-(image:--silk-progress-bg) shadow-(--silk-settings-card-shadow)"
+              : "border-border/70 bg-card/80 stock-dark:border-(--silk-glass-border) stock-dark:bg-transparent stock-dark:bg-(image:--silk-progress-bg) stock-dark:shadow-(--silk-settings-card-shadow)",
+          )}
+        >
           <button
             type="button"
-            className="flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-xl px-2.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className={cn(
+              "flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-xl px-2.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              size === "tv" && "min-h-12 focus-visible:ring-(--silk-violet)",
+            )}
             aria-expanded={expanded}
             aria-controls={checklistId}
             onClick={() => setExpanded(!expanded)}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs font-semibold tabular-nums stock-dark:bg-(--silk-surface-well) stock-dark:text-(--silk-violet)">
+              <span
+                className={cn(
+                  "shrink-0 rounded-full px-1.5 py-0.5 font-semibold tabular-nums",
+                  size === "tv"
+                    ? "bg-(--silk-surface-well) text-tv-small text-(--silk-violet)"
+                    : "bg-muted text-xs stock-dark:bg-(--silk-surface-well) stock-dark:text-(--silk-violet)",
+                )}
+              >
                 {gt("Step {current}/{total}", { current: currentNumber, total })}
               </span>
-              <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground sm:text-sm">
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate font-medium",
+                  size === "tv" ? "text-tv-small" : "text-xs text-foreground sm:text-sm",
+                )}
+              >
                 {activeStep?.text}
               </span>
               {startedAt || duration !== undefined ? (
-                <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums">
+                <span
+                  className={cn(
+                    "flex shrink-0 items-center gap-1 tabular-nums",
+                    size === "tv" ? "text-tv-small text-tv-muted" : "text-xs text-muted-foreground",
+                  )}
+                >
                   <ClockIcon aria-hidden="true" className="size-3" />
                   {startedAt ? (
                     <span
@@ -84,10 +113,15 @@ export function ActiveStepsBar({
                     key={step.id}
                     data-step-segment={step.status}
                     className={cn(
-                      "h-[3px] rounded-full",
+                      "rounded-full",
+                      size === "tv" ? "h-1.5" : "h-[3px]",
                       step.status === "pending"
-                        ? "bg-border/70 stock-dark:bg-(--silk-soft-edge)"
-                        : FILLED_SEGMENT,
+                        ? size === "tv"
+                          ? "bg-(--silk-soft-edge)"
+                          : "bg-border/70 stock-dark:bg-(--silk-soft-edge)"
+                        : size === "tv"
+                          ? "bg-(image:--silk-accent) shadow-(--silk-progress-glow)"
+                          : FILLED_SEGMENT,
                       step.status === "running" && "stock-dark:brightness-125",
                     )}
                   />
@@ -99,7 +133,12 @@ export function ActiveStepsBar({
                 className="h-[3px] w-full rounded-full bg-border/70 stock-dark:bg-(--silk-soft-edge)"
               >
                 <span
-                  className={cn("block h-full rounded-full", FILLED_SEGMENT)}
+                  className={cn(
+                    "block h-full rounded-full",
+                    size === "tv"
+                      ? "bg-(image:--silk-accent) shadow-(--silk-progress-glow)"
+                      : FILLED_SEGMENT,
+                  )}
                   style={{ width: `${(100 * filled) / total}%` }}
                 />
               </span>
@@ -111,7 +150,13 @@ export function ActiveStepsBar({
             className="max-h-[min(14rem,35vh)] overflow-y-auto overscroll-contain border-t border-border/60 px-2.5 py-1.5 stock-dark:border-(--silk-soft-edge)"
           >
             {steps.map((step) => (
-              <li key={step.id} className="flex items-start gap-2 py-1 text-xs break-words">
+              <li
+                key={step.id}
+                className={cn(
+                  "flex items-start gap-2 py-1 break-words",
+                  size === "tv" ? "text-tv-small" : "text-xs",
+                )}
+              >
                 <span className="flex size-4 shrink-0 items-center justify-center">
                   {step.status === "completed" ? (
                     <CheckIcon

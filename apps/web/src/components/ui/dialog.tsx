@@ -22,6 +22,7 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { useTvPrimitiveBack } from "~/components/tv/tvOverlayBack";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
 
@@ -44,9 +45,10 @@ function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolea
 }
 
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
+  const tvBack = useTvPrimitiveBack(props);
   return (
     <ControlledOpenContext value={props.open}>
-      <DialogPrimitive.Root {...props} />
+      <DialogPrimitive.Root {...props} {...tvBack} />
     </ControlledOpenContext>
   );
 }

@@ -8,7 +8,11 @@ Use [Codey](https://github.com/yaoshining/codey) as a separate provider from Pi.
 
 Set **Binary path** if `codey` isn't on the server's `PATH`. **Agent configuration directory** defaults to Codey's `~/.codey/agent`; **Session directory** follows Codey's configuration unless you override it. Both paths refer to the server. An instance can also set environment variables, launch arguments, and custom model IDs in `provider/model` format. When configuring a separate account, use a separate agent configuration directory. T3 Code does not copy Pi credentials or sessions into Codey.
 
-Use the directory fields instead of `--agent-dir` or `--session-dir` in launch arguments. T3 Code manages the RPC mode and session selection; the standalone Codey sandbox is not supported by this integration. Choose **Codey default** to let Codey use its configured model. Background discovery skips extensions and MCP; a model registered only by an extension can be entered as a custom model for use in live threads.
+Use the directory fields instead of `--agent-dir` or `--session-dir` in launch arguments. T3 Code manages the RPC mode and session selection; the standalone Codey sandbox is not supported by this integration. Choose **Codey default** to let Codey use its configured model.
+
+To use LiteLLM or another custom backend, configure it with `/provider` in Codey, then refresh the Codey instance in **Settings → Providers** and select the model in a new thread. Automatic discovery of saved `/provider` models requires a Codey build that includes [the offline catalog command](https://github.com/yaoshining/codey/pull/57) and uses Codey's default agent directory. Refreshing the catalog makes no requests to the backend. The live thread uses the backend configured in Codey.
+
+With an alternate agent directory, T3 Code still discovers models exposed by Codey's ordinary RPC inventory, including models configured in that directory's `models.json`. Background discovery skips extensions and MCP. You can enter a model registered by another extension as a custom model for live threads.
 
 For updates, rerun Codey's installer with the release or revision you want, then refresh the provider status. T3 Code checks the bundled Pi runtime through `codey --pi-version` and displays the Codey release version.
 

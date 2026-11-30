@@ -41,6 +41,7 @@ export interface ThreadWorkspace {
   readonly folders: ReadonlyArray<ThreadFolder>;
   /** Paths of the folders outside the thread's cwd, which an agent needs granted to reach. */
   readonly extraRoots: ReadonlyArray<string>;
+  readonly recordedWorktreeSource?: string;
 }
 
 const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
@@ -559,9 +560,15 @@ const make = Effect.gen(function* () {
             (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
           ),
         );
-      return taskFolder === null
-        ? EMPTY_WORKSPACE
-        : yield* forTaskFolder(input.worktreePath, taskFolder);
+      if (taskFolder === null) return EMPTY_WORKSPACE;
+      const workspace = yield* forTaskFolder(input.worktreePath, taskFolder);
+      // Only the stored project checkout mapping may propose a source for trust.
+      // Additional folders inferred from files in the checkout do not qualify.
+      const matches =
+        taskFolder.projectId === input.projectId &&
+        taskFolder.projectIsWorktree &&
+        (yield* realPath(input.worktreePath)) === (yield* realPath(taskFolder.projectPath));
+      return matches ? { ...workspace, recordedWorktreeSource: taskFolder.projectRoot } : workspace;
     }
     const project = yield* readProject(input.projectId);
     const tracked = yield* foldersOf(project);

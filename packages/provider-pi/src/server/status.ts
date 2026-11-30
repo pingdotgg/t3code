@@ -1,6 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   type CustomModelSetting,
+  PositiveInt,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
@@ -71,6 +72,18 @@ const piPresentation = (family: PiFamily) =>
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const PI_RPC_DISCOVERY_TIMEOUT_MS = 30_000;
 const PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS = 5_000;
+const CODEY_PASSIVE_PROBE_ARGS = [
+  "--mode",
+  "rpc",
+  "--no-session",
+  "--no-extensions",
+  "--no-tools",
+  "--no-mcp",
+  "--no-approve",
+  "--offline",
+] as const;
+const CODEY_PASSIVE_PROBE_TIMEOUT_MS = 5_000;
+const CODEY_CUSTOM_CATALOG_MAX_BYTES = 256 * 1024;
 
 const decodePiAuthCheck = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.optional(Schema.String) })),
@@ -90,6 +103,53 @@ const decodeCodeySpeed = Schema.decodeUnknownOption(
   ),
 );
 type CodeySpeedModels = Readonly<Record<string, ReadonlyArray<"priority" | "ultrafast">>>;
+
+const catalogText = (maxLength: number) =>
+  Schema.String.check(
+    Schema.makeFilter((value) => value.trim().length > 0),
+    Schema.isMaxLength(maxLength),
+    Schema.isPattern(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u),
+  );
+const CatalogThinkingLevel = Schema.Literals([
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+const CatalogThinkingMapping = Schema.optionalKey(Schema.NullOr(CatalogThinkingLevel));
+const CodeyCatalogModel = Schema.Struct({
+  provider: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,39}$/)),
+  providerLabel: Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/)),
+  api: Schema.Literals(["openai-completions", "openai-responses", "anthropic-messages"]),
+  id: catalogText(256),
+  name: catalogText(297),
+  reasoning: Schema.Boolean,
+  thinkingLevelMap: Schema.optionalKey(
+    Schema.Struct({
+      off: CatalogThinkingMapping,
+      minimal: CatalogThinkingMapping,
+      low: CatalogThinkingMapping,
+      medium: CatalogThinkingMapping,
+      high: CatalogThinkingMapping,
+      xhigh: CatalogThinkingMapping,
+      max: CatalogThinkingMapping,
+    }),
+  ),
+  contextWindow: PositiveInt,
+  maxTokens: PositiveInt,
+});
+const decodeCodeyCustomCatalog = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      models: Schema.Array(CodeyCatalogModel),
+    }),
+  ),
+  { onExcessProperty: "error" },
+);
 
 interface PiDiscovery extends PiDiscoveredCommands {
   readonly models: ReadonlyArray<ServerProviderModel>;
@@ -304,25 +364,33 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         );
   const speedCatalog =
     family === "codey" && !launchArgs.includes("--api-key")
-      ? yield* runPiVersionCommand(piSettings, environment, cwd, family, [
+      ? yield* runCodeyPassiveProbe(
+          piSettings,
+          environment,
+          cwd,
           "--codex-speed-capabilities",
-          "--mode",
-          "rpc",
-          "--no-session",
-          "--no-extensions",
-          "--no-tools",
-          "--no-mcp",
-          "--no-approve",
-          "--offline",
-        ]).pipe(
-          Effect.map((result) =>
-            result.code !== 0 || result.stdout.length > 16_384
-              ? undefined
-              : Option.getOrUndefined(decodeCodeySpeed(result.stdout))?.models,
+          16_384,
+        ).pipe(
+          Effect.map(
+            (result) =>
+              Option.getOrUndefined(Option.flatMap(result, decodeCodeySpeed))?.models ?? {},
           ),
-          Effect.timeoutOption("5 seconds"),
-          Effect.map((result) => Option.getOrUndefined(result) ?? {}),
-          Effect.orElseSucceed(() => ({})),
+          Effect.forkScoped,
+        )
+      : undefined;
+  const customCatalog =
+    family === "codey"
+      ? yield* runCodeyPassiveProbe(
+          piSettings,
+          environment,
+          cwd,
+          "--custom-provider-catalog",
+          CODEY_CUSTOM_CATALOG_MAX_BYTES,
+        ).pipe(
+          Effect.map(
+            (result) =>
+              Option.getOrUndefined(Option.flatMap(result, decodeCodeyCustomCatalog))?.models ?? [],
+          ),
           Effect.forkScoped,
         )
       : undefined;
@@ -353,7 +421,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         ),
     ),
   );
-  const discoveredModels = yield* Effect.fromResult(
+  const rpcModels = yield* Effect.fromResult(
     parseDiscoveredModels(
       modelsData,
       stateData,
@@ -370,6 +438,27 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   const activeModel = recordField(stateData, "model");
   const activeProvider = recordString(activeModel, "provider");
   const activeModelId = recordString(activeModel, "id");
+  const modelsBySlug = new Map(rpcModels.map((model) => [model.slug, model]));
+  for (const model of customCatalog === undefined ? [] : yield* Fiber.join(customCatalog)) {
+    const slug = `${model.provider}/${model.id}`;
+    modelsBySlug.set(slug, {
+      ...(modelsBySlug.get(slug) ?? { supportsTextGeneration: false }),
+      slug,
+      name: model.name,
+      subProvider: model.provider,
+      subProviderLabel: model.providerLabel,
+      contextWindow: model.contextWindow,
+      maxTokens: model.maxTokens,
+      isCustom: false,
+      capabilities: piModelCapabilities(
+        model,
+        model.provider === activeProvider && model.id === activeModelId
+          ? recordString(stateData, "thinkingLevel")
+          : undefined,
+      ),
+    });
+  }
+  const discoveredModels = [...modelsBySlug.values()];
   return {
     models:
       textGenerationModelSlugs === undefined
@@ -389,7 +478,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         ? { provider: activeProvider, id: activeModelId }
         : undefined,
     textGenerationUnavailable:
-      family === "codey" ? discoveredModels.length === 0 : textGenerationModelSlugs?.size === 0,
+      family === "codey" ? rpcModels.length === 0 : textGenerationModelSlugs?.size === 0,
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
@@ -442,6 +531,7 @@ export const runPiVersionCommand = Effect.fn("PiProviderStatus.runPiVersionComma
   cwd?: string,
   family: PiFamily = "pi",
   flags: string | ReadonlyArray<string> = "--version",
+  maxStdoutBytes?: number,
 ) {
   const command = piSettings.binaryPath || family;
   const spawnCommand = yield* resolveSpawnCommand(
@@ -459,6 +549,38 @@ export const runPiVersionCommand = Effect.fn("PiProviderStatus.runPiVersionComma
       shell: spawnCommand.shell,
       ...(cwd === undefined ? {} : { cwd }),
     }),
+    maxStdoutBytes === undefined ? undefined : { maxStdoutBytes },
+  );
+});
+
+const runCodeyPassiveProbe = Effect.fn("PiProviderStatus.runCodeyPassiveProbe")(function* (
+  piSettings: PiSettings,
+  environment: NodeJS.ProcessEnv,
+  cwd: string | undefined,
+  flag: "--codex-speed-capabilities" | "--custom-provider-catalog",
+  maxStdoutBytes: number,
+) {
+  const launch = buildPiRpcLaunch({
+    launchArgs: [],
+    environment,
+    mcpSession: undefined,
+    extensionPath: undefined,
+  });
+  return yield* runPiVersionCommand(
+    piSettings,
+    launch.env,
+    cwd,
+    "codey",
+    [flag, ...CODEY_PASSIVE_PROBE_ARGS],
+    maxStdoutBytes,
+  ).pipe(
+    Effect.filterOrFail(
+      (result) => result.code === 0,
+      () => undefined,
+    ),
+    Effect.map((result) => result.stdout),
+    Effect.timeout(CODEY_PASSIVE_PROBE_TIMEOUT_MS),
+    Effect.option,
   );
 });
 

@@ -126,6 +126,8 @@ const piDiscoverySpawner = (
     readonly state?: unknown;
     readonly authCheck?: string | undefined;
     readonly codeySpeed?: string;
+    readonly codeyCatalog?: Parameters<typeof processHandle>[0];
+    readonly codeyCatalogEnvironment?: NodeJS.ProcessEnv;
     /** Without `--no-approve`, print a project-trust dialog and exit 0 as Pi 1.x does. */
     readonly startupDialog?: boolean;
     /** What `--no-approve` lists once project-local extensions are skipped. */
@@ -139,6 +141,26 @@ const piDiscoverySpawner = (
         return Effect.succeed(processHandle({ stdout: `pi ${options.version ?? "0.84.3"}\n` }));
       }
       if (args[0] === "--pi-version") return Effect.succeed(processHandle({ stdout: "1.7.0\n" }));
+      if (args[0] === "--custom-provider-catalog") {
+        assert.deepEqual(args.slice(1), [
+          "--mode",
+          "rpc",
+          "--no-session",
+          "--no-extensions",
+          "--no-tools",
+          "--no-mcp",
+          "--no-approve",
+          "--offline",
+        ]);
+        if (
+          options.codeyCatalogEnvironment !== undefined &&
+          ChildProcess.isStandardCommand(command)
+        ) {
+          assert.include(command.options.env ?? {}, options.codeyCatalogEnvironment);
+          assert.equal(command.options.extendEnv, false);
+        }
+        return Effect.succeed(processHandle(options.codeyCatalog ?? { exitCode: 2 }));
+      }
       if (args[0] === "--codex-speed-capabilities") {
         return Effect.succeed(
           processHandle({
@@ -183,6 +205,147 @@ const settings = {
   launchArgs: "",
   customModels: [],
 } as const;
+
+const customCatalogModel = {
+  provider: "litellm",
+  providerLabel: "LiteLLM",
+  api: "openai-responses",
+  id: "openai/fixture",
+  name: "LiteLLM/openai/fixture",
+  reasoning: true,
+  thinkingLevelMap: { minimal: null, xhigh: "xhigh" },
+  contextWindow: 123_456,
+  maxTokens: 8192,
+};
+const customCatalog = (models: ReadonlyArray<unknown>) => JSON.stringify({ version: 1, models });
+
+describe("Codey custom provider discovery", () => {
+  it.effect("merges the passive catalog with the RPC inventory", () =>
+    Effect.gen(function* () {
+      const spawner = yield* piDiscoverySpawner(
+        {
+          models: [
+            { provider: "openai", id: "stock" },
+            { provider: "litellm", id: "rpc" },
+          ],
+        },
+        undefined,
+        Effect.void,
+        {
+          codeyCatalog: {
+            stdout: customCatalog([customCatalogModel, { ...customCatalogModel, id: "rpc" }]),
+          },
+        },
+      );
+      const status = yield* checkPiProviderStatus(
+        { ...settings, binaryPath: "codey", launchArgs: "--extension user-extension.ts" },
+        {},
+        undefined,
+        undefined,
+        "codey",
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      assert.deepEqual(
+        status.models.map(({ slug }) => slug),
+        ["default", "openai/stock", "litellm/rpc", "litellm/openai/fixture"],
+      );
+      const model = status.models.at(-1);
+      assert.include(model, {
+        name: customCatalogModel.name,
+        subProvider: "litellm",
+        subProviderLabel: "LiteLLM",
+        contextWindow: 123_456,
+        maxTokens: 8192,
+        supportsTextGeneration: false,
+      });
+      const thinking = model?.capabilities?.optionDescriptors?.find(({ id }) => id === "thinking");
+      assert.deepEqual(thinking?.type === "select" && thinking.options.map(({ id }) => id), [
+        "off",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+      ]);
+      assert.include(
+        status.models.find(({ slug }) => slug === "litellm/rpc"),
+        {
+          subProviderLabel: "LiteLLM",
+          maxTokens: 8192,
+        },
+      );
+    }),
+  );
+
+  it.effect.each([
+    { name: "legacy CLI", output: { exitCode: 2 } },
+    { name: "alternate profile", output: { stdout: customCatalog([]) } },
+    { name: "malformed JSON", output: { stdout: "not JSON" } },
+    {
+      name: "invalid limits",
+      output: { stdout: customCatalog([{ ...customCatalogModel, maxTokens: -1 }]) },
+    },
+    {
+      name: "unexpected fields",
+      output: { stdout: customCatalog([{ ...customCatalogModel, key: "fixture" }]) },
+    },
+    {
+      name: "oversized output",
+      output: { stdout: customCatalog([customCatalogModel]).padEnd(1024 * 1024, " ") },
+    },
+  ])("keeps the ordinary models for $name", ({ output }) =>
+    Effect.gen(function* () {
+      const environment = { CODEY_CODING_AGENT_DIR: "/fixture/alternate" };
+      const spawner = yield* piDiscoverySpawner(
+        { models: [{ provider: "fixture", id: "ordinary" }] },
+        undefined,
+        Effect.void,
+        { codeyCatalog: output, codeyCatalogEnvironment: environment },
+      );
+      const status = yield* checkPiProviderStatus(
+        { ...settings, binaryPath: "codey" },
+        environment,
+        undefined,
+        undefined,
+        "codey",
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      assert.deepEqual(
+        status.models.map(({ slug }) => slug),
+        ["default", "fixture/ordinary"],
+      );
+    }),
+  );
+
+  it.effect("keeps the RPC inventory if the passive catalog times out", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const spawner = yield* piDiscoverySpawner(
+        { models: [{ provider: "openai", id: "stock" }] },
+        undefined,
+        Effect.void,
+        {
+          codeyCatalog: {
+            answered: Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+          },
+        },
+      );
+      const status = yield* checkPiProviderStatus(
+        { ...settings, binaryPath: "codey" },
+        {},
+        undefined,
+        undefined,
+        "codey",
+      ).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(
+        (yield* Fiber.join(status)).models.map(({ slug }) => slug),
+        ["default", "openai/stock"],
+      );
+    }),
+  );
+});
 
 const BROKEN_ADVISORY = {
   status: "broken",
