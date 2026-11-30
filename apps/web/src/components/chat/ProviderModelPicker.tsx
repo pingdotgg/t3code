@@ -11,9 +11,11 @@ import {
   createContext,
   memo,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useRef,
   useState,
 } from "react";
@@ -37,18 +39,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
   if (!popup) return;
-  const { documentElement, body } = document;
-  const previousDocumentOverscrollBehavior = documentElement.style.overscrollBehavior;
-  const previousBodyOverflow = body.style.overflow;
-  const previousBodyPaddingRight = body.style.paddingRight;
-  const scrollbarWidth = window.innerWidth - documentElement.clientWidth;
-
-  documentElement.style.overscrollBehavior = "contain";
-  body.style.overflow = "hidden";
-  if (scrollbarWidth > 0) {
-    body.style.paddingRight = `${scrollbarWidth}px`;
-  }
-
   const shouldAllowOverlayScroll = (target: EventTarget | null) => {
     return (
       target instanceof Element &&
@@ -79,14 +69,18 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   return () => {
     document.removeEventListener("wheel", preventBackgroundWheel, { capture: true });
     document.removeEventListener("touchmove", preventBackgroundTouchMove, { capture: true });
-    documentElement.style.overscrollBehavior = previousDocumentOverscrollBehavior;
-    body.style.overflow = previousBodyOverflow;
-    body.style.paddingRight = previousBodyPaddingRight;
   };
 }
 
 /** What a docked effort column needs from its picker: the model it serves. */
 export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
+
+export interface ProviderModelPickerActions {
+  open: () => void;
+  close: () => void;
+  toggle: () => void;
+  isOpen: () => boolean;
+}
 
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
@@ -108,6 +102,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   disabled?: boolean;
   terminalOpen?: boolean;
   open?: boolean;
+  /** Forces an uncontrolled picker closed when its host hides (e.g. collapsed composer or modal). */
+  forceClosed?: boolean;
+  actionsRef?: RefObject<ProviderModelPickerActions | null>;
   popupAlign?: "start" | "end";
   triggerClassName?: string;
   triggerLabel?: string;
@@ -131,7 +128,31 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 }) {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
-  const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
+  if (props.open === undefined && props.forceClosed && uncontrolledIsMenuOpen) {
+    setUncontrolledIsMenuOpen(false);
+  }
+  const isMenuOpen = props.forceClosed ? false : (props.open ?? uncontrolledIsMenuOpen);
+  const setIsMenuOpen = (open: boolean) => {
+    const nextOpen = props.forceClosed ? false : open;
+    props.onOpenChange?.(nextOpen);
+    if (props.open === undefined) {
+      setUncontrolledIsMenuOpen(nextOpen);
+    }
+  };
+  useImperativeHandle(props.actionsRef, () => ({
+    open: () => {
+      if (!props.disabled) setIsMenuOpen(true);
+    },
+    close: () => setIsMenuOpen(false),
+    toggle: () => {
+      if (isMenuOpen) {
+        setIsMenuOpen(false);
+      } else if (!props.disabled) {
+        setIsMenuOpen(true);
+      }
+    },
+    isOpen: () => isMenuOpen,
+  }));
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -184,13 +205,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     : triggerTitle;
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
-
-  const setIsMenuOpen = (open: boolean) => {
-    props.onOpenChange?.(open);
-    if (props.open === undefined) {
-      setUncontrolledIsMenuOpen(open);
-    }
-  };
 
   /**
    * Focuses the selected reasoning level, else the first level. With `rows: "any"` it falls back

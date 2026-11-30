@@ -1,4 +1,6 @@
+import type { RefObject } from "react";
 import type { ChatComposerProps } from "./ChatComposer";
+import type { ProviderModelPickerActions } from "./ProviderModelPicker";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
@@ -83,8 +85,7 @@ export function ComposerControlsBar(props: {
   keybindings: ChatComposerProps["keybindings"];
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   terminalOpen: boolean;
-  modelPickerOpen: boolean;
-  onModelPickerOpenChange: (open: boolean) => void;
+  modelPickerActionsRef: RefObject<ProviderModelPickerActions | null>;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
 }) {
@@ -127,8 +128,7 @@ export function ComposerControlsBar(props: {
     keybindings,
     modelOptionsByInstance,
     terminalOpen,
-    modelPickerOpen,
-    onModelPickerOpenChange,
+    modelPickerActionsRef,
     modelPickerIconClassName,
     getModelDisabledReason,
   } = props;
@@ -234,7 +234,8 @@ export function ComposerControlsBar(props: {
         />
       }
       terminalOpen={terminalOpen}
-      open={modelPickerOpen}
+      forceClosed={composerControlsHidden}
+      actionsRef={modelPickerActionsRef}
       instanceIndicatorBackground={
         composerControlsCollapsed
           ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
@@ -243,7 +244,6 @@ export function ComposerControlsBar(props: {
       {...(modelPickerIconClassName
         ? { activeProviderIconClassName: modelPickerIconClassName }
         : {})}
-      onOpenChange={onModelPickerOpenChange}
       getModelDisabledReason={getModelDisabledReason}
       onOpenProviderSetup={onOpenProviderSetup}
     />

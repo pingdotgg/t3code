@@ -18,10 +18,12 @@ import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubPro
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
+  Fragment,
   memo,
   useState,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   type ReactNode,
@@ -174,10 +176,15 @@ function adjacentModelPickerProvider(input: {
 
 const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
+const MODEL_LIST_VIRTUALIZE_THRESHOLD = 32;
 // Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
 const LIST_CHROME_UNITS = 15.5;
+
+interface ModelPickerListHandle {
+  scrollIndexIntoView?: (options: { index: number; animated?: boolean }) => void;
+}
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
@@ -280,20 +287,43 @@ function ModelPickerList({
   extraData,
   renderItem,
 }: {
-  listRef: RefObject<LegendListRef | null>;
+  listRef: RefObject<ModelPickerListHandle | null>;
   itemKeys: ReadonlyArray<string>;
   extraData: unknown;
   renderItem: (props: { item: string; index: number }) => ReactNode;
 }) {
+  const virtualized = itemKeys.length > MODEL_LIST_VIRTUALIZE_THRESHOLD;
   const [showTopScrollFade, setShowTopScrollFade] = useState(false);
   const [showBottomScrollFade, setShowBottomScrollFade] = useState(false);
-  const updateScrollFades = () => {
-    const metrics = listRef.current?.getState();
+  const legendListRef = useRef<LegendListRef | null>(null);
+  const plainListRef = useRef<HTMLDivElement | null>(null);
+  const updateVirtualizedScrollFades = () => {
+    const metrics = legendListRef.current?.getState();
     if (!metrics) return;
     setShowTopScrollFade(!metrics.isAtStart);
     setShowBottomScrollFade(!metrics.isAtEnd);
   };
-  const scrollRef = useLegendListRef(listRef, updateScrollFades);
+  const updatePlainScrollFades = () => {
+    const container = plainListRef.current;
+    if (!container) return;
+    const { scrollTop, scrollHeight, clientHeight } = container;
+    setShowTopScrollFade(scrollTop > 1);
+    setShowBottomScrollFade(scrollHeight - clientHeight - scrollTop > 1);
+  };
+  const scrollRef = useLegendListRef(legendListRef, updateVirtualizedScrollFades);
+
+  useImperativeHandle(listRef, () => ({
+    scrollIndexIntoView: (options) => {
+      if (virtualized) {
+        void legendListRef.current?.scrollIndexIntoView?.(options);
+        return;
+      }
+      const items = plainListRef.current?.querySelectorAll<HTMLElement>(
+        '[data-slot="combobox-item"]',
+      );
+      items?.[options.index]?.scrollIntoView({ block: "nearest" });
+    },
+  }));
 
   return (
     <div
@@ -303,28 +333,46 @@ function ModelPickerList({
       )}
     >
       <ComboboxListVirtualized>
-        <LegendList<string>
-          ref={scrollRef}
-          data={itemKeys}
-          extraData={extraData}
-          keyExtractor={(modelKey) => modelKey}
-          renderItem={renderItem}
-          estimatedItemSize={MODEL_LIST_ESTIMATED_ITEM_SIZE}
-          drawDistance={480}
-          recycleItems
-          contentContainerClassName="pl-2 pr-px"
-          ItemSeparatorComponent={ModelListSeparator}
-          onLayout={updateScrollFades}
-          onScroll={updateScrollFades}
-          onReady={updateScrollFades}
-          className={cn(
-            "scrollbar-gutter-stable h-full overflow-x-hidden overscroll-y-contain py-1.5 [&::-webkit-scrollbar-track]:my-2",
-            getVirtualizedScrollFadeClassName({
-              top: showTopScrollFade,
-              bottom: showBottomScrollFade,
-            }),
-          )}
-        />
+        {virtualized ? (
+          <LegendList<string>
+            ref={scrollRef}
+            data={itemKeys}
+            extraData={extraData}
+            keyExtractor={(modelKey) => modelKey}
+            renderItem={renderItem}
+            estimatedItemSize={MODEL_LIST_ESTIMATED_ITEM_SIZE}
+            drawDistance={480}
+            recycleItems
+            contentContainerClassName="pl-2 pr-px"
+            ItemSeparatorComponent={ModelListSeparator}
+            onLayout={updateVirtualizedScrollFades}
+            onScroll={updateVirtualizedScrollFades}
+            onReady={updateVirtualizedScrollFades}
+            className={cn(
+              "scrollbar-gutter-stable h-full overflow-x-hidden overscroll-y-contain py-1.5 [&::-webkit-scrollbar-track]:my-2",
+              getVirtualizedScrollFadeClassName({
+                top: showTopScrollFade,
+                bottom: showBottomScrollFade,
+              }),
+            )}
+          />
+        ) : (
+          <div
+            ref={plainListRef}
+            onScroll={updatePlainScrollFades}
+            className={cn(
+              "scrollbar-gutter-stable flex h-full flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-y-contain py-1.5 pl-2 pr-px [&::-webkit-scrollbar-track]:my-2",
+              getVirtualizedScrollFadeClassName({
+                top: showTopScrollFade,
+                bottom: showBottomScrollFade,
+              }),
+            )}
+          >
+            {itemKeys.map((item, index) => (
+              <Fragment key={item}>{renderItem({ item, index })}</Fragment>
+            ))}
+          </div>
+        )}
       </ComboboxListVirtualized>
     </div>
   );
@@ -386,7 +434,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
-  const modelListRef = useRef<LegendListRef | null>(null);
+  const modelListRef = useRef<ModelPickerListHandle | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
   useLayoutEffect(() => registerModelPickerContent(), []);
