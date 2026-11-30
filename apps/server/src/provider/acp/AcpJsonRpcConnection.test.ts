@@ -339,6 +339,160 @@ describe("AcpSessionRuntime", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("waits for a released prompt to finish native cancellation before another prompt", () =>
+    Effect.gen(function* () {
+      const toolStarted = yield* Deferred.make<void>();
+      const cancelReceived = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      const events: Array<AcpSessionRuntime.AcpSessionRuntimeEvent> = [];
+      let promptRequests = 0;
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
+        },
+        cancelBehavior: "wait-for-prompt",
+        requestLogger: (event) =>
+          Effect.sync(() => {
+            if (event.method === "session/prompt" && event.status === "started") {
+              promptRequests += 1;
+            }
+          }),
+      });
+      yield* runtime.getEvents().pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "EventStreamBarrier") {
+            return Deferred.succeed(event.acknowledge, undefined);
+          }
+          events.push(event);
+          if (event._tag === "ToolCallUpdated" && event.toolCall.status === "inProgress") {
+            return Deferred.succeed(toolStarted, undefined);
+          }
+          if (event._tag === "ThoughtDelta" && event.text === "native-cancel-received") {
+            return Deferred.succeed(cancelReceived, undefined);
+          }
+          return Effect.void;
+        }),
+        Effect.forkChild,
+      );
+      yield* runtime.start();
+      const prompt = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "first" }] }, { released })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(toolStarted);
+      yield* Deferred.succeed(released, undefined);
+
+      const steerError = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "steer" }] })
+        .pipe(Effect.flip);
+      expect(steerError).toMatchObject({ _tag: "AcpRequestError" });
+
+      const cancellation = yield* runtime.cancel.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(cancelReceived);
+      const replacement = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "next" }] })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+
+      expect(prompt.pollUnsafe()).toBeUndefined();
+      expect(cancellation.pollUnsafe()).toBeUndefined();
+      expect(promptRequests).toBe(2);
+
+      yield* runtime.request("_test/finish-cancel", {});
+      yield* Fiber.join(cancellation);
+
+      expect(yield* Fiber.join(prompt)).toEqual({
+        stopReason: "cancelled",
+        _meta: { nativeCancel: true },
+      });
+      expect(
+        events.some(
+          (event) =>
+            event._tag === "ToolCallUpdated" &&
+            event.toolCall.status === "failed" &&
+            event.toolCall.detail === "Cancelled.",
+        ),
+      ).toBe(true);
+      const cancelledDelta = events.find(
+        (event) => event._tag === "ContentDelta" && event.text === "Request cancelled.",
+      );
+      expect(cancelledDelta?._tag).toBe("ContentDelta");
+      if (cancelledDelta?._tag === "ContentDelta") {
+        expect(
+          events.filter(
+            (event) =>
+              event._tag === "AssistantItemCompleted" && event.itemId === cancelledDelta.itemId,
+          ),
+        ).toHaveLength(1);
+      }
+      expect(yield* Fiber.join(replacement)).toMatchObject({ stopReason: "end_turn" });
+      expect(promptRequests).toBe(3);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("retires the runtime when a released prompt does not finish native cancellation", () =>
+    Effect.gen(function* () {
+      const toolStarted = yield* Deferred.make<void>();
+      const cancelReceived = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      const terminated = yield* Deferred.make<EffectAcpErrors.AcpError>();
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
+        },
+        cancelBehavior: "wait-for-prompt",
+        cancelTimeout: "5 seconds",
+        onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
+      });
+      yield* runtime.getEvents().pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "EventStreamBarrier") {
+            return Deferred.succeed(event.acknowledge, undefined);
+          }
+          if (event._tag === "ToolCallUpdated" && event.toolCall.status === "inProgress") {
+            return Deferred.succeed(toolStarted, undefined);
+          }
+          if (event._tag === "ThoughtDelta" && event.text === "native-cancel-received") {
+            return Deferred.succeed(cancelReceived, undefined);
+          }
+          return Effect.void;
+        }),
+        Effect.forkChild,
+      );
+      yield* runtime.start();
+      const prompt = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "first" }] }, { released })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(toolStarted);
+      yield* Deferred.succeed(released, undefined);
+
+      const steerError = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "steer" }] })
+        .pipe(Effect.flip);
+      expect(steerError).toMatchObject({ _tag: "AcpRequestError" });
+
+      const cancellation = yield* runtime.cancel.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(cancelReceived);
+      expect(cancellation.pollUnsafe()).toBeUndefined();
+
+      yield* TestClock.adjust("5 seconds");
+      const cancelError = yield* Fiber.join(cancellation).pipe(Effect.flip);
+      expect(cancelError).toMatchObject({
+        _tag: "AcpTransportError",
+        method: "session/cancel",
+      });
+      expect(yield* Deferred.await(terminated)).toBe(cancelError);
+      expect(Exit.isFailure(yield* Fiber.await(prompt))).toBe(true);
+      expect(
+        yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "must not run" }] })
+          .pipe(Effect.flip),
+      ).toBe(cancelError);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("reports an idle child exit and rejects later prompts", () =>
     Effect.gen(function* () {
       const stopped = yield* Deferred.make<string>();
