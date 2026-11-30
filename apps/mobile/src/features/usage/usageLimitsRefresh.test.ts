@@ -1,10 +1,13 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { environmentIdsKey } from "@t3tools/client-runtime/state/usage";
 import * as Cause from "effect/Cause";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { RpcClientError } from "effect/rpc";
+import * as Socket from "effect/socket/Socket";
 import { expect, it, vi } from "vite-plus/test";
 
-type RefreshResult = AsyncResult.AsyncResult<void, string>;
+type RefreshResult = AsyncResult.AsyncResult<void, string | RpcClientError.RpcClientError>;
 
 const state = vi.hoisted(() => ({
   refresh: (_environmentId: string): Promise<RefreshResult> => {
@@ -45,10 +48,16 @@ const failure: RefreshResult = AsyncResult.failure(Cause.fail("offline"));
 
 function setup(refresh: (environmentId: string) => Promise<RefreshResult>) {
   state.refresh = refresh;
+  state.fresh = [];
   const registry = AtomRegistry.make();
   return {
     registry,
     failures: (ids: readonly EnvironmentId[]) => {
+      const atom = limitsRefreshFailuresAtom(environmentIdsKey(ids));
+      registry.mount(atom);
+      return registry.get(atom).map(([environmentId]) => environmentId);
+    },
+    errors: (ids: readonly EnvironmentId[]) => {
       const atom = limitsRefreshFailuresAtom(environmentIdsKey(ids));
       registry.mount(atom);
       return registry.get(atom);
@@ -69,4 +78,24 @@ it("skips an automatic refresh inside the throttle window without touching the o
   expect(failures([a])).toEqual([]);
   // Only the user's refreshes reached the server, and each asked providers to read again.
   expect(state.fresh).toEqual([true, true]);
+});
+
+it("keeps why an in-flight limits refresh failed until a refresh succeeds", async () => {
+  const lab = EnvironmentId.make("mobile-limits-reason");
+  // What server.refreshProviders fails with when the host's socket closes mid-request.
+  const socketClosed = new RpcClientError.RpcClientError({
+    reason: new Socket.SocketCloseError({ code: 1012, closeReason: "service restart" }),
+  });
+  const { registry, errors } = setup(() =>
+    Promise.resolve(AsyncResult.failure(Cause.fail(socketClosed))),
+  );
+  await refreshEnvironmentLimits(registry, lab);
+  expect(errors([lab])).toEqual([[lab, socketClosed]]);
+  expect(errorDisplayMessage(errors([lab])[0]?.[1])).toBe(
+    "SocketCloseError: 1012: service restart",
+  );
+
+  state.refresh = () => Promise.resolve(success);
+  await refreshEnvironmentLimits(registry, lab);
+  expect(errors([lab])).toEqual([]);
 });
