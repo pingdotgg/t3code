@@ -121,6 +121,8 @@ import {
   threadRouteConnectionWait,
   threadRouteIsHydrating,
   threadRouteOpensDraft,
+  threadUnavailableReason,
+  type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "./resume-thread";
@@ -240,7 +242,7 @@ function ThreadRouteButton(props: {
       disabled={busy}
       onPress={props.onPress}
       className={cn(
-        "min-h-10 flex-1 flex-row items-center justify-center gap-2 rounded-full px-3 active:opacity-70",
+        "min-h-[44px] flex-1 flex-row items-center justify-center gap-2 rounded-full px-3 active:opacity-70 android:min-h-[48px]",
         props.tone === "primary" ? "bg-primary" : "border border-foreground/15",
         busy && "opacity-55",
       )}
@@ -263,8 +265,6 @@ function ThreadRouteButton(props: {
   );
 }
 
-type ThreadUnavailableReason = "missing" | "switched-off" | "unknown-environment";
-
 function ThreadUnavailableScreen(props: {
   readonly reason: ThreadUnavailableReason;
   readonly environment: string;
@@ -284,6 +284,22 @@ function ThreadUnavailableScreen(props: {
           tone="primary"
           label={gt("Add environment")}
           onPress={props.onAddEnvironment}
+        />
+      </ThreadRouteMessage>
+    );
+  }
+  if (props.reason === "unsupported") {
+    // The supervisor pauses an incompatible environment, so Reconnect could not help here.
+    return (
+      <ThreadRouteMessage
+        title={gt("Client not supported")}
+        detail={gt("Use compatible versions of the app and server to connect.")}
+        subtitle={environment}
+      >
+        <ThreadRouteButton
+          tone="primary"
+          label={gt("Connections")}
+          onPress={props.onOpenConnections}
         />
       </ThreadRouteMessage>
     );
@@ -536,13 +552,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 
   return withInspectorHeader(
     <ThreadUnavailableScreen
-      reason={
-        routeEnvironmentRuntime === null
-          ? "unknown-environment"
-          : routeEnvironment?.isEnabled === false
-            ? "switched-off"
-            : "missing"
-      }
+      reason={threadUnavailableReason({
+        environmentRegistered: routeEnvironmentRuntime !== null,
+        environmentEnabled: routeEnvironment?.isEnabled !== false,
+        connectionState: routeConnectionState,
+      })}
       environment={routeEnvironment?.environmentLabel ?? environmentId}
       onReconnect={() => onReconnectEnvironment(environmentId)}
       onOpenConnections={() => {

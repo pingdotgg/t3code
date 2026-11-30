@@ -77,6 +77,22 @@ export function threadRouteConnectionWait(input: {
   }
 }
 
+export type ThreadUnavailableReason =
+  | "missing"
+  | "switched-off"
+  | "unknown-environment"
+  | "unsupported";
+
+export function threadUnavailableReason(input: {
+  readonly environmentRegistered: boolean;
+  readonly environmentEnabled: boolean;
+  readonly connectionState: EnvironmentConnectionPhase;
+}): ThreadUnavailableReason {
+  if (!input.environmentRegistered) return "unknown-environment";
+  if (!input.environmentEnabled) return "switched-off";
+  return input.connectionState === "unsupported" ? "unsupported" : "missing";
+}
+
 /**
  * A thread keeps its sync error until the new connection resubscribes, so the first renders after
  * a reconnect still show the old connection's error. Only an error the live connection reported
