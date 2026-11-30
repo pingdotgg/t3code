@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { IssueTrackerKind } from "@t3tools/contracts";
+import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -136,6 +136,8 @@ const Comment = Schema.Struct({
   author: Schema.optional(Schema.NullOr(User)),
   body: Schema.optional(Schema.Unknown),
   created: Schema.String,
+  /** False on a Service Management internal note. */
+  jsdPublic: Schema.optional(Schema.NullOr(Schema.Boolean)),
 });
 export type JiraComment = typeof Comment.Type;
 
@@ -358,14 +360,22 @@ export class JiraApi extends Context.Service<
       id: string,
       fields?: Record<string, unknown>,
     ) => Effect.Effect<void, IssueTrackerError>;
-    /** A document on Cloud, wiki markup on Data Center. */
-    readonly addComment: (key: string, body: unknown) => Effect.Effect<void, IssueTrackerError>;
+    /**
+     * A document on Cloud, wiki markup on Data Center. On a Service Management issue the comment is
+     * an internal note unless `audience` is public.
+     */
+    readonly addComment: (
+      key: string,
+      body: unknown,
+      audience: IssueCommentAudience | undefined,
+    ) => Effect.Effect<void, IssueTrackerError>;
     readonly labels: Effect.Effect<
       { readonly names: ReadonlyArray<string>; readonly truncated: boolean },
       IssueTrackerError
     >;
     readonly assignable: (
       project: string,
+      filter?: { readonly query: string } | { readonly accountId: string },
     ) => Effect.Effect<
       { readonly users: ReadonlyArray<JiraUser>; readonly truncated: boolean },
       IssueTrackerError
@@ -771,7 +781,7 @@ export const make = Effect.gen(function* () {
     });
 
   const addComment: JiraApi["Service"]["addComment"] = Effect.fn("JiraApi.addComment")(
-    function* (key, body) {
+    function* (key, body, audience) {
       const issue = yield* send(
         "addComment",
         Schema.Struct({ fields: Schema.Struct({ project: Schema.optional(IssueProject) }) }),
@@ -781,13 +791,25 @@ export const make = Effect.gen(function* () {
           query: { fields: "project" },
         },
       );
+      const serviceDesk = issue.fields.project?.projectTypeKey === "service_desk";
+      if (!serviceDesk && audience === "internal") {
+        return yield* fail(
+          "addComment",
+          "failed",
+          `${key} is not in a Service Management project, so it has no internal notes.`,
+        );
+      }
       // A service desk comment is a reply the customer sees unless marked internal.
-      const internal = issue.fields.project?.projectTypeKey === "service_desk";
       yield* send("addComment", Schema.Unknown, {
         method: "POST",
         path: `/issue/${encodeURIComponent(key)}/comment`,
-        body: internal
-          ? { body, properties: [{ key: "sd.public.comment", value: { internal: true } }] }
+        body: serviceDesk
+          ? {
+              body,
+              properties: [
+                { key: "sd.public.comment", value: { internal: audience !== "public" } },
+              ],
+            }
           : { body },
       });
     },
@@ -822,7 +844,7 @@ export const make = Effect.gen(function* () {
       ),
   });
 
-  const assignable: JiraApi["Service"]["assignable"] = (project) =>
+  const assignable: JiraApi["Service"]["assignable"] = (project, filter) =>
     byDeployment("assignable", undefined, {
       cloud: () =>
         paged(
@@ -830,7 +852,7 @@ export const make = Effect.gen(function* () {
             send("assignable", Schema.Array(User), {
               method: "GET",
               path: "/user/assignable/search",
-              query: { project, startAt, maxResults: PAGE },
+              query: { project, startAt, maxResults: PAGE, ...filter },
             }),
           // Jira drops users the caller may not see after paging, so a short page is not the last.
           true,
@@ -839,8 +861,13 @@ export const make = Effect.gen(function* () {
         send("assignable", Schema.Array(User), {
           method: "GET",
           path: "/user/assignable/search",
-          // An empty `username` asks for everyone assignable.
-          query: { project, username: "", maxResults: PAGE },
+          // `username` matches a login, name or email; an empty one asks for everyone assignable.
+          query: {
+            project,
+            username:
+              filter === undefined ? "" : "query" in filter ? filter.query : filter.accountId,
+            maxResults: PAGE,
+          },
         }).pipe(Effect.map((users) => ({ users, truncated: users.length >= PAGE }))),
     });
 

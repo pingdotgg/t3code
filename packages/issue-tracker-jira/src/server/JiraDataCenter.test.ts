@@ -523,8 +523,9 @@ describe("JiraIssueTracker on Data Center", () => {
 
   it.effect("offers assignable people by login and the labels Jira suggests", () =>
     Effect.gen(function* () {
-      const { tracker } = fakeDataCenter({
-        "GET /user/assignable/search": () => [user("theo", "Theo")],
+      const { tracker, requests } = fakeDataCenter({
+        "GET /user/assignable/search": ({ query }) =>
+          query.get("username") === "jordan" ? [user("jordan", "Jordan")] : [user("theo", "Theo")],
         "GET /jql/autocompletedata/suggestions": () => ({ results: [{ value: "bug" }] }),
       });
       const api = yield* tracker;
@@ -532,8 +533,15 @@ describe("JiraIssueTracker on Data Center", () => {
       expect(candidates).toEqual({
         labels: [{ name: "bug", color: null, description: null }],
         assignees: [{ login: "Theo", name: "Theo", avatarUrl: null, id: "theo" }],
+        assigneeSearch: true,
         truncated: true,
       });
+      // A person search goes to Jira as `username`, which matches a login, name or email.
+      expect(yield* api.listCandidates({ ...target, query: "jordan" })).toMatchObject({
+        labels: [],
+        assignees: [{ login: "Jordan", id: "jordan" }],
+      });
+      expect(requests.at(-1)?.query.get("username")).toBe("jordan");
     }),
   );
 
