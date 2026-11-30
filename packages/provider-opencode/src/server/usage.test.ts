@@ -22,7 +22,18 @@ import {
 } from "./usage.fixture.ts";
 import { openCodeUsageReader, readOpenCodeUsage } from "./usage.ts";
 
-const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false }));
+const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false, mainReadOnlyOpens: 0 }));
+
+vi.mock("node:sqlite", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeSqlite>();
+  class DatabaseSync extends actual.DatabaseSync {
+    constructor(...args: ConstructorParameters<typeof actual.DatabaseSync>) {
+      if (args[1]?.readOnly) readerWorkers.mainReadOnlyOpens++;
+      super(...args);
+    }
+  }
+  return { ...actual, DatabaseSync };
+});
 
 // Statement spies only see the main thread, so reader workers fail to start unless a test enables them.
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -320,6 +331,7 @@ describe("readOpenCodeUsage", () => {
         Effect.sync(() => {
           readerWorkers.enabled = true;
           readerWorkers.started = 0;
+          readerWorkers.mainReadOnlyOpens = 0;
         }),
         () => Effect.sync(() => (readerWorkers.enabled = false)),
       );
@@ -364,6 +376,7 @@ describe("readOpenCodeUsage", () => {
       // A large database must not be read on the server's event loop.
       assert.isAbove(readerWorkers.started, 0);
       assert.strictEqual(mainThreadBodyReads, 0);
+      assert.strictEqual(readerWorkers.mainReadOnlyOpens, 0);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
