@@ -174,6 +174,24 @@ describe("ThemeImportDialog", () => {
     await userEvent.keyboard("{Escape}");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it("clears a stale import error when Theme JSON is edited", async () => {
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const editor = page.getByRole("textbox", { name: "Theme JSON" });
+    await userEvent.fill(editor, "{");
+    await page.getByRole("button", { name: "Add theme", exact: true }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+
+    await userEvent.fill(editor, "{}");
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 const theme = (name: string, accent = "#3b82f6", css?: string) => ({

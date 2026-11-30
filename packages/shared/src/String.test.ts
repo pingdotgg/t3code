@@ -22,4 +22,9 @@ describe("truncate", () => {
     expect(truncate("บ้านที่", 6)).toBe("บ้าน...");
     expect(truncate("\u26A0\uFE0F\u26A0\uFE0F", 3)).toBe("\u26A0\uFE0F...");
   });
+
+  it("moves the cut back so flag emoji stay whole", () => {
+    expect(truncate("Trip 🇯🇵🇰🇷 plans", 6)).toBe("Trip...");
+    expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
+  });
 });
