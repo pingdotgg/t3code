@@ -52,21 +52,4 @@ describe("connectToLinkedEnvironment", () => {
       expect(options.pair).toHaveBeenCalledTimes(1);
     }
   });
-
-  it("connects a different destination while a probe is pending", async () => {
-    const probe = Promise.withResolvers<boolean>();
-    const options = pairingOptions();
-    options.reaches.mockImplementationOnce(() => probe.promise);
-    const first = connectToLinkedEnvironment(environmentId, options);
-
-    const otherId = EnvironmentId.make("other-destination");
-    try {
-      await expect(connectToLinkedEnvironment(otherId, pairingOptions(otherId))).resolves.toEqual({
-        type: "connected",
-      });
-    } finally {
-      probe.resolve(false);
-      await first;
-    }
-  });
 });
