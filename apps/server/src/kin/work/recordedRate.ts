@@ -83,6 +83,8 @@ export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
   home: string,
   asOf: number,
   read: typeof recordedRate = recordedRate,
+  /** A month that has ended: its last day and when it ended, so no later reference rate reaches it. */
+  closed?: { readonly day: string; readonly ended: number },
 ) {
   const currencies = new Set(totals.map((money) => money.currency));
   if (currencies.size < 2) return undefined;
@@ -106,8 +108,8 @@ export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
   const typedDays = new Set<string>();
   const referenceDays = new Set<string>();
   if (unsettled.length > 0) {
-    const day = dayIn(asOf, yield* ownerZone(orgId));
-    const effective = yield* effectiveRates(orgId, home, unsettled, day);
+    const day = closed?.day ?? dayIn(asOf, yield* ownerZone(orgId));
+    const effective = yield* effectiveRates(orgId, home, unsettled, day, closed?.ended);
     if (!effective.held) return undefined;
     for (const currency of unsettled) {
       const found = effective.rates.find((one) => one.currency === currency);

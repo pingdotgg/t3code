@@ -17,7 +17,7 @@ import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import * as EgressGuard from "../connections/EgressGuard.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
-import { budgetsAnswer } from "./budgets.ts";
+import { budgetsAnswer, budgetsView } from "./budgets.ts";
 import { readProfile, setProfile } from "./companyProfile.ts";
 import { goalLine } from "./goals.ts";
 import { KinWorkToolkit } from "./mcp/tools.ts";
@@ -406,6 +406,44 @@ describe("reference rates", () => {
         goal,
         `about ₹12,313 in all (approximate, at a rate the owner typed as of 2026-11-20 and a reference rate of ${YESTERDAY})`,
       );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a closed month's budget keeps the rates it had while it ran", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+          created_at)
+        VALUES (${orgId}, 'expenses', 'Expenses', 'EXP', 1, 0)`;
+      yield* sql`INSERT INTO kin_money_budgets (org_id, budget_id, category, project_id, currency,
+          limit_minor, set_by_kind, set_by_id, set_at)
+        VALUES (${orgId}, 'travel', 'travel', NULL, 'INR', 2000000, 'person', 'owner', 0)`;
+      const spend = (key: string, minor: number, currency: string, day: string) =>
+        sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title, state,
+            owner_kind, owner_id, amount_minor, currency, category, date_at, confirmed,
+            created_by_kind, created_by_id, origin_key, created_at, updated_at)
+          VALUES (${orgId}, ${`r-${key}`}, 'expenses', ${key}, ${`Invented ${key}`}, 'done',
+            'person', 'owner', ${minor}, ${currency}, 'travel', ${Date.parse(`${day}T06:00:00Z`)},
+            1, 'person', 'owner', ${key}, 0, 0)`;
+      yield* spend("EXP-1", 1_000_00, "INR", "2026-09-10");
+      yield* spend("EXP-2", 100_00, "EUR", "2026-09-12");
+      yield* spend("EXP-3", 1_000_00, "INR", "2026-10-10");
+      yield* spend("EXP-4", 100_00, "EUR", "2026-10-12");
+      yield* stored("2026-10-30", Date.parse("2026-10-30T15:10:00.000Z"), [["INR", "89.0000"]]);
+      const about = (month: string) =>
+        Effect.map(budgetsView(orgId, NOW, month), (view) => view.budgets[0]?.about);
+      // ₹1,000 and €100 at October's last rate, ₹89.
+      const october = {
+        total: { minor: 9_900_00, currency: "INR" },
+        rateDays: [],
+        referenceDays: ["2026-10-30"],
+      };
+      assert.deepStrictEqual(yield* about("2026-10"), october);
+      // November's file changes neither October's estimate nor September's lack of one.
+      yield* stored(YESTERDAY, FETCHED_YESTERDAY, [["INR", "95.0000"]]);
+      assert.deepStrictEqual(yield* about("2026-10"), october);
+      assert.isUndefined(yield* about("2026-09"));
     }).pipe(Effect.provide(layer)),
   );
 

@@ -140,6 +140,8 @@ export const budgetsView = Effect.fn("KinBudgets.view")(function* (
   const shown = month ?? monthOf(dayIn(now, zone));
   const from = startOfDay(`${shown}-01`, zone);
   const to = startOfDay(`${shiftMonth(shown, 1)}-01`, zone);
+  // An ended month's estimate takes reference rates only of its days, fetched before it ended.
+  const closed = to <= now ? { day: dayIn(to - 1, zone), ended: to } : undefined;
   const budgets = yield* sql<{
     budgetId: string;
     category: string | null;
@@ -208,6 +210,7 @@ export const budgetsView = Effect.fn("KinBudgets.view")(function* (
             home,
             now,
             rateOf,
+            closed,
           );
     rows.push({
       ...budget,
