@@ -1,10 +1,11 @@
 import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
 import { NavigationContext } from "@react-navigation/native";
-import { act, createContext, startTransition, Suspense, type ReactElement } from "react";
+import { act, Activity, createContext, startTransition, Suspense, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 type HeaderOptions = {
+  title?: string;
   unstable_headerLeftItems?: () => NativeStackHeaderItem[];
   unstable_headerRightItems?: () => NativeStackHeaderItem[];
   unstable_headerToolbarItems?: () => NativeStackHeaderItem[];
@@ -117,6 +118,23 @@ it("does not configure a native screen from an embedded pane", () => {
     ),
   );
   expect(harness.setOptionsCalls).toBe(0);
+});
+
+it("writes a screen's header again when its hidden tab is shown after another tab wrote it", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(document.createElement("div"));
+  const tabs = (open: "Kin" | "Docs", mounted: ReadonlyArray<"Kin" | "Docs">) =>
+    mounted.map((title) => (
+      <Activity key={title} mode={title === open ? "visible" : "hidden"}>
+        <NativeStackScreenOptions options={{ title }} />
+      </Activity>
+    ));
+  act(() => root!.render(tabs("Kin", ["Kin"])));
+  act(() => root!.render(tabs("Docs", ["Kin", "Docs"])));
+  expect(harness.appliedOptions.title).toBe("Docs");
+
+  act(() => root!.render(tabs("Kin", ["Kin", "Docs"])));
+  expect(harness.appliedOptions.title).toBe("Kin");
 });
 
 it.each(["left", "right", "bottom"] as const)(

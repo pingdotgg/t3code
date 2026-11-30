@@ -239,6 +239,16 @@ export function NativeStackScreenOptions(props: {
     );
   }, [setOptions, props.options, props.optionsVersion, tabActive]);
 
+  // Hidden under Activity or unmounted, another writer may change the route's header; shown
+  // again, this one has to write it back rather than trust what it last wrote.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets the applied header when this writer's effects are torn down
+  useLayoutEffect(
+    () => () => {
+      lastAppliedOptionsSignatureRef.current = undefined;
+    },
+    [],
+  );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the given listeners to navigator events for the screen's lifetime
   useEffect(() => {
     if (!navigation || !props.listeners) {
