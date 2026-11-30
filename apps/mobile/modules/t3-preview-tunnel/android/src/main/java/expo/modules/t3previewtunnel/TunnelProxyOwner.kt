@@ -6,9 +6,12 @@ package expo.modules.t3previewtunnel
  * leaving clears it, so no attached view is ever left loading loopback directly. Main thread only.
  */
 internal class TunnelProxyOwner<View : Any>(
-  /** Points the override at the view's listener; false, leaving the override as it was, on failure. */
+  /**
+   * Points the override at the view's listener; false, leaving the override as it was,
+   * on failure.
+   */
   private val route: (View) -> Boolean,
-  private val clear: () -> Unit,
+  private val clear: () -> Unit
 ) {
   private val attached = ArrayList<View>()
 

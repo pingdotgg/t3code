@@ -13,6 +13,8 @@ outputs:
     value: ${{ steps.detect.outputs.test_packages }}
   test_web:
     value: ${{ steps.detect.outputs.test_web }}
+  test_mobile:
+    value: ${{ steps.detect.outputs.test_mobile }}
   test_server:
     value: ${{ steps.detect.outputs.test_server }}
   rust:
