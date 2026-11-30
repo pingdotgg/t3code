@@ -1,3 +1,11 @@
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
+import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
+import { settleTurn } from "../workflows/workflowAgent.ts";
+import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
@@ -12452,6 +12460,170 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         .pipe(Effect.flip);
       assert.equal(cancelAgainError._tag, "OrchestratorDispatchError");
     }),
+  );
+});
+
+it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("workflow restart deadlines", (it) => {
+  it.effect.each(["pending", "published", "completed"] as const)(
+    "enforces a local workflow deadline when the restart is %s",
+    (restart) =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make(`workflow-deadline:${restart}`);
+        const threadId = ThreadId.make(`workflow-deadline:${restart}`);
+
+        yield* projects.create({
+          commandId: CommandId.make(`${threadId}:project`),
+          projectId,
+          title: "Workflow deadline",
+          workspaceRoot: `/tmp/workflow-deadline-${restart}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:thread`),
+          threadId,
+          projectId,
+          title: "Workflow deadline",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:original`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:original`),
+          text: "Original work",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.writeWithEffects({
+          events: [
+            {
+              id: EventId.make(`${threadId}:cut`),
+              type: "run.updated",
+              threadId,
+              runId: source.id,
+              occurredAt: now,
+              payload: { ...source, status: "cancelled", completedAt: now },
+            },
+          ],
+          effects: [
+            {
+              id: `effect:restart-continuation:${source.id}`,
+              commandId: CommandId.make(`${threadId}:recovery`),
+              threadId,
+              request: { type: "provider-runtime.continue", sourceRunId: source.id },
+            },
+          ],
+        });
+        // Send the recovery command directly to model a worker that already passed its preflight.
+        const publish = orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          commandId: CommandId.make(`command:restart-continuation:${source.id}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:restart`),
+          text: "Continue the original work",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          restartContinuationOfRunId: source.id,
+        });
+        if (restart !== "pending") {
+          yield* publish;
+          const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+          assert.equal(continuation.status, "starting");
+          if (restart === "completed") {
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make(`${threadId}:completed`),
+                  type: "run.updated",
+                  threadId,
+                  runId: continuation.id,
+                  occurredAt: now,
+                  payload: { ...continuation, status: "completed", completedAt: now },
+                },
+              ],
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`${threadId}:unrelated`),
+              threadId,
+              messageId: MessageId.make(`${threadId}:unrelated`),
+              text: "Unrelated work",
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: "start_immediately" },
+            });
+          }
+        }
+
+        const end = yield* settleTurn({
+          agent: {
+            step: "write",
+            turn: { threadId, turnId: source.id },
+            startedAt: DateTime.toEpochMillis(now) - 60_000,
+            timeoutMs: 60_000,
+            owesOutput: false,
+            onFailure: "pause",
+          },
+        }).pipe(
+          Effect.provide(
+            WorkflowAgentThreads.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+                  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+                  Layer.mock(PeerLinks.PeerLinks)({}),
+                  Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+                  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+                  Layer.mock(ServerEnvironment.ServerEnvironment)({
+                    getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-deadline")),
+                  }),
+                  Layer.succeed(WorkflowForge, unavailableForge),
+                  NodeCrypto.layer,
+                  ServerSettings.layerTest(),
+                ),
+              ),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("10 seconds");
+        const outcome = yield* Fiber.join(end);
+        if (restart === "pending") yield* publish;
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          runs.slice(1).map((run) => run.status),
+          { pending: [], published: ["interrupted"], completed: ["completed", "starting"] }[
+            restart
+          ],
+        );
+        assert.nestedPropertyVal(
+          outcome,
+          "result.ending",
+          restart === "completed" ? "completed" : "stopped",
+        );
+        if (restart !== "completed") {
+          assert.nestedPropertyVal(outcome, "result.detail", "it was not done after 1m");
+        }
+      }),
   );
 });
 
