@@ -1157,6 +1157,23 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("reads the detail through the thread's checkout", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        git: {
+          pullRequestRead: ({ cwd }) =>
+            Effect.succeed({
+              detail: { ...detail, headSha: cwd === "/workspace/worktree" ? "def456" : "" },
+              activity,
+              diff: Option.none(),
+            }),
+        },
+      });
+      expect((yield* harness.call("pull_request_read", {})).headSha).toBe("def456");
+    }),
+  );
+
   it.effect("reads an Azure DevOps PR by number at its organization and project", () =>
     Effect.gen(function* () {
       const asked: Array<PullRequestRef> = [];
