@@ -203,9 +203,18 @@ function holdLinks(text: string, hold: (text: string) => string): string {
     let cursor = close + 2;
     let depth = 0;
     let end = -1;
+    let url = "";
     while (cursor < text.length) {
       const ch = text[cursor]!;
       if (/\s/.test(ch)) break;
+      if (ch === "\\" && cursor + 1 < text.length) {
+        const next = text[cursor + 1]!;
+        if (next === "(" || next === ")" || next === "\\") {
+          url += next;
+          cursor += 2;
+          continue;
+        }
+      }
       if (ch === "(") depth += 1;
       else if (ch === ")") {
         if (depth === 0) {
@@ -214,6 +223,7 @@ function holdLinks(text: string, hold: (text: string) => string): string {
         }
         depth -= 1;
       }
+      url += ch;
       cursor += 1;
     }
     if (end <= close + 2) {
@@ -222,7 +232,7 @@ function holdLinks(text: string, hold: (text: string) => string): string {
       continue;
     }
     out += text.slice(at, open);
-    out += hold(`[${label}|${text.slice(close + 2, end)}]`);
+    out += hold(`[${label}|${url}]`);
     at = end + 1;
   }
   return out;

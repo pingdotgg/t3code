@@ -114,6 +114,9 @@ describe("markdownToWiki", () => {
     );
     const nested = "[docs|https://docs.example.com/x(a(b)c)d]";
     expect(markdownToWiki(wikiToMarkdown(nested))).toBe(nested);
+    expect(markdownToWiki("[docs](https://example.com/a\\)b)")).toBe(
+      "[docs|https://example.com/a)b]",
+    );
   });
 
   it("writes a fence indented under a list item without touching its contents", () => {
