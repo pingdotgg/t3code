@@ -202,6 +202,12 @@ pub(crate) enum RightPanelEvent {
         /// The browser tab whose page asked, so the new tab joins that tab's thread.
         from: Option<BrowserTabId>,
     },
+    /// The Tasks panel asked to open a task agent's conversation, which may run on another
+    /// machine (`TaskDetailView.tsx`'s agent rows).
+    OpenThread {
+        environment_id: String,
+        thread_id: String,
+    },
     /// A browser tab's title changed, so the tab strip shows it.
     BrowserTitleChanged,
     /// A browser tab committed a new address, so its thread's saved layout follows.
@@ -401,6 +407,19 @@ impl RightPanel {
         .detach();
         let terminal = cx.new(|cx| TerminalPanel::new(tokens.clone(), cx));
         let tasks = cx.new(|cx| TasksPanel::new(tokens.clone(), window, cx));
+        cx.subscribe(
+            &tasks,
+            |_, _, event: &tasks::TasksPanelEvent, cx| match event {
+                tasks::TasksPanelEvent::OpenThread {
+                    environment_id,
+                    thread_id,
+                } => cx.emit(RightPanelEvent::OpenThread {
+                    environment_id: environment_id.clone(),
+                    thread_id: thread_id.clone(),
+                }),
+            },
+        )
+        .detach();
         let pull_request =
             cx.new(|cx| PullRequestPanel::new(tokens.clone(), connection.clone(), window, cx));
         cx.subscribe(

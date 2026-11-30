@@ -294,3 +294,29 @@ fn render_notice_screenshots() {
         }
     }
 }
+
+/// An agent row opens the agent's conversation through the shell, wherever it runs, instead of
+/// a "not yet wired" notice.
+#[gpui_kit::test]
+fn an_agent_row_asks_the_shell_to_open_its_conversation(cx: &mut TestAppContext) {
+    let (_window, panel) = open_panel(cx, &State::None, (WIDTH_PX, HEIGHT_PX));
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let events = events.clone();
+        cx.subscribe(&panel, move |_, event: &super::TasksPanelEvent, _| {
+            events.borrow_mut().push(event.clone());
+        })
+        .detach();
+        panel.update(cx, |panel, cx| {
+            panel.open_agent_conversation("env-task".to_owned(), "orbit:agent-1".to_owned(), cx);
+        });
+    });
+    assert_eq!(
+        events.borrow().as_slice(),
+        [super::TasksPanelEvent::OpenThread {
+            environment_id: "env-task".to_owned(),
+            thread_id: "orbit:agent-1".to_owned(),
+        }]
+    );
+    cx.read(|cx| assert_eq!(panel.read(cx).detail_notice, None));
+}

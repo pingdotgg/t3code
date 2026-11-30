@@ -772,6 +772,13 @@ impl ConnApp {
                 } => {
                     app.open_browser_tab_from(url.clone(), *background, *from, cx);
                 }
+                crate::panels::RightPanelEvent::OpenThread {
+                    environment_id,
+                    thread_id,
+                } => {
+                    let (environment, thread) = (environment_id.clone(), thread_id.clone());
+                    app.open_remote_child(&environment, &thread, cx);
+                }
                 crate::panels::RightPanelEvent::BrowserTitleChanged => cx.notify(),
                 // A page navigates rarely; the save writes only when the layout changed.
                 crate::panels::RightPanelEvent::BrowserAddressChanged => {

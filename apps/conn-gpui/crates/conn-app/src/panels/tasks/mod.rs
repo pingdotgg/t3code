@@ -178,6 +178,19 @@ fn build_client() -> Result<OrbitTasksClient, String> {
 }
 
 /// The Tasks panel entity.
+/// What the Tasks panel asks of the shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TasksPanelEvent {
+    /// An agent row asked to open its conversation: `thread_id` on the environment
+    /// `environment_id` names (the Orbit environment the task's agent runs in).
+    OpenThread {
+        environment_id: String,
+        thread_id: String,
+    },
+}
+
+impl gpui_kit::EventEmitter<TasksPanelEvent> for TasksPanel {}
+
 pub(crate) struct TasksPanel {
     tokens: Tokens,
     project_key: Option<String>,
@@ -620,9 +633,12 @@ impl TasksPanel {
         thread_id: String,
         cx: &mut Context<'_, Self>,
     ) {
-        self.detail_notice = Some(format!(
-            "Agent conversation ({thread_id} on {environment_id}) requires cross-environment thread navigation, not yet wired in RightPanel."
-        ));
+        // The shell opens it where it runs, connecting that machine through Orbit when needed.
+        self.detail_notice = None;
+        cx.emit(TasksPanelEvent::OpenThread {
+            environment_id,
+            thread_id,
+        });
         cx.notify();
     }
 
