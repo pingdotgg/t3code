@@ -42,13 +42,16 @@ import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useProjects } from "../../state/entities";
 import { issueEnvironment, useIssueList } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentPresentations } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceState } from "../../state/workspace";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
+import {
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "../layout/workspace/WorkspaceTabsContext";
 import { issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
@@ -113,9 +116,11 @@ export function IssuesScreen(
   const gt = useGT();
   const messages = useMessages();
   const primaryColumn = use(NativePrimaryColumnContext);
-  const workspace = useWorkspaceTabs()!;
+  const workspace = useWorkspaceTabControls()!;
+  const tab = useWorkspaceTabsSelector((state) => state.tabs.issues)!;
   const { environments } = useWorkspaceState();
-  const configs = useAtomValue(environmentServerConfigsAtom);
+  // Without providers, so a provider status check does not re-render the list.
+  const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const projects = useProjects();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
@@ -124,7 +129,6 @@ export function IssuesScreen(
   const bottomSafeArea =
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
   const listRef = useRef<LegendListRef>(null);
-  const tab = workspace.state.tabs.issues;
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("issues"));
   useSearchScrollRestoration(tab.searchMode, () => {
     void listRef.current?.scrollToOffset({
