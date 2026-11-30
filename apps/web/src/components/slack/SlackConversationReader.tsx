@@ -406,7 +406,9 @@ function SlackConversationReaderBody({
         <div className="flex min-w-24 flex-1 basis-0 flex-col">
           <div className="flex min-w-0 items-center gap-1.5">
             <h2 className="min-w-0 truncate text-sm font-medium text-foreground">{title}</h2>
-            <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
+            {kind === title ? null : (
+              <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
+            )}
           </div>
           {placement === "page" && !isThread && !reader.isPending && topic ? (
             <Tooltip>

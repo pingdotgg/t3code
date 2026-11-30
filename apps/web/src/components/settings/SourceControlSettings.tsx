@@ -586,7 +586,7 @@ export function SourceControlSettingsPanel() {
         <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
       )}
       {environmentId === null ? null : (
-        <SlackSettingsSection key={environmentId} environmentId={environmentId} />
+        <SlackSettingsSection key={`slack-${environmentId}`} environmentId={environmentId} />
       )}
 
       <SourceControlWritingSettingsSection />
