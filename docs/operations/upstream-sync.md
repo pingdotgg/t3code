@@ -1,37 +1,57 @@
 # Upstream sync
 
 RuCode is a fork of `pingdotgg/t3code`, called upstream here. A sync brings upstream's changes in
-on purpose: every upstream pull request (PR) since the last sync is listed in a ledger, the
-maintainer takes or skips each one, upstream's `main` is merged on a `sync/<YYYY-MM-DD>` branch,
-and the skipped PRs are reverted with a reason. The
+on purpose: one pinned upstream commit is merged on a `sync/<YYYY-MM-DD>` branch, the maintainer
+decides what happens to each part of RuCode that differs from upstream, and the few upstream pull
+requests (PRs) that break a fork feature are reverted with a reason. The
 [upstream-sync skill](../../.agents/skills/upstream-sync/SKILL.md) walks an agent through the
 steps; this page explains the model.
 
-## Why merge with a ledger
+## Why merge
 
 A merge keeps upstream's history shared with ours, so git knows which upstream commits we already
 have and the next sync sees only what is new. Cherry-picking each PR was rejected because the
 copies share no history with upstream, so later syncs keep conflicting with them. Rebasing was
 rejected because it rewrites the published `main` that everyone has already pulled.
 
-The ledger is both the record and the input. `draft` writes it, triage edits it, and `revert`
-reads the same file, so what was decided and what was done cannot drift apart.
+## The feature register
 
-## Since the last sync
+Upstream moves by about 250 commits a day, so the first sync spans thousands of PRs and no one can
+decide them one by one. The [feature register](rucode-features.md) turns that into a short list of
+decisions: each row is one RuCode feature, with the paths it owns, the upstream counterpart if
+there is one, and what a sync does with it. A sync is triaged by row, and the conflicts the trial
+merge reports are grouped under the row that owns them.
 
-Upstream squash-merges every PR onto a linear `main`, so one first-parent upstream commit is one
-PR, and its subject carries the PR number, the conventional commit type and the title. After a
-sync merge, the merge base of our `main` and upstream is the upstream commit that was merged, so
-the next range is always merge base to upstream and nothing is stored between syncs. Skipped PRs
-are merged and then reverted rather than left out, so they never reappear in a later range; the
-ledger is where they stay visible.
+A row's Decision is one of three, defined here once:
 
-## Ledgers
+- `keep ours`: RuCode's version is the product. The merge keeps it and takes upstream's fix
+  beside it where both fit.
+- `adopt theirs`: upstream's version replaces ours. A sync takes upstream's side of every
+  conflict and deletes the fork-only files the row lists.
+- `adopt theirs, rebuild ours`: the same at merge time, because upstream's version is the base to
+  build on. RuCode's feature is rebuilt on top of it afterwards, as follow-up work.
 
-Each sync commits one file, `.agents/skills/upstream-sync/ledger/<YYYY-MM-DD>.md`, on its sync
-branch, so the decisions are reviewed in the sync PR. The header names the upstream commit
-merged, the RuCode commit it was merged into, the merge base and the counts. Each row is one
-upstream PR, oldest first:
+`register.ts check` fails when a path RuCode changed matches no row. Without it a file nobody
+described would surface as a conflict in the middle of a merge with no recorded decision. Files
+that differ from upstream only by the RuCode rename are exempt, because the rebrand script
+re-applies that rename after every merge; counting them would force a catch-all row that defeats
+the check.
+
+## Why one pinned commit
+
+A sync merges a single commit recorded at the start, never the moving `main`. Upstream lands
+dozens of commits while a sync is triaged and checked, so merging the ref would bring in code
+nobody triaged. After the merge, the merge base of our `main` and upstream is the pin, so the next
+sync's range starts there and nothing is stored between syncs. The register rows record the pin
+each decision was made against.
+
+## The ledger
+
+The ledger is the record of what the range contained, and `revert` reads the same file, so what
+was decided and what was done cannot drift apart. `draft` writes it, and each sync commits one
+file, `.agents/skills/upstream-sync/ledger/<YYYY-MM-DD>.md`, on its sync branch so the decisions
+are reviewed in the sync PR. The header names the upstream commit merged, the RuCode commit it was
+merged into, the merge base and the counts. Each row is one upstream PR, oldest first:
 
 | Column   | Meaning                                                  |
 | -------- | -------------------------------------------------------- |
@@ -43,18 +63,38 @@ upstream PR, oldest first:
 | Reason   | Why the PR was skipped; every `skip` needs one           |
 | Title    | The upstream commit subject, verbatim                    |
 
+Upstream squash-merges every PR onto a linear `main`, so one first-parent upstream commit is one
+PR, and its subject carries the PR number, the conventional commit type and the title. A PR is
+skipped only when it directly breaks a fork feature. Skipped PRs are merged and then reverted
+rather than left out, so they never reappear in a later range; the ledger is where they stay
+visible.
+
 The tag comes from the subject. It is `security` when the subject mentions security, a CVE
 (Common Vulnerabilities and Exposures) or GHSA (GitHub Security Advisory) id, a vulnerability,
 cross-site scripting (XSS), cross-site request forgery (CSRF) or injection. Otherwise it is
 `feature` for `feat`, `bugfix` for `fix`, `perf` and `revert`, and `maintenance` for everything
-else. Tags only order triage; every tag defaults to take.
+else. Tags only order the summary; every tag defaults to take.
 
 The RuCode flag comes from a trial merge of upstream into RuCode that never touches the working
 tree. `conflict` means the PR touches a file that merge conflicts on. `overlap` means it touches a
 file RuCode changed that still merges cleanly. Empty means RuCode never touched its files.
 
+## Why the live database is backed up and rehearsed
+
+Upstream's database migrations only move forward, and RuCode adds none (see
+[RuCode's no-migration rule](../internals/legacy-orchestration-migration.md#rucodes-no-migration-rule)),
+so a merged build upgrades a database in place and cannot take it back. A sync therefore copies
+the live database read-only before any merged build touches real data, then runs the merged
+build's migrations on a pruned copy in the sync worktree: `vp run migrate-dev-db` migrates the
+copy, and the dev server must start on it and open a migrated thread. The rehearsal sees only the
+recent threads the copy keeps, so it shows that the migrations apply, not that every old row
+survives; the backup is what makes a bad rollout recoverable. The merged server is never started
+against the live data directory.
+
 ## Change a decision later
 
+- To change what a sync does with a feature, edit its register row and set the Date and Upstream
+  commit to the sync that changed it.
 - To take a PR an earlier sync skipped, revert that sync's revert commit on a new sync branch:
   `git log --grep="Upstream-Sync-Skip: <sha>"` finds it. Add a line under that sync's ledger
   table saying so.
