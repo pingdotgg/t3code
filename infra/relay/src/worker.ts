@@ -191,6 +191,9 @@ export const layer = Api.make(
     const db = yield* Drizzle.Postgres(hyperdrive.connectionString, {
       client: { prepare: false },
     });
+    const environmentLinkLockDb = yield* Drizzle.Postgres(hyperdrive.connectionString, {
+      client: { prepare: false, maxConnections: 1 },
+    });
 
     const managedEndpointTunnelBinding = yield* ManagedTunnelBinding.ManagedTunnel();
     // Keep Worker custom-domain reconciliation ordered after API zone provisioning.
@@ -355,7 +358,7 @@ export const layer = Api.make(
       Layer.provideMerge(DeliveryAttempts.layer),
       Layer.provideMerge(RelayTokens.layer.pipe(Layer.provideMerge(CloudMintSigner.layer))),
       Layer.provideMerge(
-        RelayDb.RelayTransactions.layer.pipe(
+        RelayDb.RelayTransactions.layer(environmentLinkLockDb).pipe(
           Layer.provideMerge(Layer.succeed(RelayDb.RelayDb, db)),
         ),
       ),

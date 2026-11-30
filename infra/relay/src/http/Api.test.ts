@@ -49,7 +49,6 @@ import {
   registerEnvironmentTunnelRecovery,
   relayDpopFailureReason,
   traceRelayHttpRequestWith,
-  unlinkEnvironmentRecord,
   verifyRelayClientBearerToken,
   verifyEnvironmentTunnelRecoveryProof,
   withoutCapturedParentSpan,
@@ -61,6 +60,7 @@ import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import { unlinkEnvironmentRecord } from "../environments/EnvironmentUnlink.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
@@ -831,6 +831,7 @@ describe("relay managed tunnel recovery", () => {
   );
 
   it.effect("recovers a linked environment and marks its tunnel as recoverable", () => {
+    let holdingLinkLock = false;
     let recoveryEnabledFor: {
       readonly userId: string;
       readonly environmentId: string;
@@ -866,7 +867,19 @@ describe("relay managed tunnel recovery", () => {
       Effect.provide(
         Layer.merge(
           layerRelayUnlinkTest({
-            getForUser: () => Effect.succeed(linkedEnvironmentRecord),
+            withEnvironmentLinkLock: (key, effect) =>
+              Effect.sync(() => {
+                expect(key).toMatchObject({ userId: "user-1", environmentId: "environment-1" });
+                holdingLinkLock = true;
+              }).pipe(
+                Effect.andThen(effect),
+                Effect.ensuring(Effect.sync(() => void (holdingLinkLock = false))),
+              ),
+            getForUser: () =>
+              Effect.sync(() => {
+                expect(holdingLinkLock).toBe(true);
+                return linkedEnvironmentRecord;
+              }),
             provision: () =>
               Effect.succeed({
                 endpoint: linkedEnvironmentRecord.endpoint,
@@ -876,6 +889,7 @@ describe("relay managed tunnel recovery", () => {
           Layer.mock(ManagedEndpointAllocations.ManagedEndpointAllocations)({
             enableRecovery: (input) =>
               Effect.sync(() => {
+                expect(holdingLinkLock).toBe(true);
                 recoveryEnabledFor = input;
                 return true;
               }),
@@ -1105,7 +1119,7 @@ describe("relay environment unlink", () => {
         ),
         Effect.flip,
       );
-      expect(result._tag).toBe("Conflict");
+      expect(result._tag).toBe("EnvironmentCleanupConflict");
     }),
   );
 
@@ -1145,7 +1159,7 @@ describe("relay environment unlink", () => {
           ),
           Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "cleaned" }),
         );
-        expect(result).toBe(state === "revoked" ? "cleaned" : "Conflict");
+        expect(result).toBe(state === "revoked" ? "cleaned" : "EnvironmentCleanupConflict");
       }
     }),
   );
@@ -1428,13 +1442,18 @@ describe("relay environment unlink", () => {
                 onSuccess: (ok) => ({ ok }),
               }),
             );
-            const completed = outcome === "complete" || outcome === "already-cleaned";
+            const completed =
+              outcome === "complete" ||
+              outcome === "already-cleaned" ||
+              (outcome === "relinked" && !cleanupOnly);
             expect(result).toEqual(
               completed
                 ? { ok: !cleanupOnly }
                 : {
                     error:
-                      outcome === "relinked" ? "Conflict" : "ManagedEndpointDeprovisioningFailed",
+                      outcome === "relinked"
+                        ? "EnvironmentCleanupConflict"
+                        : "ManagedEndpointDeprovisioningFailed",
                   },
             );
             expect(targets).toEqual(
@@ -1589,6 +1608,7 @@ describe("relay routing fallback", () => {
                 Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
                 Layer.mock(ManagedEndpointAllocations.ManagedEndpointAllocations, {}),
                 Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
+                Layer.mock(RelayDb.RelayTransactions, {}),
               ),
             ),
             Layer.provide([layerPublisher, layerSignatures, Layer.mock(HeldHooks.HeldHooks, {})]),
