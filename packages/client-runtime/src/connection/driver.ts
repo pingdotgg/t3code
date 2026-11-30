@@ -130,13 +130,11 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
         }
       }
       // Saved routes can reach different server versions.
-      else if (result.failure.reason === "unsupported") unsupported ??= result.failure;
+      else if (failure.reason === "unsupported") unsupported ??= failure;
       // A T3 Connect refusal cannot explain why a direct route failed.
-      else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
-        relayRefused ??= result.failure;
-      else blocked ??= result.failure;
-      if (isHostCredentialRefusal(result.failure))
-        refusedRouteIds.push(connectionRouteId(route.target));
+      else if (failure.hop === "relay" || failure.hop === "tunnel") relayRefused ??= failure;
+      else blocked ??= failure;
+      if (isHostCredentialRefusal(failure)) refusedRouteIds.push(connectionRouteId(route.target));
     }
     return result;
   });
