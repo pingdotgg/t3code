@@ -23,6 +23,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Socket from "effect/socket/Socket";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
@@ -68,6 +70,9 @@ import * as RpcSession from "../rpc/session.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { watchDiscoveredCompatibility } from "./layer.ts";
+import * as ConnectionResolver from "./resolver.ts";
+import { updateOutdatedHost } from "./outdatedHostUpdate.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import { runDesktopCommitWithReconnectObserver } from "../state/server.ts";
@@ -772,13 +777,19 @@ describe("EnvironmentRegistry", () => {
               registry.setCompatibility(environmentId, error).pipe(
                 Effect.andThen(
                   Effect.gen(function* () {
+                    const time =
+                      error && "readStatus" in error ? error.observedStatus?.checkedAt : undefined;
                     if (environmentId === RELAY_TARGET.environmentId) {
+                      if (time && firstEnvironmentCalls && !time.endsWith("02:00Z")) return;
+                      const current = yield* SubscriptionRef.get(registry.entries);
+                      if (current.get(environmentId)?.unsupportedReason !== undefined) return;
                       firstEnvironmentCalls += 1;
                       yield* Deferred.succeed(
                         firstEnvironmentCalls === 1 ? initial : refreshed,
                         undefined,
                       );
                     } else {
+                      if (time && secondEnvironmentCalls && !time.endsWith("01:00Z")) return;
                       secondEnvironmentCalls += 1;
                       yield* Deferred.succeed(
                         secondEnvironmentCalls === 1 ? unrelated : replayed,
@@ -854,6 +865,121 @@ describe("EnvironmentRegistry", () => {
         ).toBeUndefined();
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "keeps a recovered relay host unblocked when discovery replays its old descriptor",
+    () =>
+      Effect.gen(function* () {
+        const { environmentId, label } = RELAY_TARGET;
+        const endpoint = {
+          httpBaseUrl: "https://relay.example.test",
+          wsBaseUrl: "wss://relay.example.test",
+          providerKind: "manual" as const,
+        };
+        const environment = { environmentId, label, endpoint, linkedAt: "2026-09-15T00:00:00Z" };
+        const liveDescriptor = {
+          environmentId,
+          label,
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "1.0.0",
+          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          capabilities: { repositoryIdentity: true, serverSelfUpdate: "boot-service" },
+        } satisfies ExecutionEnvironmentDescriptor;
+        const oldStatus: RelayEnvironmentStatusResponse = {
+          environmentId,
+          endpoint,
+          status: "online",
+          checkedAt: "2026-09-15T00:00:00Z",
+          descriptor: {
+            ...liveDescriptor,
+            serverVersion: "0.0.1",
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1,
+          },
+        };
+        const harness = yield* makeHarness([RELAY_TARGET]);
+        const discoveryLayer = RelayEnvironmentDiscovery.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ManagedRelay.ManagedRelayClient)({
+                relayUrl: endpoint.httpBaseUrl,
+                listEnvironments: () => Effect.succeed([environment]),
+                getEnvironmentStatus: () => Effect.succeed(oldStatus),
+              }),
+              Layer.mock(ClientCapabilities.CloudSession)({
+                clerkToken: Effect.succeed("test-token"),
+              }),
+              Connectivity.layer({
+                status: SubscriptionRef.get(harness.networkStatus),
+                changes: Stream.never,
+              }),
+              ConnectionWakeups.layer({ changes: Stream.never }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          yield* discovery.refresh;
+          yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
+          yield* SubscriptionRef.changes(registry.entries).pipe(
+            Stream.filter((entries) => entries.get(environmentId)?.serverUpdateRequired === true),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+
+          // The host has since been upgraded, but a device-level offline report
+          // keeps discovery from replacing its earlier protocol verdict.
+          yield* SubscriptionRef.set(harness.networkStatus, "offline");
+          const recovered = yield* updateOutdatedHost(
+            environmentId,
+            { targetVersion: liveDescriptor.serverVersion },
+            () => Effect.void,
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ConnectionResolver.ConnectionResolver)({
+                  prepareForUpdate: (entry) =>
+                    Effect.succeed({
+                      prepared: {
+                        environmentId,
+                        label,
+                        target: entry.target,
+                        httpBaseUrl: endpoint.httpBaseUrl,
+                        socketUrl: endpoint.wsBaseUrl + "/ws",
+                        httpAuthorization: null,
+                      },
+                      descriptor: liveDescriptor,
+                    }),
+                }),
+                Layer.succeed(Socket.WebSocketConstructor, () => {
+                  throw new Error("A compatible host does not need an update socket.");
+                }),
+                FetchHttpClient.layer,
+              ),
+            ),
+            Effect.result,
+          );
+          const replayed = yield* Deferred.make<void>();
+          yield* watchDiscoveredCompatibility().pipe(
+            Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, {
+              ...registry,
+              setCompatibility: (...args) =>
+                registry
+                  .setCompatibility(...args)
+                  .pipe(Effect.andThen(Deferred.succeed(replayed, undefined))),
+            }),
+            Effect.raceFirst(Deferred.await(replayed)),
+          );
+
+          const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+          expect(entry?.unsupportedReason).toBeUndefined();
+          expect(recovered).toMatchObject({
+            _tag: "Success",
+            success: { targetVersion: liveDescriptor.serverVersion },
+          });
+        }).pipe(Effect.provide(Layer.merge(harness.layer, discoveryLayer)));
+      }),
   );
 
   it.effect("discovery leaves direct connections that share an environment id alone", () =>
