@@ -979,6 +979,12 @@ pub(super) async fn run(cx: &Cx<'_>, args: &Args) -> ToolResult {
         environment: cx.config().environment_id.as_str(),
         thread: caller.thread_id.as_str(),
         agent: caller.provider_session_id.as_str(),
+        tab_host: cx
+            .config()
+            .features
+            .panels
+            .as_ref()
+            .is_some_and(|p| p.has_tab_host()),
     };
 
     if requested_tab.is_none() {

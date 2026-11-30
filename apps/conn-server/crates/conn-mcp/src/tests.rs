@@ -7462,6 +7462,73 @@ async fn a_tab_hosting_desktop_without_a_tab_opens_its_panel_and_its_tab_serves_
     assert_eq!(rig.log.lock().unwrap()[0].0, "desk-1");
 }
 
+/// A tab-hosting desktop that acks the panel request but whose tab never registers: the call
+/// fails with a retryable error and never falls back to the server's own browser. Meanwhile
+/// `preview_status` says the desktop is the browser in use, though no tab is open.
+#[tokio::test]
+async fn a_connected_tab_host_whose_tab_never_registers_never_falls_back_to_the_server_browser() {
+    let rig = desktop_rig("desktop-gpui-unregistered").await;
+    let mut agent = rig.agent().await;
+    let mut gpui = rig.broker.subscribe_tab_host().unwrap();
+    assert!(rig.broker.has_tab_host());
+    let broker = rig.broker.clone();
+    let desktop = tokio::spawn(async move {
+        while let Some(request) = gpui.recv().await {
+            broker.respond(
+                from_json(
+                    json!({"requestId":request.request_id,"ok":true,"deviceName":"GPUI Mac"}),
+                )
+                .unwrap(),
+            );
+        }
+    });
+    let reply = agent
+        .request(
+            "tools/call",
+            json!({"name":"preview_open","arguments":{"url":"http://localhost:4003"}}),
+        )
+        .await;
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert!(
+        error_text(&reply).contains("has not registered yet")
+            && error_text(&reply).contains("Retry preview_open"),
+        "{reply}"
+    );
+    let sessions = rig.preview.list(&rig.thread);
+    assert_eq!(
+        sessions["sessions"].as_array().map(Vec::len),
+        Some(0),
+        "the server's browser opened no tab: {sessions}"
+    );
+    assert!(rig.log.lock().unwrap().is_empty());
+
+    let reply = agent
+        .request(
+            "tools/call",
+            json!({"name":"preview_status","arguments":{}}),
+        )
+        .await;
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let status = &reply["result"]["structuredContent"];
+    assert_eq!(status["available"], false, "{reply}");
+    assert_eq!(status["desktopConnected"], true, "{reply}");
+    assert_eq!(status["browser"], "desktop", "{reply}");
+
+    // Without a connected desktop, the server's browser is the fallback.
+    desktop.abort();
+    let _ = desktop.await;
+    assert!(!rig.broker.has_tab_host());
+    let reply = agent
+        .request(
+            "tools/call",
+            json!({"name":"preview_status","arguments":{}}),
+        )
+        .await;
+    let status = &reply["result"]["structuredContent"];
+    assert_eq!(status["desktopConnected"], false, "{reply}");
+    assert_eq!(status["browser"], "server", "{reply}");
+}
+
 /// Recordings need the server's browser: with a desktop tab registered, a call that names no tab
 /// stays on the server and never reaches the desktop.
 #[tokio::test]

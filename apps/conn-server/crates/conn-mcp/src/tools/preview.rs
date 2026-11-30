@@ -101,7 +101,8 @@ pub(super) async fn call(cx: &Cx<'_>, name: &str, args: &Args) -> ToolResult {
     // a desktop that hosts agent tabs (it advertised `hostsAgentTabs`) has no tab for the thread
     // yet, one is opened in its Browser panel first. A desktop that does not host tabs (the
     // Electron app) is never asked: the server's own browser serves at once. The server's browser
-    // also serves a call that names a server tab. Recordings need the server's browser, and a
+    // also serves a call that names a server tab. While a tab-hosting desktop is connected, a call
+    // that names no tab is never served by the server's browser. Recordings need the server's browser, and a
     // CDP endpoint is useless to a server-side agent when it points at a desktop-local page, so
     // neither defaults to a desktop.
     let default_to_desktop = !matches!(
@@ -202,6 +203,17 @@ pub(super) async fn call(cx: &Cx<'_>, name: &str, args: &Args) -> ToolResult {
         )
         .await
     };
+    // With a tab-hosting desktop connected, a call that names no tab never falls back to the
+    // server's own browser: that browser is only for when no desktop is connected, or for a
+    // named server tab. The desktop's tab may still be registering (it was asked to open one).
+    if routed.is_none()
+        && tab.is_none()
+        && default_to_desktop
+        && tab_host
+        && !matches!(name, "preview_status" | "conn_preview_close")
+    {
+        return Err(desktop_tab_not_ready());
+    }
     let desktop = routed.is_some();
     let mut target_tab = None;
     let value = match routed {
@@ -275,6 +287,17 @@ pub(super) async fn call(cx: &Cx<'_>, name: &str, args: &Args) -> ToolResult {
     };
     if operation == "status" && !desktop && value.get("tabs").is_none() {
         value["tabs"] = json!([]);
+    }
+    if name == "preview_status" && value.is_object() {
+        // `available` only says a tab is open. These say which browser `preview_open` (without a
+        // tabId) uses: the connected Conn Desktop's, else the server's fallback browser.
+        let desktop_connected = tab_host || !hosted.is_empty();
+        value["desktopConnected"] = json!(desktop_connected);
+        value["browser"] = json!(if desktop_connected {
+            "desktop"
+        } else {
+            "server"
+        });
     }
     let withheld = value.pointer("/screenshot/data").and_then(Value::as_str) == Some("");
     if operation == "snapshot"
@@ -358,6 +381,15 @@ pub(super) async fn call(cx: &Cx<'_>, name: &str, args: &Args) -> ToolResult {
         }
     }
     Ok(value)
+}
+
+/// A call that names no tab while a tab-hosting Conn Desktop is connected but has no tab for the
+/// thread yet. Retryable; never served by the server's own browser.
+fn desktop_tab_not_ready() -> ToolError {
+    ToolError::Preview {
+        tag: "PreviewAutomationNoAvailableHostError",
+        message: "Conn Desktop is connected, but its browser tab for this thread has not registered yet. Retry preview_open in a few seconds. The server's fallback browser is not used while Conn Desktop is connected.".into(),
+    }
 }
 
 fn relay_failure(failure: RelayFailure) -> ToolError {
@@ -504,6 +536,9 @@ pub(super) struct OpTarget<'a> {
     pub(super) environment: &'a str,
     pub(super) thread: &'a str,
     pub(super) agent: &'a str,
+    /// Whether a desktop that hosts agent tabs is connected: then a call without a tab never
+    /// falls back to the server's browser.
+    pub(super) tab_host: bool,
 }
 
 /// Runs one preview operation against a desktop tab when present, otherwise against the server's
@@ -542,6 +577,7 @@ pub(super) async fn execute_op(
             }
             Ok((relayed.value, relayed.tab, true))
         }
+        None if tab.is_none() && target.tab_host => Err(desktop_tab_not_ready()),
         None => {
             let mut server_input = match input {
                 Value::Object(map) => map,
@@ -575,7 +611,8 @@ pub(super) async fn execute_op(
 /// desktop to open its Browser panel (without taking the window's focus) and waits for the tab it
 /// makes to register. Without such a desktop, nothing is sent and nothing waits: a desktop that
 /// does not advertise tab hosting (the Electron app) opens an empty panel and never registers a
-/// tab. If the desktop does not answer, nothing changes either: the server's browser serves.
+/// tab. If the desktop does not answer, or its tab does not register in time, the caller fails
+/// the call as retryable rather than falling back to the server's browser.
 async fn open_desktop_tab(cx: &Cx<'_>, preview: &Preview, environment: &str, thread: &str) {
     if !preview.desktop_tabs(environment, thread).is_empty() {
         return;

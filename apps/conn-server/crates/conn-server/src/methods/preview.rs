@@ -178,7 +178,7 @@ fn desktop_relay(table: &mut MethodTable, preview: &Preview, environment_id: &st
                     loop {
                         tokio::select! {
                             () = tx.closed() => break,
-                            event = feed.receiver.recv() => match event {
+                            event = feed.recv() => match event {
                                 Some(event) => if tx.send(Ok(event)).await.is_err() { break },
                                 None => break,
                             },

@@ -37,6 +37,14 @@ use tokio::task::JoinHandle;
 
 /// How long a request waits for a tab's page to exist before it answers as unavailable.
 const PAGE_WAIT: Duration = Duration::from_secs(15);
+/// Time a request keeps back from its page wait, so the desktop answers before the server's
+/// relay gives up on it (the server waits the request's `timeoutMs`, plus a second for an
+/// agent's call). A short request keeps back a quarter of its time instead.
+const PAGE_WAIT_RESERVE: Duration = Duration::from_secs(1);
+/// How long closing a registration waits for the page to drop focus emulation.
+const DISCONNECT_CDP_WAIT: Duration = Duration::from_secs(1);
+/// The server's default request timeout when a request carries none.
+const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 15_000;
 const PAGE_POLL: Duration = Duration::from_millis(50);
 /// How long the host waits before it retries opening a tab's record.
 const OPEN_RETRY: Duration = Duration::from_secs(1);
@@ -775,17 +783,19 @@ type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
 impl HostExecutor {
     /// The tab's page, made if the panel has none yet.
+    /// `wait` bounds how long it waits for a page the panel has to make.
     async fn page(
         handles: Arc<Handles>,
         ui: mpsc::UnboundedSender<UiRequest>,
         tab: BrowserTabId,
+        wait: Duration,
     ) -> Result<(Arc<BrowserHandle>, PageControl), String> {
         let handle = handles.get_or_create(tab);
         if let Some(control) = handle.control() {
             return Ok((handle, control));
         }
         let _ = ui.send(UiRequest::Materialize(tab));
-        let deadline = tokio::time::Instant::now() + PAGE_WAIT;
+        let deadline = tokio::time::Instant::now() + wait;
         loop {
             if let Some(control) = handle.control() {
                 return Ok((handle, control));
@@ -844,12 +854,15 @@ impl DesktopTabExecutor for HostExecutor {
                 && let Some(control) = handle.control()
                 && handle.focus_emulated.swap(false, Ordering::AcqRel)
             {
-                let _ = CefCdp(control.cdp())
-                    .send(
+                // A hung page must not hold up the registration's release.
+                let _ = tokio::time::timeout(
+                    DISCONNECT_CDP_WAIT,
+                    CefCdp(control.cdp()).send(
                         "Emulation.setFocusEmulationEnabled",
                         json!({"enabled": false}),
-                    )
-                    .await;
+                    ),
+                )
+                .await;
             }
         })
     }
@@ -868,7 +881,7 @@ impl DesktopTabExecutor for HostExecutor {
     fn execute(
         &self,
         connection_id: String,
-        request: PreviewAutomationRequest,
+        mut request: PreviewAutomationRequest,
     ) -> BoxFuture<Result<PreviewAutomationResponse, String>> {
         let runner = locked(&self.runner)
             .clone()
@@ -892,16 +905,36 @@ impl DesktopTabExecutor for HostExecutor {
                     error: None,
                 });
             }
-            let (handle, control) = Self::page(handles, ui.clone(), tab).await?;
-            // Keeps the page focused for the agent while the app's window is not.
+            // The page wait and the run share the request's time: the server stops waiting
+            // after `timeoutMs` (plus its grace), so a slow page must not push the answer past it.
+            let timeout = Duration::from_millis(
+                u64::try_from(request.timeout_ms)
+                    .ok()
+                    .filter(|ms| *ms > 0)
+                    .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
+            );
+            let started = tokio::time::Instant::now();
+            let reserve = PAGE_WAIT_RESERVE.min(timeout / 4);
+            let wait = PAGE_WAIT.min(timeout.saturating_sub(reserve));
+            let (handle, control) = Self::page(handles, ui.clone(), tab, wait).await?;
+            // Keeps the page focused for the agent while the app's window is not. A busy page
+            // gets only what is left of the request's time for it.
             if !handle.focus_emulated.swap(true, Ordering::AcqRel) {
-                let _ = CefCdp(control.cdp())
-                    .send(
+                let left = timeout
+                    .saturating_sub(started.elapsed())
+                    .saturating_sub(reserve);
+                let _ = tokio::time::timeout(
+                    left,
+                    CefCdp(control.cdp()).send(
                         "Emulation.setFocusEmulationEnabled",
                         json!({"enabled": true}),
-                    )
-                    .await;
+                    ),
+                )
+                .await;
             }
+            let left = timeout.saturating_sub(started.elapsed());
+            // At least 1 ms: the runner reads 0 as "use the default".
+            request.timeout_ms = i64::try_from(left.as_millis()).unwrap_or(i64::MAX).max(1);
             let op = request.operation;
             let requested_url = match op {
                 PreviewAutomationOperation::Navigate | PreviewAutomationOperation::Open => {

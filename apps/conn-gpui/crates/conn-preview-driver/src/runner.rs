@@ -172,7 +172,7 @@ fn with_reason(error: &OperationError) -> Option<Value> {
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 
 /// How long a request may run here. The server waits `timeoutMs` after it sends a request, a
-/// second longer for an agent's call, then drops the tab and discards a late answer. An agent's
+/// second longer for an agent's call, then discards a late answer. An agent's
 /// call answers within half that second; a status read, which the server also makes for itself
 /// with no grace, keeps a tenth of its time (at most 250 ms) for the answer's way back.
 fn request_budget(request: &PreviewAutomationRequest) -> Duration {
