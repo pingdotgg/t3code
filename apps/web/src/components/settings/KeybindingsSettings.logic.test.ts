@@ -6,6 +6,8 @@ import {
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 
+import { decodeOptions } from "gt-react";
+
 import type { MessageResolver } from "../../i18n/messages";
 import { resolveShortcutCommand } from "../../keybindings";
 
@@ -41,6 +43,26 @@ describe("KeybindingsSettings.logic", () => {
         (row) => row.command,
       ),
     ).toEqual(["chat.new"]);
+  });
+
+  it("finds a shortcut by its translated source badge", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "chat.new", key: "mod+alt+n" },
+        { command: "script.build.run", key: "mod+alt+b" },
+      ]),
+      "Linux x86_64",
+    );
+    const german = { Custom: "Benutzerdefiniert", Project: "Projekt" };
+    const resolve = ((message: string) => {
+      const source = decodeOptions(message)?.$_source ?? message;
+      return german[source as keyof typeof german] ?? source;
+    }) as MessageResolver;
+    const search = (query: string) =>
+      filterKeybindingRows(rows, query, resolve, "Linux x86_64").map((row) => row.command);
+    expect(search("Benutzerdefiniert")).toEqual(["chat.new"]);
+    expect(search("projekt")).toEqual(["script.build.run"]);
+    expect(search("Custom")).toEqual(["chat.new"]);
   });
 
   it("lists back and forward under Navigation", () => {
@@ -350,6 +372,30 @@ describe("KeybindingsSettings.logic", () => {
         platform: "Linux x86_64",
       }),
     ).toBe("chat.new");
+  });
+
+  it("records the physical letter for non-Latin Alt shortcuts on Linux and Windows", () => {
+    const record = (platform: string) =>
+      keybindingFromKeyboardEvent(
+        { key: "и", code: "KeyB", metaKey: false, ctrlKey: true, altKey: true, shiftKey: false },
+        platform,
+        { layoutCharacter: true },
+      );
+    expect(record("Win32")).toBe("mod+alt+b");
+    const recorded = record("Linux x86_64");
+    expect(recorded).toBe("mod+alt+b");
+    assert(recorded);
+    const shortcut = parseKeybindingShortcut(recorded);
+    assert(shortcut);
+    for (const key of ["b", "и"]) {
+      expect(
+        resolveShortcutCommand(
+          { key, code: "KeyB", metaKey: false, ctrlKey: true, altKey: true, shiftKey: false },
+          [{ command: "chat.new", shortcut }],
+          { platform: "Linux x86_64" },
+        ),
+      ).toBe("chat.new");
+    }
   });
 
   it("keeps a literal plus key as its own part", () => {
