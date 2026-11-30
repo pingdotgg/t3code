@@ -55,9 +55,14 @@ const makeRun = (
     ...extra,
   }) as OrchestrationV2Run;
 
-const makeProviderThread = (id: string, nativeId: string): OrchestrationV2ProviderThread =>
+const makeProviderThread = (
+  id: string,
+  nativeId: string,
+  appThreadId: ThreadId | null = null,
+): OrchestrationV2ProviderThread =>
   ({
     id: providerThreadId(id),
+    appThreadId,
     nativeThreadRef: { driver: "codex", nativeId, strength: "strong" },
   }) as OrchestrationV2ProviderThread;
 
@@ -204,6 +209,52 @@ it.effect("ends a delegated run when a reused child starts a manual follow-up", 
     );
     const scope = yield* resolveThreadUsageScope(reader, root);
     expectScope(scope, { "reuse-session": [{ startMs: 100, endMs: 200 }] }, { threads: 2 });
+  }),
+);
+
+it.effect("does not give a delegated provider thread the root's open usage window", () =>
+  Effect.gen(function* () {
+    const root = threadId("provider-owner-root");
+    const child = threadId("provider-owner-child");
+    const task = taskId("provider-owner-task");
+    const parentRun = makeRun(root, "provider-owner-parent-run", "owner-root", 10, 20);
+    const taskRun = makeRun(child, "provider-owner-task-run", "owner-child", 100, 150, {
+      delegatedTaskId: task,
+    });
+    const manualRun = makeRun(child, "provider-owner-manual-run", "owner-child", 200, 250);
+    const reader = makeReader(
+      new Map([
+        [
+          root,
+          {
+            createdAt: 0,
+            runs: [parentRun],
+            providerThreads: [
+              makeProviderThread("owner-root", "owner-root-session", root),
+              makeProviderThread("owner-child", "owner-child-session", child),
+            ],
+            subagents: [makeTask(root, "provider-owner-task", parentRun.id, child)],
+          },
+        ],
+        [
+          child,
+          {
+            runs: [taskRun, manualRun],
+            providerThreads: [makeProviderThread("owner-child", "owner-child-session", child)],
+          },
+        ],
+      ]),
+    );
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expectScope(
+      scope,
+      {
+        "owner-root-session": [{ startMs: 0, endMs: null }],
+        "owner-child-session": [{ startMs: 100, endMs: 200 }],
+      },
+      { threads: 2 },
+    );
   }),
 );
 

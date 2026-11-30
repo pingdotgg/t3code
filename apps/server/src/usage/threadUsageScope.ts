@@ -235,7 +235,18 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
 
   if (rootRecords !== undefined) {
     const rootStartMs = DateTime.toEpochMillis(rootRecords.thread.createdAt);
+    const rootRunProviderThreadIds = new Set(
+      rootRecords.runs.flatMap((run) =>
+        run.providerThreadId === null ? [] : [run.providerThreadId],
+      ),
+    );
     for (const providerThread of rootRecords.providerThreads) {
+      if (
+        providerThread.appThreadId !== rootThreadId &&
+        !rootRunProviderThreadIds.has(providerThread.id)
+      ) {
+        continue;
+      }
       const nativeId = providerThread.nativeThreadRef?.nativeId;
       if (nativeId !== null && nativeId !== undefined) {
         addWindow(nativeId, { startMs: rootStartMs, endMs: null });

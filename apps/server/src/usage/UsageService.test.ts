@@ -3406,7 +3406,8 @@ describe("UsageService", () => {
             claudeLine(3, 7, "orbit-1", "fork").replace("T10:00:00Z", "T12:00:00Z"),
         ),
       );
-      const claudeThread = (nativeId: string | null) => ({
+      const claudeThread = (nativeId: string | null, appThreadId: string) => ({
+        appThreadId: ThreadId.make(appThreadId),
         nativeThreadRef:
           nativeId === null
             ? null
@@ -3417,11 +3418,14 @@ describe("UsageService", () => {
               },
       });
       const threads: Record<string, { createdAt: string; providerThreads: unknown[] }> = {
-        source: { createdAt: "2026-08-01T09:00:00Z", providerThreads: [claudeThread("source")] },
+        source: {
+          createdAt: "2026-08-01T09:00:00Z",
+          providerThreads: [claudeThread("source", "source")],
+        },
         // Forked at 11:00, with no conversation yet on its second provider.
         fork: {
           createdAt: "2026-08-01T11:00:00Z",
-          providerThreads: [claudeThread("fork"), claudeThread(null)],
+          providerThreads: [claudeThread("fork", "fork"), claudeThread(null, "fork")],
         },
         unstarted: { createdAt: "2026-08-01T09:00:00Z", providerThreads: [] },
       };
@@ -3485,6 +3489,51 @@ describe("UsageService", () => {
         ),
       );
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "returns an empty scoped summary without scanning transcripts when a thread has no sessions",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        const threadId = ThreadId.make("usage-no-sessions");
+        const getThreadRecords = (() =>
+          Effect.succeed({
+            thread: { createdAt: DateTime.makeUnsafe("2026-08-01T09:00:00Z") },
+            runs: [],
+            providerThreads: [],
+            subagents: [],
+            contextTransfers: [],
+          })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const readdir = vi.mocked(NodeFSP.readdir);
+          readdir.mockClear();
+
+          const summary = yield* service.readSummary({ ...WINDOW, threadId });
+
+          assert.strictEqual(summary.buckets.length, 0);
+          assert.deepStrictEqual(summary.threadScope, {
+            threads: 1,
+            remoteTasks: 0,
+            inferredTasks: 0,
+          });
+          assert.isFalse(
+            readdir.mock.calls.some(([path]) => typeof path === "string" && path.startsWith(home)),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-no-sessions-test",
+              home,
+              settings,
+              projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect("includes delegated usage only during the delegated run's window", () =>

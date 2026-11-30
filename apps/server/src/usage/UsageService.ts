@@ -435,6 +435,31 @@ export const make = Effect.gen(function* () {
     return requests;
   });
 
+  const buildSummary = Effect.fn("UsageService.buildSummary")(function* (
+    input: UsageScanInput,
+    settings: ServerSettingsValue,
+    buckets: UsageSummary["buckets"],
+    sources: UsageSummary["sources"],
+    summaryPricing: UsagePricing,
+    startedAtMs: number,
+  ) {
+    const readAt = yield* DateTime.now;
+    const finishedAtMs = yield* Clock.currentTimeMillis;
+    return {
+      contractVersion: USAGE_CONTRACT_VERSION,
+      readAt: DateTime.formatIso(readAt),
+      timeZone: input.timeZone,
+      sinceDay: input.sinceDay,
+      untilDay: input.untilDay,
+      buckets,
+      sources,
+      pricing: summaryPricing,
+      scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
+      accessRequests: yield* accessRequests(settings).pipe(Effect.provideContext(readerContext)),
+    } satisfies UsageSummary;
+  });
+
   const resolveTranscriptDirs = Effect.fn("UsageService.resolveTranscriptDirs")(function* (
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
@@ -911,6 +936,28 @@ export const make = Effect.gen(function* () {
     }
 
     const startedAtMs = yield* Clock.currentTimeMillis;
+    if (sessions !== undefined && sessions.size === 0) {
+      const aggregator = new UsageAggregator({
+        timeZone: input.timeZone,
+        sinceDay: input.sinceDay,
+        untilDay: input.untilDay,
+        resolution: input.resolution ?? "day",
+        ...hourlyWindow,
+        rates,
+        ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
+      });
+      return {
+        summary: yield* buildSummary(
+          input,
+          settings,
+          aggregator.finish().buckets,
+          [],
+          pricing(),
+          startedAtMs,
+        ),
+        fromMemory: false,
+      };
+    }
     yield* ensureScanCacheLoaded;
 
     const windowStart = DateTime.make(`${input.sinceDay}T00:00:00Z`);
@@ -1061,7 +1108,6 @@ export const make = Effect.gen(function* () {
     if (!fromMemory) yield* refreshForUnlistedModels(rateModels);
 
     const summaryPricing = pricing();
-
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
@@ -1231,23 +1277,14 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-    const aggregated = aggregator.finish();
-    const readAt = yield* DateTime.now;
-    const finishedAtMs = yield* Clock.currentTimeMillis;
-
-    const summary = {
-      contractVersion: USAGE_CONTRACT_VERSION,
-      readAt: DateTime.formatIso(readAt),
-      timeZone: input.timeZone,
-      sinceDay: input.sinceDay,
-      untilDay: input.untilDay,
-      buckets: aggregated.buckets,
+    const summary = yield* buildSummary(
+      input,
+      settings,
+      aggregator.finish().buckets,
       sources,
-      pricing: summaryPricing,
-      scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
-      ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
-      accessRequests: yield* accessRequests(settings).pipe(Effect.provideContext(readerContext)),
-    } satisfies UsageSummary;
+      summaryPricing,
+      startedAtMs,
+    );
     return { summary, fromMemory };
   });
 
