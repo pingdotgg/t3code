@@ -1928,7 +1928,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Lists every bank alert address Kin counts, is waiting on the owner for in chat, or declined, with its bank, approved account endings, recorded and held counts, and who decided and when. The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are answered only on the owner's card in chat. Teammates do not see the section.",
+    "note": "Lists, with the count in the heading, every bank alert address Kin counts, is waiting on the owner for in chat, or declined, with its bank, approved account endings, recorded and held counts, and who decided and when. The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are answered only on the owner's card in chat. Teammates do not see the section.",
     "form": true
   },
   {
@@ -1950,7 +1950,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Every address whose mailed bills Kin may read, in three groups: waiting for an answer (Approve, Decline), approved (Remove) and declined (Add back), each with mails seen and who decided when. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
+    "note": "Every address whose mailed bills Kin may read, its count in the heading, in three groups: waiting for an answer (Approve, Decline), approved (Remove) and declined (Add back), newest mail first, each with mails seen and who decided when. Past eight senders on the web (five on the phone) the rest open in place behind \"Show N more senders\". Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
     "form": true
   },
   {
