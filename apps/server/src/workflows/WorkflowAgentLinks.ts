@@ -249,15 +249,18 @@ export const make = Effect.gen(function* () {
   ): Effect.fn.Return<AgentResult, WorkflowAgentError> {
     const ended = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
     /** The result a later turn submits, or nothing once the thread has been quiet. */
-    const owed = Effect.fn("WorkflowAgentLinks.owed")(function* (quiet: Duration.Duration) {
+    const owed = Effect.fn("WorkflowAgentLinks.owed")(function* (
+      turnId: string,
+      quiet: Duration.Duration,
+    ) {
       let left = Duration.toMillis(quiet);
       // The newest turn already seen to end without the result, so quiet is not restarted by it.
-      let counted = turn.turnId;
+      let counted = turnId;
       while (true) {
         const piece = Math.min(left, Duration.toMillis(WAIT_PIECE));
         const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
           threadId: turn.threadId,
-          runId: turn.turnId,
+          runId: turnId,
           untilOutput: true,
           timeoutMs: piece,
         });
@@ -285,26 +288,28 @@ export const make = Effect.gen(function* () {
         timeoutMs: Duration.toMillis(WAIT_PIECE),
       });
       if (waited.timedOut) continue;
+      // The wait follows restart continuations, so the run it names may be a later one.
+      const turnId = waited.runId ?? turn.turnId;
       const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         limit: 1,
         runLimit: 50,
       });
-      const status = read.recentRuns.find((run) => run.runId === turn.turnId)?.status;
+      const status = read.recentRuns.find((run) => run.runId === turnId)?.status;
       if (status === undefined) {
         return yield* new WorkflowAgentError({
-          reason: `Thread ${turn.threadId} in ${environment} no longer lists turn ${turn.turnId}.`,
+          reason: `Thread ${turn.threadId} in ${environment} no longer lists turn ${turnId}.`,
         });
       }
       if (status === "completed") {
         const output =
           waited.output !== undefined || options?.quiet === undefined
             ? Option.fromUndefinedOr(waited.output)
-            : yield* owed(options.quiet);
+            : yield* owed(turnId, options.quiet);
         return {
           ending: "completed",
           detail: "",
-          reply: yield* reply(turn, environment),
+          reply: yield* reply({ ...turn, turnId }, environment),
           ...(Option.isNone(output) ? {} : { output: output.value }),
         };
       }

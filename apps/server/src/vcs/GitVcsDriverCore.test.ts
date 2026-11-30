@@ -10756,7 +10756,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           `refs/heads/${initialBranch}`,
         );
 
-        const pushed = yield* driver.pushCurrentBranch(cwd, null);
+        // A caller that named another branch pushes nothing from this checkout.
+        const refused = yield* driver
+          .pushCurrentBranch(cwd, null, { expectedBranch: "feature/other" })
+          .pipe(Effect.flip);
+        assert.include(refused.detail, "feature/other is no longer checked out");
+        assert.equal(yield* git(cwd, ["ls-remote", "origin", "refs/heads/feature/push"]), "");
+
+        const pushed = yield* driver.pushCurrentBranch(cwd, null, {
+          expectedBranch: "feature/push",
+        });
 
         assert.deepInclude(pushed, {
           status: "pushed",
