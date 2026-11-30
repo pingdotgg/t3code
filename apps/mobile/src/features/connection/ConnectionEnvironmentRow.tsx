@@ -11,7 +11,6 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
-import Animated, { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 import { m as resolveMessage } from "../../i18n/messages";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -107,23 +106,23 @@ export function ConnectionEnvironmentRow(props: {
     );
   };
 
+  const toggleLabel = props.opensDetails
+    ? gt("Manage {environment}", { environment: props.environment.environmentLabel })
+    : props.expanded
+      ? gt("Collapse details for {environment}", {
+          environment: props.environment.environmentLabel,
+        })
+      : gt("Expand details for {environment}", {
+          environment: props.environment.environmentLabel,
+        });
+
   return (
-    <Animated.View layout={LinearTransition.duration(250)} className="bg-grouped-card">
+    <View className="bg-grouped-card">
       <View className="flex-row items-center gap-3 px-4 py-3.5">
         <Pressable
           className="min-w-0 flex-1 gap-0.5 active:opacity-70"
           accessibilityRole="button"
-          accessibilityLabel={
-            props.opensDetails
-              ? gt("Manage {environment}", { environment: props.environment.environmentLabel })
-              : props.expanded
-                ? gt("Collapse details for {environment}", {
-                    environment: props.environment.environmentLabel,
-                  })
-                : gt("Expand details for {environment}", {
-                    environment: props.environment.environmentLabel,
-                  })
-          }
+          accessibilityLabel={toggleLabel}
           onPress={props.onToggle}
         >
           <View className="flex-row items-center gap-1.5">
@@ -197,18 +196,9 @@ export function ConnectionEnvironmentRow(props: {
           value={enabled}
         />
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            props.opensDetails
-              ? gt("Manage {environment}", { environment: props.environment.environmentLabel })
-              : props.expanded
-                ? gt("Collapse details for {environment}", {
-                    environment: props.environment.environmentLabel,
-                  })
-                : gt("Expand details for {environment}", {
-                    environment: props.environment.environmentLabel,
-                  })
-          }
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
           onPress={props.onToggle}
           style={{
             minWidth: 44,
@@ -227,12 +217,10 @@ export function ConnectionEnvironmentRow(props: {
         </Pressable>
       </View>
 
+      {/* Opens in place without a resize or fade: those animations held the details back for
+          about half a second on slower Android phones. */}
       {props.expanded ? (
-        <Animated.View
-          entering={FadeIn.duration(200)}
-          exiting={FadeOut.duration(150)}
-          className="gap-3 px-4 pb-4"
-        >
+        <View className="gap-3 px-4 pb-4">
           {diagnosis ? (
             <ConnectionDiagnosisDetails
               hostLabel={props.environment.environmentLabel}
@@ -346,8 +334,8 @@ export function ConnectionEnvironmentRow(props: {
               </Pressable>
             </View>
           )}
-        </Animated.View>
+        </View>
       ) : null}
-    </Animated.View>
+    </View>
   );
 }

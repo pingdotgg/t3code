@@ -1,6 +1,9 @@
 import { requireSettingsSecretLiteral, SourceControlProviderKind } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import {
   GraphQL,
@@ -16,6 +19,7 @@ import * as Schema from "effect/Schema";
 import {
   SourceControlProviderError,
   TrimmedNonEmptyString,
+  trimAsciiWhitespace,
   type ChangeRequest,
   type SourceControlProviderDiscoveryItem,
   type SourceControlRepositoryCloneUrls,
@@ -342,6 +346,14 @@ class GitHubFailure extends Schema.TaggedError<GitHubFailure>()("GitHubFailure",
   cause: Schema.Defect(),
 }) {}
 
+class GitHubRepositoryLookupError extends Schema.TaggedError<GitHubRepositoryLookupError>()(
+  "GitHubRepositoryLookupError",
+  {
+    userFacingDetail: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
 const failure = (detail: string, cause?: unknown) => new GitHubFailure({ detail, cause });
 
 // A gh login confirms a GitHub Enterprise Server whose hostname does not identify its provider.
@@ -370,6 +382,7 @@ const refineRepositoryIdentity: NonNullable<
 
 const PULL_REQUEST_NOT_FOUND = "Pull request not found. Check the PR number or URL and try again.";
 const REPOSITORY_NOT_FOUND = "Repository not found. Check the owner and name and try again.";
+const isGitHubApiNotFoundError = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
 
 function fromGitHubApiError(
   error: GitHubRequestPolicy.GitHubApiError,
@@ -416,6 +429,7 @@ const RawRepositorySchema = Schema.Struct({
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const decodeRawRepository = decodeJsonResult(RawRepositorySchema);
+const decodeRepositoryId = decodeJsonResult(Schema.Struct({ id: Schema.Number }));
 
 function repositoryCloneUrls(
   raw: Schema.Schema.Type<typeof RawRepositorySchema>,
@@ -490,6 +504,9 @@ const GRAPHQL_STATES: Record<
   merged: ["MERGED"],
   all: ["OPEN", "CLOSED", "MERGED"],
 };
+const REPOSITORY_ID_TTL = Duration.minutes(10);
+const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
+
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
 /** Git reads stagger background lookups by ~300ms; gather batches before spending quota. */
@@ -509,7 +526,7 @@ function trimmed(value: string): string | null {
 function toPullRequestRecord(node: PullRequestNode): NormalizedGitHubPullRequestRecord | null {
   const title = trimmed(node.title);
   const url = trimmed(node.url);
-  const baseRefName = trimmed(node.baseRefName);
+  const baseRefName = trimAsciiWhitespace(node.baseRefName) || null;
   const headRefName = trimmed(node.headRefName);
   const updatedAt = DateTime.make(node.updatedAt);
   if (node.number < 1 || !title || !url || !baseRefName || !headRefName) return null;
@@ -646,9 +663,15 @@ export const make = Effect.gen(function* () {
     readonly limit: number;
     readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
     readonly host?: string | undefined;
+    readonly repository?: string | undefined;
     readonly allowReserve: boolean;
   }) {
-    const locator = yield* resolveRepository(input);
+    const base = yield* resolveRepository(input);
+    const locator =
+      input.repository === undefined
+        ? base
+        : parseGitHubRepositorySelector(input.repository, base.host);
+    if (locator === null) return yield* failure(`${input.repository} is not a GitHub repository.`);
     const limit = Math.min(Math.max(Math.trunc(input.limit), 1), 100);
     const ownerMatch = /^([^:/\s]+):(.+)$/u.exec(input.headSelector.trim());
     const headRefName = ownerMatch?.[2] ?? input.headSelector.trim();
@@ -771,6 +794,38 @@ export const make = Effect.gen(function* () {
     }
     return decoded.success;
   });
+
+  // GitHub serves a renamed repository under its old name too, with the same id.
+  const repositoryIds = yield* Cache.makeWith(
+    (key: string) => {
+      const [host = "", owner = "", name = ""] = key.split("/");
+      return rest({
+        host,
+        operation: "getRepository",
+        path: `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+        allowReserve: true,
+      }).pipe(
+        Effect.flatMap((response) => {
+          const decoded = decodeRepositoryId(response.body);
+          return Result.isSuccess(decoded)
+            ? Effect.succeed(decoded.success.id)
+            : Effect.fail(failure("GitHub returned an invalid repository.", decoded.failure));
+        }),
+      );
+    },
+    {
+      capacity: 64,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? REPOSITORY_ID_TTL : REPOSITORY_ID_FAILURE_TTL),
+    },
+  );
+  const sameRepository = (host: string, left: string, right: string) =>
+    Effect.all([
+      Cache.get(repositoryIds, `${host}/${left}`),
+      Cache.get(repositoryIds, `${host}/${right}`),
+    ]).pipe(
+      Effect.map(([a, b]) => a === b),
+      Effect.orElseSucceed(() => false),
+    );
 
   const readViewerLogin = Effect.fn("GitHubSourceControlProvider.readViewerLogin")(function* (
     host: string,
@@ -1031,12 +1086,16 @@ export const make = Effect.gen(function* () {
         );
         if (fromEnvironment !== null) {
           const { host: targetHost, owner, name } = fromEnvironment;
-          return (
-            host !== null &&
-            URL.canParse(`https://${targetHost}`) &&
-            new URL(`https://${targetHost}`).host === host &&
-            `${owner}/${name}`.toLowerCase() === target
-          );
+          if (
+            host === null ||
+            target === undefined ||
+            !URL.canParse(`https://${targetHost}`) ||
+            new URL(`https://${targetHost}`).host !== host
+          ) {
+            return false;
+          }
+          const selected = `${owner}/${name}`.toLowerCase();
+          return selected === target || (yield* sameRepository(host, selected, target));
         }
         const { locator } = resolveGitHubRepository({
           ...(yield* readRemotes(cwd)),
@@ -1083,6 +1142,7 @@ export const make = Effect.gen(function* () {
               limit: input.limit ?? (input.state === "open" ? 1 : 20),
               host: contextHost(input.context),
               context: input.context,
+              repository: input.repository,
               allowReserve,
             }),
           ),
@@ -1155,8 +1215,27 @@ export const make = Effect.gen(function* () {
                 name: bareName,
               }
             : null);
-        if (locator === null) return yield* failure("Repositories are named owner/name.");
-        return repositoryCloneUrls(yield* readRepository(locator));
+        if (locator === null) {
+          const detail = "Repositories are named owner/name.";
+          return yield* failure(
+            detail,
+            new GitHubRepositoryLookupError({ userFacingDetail: detail }),
+          );
+        }
+        return repositoryCloneUrls(
+          yield* readRepository(locator).pipe(
+            Effect.mapError((error) => {
+              if (!isGitHubApiNotFoundError(error.cause)) return error;
+              const detail = SourceControlProvider.repositoryNotFoundDetail(
+                `${locator.owner}/${locator.name}`,
+              );
+              return failure(
+                detail,
+                new GitHubRepositoryLookupError({ userFacingDetail: detail, cause: error.cause }),
+              );
+            }),
+          ),
+        );
       },
       (effect, input) =>
         effect.pipe(
@@ -1211,7 +1290,7 @@ export const make = Effect.gen(function* () {
           context: input.context,
         });
         const repository = yield* readRepository(locator);
-        const branch = repository.default_branch?.trim() ?? "";
+        const branch = trimAsciiWhitespace(repository.default_branch ?? "");
         return branch.length > 0 ? branch : null;
       },
       (effect, input) => effect.pipe(Effect.mapError(providerError("getDefaultBranch", input.cwd))),
