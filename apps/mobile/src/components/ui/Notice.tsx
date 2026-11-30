@@ -11,7 +11,7 @@ import { GlassSurface } from "./GlassSurface";
 
 export function Notice(props: {
   readonly message: string;
-  readonly tone?: "default" | "danger" | "warning";
+  readonly tone?: "default" | "danger";
   readonly icon?: AppSymbolName;
   readonly iconTone?: "default" | "danger";
   readonly floating?: boolean;
@@ -27,7 +27,6 @@ export function Notice(props: {
   const gt = useGT();
   const reduceMotion = useReduceMotionEnabled();
   const danger = props.tone === "danger";
-  const warning = props.tone === "warning";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
@@ -55,11 +54,7 @@ export function Notice(props: {
         accessibilityLiveRegion="polite"
         className={cn(
           "min-w-0 flex-1",
-          danger
-            ? "text-danger-foreground"
-            : warning
-              ? "text-warning-foreground"
-              : "text-foreground",
+          danger ? "text-danger-foreground" : "text-foreground",
           !props.floating && "font-t3-medium",
         )}
       >
@@ -105,11 +100,7 @@ export function Notice(props: {
     <View
       className={cn(
         "rounded-2xl border px-3.5 py-3",
-        danger
-          ? "border-danger-border bg-danger"
-          : warning
-            ? "border-warning-border bg-warning"
-            : "border-border bg-card",
+        danger ? "border-danger-border bg-danger" : "border-border bg-card",
         props.floating && "p-4",
       )}
     >

@@ -957,10 +957,22 @@ export function KinWorkStaleNotice(props: {
     props.readAt ?? null,
   );
   if (notice === null) return null;
+  // Kin not answering reads warm, so it never looks like being offline.
+  if (notice.tone === "unanswered")
+    return (
+      <View
+        accessibilityLiveRegion="polite"
+        className="flex-row items-center gap-3 rounded-2xl border border-warning-border bg-warning px-3.5 py-3"
+      >
+        <Text textRole="footnote" className="min-w-0 flex-1 font-t3-medium text-warning-foreground">
+          {notice.message}
+        </Text>
+        <Button tone="secondary" size="compact" label={KIN_RETRY} onPress={props.onRetry} />
+      </View>
+    );
   return (
     <Notice
       message={notice.message}
-      tone={notice.tone === "unanswered" ? "warning" : "default"}
       {...(notice.retry ? { action: { label: KIN_RETRY, onPress: props.onRetry } } : {})}
     />
   );
