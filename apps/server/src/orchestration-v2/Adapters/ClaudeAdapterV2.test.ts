@@ -9178,6 +9178,67 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  // regression: #40477 a worktree handoff moves the checkout, so the kept process would prompt in the old one.
+  it.effect("refuses a moved checkout with new repositories while a background shell runs", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const turn = (
+        ordinal: number,
+        runtimePolicy: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>,
+      ) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-workspace-moves:${ordinal}`),
+          text: `Request ${ordinal}`,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            ...CLAUDE_TEST_RUNTIME_POLICY,
+            ...runtimePolicy,
+          }),
+        });
+      yield* harness.runtime.startTurn(turn(1, {}));
+      const originalOptions = harness.getOpenedOptions();
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+      const refused = yield* harness.runtime
+        .startTurn(
+          turn(2, {
+            cwd: "/worktrees/handoff",
+            workspace: {
+              folders: [{ name: "m20b", path: "/worktrees/handoff/m20b", isGitRepository: true }],
+              extraRoots: [],
+            },
+          }),
+        )
+        .pipe(Effect.result);
+      assert.equal(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.instanceOf(
+          refused.failure.cause,
+          ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+      }
+      assert.strictEqual(harness.getOpenedOptions(), originalOptions);
+      assert.lengthOf(harness.offeredMessages, 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #40477 the repository list a kept process skipped reaches the next process.
   it.effect("opens the next process with the new repositories once background work ends", () =>
     Effect.gen(function* () {
