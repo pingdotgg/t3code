@@ -240,6 +240,15 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH = {
 
 const CITED_HISTORY_LOADING: CitedHistory = { _tag: "loading" };
 
+function runWithBooleanRef(ref: { current: boolean }, fn: () => void): void {
+  ref.current = true;
+  try {
+    fn();
+  } finally {
+    ref.current = false;
+  }
+}
+
 export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
@@ -1338,12 +1347,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (canTriggerHistoryLoadEarlier(historyControls)) {
       dismissPendingCitation({ releaseFollow: true });
       dismissActiveFindMatch();
-      selfNavigatingRef.current = true;
-      try {
-        viewport.navigate({ releasesFollow: true });
-      } finally {
-        selfNavigatingRef.current = false;
-      }
+      runWithBooleanRef(selfNavigatingRef, () => viewport.navigate({ releasesFollow: true }));
       list.cancelScroll();
       const result = historyControls?.onLoadEarlier();
       const awaitsPromise =
@@ -1381,12 +1385,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     dismissPendingCitation({ releaseFollow: true });
     dismissActiveFindMatch();
-    selfNavigatingRef.current = true;
-    try {
-      viewport.navigate({ releasesFollow: true });
-    } finally {
-      selfNavigatingRef.current = false;
-    }
+    runWithBooleanRef(selfNavigatingRef, () => viewport.navigate({ releasesFollow: true }));
     list.cancelScroll();
     setHistoryTopJumpState({ phase: "settling", identity: listIdentityKey });
   });
