@@ -93,6 +93,11 @@ describe("markdownProseDirection", () => {
     ["Hebrew immediately after an angle autolink", "<https://example.org>שלום", "rtl"],
     ["Arabic after a zero-width space", "https://x.com\u200Bمرحبا\u200Bبكم English", "rtl"],
     ["Arabic after an em dash", "https://x.com—مرحبا—بكم English", "rtl"],
+    [
+      "English after an angle autolink with Arabic in its path",
+      "<https://x.com/a—مرحبا> English",
+      "ltr",
+    ],
     ["Arabic after a URL with an em dash in its path", "https://x.com/a—b مرحبا", "rtl"],
     [
       "English link label with a zero-width space in its URL",

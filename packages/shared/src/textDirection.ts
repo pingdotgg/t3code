@@ -60,7 +60,7 @@ const VISIBLE_URL = String.raw`https?://(?:(?!${URL_PROSE_BREAK})[^\s<>])+`;
 const HIDDEN_DESTINATION = String.raw`\]\(\s*(?:<https?://[^<>\n]*>|https?://(?:[^()\s]|\([^()\s]*\))+)(?=[\s)])`;
 const REFERENCE_DEFINITION = String.raw`(?<![^\n])[ \t>]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:<https?://[^<>\n]*>|https?://\S+)`;
 const MARKDOWN_CODE_OR_URL = new RegExp(
-  `${MARKDOWN_CODE.source}|${HIDDEN_DESTINATION}|${REFERENCE_DEFINITION}|<${VISIBLE_URL}>|${VISIBLE_URL}`,
+  `${MARKDOWN_CODE.source}|${HIDDEN_DESTINATION}|${REFERENCE_DEFINITION}|<https?://[^\\s<>]+>|${VISIBLE_URL}`,
   "giu",
 );
 
