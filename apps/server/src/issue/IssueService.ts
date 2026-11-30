@@ -96,6 +96,15 @@ function detailCacheKey(project: ProjectTrackerBinding, key: string): string {
     .join(" ");
 }
 
+// An SSH checkout can be added before its Forgejo web origin is configured.
+function needsWebOrigin(identity: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>) {
+  return (
+    (identity.provider === "forgejo" || identity.provider === "unknown") &&
+    !identity.webUrl &&
+    !/^https?:\/\//i.test(identity.locator.remoteUrl)
+  );
+}
+
 function trackerHost(project: SupportedProject) {
   return {
     cwd: project.project.workspaceRoot,
@@ -304,18 +313,22 @@ const make = Effect.gen(function* () {
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
+    refreshUnresolved: boolean,
   ) => {
     const identity = project.repositoryIdentity;
-    // An SSH checkout can be added before its Forgejo web origin is configured.
-    const needsWebOrigin =
-      (identity?.provider === "forgejo" || identity?.provider === "unknown") &&
-      !identity.webUrl &&
-      !/^https?:\/\//i.test(identity.locator.remoteUrl);
+    const read = (refresh: boolean) =>
+      repositoryIdentities
+        .resolve(project.workspaceRoot, { refresh })
+        .pipe(Effect.map((resolved) => resolved ?? identity ?? null));
     return (
-      identity == null || needsWebOrigin
-        ? repositoryIdentities
-            .resolve(project.workspaceRoot)
-            .pipe(Effect.map((resolved) => resolved ?? identity ?? null))
+      identity == null || needsWebOrigin(identity)
+        ? read(false).pipe(
+            // The cached read can predate a Forgejo login; a fresh listing reads it again.
+            Effect.filterOrElse(
+              (resolved) => !refreshUnresolved || resolved === null || !needsWebOrigin(resolved),
+              () => read(true),
+            ),
+          )
         : Effect.succeed(identity)
     ).pipe(
       Effect.map((repositoryIdentity) => {
@@ -331,6 +344,7 @@ const make = Effect.gen(function* () {
     readonly host?: string | undefined;
     /** The link's `host:port`, for a host whose binding keeps its port. */
     readonly authority?: string | undefined;
+    readonly refreshUnresolved?: boolean;
   }) =>
     (filter.projectId === undefined
       ? projects.listShells()
@@ -365,7 +379,11 @@ const make = Effect.gen(function* () {
           return yield* Effect.forEach(
             shells,
             (project) =>
-              resolveProjectTracker(project, bound.get(project.id)).pipe(
+              resolveProjectTracker(
+                project,
+                bound.get(project.id),
+                filter.refreshUnresolved === true,
+              ).pipe(
                 Effect.map((candidates) =>
                   candidates.map((candidate) => ({ project, ...candidate })),
                 ),
@@ -487,6 +505,7 @@ const make = Effect.gen(function* () {
     const { supported, unimplemented } = yield* listProjects({
       projectId: input.projectId,
       excludeProjectIds: input.excludeProjectIds,
+      refreshUnresolved: input.cursors === undefined,
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;

@@ -159,6 +159,7 @@ function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly resolvedIdentity?: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>;
+  readonly refreshedIdentity?: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
@@ -193,7 +194,12 @@ function makeService(input: {
                 ),
             }),
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-              resolve: () => Effect.succeed(input.resolvedIdentity ?? null),
+              resolve: (_, options) =>
+                Effect.succeed(
+                  (options?.refresh ? input.refreshedIdentity : undefined) ??
+                    input.resolvedIdentity ??
+                    null,
+                ),
             }),
           ),
         ),
@@ -253,6 +259,37 @@ describe("IssueService", () => {
         const scope = yield* service.projectScope(shell.id, { key: "39" });
         expect(yield* service.linkMetadata({ ...scope, key: "39" })).toMatchObject({ url });
       }),
+  );
+
+  it.effect("re-reads an SSH project's identity cached before its Forgejo login", () =>
+    Effect.gen(function* () {
+      const shell = project({
+        id: "forge",
+        repository: "acme/web",
+        provider: "forgejo",
+        host: "forge-ssh",
+      });
+      const stale = {
+        ...shell.repositoryIdentity!,
+        provider: SourceControlProviderKind.make("unknown"),
+        locator: {
+          ...shell.repositoryIdentity!.locator,
+          remoteUrl: "ssh://git@forge-ssh:2222/acme/web.git",
+        },
+      };
+      const service = yield* makeService({
+        projects: [{ ...shell, repositoryIdentity: stale }],
+        resolvedIdentity: stale,
+        refreshedIdentity: {
+          ...stale,
+          provider: SourceControlProviderKind.make("forgejo"),
+          webUrl: "http://192.0.2.10:3000/acme/web",
+        },
+        trackers: [fakeTracker({ kind: IssueTrackerKind.make("forgejo") })],
+      });
+      const listed = yield* service.list({ state: "open" });
+      expect(listed.trackers).toEqual([expect.objectContaining({ host: "192.0.2.10:3000" })]);
+    }),
   );
 
   it.effect("places a project where its host keeps its issues", () =>
