@@ -265,6 +265,20 @@ describe("bot groups", () => {
     ).toEqual(["Finance", "Umbrella Weekend"]);
   });
 
+  it("sorts a led group by the lead's name it shows, not by the group's", () => {
+    const cfo = bot("CFO · 2");
+    const dispatch = bot("Dispatch · 1");
+    const section = resolveBotsSection([dispatch, cfo], {
+      ...closed,
+      grouping: (thread) => (thread === cfo ? { name: "CFO", group: "Finance", lead: true } : null),
+    });
+    expect(
+      section.entries.map((entry) =>
+        entry.kind === "row" ? (entry.row.group?.label ?? entry.row.thread.title) : "",
+      ),
+    ).toEqual(["CFO", "Dispatch · 1"]);
+  });
+
   it("hides a quiet group until Show all, and draws no groups while the section is collapsed", () => {
     const quiet = resolveBotsSection([marketing, reconciler], { ...closed, grouping });
     expect(quiet.entries).toEqual([]);

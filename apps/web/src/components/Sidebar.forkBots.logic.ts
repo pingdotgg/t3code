@@ -177,7 +177,11 @@ export function resolveBotsSection<T extends BotThread>(
           entries.push({ kind: "row", row: { ...plain(member), inGroup: true } });
       }
     }
-    units.push({ name, asking: members.some(({ state }) => state === "asking"), entries });
+    units.push({
+      name: group.label,
+      asking: members.some(({ state }) => state === "asking"),
+      entries,
+    });
   }
   const sorted = units
     .toSorted(
