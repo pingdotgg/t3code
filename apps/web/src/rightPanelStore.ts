@@ -36,6 +36,7 @@ const RIGHT_PANEL_KINDS = [
   "linked-thread",
   "workflow-run",
   "pipeline-coordinator",
+  "pipeline-run",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -125,9 +126,10 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
-  | LinkedThreadSurface
-  | { id: "pipeline-coordinator"; kind: "pipeline-coordinator" };
+    }
+  | { id: "pipeline-coordinator"; kind: "pipeline-coordinator" }
+  /** The run's starting prompt and steps, for any thread of a pipeline run. */
+  | { id: "pipeline-run"; kind: "pipeline-run" };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -363,6 +365,8 @@ const singletonSurface = (
       return { id: "device", kind };
     case "pipeline-coordinator":
       return { id: "pipeline-coordinator", kind };
+    case "pipeline-run":
+      return { id: "pipeline-run", kind };
   }
 };
 

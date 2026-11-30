@@ -1831,6 +1831,20 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (activeThread?.pipeline != null) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-pipeline-run",
+      searchTerms: ["pipeline", "run", "steps", "prompt", "progress"],
+      title: gt("Show pipeline run"),
+      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "pipeline-run");
+      },
+    });
+  }
+
   if (activeThread?.pipeline != null && activeThread.pipeline.stepId !== null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({

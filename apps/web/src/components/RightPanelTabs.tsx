@@ -681,6 +681,8 @@ function surfaceTitle(
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "pipeline-coordinator":
       return resolve(msg("Coordinator", { $context: "pipeline coordinator chat tab" }));
+    case "pipeline-run":
+      return resolve(msg("Run", { $context: "pipeline run tab" }));
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":
@@ -805,6 +807,8 @@ function SurfaceIcon({
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "pipeline-coordinator":
       return <MessageSquareIcon className="size-3 shrink-0" />;
+    case "pipeline-run":
+      return <WorkflowIcon className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
