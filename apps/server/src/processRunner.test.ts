@@ -525,12 +525,19 @@ describe("ProcessRunner.layer", () => {
         });
         yield* Scope.close(scope, Exit.void);
         yield* exited;
-        const state = yield* fs.readFileString(`/proc/${pid}/stat`).pipe(
-          Effect.map((stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]),
-          Effect.orElseSucceed(() => "gone"),
+        // The command may still be starting (running, not sleeping), so look for a kill instead:
+        // SIGKILL pending, or an exit under way. Status is read first so a kill delivered in
+        // between still shows as PF_EXITING (0x4) or a zombie in stat.
+        const status = yield* fs.readFileString(`/proc/${pid}/status`);
+        const stat = yield* fs.readFileString(`/proc/${pid}/stat`);
+        const [state, , , , , , flags] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        const pending = ["SigPnd", "ShdPnd"].map((name) =>
+          BigInt(`0x${new RegExp(`^${name}:\\s*(\\w+)`, "m").exec(status)?.[1]}`),
         );
 
-        expect(state).toBe("S");
+        expect(state).not.toMatch(/^[ZX]$/);
+        expect(Number(flags) & 0x4).toBe(0);
+        expect(pending.map((mask) => mask & 0x100n)).toEqual([0n, 0n]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
