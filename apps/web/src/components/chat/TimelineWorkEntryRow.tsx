@@ -569,13 +569,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     plainOutput !== undefined &&
     workEntry.projectedItem !== undefined &&
     turnItemNeedsDetailFetch(workEntry.projectedItem.item);
-  const storedOutput =
-    plainOutputFetches && workEntry.projectedItem ? (
-      <FetchedToolOutput
-        projectedItem={workEntry.projectedItem}
-        environmentId={ctx.activeThreadEnvironmentId}
+  const hostImage =
+    viewedImage && threadRef ? (
+      <ChatMarkdownAssetImage
+        environmentId={threadRef.environmentId}
+        resource={viewedImage.resource}
+        alt={viewedImage.alt}
+        srcFragment={viewedImage.srcFragment}
+        workspaceRoot={workspaceRoot}
+        maxHeightRem={16}
         onImageExpand={expandImage}
-        source={ctx.turnItemSource}
       />
     ) : null;
   const canExpandProjectedItem = labelOnly
@@ -776,16 +779,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     >
       {expanded && viewedImage && threadRef ? (
         <WorkLogDetails kind="media">
-          <ChatMarkdownAssetImage
-            environmentId={threadRef.environmentId}
-            resource={viewedImage.resource}
-            alt={viewedImage.alt}
-            srcFragment={viewedImage.srcFragment}
-            workspaceRoot={workspaceRoot}
-            maxHeightRem={16}
-            onImageExpand={expandImage}
-            unavailableFallback={storedOutput}
-          />
+          {/* The stored picture is what the agent read; the file may have changed or be gone since. */}
+          {plainOutputFetches && workEntry.projectedItem ? (
+            <FetchedToolOutput
+              projectedItem={workEntry.projectedItem}
+              environmentId={ctx.activeThreadEnvironmentId}
+              onImageExpand={expandImage}
+              source={ctx.turnItemSource}
+              imageFallback={hostImage}
+            />
+          ) : (
+            hostImage
+          )}
         </WorkLogDetails>
       ) : null}
       {expanded && workEntry.questionAnswer ? (
@@ -816,7 +821,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               {expandedBody ? (
                 <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
               ) : null}
-              {viewedImage ? null : storedOutput}
+              {plainOutputFetches && workEntry.projectedItem && !hostImage ? (
+                <FetchedToolOutput
+                  projectedItem={workEntry.projectedItem}
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  onImageExpand={expandImage}
+                  source={ctx.turnItemSource}
+                />
+              ) : null}
             </>
           )}
         </WorkLogDetails>

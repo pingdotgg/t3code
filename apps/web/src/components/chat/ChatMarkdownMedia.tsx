@@ -11,7 +11,6 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from "react";
 
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -428,8 +427,6 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly workspaceRoot?: string | undefined;
   readonly workspaceMutationId?: string | null | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
-  /** Drawn instead of the unavailable frame, such as a stored copy of a file that is gone. */
-  readonly unavailableFallback?: ReactNode;
 }) {
   const gt = useGT();
   const resource = props.resource;
@@ -483,7 +480,6 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     pending: props.pending,
   });
 
-  if (unavailable && props.unavailableFallback) return props.unavailableFallback;
   if (props.kind === "video") {
     return (
       <ChatMarkdownVideo

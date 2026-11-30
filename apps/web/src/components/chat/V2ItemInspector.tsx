@@ -213,8 +213,13 @@ export function FetchedToolOutput(props: {
   readonly environmentId: EnvironmentId;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
+  /** Shown while the stored result has neither images nor text, such as the file it read. */
+  readonly imageFallback?: ReactNode;
 }) {
   const { output } = useFetchedTurnItem(props.projectedItem, props.environmentId, props.source);
+  if (props.imageFallback !== undefined && output.images.length === 0 && !output.output) {
+    return props.imageFallback;
+  }
   return (
     <div className={cn("mt-1.5 space-y-1.5", monoClassName)}>
       <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
