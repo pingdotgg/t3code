@@ -1120,13 +1120,14 @@ const make = Effect.gen(function* () {
   const offerViewerSize = (
     tab: ServerTab,
     size: { readonly width: number; readonly height: number } | null,
-  ) =>
-    runPromise(
+  ) => {
+    runFork(
       desktopChannel.viewerSize(
         { threadId: tab.threadId, tabId: tab.tabId },
         size && { width: size.width, height: size.height },
       ),
     );
+  };
 
   const applySetting = async (tab: ServerTab, setting: PreviewViewportSetting) => {
     tab.setting = setting;
@@ -1137,7 +1138,7 @@ const make = Effect.gen(function* () {
       .sort((left, right) => right.order - left.order)[0];
     if (tab.desktop) {
       tab.desktopSetting = setting;
-      await offerViewerSize(tab, setting._tag === "fill" ? (latest ?? null) : null);
+      offerViewerSize(tab, setting._tag === "fill" ? (latest ?? null) : null);
       return;
     }
     const size = fixedViewportSize(setting) ?? latest ?? UNATTACHED_FILL_VIEWPORT;
@@ -3485,7 +3486,10 @@ const make = Effect.gen(function* () {
         if (width < 100 || height < 100) return;
         viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
         if (tab.setting._tag !== "fill") return;
-        if (tab.desktop) return offerViewerSize(tab, { width, height });
+        if (tab.desktop) {
+          offerViewerSize(tab, { width, height });
+          return;
+        }
         const current = tab.page.viewportSize();
         if (current?.width === width && current.height === height) return;
         await tab.page.setViewportSize({ width, height });
