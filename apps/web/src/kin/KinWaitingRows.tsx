@@ -38,7 +38,7 @@ export function KinWaitingRows(props: {
         {folded.rows.map((row) => (
           <li
             key={row.id}
-            className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-card/60 py-1 ps-3 pe-1"
+            className="flex min-w-0 items-center gap-2 rounded-lg bg-muted/50 py-0.5 ps-3 pe-1"
           >
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm text-foreground">{row.line}</span>
@@ -56,9 +56,15 @@ export function KinWaitingRows(props: {
             >
               {row.status}
             </span>
-            <Button size="xs" variant="ghost-muted" onClick={() => void waiting.sendNow(row.id)}>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-label={`${KIN_WAITING_COPY.sendNow}: ${row.line}`}
+              onClick={() => void waiting.sendNow(row.id)}
+            >
               <ArrowUpIcon />
-              {KIN_WAITING_COPY.sendNow}
+              {/* A narrow window keeps the room for the message itself. */}
+              <span className="max-sm:hidden">{KIN_WAITING_COPY.sendNow}</span>
             </Button>
             <Button
               size="icon-xs"
