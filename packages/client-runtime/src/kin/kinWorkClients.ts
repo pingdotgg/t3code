@@ -95,6 +95,8 @@ export const KIN_PROJECT_PEOPLE = {
   cancel: "Cancel",
   morePeople: (count: number) => `Show ${count} more ${count === 1 ? "person" : "people"}`,
   fewerPeople: "Show fewer",
+  /** New project's People with nobody picked: its maker leads it. */
+  justYou: "Just you",
 } as const;
 
 /**
