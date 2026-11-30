@@ -37,7 +37,6 @@ export type JiraUser = typeof User.Type;
 const Project = Schema.Struct({ key: Schema.String, name: Schema.String });
 const ProjectPage = Schema.Struct({
   values: Schema.Array(Project),
-  startAt: Schema.optional(Schema.Int),
   maxResults: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
   isLast: Schema.optional(Schema.Boolean),
   total: Schema.optional(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
@@ -386,9 +385,6 @@ export const make = Effect.gen(function* () {
         query: { startAt, maxResults: PAGE, orderBy: "name" },
         credential,
       });
-      if (page.startAt !== undefined && page.startAt !== startAt) {
-        return yield* fail("projects", "failed", "Jira returned an unexpected project page.");
-      }
       const previousCount = items.size;
       for (const project of page.values) items.set(project.key, project);
       const nextStartAt = startAt + page.values.length;

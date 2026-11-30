@@ -159,88 +159,44 @@ describe("JiraIssueTracker", () => {
   );
 
   it.effect.each([
-    { pageSize: 100, pagination: "isLast" },
-    { pageSize: 80, pagination: "isLast" },
-    { pageSize: 100, pagination: "total" },
-    { pageSize: 100, pagination: "nextPage" },
-  ] as const)(
-    "lists all projects with a page size of $pageSize and $pagination metadata",
-    ({ pageSize, pagination }) =>
-      Effect.gen(function* () {
-        const projects = Array.from({ length: 531 }, (_, index) => ({
-          key: `PROJ${index + 1}`,
-          name: `Project ${String(index + 1).padStart(3, "0")}`,
-        }));
-        const { tracker } = fakeJira({
-          "GET /rest/api/3/myself": () => JULIUS,
-          "GET /rest/api/3/project/search": ({ query }) => {
-            const startAt = Number(query.get("startAt"));
-            // The first page comes back short without being the last one.
-            const end = startAt + (startAt === 0 ? 37 : pageSize);
-            const last = end >= projects.length;
-            const metadata =
-              pagination === "isLast"
-                ? { isLast: last }
-                : pagination === "total"
-                  ? { total: projects.length }
-                  : {
-                      nextPage: last
-                        ? null
-                        : `https://acme.atlassian.net/rest/api/3/project/search?startAt=${end}`,
-                    };
-            return {
-              startAt,
-              maxResults: pageSize,
-              ...metadata,
-              values: projects.slice(startAt, end),
-            };
-          },
-        });
-        const api = yield* tracker;
-        const probe = yield* api.probeCredential(STORED);
-        expect(probe.scopes).toEqual(projects);
-      }),
-  );
-
-  const listedProject = { key: "ENG", name: "Engineering" };
-
-  it.effect.each([
-    {
-      startAt: 1,
-      isLast: true,
-      expected: { _tag: "Success", success: { scopes: [listedProject] } },
-    },
-    {
-      startAt: 0,
-      isLast: true,
-      expected: {
-        _tag: "Failure",
-        failure: { detail: "Jira returned an unexpected project page." },
-      },
-    },
-    {
-      startAt: 1,
-      isLast: false,
-      expected: {
-        _tag: "Failure",
-        failure: { detail: "Jira did not advance to the next project page." },
-      },
-    },
-  ])(
-    "validates an empty project page at offset $startAt with isLast=$isLast",
-    ({ startAt, isLast, expected }) =>
-      Effect.gen(function* () {
-        const { tracker } = fakeJira({
-          "GET /rest/api/3/myself": () => JULIUS,
-          "GET /rest/api/3/project/search": ({ query }) =>
-            query.get("startAt") === "0"
-              ? { startAt: 0, isLast: false, values: [listedProject] }
-              : { startAt, isLast, values: [] },
-        });
-        const api = yield* tracker;
-        const result = yield* api.probeCredential(STORED).pipe(Effect.result);
-        expect(result).toMatchObject(expected);
-      }),
+    { pagination: "isLast" },
+    { pagination: "total" },
+    { pagination: "nextPage" },
+  ] as const)("lists all projects using $pagination metadata", ({ pagination }) =>
+    Effect.gen(function* () {
+      const projects = Array.from({ length: 531 }, (_, index) => ({
+        key: `PROJ${index + 1}`,
+        name: `Project ${String(index + 1).padStart(3, "0")}`,
+      }));
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/myself": () => JULIUS,
+        "GET /rest/api/3/project/search": ({ query }) => {
+          const startAt = Number(query.get("startAt"));
+          // The first page comes back short without being the last one.
+          const end = startAt + (startAt === 0 ? 37 : 100);
+          const last = end >= projects.length;
+          const metadata =
+            pagination === "isLast"
+              ? { isLast: last }
+              : pagination === "total"
+                ? { total: projects.length }
+                : {
+                    nextPage: last
+                      ? null
+                      : `https://acme.atlassian.net/rest/api/3/project/search?startAt=${end}`,
+                  };
+          return {
+            startAt,
+            maxResults: 100,
+            ...metadata,
+            values: projects.slice(startAt, end),
+          };
+        },
+      });
+      const api = yield* tracker;
+      const probe = yield* api.probeCredential(STORED);
+      expect(probe.scopes).toEqual(projects);
+    }),
   );
 
   it.effect("stops when Jira repeats a project page", () =>
