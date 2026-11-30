@@ -23,7 +23,9 @@ function editsText(event: KeyboardEvent) {
 function readTops(list: HTMLElement) {
   const tops = new Map<HTMLElement, number>();
   for (const child of list.children) {
-    if (child instanceof HTMLElement) tops.set(child, child.offsetTop);
+    if (child instanceof HTMLElement && !child.hasAttribute("data-sidebar-shift-guard-ignore")) {
+      tops.set(child, child.offsetTop);
+    }
   }
   return tops;
 }
