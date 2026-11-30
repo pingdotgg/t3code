@@ -12,7 +12,11 @@ import {
   type KinWorkAssignee,
 } from "@t3tools/client-runtime/kin/kinWork";
 import { kinSectionNamedWords } from "@t3tools/client-runtime/kin/kinShell";
-import { KIN_PEOPLE_PICKER } from "@t3tools/client-runtime/kin/kinWorkList";
+import {
+  KIN_PEOPLE_PICKER,
+  kinHeldAnswer,
+  kinProjectSuggest,
+} from "@t3tools/client-runtime/kin/kinWorkList";
 import { KIN_TASK_WITH, kinTaskWithChoices } from "@t3tools/client-runtime/kin/kinTaskRecord";
 import {
   EnvironmentId,
@@ -114,6 +118,20 @@ function Frame(props: {
 
 type ItemTarget = KinWorkTarget & { readonly itemKey: KinRecordKey };
 
+/** The task's project people, only from a project page this phone already holds: no read here. */
+const heldProjectSuggest = (target: ItemTarget, item: KinRecordDetail) =>
+  kinProjectSuggest(
+    item.project == null
+      ? null
+      : (kinHeldAnswer(
+          appAtomRegistry,
+          kinClient.workProject({
+            environmentId: target.environmentId,
+            input: { orgId: target.orgId, key: item.project.key },
+          }),
+        )?.project ?? null),
+  );
+
 function KinWorkAssignGate(props: ItemTarget) {
   const navigation = useNavigation();
   const gate = useKinGate(
@@ -204,6 +222,7 @@ function KinWorkAssignBody(props: ItemTarget) {
       <KinPeoplePicker
         choices={assignees}
         me={names.me}
+        suggest={heldProjectSuggest(props, state.item)}
         agentLine={KIN_PEOPLE_PICKER.agentStarts}
         picked={giving === null ? [] : [giving]}
         busy={giving}
@@ -308,6 +327,7 @@ function KinWorkWithBody(props: ItemTarget) {
         several
         choices={choices}
         me={names.me}
+        suggest={heldProjectSuggest(props, state.item)}
         agentLine={null}
         picked={picked.map((row) => row.key)}
         disabled={saving}

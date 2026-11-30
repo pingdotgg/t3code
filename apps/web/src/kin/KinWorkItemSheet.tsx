@@ -80,7 +80,9 @@ import { kinTaskProjectMenu } from "@t3tools/client-runtime/kin/kinWorkForms";
 import {
   KIN_PEOPLE_PICKER,
   KIN_PICKER_COPY,
+  kinHeldAnswer,
   kinPickerSearchView,
+  kinProjectSuggest,
 } from "@t3tools/client-runtime/kin/kinWorkList";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -859,11 +861,21 @@ function KinWorkItem(
   const hasOtherMenu = Object.values(menu).some(Boolean);
   const due = kinTaskDue({ view, edit: reword !== null });
   const setLine = kinTaskSetLine({ view, with: withView.people });
+  // The project's people, only from a project page this client already holds: no read here.
+  const suggest = kinProjectSuggest(
+    shown.project == null
+      ? null
+      : (kinHeldAnswer(
+          appAtomRegistry,
+          kinClient.workProject({ environmentId, input: { orgId, key: shown.project.key } }),
+        )?.project ?? null),
+  );
   const givePicker =
     give === null ? null : (
       <KinPeoplePickerMenu
         choices={assignees}
         me={names.me}
+        suggest={suggest}
         agentLine={KIN_PEOPLE_PICKER.agentStarts}
         onPick={(to) => give({ type: "give", to: to.principal })}
       />
@@ -1244,6 +1256,7 @@ function KinWorkItem(
                   <KinPeoplePickerMenu
                     choices={withChoices}
                     me={names.me}
+                    suggest={suggest}
                     agentLine={null}
                     onPick={(to) => setWith("added", to.principal)}
                   />
