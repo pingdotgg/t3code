@@ -83,6 +83,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.stop`: Interrupts the running turn (unbound by default).
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
+- `thread.recentNext` (`ctrl+tab`) / `thread.recentPrevious` (`ctrl+shift+tab`): Cycles recently opened threads in most-recently-used order (defaults to desktop outside terminals so it doesn't hijack browser tabs). A quick tap jumps straight to the previous thread; holding `Ctrl` reveals the recent-threads switcher so you can step with `Tab` / `Shift+Tab` (or arrow keys) and release `Ctrl` to switch (`Esc` cancels).
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
 

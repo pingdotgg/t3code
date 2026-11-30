@@ -18,6 +18,8 @@ import {
   isSidebarToggleShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
+  isThreadNavigationShortcut,
+  recentThreadTraversalDirectionFromCommand,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
   shouldShowThreadJumpHintsForModifiers,
@@ -1154,6 +1156,47 @@ describe("Usage shortcuts", () => {
     assert.isNull(
       resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "Linux",
+      }),
+    );
+  });
+});
+
+describe("Recent thread switcher shortcuts", () => {
+  it("resolves Ctrl+Tab and Ctrl+Shift+Tab on desktop outside terminals", () => {
+    const nextEvent = event({ key: "Tab", code: "Tab", ctrlKey: true });
+    const prevEvent = event({ key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true });
+
+    for (const platform of ["MacIntel", "Linux", "Win32"]) {
+      const nextCommand = resolveShortcutCommand(nextEvent, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context: { isDesktop: true, terminalFocus: false },
+      });
+      const prevCommand = resolveShortcutCommand(prevEvent, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context: { isDesktop: true, terminalFocus: false },
+      });
+      assert.strictEqual(nextCommand, "thread.recentNext");
+      assert.strictEqual(prevCommand, "thread.recentPrevious");
+      assert.strictEqual(recentThreadTraversalDirectionFromCommand(nextCommand), "next");
+      assert.strictEqual(recentThreadTraversalDirectionFromCommand(prevCommand), "previous");
+      assert.isTrue(
+        isThreadNavigationShortcut(nextEvent, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { isDesktop: true, terminalFocus: false },
+        }),
+      );
+    }
+
+    assert.isNull(
+      resolveShortcutCommand(nextEvent, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { isDesktop: false, isWeb: true, terminalFocus: false },
+      }),
+    );
+    assert.isNull(
+      resolveShortcutCommand(nextEvent, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { isDesktop: true, terminalFocus: true },
       }),
     );
   });
