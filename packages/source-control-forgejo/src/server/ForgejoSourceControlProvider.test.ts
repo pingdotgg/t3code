@@ -1935,6 +1935,175 @@ it.effect("fails a gt request that exits non-zero after a 2xx status or stops at
   ),
 );
 
+it.effect("uses the configured web origin for issues in an SSH checkout", () => {
+  const baseUrl = "http://192.0.2.10:3000";
+  const remoteUrl = "ssh://git@forge-ssh:2222/acme/project.git";
+  let accounts = [
+    { host: baseUrl, user: "maria", active: true },
+    { host: baseUrl, user: "backup", active: false },
+  ];
+  return Effect.gen(function* () {
+    const cli = yield* ForgejoCli.make;
+    const discovery = yield* ForgejoSourceControlProvider.makeDiscovery.pipe(
+      Effect.provideService(ForgejoCli.ForgejoCli, cli),
+    );
+    if (discovery.type !== "managed-cli") throw new Error("Expected managed CLI discovery");
+    const context = {
+      provider: {
+        kind: SourceControlProviderKind.make("unknown"),
+        name: "forge-ssh",
+        baseUrl: "https://forge-ssh",
+      },
+      remoteName: "origin",
+      remoteUrl,
+    };
+    const result = yield* discovery.refineUnknownRemote({ cwd: "/repo", context });
+    assert.strictEqual(result?.baseUrl, baseUrl);
+    const refinedTarget = yield* cli.resolveRepository({
+      cwd: "/repo",
+      context: { ...context, provider: result! },
+    });
+    assert.strictEqual(refinedTarget.command, "gt");
+    assert.strictEqual(refinedTarget.baseUrl, baseUrl);
+    for (const host of ["forge-ssh", "192.0.2.10:3000"]) {
+      const target = yield* cli.resolveRepository({
+        cwd: "/repo",
+        host,
+        repository: "acme/project",
+      });
+      assert.strictEqual(target.baseUrl, baseUrl);
+      assert.strictEqual(target.repository, "acme/project");
+      assert.strictEqual(target.login, "maria");
+    }
+    const httpsOrigin = baseUrl.replace("http:", "https:");
+    const httpsTarget = yield* cli.resolveRepository({
+      cwd: "/repo",
+      host: "192.0.2.10:3000",
+      repository: "acme/project",
+      webBaseUrl: httpsOrigin,
+    });
+    assert.strictEqual(httpsTarget.command, "fj");
+    assert.strictEqual(httpsTarget.baseUrl, httpsOrigin);
+    const existingAccounts = accounts;
+    accounts = [
+      { host: "https://other.example:3443", user: "other", active: true },
+      { host: "http://other.example:3443", user: "other-http", active: true },
+    ];
+    const secondServer = yield* cli.resolveRepository({
+      cwd: "/repo",
+      host: "other.example:3443",
+      repository: "https://other.example:3443/acme/other",
+    });
+    assert.strictEqual(secondServer.baseUrl, "https://other.example:3443");
+    assert.strictEqual(secondServer.login, "other");
+    accounts = accounts.slice(0, 1);
+    const scoped = yield* cli.resolveRepository({
+      cwd: "/repo",
+      host: "other.example:3443",
+      repository: "acme/other",
+    });
+    assert.strictEqual(scoped.baseUrl, "https://other.example:3443");
+    accounts = [existingAccounts[0]!, { ...existingAccounts[1]!, active: true }];
+    const conflictingAccounts = yield* cli
+      .resolveRepository({
+        cwd: "/repo",
+        context: { ...context, provider: result! },
+      })
+      .pipe(Effect.flip);
+    assert.strictEqual(conflictingAccounts.reason, "authentication");
+    accounts = [{ host: "http://192.0.2.10:4000", user: "another", active: true }];
+    for (const target of [
+      {},
+      { repository: `${baseUrl}/acme/project` },
+      { reference: `${baseUrl}/acme/project/pulls/42` },
+    ]) {
+      const missing = yield* cli
+        .resolveRepository({
+          cwd: "/repo",
+          context: { ...context, provider: result! },
+          ...target,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(missing.reason, "authentication");
+    }
+    accounts = [
+      ...existingAccounts,
+      { host: "http://192.0.2.10:4000", user: "maria", active: true },
+    ];
+    const ambiguous = yield* cli
+      .resolveRepository({
+        cwd: "/repo",
+        host: "forge-ssh",
+        repository: "acme/project",
+      })
+      .pipe(Effect.flip);
+    assert.strictEqual(ambiguous.reason, "authentication");
+    const selected = yield* cli.resolveRepository({
+      cwd: "/repo",
+      host: "192.0.2.10:3000",
+      repository: "acme/project",
+    });
+    assert.strictEqual(selected.baseUrl, baseUrl);
+    accounts = [{ host: "http://forge.test", user: "maria", active: true }];
+    const sameHost = yield* discovery.refineUnknownRemote({
+      cwd: "/repo",
+      context: {
+        ...context,
+        provider: { ...context.provider, name: "forge.test", baseUrl: "https://forge.test" },
+        remoteUrl: "ssh://git@forge.test:2222/acme/project.git",
+      },
+    });
+    assert.strictEqual(sameHost?.baseUrl, "http://forge.test");
+  }).pipe(
+    Effect.provideService(
+      FileSystem.FileSystem,
+      FileSystem.makeNoop({
+        exists: () => Effect.succeed(true),
+        readFileString: () =>
+          Effect.succeed(
+            encodeJson({
+              hosts: { "192.0.2.10:3000": { type: "Application", token: "fixture-token" } },
+              aliases: { "forge-ssh": "192.0.2.10:3000" },
+            }),
+          ),
+      }),
+    ),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => {
+        throw new Error("Resolution must not send a Forgejo API request");
+      }),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) => {
+            if (input.command === "git")
+              return Effect.succeed(processOutput(`origin\t${remoteUrl} (fetch)\n`));
+            if (input.command === "fj") {
+              assert.deepStrictEqual(input.args, [
+                "--host",
+                baseUrl.replace("http:", "https:"),
+                "whoami",
+              ]);
+              return Effect.succeed(processOutput(""));
+            }
+            return Effect.succeed(
+              processOutput(
+                input.args[0] === "config"
+                  ? input.args.at(-1) === "https://other.example:3443"
+                    ? "other-ssh\n"
+                    : "forge-ssh\n"
+                  : encodeJson(accounts),
+              ),
+            );
+          },
+        },
+      }),
+    ),
+  );
+});
+
 it.effect("asks gt for the SSH alias of every server that is not named after the remote", () => {
   const asked: Array<string | undefined> = [];
   const context = {
@@ -2478,6 +2647,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
       TestSourceControlHost.layer({
         process: {
           run: (input) => {
+            if (input.command === "gt") return Effect.succeed(processOutput("[]"));
             commands.push(input.command);
             if (input.command === "git") {
               repositoryCwd = input.cwd;

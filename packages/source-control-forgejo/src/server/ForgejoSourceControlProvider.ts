@@ -242,6 +242,27 @@ export const makeDiscovery = Effect.gen(function* () {
       }) {
         const remote = ForgejoCli.parseForgejoRemote(input.context.remoteUrl);
         if (!remote) return null;
+        if (remote.ssh) {
+          const repository = yield* cli.resolveRepository(input).pipe(
+            Effect.catchIf(
+              (error) =>
+                isMissingExecutable(error.cause) ||
+                error.reason === "wrong-cli" ||
+                error.reason === "authentication",
+              () => Effect.succeed(null),
+            ),
+          );
+          return (
+            repository && {
+              kind: SourceControlProviderKind.make("forgejo"),
+              name: discovery.label,
+              baseUrl: repository.baseUrl,
+              ...(repository.command === "gt" && repository.baseUrl.startsWith("http://")
+                ? { [ForgejoCli.gtHttpOrigin]: true }
+                : {}),
+            }
+          );
+        }
         let failure: ForgejoCli.ForgejoCliError | undefined;
         for (const command of ["fj", "gt"] as const) {
           const logins = yield* listLogins({

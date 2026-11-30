@@ -85,9 +85,23 @@ class DetailRead implements Equal.Equal {
 
 /** One issue as one tracker account sees it; the host's credential is the server's own. */
 function detailCacheKey(project: ProjectTrackerBinding, key: string): string {
-  return [project.tracker, project.host, project.accountId ?? "", project.scope, key]
+  return [
+    project.tracker,
+    project.webBaseUrl ?? project.host,
+    project.accountId ?? "",
+    project.scope,
+    key,
+  ]
     .map((part) => part.toLowerCase())
     .join(" ");
+}
+
+function trackerHost(project: SupportedProject) {
+  return {
+    cwd: project.project.workspaceRoot,
+    host: project.host,
+    ...(project.webBaseUrl === undefined ? {} : { webBaseUrl: project.webBaseUrl }),
+  };
 }
 
 const interactive =
@@ -110,6 +124,7 @@ interface ProjectTrackerBinding {
   readonly tracker: IssueTrackerKind;
   readonly host: string;
   readonly scope: string;
+  readonly webBaseUrl?: string;
   /** The standalone tracker account the scope is read with; null for git hosts and first accounts. */
   readonly accountId: IssueTrackerAccountId | null;
 }
@@ -127,10 +142,20 @@ interface SupportedProject extends ProjectTrackerBinding {
 function resolveGitHostBindings(
   project: OrchestrationProjectShell,
 ): ReadonlyArray<ProjectTrackerBinding> {
-  return sourceControlDefinitions.issueBindings(project.repositoryIdentity).map((binding) => ({
+  const identity = project.repositoryIdentity;
+  const webUrl =
+    identity?.provider === "forgejo"
+      ? URL.parse(identity.webUrl ?? identity.locator.remoteUrl)
+      : null;
+  return sourceControlDefinitions.issueBindings(identity).map((binding) => ({
     ...binding,
     tracker: IssueTrackerKind.make(binding.tracker),
     accountId: null,
+    ...(webUrl &&
+    (webUrl.protocol === "http:" || webUrl.protocol === "https:") &&
+    webUrl.host.toLowerCase() === binding.host
+      ? { webBaseUrl: webUrl.origin + webUrl.pathname.replace(/\/[^/]+\/[^/]+\/?$/, "") }
+      : {}),
   }));
 }
 
@@ -275,16 +300,26 @@ const make = Effect.gen(function* () {
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
-  ) =>
-    (project.repositoryIdentity != null
-      ? Effect.succeed(project.repositoryIdentity)
-      : repositoryIdentities.resolve(project.workspaceRoot)
+  ) => {
+    const identity = project.repositoryIdentity;
+    // An SSH checkout can be added before its Forgejo web origin is configured.
+    const needsWebOrigin =
+      (identity?.provider === "forgejo" || identity?.provider === "unknown") &&
+      !identity.webUrl &&
+      !/^https?:\/\//i.test(identity.locator.remoteUrl);
+    return (
+      identity == null || needsWebOrigin
+        ? repositoryIdentities
+            .resolve(project.workspaceRoot)
+            .pipe(Effect.map((resolved) => resolved ?? identity ?? null))
+        : Effect.succeed(identity)
     ).pipe(
       Effect.map((repositoryIdentity) => {
         const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
         return [...resolveStandaloneBindings(binding), ...gitHost];
       }),
     );
+  };
 
   const listProjects = (filter: {
     readonly projectId?: IssueListInput["projectId"];
@@ -475,7 +510,7 @@ const make = Effect.gen(function* () {
       if (viewerRequests.has(key)) continue;
       const request = yield* Effect.cached(
         project.api
-          .getViewer({ cwd: project.project.workspaceRoot, host: project.host })
+          .getViewer(trackerHost(project))
           .pipe(Effect.tap((viewer) => Effect.sync(() => viewers.set(key, viewer)))),
       );
       viewerRequests.set(key, request);
@@ -534,8 +569,7 @@ const make = Effect.gen(function* () {
             Effect.flatMap((filter) =>
               project.api.listIssues({
                 ...filter,
-                cwd: project.project.workspaceRoot,
-                host: project.host,
+                ...trackerHost(project),
                 scope: project.scope,
                 state: input.state,
                 limit,
@@ -649,8 +683,7 @@ const make = Effect.gen(function* () {
             detailCacheKey(project, input.key),
             project.api
               .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
+                ...trackerHost(project),
                 scope: project.scope,
                 key: input.key,
               })
@@ -665,8 +698,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) => {
         const read = project.api.getIssueLink ?? project.api.getIssue;
         return read({
-          cwd: project.project.workspaceRoot,
-          host: project.host,
+          ...trackerHost(project),
           scope: project.scope,
           key: input.key,
         }).pipe(
@@ -681,8 +713,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) =>
         project.api
           .getComments({
-            cwd: project.project.workspaceRoot,
-            host: project.host,
+            ...trackerHost(project),
             scope: project.scope,
             key: input.key,
             cursor: input.cursor,
@@ -698,8 +729,7 @@ const make = Effect.gen(function* () {
           ? Effect.fail(unsupported("templates", "issue templates"))
           : project.api
               .listTemplates({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
+                ...trackerHost(project),
                 scope: project.scope,
               })
               .pipe(Effect.mapError(toIssueError("templates"))),
@@ -714,8 +744,7 @@ const make = Effect.gen(function* () {
           ? Effect.fail(unsupported("candidates", "labels or assignees"))
           : project.api
               .listCandidates({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
+                ...trackerHost(project),
                 scope: project.scope,
                 ...(input.query?.trim() ? { query: input.query.trim() } : {}),
               })
@@ -730,8 +759,7 @@ const make = Effect.gen(function* () {
           ? Effect.fail(unsupported("create", "filing issues"))
           : project.api
               .create({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
+                ...trackerHost(project),
                 scope: project.scope,
                 title: input.title,
                 body: input.body,
@@ -757,8 +785,7 @@ const make = Effect.gen(function* () {
           ? Effect.fail(unsupported("comment", "comments"))
           : project.api
               .comment({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
+                ...trackerHost(project),
                 scope: project.scope,
                 key: input.key,
                 body: input.body,
@@ -790,8 +817,7 @@ const make = Effect.gen(function* () {
           return Effect.fail(unsupported("update", "assignees"));
         return project.api
           .update({
-            cwd: project.project.workspaceRoot,
-            host: project.host,
+            ...trackerHost(project),
             scope: project.scope,
             key: input.key,
             title: input.title,
@@ -813,8 +839,7 @@ const make = Effect.gen(function* () {
           return Effect.fail(unsupported("setState", "changing an issue's state"));
         return project.api
           .setState({
-            cwd: project.project.workspaceRoot,
-            host: project.host,
+            ...trackerHost(project),
             scope: project.scope,
             key: input.key,
             state: input.state,
@@ -833,8 +858,7 @@ const make = Effect.gen(function* () {
           ? Effect.fail(unsupported("react", "reactions"))
           : project.api
               .setReaction({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
+                ...trackerHost(project),
                 scope: project.scope,
                 key: input.key,
                 subjectId: input.subjectId,
@@ -909,9 +933,18 @@ const make = Effect.gen(function* () {
       }
       const { tracker, link } = parsed;
       // A link names its server's port; a binding does only when its remote or web URL did.
-      const authority = new URL(url).host.toLowerCase();
+      const webUrl = new URL(url);
+      const authority = webUrl.host.toLowerCase();
+      const forgejoBaseUrl =
+        tracker === "forgejo"
+          ? webUrl.origin + webUrl.pathname.replace(/\/[^/]+\/[^/]+\/issues\/\d+(?:\/.*)?$/, "")
+          : undefined;
       const { supported } = yield* listProjects({ host: link.host, authority });
-      const onHost = supported.filter((project) => project.tracker === tracker);
+      const onHost = supported.filter(
+        (project) =>
+          project.tracker === tracker &&
+          (project.webBaseUrl === undefined || project.webBaseUrl === forgejoBaseUrl),
+      );
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = onAuthority.length > 0 ? onAuthority : onHost;
       const preferFirst = (projects: ReadonlyArray<SupportedProject>) =>
@@ -974,8 +1007,7 @@ const make = Effect.gen(function* () {
         );
         const issue = yield* served.api
           .getIssue({
-            cwd: served.project.workspaceRoot,
-            host: served.host,
+            ...trackerHost(served),
             scope: link.scope,
             key: link.key,
           })
@@ -1005,8 +1037,7 @@ const make = Effect.gen(function* () {
         if (found === null) continue;
         const read = yield* found.lender.api
           .getIssue({
-            cwd: found.lender.project.workspaceRoot,
-            host: found.lender.host,
+            ...trackerHost(found.lender),
             scope: link.scope,
             key: link.key,
           })
