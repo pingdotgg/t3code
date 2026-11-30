@@ -114,8 +114,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
         transient ??= result.failure;
         firstTransient ??= result.failure;
       }
-      // Saved routes can reach different server builds. Keep the version error
-      // for when none of the routes connects.
+      // A version mismatch describes the server reached by this route.
       else if (result.failure.reason === "unsupported") unsupported ??= result.failure;
       // A T3 Connect refusal cannot explain why a direct route failed.
       else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
@@ -152,17 +151,17 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     // longer than the check did. Once another route failed in a way that
     // retries, the retry reaches it sooner than waiting here would.
     const neverAnswered = stillSilent.some((entry) => entry.route === route);
-    if (transient !== undefined && unsupported === undefined && neverAnswered) break;
+    if (transient !== undefined && neverAnswered) break;
     const result = yield* attempt(route);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
     // A route that never answered cannot explain why a host that answered refused.
     if (neverAnswered && (blocked ?? relayRefused) !== undefined) transient = undefined;
   }
   return yield* (
-    unsupported ??
     transient ??
     blocked ??
     firstTransient ??
+    unsupported ??
     relayRefused ??
     new ConnectionTransientError({
       reason: "endpoint-unavailable",

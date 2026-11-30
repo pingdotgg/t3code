@@ -109,6 +109,63 @@ describe("ConnectionDriver", () => {
     }),
   );
 
+  describe("incompatible preferred route", () => {
+    const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
+    const preferred = new BearerConnectionTarget({ ...environment, connectionId: "preferred" });
+    const relay = new RelayConnectionTarget(environment);
+    const silent = new BearerConnectionTarget({ ...environment, connectionId: "silent" });
+    const unsupported = new ConnectionBlockedError({
+      reason: "unsupported",
+      detail: "Update the server.",
+      serverUpdateRequired: true,
+    });
+
+    it.effect.each([
+      {
+        name: "returns a pending tunnel so the supervisor can retry",
+        fallbackError: new ConnectionTransientError({
+          reason: "endpoint-unavailable",
+          failureCause: "tunnel_pending",
+          detail: "The tunnel is starting.",
+        }),
+        expectedRoutes: [preferred, relay],
+      },
+      {
+        name: "reports a credential refusal from the relay's host",
+        fallbackError: new ConnectionBlockedError({
+          reason: "authentication",
+          hop: "server",
+          detail: "Session token revoked.",
+        }),
+        expectedRoutes: [preferred, relay, silent],
+      },
+    ])("$name", ({ fallbackError, expectedRoutes }) =>
+      Effect.gen(function* () {
+        const attempted: Array<ConnectionCatalogEntry["target"]> = [];
+        const error = yield* ConnectionDriver.connectOverRoutes(
+          {
+            target: preferred,
+            profile: Option.none(),
+            enabled: true,
+            alternateRoutes: [
+              { target: relay, profile: Option.none() },
+              { target: silent, profile: Option.none() },
+            ],
+          },
+          ({ target }) =>
+            Effect.succeed<ConnectionDriver.RouteCheck>(target === silent ? "silent" : "answered"),
+          ({ target }) => {
+            attempted.push(target);
+            return Effect.fail(target === preferred ? unsupported : fallbackError);
+          },
+        ).pipe(Effect.scoped, Effect.flip);
+
+        expect(error).toBe(fallbackError);
+        expect(attempted).toEqual(expectedRoutes);
+      }),
+    );
+  });
+
   describe("publish-only relay", () => {
     const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
     const relay = {
