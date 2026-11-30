@@ -261,6 +261,7 @@ import {
   remoteProjectSourceIcon,
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
+import { useCommandPaletteQuickPromptItem } from "./CommandPaletteQuickPromptItem";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteThreadQueryContext,
@@ -575,6 +576,7 @@ function OpenCommandPaletteDialog(props: {
       ),
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const quickPromptItem = useCommandPaletteQuickPromptItem();
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
@@ -1542,6 +1544,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (portForwardItem) actionItems.push(portForwardItem);
+  if (quickPromptItem) actionItems.push(quickPromptItem);
 
   const promptLinkTarget = paletteRouteTarget
     ? paletteRouteTarget.kind === "server"
