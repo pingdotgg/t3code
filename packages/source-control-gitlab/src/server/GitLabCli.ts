@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
 
 import {
+  GitRefName,
   TrimmedNonEmptyString,
   VcsProcessExitError,
   type SourceControlRepositoryVisibility,
@@ -375,7 +376,7 @@ const RawGitLabRepositoryCloneUrlsSchema = Schema.Struct({
 });
 
 const RawGitLabDefaultBranchSchema = Schema.Struct({
-  default_branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  default_branch: Schema.optional(Schema.NullOr(GitRefName)),
 });
 
 const decodeGitLabMergeRequestProject = Schema.decodeEffect(

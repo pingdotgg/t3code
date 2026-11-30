@@ -535,6 +535,14 @@ describe("wordsHast", () => {
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
       ":codex-followup[read [a.ts](<a.ts>)] end",
     ],
+    [
+      "Before :codex-followup[[Guide](https://example.com/a]b)]{prompt=go} after",
+      "Before [Guide](https://example.com/a]b) after",
+    ],
+    [
+      "Before :codex-followup[**[Guide](https://example.com/a]b)**]{prompt=go} after",
+      "Before **[Guide](https://example.com/a]b)** after",
+    ],
   ])("copies nested directives without losing surrounding text: %s", (markdown, expected) => {
     expect(renderCodexDirectivesForCopy(markdown)).toBe(expected);
     expect(renderCodexInlineDirectivesAsMarkdown(markdown)).toBe(expected);
