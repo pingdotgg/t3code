@@ -1001,7 +1001,7 @@ export class KinRecords extends Context.Service<
       projectHistory?: ProjectHistory,
     ) => Effect.Effect<
       Effect.Success<ReturnType<typeof toDetail>> &
-        Pick<KinRecordDetail, "askedBy" | "comments" | "olderComments">,
+        Pick<KinRecordDetail, "askedBy" | "comments" | "olderComments" | "olderCommentCount">,
       KinChatError
     >;
     readonly seq: (orgId: KinOrgId) => Effect.Effect<number, KinChatError>;
@@ -4412,6 +4412,7 @@ const make = Effect.gen(function* () {
             ...(record?.askedBy == null ? {} : { askedBy: KinPersonId.make(record.askedBy) }),
             comments: page.comments,
             olderComments: page.older,
+            ...(page.olderCount === 0 ? {} : { olderCommentCount: page.olderCount }),
           };
         }).pipe(provideSql),
       );
