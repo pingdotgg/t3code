@@ -510,7 +510,7 @@
   "f5bf314f4bd18441": "Dieses Gerät wartet auf die Genehmigung auf dem Host.",
   "94c2caab0a9d17a6": "Die Umgebung konnte die Verbindung nicht autorisieren.",
   "d084f7f88e5bf041": "{host} war {seconds} s lang eingefroren",
-  "ca97b6934f016952": "Die CPU ist überlastet (Last {load} auf {cpuCount} Kernen).",
+  "08b9f06856f3c309": "Die CPU ist überlastet (Last {load} auf {cpuCount, plural, one {{cpuCount} Kern} other {{cpuCount} Kernen}}).",
   "93e37fedae7eaa5b": "T3 Code auf {host} war zu beschäftigt, um zu antworten.",
   "5c5941732d5dfac6": "Die Kopplungsdaten sind ungültig.",
   "b8ca23ad7dda376e": "Diese Adresse führt zu {host}, einem anderen Rechner. Füge sie stattdessen als eigene Umgebung hinzu.",
@@ -5866,6 +5866,7 @@
   "38785e57e9d383b9": "Projekt hinzufügen und verschieben",
   "ebf7cdb4da8f6c59": "Auf diesem Rechner ist kein Projekt verfügbar.",
   "a0e0e2640219f1b0": "Projekt auswählen",
+  "f8cfb0a4af931a49": "Favoriten",
   "0ccd37739f9cf2b6": "Server konnte nicht gestoppt werden",
   "a610a81c4061bb4c": "Server",
   "95b263aa683271cc": "localhost:{port} stoppen"
