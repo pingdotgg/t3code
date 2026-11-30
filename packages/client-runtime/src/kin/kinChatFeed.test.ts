@@ -701,6 +701,12 @@ describe("rows", () => {
         openAgents: true,
       },
     ]);
+    // Any other notice keeps its whole text and its buttons, however its first paragraph reads.
+    expect(
+      systemRows([
+        { ...notice(6, "kin-level-lowered:e1"), body: "Posted the review\n\nTwo comments." },
+      ]),
+    ).toMatchObject([{ title: null, text: "Posted the review\n\nTwo comments." }]);
     // An unexpected withheld reply reads as one short line beside Retry.
     const withheld = {
       ...notice(6, "kin-no-reply:w1"),

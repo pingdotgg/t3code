@@ -382,7 +382,7 @@ const kinNoticeOpen = (message: Pick<KinMessage, "messageId" | "body">) => {
   } satisfies KinNoticeOpen;
 };
 
-// A host notice may lead with a heading paragraph ("No agent is running\n\nNobody is …").
+// The no-agent notice leads with a heading paragraph ("No agent is running\n\nNobody is …").
 const NOTICE_HEADING = /^([^\n.:!?]{1,60})\n\n([\s\S]+)$/;
 const noticeHeading = (body: string) => {
   const found = NOTICE_HEADING.exec(body);
@@ -924,13 +924,16 @@ export function buildKinFeedRows(
         closeRetries(() => true);
       }
       if (retry !== null) openRetries.push(rows.length);
+      const noAgent = message.messageId.startsWith(NO_AGENT_NOTICE);
       rows.push({
         type: "system",
         key: message.messageId,
         message,
         // The client offers Retry, so the host's "send it again" ask is dropped.
-        ...noticeHeading(notice ? noticeText(message.body) : message.body),
-        openAgents: message.messageId.startsWith(NO_AGENT_NOTICE),
+        ...(noAgent
+          ? noticeHeading(message.body)
+          : { title: null, text: notice ? noticeText(message.body) : message.body }),
+        openAgents: noAgent,
         retry,
         open: kinNoticeOpen(message),
         discussionId: message.discussionId ?? null,
