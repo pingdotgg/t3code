@@ -36,6 +36,7 @@ import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
+import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -245,8 +246,12 @@ const HTML_COMMENT_CONTEXT = new RegExp(
   "gi",
 );
 
-const findLocalImages = (html: string) =>
-  Array.from(
+const findLocalImages = (html: string) => {
+  const tags = html
+    .matchAll(HTML_COMMENT_CONTEXT)
+    .filter(([source, rawText]) => !rawText && /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source));
+  let tag = tags.next().value;
+  return Array.from(
     // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
     html
       .replace(HTML_COMMENT_CONTEXT, (source) =>
@@ -257,8 +262,17 @@ const findLocalImages = (html: string) =>
       .matchAll(LOCAL_IMAGE_PATTERN),
   ).flatMap((match) => {
     const span = match.indices?.[2] ?? match.indices?.[3];
-    return span ? [{ start: span[0], end: span[1], path: html.slice(span[0], span[1]) }] : [];
+    if (!span) return [];
+    const [start, end] = span;
+    const rawPath = html.slice(start, end);
+    while (tag && tag.index + tag[0].length <= start) tag = tags.next().value;
+    const path =
+      tag && start >= tag.index && end <= tag.index + tag[0].length
+        ? decodeHtmlAttribute(rawPath, true)
+        : rawPath;
+    return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
   });
+};
 
 // Inside a JS string literal a Windows path's backslashes are escaped.
 const filePathFor = (reference: string) =>
@@ -364,7 +378,7 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
       : total +
           dataUriPrefix(reference.path).length +
           Math.ceil(size / 3) * 4 -
-          Buffer.byteLength(reference.path);
+          Buffer.byteLength(html.slice(reference.start, reference.end));
   }, Buffer.byteLength(html));
   if (pageBytes > MAX_PAGE_BYTES) {
     return yield* new HtmlRenderPageTooLargeError({ sizeBytes: pageBytes });

@@ -66,11 +66,12 @@ function parseRecoveredMarkdown(value: string, parser: MarkdownParser, refs: str
   const source = `${refs}${INLINE_PARSE_PREFIX}${value}`;
   const document = parser.parse(source) as MarkdownAstNode;
   const blocks = document.children?.filter((n) => (n.position?.start?.offset ?? 0) >= refs.length);
-  const paragraph = blocks?.[0];
-  const children = paragraph?.type === "paragraph" ? paragraph.children : undefined;
+  const block = blocks?.[0];
+  const children = block?.children;
   const first = children?.[0];
   if (
     !blocks ||
+    (block?.type !== "paragraph" && block?.type !== "heading") ||
     !children ||
     first?.type !== "text" ||
     typeof first.value !== "string" ||
@@ -83,8 +84,7 @@ function parseRecoveredMarkdown(value: string, parser: MarkdownParser, refs: str
   return {
     blocks: [
       {
-        ...paragraph,
-        type: "paragraph",
+        ...block,
         children: [...(firstValue ? [{ ...first, value: firstValue }] : []), ...children.slice(1)],
       },
       ...blocks.slice(1),
