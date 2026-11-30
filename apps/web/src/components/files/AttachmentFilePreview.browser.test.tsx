@@ -3093,3 +3093,17 @@ it("selects only rendered Markdown attachment content on Cmd/Ctrl+A", async () =
   expect(selection).not.toContain("Surrounding chat thread.");
   expect(selection).not.toContain("notes.md");
 });
+
+it("offers to save audio the browser cannot decode instead of a player that always fails", async () => {
+  const aiff = new Blob([new Uint8Array(12)], { type: "audio/aiff" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="speech.aiff"
+      mimeType="audio/aiff"
+      sizeBytes={aiff.size}
+      file={aiff}
+    />,
+  );
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.container.querySelector("audio")).toBeNull();
+});

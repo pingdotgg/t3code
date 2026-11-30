@@ -41,13 +41,62 @@ function soleImageDescendant(node: MarkdownImageHastNode): MarkdownImageHastNode
   const only = children[0];
   if (only?.type !== "element") return undefined;
   if (only.tagName === "img") return only;
-  return only.tagName === "a" || only.tagName === "strong" || only.tagName === "em"
+  return only.tagName === "a" ||
+    only.tagName === "strong" ||
+    only.tagName === "em" ||
+    only.tagName === "picture"
     ? soleImageDescendant(only)
     : undefined;
 }
 
+const BLOCK_ELEMENTS = new Set([
+  ...STANDALONE_IMAGE_BLOCKS,
+  "address",
+  "article",
+  "aside",
+  "dd",
+  "details",
+  "dl",
+  "dt",
+  "figcaption",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "main",
+  "nav",
+  "ol",
+  "pre",
+  "section",
+  "summary",
+  "table",
+  "ul",
+]);
+
+const isBlockOrEdge = (node: MarkdownImageHastNode | undefined) =>
+  !node || (node.type === "element" && BLOCK_ELEMENTS.has(node.tagName ?? ""));
+
+// A raw-HTML image block between other blocks sits directly under the root, with no paragraph of
+// its own; it is standalone when nothing inline shares its line.
+function markRootImageBlocks(root: MarkdownImageHastNode) {
+  const children = meaningfulHastChildren(root).filter((child) => child.type !== "comment");
+  children.forEach((child, index) => {
+    if (isBlockOrEdge(child)) return;
+    const image = soleImageDescendant({ children: [child] });
+    if (image && isBlockOrEdge(children[index - 1]) && isBlockOrEdge(children[index + 1])) {
+      image.properties = { ...image.properties, dataStandalone: true };
+    }
+  });
+}
+
 function markStandaloneImages(node: MarkdownImageHastNode) {
-  if (node.type === "root" || (node.tagName && STANDALONE_IMAGE_BLOCKS.has(node.tagName))) {
+  if (node.type === "root") markRootImageBlocks(node);
+  else if (node.tagName && STANDALONE_IMAGE_BLOCKS.has(node.tagName)) {
     const image = soleImageDescendant(node);
     if (image) image.properties = { ...image.properties, dataStandalone: true };
   }
