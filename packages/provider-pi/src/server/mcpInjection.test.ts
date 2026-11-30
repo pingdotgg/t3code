@@ -172,7 +172,7 @@ describe("pi T3 MCP injection", () => {
         "--no-tools",
       ]);
     }
-    // Pi does not read a flag-shaped --tui-mode value, so the extension that follows still loads.
+    // Pi does not read a flag-shaped --tui-mode value, so the --extension after it is still stripped.
     const tuiMode = resolvePiLaunchArgs("--tui-mode --extension --tools regular");
     assert.isTrue(tuiMode.ok);
     if (!tuiMode.ok) return;
