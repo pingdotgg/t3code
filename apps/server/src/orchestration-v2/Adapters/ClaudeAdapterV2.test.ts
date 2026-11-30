@@ -15949,11 +15949,23 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }),
     );
   // Opus starts background work and finishes; the notice then makes the process owe a wake turn.
-  const parkWakeOnOpus = (harness: Effect.Success<typeof makeWakeHarness>, name: string) =>
+  const parkWakeOnOpus = (
+    harness: Effect.Success<typeof makeWakeHarness>,
+    name: string,
+    options: { readonly changeDuringTurn?: ModelSelection; readonly wakeModel?: string } = {},
+  ) =>
     Effect.gen(function* () {
       yield* harness.runtime.startTurn(
         yield* wakeModelChangeTurn(harness, name, 1, "claude-opus-5-5"),
       );
+      if (options.changeDuringTurn !== undefined) {
+        yield* harness.runtime.applyModelSelection!({
+          providerThread: harness.providerThread,
+          modelSelection: options.changeDuringTurn,
+        });
+        // The running turn keeps Opus; the change applies once it settles.
+        assert.deepEqual(harness.liveSelectionChanges, []);
+      }
       yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
       yield* Queue.offer(harness.sdkMessages, wakeNotification);
       yield* Queue.offer(
@@ -15961,17 +15973,51 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         makeAssistantTextFrame({
           uuid: "00000000-0000-4000-8000-000000000281",
           text: "Kicked off.",
+          model: "claude-opus-5-5",
         }),
       );
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
       yield* harness.awaitTerminal(1);
       yield* harness.offerAndWait(wakeTurnInit);
-      yield* harness.offerAndWait(wakeAssistant);
+      yield* harness.offerAndWait(
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-000000000107",
+          text: WAKE_ASSISTANT_TEXT,
+          model: options.wakeModel ?? "claude-opus-5-5",
+        }),
+      );
       yield* harness.awaitContinuation(1);
     });
+  const lastReportedTurnModel = (harness: Effect.Success<typeof makeWakeHarness>) =>
+    harness.events.findLast((event) => event.type === "provider_turn.updated")?.providerTurn.model;
 
-  // regression: #45785 a model changed while background work runs never reached a process that only wakes.
-  it.effect("a wake turn applies the thread's changed model selection to the live process", () =>
+  // regression: #45785 a model changed during a turn never reached the wake that followed it.
+  it.effect("a model change made during a turn applies before the wake that follows it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const sonnet = {
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-sonnet-4-6",
+      } satisfies ModelSelection;
+      yield* parkWakeOnOpus(harness, "settled", {
+        changeDuringTurn: sonnet,
+        wakeModel: "claude-sonnet-4-6",
+      });
+      assert.deepEqual(harness.liveSelectionChanges, [
+        { model: "claude-sonnet-4-6" },
+        { effortLevel: "high", fastMode: null, ultracode: null },
+      ]);
+      yield* harness.runtime.startTurn(
+        yield* wakeModelChangeTurn(harness, "settled", 2, "claude-sonnet-4-6"),
+      );
+      yield* harness.offerAndWait(wakeResult);
+      yield* harness.awaitTerminal(2);
+      assert.lengthOf(harness.liveSelectionChanges, 2);
+      assert.equal(lastReportedTurnModel(harness), "claude-sonnet-4-6");
+    }).pipe(Effect.provide(wakeModelChangeLayer)),
+  );
+
+  it.effect("a wake already running on the old model reports it and moves later wakes", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
       yield* parkWakeOnOpus(harness, "applied");
@@ -15984,6 +16030,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ]);
       yield* harness.offerAndWait(wakeResult);
       yield* harness.awaitTerminal(2);
+      assert.equal(lastReportedTurnModel(harness), "claude-opus-5-5");
       assert.isFalse(yield* harness.hasPendingBackgroundWork);
     }).pipe(Effect.provide(wakeModelChangeLayer)),
   );
