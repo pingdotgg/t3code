@@ -825,6 +825,127 @@ it("the timeline Resume button resumes an interrupted thread", async () => {
   );
 });
 
+it("the timeline Continue button sends 'continue' for an interrupted run without native resume", async () => {
+  const history = threadWithHistory("interrupted-no-native-resume", 1);
+  const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
+  const attemptId = "attempt-no-native-resume" as never;
+  const sessionId = "session-no-native-resume" as never;
+  const thread = {
+    ...history,
+    runs: [interruptedRun],
+    attempts: [
+      {
+        id: attemptId,
+        threadId: history.id,
+        runId: interruptedRun.id,
+        rootNodeId: null,
+        providerThreadId: null,
+        providerInstanceId: interruptedRun.providerInstanceId,
+        attemptOrdinal: 1,
+        reason: "initial",
+        status: "interrupted",
+        startedAt: interruptedRun.startedAt,
+        completedAt: interruptedRun.completedAt,
+      } as never,
+    ],
+    providerTurns: [
+      {
+        id: "provider-turn-1",
+        threadId: history.id,
+        providerThreadId: null,
+        runId: interruptedRun.id,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        status: "interrupted",
+        startedAt: interruptedRun.startedAt,
+        completedAt: interruptedRun.completedAt,
+      } as never,
+    ],
+    providerSessions: [
+      {
+        id: sessionId,
+        driver: "codex",
+        providerInstanceId: interruptedRun.providerInstanceId,
+        status: "ready",
+        cwd: "/workspace/render",
+        model: interruptedRun.modelSelection.model,
+        capabilities: {
+          sessions: {
+            supportsPersistentSession: true,
+            supportsNativeThreadResume: true,
+            supportsProviderSwitchingViaHandoff: true,
+            supportsWorkspaceMidThreadChange: false,
+            requiresRestartOnModelChange: false,
+          },
+          turns: {
+            supportsSteer: false,
+            supportsInterrupt: true,
+            supportsNativeResume: false,
+            supportsInteractionModes: false,
+            supportsAttachments: true,
+            supportsPlanMode: false,
+            supportsAskUserQuestion: false,
+            supportsApprovalRequests: true,
+          },
+          streaming: {
+            emitsReasoningDeltas: true,
+            emitsAssistantTextDeltas: true,
+            emitsToolLifecycleEvents: true,
+            emitsTokenUsage: true,
+          },
+          handoff: {
+            canConsumeHandoffSummaries: true,
+            supportsDeltaHandoff: true,
+            supportsFullThreadHandoff: true,
+            maxRecommendedHandoffChars: null,
+          },
+          rollback: {
+            supportsConversationRollback: false,
+            providerCanRollbackConversation: false,
+            providerRollbackReturnsSnapshot: false,
+            providerCanReadConversationSnapshot: false,
+          },
+          identity: {
+            nativeThreadIds: "strong",
+            nativeTurnIds: "weak",
+            nativeItemIds: "weak",
+            nativeRequestIds: "none",
+          },
+          runtimePolicy: { enforcement: "native" },
+        },
+        createdAt: interruptedRun.startedAt,
+        updatedAt: interruptedRun.completedAt,
+      } as never,
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const continueButton = page.getByRole("button", { name: "Continue thread" });
+  await expect.element(continueButton).toHaveTextContent("Continue");
+  await userEvent.click(continueButton);
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: thread.id,
+        text: "continue",
+      }),
+    ),
+  );
+});
+
 it("opening a thread or returning to the window on a touch tablet does not focus the composer", async () => {
   const realMatchMedia = window.matchMedia.bind(window);
   using _touch = vi

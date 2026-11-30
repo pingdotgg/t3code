@@ -494,6 +494,34 @@ export function canResumeThread(
   return !projection.runtimeRequests.some((request) => request.status === "pending");
 }
 
+/**
+ * Whether an interrupted run cannot use native resume (`supportsNativeResume === false` and the
+ * prompt was already delivered), so the timeline offers Continue to send a `"continue"` follow-up.
+ */
+export function canContinueInterruptedThread(
+  projection: Pick<
+    ThreadStructure,
+    | "runs"
+    | "turnItems"
+    | "attempts"
+    | "providerTurns"
+    | "providerThreads"
+    | "providerSessions"
+    | "runtimeRequests"
+  >,
+  resumableRunId: RunId | null,
+  queueHeld: boolean,
+): boolean {
+  if (resumableRunId !== null || queueHeld) return false;
+  if (projection.runtimeRequests.some((request) => request.status === "pending")) return false;
+  const run = latestExecutedRun(projection.runs);
+  if (run?.status !== "interrupted") return false;
+  return (
+    runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
+    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
+  );
+}
+
 export function deriveThreadRuntime(
   projection: ThreadStructure & Pick<OrchestrationV2ThreadProjection, "updatedAt">,
 ): ThreadRuntimeSummary | null {

@@ -92,6 +92,7 @@ import {
   RuntimeMode,
 } from "@t3tools/contracts";
 import {
+  canContinueInterruptedThread,
   canResumeThread,
   deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
@@ -916,6 +917,10 @@ export default function ChatView(props: ChatViewProps) {
   const canResume =
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
+  const canContinue =
+    serverProjection !== null &&
+    canContinueInterruptedThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
+  const canResumeOrContinue = canResume || canContinue;
   const parentSubagentThreadId =
     activeThread?.lineage.relationshipToParent === "subagent"
       ? activeThread.lineage.parentThreadId
@@ -3141,6 +3146,7 @@ export default function ChatView(props: ChatViewProps) {
     resumableRunId,
     hasHeldQueuedRuns,
     canResume,
+    canContinue,
     isSendBusy,
     isRevertingCheckpoint,
     threadDetailLoading,
@@ -3384,7 +3390,7 @@ export default function ChatView(props: ChatViewProps) {
     !hasThreadNow &&
     threadStatusLine === null &&
     !canInterruptRunningThread &&
-    !canResume &&
+    !canResumeOrContinue &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns ? null : (
       <>
@@ -3704,7 +3710,8 @@ export default function ChatView(props: ChatViewProps) {
                   isCompacting={isCompacting}
                   canInterrupt={canInterruptRunningThread}
                   onInterrupt={onInterruptStable}
-                  canResume={canResume}
+                  canResume={canResumeOrContinue}
+                  resumeAction={canResume ? "resume" : "continue"}
                   resumeDisabled={
                     isSendBusy ||
                     isResuming ||

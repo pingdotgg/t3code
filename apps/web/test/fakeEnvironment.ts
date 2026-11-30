@@ -242,6 +242,9 @@ export interface FakeThread {
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
+  readonly providerSessions?: OrchestrationV2ThreadProjection["providerSessions"];
+  readonly attempts?: OrchestrationV2ThreadProjection["attempts"];
+  readonly providerTurns?: OrchestrationV2ThreadProjection["providerTurns"];
   readonly issues?: OrchestrationV2ThreadShell["issues"];
   readonly pullRequests?: OrchestrationV2ThreadShell["pullRequests"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -400,12 +403,12 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       deletedAt: null,
     },
     runs: [...thread.runs],
-    attempts: [],
+    attempts: [...(thread.attempts ?? [])],
     nodes: [],
     subagents: [],
-    providerSessions: [],
+    providerSessions: [...(thread.providerSessions ?? [])],
     providerThreads: [...(thread.providerThreads ?? [])],
-    providerTurns: [],
+    providerTurns: [...(thread.providerTurns ?? [])],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
     messages: [],
     plans: [],

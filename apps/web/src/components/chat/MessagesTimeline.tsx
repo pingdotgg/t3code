@@ -267,6 +267,7 @@ interface MessagesTimelineProps {
   canInterrupt?: boolean;
   onInterrupt?: () => void;
   canResume?: boolean;
+  resumeAction?: "resume" | "continue";
   resumeDisabled?: boolean;
   onResume?: () => void;
   awaitingUser?: "approval" | "input" | null;
@@ -400,6 +401,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   canInterrupt = false,
   onInterrupt,
   canResume = false,
+  resumeAction = "resume",
   resumeDisabled = false,
   onResume,
   awaitingUser = null,
@@ -1273,6 +1275,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <TimelineResumeThreadButton
+            action={resumeAction}
             disabled={
               !canOperateThread ||
               isRevertingCheckpoint ||

@@ -470,13 +470,16 @@ export function TimelineStopGenerationButton({
 }
 
 export function TimelineResumeThreadButton({
+  action = "resume",
   disabled = false,
   onResume,
 }: {
+  action?: "resume" | "continue";
   disabled?: boolean;
   onResume: () => void;
 }) {
   const gt = useGT();
+  const isContinue = action === "continue";
   return (
     <button
       type="button"
@@ -485,10 +488,10 @@ export function TimelineResumeThreadButton({
       onClick={() => {
         if (!disabled) onResume();
       }}
-      aria-label={gt("Resume thread")}
+      aria-label={isContinue ? gt("Continue thread") : gt("Resume thread")}
     >
       <PlayIcon className="size-3.5 fill-current" aria-hidden="true" />
-      <span>{gt("Resume")}</span>
+      <span>{isContinue ? gt("Continue") : gt("Resume")}</span>
     </button>
   );
 }
