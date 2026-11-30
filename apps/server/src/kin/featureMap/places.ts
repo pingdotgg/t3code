@@ -612,11 +612,11 @@ export const KIN_PLACES = [
     ],
     "roles": {
       "owner": "both",
-      "co_owner": "none",
+      "co_owner": "both",
       "lead": "none",
       "member": "none"
     },
-    "note": "The owner's alone, from their own signed-in device; a co-owner sees neither the page nor its way in. Also in the web command palette. A save names the revision the owner opened: when the rules changed meanwhile the draft stays, the current rules show above it, and only the owner's next Save replaces them. Emptying them asks first. Agents use saved rules from their next turn.",
+    "note": "The owner and co-owners can open Standing rules from their own paired device. Co-owners with an older link need to link their device again. Also in the web command palette. A save checks the revision opened: if the rules changed, the draft stays and the current rules show above it until the next Save. Emptying them asks first. Agents use saved rules from their next turn.",
     "form": false
   },
   {
@@ -1983,11 +1983,11 @@ export const KIN_PLACES = [
     "phone": [],
     "roles": {
       "owner": "web",
-      "co_owner": "none",
+      "co_owner": "web",
       "lead": "none",
       "member": "none"
     },
-    "note": "When the same hold-up keeps happening and a setting would end it, Kin puts one silent card in the owner's chat with Chief of staff (so it waits in Needs you); Do it makes the same change the setting's own control makes: a teammate's access to an agent, the daily limit one step up, resuming a paused connection or agent, or counting a bank alert address's mail. Settings lists each suggestion and what came of it; a done one opens where that setting lives, and a put-off one can Ask again, except a bank alert address, whose No is undone by adding it again. The list is on web only; on the phone the cards still come in Needs you.",
+    "note": "When the same hold-up keeps happening and a setting would end it, Kin puts one silent card in the owner's chat with Chief of staff (so it waits in Needs you); Do it makes the same change the setting's own control makes: a teammate's access to an agent, the daily limit one step up, resuming a paused connection or agent, or counting a bank alert address's mail. On web, the owner and co-owners can see each suggestion and its outcome in Settings. A done one opens its setting. A put-off one can be asked again, except a bank alert address, which must be added again. The cards still come to the owner's Needs you on web and phone.",
     "form": false
   },
   {

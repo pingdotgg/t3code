@@ -138,7 +138,13 @@ export const checkInMailMark = (arrival: {
       return arrival.reason?.startsWith(NOTICE_SUBJECT_REASON) ? arrival.reason : undefined;
     case "reply_to_us":
       return REPLY_LINE;
-    default:
+    case "own":
+    case "sign_in":
+    case "automated":
+    case "automated_file":
+    case "copied":
+    case "known_biller":
+    case "other":
       return undefined;
   }
 };

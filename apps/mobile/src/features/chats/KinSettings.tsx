@@ -117,7 +117,7 @@ export function KinSettings(props: {
     host._tag === "host" && orgId !== null && ownerLevel
       ? { environmentId: host.environmentId, orgId }
       : null;
-  // The owner alone, as the host gates `kin.memory.saveRules`; a co-owner's Company has no row.
+  // The owner and co-owners, as the host gates `kin.memory.saveRules`.
   const rules = useAtomValue(
     kinClient.memorySaveRules.permissionAtom(host._tag === "host" ? host.environmentId : null),
   );

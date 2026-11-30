@@ -336,7 +336,7 @@ function KinCompanyChoice(props: {
   );
 }
 
-/** Download everything: the owner's alone. The zip streams over HTTP straight to disk. */
+/** Download everything: the owner and co-owners. The zip streams over HTTP straight to disk. */
 export function KinCompanyExportSection(props: KinWorkTarget) {
   const { environmentId, orgId } = props;
   const allowed = useAtomValue(kinClient.exportLink.permissionAtom(environmentId));

@@ -122,11 +122,11 @@ function useKinSettingsGroups(environmentId: EnvironmentId): ReadonlyArray<KinSe
   const seesClients = useKinSeesClients(environmentId);
   const dealsOn = useKinSectionOn(environmentId, "deals");
   const deals = seesClients && dealsOn;
-  // The owner alone, as the host gates `kin.recommendations.*`: a co-owner sees none of it.
+  // The owner and co-owners, as the host gates `kin.recommendations.*`.
   const recommendations = useAtomValue(
     kinClient.recommendationAskAgain.permissionAtom(environmentId),
   );
-  // The owner alone, as the host gates `kin.memory.saveRules`: a co-owner never sees the page.
+  // The owner and co-owners, as the host gates `kin.memory.saveRules`.
   const rules = useAtomValue(kinClient.memorySaveRules.permissionAtom(environmentId));
   return kinSettingsGroups({
     ownerLevel,
