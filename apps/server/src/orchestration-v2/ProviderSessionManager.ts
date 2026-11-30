@@ -114,7 +114,6 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
   });
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
 const UNLOAD_THREAD_ATTEMPT_TIMEOUT_MS = 3 * 1000;
-const unloadRetrySchedule = Schedule.exponential("100 millis");
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
@@ -377,9 +376,9 @@ const unloadProviderThread = (
 ) =>
   input.archive === true
     ? unload(input).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS))
-    : Effect.suspend(() => unload(input)).pipe(
+    : unload(input).pipe(
         Effect.timeout(UNLOAD_THREAD_ATTEMPT_TIMEOUT_MS),
-        Effect.retry({ schedule: unloadRetrySchedule, times: 2 }),
+        Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 2 }),
       );
 
 interface IdleThreadUnload {
