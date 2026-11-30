@@ -72,6 +72,9 @@ export const query = Effect.fn("KinRecordReads.query")(function* (
     };
   }
   const result = yield* Work.query(scope, input);
-  yield* bankTextShown(lead, result.records.map((row) => row.key));
+  yield* bankTextShown(
+    lead,
+    result.records.map((row) => row.key),
+  );
   return result;
 }, snapshot);

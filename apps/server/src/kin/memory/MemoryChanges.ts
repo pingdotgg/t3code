@@ -330,10 +330,12 @@ const make = Effect.gen(function* () {
     },
     (check) =>
       NodeSqliteClient.readOnly(
-        sql.withTransaction(check).pipe(
-          Effect.provideService(SqlClient.SqlClient, sql),
-          Effect.catchTags({ SqlError: () => Effect.fail(rulesNotAllowed) }),
-        ),
+        sql
+          .withTransaction(check)
+          .pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.catchTags({ SqlError: () => Effect.fail(rulesNotAllowed) }),
+          ),
       ),
   );
   const ownerOf = Effect.fn("KinMemoryChanges.ownerOf")(function* (
