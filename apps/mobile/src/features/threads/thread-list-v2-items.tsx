@@ -32,7 +32,7 @@ import {
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
@@ -876,7 +876,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly wokeAt: string | null;
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
-  readonly snoozePresetMinute: string;
+  readonly snoozePresetMinute: string | undefined;
+  readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
@@ -1109,14 +1110,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
-  const snoozePresets = resolveThreadListV2SnoozePresets(
-    {
-      secondary: swipeActions.secondary,
-      now: props.snoozePresetMinute || snoozeGateNow,
-      presets: props.snoozePresets,
-    },
-    m,
-  );
+  const snoozePresets =
+    swipeActions.secondary === "snooze" && props.snoozePresetMinute && props.resolvedSnoozePresets
+      ? props.resolvedSnoozePresets
+      : resolveThreadListV2SnoozePresets(
+          {
+            secondary: swipeActions.secondary,
+            now: props.snoozePresetMinute ?? snoozeGateNow,
+            presets: props.snoozePresets,
+          },
+          m,
+        );
   const snoozePresetActions = useMemo<MenuAction[]>(
     () => [
       ...snoozePresets.map((preset) => ({
