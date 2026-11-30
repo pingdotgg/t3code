@@ -111,6 +111,7 @@ import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
+import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -623,6 +624,63 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+it.effect("shell resume keeps a repeated unpin receipt from a later replay batch", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-10-27T00:00:00.000Z";
+    const threadId = ThreadId.make("thread:unpin-replay");
+    const payload = `{"id":"${threadId}","projectId":"project:unpin-replay","title":"Unpin",
+      "createdBy":"user","creationSource":"web","providerInstanceId":"codex","branch":null,
+      "modelSelection":{"instanceId":"codex","model":"default"},"worktreePath":null,
+      "runtimeMode":"full-access","interactionMode":"default","activeProviderThreadId":null,
+      "lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"${threadId}"},
+      "forkedFrom":null,"createdAt":"${now}","updatedAt":"${now}","archivedAt":null,
+      "deletedAt":null,"settledOverride":null,"settledAt":null,"lastVisitedAt":null}`;
+    const sequences = yield* Effect.forEach(
+      Array.from({ length: 514 }, (_, version) => version),
+      (version) =>
+        sql<{ sequence: number }>`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          ${`unpin-replay:${version}`}, 'thread', ${threadId}, ${version}, 'thread.unpinned',
+          ${now}, 'user', ${payload}, '{}', 2
+        ) RETURNING sequence
+      `.pipe(Effect.map(([row]) => row!.sequence)),
+    );
+    const shell = { id: threadId, archivedAt: null } as unknown as OrchestrationV2ThreadShell;
+    const items = yield* subscribeOrchestrationV2Shell({
+      afterSequence: sequences[0]!,
+      requestCompletionMarker: true,
+    }).pipe(
+      Effect.flatMap((stream) =>
+        stream.pipe(
+          Stream.takeUntil((item) => item.kind === "synchronized"),
+          Stream.runCollect,
+        ),
+      ),
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        listActiveSubagentThreadIds: () => Effect.succeed([]),
+        getThreadShell: () => Effect.succeed(shell),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Effect.provideService(ProjectStore.ProjectStoreV2, {
+        listShells: () => Effect.succeed([]),
+      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+      Effect.provideService(ProjectService.ProjectService, {
+        getShell: () => Effect.succeedNone,
+      } as unknown as ProjectService.ProjectService["Service"]),
+      Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
+        subscribeChanges: PubSub.subscribe(yield* PubSub.unbounded()),
+      } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
+    );
+    assert.deepEqual(
+      items.flatMap((item) => (item.kind === "thread.updated" ? [item.sequence] : [])),
+      [sequences[512], sequences[513]],
+    );
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 it.effect("shares each live event item across subscribers and dedupes bodies per subscriber", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread:shared-live");
@@ -868,6 +926,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
   Layer.mock(PeerClientPairing.PeerClientPairing)({}),
+  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
   Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
   Layer.mock(PreviewManager.PreviewManager)({}),
   Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
@@ -2755,6 +2814,8 @@ const seedAcpThread = Effect.fn(function* (
 
 it.effect("ACP session RPCs list a thread missing its history and repair it on import", () =>
   Effect.gen(function* () {
+    const otherProjectId = ProjectId.make("project:acp-other");
+    let ownerRoot = "/workspace/acp";
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
     const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
@@ -2765,7 +2826,12 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       ran: true,
       nativeId: "owned-session",
     });
-    const repaired: Array<ThreadId> = [];
+    const crossProject = yield* seedAcpThread("existing-pending-thread", {
+      imported: false,
+      ran: false,
+      nativeId: "cross-project",
+    });
+    const repaired: Array<{ threadId: ThreadId; workspaceRoot: string }> = [];
     const deleted: Array<string> = [];
     const session = (sessionId: string) => ({
       sessionId,
@@ -2783,9 +2849,14 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
         }),
       },
       acpSessionManagement: {
-        listSessions: () =>
+        listSessions: ({ cwd }: { readonly cwd: string }) =>
           Effect.succeed({
-            sessions: ["new", "pending", "complete", "ran", "owned-session"].map(session),
+            sessions:
+              cwd === "/workspace/acp"
+                ? ["new", "pending", "complete", "ran", "owned-session", "cross-project"].map(
+                    session,
+                  )
+                : [],
             nextCursor: null,
             canLoad: true,
             canResume: true,
@@ -2810,11 +2881,11 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
       Layer.mock(ProjectService.ProjectService)({
-        getById: () =>
+        getById: (id) =>
           Effect.succeedSome({
-            id: acpProjectId,
+            id,
             title: "ACP",
-            workspaceRoot: "/workspace/acp",
+            workspaceRoot: id === acpProjectId ? ownerRoot : "/workspace/acp",
             defaultModelSelection: null,
             scripts: [],
             createdAt: "2026-10-23T00:00:00.000Z",
@@ -2841,8 +2912,8 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       // Repairing an existing thread must not launch another one.
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(AgentSessionImporter.AgentSessionImporter)({
-        importNativeHistory: ({ threadId }) =>
-          Effect.sync(() => repaired.push(threadId)).pipe(Effect.as(1)),
+        importNativeHistory: ({ threadId, workspaceRoot }) =>
+          Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
       }),
       Layer.succeed(SqlClient.SqlClient, sql),
     );
@@ -2885,6 +2956,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
         ["complete", complete, undefined],
         ["ran", ran, undefined],
         ["owned-session", owned, undefined],
+        ["cross-project", crossProject, true],
       ],
     );
 
@@ -2894,14 +2966,14 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       sessionId: "pending",
     });
     assert.deepEqual(imported, { threadId: pending, imported: true });
-    assert.deepEqual(repaired, [pending]);
+    assert.deepEqual(repaired, [{ threadId: pending, workspaceRoot: "/workspace/acp" }]);
     const reopened = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
       instanceId: acpInstanceId,
       projectId: acpProjectId,
       sessionId: "owned-session",
     });
     assert.deepEqual(reopened, { threadId: owned, imported: false });
-    assert.deepEqual(repaired, [pending]);
+    assert.deepEqual(repaired, [{ threadId: pending, workspaceRoot: "/workspace/acp" }]);
     const deletion = yield* client[WS_METHODS.serverDeleteAcpRegistrySession]({
       instanceId: acpInstanceId,
       projectId: acpProjectId,
@@ -2909,6 +2981,29 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     }).pipe(Effect.exit);
     assert.isTrue(Exit.isFailure(deletion));
     assert.deepEqual(deleted, []);
+
+    // The owner project moved, and a new project now points to the session's original directory.
+    ownerRoot = "/workspace/moved";
+    const otherListing = yield* client[WS_METHODS.serverListAcpRegistrySessions]({
+      instanceId: acpInstanceId,
+      projectId: otherProjectId,
+    });
+    const pendingElsewhere = otherListing.sessions.find(
+      ({ sessionId }) => sessionId === "cross-project",
+    );
+    assert.strictEqual(pendingElsewhere?.nativeHistoryPending, true);
+
+    const retried = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
+      instanceId: acpInstanceId,
+      projectId: otherProjectId,
+      sessionId: "cross-project",
+    });
+    assert.strictEqual(retried.imported, true);
+    assert.strictEqual(retried.threadId, crossProject);
+    assert.deepEqual(repaired, [
+      { threadId: pending, workspaceRoot: "/workspace/acp" },
+      { threadId: crossProject, workspaceRoot: "/workspace/acp" },
+    ]);
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
