@@ -522,7 +522,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               for (const { entry, created } of fresh) {
                 // Remember starts at the boundary even when their skipped runs are pruned.
                 // A different item at that same instant can still start a run.
-                if (created === sinceMillis && startedAtCursor.has(entry.url)) continue;
+                if (startedAtCursor.has(entry.url)) continue;
                 const key = `trigger:${id}:${entry.url}`;
                 if (
                   !turnedDown.has(key) &&
@@ -556,8 +556,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 if (created > sinceMillis) {
                   sinceMillis = created;
                   startedAtCursor.clear();
-                } else if (turnedDown.has(key)) {
-                  continue;
                 }
                 if (!turnedDown.has(key)) startedAtCursor.add(entry.url);
                 yield* store.triggerSet(
