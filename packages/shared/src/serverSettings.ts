@@ -38,6 +38,9 @@ import {
 } from "./backgroundActivitySettings.ts";
 
 export function modelPinsEqual(left: ModelPin, right: ModelPin): boolean {
+  if (left.id !== undefined || right.id !== undefined) {
+    return left.id !== undefined && left.id === right.id;
+  }
   return modelSelectionsEqual(
     createModelSelection(left.provider, left.model, left.options),
     createModelSelection(right.provider, right.model, right.options),
@@ -485,7 +488,12 @@ export function applyServerSettingsPatch(
           typeof change.label === "string" && change.label.trim().length > 0
             ? change.label.trim()
             : undefined;
+        const normalizedId =
+          typeof change.id === "string" && change.id.trim().length > 0
+            ? change.id.trim()
+            : undefined;
         const targetPin: ModelPin = {
+          ...(normalizedId ? { id: normalizedId } : {}),
           provider: change.provider,
           model: change.model,
           ...(normalizedOptions ? { options: normalizedOptions } : {}),

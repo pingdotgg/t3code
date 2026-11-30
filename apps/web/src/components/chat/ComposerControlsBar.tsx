@@ -35,12 +35,13 @@ import {
 } from "@t3tools/shared/model";
 import { modelPinsEqual } from "@t3tools/shared/serverSettings";
 import {
+  useAddEnvironmentModelPin,
   useEnvironmentModelPreferences,
   useRenameEnvironmentModelPin,
   useToggleEnvironmentModelPin,
 } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { readLocalApi } from "../../localApi";
 import { getProviderModelCapabilities } from "../../providerModels";
 import { Button } from "../ui/button";
@@ -170,7 +171,7 @@ export function ComposerPinnedModelsRow(props: {
       if (action === "rename") {
         setRenamingPinKey(pinKey);
       } else if (action === "unpin") {
-        void togglePin(pin.provider, pin.model, pin.options);
+        void togglePin(pin.provider, pin.model, pin.options, pin.id);
       }
     })();
   };
@@ -189,7 +190,7 @@ export function ComposerPinnedModelsRow(props: {
         ? [...filteredPins, pendingPinnedModel.pin]
         : filteredPins;
 
-  const pinnedModelButtons = visiblePins.flatMap((pin) => {
+  const pinnedModelButtons = visiblePins.flatMap((pin, pinIndex) => {
     const entry = providerInstanceEntries.find(
       (candidate) => candidate.instanceId === pin.provider,
     );
@@ -227,7 +228,8 @@ export function ComposerPinnedModelsRow(props: {
       ? getDisplayModelName(resolvedModelOption)
       : defaultTriggerTitle;
     const showInstanceBadge = shouldShowInstanceBadge(entry, providerInstanceEntries);
-    const pinKey = `${pin.provider}:${pin.model}:${JSON.stringify(pin.options ?? [])}`;
+    const pinKey =
+      pin.id ?? `${pin.provider}:${pin.model}:${JSON.stringify(pin.options ?? [])}:${pinIndex}`;
     const isRenaming = renamingPinKey === pinKey;
     const selectTargetLabel = [triggerLabel, pinEffort.detail].filter(Boolean).join(" \u00b7 ");
     const tooltipSuffix = [`\u00b7 ${selectTargetLabel}`, disabledReason]
@@ -290,7 +292,7 @@ export function ComposerPinnedModelsRow(props: {
               const nextLabel =
                 trimmed.length === 0 || trimmed === defaultTriggerTitle ? null : trimmed;
               if ((nextLabel ?? undefined) === pin.label) return;
-              void renamePin(pin.provider, pin.model, pin.options, nextLabel);
+              void renamePin(pin.provider, pin.model, pin.options, nextLabel, pin.id);
             }}
             onCancel={() => setRenamingPinKey(null)}
           />
@@ -508,8 +510,7 @@ export function ComposerControlsBar(props: {
     getModelDisabledReason,
     onPinModel,
   } = props;
-  const { pins } = useEnvironmentModelPreferences(environmentId);
-  const togglePin = useToggleEnvironmentModelPin(environmentId);
+  const addPin = useAddEnvironmentModelPin(environmentId);
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
     accessDisplay,
@@ -649,10 +650,8 @@ export function ComposerControlsBar(props: {
           ...(activePinOptions && activePinOptions.length > 0 ? { options: activePinOptions } : {}),
         }
       : null;
-  const isCurrentModelPinned =
-    currentPinCandidate !== null && pins.some((pin) => modelPinsEqual(pin, currentPinCandidate));
   const pinTriggerDisabled = providerCatalogPending || isSendBusy || currentPinCandidate === null;
-  const pinTooltipLabel = isCurrentModelPinned ? gt("Unpin model") : gt("Pin model");
+  const pinTooltipLabel = gt("Pin model");
   const composerModelPicker = (
     <div
       data-chat-provider-model-segmented="true"
@@ -668,20 +667,17 @@ export function ComposerControlsBar(props: {
             <ComposerControl
               type="button"
               size={controlSize}
-              aria-pressed={isCurrentModelPinned}
               aria-label={pinTooltipLabel}
               data-chat-provider-model-pin-button="true"
               disabled={pinTriggerDisabled}
               onClick={() => {
                 if (!currentPinCandidate) return;
-                if (!isCurrentModelPinned) {
-                  onPinModel?.(currentPinCandidate);
-                }
-                void togglePin(
-                  currentPinCandidate.provider,
-                  currentPinCandidate.model,
-                  currentPinCandidate.options,
-                );
+                const nextPin: ModelPin = {
+                  ...currentPinCandidate,
+                  id: randomUUID(),
+                };
+                onPinModel?.(nextPin);
+                void addPin(nextPin);
               }}
               className={cn(
                 "h-full shrink-0 rounded-none border-0 border-s border-input px-1.5",
@@ -690,13 +686,7 @@ export function ComposerControlsBar(props: {
             />
           }
         >
-          <PinIcon
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 sm:size-3",
-              isCurrentModelPinned && "fill-current text-primary",
-            )}
-          />
+          <PinIcon aria-hidden="true" className="size-3.5 sm:size-3" />
         </TooltipTrigger>
         <TooltipPopup side="top">{pinTooltipLabel}</TooltipPopup>
       </Tooltip>

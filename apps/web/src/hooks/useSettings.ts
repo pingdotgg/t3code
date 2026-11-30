@@ -546,6 +546,27 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
   };
 }
 
+export function useAddEnvironmentModelPin(environmentId: EnvironmentId | null) {
+  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  return async (pin: ModelPin) => {
+    if (!environmentId) return;
+    const normalizedOptions = pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+    const trimmed = pin.label?.trim() ?? "";
+    await save({
+      setModelPins: [
+        {
+          ...(pin.id ? { id: pin.id } : {}),
+          provider: pin.provider,
+          model: pin.model,
+          ...(normalizedOptions ? { options: normalizedOptions } : {}),
+          ...(trimmed.length > 0 ? { label: trimmed } : {}),
+          pin: true,
+        },
+      ],
+    });
+  };
+}
+
 /** Send the desired state so two clients adding a pin do not cancel each other. */
 export function useToggleEnvironmentModelPin(environmentId: EnvironmentId | null) {
   const registry = use(RegistryContext);
@@ -557,6 +578,7 @@ export function useToggleEnvironmentModelPin(environmentId: EnvironmentId | null
     provider: ProviderInstanceId,
     model: string,
     options?: ReadonlyArray<ProviderOptionSelection>,
+    id?: string,
   ) => {
     if (!environmentId) return;
     const settingsAtom = serverEnvironment.settingsValueAtom(environmentId);
@@ -578,11 +600,18 @@ export function useToggleEnvironmentModelPin(environmentId: EnvironmentId | null
     const pins = resolveModelPreferences(currentSettings, getClientSettings()).pins;
     const normalizedOptions = options && options.length > 0 ? [...options] : undefined;
     const targetPin: ModelPin = {
+      ...(id ? { id } : {}),
       provider,
       model,
       ...(normalizedOptions ? { options: normalizedOptions } : {}),
     };
-    const key = JSON.stringify([environmentId, provider, model, normalizedOptions ?? []]);
+    const key = JSON.stringify([
+      environmentId,
+      id ?? null,
+      provider,
+      model,
+      normalizedOptions ?? [],
+    ]);
     const previous = pendingPins.current.get(key);
     // Keep the acknowledged choice until the config stream catches up with the RPC reply.
     const previousPin =
@@ -598,6 +627,7 @@ export function useToggleEnvironmentModelPin(environmentId: EnvironmentId | null
     const result = await save({
       setModelPins: [
         {
+          ...(id ? { id } : {}),
           provider,
           model,
           ...(normalizedOptions ? { options: normalizedOptions } : {}),
@@ -633,6 +663,7 @@ export function useRenameEnvironmentModelPin(environmentId: EnvironmentId | null
     model: string,
     options: ReadonlyArray<ProviderOptionSelection> | undefined,
     label: string | null,
+    id?: string,
   ) => {
     if (!environmentId) return;
     const normalizedOptions = options && options.length > 0 ? [...options] : undefined;
@@ -640,6 +671,7 @@ export function useRenameEnvironmentModelPin(environmentId: EnvironmentId | null
     await save({
       setModelPins: [
         {
+          ...(id ? { id } : {}),
           provider,
           model,
           ...(normalizedOptions ? { options: normalizedOptions } : {}),

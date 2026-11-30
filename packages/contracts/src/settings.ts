@@ -373,6 +373,7 @@ export const ModelFavorite = Schema.Struct({
 });
 export const ModelFavorites = Schema.Array(ModelFavorite);
 export const ModelPin = Schema.Struct({
+  id: Schema.optionalKey(TrimmedNonEmptyString),
   provider: ProviderInstanceId,
   model: TrimmedNonEmptyString,
   options: Schema.optionalKey(ProviderOptionSelections),

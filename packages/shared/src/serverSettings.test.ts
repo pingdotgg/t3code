@@ -999,6 +999,45 @@ describe("synchronized model preferences", () => {
     expect(clearedLabel.pins).toEqual([{ provider, model: "sol", options: standardHighOptions }]);
   });
 
+  it("allows duplicate model pins with distinct ids and renames/removes them independently", () => {
+    const fastHighOptions = [
+      { id: "reasoningEffort", value: "high" },
+      { id: "serviceTier", value: "fast" },
+    ];
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      setModelPins: [{ id: "pin-1", provider, model: "sol", options: fastHighOptions, pin: true }],
+    });
+    const duplicated = applyServerSettingsPatch(first, {
+      setModelPins: [{ id: "pin-2", provider, model: "sol", options: fastHighOptions, pin: true }],
+    });
+    expect(duplicated.pins).toEqual([
+      { id: "pin-1", provider, model: "sol", options: fastHighOptions },
+      { id: "pin-2", provider, model: "sol", options: fastHighOptions },
+    ]);
+    const renamedSecond = applyServerSettingsPatch(duplicated, {
+      setModelPins: [
+        {
+          id: "pin-2",
+          provider,
+          model: "sol",
+          options: fastHighOptions,
+          label: "Second",
+          pin: true,
+        },
+      ],
+    });
+    expect(renamedSecond.pins).toEqual([
+      { id: "pin-1", provider, model: "sol", options: fastHighOptions },
+      { id: "pin-2", provider, model: "sol", options: fastHighOptions, label: "Second" },
+    ]);
+    const removedFirst = applyServerSettingsPatch(renamedSecond, {
+      setModelPins: [{ id: "pin-1", provider, model: "sol", options: fastHighOptions, pin: false }],
+    });
+    expect(removedFirst.pins).toEqual([
+      { id: "pin-2", provider, model: "sol", options: fastHighOptions, label: "Second" },
+    ]);
+  });
+
   it("preserves unrelated models and providers during bulk visibility and order edits", () => {
     const otherProvider = ProviderInstanceId.make("claude_work");
     const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
