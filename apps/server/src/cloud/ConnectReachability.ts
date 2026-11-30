@@ -47,7 +47,6 @@ const RECHECK_INTERVAL = Duration.minutes(5);
 // lasts, and wait longer after each restart that did not help.
 const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
-const MACOS_TAILSCALE_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 export type EndpointProbe =
   | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
@@ -285,37 +284,24 @@ const make = Effect.gen(function* () {
   const hostEnv = yield* HostProcess.Environment;
   const resolveExecutable = yield* SpawnExecutableResolution;
   const scope = yield* Scope.Scope;
-  const tailscaleCandidates =
-    hostPlatform === "win32"
-      ? ["tailscale.exe"]
-      : hostPlatform === "darwin"
-        ? ["tailscale", MACOS_TAILSCALE_APP_CLI]
-        : ["tailscale"];
-  // Avoid spawning tailscale on machines where it is not installed, which otherwise logs failed
-  // process spans on every unreachable reachability check.
-  const hasTailscaleCli = Effect.gen(function* () {
-    for (const candidate of tailscaleCandidates) {
-      const resolved = yield* Effect.promise(async () => {
-        try {
-          return await resolveExecutable(candidate, hostPlatform, hostEnv);
-        } catch {
-          return undefined;
-        }
-      });
-      if (resolved !== undefined) return true;
+  // Looks up the command readTailscaleExitNode runs, so a machine without Tailscale does not
+  // log a failed spawn on every unreachable check.
+  const hasTailscaleCli = Effect.promise(async () => {
+    const command = hostPlatform === "win32" ? "tailscale.exe" : "tailscale";
+    try {
+      return (await resolveExecutable(command, hostPlatform, hostEnv)) !== undefined;
+    } catch {
+      return false;
     }
-    return false;
   });
-  const readExitNode = hasTailscaleCli.pipe(
-    Effect.flatMap((available) =>
-      available
-        ? readTailscaleExitNode.pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Effect.provideService(HostProcess.Platform, hostPlatform),
-          )
-        : Effect.succeed(null),
-    ),
-    Effect.orElseSucceed(() => null),
+  const readExitNode = Effect.flatMap(hasTailscaleCli, (available) =>
+    available
+      ? readTailscaleExitNode.pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, hostPlatform),
+          Effect.orElseSucceed(() => null),
+        )
+      : Effect.succeed(null),
   );
 
   // DNS JSON status 0 is NOERROR (the name exists, even with no A record) and 3 is NXDOMAIN.
@@ -393,36 +379,31 @@ const make = Effect.gen(function* () {
     if (connector === null || (endpoint?.kind === "status" && endpoint.status === 200)) {
       return facts;
     }
+    // Run only the probes classifyReachability can use for this endpoint result.
     const status = endpoint?.kind === "status" ? endpoint.status : null;
-    const hasReadyConnections = (connector.readyConnections ?? 0) > 0;
     const needsEdgeProbe =
-      status !== 502 && !hasReadyConnections && endpoint?.kind !== "dns_failed";
+      status !== 502 && (connector.readyConnections ?? 0) === 0 && endpoint?.kind !== "dns_failed";
     const endpointUsesExitNode =
       endpoint?.kind === "timeout" ||
       endpoint?.kind === "network_error" ||
       (endpoint?.kind === "dns_failed" && endpoint.existsPublicly !== false);
-    if (!needsEdgeProbe && !endpointUsesExitNode) {
-      return facts;
-    }
     const probeEdge = Effect.forEach(
       TUNNEL_EDGE_HOSTS,
       (host) => canOpenTcp(host, TUNNEL_EDGE_PORT),
       { concurrency: "unbounded" },
     ).pipe(Effect.map((results) => results.some(Boolean)));
-    if (needsEdgeProbe && endpointUsesExitNode) {
-      const [edgeReachable, exitNode] = yield* Effect.all([probeEdge, readExitNode], {
-        concurrency: 2,
-      });
-      return { ...facts, edgeReachable, exitNode };
-    }
-    if (!needsEdgeProbe) {
-      return { ...facts, exitNode: yield* readExitNode };
-    }
-    const edgeReachable = yield* probeEdge;
+    const [edgeReachable, exitNode] = yield* Effect.all(
+      [
+        needsEdgeProbe ? probeEdge : Effect.succeed(null),
+        endpointUsesExitNode ? readExitNode : Effect.succeed(null),
+      ],
+      { concurrency: 2 },
+    );
     return {
       ...facts,
       edgeReachable,
-      exitNode: edgeReachable ? null : yield* readExitNode,
+      // An unreachable edge names the exit node in its fix.
+      exitNode: endpointUsesExitNode || edgeReachable !== false ? exitNode : yield* readExitNode,
     };
   });
 
