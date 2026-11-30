@@ -1525,6 +1525,10 @@ const BILLING: Record<string, string> = {
 const dayText = (day: string) =>
   formatKinWhen(new Date(`${day}T12:00:00Z`), "date", { zone: "UTC" });
 
+/** A form's day as words ("Dec 1, 2026"), never a numeric date read two ways. */
+export const kinFormDayText = (day: string) =>
+  formatKinWhen(new Date(`${day}T12:00:00Z`), "dateYear", { zone: "UTC" });
+
 function projectTerms(project: KinProjectPage["project"], target: string | null): string | null {
   const parts = [
     project.billing === undefined || project.billing === null ? null : BILLING[project.billing],

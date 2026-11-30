@@ -44,6 +44,7 @@ import {
   kinProjectPageView,
   kinProjectPeopleFold,
   kinProjectsEnd,
+  kinFormDayText,
   kinProjectsGroupCount,
   kinProjectTasks,
   kinProjectsByClient,
@@ -1067,6 +1068,10 @@ describe("the projects list's end", () => {
     );
     expect(kinProjectsEnd({ view: "open", text: "" }, 50, true)).toBeNull();
     expect(kinProjectsEnd({ view: "open", text: "" }, 0, false)).toBeNull();
+  });
+
+  it("writes a form's day in words, the same wherever the reader is", () => {
+    expect(kinFormDayText("2026-12-01")).toBe("Dec 1, 2026");
   });
 });
 

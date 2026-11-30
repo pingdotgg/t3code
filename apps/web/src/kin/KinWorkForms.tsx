@@ -1,10 +1,17 @@
 import { KIN_PROMISES } from "@t3tools/client-runtime/kin/kinPromises";
 import { KIN_WORK_COPY } from "@t3tools/client-runtime/kin/kinWorkChanges";
-import type { KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
+import {
+  kinWorkDayOf,
+  kinWorkName,
+  kinWorkPrincipalKey,
+  kinWorkSamePrincipal,
+  type KinWorkRef,
+} from "@t3tools/client-runtime/kin/kinWork";
 import { KIN_MARKETING } from "@t3tools/client-runtime/kin/kinMarketing";
 import {
   KIN_CLIENTS,
   kinClientPrivateNote,
+  kinFormDayText,
   KIN_PROJECT_PEOPLE,
   KIN_PROJECTS,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
@@ -45,11 +52,13 @@ import type {
   KinRecordKey,
   KinWorkPrincipal,
 } from "@t3tools/contracts";
-import { PlusIcon, XIcon } from "lucide-react";
+import { CalendarIcon, PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { Alert, AlertDescription } from "../components/ui/alert";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Calendar } from "../components/ui/calendar";
 import {
   Dialog,
   DialogFooter,
@@ -60,6 +69,7 @@ import {
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import {
   Select,
   SelectItem,
@@ -169,6 +179,60 @@ export function oneParagraph(event: React.KeyboardEvent<HTMLTextAreaElement>) {
   if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
   event.preventDefault();
   event.currentTarget.form?.requestSubmit();
+}
+
+/** A day picked from the calendar and written as words, so "01/12" never reads two ways. */
+function KinDayField(props: {
+  readonly id: string;
+  readonly value: string | null;
+  readonly disabled?: boolean;
+  readonly onChange: (day: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const { value } = props;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            id={props.id}
+            type="button"
+            variant="outline"
+            {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+          />
+        }
+      >
+        <CalendarIcon aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-start">
+          {value === null ? KIN_WORK_COPY.pickDate : kinFormDayText(value)}
+        </span>
+      </PopoverTrigger>
+      <PopoverPopup align="start">
+        <Calendar
+          mode="single"
+          selected={value === null ? undefined : new Date(`${value}T00:00:00`)}
+          {...(value === null ? {} : { defaultMonth: new Date(`${value}T00:00:00`) })}
+          onSelect={(date) => {
+            setOpen(false);
+            props.onChange(date === undefined ? null : kinWorkDayOf(date));
+          }}
+        />
+        {value === null ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setOpen(false);
+              props.onChange(null);
+            }}
+          >
+            {KIN_WORK_COPY.noDate}
+          </Button>
+        )}
+      </PopoverPopup>
+    </Popover>
+  );
 }
 
 export function Field(props: {
@@ -873,7 +937,7 @@ export function KinProjectDialog(
     readonly onClose: () => void;
   },
 ) {
-  const { environmentId, orgId, editing } = props;
+  const { environmentId, orgId, editing, directory } = props;
   const named = useKinSectionNamed(environmentId);
   const [members, setMembers] = useState<ReadonlyArray<KinWorkPrincipal>>([]);
   // The form keeps the `send` it was made with, so it reads who is picked at save time.
@@ -981,13 +1045,11 @@ export function KinProjectDialog(
           )}
         </div>
         <Field id={ids.target} label={COPY.project.target} moved={moved.target ?? undefined}>
-          <Input
+          <KinDayField
             id={ids.target}
-            type="date"
-            value={draft.target ?? ""}
-            onChange={(event) =>
-              form.edit({ target: event.target.value === "" ? null : event.target.value })
-            }
+            value={draft.target}
+            disabled={state.saving}
+            onChange={(day) => form.edit({ target: day })}
           />
         </Field>
       </div>
@@ -1033,13 +1095,11 @@ export function KinProjectDialog(
           </Field>
         </KinCountryFirstField>
         <Field id={ids.startsOn} label={COPY.project.startsOn} moved={moved.startsOn ?? undefined}>
-          <Input
+          <KinDayField
             id={ids.startsOn}
-            type="date"
-            value={draft.startsOn ?? ""}
-            onChange={(event) =>
-              form.edit({ startsOn: event.target.value === "" ? null : event.target.value })
-            }
+            value={draft.startsOn}
+            disabled={state.saving}
+            onChange={(day) => form.edit({ startsOn: day })}
           />
         </Field>
         {draft.billing === "retainer" || draft.renewsOn !== null ? (
@@ -1048,13 +1108,11 @@ export function KinProjectDialog(
             label={COPY.project.renewsOn}
             moved={moved.renewsOn ?? undefined}
           >
-            <Input
+            <KinDayField
               id={ids.renewsOn}
-              type="date"
-              value={draft.renewsOn ?? ""}
-              onChange={(event) =>
-                form.edit({ renewsOn: event.target.value === "" ? null : event.target.value })
-              }
+              value={draft.renewsOn}
+              disabled={state.saving}
+              onChange={(day) => form.edit({ renewsOn: day })}
             />
           </Field>
         ) : null}
@@ -1074,22 +1132,51 @@ export function KinProjectDialog(
           </Field>
         )}
       </div>
-      {editing === null && props.directory !== undefined ? (
+      {editing === null && directory !== undefined ? (
         <div className="flex flex-col gap-1.5">
-          <Label>{KIN_PROJECT_PEOPLE.choose}</Label>
+          <Label>{KIN_PROJECTS.people}</Label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {members.map((who) => {
+              const name = kinWorkName(who, directory.names);
+              return (
+                <Badge key={kinWorkPrincipalKey(who)} variant="outline">
+                  {name}
+                  <button
+                    type="button"
+                    aria-label={KIN_PROJECT_PEOPLE.remove(name)}
+                    disabled={state.saving}
+                    onClick={() => pick(members.filter((one) => !kinWorkSamePrincipal(one, who)))}
+                    className="rounded-sm outline-none ring-ring focus-visible:ring-2 focus-visible:ring-inset"
+                  >
+                    <XIcon aria-hidden className="size-3" />
+                  </button>
+                </Badge>
+              );
+            })}
+            <Popover>
+              <PopoverTrigger
+                render={<Button type="button" size="sm" variant="ghost" disabled={state.saving} />}
+              >
+                <PlusIcon />
+                {KIN_PROJECT_PEOPLE.add}
+              </PopoverTrigger>
+              <PopoverPopup align="start" className="w-80">
+                <div className="flex max-h-80 flex-col overflow-y-auto">
+                  <KinProjectPeoplePicker
+                    people={directory.people}
+                    names={directory.names}
+                    on={[]}
+                    picked={members}
+                    disabled={state.saving}
+                    onChange={pick}
+                  />
+                </div>
+              </PopoverPopup>
+            </Popover>
+          </div>
           <p className="text-xs text-muted-foreground">
             {draft.private ? KIN_PROJECT_PEOPLE.privateDetail : KIN_PROJECT_PEOPLE.detail}
           </p>
-          <div className="max-h-64 overflow-y-auto rounded-md border border-border p-1">
-            <KinProjectPeoplePicker
-              people={props.directory.people}
-              names={props.directory.names}
-              on={[]}
-              picked={members}
-              disabled={state.saving}
-              onChange={pick}
-            />
-          </div>
         </div>
       ) : null}
       <PrivateSwitch
@@ -1220,11 +1307,10 @@ export function KinMilestoneDialog(
         />
       </Field>
       <Field id={ids.due} label="Due">
-        <Input
+        <KinDayField
           id={ids.due}
-          type="date"
-          value={due}
-          onChange={(event) => setDue(event.target.value)}
+          value={due === "" ? null : due}
+          onChange={(day) => setDue(day ?? "")}
         />
       </Field>
     </FormShell>
