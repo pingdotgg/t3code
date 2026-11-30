@@ -269,6 +269,48 @@ describe("usage pricing", () => {
     ).toBeCloseTo(20_000 * 8e-6 + 280_000 * 8e-7 + 1_000 * 3e-5, 12);
   });
 
+  it("prices a request above a range-based tiered_pricing threshold at that range's rates", () => {
+    // Shape of LiteLLM's opencode_go/claude-haiku-5-5 entry.
+    const table = parseRateTable({
+      "opencode_go/claude-haiku-5-5": {
+        input_cost_per_token: 1e-7,
+        output_cost_per_token: 5e-7,
+        tiered_pricing: [
+          {
+            range: [0, 100_000],
+            input_cost_per_token: 1e-7,
+            output_cost_per_token: 5e-7,
+            cache_read_input_token_cost: 1e-8,
+            cache_creation_input_token_cost: 1.25e-7,
+          },
+          {
+            range: [100_000, 1_000_000],
+            input_cost_per_token: 5e-7,
+            output_cost_per_token: 2.5e-6,
+            cache_read_input_token_cost: 5e-8,
+            cache_creation_input_token_cost: 6.25e-7,
+          },
+        ],
+      },
+    });
+    const cost = (uncachedInputTokens: number) =>
+      priceUsage(table, {
+        model: "opencode_go/claude-haiku-5-5",
+        speed: "standard",
+        reportedCostUsd: null,
+        totals: {
+          uncachedInputTokens,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+      }).costUsd;
+
+    expect(cost(100_000)).toBeCloseTo(100_000 * 1e-7, 12);
+    expect(cost(200_000)).toBeCloseTo(200_000 * 5e-7, 12);
+  });
+
   it("bills the long-context tier only above its threshold, filling missing tier fields from base", () => {
     const table = parseRateTable({
       "gpt-6-sol": {
