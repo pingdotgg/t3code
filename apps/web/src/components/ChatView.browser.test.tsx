@@ -284,6 +284,8 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     );
   }
   const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
+  // A bare count would read as the issue number of a single linked issue.
+  await expect.element(groupedBadge).toHaveTextContent("+2");
   await vi.waitFor(() =>
     expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),
   );
