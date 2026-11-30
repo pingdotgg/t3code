@@ -174,7 +174,6 @@ it("yields macOS Command+ArrowUp to a custom sidebar thread shortcut when its wh
     "height: 640px; width: 1400px; display: flex; flex-direction: column; overflow: hidden;";
   await using _app = await render(<AppRoot router={router} />, {
     container,
-    // AppRoot brings its own router.
     router: false,
   });
   await expect.element(page.getByText(`Thread ${first.id}`).first()).toBeVisible();
@@ -205,7 +204,6 @@ it("yields macOS Command+ArrowUp to a custom sidebar thread shortcut when its wh
     expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`),
   );
 
-  // On the first thread, Sidebar does not preventDefault, yet the timeline still yields.
   await expect.element(page.getByText("Answer 15 for thread-a.")).toBeVisible();
   const firstScroller = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   firstScroller.style.height = "360px";

@@ -1515,7 +1515,6 @@ it("jumps to top and bottom on macOS Command+Arrow in the timeline while leaving
     "height: 640px; width: 1280px; display: flex; flex-direction: column; overflow: hidden;";
   await using _app = await render(<AppRoot router={router} />, {
     container,
-    // AppRoot brings its own router.
     router: false,
   });
   await expect.element(page.getByText("Answer 19 for cmd-arrow-chat.")).toBeVisible();
@@ -1529,7 +1528,6 @@ it("jumps to top and bottom on macOS Command+Arrow in the timeline while leaving
   });
   await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(100));
 
-  // Inside the composer, Command+ArrowUp stays in the text editor and does not scroll the timeline.
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("first{Shift>}{Enter}{/Shift}second");
@@ -1537,7 +1535,6 @@ it("jumps to top and bottom on macOS Command+Arrow in the timeline while leaving
   await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
   expect(scroller.scrollTop).toBe(scrollBeforeComposerCmdUp);
 
-  // Inside the timeline, Command+ArrowUp jumps to offset 0 and Command+ArrowDown returns to the end.
   await act(async () => scroller.focus());
   await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
   await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThanOrEqual(1));

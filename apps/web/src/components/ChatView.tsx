@@ -2954,6 +2954,7 @@ export default function ChatView(props: ChatViewProps) {
     isDesktop: isElectron,
   });
   const getShortcutContextStable = useStableCallback(getShortcutContext);
+  const scrollToEndImmediateStable = useStableCallback(() => scrollToEnd(false));
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
     : EMPTY_PROVIDER_SKILLS;
@@ -3798,7 +3799,7 @@ export default function ChatView(props: ChatViewProps) {
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
-                  onScrollToEnd={() => scrollToEnd(false)}
+                  onScrollToEnd={scrollToEndImmediateStable}
                   getShortcutContext={getShortcutContextStable}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}

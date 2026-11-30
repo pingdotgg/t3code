@@ -139,16 +139,8 @@ export function syncHistoryTopJump(
     return state;
   }
 
-  if (state.phase === "loading") {
-    if (historyControls?.loading === true) return state;
-    return { phase: "settling", identity: state.identity };
-  }
-
-  // A serialized history queue can start the real page fetch after settling began.
-  if (historyControls?.loading === true) {
-    return { phase: "loading", identity: state.identity };
-  }
-  return state;
+  const nextPhase = historyControls?.loading === true ? "loading" : "settling";
+  return state.phase === nextPhase ? state : { phase: nextPhase, identity: state.identity };
 }
 
 export function resolveArmedPromiseSettled(
@@ -166,13 +158,8 @@ export function resolveArmedEscapeHatch(
   state: TimelineHistoryTopJumpState,
   snapshot: HistoryTopJumpSnapshot,
 ): TimelineHistoryTopJumpState {
-  if (state.phase !== "armed" || state.awaitsPromise || state.identity !== snapshot.identity) {
-    return state;
-  }
-  if (snapshot.historyControls?.loading === true) {
-    return { phase: "loading", identity: state.identity };
-  }
-  return { phase: "settling", identity: state.identity };
+  if (state.phase === "armed" && state.awaitsPromise) return state;
+  return resolveArmedPromiseSettled(state, snapshot);
 }
 
 export function shouldReleaseFollowForTopJump(input: {

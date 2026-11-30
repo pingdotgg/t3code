@@ -1,12 +1,12 @@
 import { readHtmlRenderContentHeight } from "@t3tools/shared/htmlRender";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { isElectron } from "../../env";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { isPreviewFocused } from "../../lib/previewFocus";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { isTerminalFocused } from "../../lib/terminalFocus";
+import { isMacPlatform } from "../../lib/utils";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { registerCommands } from "../../shortcuts/dispatcher";
@@ -90,8 +90,6 @@ function defaultJumpShortcutContext(target: EventTarget | null): Partial<Shortcu
     previewFocus: isPreviewFocused(),
     editableFocus: isEditableFocused(target),
     modelPickerOpen: isModelPickerOpen(),
-    isWeb: !isElectron,
-    isDesktop: isElectron,
   };
 }
 
@@ -140,62 +138,86 @@ export function attachTimelineViewport(
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
   // Body keys belong to the main timeline; a side chat's hears only its own.
   const handleKeyDown = (event: KeyboardEvent, consumed: boolean) => {
+    const targetInScrollNode = event.target instanceof Node && scrollNode.contains(event.target);
+    const targetIsDocumentBody =
+      event.target === document.body || event.target === document.documentElement;
+    const inSideChatPane = isInSideChatPane(scrollNode);
+
     if (
       jumpOptions?.onCommandJump &&
       event.metaKey &&
-      (event.key === "ArrowUp" || event.key === "ArrowDown")
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.isComposing &&
+      event.keyCode !== 229 &&
+      !consumed &&
+      !event.defaultPrevented &&
+      (targetInScrollNode || (targetIsDocumentBody && !inSideChatPane)) &&
+      isMacPlatform(navigator.platform)
     ) {
-      const targetInScrollNode = event.target instanceof Node && scrollNode.contains(event.target);
-      const targetIsDocumentBody =
-        event.target === document.body || event.target === document.documentElement;
-      const shortcutContext =
-        jumpOptions.getShortcutContext?.(event.target) ?? defaultJumpShortcutContext(event.target);
-      const action = classifyTimelineJumpKeyDown({
-        platform: navigator.platform,
-        key: event.key,
-        metaKey: event.metaKey,
-        ctrlKey: event.ctrlKey,
-        altKey: event.altKey,
-        shiftKey: event.shiftKey,
-        isComposing: event.isComposing,
-        keyCode: event.keyCode,
-        repeat: event.repeat,
-        consumed,
-        defaultPrevented: event.defaultPrevented,
-        targetInScrollNode,
-        targetIsDocumentBody,
-        inSideChatPane: isInSideChatPane(scrollNode),
-        scrollNodeBlockedByAncestor:
-          scrollNode.closest('[inert], [data-chat-column-maximized-away="true"]') !== null,
-        blockedByFloatingLayer: hasExternalFloatingLayer(scrollNode),
-        editableFocused:
-          isEditableFocused(event.target) ||
-          isEditableFocused(document.activeElement) ||
-          eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR),
-        terminalFocused: isTerminalFocused(),
-        previewFocused: isPreviewFocused(),
-        commandPaletteOpen: isCommandPaletteOpen(),
-        modelPickerOpen: isModelPickerOpen(),
-        fullscreenAppOpen:
-          Boolean(jumpOptions.isFullscreenAppOpen?.()) ||
-          document.querySelector("[data-mcp-app-fullscreen]") !== null,
-        innerScrollerConsumes:
-          targetInScrollNode &&
-          !isTimelineScrollTarget(event.target, scrollNode, event.key === "ArrowUp" ? -1 : 1),
-        customShortcutMatched:
-          resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
-            platform: navigator.platform,
-            context: shortcutContext,
-          }) !== null,
-      });
-      if (action === "prevent-only") {
-        event.preventDefault();
-        return;
-      }
-      if (action === "up" || action === "down") {
-        event.preventDefault();
-        jumpOptions.onCommandJump(action);
-        return;
+      const editableFocused =
+        isEditableFocused(event.target) ||
+        isEditableFocused(document.activeElement) ||
+        eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR);
+      const terminalFocused = isTerminalFocused();
+      const previewFocused = isPreviewFocused();
+      const commandPaletteOpen = isCommandPaletteOpen();
+      const modelPickerOpen = isModelPickerOpen();
+      if (
+        !editableFocused &&
+        !terminalFocused &&
+        !previewFocused &&
+        !commandPaletteOpen &&
+        !modelPickerOpen &&
+        !jumpOptions.isFullscreenAppOpen?.()
+      ) {
+        const shortcutContext =
+          jumpOptions.getShortcutContext?.(event.target) ??
+          defaultJumpShortcutContext(event.target);
+        const action = classifyTimelineJumpKeyDown({
+          platform: navigator.platform,
+          key: event.key,
+          metaKey: event.metaKey,
+          ctrlKey: event.ctrlKey,
+          altKey: event.altKey,
+          shiftKey: event.shiftKey,
+          isComposing: event.isComposing,
+          keyCode: event.keyCode,
+          repeat: event.repeat,
+          consumed,
+          defaultPrevented: event.defaultPrevented,
+          targetInScrollNode,
+          targetIsDocumentBody,
+          inSideChatPane,
+          scrollNodeBlockedByAncestor:
+            scrollNode.closest('[inert], [data-chat-column-maximized-away="true"]') !== null,
+          blockedByFloatingLayer: hasExternalFloatingLayer(scrollNode),
+          editableFocused,
+          terminalFocused,
+          previewFocused,
+          commandPaletteOpen,
+          modelPickerOpen,
+          fullscreenAppOpen: document.querySelector("[data-mcp-app-fullscreen]") !== null,
+          innerScrollerConsumes:
+            targetInScrollNode &&
+            !isTimelineScrollTarget(event.target, scrollNode, event.key === "ArrowUp" ? -1 : 1),
+          customShortcutMatched:
+            resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
+              platform: navigator.platform,
+              context: shortcutContext,
+            }) !== null,
+        });
+        if (action === "prevent-only") {
+          event.preventDefault();
+          return;
+        }
+        if (action === "up" || action === "down") {
+          event.preventDefault();
+          jumpOptions.onCommandJump(action);
+          return;
+        }
       }
     }
 
@@ -204,9 +226,7 @@ export function attachTimelineViewport(
       direction === null ||
       consumed ||
       !(event.target instanceof Node) ||
-      (!scrollNode.contains(event.target) &&
-        ((event.target !== document.body && event.target !== document.documentElement) ||
-          isInSideChatPane(scrollNode))) ||
+      (!targetInScrollNode && (!targetIsDocumentBody || inSideChatPane)) ||
       event.isComposing ||
       event.altKey ||
       event.ctrlKey ||
@@ -214,7 +234,7 @@ export function attachTimelineViewport(
       event.shiftKey ||
       eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
       document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
-      (scrollNode.contains(event.target) &&
+      (targetInScrollNode &&
         !isTimelineScrollTarget(event.target, scrollNode, direction === "up" ? -1 : 1))
     ) {
       return;

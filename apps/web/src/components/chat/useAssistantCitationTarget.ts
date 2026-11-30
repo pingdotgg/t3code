@@ -19,7 +19,6 @@ interface CitationNavigation {
   readonly activate: () => void;
   /** Stops this activation for good once another one (or none) replaces it. */
   readonly retire: () => void;
-  /** Cancels a pending scroll without forcing follow release when the caller handles follow. */
   readonly dismissPending: (options: { readonly releaseFollow: boolean }) => void;
   /** Listens for user navigation that stops this activation's pending scroll. */
   readonly attachDismissal: (viewport: HTMLElement | null) => () => void;

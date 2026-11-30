@@ -1344,35 +1344,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       viewport.scrollNode.focus({ preventScroll: true });
     }
 
-    if (canTriggerHistoryLoadEarlier(historyControls)) {
-      dismissPendingCitation({ releaseFollow: true });
-      dismissActiveFindMatch();
-      runWithBooleanRef(selfNavigatingRef, () => viewport.navigate({ releasesFollow: true }));
-      list.cancelScroll();
-      const result = historyControls?.onLoadEarlier();
-      const awaitsPromise =
-        result !== undefined &&
-        result !== null &&
-        typeof (result as PromiseLike<unknown>).then === "function";
-      setHistoryTopJumpState(
-        armHistoryTopJump({
-          identity: listIdentityKey,
-          initialFirstRowId: firstRowId,
-          initialError: historyControls?.error ?? null,
-          awaitsPromise,
-        }),
-      );
-      if (awaitsPromise) {
-        void Promise.resolve(result).finally(() => {
-          setHistoryTopJumpState((current) =>
-            resolveArmedPromiseSettled(current, readLatestTopJumpSnapshot()),
-          );
-        });
-      }
-      return;
-    }
-
+    const loadsEarlier = canTriggerHistoryLoadEarlier(historyControls);
     if (
+      !loadsEarlier &&
       !shouldReleaseFollowForTopJump({
         hasMoreHistory: false,
         scrollTop: viewport.scrollNode.scrollTop,
@@ -1383,11 +1357,37 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ) {
       return;
     }
+
     dismissPendingCitation({ releaseFollow: true });
     dismissActiveFindMatch();
     runWithBooleanRef(selfNavigatingRef, () => viewport.navigate({ releasesFollow: true }));
     list.cancelScroll();
-    setHistoryTopJumpState({ phase: "settling", identity: listIdentityKey });
+
+    if (!loadsEarlier) {
+      setHistoryTopJumpState({ phase: "settling", identity: listIdentityKey });
+      return;
+    }
+
+    const result = historyControls?.onLoadEarlier();
+    const awaitsPromise =
+      result !== undefined &&
+      result !== null &&
+      typeof (result as PromiseLike<unknown>).then === "function";
+    setHistoryTopJumpState(
+      armHistoryTopJump({
+        identity: listIdentityKey,
+        initialFirstRowId: firstRowId,
+        initialError: historyControls?.error ?? null,
+        awaitsPromise,
+      }),
+    );
+    if (awaitsPromise) {
+      void Promise.resolve(result).finally(() => {
+        setHistoryTopJumpState((current) =>
+          resolveArmedPromiseSettled(current, readLatestTopJumpSnapshot()),
+        );
+      });
+    }
   });
 
   const listHeader = (
@@ -1686,18 +1686,9 @@ function TimelineHistoryControl(
   const gt = useGT();
   const messages = useMessages();
   const focusedRef = useRef(false);
-  // Disabling or unmounting a focused button drops focus to body, which would misroute side-chat keys.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores focus onto the timeline scroller when the history button disables or unmounts
   useLayoutEffect(() => {
-    if (
-      (props.loading || !props.hasMoreHistory) &&
-      focusedRef.current &&
-      (document.activeElement === document.body || document.activeElement === null)
-    ) {
-      props.scrollNode?.focus({ preventScroll: true });
-      focusedRef.current = false;
-    }
-    return () => {
+    const restoreFocusIfDropped = () => {
       if (
         focusedRef.current &&
         (document.activeElement === document.body || document.activeElement === null)
@@ -1706,6 +1697,10 @@ function TimelineHistoryControl(
         focusedRef.current = false;
       }
     };
+    if (props.loading || !props.hasMoreHistory) {
+      restoreFocusIfDropped();
+    }
+    return restoreFocusIfDropped;
   }, [props.hasMoreHistory, props.loading, props.scrollNode]);
 
   if (!props.hasMoreHistory && props.error === null) {

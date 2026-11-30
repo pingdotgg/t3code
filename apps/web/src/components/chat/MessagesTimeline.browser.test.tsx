@@ -3564,7 +3564,6 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
     await expect.element(screen.getByText("Loading earlier turns…")).toBeVisible();
     await vi.waitFor(() => expect(scrollNode.scrollTop).toBeLessThanOrEqual(1));
 
-    // Additional Command+ArrowUp while loading is ignored.
     await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
     expect(loadCalls).toEqual([1]);
 
@@ -3575,7 +3574,6 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
       expect(container.textContent).toContain("Turn 11");
     });
 
-    // Second Command+ArrowUp loads the final page (historyControls -> undefined) and settles at 0.
     await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
     await vi.waitFor(() => expect(loadCalls).toEqual([1, 2]));
     await act(async () => resolveLoad?.());
@@ -3630,7 +3628,6 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
       expect(scrollNode.scrollHeight).toBeGreaterThan(scrollNode.clientHeight),
     );
 
-    // Manual click on "Load earlier turns" keeps MVCP anchor rather than jumping to offset 0.
     await act(async () => {
       scrollNode.scrollTop = 0;
     });
@@ -3638,7 +3635,6 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
     await vi.waitFor(() => expect(loadCount).toBe(1));
     await vi.waitFor(() => expect(scrollNode.scrollTop).toBeGreaterThan(50));
 
-    // Command+ArrowUp error stays at 0 with error status, and next Command+ArrowUp retries.
     mode = "error";
     await act(async () => scrollNode.focus());
     await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
@@ -3653,7 +3649,6 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
       expect(container.textContent).toContain("Turn 1");
     });
 
-    // Standalone Command+ArrowDown without onScrollToEnd falls back to scrolling to bottom.
     await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
     await vi.waitFor(() =>
       expect(
@@ -3752,23 +3747,20 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
     await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
     expect(navigations).toEqual([]);
 
-    const input = document.createElement("input");
-    shortScreen.container.append(input);
-    await act(async () => input.focus());
     await using editableScreen = await renderTimeline(makeMessages(1, 10), {
       historyControls: { hasMoreHistory: true, loading: false, error: null, onLoadEarlier },
     });
+    const editableScrollNode = editableScreen.container.querySelector<HTMLElement>(
+      ".messages-timeline-scroll",
+    )!;
     const editableInput = document.createElement("input");
-    editableScreen.container.append(editableInput);
+    editableScrollNode.append(editableInput);
     await act(async () => editableInput.focus());
     await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
     expect(onLoadEarlier).not.toHaveBeenCalled();
 
     platformSpy.mockReturnValue("Linux x86_64");
-    const linuxScrollNode = editableScreen.container.querySelector<HTMLElement>(
-      ".messages-timeline-scroll",
-    )!;
-    await act(async () => linuxScrollNode.focus());
+    await act(async () => editableScrollNode.focus());
     await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
     expect(onLoadEarlier).not.toHaveBeenCalled();
   });
