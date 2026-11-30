@@ -13,7 +13,7 @@ describe("kinRecommendationProblem", () => {
     [
       "gone when the row isn't there",
       new KinChatError({ reason: "not_found", message: "No such suggestion here." }),
-      "That suggestion isn't there any more.",
+      "That recommendation isn't there any more.",
     ],
     [
       "the connection when no answer came",
