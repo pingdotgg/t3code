@@ -1343,6 +1343,42 @@ it.effect("project health moves on read as entries go late or wait, with no turn
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a project page past 50 waiting tasks still counts every one its reader sees", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const project = yield* Clients.createProject([owner], {
+      orgId,
+      name: "Invented harbour rollout",
+      members: [mate],
+      clientRequestId: "rollout",
+    });
+    // Fifty-three waiting, two of them private to the owner.
+    for (let n = 0; n < 53; n += 1) {
+      const row = yield* OwnerWork.create([owner], {
+        orgId,
+        project: project.key,
+        title: `Invented waiting step ${n}`,
+        clientRequestId: `waiting-${n}`,
+      });
+      yield* OwnerWork.update([owner], {
+        orgId,
+        key: row.key,
+        rev: row.rev,
+        state: "waiting",
+        waitingOn: owner,
+        ...(n >= 51 ? { sensitive: true } : {}),
+      });
+    }
+    const owners = yield* Clients.project([owner], { orgId, key: project.key });
+    const mates = yield* Clients.project([mate], { orgId, key: project.key });
+    // The list stops at 50; its count, read under the same rule, says how many wait in all.
+    assert.lengthOf(owners.blocked, 50);
+    assert.strictEqual(owners.counts.waiting, 53);
+    assert.lengthOf(mates.blocked, 50);
+    assert.strictEqual(mates.counts.waiting, 51);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("project task rows keep their amounts only for readers with Money", () =>
   Effect.gen(function* () {
     yield* seed;

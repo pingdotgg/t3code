@@ -829,10 +829,13 @@ export function KinPlaceView({
       );
     return (
       <KinWorkTaskList
-        // Opened from a client or a person, the list starts over narrowed to them.
-        key={
-          narrowed.party?.key ?? (narrowed.owner === null ? "all" : JSON.stringify(narrowed.owner))
-        }
+        // Opened from a client, a project or a person, the list starts over narrowed to them.
+        key={JSON.stringify([
+          narrowed.party?.key ?? null,
+          narrowed.project?.key ?? null,
+          narrowed.owner,
+          narrowed.view,
+        ])}
         {...props}
         live={state.live}
         stale={state.stale}
@@ -958,6 +961,10 @@ export function KinPlaceView({
         onOpenProject={fromRecord.project}
         onOpenDoc={fromRecord.doc}
         onSeeAllDocs={seeAllDocs}
+        onSeeWaiting={(project) => {
+          setNarrowed({ ...KIN_WORK_DEFAULT_FILTER, project, view: "waiting" });
+          onGo("tasks", null, false);
+        }}
         onAddTask={addTask}
         onOpenList={fromRecord.list}
       />

@@ -195,6 +195,7 @@ function KinHomeTabs(props: {
           place={{ place: id, projects: false }}
           party={id === "tasks" || id === "docs" ? (held[id]?.party ?? null) : null}
           project={id === "tasks" || id === "docs" ? (held[id]?.project ?? null) : null}
+          view={id === "tasks" ? held.tasks?.view : undefined}
         />
       );
     }

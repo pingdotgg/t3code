@@ -9,6 +9,7 @@ import {
   kinWorkOffline,
   kinWorkOnlyOwner,
   type KinWorkRef,
+  type KinWorkViewId,
 } from "@t3tools/client-runtime/kin/kinWork";
 import { KIN_CLIENTS_OLDER_HOST } from "@t3tools/client-runtime/kin/kinWorkClients";
 import {
@@ -52,7 +53,7 @@ import {
   type KinWorkTarget,
 } from "./state/useKinWork";
 import { useKinClientCounts, useKinDocsRecent } from "./state/useKinWorkHome";
-import { kinWorkRefParam, type KinWorkParams } from "./state/kinWorkParams";
+import { kinWorkRefParam, kinWorkViewParam, type KinWorkParams } from "./state/kinWorkParams";
 import { useKinSectionNamed, useKinSectionOn, useKinShell } from "./state/useKinShell";
 import {
   kinSectionNamed,
@@ -239,6 +240,7 @@ export function KinWorkScreen({ route }: StaticScreenProps<KinWorkParams>) {
       party={kinWorkRefParam(route.params.party, route.params.partyName)}
       project={kinWorkRefParam(route.params.project, route.params.projectName)}
       person={Option.getOrNull(decodePerson(route.params.person))}
+      view={kinWorkViewParam(route.params.view)}
     />
   );
 }
@@ -275,6 +277,8 @@ export function KinPlace(
     readonly project: KinWorkRef | null;
     /** Narrows Tasks to what this person holds. */
     readonly person?: KinPersonId | null;
+    /** Tasks' view to start on. */
+    readonly view?: KinWorkViewId | undefined;
   },
 ) {
   const target = { environmentId: props.environmentId, orgId: props.orgId };
@@ -336,6 +340,7 @@ export function KinPlace(
           party: props.party,
           project: props.project,
           ...(props.person == null ? {} : { owner: { _tag: "person", personId: props.person } }),
+          ...(props.view === undefined ? {} : { view: props.view }),
           groupBy: "me",
         }}
       />

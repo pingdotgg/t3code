@@ -302,6 +302,7 @@ export const KIN_PROJECTS = {
   add: "New project",
   loadFailed: "Couldn't load your projects",
   blocked: "Blocked",
+  allWaiting: (total: number) => `All ${total} waiting`,
   nextDue: "Next due",
   pullRequests: "Open pull requests",
   changed: "This week",
@@ -1394,6 +1395,8 @@ export interface KinProjectPageView {
     /** "Waiting on Mira for 9 days". */
     readonly line: string;
   }>;
+  /** Past the first few, how many wait in all: the row that opens them in Tasks. */
+  readonly blockedMore: string | null;
   readonly nextDue: KinWorkRowView | null;
   readonly pullRequests: ReadonlyArray<{
     readonly key: string;
@@ -1511,6 +1514,9 @@ function kinMilestoneView(
   };
 }
 
+/** How many waiting tasks a project page lists before one row opens the rest in Tasks. */
+const PROJECT_BLOCKED_SHOWN = 5;
+
 export function kinProjectPageView(
   page: KinProjectPage,
   names: KinWorkNames,
@@ -1595,7 +1601,7 @@ export function kinProjectPageView(
     ]
       .filter((part) => part !== null)
       .join(" · "),
-    blocked: page.blocked.map((row) => ({
+    blocked: page.blocked.slice(0, PROJECT_BLOCKED_SHOWN).map((row) => ({
       key: row.record.key,
       title: row.record.title,
       line: [
@@ -1605,6 +1611,11 @@ export function kinProjectPageView(
         waited(row.since, now),
       ].join(" "),
     })),
+    // The host's count of what waits is of the same tasks its list is cut from.
+    blockedMore:
+      Math.max(counts.waiting, page.blocked.length) > PROJECT_BLOCKED_SHOWN
+        ? KIN_PROJECTS.allWaiting(Math.max(counts.waiting, page.blocked.length))
+        : null,
     nextDue:
       page.nextDue === null
         ? null

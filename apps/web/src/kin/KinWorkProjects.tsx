@@ -11,6 +11,7 @@ import {
   kinWorkDraftFor,
   type KinWorkDraft,
   type KinWorkNames,
+  type KinWorkRef,
 } from "@t3tools/client-runtime/kin/kinWork";
 import { kinFeedViewer } from "@t3tools/client-runtime/kin/kinChatFeed";
 import {
@@ -114,6 +115,8 @@ type PageProps = KinWorkTarget & {
   readonly onOpenDoc: (key: KinRecordKey) => void;
   /** Opens Docs narrowed to this project. */
   readonly onSeeAllDocs: (under: KinDocsUnderOf) => void;
+  /** Opens Tasks narrowed to this project's waiting ones. */
+  readonly onSeeWaiting: (project: KinWorkRef) => void;
   /** Opens the new-task form already in this project; null where tasks can't be added. */
   readonly onAddTask:
     | ((draft: KinWorkDraft) => void)
@@ -467,6 +470,13 @@ function ProjectPage(
               </li>
             ))}
           </ul>
+          {view.blockedMore === null ? null : (
+            <div>
+              <Button size="xs" variant="ghost" onClick={() => props.onSeeWaiting(view.ref)}>
+                {view.blockedMore}
+              </Button>
+            </div>
+          )}
         </KinWorkSection>
       )}
       {view.money.length === 0 ? null : (

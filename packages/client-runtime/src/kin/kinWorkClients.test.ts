@@ -920,6 +920,19 @@ describe("kinProjectPageView", () => {
     ).toEqual(["Nothing is late."]);
   });
 
+  it("shows the five longest waiting, and past them how many there are in all", () => {
+    const rows = Array.from({ length: 50 }, (_, n) => ({
+      record: { ...waiting, key: `W-${n + 1}` },
+      on: null,
+      since: "2026-11-17T09:00:00.000Z",
+    }));
+    const capped = { ...page(rows), counts: { ...page(rows).counts, waiting: 52 } };
+    const view = kinProjectPageView(capped, names, now);
+    expect(view.blocked.map((row) => row.key)).toEqual(["W-1", "W-2", "W-3", "W-4", "W-5"]);
+    expect(view.blockedMore).toBe("All 52 waiting");
+    expect(kinProjectPageView(page(rows.slice(0, 5)), names, now).blockedMore).toBeNull();
+  });
+
   it("leaves the money and overdue invoices off the page with Invoices and quotes off", () => {
     const base = page([]);
     const billed: KinProjectPage = {
