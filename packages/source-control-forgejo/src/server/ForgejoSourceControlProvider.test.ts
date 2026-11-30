@@ -1935,21 +1935,21 @@ it.effect("fails a gt request that exits non-zero after a 2xx status or stops at
   ),
 );
 
-const reviewSshContext = (baseUrl: string) => ({
+const sshRemoteContext = (baseUrl: string) => ({
   provider: { kind: SourceControlProviderKind.make("forgejo"), name: "Forgejo", baseUrl },
   remoteName: "origin",
   remoteUrl: "ssh://git@forge-ssh:2222/acme/project.git",
 });
 
-const reviewAccount = (host: string, user = "review-fixture", active = true) => ({
+const forgejoAccount = (host: string, user = "fixture", active = true) => ({
   host,
   user,
   active,
 });
 
-function reviewResolver<E, R>(
+function withResolver<E, R>(
   options: {
-    readonly accounts?: ReadonlyArray<ReturnType<typeof reviewAccount>>;
+    readonly accounts?: ReadonlyArray<ReturnType<typeof forgejoAccount>>;
     readonly keys?: string;
     readonly requests?: string[];
     readonly commands?: string[];
@@ -2013,12 +2013,12 @@ function reviewResolver<E, R>(
 it.effect("does not authorize fj plaintext with a bound caller reference", () => {
   const requests: string[] = [];
   const base = "http://new.test:3000";
-  return reviewResolver({ requests }, (cli) =>
+  return withResolver({ requests }, (cli) =>
     Effect.gen(function* () {
       const outcome = yield* cli
         .api({
           cwd: "/repo",
-          context: reviewSshContext(base),
+          context: sshRemoteContext(base),
           webBaseUrl: base,
           reference: `${base}/acme/project/pulls/42`,
           path: "user",
@@ -2028,7 +2028,7 @@ it.effect("does not authorize fj plaintext with a bound caller reference", () =>
       assert.equal(outcome._tag, "Failure");
       yield* cli.api({
         cwd: "/repo",
-        context: { ...reviewSshContext(base), remoteUrl: `${base}/acme/project.git` },
+        context: { ...sshRemoteContext(base), remoteUrl: `${base}/acme/project.git` },
         webBaseUrl: base,
         reference: `${base}/acme/project/pulls/42`,
         path: "user",
@@ -2043,13 +2043,13 @@ it.effect("selects a canonical link outside the cached Forgejo mount", () => {
   const cached = `${base}/forgejo`;
   const other = `${base}/other`;
   const accounts = [
-    reviewAccount(cached),
-    reviewAccount(other, "other"),
-    reviewAccount(base, "root"),
+    forgejoAccount(cached),
+    forgejoAccount(other, "other"),
+    forgejoAccount(base, "root"),
   ];
-  return reviewResolver({ accounts }, (cli) =>
+  return withResolver({ accounts }, (cli) =>
     Effect.gen(function* () {
-      const context = reviewSshContext(cached);
+      const context = sshRemoteContext(cached);
       const bound = {
         ...context,
         provider: { ...context.provider, [ForgejoCli.gtHttpOrigin]: true },
@@ -2077,7 +2077,7 @@ it.effect("selects a canonical link outside the cached Forgejo mount", () => {
 it.effect("keeps route-like segments in a Forgejo mount", () => {
   const mount = "https://new.test:3000/nested/service/forge/pulls/123";
   const repository = `${mount}/acme/project`;
-  return reviewResolver({ accounts: [reviewAccount(mount)] }, (cli) =>
+  return withResolver({ accounts: [forgejoAccount(mount)] }, (cli) =>
     Effect.gen(function* () {
       for (const target of [{ repository }, { reference: `${repository}/pulls/42/files` }]) {
         const resolved = yield* cli.resolveRepository({ cwd: "/repo", ...target });
@@ -2089,8 +2089,8 @@ it.effect("keeps route-like segments in a Forgejo mount", () => {
 });
 
 it.effect("does not resolve a canonical root URL through a similarly named mount", () =>
-  reviewResolver(
-    { accounts: [reviewAccount("https://new.test:3000/acme")], keys: '{"hosts":{}}' },
+  withResolver(
+    { accounts: [forgejoAccount("https://new.test:3000/acme")], keys: '{"hosts":{}}' },
     (cli) =>
       Effect.gen(function* () {
         const failure = yield* cli
@@ -2107,9 +2107,9 @@ it.effect("does not resolve a canonical root URL through a similarly named mount
 it.effect("excludes an ineligible fj scheme from the ambiguity check", () => {
   const base = "http://new.test:3000";
   const https = "https://new.test:3000";
-  return reviewResolver({ accounts: [reviewAccount(https)] }, (cli) =>
+  return withResolver({ accounts: [forgejoAccount(https)] }, (cli) =>
     Effect.gen(function* () {
-      const context = reviewSshContext(base);
+      const context = sshRemoteContext(base);
       const resolved = yield* cli.resolveRepository({
         cwd: "/repo",
         context: { ...context, remoteUrl: `${base}/acme/project.git` },
@@ -2123,13 +2123,13 @@ it.effect("excludes an ineligible fj scheme from the ambiguity check", () => {
 
 it.effect("ignores ineligible plaintext accounts when deciding whether to switch CLIs", () => {
   const https = "https://new.test:3000";
-  return reviewResolver(
-    { accounts: [reviewAccount("http://old.test"), reviewAccount(https)] },
+  return withResolver(
+    { accounts: [forgejoAccount("http://old.test"), forgejoAccount(https)] },
     (cli) =>
       Effect.gen(function* () {
         const resolved = yield* cli.resolveRepository({
           cwd: "/repo",
-          context: reviewSshContext("https://old.test"),
+          context: sshRemoteContext("https://old.test"),
         });
         assert.equal(resolved.command, "fj");
         assert.equal(resolved.baseUrl, https);
@@ -2139,10 +2139,10 @@ it.effect("ignores ineligible plaintext accounts when deciding whether to switch
 
 it.effect("does not use a default gt server for a bound repository without a host", () => {
   const commands: string[] = [];
-  return reviewResolver(
+  return withResolver(
     {
       commands,
-      accounts: [reviewAccount("https://other.test")],
+      accounts: [forgejoAccount("https://other.test")],
       keys: '{"hosts":{}}',
     },
     (cli) =>
@@ -2162,8 +2162,8 @@ it.effect("does not use a default gt server for a bound repository without a hos
 
 it.effect("can discover an SSH repository with gt when fj storage is malformed", () => {
   const https = "https://new.test:3000";
-  const accounts = [reviewAccount(https)];
-  return reviewResolver({ accounts, keys: "not JSON" }, (cli) =>
+  const accounts = [forgejoAccount(https)];
+  return withResolver({ accounts, keys: "not JSON" }, (cli) =>
     Effect.gen(function* () {
       const discovery = yield* ForgejoSourceControlProvider.makeDiscovery.pipe(
         Effect.provideService(ForgejoCli.ForgejoCli, cli),
@@ -2171,17 +2171,17 @@ it.effect("can discover an SSH repository with gt when fj storage is malformed",
       if (discovery.type !== "managed-cli") throw new Error("Expected managed CLI discovery");
       const result = yield* discovery.refineUnknownRemote({
         cwd: "/repo",
-        context: reviewSshContext(https),
+        context: sshRemoteContext(https),
       });
       assert.equal(result?.baseUrl, https);
-      accounts.push(reviewAccount(https, "also-active"));
+      accounts.push(forgejoAccount(https, "also-active"));
       const ambiguous = yield* cli
-        .resolveRepository({ cwd: "/repo", context: reviewSshContext(https) })
+        .resolveRepository({ cwd: "/repo", context: sshRemoteContext(https) })
         .pipe(Effect.flip);
       assert.equal(ambiguous.reason, "authentication");
       accounts.length = 0;
       const missing = yield* cli
-        .resolveRepository({ cwd: "/repo", context: reviewSshContext(https) })
+        .resolveRepository({ cwd: "/repo", context: sshRemoteContext(https) })
         .pipe(Effect.flip);
       assert.include(missing.detail, "fj authentication storage is invalid");
     }),
