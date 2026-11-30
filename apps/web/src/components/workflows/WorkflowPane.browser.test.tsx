@@ -9,7 +9,34 @@ const environmentId = EnvironmentId.make("laptop");
 const state = vi.hoisted(() => ({
   linked: [] as ReadonlyArray<string>,
   openThreadPage: null as unknown as (...input: ReadonlyArray<unknown>) => void,
+  detail: null as {
+    readonly data: null;
+    readonly error: string | null;
+    readonly isPending: boolean;
+  } | null,
 }));
+
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      workflowRun: ((target: { readonly input: { readonly runId: string } }) =>
+        target.input) as never,
+    },
+  };
+});
+vi.mock(import("../../state/query"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useEnvironmentQuery: ((atom: never) =>
+      state.detail === null || atom === null
+        ? actual.useEnvironmentQuery(atom)
+        : { ...state.detail, refresh: vi.fn() }) as never,
+  };
+});
 
 vi.mock(import("../../state/peerLinks"), async (original) => ({
   ...(await original()),
@@ -43,6 +70,41 @@ const pane = (env: string | undefined, electron = false) => (
 );
 
 describe("WorkflowPane", () => {
+  const referencePane = () => (
+    <WorkflowPane
+      environmentId={environmentId}
+      runId="missing-run"
+      state={{ pane: [{ kind: "issue", key: "demo" }] }}
+      onChange={vi.fn()}
+    />
+  );
+
+  it("says why a reference cannot show when the run fails to load", async () => {
+    state.detail = { data: null, error: "Workflow run not found.", isPending: false };
+    try {
+      await using screen = await render(referencePane());
+
+      const status = screen.getByRole("tabpanel").getByRole("status");
+      await expect.element(status).toHaveTextContent("Workflow run not found.");
+      await expect.element(status).not.toHaveTextContent("Loading…");
+    } finally {
+      state.detail = null;
+    }
+  });
+
+  it("says Loading only while the run is still being read", async () => {
+    state.detail = { data: null, error: null, isPending: true };
+    try {
+      await using screen = await render(referencePane());
+
+      await expect
+        .element(screen.getByRole("tabpanel").getByRole("status"))
+        .toHaveTextContent("Loading…");
+    } finally {
+      state.detail = null;
+    }
+  });
+
   it("opens a thread on a linked environment through the run's environment", async () => {
     state.linked = ["build-box"];
     state.openThreadPage = vi.fn();
