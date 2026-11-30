@@ -92,7 +92,13 @@ function LinkedIssueRow({
       })
     : undefined;
   const assignees = firstAssignee ? (
-    <span role="img" aria-label={assigneeLabel} className="flex shrink-0 items-center gap-1">
+    <SharedTooltipTrigger
+      render={
+        <span role="img" aria-label={assigneeLabel} className="flex shrink-0 items-center gap-1" />
+      }
+      label={assigneeLabel}
+      disabled={mountScope === "sidebar-tooltip"}
+    >
       <span className="flex items-center -space-x-1">
         {assignedActors.slice(0, 3).map((assignee) => (
           <PullRequestActorAvatar
@@ -103,7 +109,7 @@ function LinkedIssueRow({
         ))}
       </span>
       {assignedActors.length > 3 ? <span aria-hidden>+{assignedActors.length - 3}</span> : null}
-    </span>
+    </SharedTooltipTrigger>
   ) : null;
   const status =
     assignees || comments ? (
