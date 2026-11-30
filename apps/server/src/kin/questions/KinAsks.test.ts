@@ -85,7 +85,7 @@ it.effect(
   "the ask tool directs the card, closes only its own ask and retries without opening it again",
   () =>
     Effect.gen(function* () {
-      const { chat, sql, direct } = yield* seed();
+      const { chat, sql, direct, queue } = yield* seed();
       const lead = yield* askTurn("Move a shipment?", direct.chatId, rhea);
       const call = (input: Parameters<typeof askQuestion>[2]) =>
         inAskTurn(lead, "kin_ask", input, (turn, chatId) => askQuestion(turn, chatId, input));
@@ -164,13 +164,18 @@ it.effect(
         .pipe(Effect.flip);
       assert.strictEqual(noValues.message, "Fill in the fields, or reply in this chat.");
       const close = { close: fill.askId, answer: "Juniper morning" };
-      assert.strictEqual((yield* call(close).pipe(Effect.result))._tag, "Failure");
-      yield* chat.send(rhea, {
-        chatId: direct.chatId,
-        body: close.answer,
-        clientMessageId: "answer-in-words",
-      });
-      assert.strictEqual((yield* call(close)).askId, fill.askId);
+      // Her words answer it in a turn of hers, never in this one that read outside text.
+      assert.strictEqual(
+        (yield* call(close).pipe(Effect.flip)).message,
+        "This turn read outside text, so it can't take an answer from words: leave the card for them to tap.",
+      );
+      assert.isNull((yield* chat.readAsk([rhea], fill.askId)).widget.closedAt);
+      yield* queue.finish({ orgId, wakeupId: lead.wakeupId, status: "completed" });
+      const herTurn = yield* askTurn(close.answer, direct.chatId, rhea);
+      const closed = yield* inAskTurn(herTurn, "kin_ask", close, (turn, chatId) =>
+        askQuestion(turn, chatId, close),
+      );
+      assert.strictEqual(closed.askId, fill.askId);
     }).pipe(Effect.provide(layer)),
 );
 

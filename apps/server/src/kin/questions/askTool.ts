@@ -204,7 +204,12 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
   answer: string | undefined,
 ) {
   const service = yield* KinAsks;
-  const confined = (yield* outsideStamp(lead)) !== undefined || (yield* privateTo(lead)) !== null;
+  const outside = (yield* outsideStamp(lead)) !== undefined;
+  if (outside && answer !== undefined)
+    return yield* denied(
+      "This turn read outside text, so it can't take an answer from words: leave the card for them to tap.",
+    );
+  const confined = outside || (yield* privateTo(lead)) !== null;
   const select = (by: "id" | "about" | "text") =>
     service.findOwn({ ...lead, by, value: selector, inChat: confined ? chatId : undefined });
   const byId = yield* select("id");

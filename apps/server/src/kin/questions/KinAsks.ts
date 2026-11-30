@@ -735,13 +735,16 @@ const make = Effect.gen(function* () {
     if (input.via === "words") {
       if (row.protected === 1 || row.agentId !== input.agentId || sealed !== undefined)
         return yield* notAllowed;
-      const proof = yield* sql`SELECT 1 FROM kin_messages m JOIN kin_messages anchor
+      // Their one message for it: their reply to this card, else their latest; never a reply elsewhere.
+      const [theirs] = yield* sql<{ body: string }>`SELECT m.body FROM kin_messages m
+        JOIN kin_messages anchor
         ON anchor.org_id = m.org_id AND anchor.message_id = ${widget.messageId}
         WHERE m.org_id = ${row.orgId} AND m.chat_id = ${row.chatId}
           AND m.author_kind = 'human' AND m.author_person_id = ${input.personId}
           AND m.kind = 'text' AND m.status = 'posted' AND m.origin_json IS NULL
-          AND m.seq > anchor.seq AND m.body = ${input.words.trim()} LIMIT 1`;
-      if (proof.length === 0) return yield* notAllowed;
+          AND m.seq > anchor.seq AND (m.reply_to IS NULL OR m.reply_to = anchor.message_id)
+        ORDER BY m.reply_to IS NOT NULL DESC, m.seq DESC LIMIT 1`;
+      if (theirs?.body.trim() !== input.words.trim()) return yield* notAllowed;
     } else if (
       Object.keys(input.values ?? {}).some(
         (key) => !blocks.ask.some((one) => one.type === "value" && "id" in one && one.id === key),

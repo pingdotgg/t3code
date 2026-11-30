@@ -4884,6 +4884,78 @@ it.effect(
     ),
 );
 
+// An answer taken from words is one message of theirs: a reply to this card first, else their
+// latest; a reply to another card never; and never in a turn that read outside text.
+it.effect(
+  "an answer in words is one message of theirs, and never from a turn that read outside text",
+  () =>
+    Effect.andThen(
+      TestClock.setTime(IST_MON_1130),
+      Effect.gen(function* () {
+        const team = yield* askingTeam;
+        const { sql, chats, chatOf, chiefChat, askFor, wakeOn } = team;
+        const rhea = yield* wakeOn("chief", "rhea", chatOf("chief"), "Ask Dev about the shoot.");
+        const shoot = yield* askFor("chief", rhea, { to: "Dev" });
+        const van = yield* askFor("chief", rhea, { to: "Dev", intent: "van" });
+        const devChat = yield* chiefChat("dev");
+        const cardMessage = (questionId: string) =>
+          Effect.gen(function* () {
+            return (yield* team.widgetOf((yield* team.cardOf(questionId)).widgetId!)).messageId;
+          });
+        /** Dev's message, queued for his next turn. */
+        const say = Effect.fn("test.say")(function* (body: string, replyTo?: KinMessageId) {
+          const sent = yield* chats.send(team.person("dev"), {
+            chatId: devChat,
+            body,
+            clientMessageId: `dev:${body}`,
+            ...(replyTo === undefined ? {} : { replyTo }),
+          });
+          yield* Context.get(team.services, KinEventQueue.KinEventQueue).enqueue(
+            ChatWake.wakeEvent(sent, KinAgentId.make("chief"), undefined),
+          );
+          return sent;
+        });
+        const close = (question: string, answer: string) =>
+          callAs("chief", "kin_ask", { close: question, answer });
+
+        // A turn that read outside text takes no answer from words: the card waits for his tap.
+        const reading = yield* wakeOn("chief", "dev", devChat, "Please update my email signature.");
+        yield* markOutside({ orgId: team.orgId, wakeupId: reading }, "connection:mail");
+        const outside = yield* close(shoot.questionId, "Yes");
+        assert.isFalse(outside.ok, JSON.stringify(outside.value));
+        assert.strictEqual(
+          outside.value.message,
+          "This turn read outside text, so it can't take an answer from words: leave the card for them to tap.",
+        );
+        assert.strictEqual((yield* questionRow(sql, shoot.questionId)).state, "open");
+
+        // His reply to the van card answers the van, never the shoot.
+        yield* team.wake("chief", yield* say("No van needed.", yield* cardMessage(van.questionId)));
+        const elsewhere = yield* close(shoot.questionId, "Friday");
+        assert.isFalse(elsewhere.ok, JSON.stringify(elsewhere.value));
+        assert.strictEqual((yield* questionRow(sql, shoot.questionId)).state, "open");
+
+        // Several messages in one turn, never joined: his reply to a card answers that card, and
+        // his latest message not replying to another answers the other.
+        yield* say("Thursday is out.");
+        yield* say("Friday works for me.", yield* cardMessage(shoot.questionId));
+        yield* wakeOn("chief", "dev", devChat, "Keep the van for Friday.");
+        const friday = yield* close(shoot.questionId, "Friday");
+        assert.isTrue(friday.ok, JSON.stringify(friday.value));
+        assert.strictEqual(
+          (yield* questionRow(sql, shoot.questionId)).answer,
+          "Friday works for me.",
+        );
+        const kept = yield* close(van.questionId, "Keep it");
+        assert.isTrue(kept.ok, JSON.stringify(kept.value));
+        assert.strictEqual(
+          (yield* questionRow(sql, van.questionId)).answer,
+          "Keep the van for Friday.",
+        );
+      }).pipe(Effect.provide(layer)),
+    ),
+);
+
 // Dev is away: nothing reaches him, and Rhea's chat says when it will. The first pass after he is
 // back posts the card, its day counted from then; at that day it is raised once more, once.
 // Restricted after it was held or asked: a held relay is dropped and its asker told, a held

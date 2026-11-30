@@ -1007,10 +1007,10 @@ const cardIds = (row: QuestionRow) =>
   [row.raiseWidgetId ?? row.widgetId].filter((id): id is string => id !== null);
 
 /**
- * The person's own messages in the question's chat that woke this wake-up, written after its card
- * and after its last Undo, in the chat's order: the only words its asker may take an answer from.
- * A copy passed on from elsewhere, another chat, another person, a schedule or another agent never
- * counts.
+ * The one message of the person's, among those in the question's chat that woke this wake-up after
+ * its card and its last Undo, its asker may take as the answer: their reply to the card, else their
+ * latest. A reply to anything else, a copy passed on from elsewhere, another chat, another person,
+ * a schedule or another agent never counts.
  */
 const theirWords = Effect.fn("KinQuestions.theirWords")(function* (
   orgId: KinOrgId,
@@ -1028,7 +1028,8 @@ const theirWords = Effect.fn("KinQuestions.theirWords")(function* (
   const [card] =
     open === null
       ? []
-      : yield* sql<{ seq: number }>`SELECT m.seq FROM kin_widgets w
+      : yield* sql<{ seq: number; messageId: string }>`SELECT m.seq,
+            m.message_id AS "messageId" FROM kin_widgets w
           JOIN kin_messages m ON m.org_id = w.org_id AND m.message_id = w.message_id
           WHERE w.org_id = ${orgId} AND w.widget_id = ${open}
             AND m.chat_id = ${row.chatId}`;
@@ -1039,7 +1040,8 @@ const theirWords = Effect.fn("KinQuestions.theirWords")(function* (
     WHERE p.org_id = ${orgId} AND p.chat_id = ${row.chatId}
       AND json_extract(p.plan_json, '$.kind') = 'undo_answer'
       AND json_extract(p.plan_json, '$.questionId') = ${row.questionId}`;
-  const rows = yield* sql<{ body: string }>`SELECT DISTINCT m.seq, m.body FROM kin_events e
+  const rows = yield* sql<{ body: string; replyTo: string | null }>`SELECT DISTINCT m.seq, m.body,
+      m.reply_to AS "replyTo" FROM kin_events e
     JOIN kin_messages m ON m.org_id = e.org_id
       AND m.message_id = json_extract(e.json, '$.messageId')
     WHERE e.org_id = ${orgId} AND e.agent_id = ${agentId} AND e.wakeup_id = ${wakeupId}
@@ -1055,13 +1057,18 @@ const theirWords = Effect.fn("KinQuestions.theirWords")(function* (
       AND NOT EXISTS (SELECT 1 FROM kin_handoffs h WHERE h.org_id = m.org_id
         AND m.client_message_id = ${storedClientId("send", "")} || h.message_id)
     ORDER BY m.seq`;
-  return rows.map((one) => one.body.trim());
+  const latest = (pick: (replyTo: string | null) => boolean) =>
+    rows.findLast((one) => pick(one.replyTo))?.body.trim();
+  return (
+    (card === undefined ? undefined : latest((to) => to === card.messageId)) ??
+    latest((to) => to === null)
+  );
 });
 
 export const wokenByTheirWords = Effect.fn("KinQuestions.wokenByTheirWords")(function* (
   ...args: Parameters<typeof theirWords>
 ) {
-  return (yield* theirWords(...args)).length > 0;
+  return (yield* theirWords(...args)) !== undefined;
 });
 
 const DISMISSAL_WINDOW_MS = 7 * 86_400_000;
@@ -1230,14 +1237,14 @@ export const closeQuestion = Effect.fn("KinQuestions.close")(function* (
   if (input.outcome === "answered") {
     if (row.agentId !== input.agentId) return yield* refuse(notTheAsker(row, who));
     const words = yield* theirWords(input.orgId, input.agentId, input.wakeupId, row);
-    if (words.length === 0) return yield* refuse(notTheirWords(who));
+    if (words === undefined) return yield* refuse(notTheirWords(who));
     // The answer is the person's own message, never the asker's words for it, except a draft's
-    // Changes first, which is her tap's status, stored as the tap's.
+    // Changes first, which is her tap's status, stored as the tap's. Approve stays a tap.
     const said = input.answer?.trim().replace(/\.$/, "").toLowerCase();
     answer =
       row.draft !== null && said === CHANGES_FIRST.toLowerCase()
         ? CHANGES_FIRST
-        : oneLine(words.join(" "), 200);
+        : oneLine(words, 200);
   }
   const neverPosted =
     input.outcome === "withdrawn" &&
