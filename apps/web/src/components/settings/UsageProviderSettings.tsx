@@ -21,6 +21,12 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const CLI_PROXY_NAME = "CLI Proxy";
 const ANTIGRAVITY_CLI_NAME = "Antigravity CLI";
+const COPILOT_CLI_NAME = "GitHub Copilot CLI";
+const CLI_SOURCES = {
+  antigravityCli: { label: ANTIGRAVITY_CLI_NAME, command: "agy" },
+  copilotCli: { label: COPILOT_CLI_NAME, command: "copilot" },
+} as const;
+const CLI_SOURCE_KINDS = ["antigravityCli", "copilotCli"] as const;
 
 export function UsageProviderSettings({
   environmentId,
@@ -38,7 +44,6 @@ export function UsageProviderSettings({
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
   const entries = Object.entries(sources);
-  const hasAntigravityCli = entries.some(([, source]) => source.kind === "antigravityCli");
 
   return (
     <>
@@ -55,29 +60,35 @@ export function UsageProviderSettings({
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add HTTP source</T>
               </Button>
-              {!hasAntigravityCli ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    updateSettings({
-                      usageLimitSources: {
-                        [sourceIdFromUrl("agy", sources, "antigravityCli")]: {
-                          kind: "antigravityCli",
-                          url: "agy",
-                          enabled: true,
-                          managementKey: "",
+              {CLI_SOURCE_KINDS.filter(
+                (kind) => !entries.some(([, source]) => source.kind === kind),
+              ).map((kind) => {
+                const { label, command } = CLI_SOURCES[kind];
+                return (
+                  <Button
+                    key={kind}
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      updateSettings({
+                        usageLimitSources: {
+                          [sourceIdFromUrl(command, sources, kind)]: {
+                            kind,
+                            url: command,
+                            enabled: true,
+                            managementKey: "",
+                          },
                         },
-                      },
-                    })
-                  }
-                >
-                  <PlusIcon className="size-3" aria-hidden />
-                  <T>
-                    Add <Var>{ANTIGRAVITY_CLI_NAME}</Var>
-                  </T>
-                </Button>
-              ) : null}
+                      })
+                    }
+                  >
+                    <PlusIcon className="size-3" aria-hidden />
+                    <T>
+                      Add <Var>{label}</Var>
+                    </T>
+                  </Button>
+                );
+              })}
             </div>
           ) : null
         }
@@ -86,7 +97,10 @@ export function UsageProviderSettings({
           <SettingsRow title={gt("No usage sources configured.")} />
         ) : (
           entries.map(([id, source]) => {
-            const cli = source.kind === "antigravityCli";
+            const cli =
+              source.kind === "antigravityCli" || source.kind === "copilotCli"
+                ? CLI_SOURCES[source.kind]
+                : undefined;
             const kindLabel = cli
               ? gt(
                   "Uses the account signed in to the CLI on this host, not the Y3 Code provider sign-in.",
@@ -94,7 +108,7 @@ export function UsageProviderSettings({
               : source.kind === "http"
                 ? gt("HTTP quota source")
                 : CLI_PROXY_NAME;
-            const label = source.label?.trim() || (cli ? ANTIGRAVITY_CLI_NAME : source.url);
+            const label = source.label?.trim() || cli?.label || source.url;
             return (
               <SettingsRow
                 key={id}

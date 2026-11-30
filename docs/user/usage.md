@@ -39,13 +39,17 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
   - **Cursor**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
   - **Grok**: Reports billing-period quotas for `grok login` (not `XAI_API_KEY`).
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
-  - **GitHub Copilot**: Reports finite account allowances from the same Copilot CLI login used for chat, when GitHub reports them. Use `/usage` in Copilot CLI or [GitHub billing](https://github.com/settings/billing/usage) for the full billing breakdown.
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
 
-## Connect an Antigravity CLI account
+## Connect a CLI quota account
 
-Sign in with Google in the official `agy` CLI on the host and verify that `/usage` shows your quota there. Then open **Settings → Providers → Usage providers → Add Antigravity CLI** on web or desktop. **Usage → Limits** shows this CLI account separately from the Antigravity account used for chat. It refreshes while a client is active, about every 15 minutes under the default background settings. You can also refresh manually. Copilot account limits refresh about every five minutes while a client is active.
+On web or desktop, go to **Settings → Providers → Usage providers** and choose a CLI source. Install and sign in to the CLI on the selected environment first. These sources appear in **Usage → Limits** and don't attach to chat provider instances.
+
+- **Add GitHub Copilot CLI**: Uses the official `copilot` executable on the host's PATH. It shows finite account quotas, when GitHub reports them, and refreshes about every five minutes while a client is active. Use [GitHub billing](https://github.com/settings/billing/usage) for the full breakdown.
+- **Add Antigravity CLI**: Requires `agy` 1.1.11 or later. Sign in with Google and check that `/usage` shows your quota. The source refreshes about every 15 minutes while a client is active.
+
+You can also refresh manually.
 
 ## Connect a CLIProxyAPI hub
 

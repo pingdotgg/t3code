@@ -26,29 +26,32 @@ import * as UsageLimitSources from "./UsageLimitSources.ts";
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
 const makeSources = UsageLimitSources.make.pipe(Effect.provide(NodeServices.layer));
 
-it("keeps Antigravity quotas readable by clients that only know HTTP quota cards", () => {
-  const source = {
-    id: UsageLimitSourceId.make("antigravity-cli"),
-    kind: "antigravityCli",
-    label: "Antigravity CLI",
-    checkedAt: "2026-11-30T12:00:00Z",
-    accounts: [],
-    quotaAccounts: [
-      {
-        id: "cli",
-        label: "Antigravity CLI",
-        windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
-      },
-    ],
-  } satisfies UsageLimitSourceSnapshot;
-  expect(
-    UsageLimitSources.usageLimitSourcesForClient([source], { httpUsageLimitSources: true }),
-  ).toEqual([{ ...source, kind: "http" }]);
-  expect(
-    UsageLimitSources.usageLimitSourcesForClient([source], { antigravityCliQuota: true }),
-  ).toEqual([source]);
-  expect(UsageLimitSources.usageLimitSourcesForClient([source], {})).toEqual([]);
-});
+it.each(["antigravityCli", "copilotCli"] as const)(
+  "keeps %s quotas readable by clients that only know HTTP quota cards",
+  (kind) => {
+    const source = {
+      id: UsageLimitSourceId.make(kind),
+      kind,
+      label: "CLI Quotas",
+      checkedAt: "2026-11-30T12:00:00Z",
+      accounts: [],
+      quotaAccounts: [
+        {
+          id: "cli",
+          label: "CLI Quotas",
+          windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
+        },
+      ],
+    } satisfies UsageLimitSourceSnapshot;
+    expect(
+      UsageLimitSources.usageLimitSourcesForClient([source], { httpUsageLimitSources: true }),
+    ).toEqual([{ ...source, kind: "http" }]);
+    expect(
+      UsageLimitSources.usageLimitSourcesForClient([source], { [`${kind}Quota`]: true }),
+    ).toEqual([source]);
+    expect(UsageLimitSources.usageLimitSourcesForClient([source], {})).toEqual([]);
+  },
+);
 
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   Effect.gen(function* () {

@@ -3,6 +3,7 @@ import { translatableDetail } from "../errors/translatable.ts";
 import {
   ANTIGRAVITY_CLI_QUOTA_CAPABILITY,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  COPILOT_CLI_QUOTA_CAPABILITY,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -58,6 +59,7 @@ export function appendOrchestrationProtocol(socketUrl: string): string {
       SETTINGS_SECRET_REFERENCES_CAPABILITY,
       HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
       ANTIGRAVITY_CLI_QUOTA_CAPABILITY,
+      COPILOT_CLI_QUOTA_CAPABILITY,
     ].join(","),
   );
   return url.toString();

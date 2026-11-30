@@ -1,6 +1,7 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -66,6 +67,8 @@ export function parseAntigravityCliQuota(stdout: string): readonly ServerProvide
   return [...windows.values()];
 }
 
+const MINIMUM_QUOTA_VERSION = "1.1.11";
+
 export const readAntigravityCliQuota = Effect.fn("UsageLimitSources.readAntigravityCliQuota")(
   function* () {
     const env = yield* HostProcess.Environment;
@@ -74,20 +77,36 @@ export const readAntigravityCliQuota = Effect.fn("UsageLimitSources.readAntigrav
       return { error: "Antigravity CLI (agy) was not found on this environment's PATH." };
     const files = yield* FileSystem.FileSystem;
     const cwd = yield* files.makeTempDirectoryScoped({ prefix: "t3-antigravity-quota-" });
-    const result = yield* spawnAndCollect(
-      executable,
-      ChildProcess.make(
+    const run = (args: readonly string[], maxStdoutBytes: number) =>
+      spawnAndCollect(
         executable,
-        ["-p", "/usage", "--output-format", "json", "--print-timeout", "15s"],
-        {
+        ChildProcess.make(executable, args, {
           cwd,
           env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "true", MISE_OFFLINE: "1" },
           extendEnv: false,
           stdin: "ignore",
           shell: false,
-        },
-      ),
-      { maxStdoutBytes: 64 * 1024 },
+        }),
+        { maxStdoutBytes },
+      );
+    const version = yield* run(["--version"], 4 * 1024).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.option,
+    );
+    const installedVersion = Option.isSome(version) ? version.value.stdout.trim() : "";
+    if (
+      Option.isNone(version) ||
+      version.value.code !== 0 ||
+      !/^v?\d+\.\d+\.\d+(?:\+[\w.-]+)?$/u.test(installedVersion) ||
+      compareSemverVersions(installedVersion, MINIMUM_QUOTA_VERSION) < 0
+    ) {
+      return {
+        error: `Cannot verify read-only quota support. Upgrade Antigravity CLI to ${MINIMUM_QUOTA_VERSION} or later.`,
+      };
+    }
+    const result = yield* run(
+      ["-p", "/usage", "--output-format", "json", "--print-timeout", "15s"],
+      64 * 1024,
     );
     const windows = result.code === 0 ? parseAntigravityCliQuota(result.stdout) : [];
     return windows.length === 0

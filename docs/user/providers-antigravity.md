@@ -52,6 +52,6 @@ Add a separate Antigravity instance in **Settings → Providers** for each Googl
 
 ## Usage and troubleshooting
 
-- **Usage** shows tokens and estimated cost from local Antigravity history. To see account allowances, [add Antigravity CLI as a separate quota source](./usage.md#connect-an-antigravity-cli-account).
+- **Usage** shows tokens and estimated cost from local Antigravity history. To see account allowances, [add Antigravity CLI as a separate quota source](./usage.md#connect-a-cli-quota-account).
 - Use **Refresh provider status** (web/desktop) or **Refresh models** (mobile) to reload models and access.
 - For `SUBSCRIPTION_REQUIRED` or account restriction errors, see [Google's account plans](https://antigravity.google/docs/plans).

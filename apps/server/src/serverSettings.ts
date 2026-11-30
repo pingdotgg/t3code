@@ -145,6 +145,7 @@ export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
   readonly antigravityCliQuota?: boolean;
+  readonly copilotCliQuota?: boolean;
 }
 
 export function redactServerSettingsForClient(
@@ -171,7 +172,8 @@ export function redactServerSettingsForClient(
         ([, source]) =>
           source.kind === "cliproxy" ||
           (source.kind === "http" && client.httpUsageLimitSources) ||
-          (source.kind === "antigravityCli" && client.antigravityCliQuota),
+          (source.kind === "antigravityCli" && client.antigravityCliQuota) ||
+          (source.kind === "copilotCli" && client.copilotCliQuota),
       ),
     ),
   };

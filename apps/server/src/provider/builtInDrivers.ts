@@ -1,5 +1,7 @@
-import type { AcpRegistryDriverEnv } from "@t3tools/provider-acp-registry/server";
-import { AcpRegistryWithCopilotUsageDriver } from "./Drivers/CopilotUsageLimits.ts";
+import {
+  AcpRegistryDriver,
+  type AcpRegistryDriverEnv,
+} from "@t3tools/provider-acp-registry/server";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
@@ -40,7 +42,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   PiDriver,
   CodeyDriver,
   MuseDriver,
-  AcpRegistryWithCopilotUsageDriver,
+  AcpRegistryDriver,
 ];
 
 export type BuiltInUsageReadersEnv =

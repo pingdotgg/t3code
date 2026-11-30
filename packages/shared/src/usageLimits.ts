@@ -313,7 +313,7 @@ export interface LimitAccount {
 
 export function collectStandaloneQuotaSources(
   presentations: LimitPresentations,
-  kind: "http" | "antigravityCli",
+  kind: "http" | "antigravityCli" | "copilotCli",
 ) {
   return [...presentations].flatMap(([environmentId, presentation]) =>
     (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
@@ -630,29 +630,34 @@ export function collectDashboardLimitPools(
   now: number,
 ): readonly LimitPool[] {
   const nativePools = collectLimitPools(collectLimitAccounts(presentations), now);
-  const driver = ProviderDriverKind.make("antigravity");
   // These reports belong to the host CLI's login, not to a chat provider or another host.
-  const cliPools = collectStandaloneQuotaSources(presentations, "antigravityCli").map((source) => {
-    const accounts =
-      source.quotaAccounts?.map((account): LimitAccount => ({
-        key: `antigravity-cli:${source.key}:${account.id}`,
+  const cliPools = (["antigravityCli", "copilotCli"] as const).flatMap((kind) => {
+    const copilot = kind === "copilotCli";
+    const driver = ProviderDriverKind.make(copilot ? "acpRegistry" : "antigravity");
+    const prefix = copilot ? "copilot-cli" : "antigravity-cli";
+    return collectStandaloneQuotaSources(presentations, kind).map((source): LimitPool => {
+      const accounts =
+        source.quotaAccounts?.map((account): LimitAccount => ({
+          key: `${prefix}:${source.key}:${account.id}`,
+          driver,
+          displayName: account.label,
+          email: undefined,
+          plan: undefined,
+          accentColor: undefined,
+          environments: [source.environment],
+          sourceLabel: null,
+          redeem: null,
+          limits: { checkedAt: source.checkedAt, windows: account.windows },
+        })) ?? [];
+      return {
+        key: `${prefix}:${source.key}`,
+        displayName: source.label,
+        ...(copilot ? { brand: "github-copilot" as const } : {}),
         driver,
-        displayName: account.label,
-        email: undefined,
-        plan: undefined,
-        accentColor: undefined,
-        environments: [source.environment],
-        sourceLabel: null,
-        redeem: null,
-        limits: { checkedAt: source.checkedAt, windows: account.windows },
-      })) ?? [];
-    return {
-      key: `antigravity-cli:${source.key}`,
-      displayName: source.label,
-      driver,
-      accounts,
-      windows: poolWindows(accounts, now),
-    };
+        accounts,
+        windows: poolWindows(accounts, now),
+      };
+    });
   });
   return [...nativePools, ...cliPools];
 }

@@ -1803,6 +1803,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const hub = UsageLimitSourceId.make("hub");
         const quota = UsageLimitSourceId.make("quota");
         const antigravityCli = UsageLimitSourceId.make("antigravity-cli");
+        const copilotCli = UsageLimitSourceId.make("copilot-cli");
         const router = ProviderInstanceId.make("openrouter");
         const withUsage = yield* serverSettings.updateSettings({
           cloudSpeechCredentials: { openai: usageReference, xai: "literal-fixture" },
@@ -1830,6 +1831,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             [antigravityCli]: {
               kind: "antigravityCli",
               url: "agy",
+              managementKey: "",
+              enabled: true,
+            },
+            [copilotCli]: {
+              kind: "copilotCli",
+              url: "copilot",
               managementKey: "",
               enabled: true,
             },
@@ -1896,13 +1903,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ),
           [hub, quota],
         );
+        const preCopilot = ServerSettingsModule.redactServerSettingsForClient(withUsage, {
+          secretReferences: true,
+          httpUsageLimitSources: true,
+          antigravityCliQuota: true,
+        });
+        assert.equal(preCopilot.usageLimitSources[antigravityCli]?.kind, "antigravityCli");
+        assert.isUndefined(preCopilot.usageLimitSources[copilotCli]);
         assert.equal(
           ServerSettingsModule.redactServerSettingsForClient(withUsage, {
             secretReferences: true,
-            httpUsageLimitSources: true,
-            antigravityCliQuota: true,
-          }).usageLimitSources[antigravityCli]?.kind,
-          "antigravityCli",
+            copilotCliQuota: true,
+          }).usageLimitSources[copilotCli]?.kind,
+          "copilotCli",
         );
         assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
         assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
@@ -1928,6 +1941,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(echoed.usageLimitSources[hub]?.managementKey, usageReference);
         assert.equal(echoed.usageLimitSources[quota]?.kind, "http");
         assert.equal(echoed.usageLimitSources[antigravityCli]?.kind, "antigravityCli");
+        assert.equal(echoed.usageLimitSources[copilotCli]?.kind, "copilotCli");
         assert.deepEqual(echoed.textGenerators[router]?.apiKey, usageReference);
         assert.deepEqual(echoed.cloudSpeechCredentials, {
           openai: usageReference,

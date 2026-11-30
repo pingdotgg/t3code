@@ -68,35 +68,41 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
 });
 
 it("renders Copilot's allowance under its name and bundled icon, not the ACP driver", async () => {
-  const copilot: ServerProvider = {
-    ...managedChatGpt("copilot", "Work account"),
-    driver: ProviderDriverKind.make("acpRegistry"),
-    usageLimits: {
-      checkedAt,
-      windows: [
-        {
-          id: "copilot:premium_interactions",
-          label: "Copilot premium requests",
-          kind: "monthly",
-          usedPercent: 37,
-          resetsAt: "2026-11-01T00:00:00.000Z",
-        },
-      ],
-    },
+  const copilot = {
+    id: UsageLimitSourceId.make("copilot-cli"),
+    kind: "copilotCli" as const,
+    label: "GitHub Copilot CLI",
+    checkedAt,
+    accounts: [],
+    quotaAccounts: [
+      {
+        id: "cli",
+        label: "GitHub Copilot CLI",
+        windows: [
+          {
+            id: "copilot:premium_interactions",
+            label: "Copilot premium requests",
+            kind: "monthly" as const,
+            usedPercent: 37,
+            resetsAt: "2026-11-01T00:00:00.000Z",
+          },
+        ],
+      },
+    ],
   };
   const presentations = new Map([
     [
       EnvironmentId.make("desk"),
       {
         entry: { target: { label: "Desk" } },
-        serverConfig: { providers: [copilot] },
+        serverConfig: { providers: [], usageLimitSources: [copilot] },
       },
     ],
   ]);
   await using screen = await render(
     <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
   );
-  const heading = screen.getByRole("heading", { name: "GitHub Copilot", exact: true });
+  const heading = screen.getByRole("heading", { name: "GitHub Copilot CLI", exact: true });
   await expect.element(heading).toBeVisible();
   expect(heading.element().querySelector("svg[data-provider-package-icon]")).toBeVisible();
   await expect

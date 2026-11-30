@@ -35,12 +35,23 @@ import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 import { readAntigravityCliQuota } from "./antigravityCliQuota.ts";
+import { readCopilotCliQuota } from "./copilotCliQuota.ts";
 
-const ANTIGRAVITY_AUTO_REFRESH_MS = 15 * 60_000;
+const cliQuotaSources = {
+  antigravityCli: { label: "Antigravity CLI", intervalMs: 15 * 60_000 },
+  copilotCli: { label: "GitHub Copilot CLI", intervalMs: 5 * 60_000 },
+} as const;
+
+const isCliQuotaSource = (
+  kind: UsageLimitSourceConfig["kind"],
+): kind is keyof typeof cliQuotaSources => kind === "antigravityCli" || kind === "copilotCli";
 
 export function usageLimitSourcesForClient(
   sources: readonly UsageLimitSourceSnapshot[],
-  client: Pick<Settings.SettingsClient, "antigravityCliQuota" | "httpUsageLimitSources">,
+  client: Pick<
+    Settings.SettingsClient,
+    "antigravityCliQuota" | "copilotCliQuota" | "httpUsageLimitSources"
+  >,
 ): readonly UsageLimitSourceSnapshot[] {
   return sources.flatMap((source) => {
     switch (source.kind) {
@@ -49,8 +60,11 @@ export function usageLimitSourcesForClient(
       case "http":
         return client.httpUsageLimitSources ? [source] : [];
       case "antigravityCli":
+      case "copilotCli":
         // Existing clients can display standalone quotas, but cannot configure a CLI source.
-        return client.antigravityCliQuota
+        return (
+          source.kind === "antigravityCli" ? client.antigravityCliQuota : client.copilotCliQuota
+        )
           ? [source]
           : client.httpUsageLimitSources
             ? [{ ...source, kind: "http" }]
@@ -100,7 +114,7 @@ export class UsageLimitSources extends Context.Service<
 
 function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
   if (config.label) return config.label;
-  if (config.kind === "antigravityCli") return "Antigravity CLI";
+  if (isCliQuotaSource(config.kind)) return cliQuotaSources[config.kind].label;
   const fallback = id.trim() || "Usage limit source";
   try {
     return new URL(config.url).host || fallback;
@@ -172,11 +186,21 @@ export const make = Effect.gen(function* () {
   );
 
   const cliContext =
-    yield* Effect.context<Effect.Services<ReturnType<typeof readAntigravityCliQuota>>>();
-  const readAntigravity = yield* Effect.cachedWithTTL(
-    readAntigravityCliQuota().pipe(Effect.provide(cliContext)),
-    "1 minute",
-  );
+    yield* Effect.context<
+      Effect.Services<
+        ReturnType<typeof readAntigravityCliQuota> | ReturnType<typeof readCopilotCliQuota>
+      >
+    >();
+  const quotaReaders = yield* Effect.all({
+    antigravityCli: Effect.cachedWithTTL(
+      readAntigravityCliQuota().pipe(Effect.provide(cliContext)),
+      "1 minute",
+    ),
+    copilotCli: Effect.cachedWithTTL(
+      readCopilotCliQuota().pipe(Effect.provide(cliContext)),
+      "1 minute",
+    ),
+  });
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
@@ -195,8 +219,8 @@ export const make = Effect.gen(function* () {
         : {}),
       checkedAt,
     } as const;
-    if (config.kind === "antigravityCli") {
-      const quota = yield* readAntigravity;
+    if (isCliQuotaSource(config.kind)) {
+      const quota = yield* quotaReaders[config.kind];
       return "windows" in quota && quota.windows
         ? {
             ...base,
@@ -279,10 +303,10 @@ export const make = Effect.gen(function* () {
             (source) => source.id === id && source.kind === config.kind,
           );
           return automatic &&
-            config.kind === "antigravityCli" &&
+            isCliQuotaSource(config.kind) &&
             existing &&
             DateTime.toEpochMillis(now) - Date.parse(existing.checkedAt) <
-              ANTIGRAVITY_AUTO_REFRESH_MS
+              cliQuotaSources[config.kind].intervalMs
             ? Effect.succeed(existing)
             : readSource(id as UsageLimitSourceId, config);
         },
