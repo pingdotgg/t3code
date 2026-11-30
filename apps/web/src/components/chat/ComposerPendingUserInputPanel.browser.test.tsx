@@ -26,7 +26,10 @@ const prompt: PendingUserInput = {
   ],
 };
 
-function panel(onToggleOption: (questionId: string, optionValue: string) => void) {
+function panel(
+  onToggleOption: (questionId: string, optionValue: string) => void,
+  onAdvance = vi.fn(),
+) {
   return (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[prompt]}
@@ -36,7 +39,7 @@ function panel(onToggleOption: (questionId: string, optionValue: string) => void
       answers={{}}
       questionIndex={0}
       onToggleOption={onToggleOption}
-      onAdvance={vi.fn()}
+      onAdvance={onAdvance}
       onDismiss={vi.fn()}
     />
   );
@@ -175,4 +178,20 @@ it("holding a digit key toggles its option once", async () => {
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(consumed).toEqual([true, true, true]);
+});
+
+it("Enter on a clicked multi-select option confirms the question, and Space still toggles", async () => {
+  const onToggleOption = vi.fn();
+  const onAdvance = vi.fn();
+  await using screen = await render(panel(onToggleOption, onAdvance));
+
+  await screen.getByText("Incremental").click();
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard(" ");
+
+  expect(onToggleOption.mock.calls).toEqual([
+    ["question", "Incremental"],
+    ["question", "Incremental"],
+  ]);
+  expect(onAdvance).toHaveBeenCalledTimes(1);
 });
