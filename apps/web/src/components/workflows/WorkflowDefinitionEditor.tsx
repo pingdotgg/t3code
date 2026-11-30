@@ -320,7 +320,10 @@ function Surface({
             // A draft stays editable while the permission is briefly unknown, so it is not lost.
             edit={editable && (canSave || dirty)}
             editorOptions={editorOptions}
-            onEditChange={({ file }) => setEdited(file.contents)}
+            onEditChange={({ file }) => {
+              if (stale && !saving && file.contents === baseline) adopt();
+              else setEdited(file.contents);
+            }}
             options={{
               disableFileHeader: true,
               overflow: "scroll",
