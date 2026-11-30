@@ -32,6 +32,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
+import { canOpenThreadInSplit, openThreadInSplit } from "../splitViewStore";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
@@ -135,6 +136,7 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const items = buildThreadActionMenuItems({
+      canOpenInSplit: canOpenThreadInSplit(router, threadRef),
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
@@ -196,6 +198,14 @@ export function useThreadActionMenu(input: {
         }
       };
       switch (action) {
+        case "open-split-right":
+        case "open-split-down":
+          openThreadInSplit(
+            router,
+            { kind: "server", threadRef },
+            action === "open-split-right" ? "row" : "column",
+          );
+          return;
         case "find":
           onFind?.(threadRef);
           return;

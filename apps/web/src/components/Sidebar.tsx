@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
+import { canOpenThreadInSplit, openThreadInSplit } from "../splitViewStore";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
@@ -3232,6 +3233,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
+              canOpenInSplit: canOpenThreadInSplit(router, threadRef),
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
                 AuthOrchestrationOperateScope,
@@ -3311,6 +3313,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "open-split-right":
+          case "open-split-down":
+            openThreadInSplit(
+              router,
+              { kind: "server", threadRef },
+              clicked.value === "open-split-right" ? "row" : "column",
+            );
+            return;
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(

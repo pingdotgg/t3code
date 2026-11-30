@@ -106,6 +106,10 @@ vi.mock("../components/Sidebar.snooze", () => ({
   ],
   snoozeWakeDescription: () => "later",
 }));
+vi.mock("../splitViewStore", () => ({
+  canOpenThreadInSplit: () => false,
+  openThreadInSplit: vi.fn(),
+}));
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
 }));

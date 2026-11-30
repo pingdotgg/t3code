@@ -99,6 +99,17 @@ On web and desktop, subagents, side chats, and [threads on linked machines](./re
 - From a right-panel tab, choose **Open in main view** to promote it.
 - On mobile, they open in the inspector where available, or full screen otherwise.
 
+### Split view
+
+On web and desktop windows at least 1024px wide, show two threads side by side or stacked.
+
+- **Open**: Right-click a thread in the sidebar and choose **Open to the right** or **Open below**, or press `mod+\` (or use **New thread to the right / below** in the command palette) to start a new thread beside the current one.
+- **Focus**: Click a pane, or run **Focus other pane**. Shortcuts, find, the right panel, and sidebar clicks act on the focused pane; the other pane hides its right panel until you focus it.
+- **Resize**: Drag the divider, or focus it and use the arrow keys. Double-click resets it to half.
+- **Close**: Click the **×** in a pane's top-right controls, or run **Close pane**. The other pane stays open.
+
+The split is remembered per device. In a narrower window only the focused pane shows.
+
 ## Side chats
 
 Ask a quick side question about a thread without polluting its history. A side chat starts with the parent thread's context, folder, model, and permissions while the parent keeps working.

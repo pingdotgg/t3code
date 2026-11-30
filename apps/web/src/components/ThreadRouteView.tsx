@@ -12,7 +12,6 @@ import ChatView from "./ChatView";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
-import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
@@ -51,16 +50,22 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
 
 /**
  * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
- * layout, since an element only survives a route swap when the same parent renders it. Draft
- * promotion runs in the draft store; this only follows the redirect it leaves behind.
- * `background` keeps the thread mounted, inert and in place under Settings or Usage.
+ * layout (through `ThreadSplitView`), since an element only survives a route swap when the same
+ * parent renders it. Draft promotion runs in the draft store; this only follows the redirect it
+ * leaves behind. `background` keeps the thread mounted and in place under Settings or Usage.
  */
 export function ThreadRouteView({
   target,
   background = false,
+  unfocused = false,
+  onClosePane,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  /** An unfocused split pane: its thread stands down and closes its pane instead of redirecting. */
+  unfocused?: boolean;
+  /** Set inside a split view, where a missing thread closes its pane instead of going home. */
+  onClosePane?: (() => void) | undefined;
 }) {
   const navigate = useNavigate();
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -156,11 +161,19 @@ export function ThreadRouteView({
     if (renderState === "missing") {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
-      if (environmentHasAnyThreads && !background) {
-        void navigate({ to: "/", replace: true });
-      }
+      if (background) return;
+      if (onClosePane) onClosePane();
+      else if (environmentHasAnyThreads) void navigate({ to: "/", replace: true });
     }
-  }, [background, bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
+  }, [
+    background,
+    bootstrapComplete,
+    environmentHasAnyThreads,
+    navigate,
+    onClosePane,
+    renderState,
+    target,
+  ]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -234,16 +247,20 @@ export function ThreadRouteView({
     );
   }
 
+  // An unfocused pane has no route to redirect, so a thread it can no longer show closes it.
+  const closeUnfocusedPane = unfocused && !background && view === null && redirect !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- folds the split view when an unfocused pane's thread can no longer be shown
+  useEffect(() => {
+    if (closeUnfocusedPane) onClosePane?.();
+  }, [closeUnfocusedPane, onClosePane]);
+
   return (
-    <SidebarInset
-      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
-    >
-      <BackgroundThreadContext value={background}>
+    <>
+      <BackgroundThreadContext value={background || unfocused}>
         <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
       </BackgroundThreadContext>
-      {background ? null : redirect}
-    </SidebarInset>
+      {background || unfocused ? null : redirect}
+    </>
   );
 }
 

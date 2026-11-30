@@ -60,13 +60,15 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  ArrowLeftRightIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
+  Columns2Icon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
@@ -82,7 +84,9 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  Rows2Icon,
   SquarePenIcon,
+  SquareXIcon,
   TextSearchIcon,
   UserPlusIcon,
   WorkflowIcon,
@@ -298,6 +302,14 @@ import { readPullRequestListPreferences } from "~/components/pullRequest/pullReq
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import {
+  SPLIT_VIEW_MEDIA_QUERY,
+  closeFocusedSplitPane,
+  focusOtherSplitPane,
+  openNewThreadInSplit,
+  useSplitViewStore,
+} from "../splitViewStore";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -447,7 +459,10 @@ function OpenCommandPaletteDialog(props: {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const router = useRouter();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const splitViewAvailable = useMediaQuery(SPLIT_VIEW_MEDIA_QUERY);
+  const splitViewOpen = useSplitViewStore((state) => state.layout !== null);
   const { openChildSearch, setOpen } = props;
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
@@ -1425,6 +1440,64 @@ function OpenCommandPaletteDialog(props: {
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt("Projects"), items: projectThreadItems }],
     });
+  }
+
+  if (paletteRouteTarget !== null && splitViewAvailable) {
+    const startInCurrentProject = () =>
+      startNewThreadFromContext({
+        activeDraftThread,
+        activeThread: activeThread ?? undefined,
+        defaultProjectRef,
+        handleNewThread,
+      });
+    if (projects.length > 0) {
+      actionItems.push(
+        {
+          kind: "action",
+          value: "action:split-right",
+          searchTerms: ["split", "side by side", "pane", "right", "new thread"],
+          title: gt("New thread to the right"),
+          icon: <Columns2Icon className={ITEM_ICON_CLASS} />,
+          shortcutCommand: "splitView.splitRight",
+          run: () => openNewThreadInSplit(router, "row", startInCurrentProject),
+        },
+        {
+          kind: "action",
+          value: "action:split-down",
+          searchTerms: ["split", "pane", "below", "bottom", "new thread"],
+          title: gt("New thread below"),
+          icon: <Rows2Icon className={ITEM_ICON_CLASS} />,
+          shortcutCommand: "splitView.splitDown",
+          run: () => openNewThreadInSplit(router, "column", startInCurrentProject),
+        },
+      );
+    }
+    if (splitViewOpen) {
+      actionItems.push(
+        {
+          kind: "action",
+          value: "action:split-focus-other",
+          searchTerms: ["split", "pane", "switch", "other", "focus"],
+          title: gt("Focus other pane"),
+          icon: <ArrowLeftRightIcon className={ITEM_ICON_CLASS} />,
+          shortcutCommand: "splitView.focusOther",
+          run: async () => {
+            focusOtherSplitPane(router);
+          },
+        },
+        {
+          kind: "action",
+          value: "action:split-close-pane",
+          searchTerms: ["split", "pane", "close", "unsplit"],
+          title: gt("Close pane"),
+          icon: <SquareXIcon className={ITEM_ICON_CLASS} />,
+          shortcutCommand: "splitView.closePane",
+          run: async () => {
+            closeFocusedSplitPane(router);
+          },
+        },
+      );
+    }
   }
 
   if (scratchTargetEnvironmentId !== null) {

@@ -5,6 +5,8 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
+  | "open-split-right"
+  | "open-split-down"
   | "find"
   | "new-thread-on-branch"
   | "filter-by-project"
@@ -100,6 +102,8 @@ export interface ThreadActionMenuState {
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
+  /** A thread other than the open one, in a window wide enough to split. */
+  readonly canOpenInSplit?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly branch: string | null;
@@ -144,6 +148,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
   // Folders live in settings, which the caller checks for settings-write instead.
   if (action === "move-to-folder" || action.startsWith("folder:")) return false;
   return ![
+    "open-split-right",
+    "open-split-down",
     "find",
     "new-thread-on-branch",
     "project-settings",
@@ -182,6 +188,20 @@ export function buildThreadActionMenuItems(
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(state.canOpenInSplit
+      ? [
+          {
+            id: "open-split-right" as const,
+            label: resolve(msg("Open to the right")),
+            icon: "columns-2",
+          },
+          {
+            id: "open-split-down" as const,
+            label: resolve(msg("Open below")),
+            icon: "rows-2",
+          },
+        ]
+      : []),
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
       : []),

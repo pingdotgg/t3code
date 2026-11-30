@@ -126,6 +126,12 @@ export function focusTerminalOnNavigation(threadRef: ScopedThreadRef, terminalId
   focusTerminal(threadRef, terminalId);
 }
 
+/** A click or focus that moves into a split pane enters its thread where focus already landed. */
+export function keepFocusOnThreadEnter(threadRef: ScopedThreadRef): void {
+  const threadKey = scopedThreadKey(threadRef);
+  navigationRequestThreadKey = threadKey === enteredThreadKey ? null : threadKey;
+}
+
 /** Restores composer or terminal focus; explicit terminal navigation takes precedence. */
 export function restoreFocusOnThreadEnter(
   threadRef: ScopedThreadRef,

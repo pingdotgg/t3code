@@ -30,6 +30,13 @@ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { readEnvironmentScope } from "../state/session";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import type { SplitOrientation } from "../splitView.logic";
+import {
+  closeFocusedSplitPane,
+  focusOtherSplitPane,
+  isSplitViewAvailable,
+  openNewThreadInSplit,
+} from "../splitViewStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
 import { type CommandHandler, registerCommands } from "./dispatcher";
@@ -121,6 +128,16 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     });
   };
 
+  const splitNewThread =
+    (orientation: SplitOrientation): CommandHandler =>
+    (event) => {
+      if (!isSplitViewAvailable() || readRouteTarget() === null) return false;
+      claim(event);
+      void openNewThreadInSplit(router, orientation, () =>
+        startNewThreadFromContext(readThreadContext()),
+      );
+    };
+
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
@@ -180,6 +197,16 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           return;
         }
         dispatchPreviewAction("toggle-panel");
+      },
+      "splitView.splitRight": splitNewThread("row"),
+      "splitView.splitDown": splitNewThread("column"),
+      "splitView.focusOther": (event) => {
+        if (!focusOtherSplitPane(router)) return false;
+        claim(event);
+      },
+      "splitView.closePane": (event) => {
+        if (!closeFocusedSplitPane(router)) return false;
+        claim(event);
       },
       "preview.refresh": previewCommand("refresh"),
       "preview.focusUrl": previewCommand("focus-url"),

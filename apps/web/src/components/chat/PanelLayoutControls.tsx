@@ -4,6 +4,7 @@ import {
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
+  XIcon,
 } from "lucide-react";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
@@ -12,6 +13,7 @@ import { cn } from "~/lib/utils";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
+import { Button } from "../ui/button";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -37,6 +39,8 @@ export interface PanelLayoutControlsProps {
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
+  /** Set for a split view pane, which closes from its own controls. */
+  onClosePane?: (() => void) | undefined;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
@@ -57,6 +61,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
+  onClosePane,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
   const threadPanelToggle = (
@@ -146,6 +151,24 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
+      {onClosePane ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" />}
+          label={gt("Close pane")}
+          side="bottom"
+        >
+          <Button
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            aria-label={gt("Close pane")}
+            data-split-pane-close
+            variant="ghost"
+            size="icon-sm"
+            onClick={onClosePane}
+          >
+            <XIcon className="size-4" />
+          </Button>
+        </SharedTooltipTrigger>
+      ) : null}
     </div>
   );
 });
@@ -190,7 +213,12 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
-      <PanelLayoutControls {...props} showTerminalControl={false} showRightPanelControl={false} />
+      <PanelLayoutControls
+        {...props}
+        showTerminalControl={false}
+        showRightPanelControl={false}
+        onClosePane={undefined}
+      />
     </div>
   );
 }
