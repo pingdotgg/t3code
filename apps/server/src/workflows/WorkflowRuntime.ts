@@ -564,16 +564,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
   yield* Effect.gen(function* () {
     const watching = yield* Deferred.make<void>();
-    const events = fileSystem.watch(directory, {
-      onReady: () => Deferred.doneUnsafe(watching, Exit.void),
-    });
     // Rescan once the watch is attached to catch edits made while there was no watch.
-    const changes = Stream.merge(
-      events.pipe(Stream.as(undefined)),
+    yield* Stream.merge(
+      fileSystem.watch(directory, { onReady: () => Deferred.doneUnsafe(watching, Exit.void) }),
       Stream.fromEffect(Deferred.await(watching)),
       { haltStrategy: "left" },
-    );
-    yield* changes.pipe(
+    ).pipe(
       Stream.debounce(RELOAD_SETTLE),
       Stream.runForEach(() =>
         lock
