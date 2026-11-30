@@ -606,9 +606,10 @@ it.live.each([0, 2])(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a thread whose subagents were stopped moves with what they had been asked", () =>
+it.live("a thread whose subagents were stopped moves with their task and their work", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
@@ -646,6 +647,19 @@ it.live("a thread whose subagents were stopped moves with what they had been ask
         threadId,
         commandId: CommandId.make("command:delegate:laptop-login:stop"),
       });
+      // The subagent worked in a checkout of its own, and left a file there.
+      const child = (yield* a.orchestrator.getThreadProjection(threadId)).subagents[0]!
+        .childThreadId!;
+      const own = path.join(root, "laptop-subagent");
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "sub/bisect", own]);
+      yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# first bad commit\n");
+      yield* a.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:delegate:laptop-login:checkout"),
+        threadId: child,
+        branch: "sub/bisect",
+        worktreePath: own,
+      });
       const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
         ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
       )).subagents;
@@ -666,6 +680,12 @@ it.live("a thread whose subagents were stopped moves with what they had been ask
       expect(reports?.role).toBe("assistant");
       expect(reports?.text).toContain("(interrupted)");
       expect(reports?.text).toContain("Task: SUBAGENT_TASK: bisect the flake");
+      // The agent there is told the branch, and the branch holds the file.
+      const branch = `t3code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
+      expect(reports?.text).toContain(`here as the branch ${branch}, whose last commit holds`);
+      expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
+        "# first bad commit",
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

@@ -96,7 +96,7 @@ The thread continues there in a new worktree of the project with the same reposi
 
 If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Git LFS files that are already pushed are downloaded there; if the thread changed LFS files that are not pushed yet, commit and push them before moving it.
 
-Subagents do not move. The thread waits for them to finish, and arrives with each one's task and last report. If you stop them instead, their unfinished work and any separate checkout they used stay on this machine.
+Subagents do not move. The thread waits for them to finish, and arrives with each one's task and last report. Work a subagent left in a checkout of its own arrives as a branch named `t3code/moved/…`, uncommitted changes included as its last commit. If you stop subagents to move sooner, whatever they had not written yet is lost.
 
 Over a link with less than full access, the thread arrives limited the way that link's delegated work is: it runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open the thread there and choose **Make it a normal thread**.
 

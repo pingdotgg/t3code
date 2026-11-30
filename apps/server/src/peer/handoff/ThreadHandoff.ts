@@ -6,7 +6,6 @@ import {
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
-  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
@@ -112,10 +111,28 @@ const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
 
 const SUBAGENTS_STILL_WORK =
-  "Background subagents are still working in this thread. Move it once they finish. If you stop them, their unfinished work stays on this machine.";
+  "Background subagents are still working in this thread. Move it once they finish, or stop them: the files they changed so far move with the thread.";
 
-const MAX_SUBAGENT_REPORTS = 20;
+const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
+const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
+
+/** Where the work from a subagent's own checkout went: a branch there, or why it stayed. */
+interface SubagentWork {
+  readonly branch?: string;
+  readonly commit?: string;
+  readonly uncommitted: boolean;
+  readonly left?: string;
+}
+
+/** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
+const movedBranch = (handoffId: string, index: number, from: string | null) => {
+  const slug = (from ?? "")
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+  return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
+};
 
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
@@ -265,62 +282,100 @@ const make = Effect.gen(function* () {
   });
 
   /** The conversation as the thread there will see it. */
-  /**
-   * What the thread's subagents last reported. They and their checkouts stay here, and the
-   * agent that continues there cannot ask this machine for them.
-   */
-  const subagentReports = Effect.fn("ThreadHandoff.subagentReports")(function* (
-    parent: OrchestrationV2AppThread,
-    subagents: ReadonlyArray<OrchestrationV2Subagent>,
-  ) {
-    const reports = yield* Effect.forEach(subagents.slice(-MAX_SUBAGENT_REPORTS), (subagent) =>
-      Effect.gen(function* () {
-        const child =
-          subagent.childThreadId === null
-            ? undefined
-            : yield* threads
-                .getThreadRecords(subagent.childThreadId, ["messages"], {
-                  messageRoles: ["assistant"],
-                  recentMessageLimit: 1,
-                })
-                .pipe(Effect.orElseSucceed(() => undefined));
-        const said =
-          [subagent.result, child?.messages.at(-1)?.text, subagent.progress].find(
-            (text) => text != null && text.trim() !== "",
-          ) ?? "It reported nothing.";
-        const checkout = child?.thread.worktreePath ?? null;
-        return [
-          `## ${subagent.title ?? child?.thread.title ?? "Subagent"} (${subagent.status})`,
-          `Task: ${subagent.prompt.trim().slice(0, 2_000)}`,
-          ...(checkout === null || checkout === parent.worktreePath
-            ? []
-            : [
-                `Its own checkout stayed on that machine: ${checkout}${
-                  child?.thread.branch == null ? "" : `, branch ${child.thread.branch}`
-                }. Its files did not move.`,
-              ]),
-          said.trim().slice(0, MAX_SUBAGENT_REPORT_CHARS),
-        ].join("\n\n");
-      }),
+  /** The thread's subagents, newest last, each with the thread it ran in. */
+  const subagentsOf = Effect.fn("ThreadHandoff.subagentsOf")(function* (threadId: ThreadId) {
+    const { subagents } = yield* threads
+      .getThreadRecords(threadId, ["subagents"])
+      .pipe(Effect.orElseSucceed(() => ({ subagents: [] })));
+    const listed = yield* Effect.forEach(
+      subagents.slice(-MAX_SUBAGENTS_CARRIED),
+      (subagent) =>
+        (subagent.childThreadId === null
+          ? Effect.undefined
+          : threads.getThreadRecords(subagent.childThreadId, []).pipe(
+              Effect.map((records) => records.thread),
+              Effect.orElseSucceed(() => undefined),
+            )
+        ).pipe(Effect.map((child) => ({ subagent, child }))),
+      { concurrency: 8 },
     );
-    return reports.length === 0
-      ? undefined
-      : [
-          "Subagents this thread started before it moved. They stayed on the machine it came from and cannot be reached from here. This is the task each one had and what it last reported.",
-          ...reports,
-        ].join("\n\n");
+    return { listed, unlisted: subagents.length - listed.length };
   });
 
-  const conversation = (threadId: ThreadId) =>
+  /**
+   * What the thread's subagents were asked and last reported, and where the work from their
+   * own checkouts is now. They stay here, and the agent that continues there cannot ask this
+   * machine for them.
+   */
+  const subagentReports = Effect.fn("ThreadHandoff.subagentReports")(function* (
+    { listed, unlisted }: Effect.Success<ReturnType<typeof subagentsOf>>,
+    work: ReadonlyMap<string, SubagentWork>,
+  ) {
+    if (listed.length === 0) return undefined;
+    let budget = MAX_SUBAGENT_REPORTS_CHARS;
+    const sections: Array<string> = [];
+    // Newest first: when there are too many to carry in full, the older ones keep one line.
+    for (const { subagent, child } of listed.toReversed()) {
+      const moved = child?.worktreePath == null ? undefined : work.get(child.worktreePath);
+      const heading = `${subagent.title ?? child?.title ?? "Subagent"} (${subagent.status})`;
+      const where =
+        moved === undefined
+          ? undefined
+          : moved.branch !== undefined
+            ? `The work from its own checkout is here as the branch ${moved.branch}${
+                moved.uncommitted
+                  ? ", whose last commit holds what was uncommitted when the thread moved."
+                  : "."
+              }`
+            : moved.left === undefined
+              ? undefined
+              : `The work in its own checkout stayed on that machine. ${moved.left}`;
+      if (budget <= 0) {
+        sections.push(`- ${heading}${where === undefined ? "" : ` ${where}`}`);
+        continue;
+      }
+      const last =
+        subagent.result?.trim() || subagent.childThreadId === null
+          ? undefined
+          : yield* threads
+              .getThreadRecords(subagent.childThreadId, ["messages"], {
+                messageRoles: ["assistant"],
+                recentMessageLimit: 1,
+              })
+              .pipe(
+                Effect.map((records) => records.messages.at(-1)?.text),
+                Effect.orElseSucceed(() => undefined),
+              );
+      const said =
+        [subagent.result, last, subagent.progress].find(
+          (text) => text != null && text.trim() !== "",
+        ) ?? "It reported nothing.";
+      const section = [
+        `## ${heading}`,
+        `Task: ${subagent.prompt.trim().slice(0, 2_000)}`,
+        ...(where === undefined ? [] : [where]),
+        said.trim().slice(0, MAX_SUBAGENT_REPORT_CHARS),
+      ].join("\n\n");
+      budget -= section.length;
+      sections.push(section);
+    }
+    return [
+      "Subagents this thread started before it moved. They stayed on the machine it came from and cannot be reached from here. This is the task each one had and what it last reported, newest first.",
+      ...sections,
+      ...(unlisted > 0 ? [`${unlisted} earlier subagents are not listed.`] : []),
+    ].join("\n\n");
+  });
+
+  const conversation = (threadId: ThreadId, reports: string | undefined) =>
     threads
-      .getThreadRecords(threadId, ["messages", "subagents"], {
+      .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
         recentMessageLimit: 2_000,
       })
       .pipe(
         Effect.flatMap((records) =>
-          Effect.zip(subagentReports(records.thread, records.subagents), DateTime.now).pipe(
-            Effect.map(([reports, now]) => {
+          DateTime.now.pipe(
+            Effect.map((now) => {
               const messages: Array<OrchestratorMcpImportedMessage> =
                 reports === undefined
                   ? []
@@ -457,18 +512,48 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const subagents = yield* subagentsOf(threadId);
+      const checkouts = new Map<string, string | null>();
+      for (const { child } of subagents.listed) {
+        if (child?.worktreePath != null && child.worktreePath !== cwd) {
+          checkouts.set(child.worktreePath, child.branch);
+        }
+      }
       const packed =
         cwd === undefined
           ? undefined
-          : yield* git.pack({ cwd, handoffId: handoff.handoffId, outDir: tempDir }).pipe(
-              Effect.catchTags({
-                // A thread outside git moves with its conversation only.
-                HandoffNotARepositoryError: () => Effect.undefined,
+          : yield* git
+              .pack({
+                cwd,
+                handoffId: handoff.handoffId,
+                outDir: tempDir,
+                extras: [...checkouts.keys()],
+              })
+              .pipe(
+                Effect.catchTags({
+                  // A thread outside git moves with its conversation only.
+                  HandoffNotARepositoryError: () => Effect.undefined,
+                }),
+                Effect.mapError(
+                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+                ),
+              );
+      const work = new Map<string, SubagentWork>();
+      for (const [index, extra] of (packed?.extras ?? []).entries()) {
+        work.set(extra.cwd, {
+          uncommitted: extra.uncommitted,
+          ...(extra.left === undefined ? {} : { left: extra.left }),
+          ...(extra.commit === null
+            ? {}
+            : {
+                commit: extra.commit,
+                branch: movedBranch(handoff.handoffId, index, checkouts.get(extra.cwd) ?? null),
               }),
-              Effect.mapError(
-                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-              ),
-            );
+        });
+      }
+      const extras = [...work.values()].flatMap(({ branch, commit }) =>
+        branch === undefined || commit === undefined ? [] : [{ branch, commit }],
+      );
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
       const importThere = forwarding.call(
@@ -486,7 +571,7 @@ const make = Effect.gen(function* () {
           modelSelection: thread.modelSelection,
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
-          messages: yield* conversation(threadId),
+          messages: yield* conversation(threadId, yield* subagentReports(subagents, work)),
           continuationPrompt:
             handoff.continuationPrompt ??
             (packed === undefined
@@ -500,6 +585,7 @@ const make = Effect.gen(function* () {
                   branch: packed.branch,
                   tip: packed.tip,
                   snapshot: packed.snapshot,
+                  ...(extras.length === 0 ? {} : { extras }),
                 },
               }),
         },
