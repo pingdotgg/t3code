@@ -105,7 +105,7 @@ export function applyIssueContinuations(
   const held = holdIssuePages(answers, pages, list);
   let updated: Map<EnvironmentId, HeldIssuePage> | undefined;
   for (const { environmentId, page, result, cursors } of continuations) {
-    const current = updated?.get(environmentId) ?? held.get(environmentId);
+    const current = held.get(environmentId);
     if (
       current?.list === page.list &&
       current.answer === page.answer &&
