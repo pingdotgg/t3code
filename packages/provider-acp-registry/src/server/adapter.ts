@@ -13,6 +13,7 @@ import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
+import { isMistralVibeAgent, rewriteVibeSkillMentions } from "./vibeAcp.ts";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
@@ -240,12 +241,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       /^glm(?:-acp-agent)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
-  const isVibe =
-    registryAgentId === "mistral-vibe" ||
-    (options.settings.source === "local" &&
-      /^(?:mistral-)?vibe(?:-acp)?(\.exe|\.cmd)?$/i.test(
-        options.settings.commandPath.split(/[\\/]/).pop() ?? "",
-      ));
+  const isVibe = isMistralVibeAgent(options.settings);
   const runtimeOptions = isClaude
     ? {
         ...options,
@@ -355,8 +351,26 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           onAvailableCommandsUpdate: (commands) =>
             runtimeCoordinator.publishAvailableCommands(
               options.instanceId,
-              normalizeAcpRegistryCommands(commands),
+              normalizeAcpRegistryCommands(commands, isVibe),
             ),
+          // Vibe loads a skill only from `/name`, so the composer's `$name` is lowered on the way out.
+          ...(isVibe
+            ? {
+                rewriteUserText: (text) =>
+                  runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
+                    Effect.map(
+                      Option.match({
+                        onNone: () => text,
+                        onSome: ({ skills }) =>
+                          rewriteVibeSkillMentions(
+                            text,
+                            skills.map((skill) => skill.name),
+                          ),
+                      }),
+                    ),
+                  ),
+              }
+            : {}),
           // A new Copilot session starts at its own effort, not the one the composer shows.
           ...(isCopilot
             ? {

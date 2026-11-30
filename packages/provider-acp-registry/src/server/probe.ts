@@ -40,6 +40,7 @@ import {
 } from "@t3tools/provider-acp/server/sessionConfig";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { isMistralVibeAgent, isVibeSkillCommand } from "./vibeAcp.ts";
 
 const MAX_AUTH_METHODS = 32;
 const MAX_MODELS = 256;
@@ -301,6 +302,8 @@ export function acpRegistryAdvertisesModelCatalog(
 
 export function normalizeAcpRegistryCommands(
   commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+  /** The agent advertises skills by bare name, like Vibe, instead of `$name`. */
+  bareNamedSkills = false,
 ): AcpRegistryAvailableCommands {
   const seen = new Set<string>();
   const slashCommands: Array<ServerProviderSlashCommand> = [];
@@ -313,9 +316,14 @@ export function normalizeAcpRegistryCommands(
     seen.add(key);
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
-    if (name.startsWith("$")) {
-      const skillName = boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH);
-      if (skillName === undefined) continue;
+    const dollarSkillName = name.startsWith("$")
+      ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH)
+      : undefined;
+    // A `$` name that bounds away is dropped rather than offered as a command.
+    if (name.startsWith("$") && dollarSkillName === undefined) continue;
+    const skillName =
+      dollarSkillName ?? (bareNamedSkills && isVibeSkillCommand(command) ? name : undefined);
+    if (skillName !== undefined) {
       skills.push({
         name: skillName,
         ...(description ? { description } : {}),
@@ -623,10 +631,13 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       yield* runtime.handleSessionUpdate((notification) => {
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
-          return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands)).pipe(
-            Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)),
-            Effect.asVoid,
-          );
+          return Ref.set(
+            commandsRef,
+            normalizeAcpRegistryCommands(
+              update.availableCommands,
+              isMistralVibeAgent(input.settings),
+            ),
+          ).pipe(Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)), Effect.asVoid);
         }
         if (update.sessionUpdate === "config_option_update") {
           const hasAdvertisedModels = acpRegistryAdvertisesModelCatalog(update.configOptions);
