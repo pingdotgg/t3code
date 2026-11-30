@@ -68,6 +68,7 @@ import { KIN_OWN_REFUSAL } from "../people/KinAccess.ts";
 import * as LeadMoney from "./leadMoney.ts";
 import { approvalDedupeKey, approvalEventId } from "../questions/approval.ts";
 import * as LeadWork from "./leadWork.ts";
+import * as RecordReads from "./recordReads.ts";
 import { typedFields } from "./leadFields.ts";
 import { aboutTotal, addUp, dayIn, financialYearOf, formatMinor, parseAmount } from "./money.ts";
 import { aboutInHome, type RecordedRate } from "./recordedRate.ts";
@@ -5483,6 +5484,26 @@ describe("the company profile", () => {
       ] as const) {
         rev = (yield* OwnerMoney.setCompanyProfile(people, { orgId, rev, homeCurrency: home })).rev;
         assert.deepStrictEqual(yield* paidWith, ways, home);
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("reading invoices in a company with none answers empty with the note and creates nothing", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* turn(1, "Show invoices");
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_company_profile (org_id, profile_json, rev, updated_at,
+          updated_by_kind, updated_by_id)
+        VALUES (${orgId}, ${yield* newCompanyProfileJson}, 1, 0, 'person', ${ownerId})`;
+      for (const list of ["invoices", "quotes"]) {
+        const result = yield* RecordReads.query(scope, { list });
+        assert.include(result, {
+          total: 0,
+          note: `No ${list} yet: the list is made with the first one.`,
+        });
+        assert.deepStrictEqual(result.records, []);
+        assert.isUndefined(yield* listDef(orgId, list));
       }
     }).pipe(Effect.provide(layer)),
   );
