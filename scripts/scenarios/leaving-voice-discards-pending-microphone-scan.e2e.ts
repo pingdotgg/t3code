@@ -43,9 +43,16 @@ test(
         release: async () => {
           // The scan saw a microphone that is gone by the time it finishes.
           releaseLate([desk, usb]);
-          await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          );
+          // Let the enumeration's promise continuations finish in this task.
+          await new Promise<void>((resolve) => {
+            const { port1, port2 } = new MessageChannel();
+            port1.onmessage = () => {
+              port1.close();
+              port2.close();
+              resolve();
+            };
+            port2.postMessage(null);
+          });
         },
       };
     });
@@ -61,13 +68,12 @@ test(
     // Leave through the sidebar so the page, and the held scan, stay alive.
     await screen.getByRole("button", "Appearance", { exact: true }).tap();
     await screen.getByRole("textbox", "Interface font family").waitFor();
-    await screen.getByRole("button", "Voice", { exact: true }).tap();
-    await microphones.getByText("Desk microphone", { exact: true }).waitFor();
-
     await browser.evaluate(async () => {
       await window.microphoneScan.release();
       return null;
     });
+    await screen.getByRole("button", "Voice", { exact: true }).tap();
+    await expect(microphones.getByText("Desk microphone", { exact: true })).toBeVisible();
     await app.screenshot("microphone-list-after-old-scan");
     await expect(microphones.getByText("USB microphone", { exact: true })).toHaveCount(0);
   },

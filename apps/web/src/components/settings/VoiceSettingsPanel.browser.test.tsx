@@ -1002,7 +1002,7 @@ it("discards a microphone scan that finishes after Voice settings closes", async
     getClientSettings().voiceMicrophones.map((entry) =>
       entry.kind === "default" ? "System default" : entry.label,
     );
-  const screen = await render(
+  await using screen = await render(
     <SettingsScopeProvider search={{}} onChange={() => {}}>
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
@@ -1010,8 +1010,13 @@ it("discards a microphone scan that finishes after Voice settings closes", async
   await expect.poll(saved).toEqual(["System default", "Desk microphone"]);
 
   const lateScan = Promise.withResolvers<MediaDeviceInfo[]>();
-  devices.mockReturnValueOnce(lateScan.promise);
+  let scanStarted = false;
+  devices.mockImplementationOnce(() => {
+    scanStarted = true;
+    return lateScan.promise;
+  });
   await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
+  await expect.poll(() => scanStarted).toBe(true);
   await screen.unmount();
 
   await act(async () => lateScan.resolve([desk, usb]));
