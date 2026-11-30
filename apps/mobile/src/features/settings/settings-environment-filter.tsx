@@ -30,12 +30,12 @@ const groupsCache = new WeakMap<
   Map<string, Map<string, ReturnType<typeof buildProjectGroups>>>
 >();
 
-function connectedSettingsTargets(environments: readonly EnvironmentPresentation[]) {
+function configuredSettingsTargets(environments: readonly EnvironmentPresentation[]) {
   let targets = targetsCache.get(environments);
   if (!targets) {
     targets = environments.filter(
       (entry): entry is SettingsTarget =>
-        entry.connection.phase === "connected" && entry.serverConfig !== null,
+        entry.connection.phase !== "unsupported" && entry.serverConfig !== null,
     );
     targetsCache.set(environments, targets);
   }
@@ -135,7 +135,7 @@ export function useSettingsEnvironmentFilter() {
   const messages = useMessages();
   const locale = useLocale();
   const projectGroups = settingsProjectGroups(projects, groupingMode, messages, locale);
-  const availableTargets = connectedSettingsTargets(environments);
+  const availableTargets = configuredSettingsTargets(environments);
   const selectedTargets = useMemo(
     () =>
       availableTargets.filter(

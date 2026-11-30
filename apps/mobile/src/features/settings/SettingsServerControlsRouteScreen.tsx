@@ -52,6 +52,8 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
+import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -148,30 +150,12 @@ const STREAMING_CHOICES: ReadonlyArray<{
   },
 ];
 
-// Only servers with thread auto-settlement store these, so other targets get the rest of a patch.
-const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
-  "sidebarAutoSettleOnMerge",
-  "sidebarAutoSettleAfterDays",
-  "autoResumeLimitedThreads",
-  "snoozeLimitedThreads",
-]);
-
 function planServerSettingsWrites(
   targets: readonly ScopedMobileSettingsTarget[],
   projectSelected: boolean,
   patch: ServerSettingsPatch,
 ) {
-  const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
-  const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
-  const othersPatch = Object.fromEntries(
-    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
-  ) as ServerSettingsPatch;
-  return [
-    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
-    ...(Object.keys(othersPatch).length > 0
-      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
-      : []),
-  ];
+  return planMobileScopedSettingsPatch(targets, projectSelected, patch);
 }
 
 export function SettingsThreadsRouteScreen() {
@@ -198,7 +182,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const navigation = useNavigation();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
-  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const writableEnvironments = useEnvironmentsWithScope(
+    selectedTargets,
+    AuthSettingsWriteScope,
+    true,
+  );
   const projectSelected = selectedProjectKey !== null;
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
@@ -242,7 +230,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     if (
       !hasConnectedSelection ||
       !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
+        readEnvironmentScope(
+          target.environment.environmentId,
+          AuthSettingsWriteScope,
+          target.environment.connection.phase !== "connected",
+        ),
       )
     )
       return;
@@ -266,7 +258,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     if (
       writeInFlight.current ||
       !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
+        readEnvironmentScope(
+          target.environment.environmentId,
+          AuthSettingsWriteScope,
+          target.environment.connection.phase !== "connected",
+        ),
       )
     )
       return;

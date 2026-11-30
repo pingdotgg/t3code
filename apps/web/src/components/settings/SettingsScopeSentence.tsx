@@ -4,6 +4,10 @@ import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts";
+import { serverEnvironment } from "../../state/server";
 
 import {
   handleHighlightedPinKeyDown,
@@ -74,6 +78,15 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/open-source-licenses",
 ]);
 
+const queuedEnvironmentsAtom = Atom.family((key: string) =>
+  Atom.make(
+    (get) =>
+      (JSON.parse(key) as EnvironmentId[]).filter(
+        (id) => get(serverEnvironment.queuedSettingsCountAtom(id)) > 0,
+      ).length,
+  ),
+);
+
 interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
   readonly groups: readonly SidebarProjectSnapshot[];
@@ -86,6 +99,9 @@ export function SettingsScopeSentence() {
   const scope = useOptionalSettingsScope();
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
+  const queued = useAtomValue(
+    queuedEnvironmentsAtom(JSON.stringify(scope?.scope.environmentIds ?? [])),
+  );
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
@@ -155,6 +171,11 @@ export function SettingsScopeSentence() {
           </span>
         </T>
       )}
+      {queued > 0 ? (
+        <span className="basis-full text-xs">
+          <T>Changes waiting to sync on <Var>{queued}</Var> environments.</T>
+        </span>
+      ) : null}
     </p>
   );
 }

@@ -2,7 +2,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
-import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironmentScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
@@ -37,7 +37,11 @@ import {
   scopedSettingsSource,
   type SettingField,
 } from "./scopedSettings";
-import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
+import {
+  useClearProjectOverrides,
+  useClearScopedSettings,
+  useSettingsWritableEnvironments,
+} from "./useScopedSettings";
 import {
   isEnvironmentSettingCustomized,
   SettingInheritance,
@@ -583,13 +587,10 @@ export function useSettingsControlLock({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironment = usePrimaryEnvironment();
   const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
-  const writableIds = useEnvironmentsWithScope(
-    context?.connectedEnvironments ?? [],
-    AuthSettingsWriteScope,
-  );
+  const writableIds = useSettingsWritableEnvironments(context?.configuredEnvironments ?? []);
   const canWriteSettings = context
-    ? context.connectedEnvironments.length > 0 &&
-      context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
+    ? context.configuredEnvironments.length > 0 &&
+      context.configuredEnvironments.every((target) => writableIds.has(target.environmentId))
     : primaryCanWrite;
   const serverConfigs = useServerConfigs();
   // An administrator's lock on any target wins over every other reason a control is inert.
@@ -615,10 +616,10 @@ export function useSettingsControlLock({
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||
-      !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable));
+      !(context ? context.configuredEnvironments.length > 0 : primarySettingsAvailable));
   const lackingPermissionMessage = () => {
     const environments = context
-      ? context.connectedEnvironments
+      ? context.configuredEnvironments
           .filter((target) => !writableIds.has(target.environmentId))
           .map((target) => target.label)
           .join(", ")
@@ -634,7 +635,7 @@ export function useSettingsControlLock({
     (managedBy !== undefined
       ? gt`Managed by ${{ organization: managedBy }}.`
       : unavailable
-        ? !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable)
+        ? !(context ? context.configuredEnvironments.length > 0 : primarySettingsAvailable)
           ? context && (context.environments.length > 0 || primarySettingsAvailable)
             ? gt`Reconnect the selected environment to change this setting.`
             : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE

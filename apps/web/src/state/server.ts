@@ -28,10 +28,18 @@ import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
+import { toastManager } from "../components/ui/toast";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
   omitRefreshedProviders: true,
+  offlineSettings: {
+    storage: {
+      read: (id) => localStorage.getItem(`t3:settings-updates:${id}`),
+      write: (id, value) => localStorage.setItem(`t3:settings-updates:${id}`, value),
+    },
+    onFailure: () => toastManager.add({ type: "error", title: "Could not sync queued settings" }),
+  },
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",

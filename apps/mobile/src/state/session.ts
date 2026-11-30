@@ -66,21 +66,32 @@ export function useEnvironmentScopeDenied(
 }
 
 export function useEnvironmentsWithScope(
-  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly connection?: { readonly phase: string };
+  }>,
   scope: AuthEnvironmentScope,
+  allowOffline = false,
 ): ReadonlySet<EnvironmentId> {
   const permittedEnvironments = useMemo(
     () =>
       Atom.make((get) => {
         const permitted = new Set<EnvironmentId>();
-        for (const { environmentId } of environments) {
-          if (sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), scope)) {
+        for (const { environmentId, connection } of environments) {
+          const session = get(environmentSession.sessionStateAtom(environmentId));
+          if (
+            sessionHasScope(session, scope) ||
+            (allowOffline &&
+              connection !== undefined &&
+              connection.phase !== "connected" &&
+              !sessionDeniesScope(session, scope))
+          ) {
             permitted.add(environmentId);
           }
         }
         return permitted;
       }),
-    [environments, scope],
+    [environments, scope, allowOffline],
   );
   return useAtomValue(permittedEnvironments);
 }
@@ -88,9 +99,10 @@ export function useEnvironmentsWithScope(
 export function readEnvironmentScope(
   environmentId: EnvironmentId,
   scope: AuthEnvironmentScope,
+  allowOffline = false,
 ): boolean {
   const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
-  return sessionHasScope(result, scope);
+  return sessionHasScope(result, scope) || (allowOffline && !sessionDeniesScope(result, scope));
 }
 
 export function readEnvironmentScopeDenied(

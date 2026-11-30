@@ -146,12 +146,15 @@ describe("scoped settings targets", () => {
     const selected = selectScopedSettingsEnvironments(scope, environments, laptop.environmentId);
     expect(selected.environments).toEqual([offline]);
     expect(selected.connectedEnvironments).toEqual([]);
-    expect(selected.environment).toBeNull();
+    expect(selected.environment).toBe(offline);
+    expect(selected.configuredEnvironments).toEqual([offline]);
     expect(
       planScopedSettingsPatch(scope, environments, { enableProviderUpdateChecks: false }),
     ).toMatchObject({
-      serverWrites: [],
-      unavailableReason: "Connect Offline to save this setting.",
+      serverWrites: [
+        { environmentId: offline.environmentId, patch: { enableProviderUpdateChecks: false } },
+      ],
+      unavailableReason: null,
     });
   });
 
@@ -224,7 +227,7 @@ describe("scoped settings writes", () => {
     ]);
   });
 
-  it("writes an aggregate preference only to connected environments with loaded configuration", async () => {
+  it("writes an aggregate preference to online and offline environments with loaded configuration", async () => {
     const persistServer = vi.fn().mockResolvedValue({ _tag: "Success" });
     const persistClient = vi.fn();
     await persistScopedSettingsPatch(
@@ -235,6 +238,7 @@ describe("scoped settings writes", () => {
     expect(persistServer.mock.calls.map(([input]) => input.environmentId)).toEqual([
       laptop.environmentId,
       server.environmentId,
+      offline.environmentId,
     ]);
     expect(persistClient).not.toHaveBeenCalled();
   });
@@ -268,7 +272,7 @@ describe("scoped settings writes", () => {
     it("reports a dropped toggle", async () => {
       expect(
         await outcome(
-          planScopedSettingsPatch(all, environments, { reviewGuidesEnabled: true }),
+          planScopedSettingsPatch(all, [laptop, server], { reviewGuidesEnabled: true }),
           upgradedLaptop({ reviewGuidesEnabled: true }),
         ),
       ).toEqual({ saved: [laptop.label], failed: unsupported });
@@ -294,7 +298,7 @@ describe("scoped settings writes", () => {
     it("accepts a write that matches what the environment already had", async () => {
       expect(
         await outcome(
-          planScopedSettingsPatch(all, environments, { reviewGuidesEnabled: false }),
+          planScopedSettingsPatch(all, [laptop, server], { reviewGuidesEnabled: false }),
           upgradedLaptop({}),
         ),
       ).toEqual({ saved: [laptop.label, server.label], failed: [] });
@@ -606,7 +610,7 @@ describe("scoped settings writes", () => {
   it("waits for every target and identifies both RPC failures and rejected writes", async () => {
     const third = environment("Third");
     const fourth = environment("Fourth");
-    const selected = [...environments, third, fourth];
+    const selected = [laptop, server, third, fourth];
     const scope = resolveSettingsScope({}, [], selected);
     const persistServer = vi
       .fn()
