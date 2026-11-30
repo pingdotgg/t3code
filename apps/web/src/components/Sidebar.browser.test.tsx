@@ -756,6 +756,13 @@ describe("sidebar thread card layout", () => {
   it.each([
     { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
     {
+      // Card contents are sized in rem, so the card has to grow with the interface font.
+      name: "default at a 20px interface font",
+      layout: {},
+      heights: [103, 103, 103, 103, 103],
+      rootFontSize: 20,
+    },
+    {
       name: "title beside the project icon",
       layout: {
         top: ["projectIcon", "title", "spacer", "time"],
@@ -953,8 +960,14 @@ describe("sidebar thread card layout", () => {
   ])("$name: every card fits the height it reserves", async (row) => {
     const { layout, heights } = row;
     const environments = "environments" in row ? row.environments : 1;
+    const rootFontSize = "rootFontSize" in row ? row.rootFontSize : 16;
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
+    const previousRootFontSize = document.documentElement.style.fontSize;
+    document.documentElement.style.fontSize = `${rootFontSize}px`;
+    stack.defer(() => {
+      document.documentElement.style.fontSize = previousRootFontSize;
+    });
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
@@ -1079,9 +1092,12 @@ describe("sidebar thread card layout", () => {
         `[data-thread-item$="thread-${state}"]`,
       )!;
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
-      const reserved = Number.parseFloat(item.style.containIntrinsicSize.replace("auto ", ""));
+      const reserved = Number.parseFloat(
+        getComputedStyle(item).containIntrinsicHeight.replace("auto ", ""),
+      );
       expect(Math.round(item.getBoundingClientRect().height), state).toBe(heights[index]);
-      expect(reserved + 4, `${state} reserved`).toBe(
+      // The li's py-0.5, which scales with the interface font.
+      expect(Math.round(reserved + (4 * rootFontSize) / 16), `${state} reserved`).toBe(
         ("reserved" in row ? row.reserved : heights)[index],
       );
       expect(overflowingParts(card), state).toEqual([]);
