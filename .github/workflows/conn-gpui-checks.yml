@@ -1,6 +1,7 @@
 name: Conn GPUI checks
 
-# Desktop and the Swift bridge exercise Apple APIs on macOS. The full shared core runs on Linux.
+# Linux only. GitHub-hosted macOS runners queued for hours and blocked every GPUI PR,
+# so the desktop app and the Swift bridge are checked locally (apps/conn-gpui/scripts/check.sh).
 
 on:
   pull_request:
@@ -37,27 +38,14 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
-  workspace:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: GPUI desktop
-            workspace: apps/conn-gpui
-            runner: &mac-runner ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-6vcpu-macos-27' || 'macos-15' }}
-          - name: Shared Rust core
-            workspace: .
-            runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
+  core:
+    name: Shared Rust core
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: ${{ matrix.workspace }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with: &checkout-options
+        with:
           sparse-checkout: |
             /*
             !/.repos/
@@ -70,7 +58,6 @@ jobs:
           components: rustfmt, clippy
 
       - name: Configure Cargo for CI
-        # The interactive desktop build optimizes dependencies for rendering.
         run: |
           cat > "$RUNNER_TEMP/ci-cargo.toml" <<'TOML'
           [profile.dev.package."*"]
@@ -86,13 +73,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ${{ matrix.workspace }}/target
-          key: conn-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.workspace)) }}
+            ./target
+          key: conn-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: conn-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-
-
-      - name: Bundle script ships conn-browser-panel
-        if: matrix.workspace == 'apps/conn-gpui'
-        run: scripts/test-bundle-app.sh
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -113,36 +96,13 @@ jobs:
       - name: Test
         run: cargo --config "$RUNNER_TEMP/ci-cargo.toml" test --locked --workspace
 
-  apple-core:
-    name: Apple Swift bridge and TLS
-    runs-on: *mac-runner
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with: *checkout-options
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-
-      - name: Build the host library used by Swift binding generation
-        run: |
-          cargo build --locked -p conn-ffi --lib
-          test -s target/debug/libconn_ffi.dylib
-
-      - name: Test the Swift bridge and Apple TLS
-        run: cargo test --locked -p conn-ffi -p conn-orbit --lib
-
   checks:
     name: Conn GPUI checks
     if: always()
-    needs: [workspace, apple-core]
+    needs: [core]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every native check
         env:
-          WORKSPACES: ${{ needs.workspace.result }}
-          APPLE_CORE: ${{ needs.apple-core.result }}
-        run: test "$WORKSPACES" = success && test "$APPLE_CORE" = success
+          CORE: ${{ needs.core.result }}
+        run: test "$CORE" = success

@@ -14,7 +14,7 @@ const INERT = [
   /^apps\/conn-server\//,
   /^\.github\/workflows\/conn-server-/,
   /^\.github\/scripts\/conn-server-checks-paths(\.test)?\.cjs$/,
-  // The GPUI desktop client (Rust) has its own workflow (conn-gpui-checks.yml).
+  // The GPUI desktop client (Rust) is checked locally (apps/conn-gpui/scripts/check.sh).
   /^apps\/conn-gpui\//,
   /^\.github\/workflows\/conn-gpui-/,
   // The native SwiftUI iPhone app builds in Xcode, outside the pnpm workspace.
