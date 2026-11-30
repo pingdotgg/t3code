@@ -25,7 +25,6 @@ export interface GuideProgress {
 }
 
 const NO_PROGRESS: GuideProgress = { position: 0, seen: new Set() };
-const MAX_PAGE_DETAIL_TABS = 100;
 
 interface GuideRunStoreState {
   readonly watches: Readonly<Record<string, GuideRunWatch>>;
@@ -63,19 +62,11 @@ export const useGuideRunStore = create<GuideRunStoreState>()((set) => ({
       return { watches };
     }),
   showPageDetailTab: (key, tab) =>
-    set((state) => {
-      if (state.pageDetailTabs[key] === tab) return state;
-      const next = { ...state.pageDetailTabs };
-      delete next[key];
-      next[key] = tab;
-      const keys = Object.keys(next);
-      if (keys.length > MAX_PAGE_DETAIL_TABS) {
-        for (const oldest of keys.slice(0, keys.length - MAX_PAGE_DETAIL_TABS)) {
-          delete next[oldest];
-        }
-      }
-      return { pageDetailTabs: next };
-    }),
+    set((state) =>
+      state.pageDetailTabs[key] === tab
+        ? state
+        : { pageDetailTabs: { ...state.pageDetailTabs, [key]: tab } },
+    ),
 }));
 
 export function guideProgressKey(runKey: string, headSha: string): string {
