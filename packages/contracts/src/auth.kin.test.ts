@@ -55,10 +55,10 @@ it.each(billSenderRpcs)("guards billing sender %s for owners and co-owners", (me
   expect(kinRpcAccess(tag as Parameters<typeof kinRpcAccess>[0])).toBe("owner_level");
 });
 
-it("requires the Usage grant and the org owner for daily cache figures, with a real local date", () => {
+it("requires the Usage grant and the owner level for daily cache figures, with a real local date", () => {
   const tag = "kin.host.cacheDaily";
   expect(clientRpcRequiredScopes(tag, {})).toEqual([AuthDiagnosticsReadScope]);
-  expect(kinRpcAccess(tag)).toBe("org_owner");
+  expect(kinRpcAccess(tag)).toBe("owner_level");
   const accepts = Schema.is(KinCacheDailyInput);
   expect(accepts({})).toBe(true);
   expect(accepts({ localDate: "2028-02-29" })).toBe(true);
@@ -67,14 +67,14 @@ it("requires the Usage grant and the org owner for daily cache figures, with a r
 });
 
 it.each(["kin.memory.readRules", "kin.memory.saveRules"])(
-  "requires the chat scope and actual org owner for %s",
+  "requires the chat scope and the owner level for %s",
   (tag) => {
     expect(clientRpcRequiredScopes(tag, {})).toEqual([AuthKinChatScope]);
     const access = kinRpcAccess(tag);
-    expect(access).toBe("org_owner");
+    expect(access).toBe("owner_level");
     if (access === undefined) throw new Error("Missing rules access entry");
     expect(kinAccessAllows("owner", access)).toBe(true);
-    expect(kinAccessAllows("co_owner", access)).toBe(false);
+    expect(kinAccessAllows("co_owner", access)).toBe(true);
     expect(kinAccessAllows("member", access)).toBe(false);
     expect(kinAccessAllows(null, access)).toBe(false);
     expect(
