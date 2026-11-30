@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { canShareWithGuest } from "./guestShareAvailability";
+import { canShareWithGuest } from "./guestShare.ts";
 
-describe("mobile guest sharing availability", () => {
+describe("canShareWithGuest", () => {
   it("requires permission and the beta, and respects the environment's Connect policy", () => {
     const enabled = { settings: { guestSharingEnabled: true } };
     expect(canShareWithGuest(true, enabled)).toBe(true);

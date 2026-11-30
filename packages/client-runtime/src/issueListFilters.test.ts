@@ -4,7 +4,7 @@ import { IssueListInput } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { issueSearchQuery, unofferedIssueFilters } from "./issueListFilters";
+import { issueSearchQuery, unofferedIssueFilters } from "./issueList.ts";
 
 it("keeps the picks the listed scopes no longer offer", () => {
   const offered = { labels: [{ name: "bug" }], assignees: [{ login: "alice" }] };

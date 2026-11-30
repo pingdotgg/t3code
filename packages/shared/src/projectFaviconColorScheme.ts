@@ -1,8 +1,6 @@
 import * as Base64 from "effect/encoding/Base64";
 import * as Result from "effect/Result";
 
-import type { MobileThemeAppearance } from "./mobileTheme";
-
 const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
 const STYLE_ELEMENT_RE = /<!--[\s\S]*?-->|(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi;
 const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
@@ -16,13 +14,20 @@ const COLOR_ATTRIBUTE_RE = /\s+color\s*=\s*(?:"[^"]*"|'[^']*')/i;
 const MEDIA_ATTRIBUTE_RE = /\s+media\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
 const COLOR_SCHEME_CONDITION_RE = /^\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)$/i;
 
+export type FaviconColorScheme = "light" | "dark";
+
 // CoreSVG ignores root stylesheet colors and misreads @media; resolve both before decoding.
-export function resolveProjectFaviconColorScheme(url: string, scheme: MobileThemeAppearance) {
+export function resolveProjectFaviconColorScheme(url: string, scheme: FaviconColorScheme) {
   if (!url.startsWith(SVG_DATA_URL_PREFIX)) return url;
   const decoded = Base64.decodeString(url.slice(SVG_DATA_URL_PREFIX.length));
   if (Result.isFailure(decoded)) return url;
   const svg = decoded.success;
+  const resolved = resolveSvgColorScheme(svg, scheme);
+  return resolved === svg ? url : `${SVG_DATA_URL_PREFIX}${Base64.encode(resolved)}`;
+}
 
+/** {@link resolveProjectFaviconColorScheme} for SVG source text. */
+export function resolveSvgColorScheme(svg: string, scheme: FaviconColorScheme) {
   let stylesheet = "";
   const styled = svg.replace(
     STYLE_ELEMENT_RE,
@@ -47,8 +52,7 @@ export function resolveProjectFaviconColorScheme(url: string, scheme: MobileThem
     },
   );
   const rootColor = lastRootColor(stylesheet);
-  const resolved = rootColor === undefined ? styled : withRootColor(styled, rootColor);
-  return resolved === svg ? url : `${SVG_DATA_URL_PREFIX}${Base64.encode(resolved)}`;
+  return rootColor === undefined ? styled : withRootColor(styled, rootColor);
 }
 
 function withRootColor(svg: string, color: string) {
