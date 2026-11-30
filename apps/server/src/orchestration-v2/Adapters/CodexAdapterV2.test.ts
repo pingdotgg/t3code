@@ -15178,6 +15178,52 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
+    it.effect("C-quotes a control character in a multi-file patch path", () =>
+      Effect.gen(function* () {
+        const changes: Array<FileUpdateChange> = [
+          { path: "/w/odd\u0007name.txt", kind: { type: "add" }, diff: "hello\n" },
+          { path: "/w/z-normal.txt", kind: { type: "add" }, diff: "hello\n" },
+        ];
+        const { harness } = yield* startApprovalTurn("file-change-multi-control", [
+          fileChange("started", nativeTurnId, "patch-a", changes),
+          fileChange("completed", nativeTurnId, "patch-a", changes),
+          turnCompleted(nativeTurnId),
+        ]);
+        yield* harness.firstTerminal;
+
+        const diffStrs = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+            ? [event.turnItem.diffStr]
+            : [],
+        );
+        assert.deepEqual(diffStrs, [
+          [
+            'diff --git "a//w/odd\\aname.txt" "b//w/odd\\aname.txt"',
+            "--- /dev/null",
+            '+++ "b//w/odd\\aname.txt"',
+            "@@ -0,0 +1,1 @@",
+            "+hello",
+            'diff --git "a//w/z-normal.txt" "b//w/z-normal.txt"',
+            "--- /dev/null",
+            '+++ "b//w/z-normal.txt"',
+            "@@ -0,0 +1,1 @@",
+            "+hello",
+            "",
+          ].join("\n"),
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("gives empty added and deleted files no hunk in a multi-file patch", () =>
       Effect.gen(function* () {
         const changes: Array<FileUpdateChange> = [
