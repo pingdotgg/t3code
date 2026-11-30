@@ -184,6 +184,17 @@ const OUTSIDE_THE_WORK = [
   "t3_thread_launch",
   "request_secret",
 ];
+const OVER_PIN =
+  "Over its pin in agentContextBudget.json: raise the pin to the measured value and say why in the PR. Before you add text, run the evals that cover it (evals/README.md).";
+/** Each measured byte figure over its pin, or without one: a pin is a ceiling, not the size. */
+const overPin = (
+  measured: Readonly<Record<string, number>>,
+  pinned: Readonly<Record<string, number>>,
+) =>
+  Object.entries(measured).flatMap(([key, bytes]) => {
+    const pin = pinned[key];
+    return pin === undefined || bytes > pin ? [`${key}: ${bytes} > ${pin ?? "no pin"}`] : [];
+  });
 /** Listed only with linked environments on, which this server has off. */
 const OUTSIDE_THE_WORK_UNLISTED = ["t3_environment_link"];
 const SCHEDULED_TASKS_REACHED = "Invented: the scheduled-task service was reached";
@@ -1382,7 +1393,11 @@ it.effect.each([true, false])(
         // Listed by name only, as the provider defers it, beside the other number tools.
         assert.notInclude(engineering.upFront, "numbers_watch");
         assert.notInclude(engineering.upFront, "kin_place");
-        assert.strictEqual(engineering.upFrontBytes, contextBudget.kinLeadAlwaysLoadedToolBytes);
+        assert.isAtMost(
+          engineering.upFrontBytes,
+          contextBudget.kinLeadAlwaysLoadedToolBytes,
+          OVER_PIN,
+        );
         const seats = {
           finance: yield* seatList("finance"),
           social: yield* seatList("social"),
@@ -1471,17 +1486,18 @@ it.effect.each([true, false])(
         yield* sql`UPDATE kin_agents SET retired_at = '1970-01-02T00:00:00.000Z'
           WHERE agent_id IN ('finance-lead', 'sales-lead')`;
         assert.includeMembers((yield* seatList("social")).names, homed);
+        const listBytes = {
+          engineering: engineering.bytes,
+          finance: seats.finance.bytes,
+          social: seats.social.bytes,
+          support: seats.support.bytes,
+          shared: engineering.sharedBytes,
+          engineeringBesideFinanceAndSales: beside.engineering.bytes,
+          socialBesideFinanceAndSales: beside.social.bytes,
+        };
         expect
-          .soft({
-            engineering: engineering.bytes,
-            finance: seats.finance.bytes,
-            social: seats.social.bytes,
-            support: seats.support.bytes,
-            shared: engineering.sharedBytes,
-            engineeringBesideFinanceAndSales: beside.engineering.bytes,
-            socialBesideFinanceAndSales: beside.social.bytes,
-          })
-          .toStrictEqual(contextBudget.kinLeadToolListJsonBytes);
+          .soft(overPin(listBytes, contextBudget.kinLeadToolListJsonBytes), OVER_PIN)
+          .toEqual([]);
         yield* sql`UPDATE kin_leads SET domain = 'engineering' WHERE agent_id = ${agentId}`;
         // A provider caches its request from the tool list on: one agent's wake-ups, and agents
         // of one seat kind beside the same seats, are served the same bytes whatever happened between.
@@ -2808,25 +2824,31 @@ it.effect("measures the combined agent tool list separately from ordinary thread
     }));
     const kinTools = tools.filter((tool) => Object.hasOwn(KinChatToolkit.tools, tool.name));
     assert.lengthOf(kinTools, 3);
+    const measured = {
+      mcpToolListJsonBytes: Buffer.byteLength(JSON.stringify(tools), "utf8"),
+      kinToolListJsonBytes: Buffer.byteLength(JSON.stringify(kinTools), "utf8"),
+      // The stable instruction text, by seat and independent of its role.
+      "kinInstructionsBytes.owner": Buffer.byteLength(
+        kinInstructions("owner", "claudeAgent").text,
+        "utf8",
+      ),
+      "kinInstructionsBytes.confined": Buffer.byteLength(
+        kinInstructions("confined", "claudeAgent").text,
+        "utf8",
+      ),
+    };
     assert.deepStrictEqual(
-      {
-        mcpToolListJsonBytes: Buffer.byteLength(JSON.stringify(tools), "utf8"),
-        kinToolListJsonBytes: Buffer.byteLength(JSON.stringify(kinTools), "utf8"),
-        // The stable instruction text, by seat and independent of its role.
-        kinInstructionsBytes: {
-          owner: Buffer.byteLength(kinInstructions("owner", "claudeAgent").text, "utf8"),
-          confined: Buffer.byteLength(kinInstructions("confined", "claudeAgent").text, "utf8"),
-        },
-        // Every agent's cached prefix holds these: any edit is a cache reset a reviewer sees here.
-        kinSharedInstructionsHash: instructionsHash,
-      },
-      {
+      overPin(measured, {
         mcpToolListJsonBytes: contextBudget.mcpToolListJsonBytes,
         kinToolListJsonBytes: contextBudget.kinToolListJsonBytes,
-        kinInstructionsBytes: contextBudget.kinInstructionsBytes,
-        kinSharedInstructionsHash: contextBudget.kinSharedInstructionsHash,
-      },
+        "kinInstructionsBytes.owner": contextBudget.kinInstructionsBytes.owner,
+        "kinInstructionsBytes.confined": contextBudget.kinInstructionsBytes.confined,
+      }),
+      [],
+      OVER_PIN,
     );
+    // Every agent's cached prefix holds these: any edit is a cache reset a reviewer sees here.
+    assert.strictEqual(instructionsHash, contextBudget.kinSharedInstructionsHash);
   }).pipe(
     Effect.provide(
       withInProcessToolServer(

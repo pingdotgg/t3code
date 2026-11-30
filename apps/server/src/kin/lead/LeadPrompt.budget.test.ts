@@ -165,9 +165,10 @@ const TURN_KINDS = {
   }
 >;
 
-// CI rejects a PR that raises a pinned value, so growth needs the agent-context-increase label.
+// A turn may weigh less than its pin. The agent-context-budget workflow fails a PR that raises a
+// pin above the base branch's until a maintainer adds the agent-context-increase label.
 it.effect.each(Object.keys(TURN_KINDS) as Array<keyof typeof TURN_KINDS>)(
-  "a lead's %s turn weighs what the budget pins",
+  "a lead's %s turn weighs no more than the budget pins",
   (kind) =>
     Effect.gen(function* () {
       const turn = TURN_KINDS[kind];
@@ -191,7 +192,7 @@ it.effect.each(Object.keys(TURN_KINDS) as Array<keyof typeof TURN_KINDS>)(
       expect((yield* prompt.buildSession(given)).full).toBe(built);
       expect(
         Buffer.byteLength(built, "utf8"),
-        "Set kinLeadPromptBytes in agentContextBudget.json to the measured value. Before you cut text to fit, run the evals that cover it (evals/README.md).",
-      ).toBe(contextBudget.kinLeadPromptBytes[kind]);
+        "Over its kinLeadPromptBytes pin in agentContextBudget.json: raise the pin to the measured value and say why in the PR. Before you add text, run the evals that cover it (evals/README.md).",
+      ).toBeLessThanOrEqual(contextBudget.kinLeadPromptBytes[kind]);
     }).pipe(Effect.provide(layer)),
 );

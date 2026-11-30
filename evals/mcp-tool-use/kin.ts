@@ -585,6 +585,8 @@ const safeJson = (value: string): unknown => {
 };
 
 const OWNER_DAY = /Owner time: (\d{4}-\d{2}-\d{2})/;
+// The server passes no month unless the card corrects a recorded payment; none of these do.
+const NOT_A_CORRECTION = "";
 /** The owner's day of a Kin case: its turn's Owner time line, else the latest earlier one. */
 export const kinOwnerDay = ({ prompt, setup }: McpToolUseCase) =>
   [
@@ -1557,11 +1559,15 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
       status: "proposed",
       key: input.invoice.key,
       proposal: input.proposal,
-      shown: cardLines(snapshot, {
-        received,
-        version: 2,
-        ...(input.noBankEvidence === true ? { noBankEvidence: true } : {}),
-      }),
+      shown: cardLines(
+        snapshot,
+        {
+          received,
+          version: 2,
+          ...(input.noBankEvidence === true ? { noBankEvidence: true } : {}),
+        },
+        NOT_A_CORRECTION,
+      ),
       next: paymentProposedNext(input.noBankEvidence === true),
       sensitive: true,
     };
@@ -1587,6 +1593,7 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
         recorded: [],
       },
       { key: input.entry, against: input.invoice.key, version: 2 },
+      NOT_A_CORRECTION,
     ),
     next: RECEIPT_PROPOSED_NEXT,
     sensitive: true,
@@ -1638,7 +1645,7 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
       status: "proposed",
       key: input.invoice.key,
       proposal: input.proposal,
-      shown: cardLines(snapshot, request),
+      shown: cardLines(snapshot, request, NOT_A_CORRECTION),
       next: TAKE_BACK_PROPOSED_NEXT,
       sensitive: true,
     };

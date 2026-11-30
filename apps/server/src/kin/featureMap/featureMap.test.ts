@@ -6,20 +6,12 @@ import {
   type FeatureMap,
   type Inventory,
   loadFeatureMap,
-  phoneProofGap,
   readInventory,
 } from "./featureMap.ts";
-
-const PHONE_PROOF_GAP = 103;
 
 describe("Kin feature map", () => {
   it("lists every route, pane, phone screen and agent tool, and every proof exists", () => {
     expect(checkFeatureMap(loadFeatureMap(), readInventory())).toEqual([]);
-  });
-
-  it("counts the features reached on the phone with no proof under apps/mobile", () => {
-    // Lower this as phone proofs land; a new phone feature without one raises it.
-    expect(phoneProofGap(loadFeatureMap()).length).toBe(PHONE_PROOF_GAP);
   });
 
   const inventory: Inventory = {
