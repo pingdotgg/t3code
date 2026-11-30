@@ -263,6 +263,10 @@ interface Rung {
   readonly held: GitHubHeldCredential;
 }
 
+const isPaused = Schema.is(SourceControlRateLimit.SourceControlRateLimitPausedError);
+// A command that mints a fresh token for a spent App must not keep one read retrying.
+const MAX_TOKEN_HOPS = 8;
+
 /** Whether a rung passes `answer`, or a failure that left none, on to the next rung. */
 function handsOn<A>(kind: Rung["kind"], answer: GitHubAnswer<A> | undefined): boolean {
   switch (kind) {
@@ -469,17 +473,52 @@ export const make = Effect.gen(function* () {
     });
 
     const chosen = yield* choose(host, false);
+    // Each token is its own quota and pause: a spent App steps aside for the next one.
+    const installationRung = (token: Redacted.Redacted<string>) =>
+      credentials.fingerprint(host, Redacted.value(token)).pipe(
+        Effect.map((fingerprint): Rung => ({
+          kind: "installation",
+          held: { source: "installation", token, fingerprint: `installation:${fingerprint}` },
+        })),
+      );
     // A pinned credential holds a read to one account's view, which the installation may exceed.
     const installation =
       input.shareable === true && (yield* PinnedGitHubCredential) === null
         ? yield* readToken.get(host)
         : Option.none();
 
+    /** When `sent` says the installation token is out of quota, the time it comes back. */
+    const spentUntil = Effect.fnUntraced(function* (
+      sent: Result.Result<{ readonly answer: GitHubAnswer<A> }, unknown>,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      if (Result.isSuccess(sent)) {
+        return sent.success.answer._tag === "RateLimited"
+          ? (retryAtFrom(sent.success.answer.headers, now) ?? now + 60_000)
+          : undefined;
+      }
+      return isPaused(sent.failure) ? sent.failure.retryAt : undefined;
+    });
+
+    let hops = 0;
     /** The rung a request that `rung` hands on goes to, if there is one. */
-    const next = (rung: Rung): Effect.Effect<Option.Option<Rung>> => {
+    const next = (
+      rung: Rung,
+      sent: Result.Result<{ readonly answer: GitHubAnswer<A> }, unknown>,
+    ): Effect.Effect<Option.Option<Rung>> => {
       switch (rung.kind) {
         case "installation":
-          return Effect.succeedSome(chosen);
+          return Effect.gen(function* () {
+            const until = yield* spentUntil(sent);
+            if (until === undefined) return Option.some(chosen);
+            yield* readToken.spent(rung.held.token, until);
+            if (++hops >= MAX_TOKEN_HOPS) return Option.some(chosen);
+            const another = yield* readToken.get(host);
+            return Option.isSome(another) &&
+              Redacted.value(another.value) !== Redacted.value(rung.held.token)
+              ? Option.some(yield* installationRung(another.value))
+              : Option.some(chosen);
+          });
         case "app":
           return Effect.option(personalCredential(host));
         case "user":
@@ -492,8 +531,10 @@ export const make = Effect.gen(function* () {
       slots
         .withPermit(
           Effect.gen(function* () {
+            // The reserve keeps the user's own quota for what they ask for; an App spends all of its.
+            const allowReserve = input.allowReserve || rung.kind === "installation";
             const sent = yield* Effect.result(
-              quota.admit(host, input.resource, { allowReserve: input.allowReserve }).pipe(
+              quota.admit(host, input.resource, { allowReserve }).pipe(
                 Effect.andThen(
                   // The user's credential stands behind a paused installation, so nothing waits on it.
                   limits.check(
@@ -537,7 +578,7 @@ export const make = Effect.gen(function* () {
               ),
             );
             if (handsOn(rung.kind, Result.isSuccess(sent) ? sent.success.answer : undefined)) {
-              const following = yield* next(rung);
+              const following = yield* next(rung, sent);
               if (Option.isSome(following)) {
                 yield* passOn(rung, sent);
                 return { _tag: "Retry", with: following.value } as const;
@@ -558,15 +599,7 @@ export const make = Effect.gen(function* () {
         );
 
     let rung: Rung = Option.isSome(installation)
-      ? {
-          kind: "installation",
-          // One installation's tokens share its quota, so its pauses outlast any one token.
-          held: {
-            source: "installation",
-            token: installation.value,
-            fingerprint: `${host}:installation`,
-          },
-        }
+      ? yield* installationRung(installation.value)
       : chosen;
     while (true) {
       const outcome = yield* attempt(rung);

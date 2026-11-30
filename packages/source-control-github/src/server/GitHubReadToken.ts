@@ -2,6 +2,7 @@ import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUt
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -28,8 +29,14 @@ export const GitHubReadToken = Context.Reference<{
   readonly get: (host: string) => Effect.Effect<Option.Option<Redacted.Redacted<string>>>;
   /** Runs the command again on the next `get`, and never hands out `rejected` again. */
   readonly invalidate: (rejected: Redacted.Redacted<string>) => Effect.Effect<void>;
+  /** Tells the command `token` is out of quota until `retryAt` (ms) and asks it for another. */
+  readonly spent: (token: Redacted.Redacted<string>, retryAt: number) => Effect.Effect<void>;
 }>("@t3tools/source-control-github/server/GitHubReadToken", {
-  defaultValue: () => ({ get: () => Effect.succeedNone, invalidate: () => Effect.void }),
+  defaultValue: () => ({
+    get: () => Effect.succeedNone,
+    invalidate: () => Effect.void,
+    spent: () => Effect.void,
+  }),
 });
 
 /** @public */
@@ -39,27 +46,60 @@ export const make = Effect.gen(function* () {
   const process = (yield* SourceControlHost.SourceControlHost).process;
   const cwd = yield* HostProcess.WorkingDirectory;
   const refused = new Set<string>();
+  const spentUntil = new Map<string, number>();
+  let current: string | undefined;
+  // Named to the next run as GH_READ_TOKEN_SPENT(_UNTIL, epoch s) so a rotating command skips it.
+  let lastSpent: { readonly token: string; readonly retryAt: number } | undefined;
 
   const cache = yield* Cache.makeWith(
     () =>
-      process
-        .run({
-          operation: "GitHubReadToken.get",
-          command,
-          args: [],
-          cwd,
-          env: { GH_DEBUG: "", GH_PROMPT_DISABLED: "1" },
-          timeoutMs: 10_000,
-        })
-        .pipe(
-          Effect.map((output) => output.stdout.trim()),
-          // A command that keeps printing a token GitHub refused waits out FAILURE_TTL.
-          Effect.filterOrFail(
-            (token) => /^\S+$/.test(token) && !refused.has(token),
-            () => "no usable token",
-          ),
-          Effect.map(Redacted.make),
-        ),
+      Effect.suspend(() => {
+        const spent = lastSpent;
+        return process
+          .run({
+            operation: "GitHubReadToken.get",
+            command,
+            args: [],
+            cwd,
+            env: {
+              GH_DEBUG: "",
+              GH_PROMPT_DISABLED: "1",
+              ...(spent === undefined
+                ? {}
+                : {
+                    GH_READ_TOKEN_SPENT: spent.token,
+                    GH_READ_TOKEN_SPENT_UNTIL: String(Math.ceil(spent.retryAt / 1_000)),
+                  }),
+            },
+            timeoutMs: 10_000,
+          })
+          .pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (lastSpent === spent) lastSpent = undefined;
+              }),
+            ),
+            Effect.map((output) => output.stdout.trim()),
+            Effect.flatMap((token) =>
+              Clock.currentTimeMillis.pipe(
+                // A command that keeps printing a refused or spent token waits out FAILURE_TTL.
+                Effect.filterOrFail(
+                  (now) =>
+                    /^\S+$/.test(token) &&
+                    !refused.has(token) &&
+                    (spentUntil.get(token) ?? 0) <= now,
+                  () => "no usable token",
+                ),
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    current = token;
+                  }),
+                ),
+                Effect.as(Redacted.make(token)),
+              ),
+            ),
+          );
+      }),
     {
       capacity: 1,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? TOKEN_TTL : FAILURE_TTL),
@@ -72,6 +112,16 @@ export const make = Effect.gen(function* () {
     invalidate: (rejected: Redacted.Redacted<string>) =>
       Effect.suspend(() => {
         refused.add(Redacted.value(rejected));
+        return Cache.invalidate(cache, HOST);
+      }),
+    spent: (token: Redacted.Redacted<string>, retryAt: number) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) => {
+        for (const [spent, until] of spentUntil) if (until <= now) spentUntil.delete(spent);
+        const value = Redacted.value(token);
+        spentUntil.set(value, Math.max(retryAt, spentUntil.get(value) ?? 0));
+        // Requests still holding a token the command already replaced need not run it again.
+        if (value !== current) return Effect.void;
+        lastSpent = { token: value, retryAt };
         return Cache.invalidate(cache, HOST);
       }),
   };
