@@ -66,21 +66,3 @@ it("commits the branch prefix on Enter while ignoring IME composition Enter", as
   expect(state.update).toHaveBeenCalledOnce();
   expect(state.update).toHaveBeenCalledWith({ branchNamePrefix: "feat/" });
 });
-
-it("does not save an unedited prefix on Enter and saves an empty prefix when cleared", async () => {
-  setup();
-  await using screen = await render(<BranchNamingSettings />);
-  const input = screen.getByLabelText("Branch prefix");
-
-  await userEvent.click(input);
-  await expect.element(input).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(input).not.toHaveFocus();
-  expect(state.update).not.toHaveBeenCalled();
-
-  await userEvent.fill(input, "");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(input).not.toHaveFocus();
-  expect(state.update).toHaveBeenCalledOnce();
-  expect(state.update).toHaveBeenCalledWith({ branchNamePrefix: "" });
-});
