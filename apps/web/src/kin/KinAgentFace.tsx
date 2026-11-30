@@ -76,10 +76,10 @@ function LiveFace(props: {
   const root = useRef<HTMLSpanElement>(null);
   const body = useRef<HTMLSpanElement>(null);
   const resting = props.shown === "idle";
-  const dozing = useKinFaceDozing(resting, props.quietSince);
+  const running = useFaceRunning(root);
+  const dozing = useKinFaceDozing(resting, props.quietSince, running);
   const pose: Pose = resting && dozing ? "dozing" : props.shown;
 
-  const running = useFaceRunning(root);
   const [shownAt] = useState(() => Date.now());
   const quietSince = props.quietSince === null ? shownAt : Date.parse(props.quietSince);
   const beats = useRef<ReturnType<typeof createKinFaceBeats> | null>(null);

@@ -75,7 +75,11 @@ import {
   kinLastTurnFailed,
   kinLiveFaces,
 } from "@t3tools/client-runtime/kin/kinFaces";
-import { useKinDoneFaces, useKinLabelHold } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
+import {
+  useKinDoneFaces,
+  useKinLabelHold,
+  useKinLineSlots,
+} from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { KIN_WORKING_COPY } from "@t3tools/client-runtime/kin/kinChatWorking";
 import { useKinSendHoldNow } from "@t3tools/client-runtime/kin/react/kinSendHold";
 import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
@@ -1388,38 +1392,41 @@ function KinPresenceLines(props: {
     direct: props.direct,
     lines: [...rows.map((row) => row.presence.agentId), ...finished],
   }).lines;
-  if (rows.length === 0 && finished.length === 0) return <div className="h-9" />;
+  const slots = useKinLineSlots([...rows.map((row) => row.presence.agentId), ...finished]);
+  if (slots.length === 0) return <div className="h-9" />;
   return (
     <>
-      {rows.map((row) => (
-        <KinPresenceLine
-          key={row.presence.agentId}
-          environmentId={props.environmentId}
-          row={row}
-          live={live.has(row.presence.agentId)}
-          name={props.agentNames.get(row.presence.agentId) ?? null}
-          showName={props.showName}
-          stop={
-            row.presence.wakeupId === null
-              ? "idle"
-              : (props.stops.get(row.presence.wakeupId) ?? "idle")
-          }
-        />
-      ))}
-      {finished.map((agentId) => (
-        // Where the line stood, its face alone takes the reply in, then the row goes.
-        <div
-          key={agentId}
-          aria-hidden
-          className="mx-auto flex h-9 w-full max-w-3xl items-center px-5"
-        >
-          <KinAvatar
-            avatar={kinAgentAvatar(agentId)}
-            size="sm"
-            face={{ state: "done", live: live.has(agentId) }}
+      {slots.map((agentId) => {
+        const row = rows.find((one) => one.presence.agentId === agentId);
+        return row === undefined ? (
+          // Where the line stood, its face alone takes the reply in, then the row goes.
+          <div
+            key={agentId}
+            aria-hidden
+            className="mx-auto flex h-9 w-full max-w-3xl items-center px-5"
+          >
+            <KinAvatar
+              avatar={kinAgentAvatar(agentId)}
+              size="sm"
+              face={{ state: "done", live: live.has(agentId) }}
+            />
+          </div>
+        ) : (
+          <KinPresenceLine
+            key={row.presence.agentId}
+            environmentId={props.environmentId}
+            row={row}
+            live={live.has(row.presence.agentId)}
+            name={props.agentNames.get(row.presence.agentId) ?? null}
+            showName={props.showName}
+            stop={
+              row.presence.wakeupId === null
+                ? "idle"
+                : (props.stops.get(row.presence.wakeupId) ?? "idle")
+            }
           />
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 }

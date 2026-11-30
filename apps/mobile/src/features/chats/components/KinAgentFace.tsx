@@ -67,10 +67,14 @@ export function KinAgentFace(props: {
     props.face.landing?.messages ?? NO_MESSAGES,
   );
   const resting = shown === "idle";
-  const dozing = useKinFaceDozing(resting && props.face.live, props.face.quietSince ?? null);
-  const pose: Pose = resting && dozing ? "dozing" : shown;
   const active = useAppActive();
   const reduceMotion = useReduceMotionEnabled();
+  const dozing = useKinFaceDozing(
+    resting && props.face.live,
+    props.face.quietSince ?? null,
+    props.face.live && active && !reduceMotion,
+  );
+  const pose: Pose = resting && dozing ? "dozing" : shown;
   const moving = props.face.live && active && !reduceMotion && !STILL.has(pose);
   const hop = useHop(moving && pose === "done");
   if (!moving) return <Blobatar name={props.seed} size={props.size} expression={POSE[pose]} />;

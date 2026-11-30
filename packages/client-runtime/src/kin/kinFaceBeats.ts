@@ -1,5 +1,5 @@
 // @effect-diagnostics globalDate:off globalTimers:off - A face's beat timer runs in the browser, outside an Effect runtime.
-import { kinFaceBeat, type KinFaceBeat } from "./kinFaces.ts";
+import { KIN_FACE_DOZE_AFTER_MS, kinFaceBeat, type KinFaceBeat } from "./kinFaces.ts";
 
 /** A beat as it plays: something the face can stop mid-way. */
 interface KinFacePlaying {
@@ -50,5 +50,31 @@ export function createKinFaceBeats(play: (beat: KinFaceBeat) => KinFacePlaying |
       moving = false;
       stop();
     },
+  };
+}
+
+/**
+ * A resting face's one doze timer, armed only while the face can move. Paused, it arms nothing
+ * and reads the quiet as it stands each time it is asked, so a still face can still doze.
+ */
+export function createKinFaceDoze(onDoze: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+  return {
+    update(input: {
+      readonly resting: boolean;
+      readonly moving: boolean;
+      readonly quietSince: number;
+    }) {
+      stop();
+      if (!input.resting) return;
+      const waitMs = input.quietSince + KIN_FACE_DOZE_AFTER_MS - Date.now();
+      if (input.moving) timer = setTimeout(onDoze, Math.max(0, waitMs));
+      else if (waitMs <= 0) onDoze();
+    },
+    dispose: stop,
   };
 }

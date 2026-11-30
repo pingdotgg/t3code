@@ -16,7 +16,7 @@ import { cn } from "../../../lib/cn";
 import { useReduceMotionEnabled } from "../../../lib/appState";
 import { KinAvatar } from "./KinAvatar";
 import { kinAgentFaceState, kinLiveFaces } from "@t3tools/client-runtime/kin/kinFaces";
-import { useKinDoneFaces } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
+import { useKinDoneFaces, useKinLineSlots } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { kinAgentAvatar } from "@t3tools/client-runtime/kin/kinScreenState";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
@@ -82,8 +82,9 @@ export function KinPresenceLines(props: {
     direct: props.direct,
     lines: [...rows.map((row) => row.presence.agentId), ...finished],
   }).lines;
+  const slots = useKinLineSlots([...rows.map((row) => row.presence.agentId), ...finished]);
   // Empty placeholder matches a single working row's height so the composer and feed never jump.
-  if (rows.length === 0 && finished.length === 0) {
+  if (slots.length === 0) {
     return (
       <View className="pt-1.5">
         <View className="h-12 android:h-[52px]" />
@@ -92,36 +93,38 @@ export function KinPresenceLines(props: {
   }
   return (
     <View className="gap-1.5 pt-1.5">
-      {rows.map((row) => (
-        <KinPresenceLine
-          key={row.presence.agentId}
-          row={row}
-          name={props.agentNames.get(row.presence.agentId) ?? null}
-          showName={props.showName === true}
-          visible={props.visible}
-          live={props.visible && live.has(row.presence.agentId)}
-          stop={
-            row.presence.wakeupId === null
-              ? "idle"
-              : (props.stops.get(row.presence.wakeupId) ?? "idle")
-          }
-        />
-      ))}
-      {finished.map((agentId) => (
-        // Where the line stood, its face alone takes the reply in, then the row goes.
-        <View
-          key={agentId}
-          accessible={false}
-          importantForAccessibility="no-hide-descendants"
-          className="min-h-12 flex-row items-center px-5 py-0.5 android:min-h-[52px]"
-        >
-          <KinAvatar
-            avatar={kinAgentAvatar(agentId)}
-            size="small"
-            face={{ state: "done", live: props.visible && live.has(agentId) }}
+      {slots.map((agentId) => {
+        const row = rows.find((one) => one.presence.agentId === agentId);
+        return row === undefined ? (
+          // Where the line stood, its face alone takes the reply in, then the row goes.
+          <View
+            key={agentId}
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            className="min-h-12 flex-row items-center px-5 py-0.5 android:min-h-[52px]"
+          >
+            <KinAvatar
+              avatar={kinAgentAvatar(agentId)}
+              size="small"
+              face={{ state: "done", live: props.visible && live.has(agentId) }}
+            />
+          </View>
+        ) : (
+          <KinPresenceLine
+            key={agentId}
+            row={row}
+            name={props.agentNames.get(agentId) ?? null}
+            showName={props.showName === true}
+            visible={props.visible}
+            live={props.visible && live.has(agentId)}
+            stop={
+              row.presence.wakeupId === null
+                ? "idle"
+                : (props.stops.get(row.presence.wakeupId) ?? "idle")
+            }
           />
-        </View>
-      ))}
+        );
+      })}
     </View>
   );
 }

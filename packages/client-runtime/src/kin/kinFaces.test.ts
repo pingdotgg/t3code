@@ -17,6 +17,7 @@ import {
   kinInitialsFontSize,
   kinInitialsTone,
   kinLastTurnFailed,
+  kinLineSlots,
   kinLiveFaces,
 } from "./kinFaces.ts";
 
@@ -296,6 +297,21 @@ describe("kinFaceBeat", () => {
       kinFaceBeat(index, KIN_FACE_DOZE_AFTER_MS),
     );
     expect(Math.min(...dozing.map((one) => one.waitMs))).toBeGreaterThanOrEqual(14_000);
+  });
+});
+
+describe("kinLineSlots", () => {
+  it("keeps a finished face in its own row while the lines below it still work", () => {
+    // Two at work; the upper one replies and hops where it stood, the other stays below it.
+    let slots = kinLineSlots([], ["chief", "finance"]);
+    expect(slots).toEqual(["chief", "finance"]);
+    slots = kinLineSlots(slots, ["finance", "chief"]);
+    expect(slots).toEqual(["chief", "finance"]);
+    // A newcomer takes the next row; a face that has gone gives its row up.
+    slots = kinLineSlots(slots, ["finance", "ops", "chief"]);
+    expect(slots).toEqual(["chief", "finance", "ops"]);
+    expect(kinLineSlots(slots, ["finance", "ops"])).toEqual(["finance", "ops"]);
+    expect(kinLineSlots(slots, [])).toEqual([]);
   });
 });
 

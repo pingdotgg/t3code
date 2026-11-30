@@ -2,13 +2,14 @@
 import type { KinMessage, KinPresence } from "@t3tools/contracts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { createKinFaceDoze } from "../kinFaceBeats.ts";
 import { createKinLabelHold, type KinLabelHoldSnapshot } from "../kinLive.ts";
 import {
   KIN_FACE_DONE_MS,
-  KIN_FACE_DOZE_AFTER_MS,
   KIN_FACE_REST,
   kinEndedTurns,
   kinFaceStep,
+  kinLineSlots,
   kinTurnLanded,
   type KinFaceState,
   type KinFaceTurn,
@@ -50,21 +51,35 @@ export function useKinShownFace(
   return hopping && state === "idle" ? "done" : state;
 }
 
-/** True once a resting face has been quiet for `KIN_FACE_DOZE_AFTER_MS`: one timer, no polling. */
-export function useKinFaceDozing(resting: boolean, quietSince: string | null): boolean {
-  const key = `${resting}:${quietSince}`;
+/**
+ * True once a resting face has been quiet for `KIN_FACE_DOZE_AFTER_MS`. While it can move, one
+ * timer to that moment; paused, no timer: the quiet is read when it pauses, resumes or changes.
+ */
+export function useKinFaceDozing(
+  resting: boolean,
+  quietSince: string | null,
+  moving: boolean,
+): boolean {
+  const [shownAt] = useState(() => Date.now());
+  const since = quietSince === null ? shownAt : Date.parse(quietSince);
+  const key = `${resting}:${since}`;
   const [dozingAt, setDozingAt] = useState<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one timer to the moment the quiet turns into dozing
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms the one doze timer only while the face can move
   useEffect(() => {
-    if (!resting) return;
-    const since = quietSince === null ? Date.now() : Date.parse(quietSince);
-    const timer = setTimeout(
-      () => setDozingAt(key),
-      Math.max(0, since + KIN_FACE_DOZE_AFTER_MS - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [key, resting, quietSince]);
+    const doze = createKinFaceDoze(() => setDozingAt(key));
+    doze.update({ resting, moving, quietSince: since });
+    return doze.dispose;
+  }, [key, resting, moving, since]);
   return resting && dozingAt === key;
+}
+
+/** The rows a chat's working lines and done moments sit in; see `kinLineSlots`. */
+export function useKinLineSlots(shown: ReadonlyArray<string>): ReadonlyArray<string> {
+  const [slots, setSlots] = useState<ReadonlyArray<string>>(shown);
+  const next = kinLineSlots(slots, shown);
+  const same = next.length === slots.length && next.every((agentId, i) => agentId === slots[i]);
+  if (!same) setSlots(next);
+  return same ? slots : next;
 }
 
 /**

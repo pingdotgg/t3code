@@ -253,6 +253,18 @@ const kinFaceDozing = (quietMs: number) => quietMs >= KIN_FACE_DOZE_AFTER_MS;
 
 // Which faces live
 
+/**
+ * The rows a chat's working lines and done moments sit in. A face keeps its row for as long as it
+ * shows, so a finished face hops where its line stood; a newcomer takes the next row.
+ */
+export function kinLineSlots(
+  previous: ReadonlyArray<string>,
+  shown: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const kept = previous.filter((agentId) => shown.includes(agentId));
+  return [...kept, ...shown.filter((agentId) => !kept.includes(agentId))];
+}
+
 /** At most this many faces move on one screen. */
 const KIN_LIVE_FACES_MAX = 2;
 
