@@ -2,6 +2,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { useAtom } from "@effect/atom-react";
 import {
   issueLabelsAfterPicks,
+  issueLabelSearchView,
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
@@ -16,6 +17,7 @@ import { m } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
+import { useDebouncedValue } from "../../state/queries";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestLabelDot } from "../pull-requests/PullRequestLabelDot";
 import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
@@ -33,6 +35,17 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const result = useEnvironmentQuery(issueEnvironment.candidates(target));
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query.trim(), 250);
+  const hostQuery = result.data?.labelSearch === true && debouncedQuery ? debouncedQuery : null;
+  const search = useEnvironmentQuery(
+    hostQuery === null
+      ? null
+      : issueEnvironment.candidates({
+          ...target,
+          input: { ...target.input, labelQuery: hostQuery },
+        }),
+  );
+  const view = issueLabelSearchView({ data: result.data, query, debouncedQuery, search });
   // The atom carries a closed sheet's picks to the next one; this sheet's own live here.
   const [stored, setStored] = useAtom(issueLabelPicksFamily(issueParamsKey(route.params)));
   // Picks against an older read are dropped once, when the sheet opens.
@@ -46,11 +59,7 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const draft = current.draft;
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
-  const needle = query.trim().toLowerCase();
-  // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (result.data?.labels ?? []).filter((label) =>
-    `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const candidates = view.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
@@ -94,10 +103,10 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
           ? (access?.blocked ?? gt("Changing labels needs triage access on this tracker."))
           : null
       }
-      pending={result.isPending && !result.data}
-      loadError={result.data ? null : result.error}
-      onRetry={result.refresh}
-      truncated={result.data?.truncated === true}
+      pending={(result.isPending && !result.data) || view.pending}
+      loadError={result.data ? view.error : result.error}
+      onRetry={hostQuery === null ? result.refresh : search.refresh}
+      truncated={view.truncated}
       onToggle={(name) => {
         const label = candidates.find((entry) => entry.name === name);
         if (label) {

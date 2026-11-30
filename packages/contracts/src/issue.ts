@@ -107,6 +107,8 @@ export const IssueCandidatesInput = Schema.Struct({
   ...IssueScopeRef.fields,
   /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
   query: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
+  /** Text to search labels for, where the candidates offer `labelSearch`. */
+  labelQuery: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
 });
 export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 
@@ -482,6 +484,8 @@ export type IssueAssigneeCandidate = typeof IssueAssigneeCandidate.Type;
 export const IssueCandidates = Schema.Struct({
   labels: Schema.Array(IssueLabelCandidate),
   assignees: Schema.Array(IssueAssigneeCandidate),
+  /** `labels` is incomplete, and the tracker searches the rest by `IssueCandidatesInput.labelQuery`. */
+  labelSearch: Schema.optional(Schema.Boolean),
   /** `assignees` is incomplete, and the tracker searches the rest by `IssueCandidatesInput.query`. */
   assigneeSearch: Schema.optional(Schema.Boolean),
   /** The tracker has more than were read, so somebody missing is not necessarily ineligible. */

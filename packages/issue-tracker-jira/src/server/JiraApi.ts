@@ -22,6 +22,7 @@ import type { AdfNode } from "./adf.ts";
 export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
 const PAGE = 100;
+const LABEL_SUGGESTION_LIMIT = 50;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
 
@@ -228,6 +229,12 @@ export class JiraApi extends Context.Service<
       audience: IssueCommentAudience | undefined,
     ) => Effect.Effect<void, IssueTrackerError>;
     readonly labels: Effect.Effect<
+      { readonly names: ReadonlyArray<string>; readonly truncated: boolean },
+      IssueTrackerError
+    >;
+    readonly searchLabels: (
+      query: string,
+    ) => Effect.Effect<
       { readonly names: ReadonlyArray<string>; readonly truncated: boolean },
       IssueTrackerError
     >;
@@ -527,6 +534,22 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.map((page) => page.values)),
   ).pipe(Effect.map((page) => ({ names: page.items, truncated: page.truncated })));
 
+  const searchLabels: JiraApi["Service"]["searchLabels"] = (query) =>
+    send(
+      "searchLabels",
+      Schema.Struct({ results: Schema.Array(Schema.Struct({ value: Schema.String })) }),
+      {
+        method: "GET",
+        path: "/rest/api/3/jql/autocompletedata/suggestions",
+        query: { fieldName: "labels", fieldValue: query, maxResults: LABEL_SUGGESTION_LIMIT },
+      },
+    ).pipe(
+      Effect.map(({ results }) => ({
+        names: results.map((result) => result.value),
+        truncated: results.length >= LABEL_SUGGESTION_LIMIT,
+      })),
+    );
+
   const assignable: JiraApi["Service"]["assignable"] = (project, filter) =>
     paged(
       (startAt) =>
@@ -560,6 +583,7 @@ export const make = Effect.gen(function* () {
     transition,
     addComment,
     labels,
+    searchLabels,
     assignable,
     findUsers,
   });

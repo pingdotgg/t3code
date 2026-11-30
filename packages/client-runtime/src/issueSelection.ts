@@ -1,9 +1,49 @@
-import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@t3tools/contracts";
+import type {
+  IssueAssigneeCandidate,
+  IssueCandidates,
+  IssueDetail,
+  IssueLabelCandidate,
+} from "@t3tools/contracts";
 
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 
 type Labelled = Pick<IssueDetail, "labels">;
 type Assigned = Pick<IssueDetail, "assignees">;
+
+export function issueLabelSearchView(input: {
+  readonly data: Pick<IssueCandidates, "labels" | "labelSearch" | "truncated"> | null;
+  readonly query: string;
+  readonly debouncedQuery: string;
+  readonly search: {
+    readonly data: Pick<IssueCandidates, "labels" | "truncated"> | null;
+    readonly isPending: boolean;
+    readonly error: string | null;
+  };
+}) {
+  const query = input.query.trim();
+  const needle = query.toLowerCase();
+  const searching = input.data?.labelSearch === true && query.length > 0;
+  const current = searching && query === input.debouncedQuery;
+  const results = current ? input.search.data : null;
+  const candidates = new Map<string, IssueLabelCandidate>();
+  for (const label of input.data?.labels ?? []) {
+    if (
+      label.name.toLowerCase().includes(needle) ||
+      (label.description ?? "").toLowerCase().includes(needle)
+    ) {
+      candidates.set(label.name, label);
+    }
+  }
+  for (const label of results?.labels ?? []) {
+    if (!candidates.has(label.name)) candidates.set(label.name, label);
+  }
+  return {
+    candidates: [...candidates.values()],
+    pending: searching && (!current || input.search.isPending) && candidates.size === 0,
+    error: current && candidates.size === 0 ? input.search.error : null,
+    truncated: results?.truncated ?? input.data?.labelSearch ?? input.data?.truncated ?? false,
+  };
+}
 
 /**
  * The loaded people a query matches by name or by the tracker's own search, which also reads
