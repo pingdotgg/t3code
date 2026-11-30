@@ -56,6 +56,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
@@ -784,12 +785,18 @@ function WorkspacePreparationRetryButton(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  readonly inline?: boolean;
 }) {
   const retryable = useAtomValue(
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
     (thread) => {
-      const run = thread?.projection.runs.find((candidate) => candidate.id === props.runId);
-      return run?.status === "failed" && run.workspacePreparation !== undefined;
+      const projection = thread?.projection;
+      const run = projection?.runs.find((candidate) => candidate.id === props.runId);
+      return (
+        projection !== undefined &&
+        run !== undefined &&
+        workspacePreparationRetryRunIds([run], projection.turnItems).has(run.id)
+      );
     },
   );
   const gt = useGT();
@@ -797,7 +804,7 @@ function WorkspacePreparationRetryButton(props: {
   const [busy, setBusy] = useState(false);
   if (!retryable) return null;
   return (
-    <View className="ml-7 mt-2">
+    <View className={props.inline ? "shrink-0" : "ml-7 mt-2"}>
       <Button
         label={gt("Retry")}
         tone="secondary"
@@ -1111,6 +1118,18 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
     >
       <WorkLogPressable
+        trailing={
+          row.projectedItem.visibility === "local" &&
+          notice.type === "run_interrupt_result" &&
+          notice.runId !== null ? (
+            <WorkspacePreparationRetryButton
+              inline
+              environmentId={props.environmentId}
+              threadId={notice.threadId}
+              runId={notice.runId}
+            />
+          ) : null
+        }
         accessibilityRole={
           notifiedSubagentThreadId !== undefined
             ? "link"
