@@ -706,8 +706,8 @@ function ConfiguredCloudLinkRow({
     </Button>
   );
   const refreshLinkState = useEffectEvent(cloudLinkState.refresh);
-  // The onboarding dialog reads this state from app start, so opening the row starts no read of
-  // its own. A read still running is left to answer.
+  // The onboarding dialog keeps this atom mounted from app start, so its revalidate-on-mount never
+  // fires for this row. Refresh on open, but leave a read that is still running to answer.
   const refreshOnOpen = useEffectEvent(() => {
     if (!cloudLinkState.isPending) cloudLinkState.refresh();
   });
