@@ -958,6 +958,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
 it.effect("a compacted thread reads every run, but records and prompts only for recent ones", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
     const threadId = yield* addRolledBackRecoveryCandidate("compacted");
     const created = yield* DateTime.now;
     const at = (minutes: number) => DateTime.add(created, { minutes });
@@ -1232,6 +1233,19 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
     yield* compaction(11, "completed");
     const latest = expected([2, 4, 11, 12, 13, 14, 15]);
     assert.deepEqual(yield* read(), latest);
+    // The compaction is found by its type and status, not by walking the conversation rows.
+    const lookup = traceSqlStatements();
+    yield* read().pipe(Effect.withTracer(lookup.tracer));
+    const compactionQuery = lookup.statements.find((statement) =>
+      statement.includes("WITH compaction AS"),
+    );
+    assert.isDefined(compactionQuery);
+    assert.include(
+      (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${compactionQuery}`))
+        .map((row) => row.detail)
+        .join("\n"),
+      "turn_items_thread_type_idx (thread_id=? AND type=? AND status=?)",
+    );
 
     // A compaction that was rolled back, failed or is still running does not move the window.
     yield* compaction(13, "completed");
