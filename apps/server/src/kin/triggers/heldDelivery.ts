@@ -15,14 +15,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { WriteAudience } from "../chat/KinChatRepository.ts";
 import type { KinChatService } from "../chat/KinChatService.ts";
+import { memberReads } from "../chat/sharing.ts";
 import { turnChat } from "../lead/Audience.ts";
 import * as Reach from "../lead/Reach.ts";
 import type { KinPushSender } from "../push/KinPushSender.ts";
 import { aboutOf, noteAbout } from "../push/pushAbout.ts";
 import { factsStand } from "../pulse/factState.ts";
+import { ownerLevel } from "../people/KinAccess.ts";
 import { reservedByCheckIn } from "../pulse/leftForCheckIn.ts";
 import { heldGivenBody, isGivenHeld, TASK_NEWS } from "../work/assignNotices.ts";
-import { ASK_RING } from "./askRing.ts";
+import { UNCONFIRMED_CHANGE } from "../work/unconfirmedFacts.ts";
 import {
   ANSWERS_WITHIN_MS,
   cancelHeld,
@@ -34,8 +36,8 @@ import {
 /** A delivered held line's message id is this before its first hold's id. */
 export const HELD_ID = "kin-held:";
 /**
- * A teammate's direct message that reached someone in their quiet hours without ringing: its id
- * follows. Posted already, so it is never a chat line; their banner waits for the hours' end.
+ * A message or card that reached someone in their hold without ringing: its id follows. Posted
+ * already, so it is never a chat line; their chat's one banner waits for the hold's end.
  */
 export const DM_NEWS = "kin-dm-news:";
 const decodeRelay = Schema.decodeUnknownOption(Schema.fromJsonString(KinMessageRelay));
@@ -43,8 +45,8 @@ const decodeRelay = Schema.decodeUnknownOption(Schema.fromJsonString(KinMessageR
 /**
  * Posts every held line now due, oldest first, one message per chat and kind. The message id
  * comes from the first line held, so a run repeated after a crash finds its own post. Task news
- * due goes as one banner per person and mover, a direct message's waited ring as one per
- * sender's chat, and an ask's as its own; none posts anything.
+ * due goes as one banner per person and mover, and a direct message's waited ring as one per
+ * sender's chat; neither posts anything.
  */
 export const deliverHeld = Effect.fn("KinQuiet.deliver")(function* (
   orgId: KinOrgId,
@@ -55,7 +57,6 @@ export const deliverHeld = Effect.fn("KinQuiet.deliver")(function* (
   const now = yield* Clock.currentTimeMillis;
   yield* deliverNews(orgId, now, push);
   yield* deliverDms(orgId, now, push);
-  yield* deliverAskRings(orgId, now, push);
   const rows = yield* sql<{
     holdId: string;
     chatId: string;
@@ -75,7 +76,6 @@ export const deliverHeld = Effect.fn("KinQuiet.deliver")(function* (
     WHERE org_id = ${orgId} AND delivered_at IS NULL AND deliver_at <= ${now}
       AND substr(kind, 1, ${TASK_NEWS.length}) != ${TASK_NEWS}
       AND substr(kind, 1, ${DM_NEWS.length}) != ${DM_NEWS}
-      AND substr(kind, 1, ${ASK_RING.length}) != ${ASK_RING}
       AND NOT ${reservedByCheckIn(sql)}
     ORDER BY held_at, rowid`;
   const groups = new Map<string, Array<(typeof rows)[number]>>();
@@ -201,7 +201,7 @@ const deliverNews = Effect.fn("KinQuiet.deliverNews")(function* (
   }
 });
 
-/** Direct messages whose ring waited out someone's quiet hours: one banner per sender's chat. */
+/** Messages and cards whose ring waited out someone's hold: one banner per person and chat. */
 const deliverDms = Effect.fn("KinQuiet.deliverDms")(function* (
   orgId: KinOrgId,
   now: number,
@@ -221,54 +221,122 @@ const deliverDms = Effect.fn("KinQuiet.deliverDms")(function* (
   }
   for (const group of chats.values()) {
     const ids = group.map((row) => row.holdId);
-    const quietUntil = yield* personQuietUntil(orgId, group[0]!.personId, now);
-    if (quietUntil !== undefined) {
-      yield* sql`UPDATE kin_held_posts SET deliver_at = ${quietUntil}
-        WHERE org_id = ${orgId} AND hold_id IN ${sql.in(ids)}`;
-      continue;
-    }
-    yield* sql`UPDATE kin_held_posts SET delivered_at = ${now}
-      WHERE org_id = ${orgId} AND hold_id IN ${sql.in(ids)}`;
-    if (push !== undefined) yield* push.notify({ _tag: "dm", orgId, holdIds: ids });
+    yield* Effect.gen(function* () {
+      const quietUntil = yield* personQuietUntil(orgId, group[0]!.personId, now);
+      // Only what this sweep read as due and nobody has claimed or moved since.
+      if (quietUntil !== undefined) {
+        yield* sql`UPDATE kin_held_posts SET deliver_at = ${quietUntil}
+          WHERE org_id = ${orgId} AND hold_id IN ${sql.in(ids)} AND delivered_at IS NULL
+            AND deliver_at <= ${now}`;
+        return;
+      }
+      const claimed = yield* claimHeld(orgId, ids, now);
+      if (claimed.length > 0 && push !== undefined)
+        yield* push.notify({ _tag: "dm", orgId, holdIds: claimed });
+    }).pipe(
+      Effect.catch((cause) => Effect.logWarning("Kin held banner not sent", { orgId, cause })),
+    );
   }
 });
 
 /**
- * Each ask's waited ring now due, on its own: claimed by one sweep alone, so two sweeps never
- * ring it twice, and one that fails stops none of the rest. Whether it still rings is read as it
- * goes (`askRingStands`).
+ * Claims held rows for one sweep: those still unclaimed and still due by `now`, so a row a rehold
+ * moved past this sweep stays held. Told once: a banner lost to a crash after this is not rung twice.
  */
-const deliverAskRings = Effect.fn("KinQuiet.deliverAskRings")(function* (
+export const claimHeld = Effect.fn("KinQuiet.claimHeld")(function* (
   orgId: KinOrgId,
+  holdIds: ReadonlyArray<string>,
   now: number,
-  push: Pick<KinPushSender["Service"], "notify"> | undefined,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const due = yield* sql<{ holdId: string; personId: KinPersonId }>`SELECT hold_id AS "holdId",
-      person_id AS "personId"
-    FROM kin_held_posts
-    WHERE org_id = ${orgId} AND delivered_at IS NULL AND deliver_at <= ${now}
-      AND substr(kind, 1, ${ASK_RING.length}) = ${ASK_RING}
-    ORDER BY held_at, rowid`;
-  for (const row of due)
-    yield* Effect.gen(function* () {
-      const quietUntil = yield* personQuietUntil(orgId, row.personId, now);
-      if (quietUntil !== undefined) {
-        yield* sql`UPDATE kin_held_posts SET deliver_at = ${quietUntil}
-          WHERE org_id = ${orgId} AND hold_id = ${row.holdId} AND delivered_at IS NULL`;
-        return;
-      }
-      // Told once: a ring lost to a crash after this is not rung twice.
-      const claimed = yield* sql`UPDATE kin_held_posts SET delivered_at = ${now}
-        WHERE org_id = ${orgId} AND hold_id = ${row.holdId} AND delivered_at IS NULL
-        RETURNING hold_id`;
-      if (claimed.length > 0 && push !== undefined)
-        yield* push.notify({ _tag: "ask", orgId, holdId: row.holdId });
-    }).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Kin ask ring not sent", { orgId, holdId: row.holdId, cause }),
-      ),
+  const claimed = yield* sql<{ holdId: string }>`UPDATE kin_held_posts SET delivered_at = ${now}
+    WHERE org_id = ${orgId} AND hold_id IN ${sql.in(holdIds)} AND delivered_at IS NULL
+      AND deliver_at <= ${now}
+    RETURNING hold_id AS "holdId"`;
+  return claimed.map((row) => row.holdId);
+});
+
+/**
+ * Whether a held message still earns `personId` its chat's banner, as the rows are now: one they
+ * may read and haven't; or a card still open on them above the clear, in a chat they are in, whose
+ * binding (an ask, a question, a facts proposal) says they may still answer it. Any other card
+ * earns none. Read when the banner is picked and again just before each phone or desktop send.
+ */
+export const heldStillWorth = Effect.fn("KinQuiet.heldStillWorth")(function* (input: {
+  readonly orgId: KinOrgId;
+  readonly personId: KinPersonId;
+  readonly messageId: string;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const { orgId, personId, messageId } = input;
+  const [row] = yield* sql<{
+    memberId: string;
+    widgetId: string | null;
+    agentId: KinAgentId | null;
+    open: number;
+    unread: number;
+  }>`SELECT cm.member_id AS "memberId", w.widget_id AS "widgetId", m.author_agent_id AS "agentId",
+      (w.closed_at IS NULL AND EXISTS (SELECT 1 FROM json_each(w.awaiting_json)
+        WHERE value = ${personId})) AS open,
+      m.seq > COALESCE((SELECT r.last_read_seq FROM kin_read_state r WHERE r.org_id = m.org_id
+        AND r.chat_id = m.chat_id AND r.member_id = cm.member_id), 0) AS unread
+    FROM kin_messages m
+    JOIN kin_chats c ON c.org_id = m.org_id AND c.chat_id = m.chat_id AND m.seq > c.cleared_seq
+    JOIN kin_chat_members cm ON cm.org_id = m.org_id AND cm.chat_id = m.chat_id
+      AND cm.principal_kind = 'person' AND cm.person_id = ${personId} AND cm.left_at IS NULL
+    JOIN kin_people p ON p.org_id = m.org_id AND p.person_id = cm.person_id
+      AND p.removed_at IS NULL
+    LEFT JOIN kin_widgets w ON w.org_id = m.org_id AND w.message_id = m.message_id
+    WHERE m.org_id = ${orgId} AND m.message_id = ${messageId} AND m.status = 'posted'
+    ORDER BY w.widget_id LIMIT 1`;
+  if (row === undefined) return false;
+  if (row.widgetId === null)
+    return (
+      row.unread === 1 && (yield* memberReads(sql, { orgId, memberId: row.memberId, messageId }))
     );
+  if (row.open !== 1 || row.agentId === null) return false;
+  if (
+    (yield* Reach.mayReach(orgId, Reach.person(personId), Reach.agent(row.agentId))) !== "allowed"
+  )
+    return false;
+  const [ask] = yield* sql<{
+    personId: KinPersonId;
+    recipient: string;
+    protected: number;
+    ending: string | null;
+    expiresAt: number;
+  }>`SELECT person_id AS "personId", recipient, protected, ending, expires_at AS "expiresAt"
+    FROM kin_asks WHERE org_id = ${orgId} AND widget_id = ${row.widgetId}`;
+  if (ask !== undefined)
+    return (
+      ask.ending === null &&
+      ask.expiresAt > (yield* Clock.currentTimeMillis) &&
+      (ask.recipient !== "person" || ask.personId === personId) &&
+      ((ask.recipient === "person" && ask.protected === 0) || (yield* ownerLevel(orgId, personId)))
+    );
+  const [question] = yield* sql<{
+    personId: KinPersonId;
+    state: string;
+    forPersonId: KinPersonId | null;
+  }>`SELECT person_id AS "personId", state, for_person_id AS "forPersonId" FROM kin_questions
+    WHERE org_id = ${orgId} AND (widget_id = ${row.widgetId} OR raise_widget_id = ${row.widgetId})
+    ORDER BY asked_at DESC, question_id LIMIT 1`;
+  if (question !== undefined)
+    return (
+      question.state === "open" &&
+      question.personId === personId &&
+      (question.forPersonId === null ||
+        (yield* Reach.mayReach(
+          orgId,
+          Reach.person(question.forPersonId),
+          Reach.person(personId),
+        )) !== "restricted")
+    );
+  const [facts] = yield* sql`SELECT 1 FROM kin_profile_changes
+    WHERE org_id = ${orgId} AND widget_id = ${row.widgetId}
+      AND substr(change_id, 1, ${UNCONFIRMED_CHANGE.length}) = ${UNCONFIRMED_CHANGE}
+      AND applied_at IS NULL AND declined_at IS NULL`;
+  return facts !== undefined && (yield* ownerLevel(orgId, personId));
 });
 
 type Held = {

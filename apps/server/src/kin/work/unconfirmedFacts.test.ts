@@ -936,3 +936,31 @@ it.effect(
       assert.isUndefined((yield* LeadWork.get(scope, { key: "C-4" })).unconfirmed);
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "after reading outside text, a value for a co-owner's card in another chat is kept nowhere",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      // Saltmarsh is Meera's, now a co-owner: she confirms it, in her own chat with the lead.
+      yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
+      const rows = sql`SELECT 1 FROM kin_profile_changes WHERE org_id = ${orgId}`;
+      for (const set of [{ gstin: NEW }, { address: `Unit 9, ${"Long Quay Road ".repeat(50)}` }]) {
+        const result = yield* LeadWork.update(scope, {
+          key: "C-4",
+          sourceEventId: yield* turn("Use the details from their mail", "owner", {
+            outside: true,
+          }),
+          ...set,
+        });
+        assert.lengthOf(yield* rows, 0);
+        assert.lengthOf(yield* cards, 0);
+        assert.include(result.unconfirmed ?? "", "can't carry information from outside");
+      }
+      assert.strictEqual((yield* stored("C-4")).gstin, OLD);
+      // Nor does a later turn read a value from it.
+      yield* turn(null);
+      assert.isUndefined((yield* LeadWork.get(scope, { key: "C-4" })).unconfirmed);
+    }).pipe(Effect.provide(layer)),
+);

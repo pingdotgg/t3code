@@ -46,7 +46,6 @@ import {
 import * as KinLevels from "./KinLevels.ts";
 import { directKey } from "./LeadAccess.ts";
 import { OUTSIDE_ASK, outsideStamp } from "./OutsideContent.ts";
-import { ringLater } from "../triggers/askRing.ts";
 import { holdFor, holdLine, urgentNow } from "../triggers/quietHold.ts";
 import { unreadableBy } from "../work/teamView.ts";
 
@@ -139,9 +138,9 @@ export class KinLevelGate extends Context.Service<
     ) => Effect.Effect<KinWidget, KinChatError>;
     /**
      * A question card for one person in their own direct chat with the lead (`askPerson.ts`),
-     * under every check `ask` makes, posted even in their quiet hours, only its ring waiting
-     * (`ringLater`). A shared turn may post there too, its route checked by the caller; a turn
-     * that read outside text, into no chat but its own (`OUTSIDE_ASK`).
+     * under every check `ask` makes, posted even in their quiet hours (its push is the chat's own).
+     * A shared turn may post there too, its route checked by the caller; a turn that read outside
+     * text, into no chat but its own (`OUTSIDE_ASK`).
      */
     readonly askTo: (
       agent: AgentIdentity,
@@ -468,8 +467,8 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Kin's question card for one person, posted now. In their quiet hours, off hours or away days
-   * only its notification waits: listed quietly now, it rings once when their hold ends.
+   * Kin's question card for one person, posted now, in their quiet hours too: its push is quiet
+   * then, and their chat's banner tells them when their hold ends (`KinPushSender`).
    */
   const askHeld = Effect.fn("KinLevelGate.askHeld")(
     function* (
@@ -478,33 +477,17 @@ const make = Effect.gen(function* () {
       input: AskToInput,
       bind: (widget: KinWidget | null) => Effect.Effect<void, SqlError.SqlError>,
     ) {
-      const held = yield* holdFor({
+      if (input.revise === undefined)
+        return yield* chat
+          .ask({ ...agent, hostPosted: true }, { ...input, forChat: true })
+          .pipe(Effect.tap(bind));
+      yield* input.recheck ?? Effect.void;
+      return yield* chat.reviseChoice({
         orgId: agent.orgId,
-        personId,
-        chatId: input.chatId,
-        unasked: true,
+        ...input.revise,
+        state: choiceCardState(input),
+        rebind: bind,
       });
-      if (input.revise !== undefined) yield* input.recheck ?? Effect.void;
-      const widget =
-        input.revise === undefined
-          ? yield* chat
-              .ask({ ...agent, hostPosted: true }, { ...input, forChat: true })
-              .pipe(Effect.tap(bind))
-          : yield* chat.reviseChoice({
-              orgId: agent.orgId,
-              ...input.revise,
-              state: choiceCardState(input),
-              rebind: bind,
-            });
-      if (held !== undefined)
-        yield* ringLater({
-          orgId: agent.orgId,
-          personId,
-          chatId: widget.chatId,
-          messageId: widget.messageId,
-          at: held.at,
-        });
-      return widget;
     },
     Effect.provideService(SqlClient.SqlClient, sql),
   );

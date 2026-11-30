@@ -4310,6 +4310,16 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
         intent: "harbourline proposal",
         text: "Four shoots and a reel",
       });
+      // After reading outside text her redraft goes nowhere, and her card is left as it was: the
+      // call is refused before her words would be taken as her Changes first.
+      const reading = yield* turnOn("rhea", chatOf("chief"), "Two reels, as their mail says.");
+      yield* markOutside({ orgId: org, wakeupId: reading.wakeupId }, "web:example.org");
+      const draftsBefore = yield* drafts;
+      assert.deepInclude(
+        yield* Effect.flip(proposal(reading, { body: "Four shoots and two reels" })),
+        { message: "An ask can't carry information from outside the company." },
+      );
+      assert.deepStrictEqual(yield* drafts, draftsBefore);
       // Then by doc_create with draft, from her words alone while that card still waits on her:
       // her redraft is her Changes first said in words, as closing it so is. No turn in Zoya's chat.
       const fourth = yield* turnOn("rhea", chatOf("chief"), "Two reels.");
@@ -4896,12 +4906,8 @@ it.effect("a question asked for someone away is in their chat at once, then is r
         asked.note,
         "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer comes back here.",
       );
-      // Away, his card is in his chat now; only its ring waits, for the morning he is back. Its
-      // day counts from when it was asked, as any question's does.
-      const [ring] = yield* sql<{ at: number }>`SELECT deliver_at AS at FROM kin_held_posts
-        WHERE chat_id = ${devChat} AND person_id = 'dev' AND substr(kind, 1, 13) = 'kin-ask-ring:'
-          AND delivered_at IS NULL`;
-      assert.isAbove(ring!.at, Date.UTC(2026, 10, 18, 18));
+      // Away, his card is in his chat now. Its day counts from when it was asked, as any
+      // question's does.
       const [row] = yield* sql<{ dueAt: number; actAt: number; widgetId: string | null }>`SELECT
           due_at AS "dueAt", act_at AS "actAt", widget_id AS "widgetId"
         FROM kin_questions WHERE question_id = ${asked.questionId}`;

@@ -47,9 +47,8 @@ import { KinPushDevices, type KinPushCaller } from "./KinPushDevices.ts";
 import { KinPushPresence } from "./KinPushPresence.ts";
 import * as Devices from "./KinPushDevices.ts";
 import { layerTrusting, watcher } from "./KinPushPresence.testkit.ts";
-import { deliverHeld } from "../triggers/heldDelivery.ts";
+import { claimHeld, deliverHeld } from "../triggers/heldDelivery.ts";
 import * as Reach from "../lead/Reach.ts";
-import { ringLater } from "../triggers/askRing.ts";
 import { tellOnTasks } from "../work/assignNotices.ts";
 import { byId } from "../work/recordRows.ts";
 import * as Sender from "./KinPushSender.ts";
@@ -311,11 +310,8 @@ const postWidget = (
     return widgetId;
   });
 
-/**
- * A question card for the owner in their own chat with Finance, posted in their quiet hours:
- * its one ring held to `at`, as an ask holds it (`ringLater`).
- */
-const heldAskCard = (sql: SqlClient.SqlClient, at: number) =>
+/** A question card for the owner in their own chat with Finance, bound to an open question. */
+const askCard = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const messageId = yield* postMessage(sql, { agentMemberId: "m_fin_dm" }, "posted", {
       chatId: "chat_dm",
@@ -338,8 +334,7 @@ const heldAskCard = (sql: SqlClient.SqlClient, at: number) =>
         kind, widget_id, question, safe, asked_at, due_at, act_at, state)
       VALUES (${`q_${messageId}`}, 'org_01', 'lead_fin', ${owner}, 'chat_dm', 'card', ${widgetId},
         'Juniper on Monday?', 0, ${NOW}, ${NOW}, ${NOW}, 'open')`;
-    yield* ringLater({ orgId, personId: owner, chatId: KinChatId.make("chat_dm"), messageId, at });
-    return widgetId;
+    return { widgetId, messageId };
   });
 
 /** The owner and Priya's own chat, as a direct message between two people. */
@@ -2497,13 +2492,15 @@ describe("KinPushSender", () => {
   describe("an ask posted in your quiet hours", () => {
     const night = Date.parse("2026-11-08T04:00:00Z"); // 23:00 in New York
     const morning = Date.parse("2026-11-08T13:00:00Z"); // 08:00 there, her hours' end
-    const heard = (apns: ReturnType<typeof makeApns>) =>
+    const heard = (apns: ReturnType<typeof makeApns>, token = ownerPhone) =>
       apns.sent
-        .filter((push) => push.token === ownerPhone)
+        .filter((push) => push.token === token)
         .map((push) => {
           const { aps } = push.payload as { aps: { category: string; sound?: string } };
           return { category: aps.category, sound: aps.sound ?? null };
         });
+    const loud = (apns: ReturnType<typeof makeApns>, token = ownerPhone) =>
+      heard(apns, token).filter((one) => one.sound !== null);
     const delivering = (sender: Sender.KinPushSender["Service"]) =>
       deliverHeld(
         orgId,
@@ -2514,40 +2511,41 @@ describe("KinPushSender", () => {
         { notify: (notification) => sender.notify(notification).pipe(Effect.tap(Fiber.join)) },
       );
 
-    it.effect("is listed quietly now and rings once at 08:00", () => {
-      const apns = makeApns();
-      return Effect.gen(function* () {
-        const { sender, notify, sql } = yield* seed;
-        yield* TestClock.setTime(night);
-        const widgetId = yield* heldAskCard(sql, morning);
-        apns.sent.length = 0;
-        yield* notify({ _tag: "widget", orgId, widgetId });
-        assert.deepStrictEqual(heard(apns), [{ category: "kin.choice", sound: null }]);
-        apns.sent.length = 0;
-        yield* TestClock.setTime(morning - 60_000);
-        yield* delivering(sender);
-        assert.deepStrictEqual(apns.sent, []);
-        yield* TestClock.setTime(morning);
-        yield* delivering(sender);
-        yield* delivering(sender);
-        assert.deepStrictEqual(heard(apns), [{ category: "kin.choice", sound: "default" }]);
-        const [ring] = apns.sent.filter((push) => push.token === ownerPhone);
-        assert.deepNestedInclude(ring?.payload, {
-          "aps.alert": {
-            title: "Finance · Question",
-            body: "Is the Juniper shipment still on for Monday?\n1 · Yes\n2 · No",
-          },
-          "body.widgetId": widgetId,
-        });
-      }).pipe(Effect.provide(build(apns)));
-    });
+    it.effect(
+      "is listed quietly now, and its chat's one banner at 08:00 says only that it waits",
+      () => {
+        const apns = makeApns();
+        return Effect.gen(function* () {
+          const { sender, notify, sql } = yield* seed;
+          yield* TestClock.setTime(night);
+          const { widgetId } = yield* askCard(sql);
+          apns.sent.length = 0;
+          yield* notify({ _tag: "widget", orgId, widgetId });
+          assert.deepStrictEqual(heard(apns), [{ category: "kin.choice", sound: null }]);
+          apns.sent.length = 0;
+          yield* TestClock.setTime(morning - 60_000);
+          yield* delivering(sender);
+          assert.deepStrictEqual(apns.sent, []);
+          yield* TestClock.setTime(morning);
+          yield* delivering(sender);
+          yield* delivering(sender);
+          assert.deepStrictEqual(heard(apns), [{ category: "kin.message", sound: "default" }]);
+          const [ring] = apns.sent.filter((push) => push.token === ownerPhone);
+          assert.deepNestedInclude(ring?.payload, {
+            "aps.alert": { title: "Finance", body: "Something is waiting for you." },
+          });
+          assert.notInclude(JSON.stringify(ring?.payload), "Juniper");
+          assert.notInclude(JSON.stringify(ring?.payload), "Yes");
+        }).pipe(Effect.provide(build(apns)));
+      },
+    );
 
-    it.effect("an ask answered before 08:00 sends no ring at 08:00", () => {
+    it.effect("an ask answered before 08:00 sends no banner at 08:00", () => {
       const apns = makeApns();
       return Effect.gen(function* () {
         const { sender, notify, sql } = yield* seed;
         yield* TestClock.setTime(night);
-        const widgetId = yield* heldAskCard(sql, morning);
+        const { widgetId } = yield* askCard(sql);
         yield* notify({ _tag: "widget", orgId, widgetId });
         yield* sql`UPDATE kin_widgets SET closed_at = ${T}, awaiting_json = '[]'
           WHERE widget_id = ${widgetId}`;
@@ -2558,13 +2556,113 @@ describe("KinPushSender", () => {
         assert.lengthOf(
           yield* sql`SELECT 1 FROM kin_held_posts WHERE delivered_at IS NULL`,
           0,
-          "its ring is spent, not left to ring another night",
+          "its banner is spent, not left to ring another night",
         );
       }).pipe(Effect.provide(build(apns)));
     });
 
+    it.effect("two asks posted in one night are one banner at 08:00, saying how many", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        for (const _ of [1, 2])
+          yield* notify({ _tag: "widget", orgId, widgetId: (yield* askCard(sql)).widgetId });
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning);
+        yield* delivering(sender);
+        yield* delivering(sender);
+        assert.deepStrictEqual(alerts(apns.sent.filter((push) => push.token === ownerPhone)), [
+          { title: "Finance", body: "2 things are waiting for you." },
+        ]);
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect("a card posted in quiet hours whose turn ends after them rings once", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        // Its turn is still running at 08:00: the card's push waits for the turn's end.
+        const { widgetId } = yield* askCard(sql);
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning);
+        yield* delivering(sender);
+        yield* TestClock.setTime(morning + 600_000);
+        yield* notify({ _tag: "widget", orgId, widgetId });
+        yield* delivering(sender);
+        assert.lengthOf(loud(apns), 1);
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect("a card replaced in quiet hours still tells its person once at 08:00", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        const first = yield* askCard(sql);
+        yield* notify({ _tag: "widget", orgId, widgetId: first.widgetId });
+        // Raised again before she is back: the first card closes, a new one waits on her.
+        yield* sql`UPDATE kin_widgets SET closed_at = ${T}, awaiting_json = '[]'
+          WHERE widget_id = ${first.widgetId}`;
+        yield* sql`UPDATE kin_questions SET state = 'withdrawn'
+          WHERE widget_id = ${first.widgetId}`;
+        const again = yield* askCard(sql);
+        yield* notify({ _tag: "widget", orgId, widgetId: again.widgetId });
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning);
+        yield* delivering(sender);
+        yield* delivering(sender);
+        assert.lengthOf(loud(apns), 1);
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect("an ask that ended by the clock while the host slept rings nothing", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        const { widgetId } = yield* askCard(sql);
+        yield* notify({ _tag: "widget", orgId, widgetId });
+        yield* sql`DELETE FROM kin_questions WHERE widget_id = ${widgetId}`;
+        // Its seven days ran out an hour before 08:00; nothing swept it, the host was asleep.
+        yield* sql`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id, asker_chat_id,
+            person_id, recipient, chat_id, widget_id, request_key, about_json, question, due_at,
+            expires_at, asked_at, agent_name, person_name, chat_name, buttons_json,
+            protected)
+          VALUES ('org_01', 'ASK-1', 1, 'lead_fin', 'chat_dm', ${owner}, 'person', 'chat_dm',
+            ${widgetId}, 'key-1', '[]', 'Juniper on Monday?', ${night}, ${morning - 3_600_000},
+            ${night}, 'Finance', 'owner', 'Finance', '["Yes","No"]', 0)`;
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning + 3 * 3_600_000);
+        yield* delivering(sender);
+        assert.deepStrictEqual(apns.sent, []);
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect("an ask answered after its banner was picked rings no phone", () => {
+      const apns = makeApns();
+      const hook = sendHook();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        const { widgetId } = yield* askCard(sql);
+        yield* notify({ _tag: "widget", orgId, widgetId });
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning);
+        // Answered on another screen in the moment between the pick and the send.
+        hook.before.send = Effect.all([
+          sql`UPDATE kin_widgets SET closed_at = ${T}, awaiting_json = '[]'
+            WHERE widget_id = ${widgetId}`,
+          sql`UPDATE kin_questions SET state = 'answered' WHERE widget_id = ${widgetId}`,
+        ]).pipe(Effect.orDie, Effect.asVoid);
+        yield* delivering(sender);
+        assert.deepStrictEqual(apns.sent, []);
+      }).pipe(Effect.provide(build(apns, undefined, hook.layer)));
+    });
+
     const monday = Date.parse("2026-11-09T16:00:00Z"); // 11:00 in New York
-    /** Priya's own chat with Finance, and a card for her in it, its ring held to Monday. */
+    /** Priya's own chat with Finance, and a card for her in it, posted in her quiet hours. */
     const priyasCard = (sql: SqlClient.SqlClient) =>
       Effect.gen(function* () {
         yield* sql`UPDATE kin_people SET access = 'owner' WHERE person_id = ${owner}`;
@@ -2586,86 +2684,54 @@ describe("KinPushSender", () => {
           VALUES ('w_priya', 'org_01', 'chat_priya_dm', ${messageId}, 'native', 'choice', 1,
             ${JSON.stringify({ question: "Van booked?", detail: null, options: [], answer: null })},
             ${JSON.stringify([member])}, ${T})`;
-        yield* ringLater({
-          orgId,
-          personId: member,
-          chatId: KinChatId.make("chat_priya_dm"),
-          messageId,
-          at: monday,
-        });
         return messageId;
       });
     const priyaHeard = (apns: ReturnType<typeof makeApns>) =>
       apns.sent.filter((push) => push.token === memberPhone);
+    /** Priya's card is a facts proposal she confirms as a co-owner. */
+    const priyasFactsCard = (sql: SqlClient.SqlClient) =>
+      Effect.gen(function* () {
+        yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${member}`;
+        const messageId = yield* priyasCard(sql);
+        yield* sql`INSERT INTO kin_profile_changes (org_id, change_id, agent_id, wakeup_id,
+            patch_json, base_rev, proposed_at, widget_id)
+          VALUES ('org_01', 'uf_gstin', 'lead_fin', 'wake-1', '{}', 1, ${night}, 'w_priya')`;
+        return messageId;
+      });
 
-    it.effect("two asks posted in one night each ring once at 08:00", () => {
+    it.effect("a facts card still for its co-owner tells her once when she is back", () => {
       const apns = makeApns();
       return Effect.gen(function* () {
-        const { sender, sql } = yield* seed;
-        yield* TestClock.setTime(night);
-        const first = yield* heldAskCard(sql, morning);
-        const second = yield* heldAskCard(sql, morning);
+        const { sender, notify, sql } = yield* seed;
+        yield* priyasFactsCard(sql);
+        yield* notify({ _tag: "widget", orgId, widgetId: KinWidgetId.make("w_priya") });
         apns.sent.length = 0;
-        yield* TestClock.setTime(morning);
+        yield* TestClock.setTime(monday);
         yield* delivering(sender);
-        yield* delivering(sender);
-        assert.deepStrictEqual(
-          apns.sent
-            .filter((push) => push.token === ownerPhone)
-            .map((push) => (push.payload as { body: { widgetId: string } }).body.widgetId)
-            .toSorted(),
-          [first, second].toSorted(),
-        );
+        assert.lengthOf(loud(apns, memberPhone), 1);
       }).pipe(Effect.provide(build(apns)));
     });
 
-    it.effect("an ask that ended by the clock while the host slept rings nothing", () => {
+    it.effect("a facts card whose confirmer is no longer a co-owner tells her nothing", () => {
       const apns = makeApns();
       return Effect.gen(function* () {
-        const { sender, sql } = yield* seed;
-        yield* TestClock.setTime(night);
-        const widgetId = yield* heldAskCard(sql, morning);
-        yield* sql`DELETE FROM kin_questions WHERE widget_id = ${widgetId}`;
-        // Its seven days ran out an hour before its ring; nothing swept it, the host was asleep.
-        yield* sql`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id, asker_chat_id,
-            person_id, recipient, chat_id, widget_id, request_key, about_json, question, due_at,
-            expires_at, asked_at, agent_name, person_name, chat_name, buttons_json,
-            protected)
-          VALUES ('org_01', 'ASK-1', 1, 'lead_fin', 'chat_dm', ${owner}, 'person', 'chat_dm',
-            ${widgetId}, 'key-1', '[]', 'Juniper on Monday?', ${night}, ${morning - 3_600_000},
-            ${night}, 'Finance', 'owner', 'Finance', '["Yes","No"]', 0)`;
+        const { sender, notify, sql } = yield* seed;
+        yield* priyasFactsCard(sql);
+        yield* notify({ _tag: "widget", orgId, widgetId: KinWidgetId.make("w_priya") });
+        // Still in the chat, but no longer one who may confirm it.
+        yield* sql`UPDATE kin_people SET access = 'member' WHERE person_id = ${member}`;
         apns.sent.length = 0;
-        yield* TestClock.setTime(morning + 3 * 3_600_000);
+        yield* TestClock.setTime(monday);
         yield* delivering(sender);
-        assert.deepStrictEqual(apns.sent, []);
+        assert.deepStrictEqual(priyaHeard(apns), []);
       }).pipe(Effect.provide(build(apns)));
-    });
-
-    it.effect("an ask answered after its ring was picked rings no phone", () => {
-      const apns = makeApns();
-      const hook = sendHook();
-      return Effect.gen(function* () {
-        const { sender, sql } = yield* seed;
-        yield* TestClock.setTime(night);
-        const widgetId = yield* heldAskCard(sql, morning);
-        apns.sent.length = 0;
-        yield* TestClock.setTime(morning);
-        // Answered on another screen in the moment between the pick and the send.
-        hook.before.send = Effect.all([
-          sql`UPDATE kin_widgets SET closed_at = ${T}, awaiting_json = '[]'
-            WHERE widget_id = ${widgetId}`,
-          sql`UPDATE kin_questions SET state = 'answered' WHERE widget_id = ${widgetId}`,
-        ]).pipe(Effect.orDie, Effect.asVoid);
-        yield* delivering(sender);
-        assert.deepStrictEqual(apns.sent, []);
-      }).pipe(Effect.provide(build(apns, undefined, hook.layer)));
     });
 
     it.effect("an ask whose asker and person are kept apart after its pick rings no phone", () => {
       const apns = makeApns();
       const hook = sendHook();
       return Effect.gen(function* () {
-        const { sender, sql } = yield* seed;
+        const { sender, notify, sql } = yield* seed;
         // Dev asked it of Priya, through Finance.
         yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
           VALUES ('h_dev', 'org_01', 'dev', 'dev', ${T})`;
@@ -2676,6 +2742,7 @@ describe("KinPushSender", () => {
           VALUES ('q_van', 'org_01', 'lead_fin', ${member}, 'chat_priya_dm', 'card', 'w_priya',
             'Van booked?', 0, ${night}, ${monday + 86_400_000}, ${monday + 86_400_000}, 'open', 'chat_dm',
             'h_dev')`;
+        yield* notify({ _tag: "widget", orgId, widgetId: KinWidgetId.make("w_priya") });
         apns.sent.length = 0;
         yield* TestClock.setTime(monday);
         hook.before.send = Reach.setLimit({
@@ -2690,11 +2757,16 @@ describe("KinPushSender", () => {
       }).pipe(Effect.provide(build(apns, undefined, hook.layer)));
     });
 
-    it.effect("an ask whose pair is restricted before its ring rings nothing", () => {
+    it.effect("an ask whose pair is restricted before its banner rings nothing", () => {
       const apns = makeApns();
       return Effect.gen(function* () {
-        const { sender, sql } = yield* seed;
+        const { sender, notify, sql } = yield* seed;
         yield* priyasCard(sql);
+        yield* sql`INSERT INTO kin_questions (question_id, org_id, agent_id, person_id, chat_id,
+            kind, widget_id, question, safe, asked_at, due_at, act_at, state)
+          VALUES ('q_van', 'org_01', 'lead_fin', ${member}, 'chat_priya_dm', 'card', 'w_priya',
+            'Van booked?', 0, ${night}, ${monday + 86_400_000}, ${monday + 86_400_000}, 'open')`;
+        yield* notify({ _tag: "widget", orgId, widgetId: KinWidgetId.make("w_priya") });
         const limited = yield* Reach.setLimit({
           orgId,
           by: owner,
@@ -2707,6 +2779,28 @@ describe("KinPushSender", () => {
         yield* TestClock.setTime(monday);
         yield* delivering(sender);
         assert.deepStrictEqual(apns.sent, []);
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect("a held banner a rehold moved past this sweep is not claimed by it", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sql } = yield* seed;
+        for (const hold of ["hold-due", "hold-moved"])
+          yield* sql`INSERT INTO kin_held_posts (hold_id, org_id, chat_id, person_id, kind, body,
+              audience, held_at, deliver_at)
+            VALUES (${hold}, 'org_01', 'chat_dm', ${owner}, ${`kin-dm-news:${hold}`}, ${hold},
+              'chat', ${night}, ${morning})`;
+        // The sweep read both as due; a change to her hours then moved one past it.
+        yield* sql`UPDATE kin_held_posts SET deliver_at = ${monday} WHERE hold_id = 'hold-moved'`;
+        const claim = claimHeld(orgId, ["hold-due", "hold-moved"], morning);
+        assert.deepStrictEqual(yield* claim, ["hold-due"]);
+        assert.deepStrictEqual(yield* claim, []);
+        assert.lengthOf(
+          yield* sql`SELECT 1 FROM kin_held_posts WHERE hold_id = 'hold-moved'
+            AND delivered_at IS NULL AND deliver_at = ${monday}`,
+          1,
+        );
       }).pipe(Effect.provide(build(apns)));
     });
   });

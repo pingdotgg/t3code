@@ -37,7 +37,6 @@ import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { OUTSIDE_ASK, outsideStamp } from "../lead/OutsideContent.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
-import { ASK_RING, ringLater } from "../triggers/askRing.ts";
 import { holdFor } from "../triggers/quietHold.ts";
 import { hoursStartAfter } from "../triggers/quietHours.ts";
 import {
@@ -184,18 +183,20 @@ const mayAnswer = Effect.fn("KinAsks.mayAnswer")(function* (ask: AskRow, personI
 });
 
 /**
- * What the agent is told of its ask: its card is posted, and whether their phone rings only once
- * they are back (`ringLater`). No time, and never that they saw it.
+ * What the agent is told of its ask: its card is posted, and whether its person is off now, so
+ * their phone rings only once they are back. No time, and never that they saw it.
  */
 const opened = Effect.fn("KinAsks.opened")(function* (row: AskRow) {
-  const sql = yield* SqlClient.SqlClient;
-  const [later] = yield* sql`SELECT 1 FROM kin_widgets w JOIN kin_held_posts h
-      ON h.org_id = w.org_id AND h.kind = ${ASK_RING} || w.message_id AND h.delivered_at IS NULL
-    WHERE w.org_id = ${row.orgId} AND w.widget_id = ${row.widgetId} LIMIT 1`;
+  const off = yield* holdFor({
+    orgId: row.orgId,
+    personId: row.personId,
+    chatId: row.chatId,
+    unasked: true,
+  });
   return {
     askId: row.askId,
     where: { chatName: row.chatName, personName: row.personName },
-    state: later === undefined ? ("posted" as const) : ("posted_while_off" as const),
+    state: off === undefined ? ("posted" as const) : ("posted_while_off" as const),
     buttons: yield* decodeButtons(row.buttons),
   };
 });
@@ -453,8 +454,6 @@ const make = Effect.gen(function* () {
 
     const home = yield* chat.createDirect(person, { orgId, agentId });
     if ((yield* personOfChat(orgId, home.chatId)) !== personId) return yield* notFound;
-    // The card posts now in their quiet hours, off hours or away days; only its ring waits.
-    const held = yield* holdFor({ orgId, personId, chatId: home.chatId, unasked: true });
     const { zone, work } = yield* personClock(orgId, personId);
     const zoned = DateTime.makeZonedUnsafe(now, { timeZone: zone });
     const today = DateTime.setParts(zoned, {
@@ -576,14 +575,6 @@ const make = Effect.gen(function* () {
       messageId: widget.messageId,
       reason: "question",
     });
-    if (held !== undefined)
-      yield* ringLater({
-        orgId,
-        personId,
-        chatId: home.chatId,
-        messageId: widget.messageId,
-        at: held.at,
-      });
     for (const older of replacing)
       yield* end(
         older,

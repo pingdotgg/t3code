@@ -17,10 +17,11 @@ import * as NodeCrypto from "node:crypto";
 
 import { KinChatService } from "../chat/KinChatService.ts";
 import { keySentSql } from "../chat/keySent.ts";
-import { effectiveAudience } from "../lead/Audience.ts";
+import { effectiveAudience, turnChat } from "../lead/Audience.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
 import {
   followsOutsideRead,
+  OUTSIDE_ASK,
   outsideRead,
   outsideStamp,
   renderSource,
@@ -43,7 +44,7 @@ import { orgOwner } from "./toolNames.ts";
  * wait for an owner-level tap on one card; documents print the old value until then. Proposals
  * live in `kin_profile_changes` under `uf_`, one row per card, beside the shell's and numbers'.
  */
-const UNCONFIRMED_CHANGE = "uf_";
+export const UNCONFIRMED_CHANGE = "uf_";
 
 const PRINTED = ["title", "address", "gstin", "placeOfSupply", "terms"] as const;
 export type PrintedField = (typeof PRINTED)[number];
@@ -480,6 +481,16 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
           )
           .join(" and ");
       const heldField = (item: UnconfirmedItem) => held.some((one) => one.field === item.field);
+      // Outside text is kept for no other chat's eyes: refused before anything of it is stored.
+      if (stamp !== undefined && held.length > 0) {
+        const there =
+          who === undefined
+            ? undefined
+            : yield* directChatWith(sql, orgId, who.personId, lead.agentId);
+        const here = (yield* turnChat({ ...lead, wakeupId: lead.wakeupId }))?.chatId;
+        if (there === undefined || there !== here)
+          return `Not kept: ${record.key} (${describe(held)}). ${OUTSIDE_ASK} ${name} can set it on ${record.title}'s page.`;
+      }
 
       // A value the card can't show whole waits on the record alone, one row each: no tap writes it.
       const long = held.filter((one) => !fits(one));

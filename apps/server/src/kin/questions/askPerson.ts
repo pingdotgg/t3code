@@ -404,8 +404,11 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
       ),
     );
   const found = yield* matching(yield* waitingRedrafts(turn, chatId));
+  const onCard = found.length > 0 ? [] : yield* matching(yield* draftsOnHerCard(turn, chatId));
+  // After an outside read a redraft goes nowhere: refused before her words count as Changes first.
+  if ((found.length === 1 || onCard.length === 1) && (yield* outsideStamp(turn)) !== undefined)
+    return yield* outsideAsk;
   if (found.length > 0) return found.length === 1 ? found[0] : undefined;
-  const onCard = yield* matching(yield* draftsOnHerCard(turn, chatId));
   const chat = yield* Effect.serviceOption(KinChatService);
   const queue = yield* Effect.serviceOption(KinEventQueue);
   if (onCard.length !== 1 || Option.isNone(chat) || Option.isNone(queue)) return undefined;
