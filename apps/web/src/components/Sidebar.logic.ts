@@ -610,15 +610,28 @@ export function buildBulkUnpinContextMenuItem(input: {
   return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
 }
 
+export type ThreadStatusTone =
+  | "approval"
+  | "input"
+  | "guest"
+  | "working"
+  | "waiting"
+  | "offline"
+  | "failed"
+  | "plan"
+  | "done";
+
 export interface ThreadStatusPill {
   /** A `msg()` string; render it through `useMessages()`. */
   label: string;
+  /** Surfaces drawn outside the DOM (the macOS notch) style by this instead of the classes. */
+  tone: ThreadStatusTone;
   colorClass: string;
   dotClass: string;
   pulse: boolean;
 }
 
-type ThreadStatusInput = Pick<
+export type ThreadStatusInput = Pick<
   SidebarThreadSummary,
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
@@ -1053,6 +1066,7 @@ export function resolveThreadStatusPill(input: {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
       label: msg("Pending Approval"),
+      tone: "approval",
       colorClass: "text-amber-600 dark:text-amber-300/90",
       dotClass: "bg-amber-500 dark:bg-amber-300/90",
       pulse: false,
@@ -1062,6 +1076,7 @@ export function resolveThreadStatusPill(input: {
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return {
       label: msg("Awaiting Input"),
+      tone: "input",
       colorClass: "text-indigo-600 dark:text-indigo-300/90",
       dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
       pulse: false,
@@ -1071,6 +1086,7 @@ export function resolveThreadStatusPill(input: {
   if ((thread.pendingGuestMessageCount ?? 0) > 0) {
     return {
       label: msg("Guest Request"),
+      tone: "guest",
       colorClass: "text-guest-foreground",
       dotClass: "bg-guest",
       pulse: false,
@@ -1086,6 +1102,7 @@ export function resolveThreadStatusPill(input: {
           : connectionStatus === "reconnecting"
             ? msg("Reconnecting")
             : msg("Offline"),
+      tone: "offline",
       colorClass: "text-sidebar-muted-foreground",
       dotClass: "bg-sidebar-muted-foreground",
       pulse: false,
@@ -1099,6 +1116,7 @@ export function resolveThreadStatusPill(input: {
   ) {
     return {
       label: msg("Working"),
+      tone: "working",
       colorClass: "text-sky-600 dark:text-sky-300/80",
       dotClass: "bg-sky-500 dark:bg-sky-300/80",
       pulse: true,
@@ -1112,14 +1130,16 @@ export function resolveThreadStatusPill(input: {
   ) {
     return {
       label: msg("Connecting"),
+      tone: "working",
       colorClass: "text-sky-600 dark:text-sky-300/80",
       dotClass: "bg-sky-500 dark:bg-sky-300/80",
       pulse: true,
     };
   }
 
-  const waiting = {
+  const waiting: ThreadStatusPill = {
     label: msg("Waiting"),
+    tone: "waiting",
     colorClass: "text-sidebar-muted-foreground",
     dotClass: "bg-sidebar-muted-foreground",
     pulse: false,
@@ -1130,6 +1150,7 @@ export function resolveThreadStatusPill(input: {
   if (hasUnseenRunFailure(thread)) {
     return {
       label: msg("Failed"),
+      tone: "failed",
       colorClass: "text-red-600 dark:text-red-300/90",
       dotClass: "bg-red-500 dark:bg-red-300/90",
       pulse: false,
@@ -1146,6 +1167,7 @@ export function resolveThreadStatusPill(input: {
   if (hasPlanReadyPrompt) {
     return {
       label: msg("Plan Ready"),
+      tone: "plan",
       colorClass: "text-violet-600 dark:text-violet-300/90",
       dotClass: "bg-violet-500 dark:bg-violet-300/90",
       pulse: false,
@@ -1155,6 +1177,7 @@ export function resolveThreadStatusPill(input: {
   if (hasUnseenCompletion(thread)) {
     return {
       label: msg("Completed"),
+      tone: "done",
       colorClass: "text-emerald-600 dark:text-emerald-300/90",
       dotClass: "bg-emerald-500 dark:bg-emerald-300/90",
       pulse: false,

@@ -3,7 +3,7 @@ import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
-import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, PortSchema, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import type {
   BrowserImportResult,
@@ -1123,6 +1123,46 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopNotchToneSchema = Schema.Literals([
+  "approval",
+  "input",
+  "guest",
+  "working",
+  "failed",
+  "plan",
+  "done",
+]);
+export type DesktopNotchTone = typeof DesktopNotchToneSchema.Type;
+
+/** One thread as the macOS notch shows it; strings arrive translated. */
+export const DesktopNotchThreadSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  title: Schema.String.check(Schema.isMaxLength(512)),
+  project: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
+  tone: DesktopNotchToneSchema,
+  label: Schema.String.check(Schema.isMaxLength(64)),
+});
+export type DesktopNotchThread = typeof DesktopNotchThreadSchema.Type;
+
+export const DesktopNotchStateSchema = Schema.Struct({
+  threads: Schema.Array(DesktopNotchThreadSchema).check(Schema.isMaxLength(5)),
+  /** Threads past the shown five. */
+  moreCount: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
+  labels: Schema.Struct({
+    open: Schema.String.check(Schema.isMaxLength(64)),
+    dismiss: Schema.String.check(Schema.isMaxLength(64)),
+  }),
+});
+export type DesktopNotchState = typeof DesktopNotchStateSchema.Type;
+
+export const DesktopNotchActionSchema = Schema.Struct({
+  type: Schema.Literals(["open", "dismiss"]),
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+});
+export type DesktopNotchAction = typeof DesktopNotchActionSchema.Type;
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1133,6 +1173,9 @@ export interface DesktopBridge {
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
+  /** macOS only. `null` hides the notch. */
+  setNotchState: (state: DesktopNotchState | null) => Promise<void>;
+  onNotchAction: (listener: (action: DesktopNotchAction) => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /**
