@@ -57,6 +57,7 @@ import {
   EraserIcon,
   GitForkIcon,
   MessageSquareIcon,
+  MonitorUpIcon,
 } from "lucide-react";
 
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
@@ -80,6 +81,8 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -965,6 +968,48 @@ function HandoffEndpoint(props: {
           <span className="block">{entry?.displayName ?? props.instanceId}</span>
           <span className="block">{label}</span>
         </>
+      }
+    />
+  );
+}
+
+/**
+ * Where a thread that moved from another machine picks up; what is above it happened there.
+ * Drawn as a context handoff is, with the two machines in place of the two models.
+ */
+export function ThreadMoveRow(props: {
+  readonly fromEnvironmentId: EnvironmentId | null;
+  readonly toEnvironmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const machines = useEnvironmentMachines();
+  const from = useEnvironment(props.fromEnvironmentId);
+  const to = useEnvironment(props.toEnvironmentId);
+  const endpoint = (environment: NonNullable<typeof from>) => (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <EnvironmentMachineIcon
+        kind={machines.get(environment.environmentId) ?? "server"}
+        className="size-3 shrink-0"
+      />
+      <span className="truncate text-label">{environment.label}</span>
+    </span>
+  );
+  const arrives = to !== null && to.environmentId !== from?.environmentId ? to : null;
+  return (
+    <TimelineSystemDivider
+      icon={MonitorUpIcon}
+      // A read-only view has no environment of its own to name as the destination.
+      label={from !== null && arrives === null ? gt("Thread moved from") : gt("Thread moved")}
+      detail={
+        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+          {from === null ? gt("from another machine") : endpoint(from)}
+          {arrives !== null ? (
+            <>
+              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
+              {endpoint(arrives)}
+            </>
+          ) : null}
+        </span>
       }
     />
   );

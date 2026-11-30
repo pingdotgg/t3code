@@ -17,7 +17,13 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  CalendarClockIcon,
+  CircleCheckIcon,
+  ClockIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { memo, useId } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -64,27 +70,39 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   if (strained.length === 0) return null;
   // One notice however many machines are strained, so the sidebar never fills with warnings.
   const pillTitle =
-    only === null
-      ? machinesTitle(gt, strained)
-      : kindTitle(gt, only.kinds[0]!, configs.size > 1 ? only.label : null);
+    only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
   // The click time, not the minute tick, so an hour is a full hour.
   const hide = (choice: HostPressureHide) =>
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
+  const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <Popover>
-      <PopoverTrigger
-        render={
+      <div className="group/host-pressure relative shrink-0">
+        <PopoverTrigger
+          render={
+            <Button
+              variant="warning-outline"
+              size="xs"
+              data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
+              className="w-full justify-start"
+            />
+          }
+        >
+          <TriangleAlertIcon />
+          <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
+        </PopoverTrigger>
+        {/* Same default as mobile's swipe; the popover still offers every duration. */}
+        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
           <Button
-            variant="warning-outline"
-            size="xs"
-            data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
-            className="w-full shrink-0 justify-start"
-          />
-        }
-      >
-        <TriangleAlertIcon />
-        <span className="min-w-0 truncate">{pillTitle}</span>
-      </PopoverTrigger>
+            variant="bare"
+            size="icon-micro"
+            aria-label={gt("Dismiss notice")}
+            onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+          >
+            <XIcon />
+          </Button>
+        </span>
+      </div>
       <PopoverPopup side="top" align="start" padding="compact" width="md">
         {only === null ? (
           <MachinesDetails strained={strained} />
@@ -93,7 +111,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <KindExplanations
               kinds={only.kinds}
               pressure={only.pressure}
-              machineName={configs.size > 1 ? only.label : null}
+              machineName={only.label}
             />
             <AgentList environmentId={only.environmentId} pressure={only.pressure} />
           </>
@@ -108,7 +126,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           </p>
           {/* Menu-like ghost rows whose hover fill reaches into the popover's padding. */}
           <div className="-mx-2 mt-1 flex flex-col">
-            {canHideHostPressureUntilClear(strained) ? (
+            {canHideUntilClear ? (
               <Button
                 variant="ghost"
                 size="compact"

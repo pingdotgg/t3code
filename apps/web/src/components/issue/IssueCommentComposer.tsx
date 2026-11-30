@@ -67,6 +67,7 @@ export function IssueCommentComposer({
       });
       return false;
     }
+    changeAudience("internal");
     setOpen(false);
     return true;
   };

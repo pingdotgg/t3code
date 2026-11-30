@@ -20,6 +20,7 @@ import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
+  isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
   type ServerProviderSkill,
@@ -62,7 +63,7 @@ import {
   Redo2Icon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
-import { FreshSessionRow, HandoffNote, ModelSwitchNote } from "./V2LifecycleRow";
+import { FreshSessionRow, HandoffNote, ModelSwitchNote, ThreadMoveRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -352,6 +353,11 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
         </div>
       ) : null}
     </>
+  ) : isThreadMoveMessage(row.message) ? (
+    <ThreadMoveRow
+      fromEnvironmentId={row.message.linkedSender?.environmentId ?? null}
+      toEnvironmentId={ctx.activeThreadEnvironmentId}
+    />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
     <AutomationMessageRow row={row} />
   ) : (
