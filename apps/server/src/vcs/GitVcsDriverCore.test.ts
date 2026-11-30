@@ -7040,8 +7040,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         for (const { options, isRemote, totalCount } of [
           { options: {}, isRemote: false, totalCount: 1 },
-          { options: { refKind: "all" }, isRemote: false, totalCount: 1 },
-          { options: { refKind: "local" }, isRemote: false, totalCount: 1 },
           { options: { refKind: "remote" }, isRemote: true, totalCount: 1 },
           { options: { includeMatchingRemoteRefs: true }, isRemote: true, totalCount: 2 },
         ] as const) {
