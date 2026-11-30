@@ -2,7 +2,6 @@ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
-  connectLinkedEnvironment,
   type LinkedThreadOpen,
   resolveLinkedThreadOpen,
 } from "@t3tools/client-runtime/linked-thread";
@@ -12,7 +11,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { TurnItemSource } from "../components/chat/timelineRowContext";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
-import { connectPairing, reachesEnvironment } from "../connection/onboarding";
+import {
+  connectPairing,
+  connectToLinkedEnvironment,
+  reachesEnvironment,
+} from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -221,30 +224,31 @@ export function useConnectLinkedEnvironment(
           });
     // Pairing takes a moment; a user who has gone elsewhere since is not moved again.
     const stayed = () => !tabClosed && router.state.location.href === startedOn;
-    const outcome = await connectLinkedEnvironment({
-      label: surface.label,
-      requestPairing: async () => {
-        // Without it the linking environment refuses; the user can still pair by hand.
-        if (!mayPair) return null;
-        const result = await requestPairing({
-          environmentId: surface.viaEnvironmentId,
-          input: { environmentId: surface.environmentId },
-        });
-        return result._tag === "Success" ? result.value : null;
-      },
-      reaches: async (host) => {
-        const result = await reaches({ host, environmentId: surface.environmentId });
-        return result._tag === "Success" && result.value;
-      },
-      pair: async ({ host, pairingCode }) => {
-        const result = await pair({
-          host,
-          pairingCode,
-          expectedEnvironmentId: surface.environmentId,
-        });
-        return result._tag === "Success";
-      },
-    }).finally(stopWatchingTab);
+    const pairing = mayPair
+      ? connectToLinkedEnvironment(surface.environmentId, {
+          label: surface.label,
+          requestPairing: async () => {
+            const result = await requestPairing({
+              environmentId: surface.viaEnvironmentId,
+              input: { environmentId: surface.environmentId },
+            });
+            return result._tag === "Success" ? result.value : null;
+          },
+          reaches: async (host) => {
+            const result = await reaches({ host, environmentId: surface.environmentId });
+            return result._tag === "Success" && result.value;
+          },
+          pair: async ({ host, pairingCode }) => {
+            const result = await pair({
+              host,
+              pairingCode,
+              expectedEnvironmentId: surface.environmentId,
+            });
+            return result._tag === "Success";
+          },
+        })
+      : Promise.resolve({ type: "manual" as const, label: surface.label, host: null });
+    const outcome = await pairing.finally(stopWatchingTab);
     if (outcome.type === "unreachable") {
       setState({ phase: "unreachable", label: outcome.label });
       return outcome;
