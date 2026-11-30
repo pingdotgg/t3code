@@ -884,6 +884,35 @@ it.effect("the card's Pause, Run now and Delete act on the native task", () => {
   }).pipe(Effect.provide(layer));
 });
 
+const legacyCheckIn = Effect.fn("test.legacyCheckIn")(function* (
+  kind: "afternoon" | "weekly" | "evening",
+) {
+  const [title, at, days] = (
+    {
+      afternoon: ["Afternoon check-in", "15:30", [1, 2, 3, 4, 5]],
+      weekly: ["Weekly brief", "09:00", [1]],
+      evening: ["Evening summary", "18:30", [1, 2, 3, 4, 5]],
+    } as const
+  )[kind];
+  const now = yield* Clock.currentTimeMillis;
+  const schedules = yield* KinSchedules.KinSchedules;
+  yield* schedules.save({
+    orgId,
+    agentId: KinAgentId.make("lead-a"),
+    scheduleId: KinMemoryItemId.make(`checkin-${kind}`),
+    existing: false,
+    chatId: KinChatId.make("chat-a"),
+    sourceEvent: `kin-seed:check-ins:${orgId}`,
+    saidBy: owner.personId,
+    title,
+    prompt: title,
+    every: onHostClock(at, days, "Asia/Kolkata", KinSchedules.hostTimeZone(), now),
+    around: true,
+    checkIn: true,
+    now,
+  });
+});
+
 it.effect(
   "Settings' check-ins show in the owner's time, and a new time, off and remove reach the task",
   () => {
@@ -951,6 +980,7 @@ it.effect(
       assert.include(kept, { at: "08:15" });
       assert.notProperty(kept, "numbers");
       // Only the weekly brief has the pipeline switch: off until turned on, and off again.
+      yield* legacyCheckIn("weekly");
       const weekly = KinMemoryItemId.make("checkin-weekly");
       const weeklyRow = (read: { readonly checkIns: ReadonlyArray<KinCheckIn> }) =>
         read.checkIns.find((row) => row.scheduleId === weekly);
@@ -1028,7 +1058,7 @@ it.effect("a check-in the host slept through fires once when Kin is back that da
 });
 
 it.effect(
-  "a lead that has never woken gets its default check-ins, and Settings can add one",
+  "a new company gets only Morning check-in, and seeding again keeps existing check-ins",
   () => {
     const projects = new Set<string>();
     const { layer, kinTicks } = harness(projects);
@@ -1040,12 +1070,10 @@ it.effect(
       assert.isTrue(projects.has(`kin:${orgId}:lead-a`));
       const people = [owner];
       const listed = yield* CheckIns.list(people, orgId);
-      assert.deepStrictEqual(listed.checkIns.map((row) => row.title).toSorted(), [
-        "Afternoon check-in",
-        "Evening summary",
-        "Morning check-in",
-        "Weekly brief",
-      ]);
+      assert.deepStrictEqual(
+        listed.checkIns.map((row) => row.scheduleId),
+        ["checkin-morning"],
+      );
       const added = yield* CheckIns.save(people, {
         orgId,
         agentId: KinAgentId.make("lead-a"),
@@ -1054,7 +1082,15 @@ it.effect(
         at: "18:00",
         days: [1, 2, 3, 4, 5],
       });
-      assert.lengthOf(added.checkIns, 5);
+      assert.lengthOf(added.checkIns, 2);
+      for (const kind of ["afternoon", "weekly", "evening"] as const) yield* legacyCheckIn(kind);
+      const stored = sql`SELECT * FROM kin_schedules WHERE org_id = ${orgId} ORDER BY schedule_id`;
+      const before = yield* stored;
+      const existing = (yield* CheckIns.list(people, orgId)).checkIns;
+      assert.lengthOf(existing, 5);
+      yield* seedCheckIns(orgId, yield* KinSchedules.KinSchedules);
+      assert.deepStrictEqual(yield* stored, before);
+      assert.deepStrictEqual((yield* CheckIns.list(people, orgId)).checkIns, existing);
     }).pipe(Effect.provide(Layer.merge(layer, identity)));
   },
 );
@@ -1082,7 +1118,8 @@ it.effect(
       const people = [owner];
       const native = (title: string) =>
         tasks.list().pipe(Effect.map(({ tasks }) => tasks.find((row) => row.title === title)!));
-      // Defaults: the morning brief every day, the afternoon and evening ones on weekdays.
+      yield* legacyCheckIn("afternoon");
+      yield* legacyCheckIn("evening");
       assert.deepStrictEqual((yield* CheckIns.briefs(people, orgId)).briefs, [
         { kind: "morning", at: "09:30", days: [0, 1, 2, 3, 4, 5, 6], around: true, on: true },
         { kind: "afternoon", at: "15:30", days: weekdays, around: true, on: true },

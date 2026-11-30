@@ -11,10 +11,7 @@ import { ownerZone } from "../work/recordRows.ts";
 
 const WEEKDAYS = [1, 2, 3, 4, 5];
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
-/**
- * The check-ins every company starts with, in the owner's time; he moves or removes them in chat
- * or Settings. `seed` marks a batch written once per company: one added later gets its own.
- */
+// Keep the old defaults here so schedules seeded before the change still follow the owner's zone.
 const CHECK_IN_SEEDS = [
   {
     seed: "check-ins",
@@ -211,7 +208,7 @@ export const seedCheckIns = Effect.fn("KinPulse.seedCheckIns")(function* (
     (yield* sql<{ seed: string }>`SELECT seed FROM kin_pulse_seeds
       WHERE org_id = ${orgId} ORDER BY seed`).map((row) => row.seed),
   );
-  const due = CHECK_IN_SEEDS.filter((seed) => !done.has(seed.seed));
+  const due = CHECK_IN_SEEDS.filter((seed) => seed.slug === "morning" && !done.has(seed.seed));
   if (due.length === 0) return true;
   const chief = yield* liveLead(sql, orgId, { prefer: CHIEF_OF_STAFF_DOMAIN });
   if (chief === undefined) return false;
