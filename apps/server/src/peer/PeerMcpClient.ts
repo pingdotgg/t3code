@@ -272,7 +272,7 @@ const make = Effect.gen(function* () {
       }
       if (body.result === undefined) {
         return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
+          code: "orchestration_error",
           message: "The linked environment returned no result.",
         });
       }

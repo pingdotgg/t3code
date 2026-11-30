@@ -4,6 +4,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
 import {
+  extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
   antigravitySubagentOutput,
@@ -334,6 +335,78 @@ describe("Antigravity permissions and questions", () => {
     expect(
       makeAntigravityUserInputResponse(request, { interaction_9960062f: label + "..." }),
     ).toEqual({ outcome: { outcome: "selected", optionId: "stable-choice" } });
+  });
+
+  // The ask_question form agy sends: `qN` choices, each with a `qN_other` "Other" field.
+  const singleChoiceField = {
+    type: "string",
+    title: "Which deploy target should we use?",
+    oneOf: [
+      { const: "1", title: "staging" },
+      { const: "2", title: "production" },
+    ],
+  };
+  const multiChoiceField = {
+    type: "array",
+    title: "Which verification stages should run automatically?",
+    items: {
+      anyOf: [
+        { const: "1", title: "Type checking" },
+        { const: "2", title: "Unit tests" },
+        { const: "3", title: "Fuzzing" },
+      ],
+    },
+  };
+  const otherField = { type: "string", title: "Other", description: "Optional free-form answer" };
+  const askQuestion = (properties: Record<string, unknown>) =>
+    extractAntigravityElicitationForm({
+      sessionId: "session-1",
+      mode: "form",
+      message: "The agent has 3 questions.",
+      requestedSchema: { type: "object", properties },
+    } as EffectAcpSchema.CreateElicitationRequest);
+
+  it("asks each ask_question question once, in numeric order, with typed text to qN_other", () => {
+    const form = askQuestion({
+      q1: singleChoiceField,
+      q1_other: otherField,
+      q10: { type: "string", title: "Ship it?", oneOf: [{ const: "1", title: "Yes" }] },
+      q10_other: otherField,
+      q2: multiChoiceField,
+      q2_other: otherField,
+    });
+
+    expect(
+      form?.questions.map(({ id, header, question, allowCustomAnswer }) => ({
+        id,
+        header,
+        question,
+        allowCustomAnswer,
+      })),
+    ).toEqual([
+      { id: "q1", header: "Question 1", question: singleChoiceField.title },
+      {
+        id: "q2",
+        header: "Question 2",
+        question: multiChoiceField.title,
+        allowCustomAnswer: true,
+      },
+      { id: "q10", header: "Question 3", question: "Ship it?" },
+    ]);
+    expect(form?.respond({ q1: "2", q2: ["1", "3"], q10: "1" })).toEqual({
+      action: "accept",
+      content: { q1: "2", q2: ["1", "3"], q10: "1" },
+    });
+    // q10 is optional in agy's schema, so skipping it still sends the other answers.
+    expect(form?.respond({ q1: "Use canary", q2: "Only integration checks" })).toEqual({
+      action: "accept",
+      content: { q1_other: "Use canary", q2_other: "Only integration checks" },
+    });
+    const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
+    expect(form?.respond({ q2: ["1", "3", fileRef] })).toEqual({
+      action: "accept",
+      content: { q2: ["1", "3"], q2_other: fileRef },
+    });
   });
 });
 

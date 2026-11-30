@@ -110,15 +110,14 @@ export interface SessionOptions {
   readonly out: string;
   readonly host: string;
   readonly agentDevice: string;
-  readonly deviceConfig: string;
-  readonly deviceSession: string;
-  /** Simulator UDID; empty for a Simlock lease, whose gateway picks it. */
-  readonly device: string;
+  readonly targetArgs: ReadonlyArray<string>;
   readonly deviceName: string;
+  readonly platform?: "ios" | "android";
   readonly fold?: "closed" | "open";
   readonly forgetOtherEnvironments: boolean;
   /** Turns in the long settled thread every run seeds. */
   readonly longTurns: number;
+  readonly homeThreads?: number;
   readonly checkout?: string;
   readonly metroEnv?: Readonly<Record<string, string>>;
   readonly build?: Build;
@@ -131,6 +130,9 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
     deviceHost: options.host,
     ...options.environment,
   });
+  for (let index = 0; index < (options.homeThreads ?? 0); index++) {
+    yield* env.createEmptyThread(`Bench inbox thread ${index + 1}`);
+  }
   const tag = (yield* uuid).slice(0, 4);
   yield* Console.error(`Seeding a ${options.longTurns}-turn thread on ${env.origin}...`);
   const longTitle = `Long settled thread ${tag}`;
@@ -145,15 +147,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   });
   const device = makeDevice({
     agentDevice: options.agentDevice,
-    targetArgs: [
-      "--platform",
-      "ios",
-      ...(options.device ? ["--udid", options.device] : []),
-      "--config",
-      options.deviceConfig,
-      "--session",
-      options.deviceSession,
-    ],
+    targetArgs: options.targetArgs,
     metro,
     deviceName: options.deviceName,
   });
@@ -183,7 +177,9 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       .pipe(Effect.orElseSucceed(() => ""));
     if (loaded === "object") break;
     // iOS asks before a URL opens another app; busy hosts can miss the first accept.
-    if (attempt % 5 === 0) yield* device.acceptOpenPrompt.pipe(Effect.ignore);
+    if (options.platform !== "android" && attempt % 5 === 0) {
+      yield* device.acceptOpenPrompt.pipe(Effect.ignore);
+    }
     if (attempt > 120)
       return yield* new DeviceError({
         message:
@@ -222,7 +218,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   const others = (yield* device.state).environments.filter((id) => id !== env.environmentId);
   if (others.length > 0 && !options.forgetOtherEnvironments)
     return yield* new DeviceError({
-      message: `The app has ${others.length} other saved environment(s). Use a simulator with no other connections, or pass --forget-other-environments to remove them.`,
+      message: `The app has ${others.length} other saved environment(s). Use a device with no other connections, or pass --forget-other-environments on a disposable device.`,
     });
   if (others.length > 0) yield* forget(others);
   return { env, device, metro, longThread, longTitle, seeded };
