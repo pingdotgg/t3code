@@ -8672,6 +8672,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...(effort === undefined ? {} : { effort }),
               })
               .pipe(
+                // A capacity retry waits for this reply, so one Codex never sends cannot hold it.
+                Effect.timeout("10 seconds"),
                 Effect.as(true),
                 Effect.catch((cause) =>
                   Effect.logWarning("orchestration-v2.codex-thread-settings-update-failed", {

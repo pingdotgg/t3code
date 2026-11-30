@@ -6346,6 +6346,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "keep-changed-effort",
     "pick-starting",
     "pick-in-flight",
+    "pick-unanswered",
   ] as const)("handles terminal Codex capacity failures when retries %s", (outcome) =>
     Effect.gen(function* () {
       const scenario = `capacity-${outcome}`;
@@ -6390,9 +6391,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       // A speed or effort picked while the first attempt runs; the retry must not send the old one.
       const changedTier = outcome === "keep-changed-tier" ? "fast" : undefined;
-      const changedEffort =
-        outcome === "keep-changed-effort" || outcome === "pick-in-flight" ? "high" : undefined;
-      const changedSetting = changedTier !== undefined || changedEffort !== undefined;
+      const pickedEffort =
+        outcome === "keep-changed-effort" ||
+        outcome === "pick-in-flight" ||
+        outcome === "pick-unanswered"
+          ? "high"
+          : undefined;
+      // A pick Codex never answers is not accepted, so the retry keeps the old effort.
+      const changedEffort = outcome === "pick-unanswered" ? undefined : pickedEffort;
+      const changedSetting = changedTier !== undefined || pickedEffort !== undefined;
       if (changedSetting) {
         entries.push(
           {
@@ -6404,11 +6411,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               params: {
                 threadId: nativeThreadId,
                 ...(changedTier === undefined ? {} : { serviceTier: changedTier }),
-                ...(changedEffort === undefined ? {} : { effort: changedEffort }),
+                ...(pickedEffort === undefined ? {} : { effort: pickedEffort }),
               },
             },
           },
-          ...(outcome === "pick-in-flight"
+          ...(outcome === "pick-in-flight" || outcome === "pick-unanswered"
             ? []
             : [{ type: "emit_inbound" as const, frame: { id: 4, result: {} } }]),
         );
@@ -6557,6 +6564,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           outcome === "recover" ||
           outcome === "pick-starting" ||
           outcome === "pick-in-flight" ||
+          outcome === "pick-unanswered" ||
           outcome === "keep-changed-tier" ||
           outcome === "keep-changed-effort" ||
           outcome === "completion-only" ||
@@ -6675,15 +6683,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             modelSelection: {
               ...CODEX_TEST_MODEL_SELECTION,
               options: [
-                changedEffort === undefined
+                pickedEffort === undefined
                   ? { id: "serviceTier", value: changedTier ?? "" }
-                  : { id: "reasoningEffort", value: changedEffort },
+                  : { id: "reasoningEffort", value: pickedEffort },
               ],
             },
           }) ?? Effect.void;
-        // Its reply comes after the retry delay, so the pick cannot be awaited here.
-        if (outcome === "pick-in-flight") yield* Effect.forkScoped(pick);
-        else yield* pick;
+        // Its reply comes after the retry delay, or never, so the pick cannot be awaited here.
+        if (outcome === "pick-in-flight" || outcome === "pick-unanswered") {
+          yield* Effect.forkScoped(pick);
+        } else yield* pick;
       }
       for (let attempt = 1; attempt <= Math.max(retries, 1); attempt++) {
         const milestone = yield* Queue.take(milestones);
@@ -6721,7 +6730,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           });
         }
         yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
-        if (outcome === "pick-in-flight") {
+        if (outcome === "pick-in-flight" || outcome === "pick-unanswered") {
           // The retry has taken over the failed turn; only then does Codex answer the pick.
           yield* harness.until(() =>
             harness.events.some(
@@ -6731,7 +6740,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 event.providerTurn.status === "failed",
             ),
           );
-          yield* TestClock.adjust("1 second");
+          // An unanswered pick holds the retry until the request's deadline.
+          yield* TestClock.adjust(outcome === "pick-in-flight" ? "1 second" : "10 seconds");
         }
         if (outcome === "stop-starting") {
           yield* Deferred.await(retryStarted);
@@ -6757,8 +6767,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }
       }
       yield* harness.awaitTerminal(1);
-      if (outcome === "pick-in-flight") {
-        assert.equal((starts[1] as { readonly effort?: string } | undefined)?.effort, "high");
+      if (outcome === "pick-in-flight" || outcome === "pick-unanswered") {
+        assert.equal(
+          (starts[1] as { readonly effort?: string } | undefined)?.effort,
+          outcome === "pick-in-flight" ? "high" : undefined,
+        );
       }
       if (outcome === "new-run") {
         assert.equal((yield* Queue.take(milestones)).type, "turn.terminal");
@@ -6779,6 +6792,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         outcome === "recover" ||
           outcome === "pick-starting" ||
           outcome === "pick-in-flight" ||
+          outcome === "pick-unanswered" ||
           outcome === "keep-changed-tier" ||
           outcome === "keep-changed-effort" ||
           outcome === "completion-only" ||
