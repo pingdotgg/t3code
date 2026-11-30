@@ -15,9 +15,6 @@ import type { KinBudget } from "./lead/KinBudget.ts";
 import type { KinChatRepository } from "./chat/KinChatRepository.ts";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { KinEventQueue } from "./lead/KinEventQueue.ts";
-import type { ApproverKeys } from "./approvals/ApproverKeys.ts";
-import type { GrantVerifier } from "./approvals/GrantVerifier.ts";
-import type { KinRetiredActions } from "./lead/Retirement.ts";
 import type { KinStop } from "./lead/KinStop.ts";
 import type { KinLevelGate } from "./lead/LevelGate.ts";
 import type { KinLevelControl } from "./levels/LevelControl.ts";
@@ -74,9 +71,6 @@ export type Services =
   | KinLevelControl
   | KinMemoryChanges
   | MemoryRecoveryHooks
-  | ApproverKeys
-  | GrantVerifier
-  | KinRetiredActions
   | KinPushDevices
   | KinDesktopNotices
   | KinPushPresence

@@ -315,12 +315,7 @@ const retirement = (agentId: string, at: number, retired: boolean) =>
           yield* Retirement.restore({ orgId, agentId: agent, retiredAt: was!.retiredAt, now: at });
       }),
     );
-  }).pipe(
-    Effect.provideService(
-      Retirement.KinRetiredActions,
-      Retirement.KinRetiredActions.of({ close: () => Effect.void }),
-    ),
-  );
+  });
 
 it.effect(
   "a fire already waiting when its chat's only agent retires waits for the restore, then runs once there",

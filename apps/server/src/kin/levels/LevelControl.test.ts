@@ -29,7 +29,6 @@ import { KinChatService } from "../chat/KinChatService.ts";
 import * as Repository from "../chat/KinChatRepository.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import * as Kin from "../layer.ts";
-import * as KeySeal from "../approvals/KeySeal.ts";
 import { makeKinHandlers } from "../rpcHandlers.ts";
 import { kinHostDependencies } from "../lead/layer.testkit.ts";
 
@@ -41,7 +40,7 @@ const session = {
 };
 const agentId = KinAgentId.make("lead");
 const memberId = KinPersonId.make("priya");
-const root = Kin.layerWithSeal(KeySeal.layerTest()).pipe(
+const root = Kin.layer.pipe(
   Layer.provideMerge(kinHostDependencies),
   Layer.provideMerge(Chat.layer),
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),

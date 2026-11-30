@@ -19,11 +19,6 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Option from "effect/Option";
 import * as KinChat from "./chat/layer.ts";
 import * as KinAttachmentStore from "./chat/KinAttachmentStore.ts";
-import * as KinApprovals from "./approvals/layer.ts";
-import * as RetiredActions from "./approvals/retiredActions.ts";
-import * as KeySeal from "./approvals/KeySeal.ts";
-import * as ApprovalCards from "./chat/approvalCards.ts";
-import * as ExecutionNotices from "./chat/executionNotices.ts";
 import * as KinPush from "./push/layer.ts";
 import * as KinPushDispatch from "./push/KinPushDispatch.ts";
 import * as KinHostCare from "./host/KinHostCare.ts";
@@ -89,245 +84,223 @@ import * as KinNumbers from "./numbers/KinNumbers.ts";
 import * as KinShell from "./shell/KinShell.ts";
 import * as FollowUps from "./watches/followUps.ts";
 
-const enabled = <E, R>(seal: Layer.Layer<KeySeal.KinKeySeal, E, R>) =>
-  Layer.effect(
-    KinServer,
-    Effect.gen(function* () {
-      const services = yield* Effect.context<Services | KinSessionContext | KinCacheSessions>();
-      yield* requireRefreshObserver(services);
-      const chat = yield* KinChatService;
-      yield* (yield* KinRecords.KinRecords).attachClosing((subject) =>
-        closeSubject(subject, chat).pipe(Effect.provide(services)),
-      );
-      const { owner } = yield* KinIdentity;
-      yield* HostPolicy.check();
-      yield* checkPublicUrl();
-      yield* indexStoredSteps(owner.orgId).pipe(
-        Effect.provide(services),
-        Effect.catch((error) => Effect.logWarning("Kin could not index saved task steps", error)),
-      );
-      // A failed seed leaves Kin running; the next start tries the missing ones again.
-      yield* seedPlaybooks(owner.orgId, owner.personId).pipe(
-        Effect.provide(services),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Kin default playbooks not written", Cause.pretty(cause)),
+const enabled = Layer.effect(
+  KinServer,
+  Effect.gen(function* () {
+    const services = yield* Effect.context<Services | KinSessionContext | KinCacheSessions>();
+    yield* requireRefreshObserver(services);
+    const chat = yield* KinChatService;
+    yield* (yield* KinRecords.KinRecords).attachClosing((subject) =>
+      closeSubject(subject, chat).pipe(Effect.provide(services)),
+    );
+    const { owner } = yield* KinIdentity;
+    yield* HostPolicy.check();
+    yield* checkPublicUrl();
+    yield* indexStoredSteps(owner.orgId).pipe(
+      Effect.provide(services),
+      Effect.catch((error) => Effect.logWarning("Kin could not index saved task steps", error)),
+    );
+    // A failed seed leaves Kin running; the next start tries the missing ones again.
+    yield* seedPlaybooks(owner.orgId, owner.personId).pipe(
+      Effect.provide(services),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Kin default playbooks not written", Cause.pretty(cause)),
+      ),
+    );
+    yield* seedCharacters(owner.orgId).pipe(
+      Effect.provide(services),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Kin default characters not written", Cause.pretty(cause)),
+      ),
+    );
+    yield* splitCharacters(owner.orgId, chat).pipe(
+      Effect.provide(services),
+      Effect.catchCause((cause) =>
+        Effect.logWarning(
+          "Kin couldn't separate Kin's part of the characters",
+          Cause.pretty(cause),
         ),
-      );
-      yield* seedCharacters(owner.orgId).pipe(
-        Effect.provide(services),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Kin default characters not written", Cause.pretty(cause)),
-        ),
-      );
-      yield* splitCharacters(owner.orgId, chat).pipe(
-        Effect.provide(services),
-        Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "Kin couldn't separate Kin's part of the characters",
-            Cause.pretty(cause),
+      ),
+    );
+
+    yield* DevFakeMail.connectFakeAccounts(owner).pipe(Effect.provide(services));
+    const hub = yield* KinChatHub;
+    const scope = yield* Effect.scope;
+    // What pushes told of a task is withdrawn once it is done, dropped or handed on.
+    yield* KinPushDispatch.settleTasks(
+      owner.orgId,
+      (yield* KinRecords.KinRecords).changes(owner.orgId),
+    );
+    const files = yield* Effect.context<FileSystem.FileSystem | ServerConfig>();
+    yield* chat.attachMailRuleTap((input) => mailRuleTap(input).pipe(Effect.provide(services)));
+    // Receipt and statement cards' answers carry out their work here, in the tap's transaction.
+    yield* chat.attachChoiceAnswers(
+      (input) => answerChoice(input, scope).pipe(Effect.provide(services), Effect.provide(files)),
+      (input) =>
+        refusedChoice(input).pipe(
+          Effect.provide(services),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Kin couldn't show a card's sent-mail check", Cause.pretty(cause)),
           ),
         ),
-      );
-
-      yield* DevFakeMail.connectFakeAccounts(owner).pipe(Effect.provide(services));
-      const hub = yield* KinChatHub;
-      const scope = yield* Effect.scope;
-      // What pushes told of a task is withdrawn once it is done, dropped or handed on.
-      yield* KinPushDispatch.settleTasks(
-        owner.orgId,
-        (yield* KinRecords.KinRecords).changes(owner.orgId),
-      );
-      const files = yield* Effect.context<FileSystem.FileSystem | ServerConfig>();
-      yield* chat.attachMailRuleTap((input) => mailRuleTap(input).pipe(Effect.provide(services)));
-      // Receipt and statement cards' answers carry out their work here, in the tap's transaction.
-      yield* chat.attachChoiceAnswers(
-        (input) => answerChoice(input, scope).pipe(Effect.provide(services), Effect.provide(files)),
-        (input) =>
-          refusedChoice(input).pipe(
-            Effect.provide(services),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Kin couldn't show a card's sent-mail check", Cause.pretty(cause)),
+      (input) => dismissChoice(input).pipe(Effect.provide(services)),
+    );
+    yield* resumeInterruptedSends(owner.orgId, yield* Clock.currentTimeMillis).pipe(
+      Effect.provide(services),
+      Effect.provide(files),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Kin couldn't settle sends cut off by a restart", Cause.pretty(cause)),
+      ),
+      Effect.forkIn(scope),
+    );
+    const connections = yield* Connections.KinConnections;
+    yield* (yield* Scheduler.Scheduler).register(
+      "kin-sent-look",
+      connections.lookInSent(owner.orgId, (card) =>
+        chat.setSendCard({
+          ...card,
+          orgId: owner.orgId,
+          widgetId: KinWidgetId.make(card.widgetId),
+        }),
+      ),
+    );
+    const updaterServices = yield* Effect.context<
+      KinChatRepository | TaskCardIndex | KinChatHub | SqlClient.SqlClient
+    >();
+    return {
+      taskCardUpdater: TaskCardUpdater.layer.pipe(
+        Layer.provide(Layer.succeedContext(updaterServices)),
+      ),
+      services: Option.some(services),
+      subscribeForViewer: Option.some(hub.subscribeForViewer),
+    };
+  }),
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      KinPush.layer,
+      KinHostCare.layer,
+      KinRefusedModels.layer,
+      LevelControl.layer,
+      MemoryChanges.layer,
+      KinImport.layer,
+      Render.layer.pipe(
+        Layer.provideMerge(Workspace.layer),
+        Layer.provideMerge(
+          Toolchain.layer.pipe(
+            Layer.provide(ProcessRunner.layer),
+            Layer.provide(FetchHttpClient.layer),
+          ),
+        ),
+        Layer.provide(Vcs.layer),
+      ),
+      // Every request to a connection goes through the egress guard.
+      Connections.layer.pipe(
+        Layer.provide(ConnectionSecrets.layer),
+        Layer.provide(McpGateway.layer),
+        Layer.provide(DevFakeMail.egress),
+        // Kin's GitHub App: the identity agents' shells and Kin's own GitHub writes use.
+        Layer.provideMerge(
+          KinGitHubAppSetup.layer.pipe(
+            Layer.provideMerge(KinGitHubHook.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+            Layer.provideMerge(KinGitHubApp.layer),
+            Layer.provide(KinGitHubApp.KinGitHubAppConfig.layer),
+            Layer.provide(KinGitHubAppKey.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+            Layer.provide(
+              Layer.unwrap(
+                Config.String("KIN_DEV_FAKE_GITHUB").pipe(
+                  Config.withDefault(""),
+                  Effect.map((fake) =>
+                    fake === ""
+                      ? Layer.merge(Keychain.layer, FetchHttpClient.layer)
+                      : devAppStandIn(fake),
+                  ),
+                ),
+              ),
             ),
           ),
-        (input) => dismissChoice(input).pipe(Effect.provide(services)),
-      );
-      yield* resumeInterruptedSends(owner.orgId, yield* Clock.currentTimeMillis).pipe(
-        Effect.provide(services),
-        Effect.provide(files),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Kin couldn't settle sends cut off by a restart", Cause.pretty(cause)),
         ),
-        Effect.forkIn(scope),
-      );
-      const connections = yield* Connections.KinConnections;
-      yield* (yield* Scheduler.Scheduler).register(
-        "kin-sent-look",
-        connections.lookInSent(owner.orgId, (card) =>
-          chat.setSendCard({
-            ...card,
-            orgId: owner.orgId,
-            widgetId: KinWidgetId.make(card.widgetId),
-          }),
-        ),
-      );
-      const updaterServices = yield* Effect.context<
-        KinChatRepository | TaskCardIndex | KinChatHub | SqlClient.SqlClient
-      >();
-      return {
-        taskCardUpdater: TaskCardUpdater.layer.pipe(
-          Layer.provide(Layer.succeedContext(updaterServices)),
-        ),
-        services: Option.some(services),
-        subscribeForViewer: Option.some(hub.subscribeForViewer),
-      };
-    }),
-  ).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        // On top of level control and approvals: the executor takes approvals from their
-        // pending actions instance.
-        KinApprovals.executorLayer.pipe(
-          Layer.provide(ExecutionNotices.layer),
-          Layer.provideMerge(
-            Layer.mergeAll(
-              KinPush.layer,
-              KinHostCare.layer,
-              KinRefusedModels.layer,
-              LevelControl.layer,
-              MemoryChanges.layer,
-              KinImport.layer,
-              Render.layer.pipe(
-                Layer.provideMerge(Workspace.layer),
-                Layer.provideMerge(
-                  Toolchain.layer.pipe(
+        Layer.provideMerge(
+          AgentSession.sessionPolicyLayer.pipe(
+            Layer.provideMerge(
+              GitHubLogin.layer.pipe(
+                Layer.provide(
+                  GhTool.layer.pipe(
                     Layer.provide(ProcessRunner.layer),
                     Layer.provide(FetchHttpClient.layer),
                   ),
                 ),
-                Layer.provide(Vcs.layer),
-              ),
-              ApprovalCards.layer,
-              RetiredActions.layer,
-            ).pipe(
-              Layer.provideMerge(
-                KinApprovals.layer.pipe(Layer.provide(ExecutionNotices.keyNoticesLayer)),
               ),
             ),
           ),
         ),
-        // Every request to a connection goes through the egress guard.
-        Connections.layer.pipe(
-          Layer.provide(ConnectionSecrets.layer),
-          Layer.provide(McpGateway.layer),
-          Layer.provide(DevFakeMail.egress),
-          // Kin's GitHub App: the identity agents' shells and Kin's own GitHub writes use.
-          Layer.provideMerge(
-            KinGitHubAppSetup.layer.pipe(
-              Layer.provideMerge(KinGitHubHook.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-              Layer.provideMerge(KinGitHubApp.layer),
-              Layer.provide(KinGitHubApp.KinGitHubAppConfig.layer),
-              Layer.provide(KinGitHubAppKey.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-              Layer.provide(
-                Layer.unwrap(
-                  Config.String("KIN_DEV_FAKE_GITHUB").pipe(
-                    Config.withDefault(""),
-                    Effect.map((fake) =>
-                      fake === ""
-                        ? Layer.merge(Keychain.layer, FetchHttpClient.layer)
-                        : devAppStandIn(fake),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Layer.provideMerge(
-            AgentSession.sessionPolicyLayer.pipe(
-              Layer.provideMerge(
-                GitHubLogin.layer.pipe(
-                  Layer.provide(
-                    GhTool.layer.pipe(
-                      Layer.provide(ProcessRunner.layer),
-                      Layer.provide(FetchHttpClient.layer),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ).pipe(
-        Layer.merge(KinShell.layer),
-        Layer.merge(FollowUps.itemsLayer),
-        Layer.merge(KinNumbers.layer),
-        Layer.merge(OwnerNotices.layer),
-        Layer.provideMerge(KinChat.layerWithWork),
-        (core) => Bills.previewLayer.pipe(Layer.provideMerge(core)),
-        (core) => MailRules.layer.pipe(Layer.provideMerge(core)),
-        // Social's posting service sits on top: it reads cards, chats and the document renderer.
-        (core) =>
-          DevFakeSocial.layer.pipe(
-            Layer.provide(ConnectionSecrets.layer),
-            Layer.provideMerge(core),
-          ),
-        // Pictures read the secret store, chats for the 80% notice, and the document store.
-        (withSocial) =>
-          DevFakeImages.layer.pipe(
-            Layer.provide(ConnectionSecrets.layer),
-            Layer.provideMerge(withSocial),
-          ),
       ),
+    ).pipe(
+      Layer.merge(KinShell.layer),
+      Layer.merge(FollowUps.itemsLayer),
+      Layer.merge(KinNumbers.layer),
+      Layer.merge(OwnerNotices.layer),
+      Layer.provideMerge(KinChat.layerWithWork),
+      (core) => Bills.previewLayer.pipe(Layer.provideMerge(core)),
+      (core) => MailRules.layer.pipe(Layer.provideMerge(core)),
+      // Social's posting service sits on top: it reads cards, chats and the document renderer.
+      (core) =>
+        DevFakeSocial.layer.pipe(Layer.provide(ConnectionSecrets.layer), Layer.provideMerge(core)),
+      // Pictures read the secret store, chats for the 80% notice, and the document store.
+      (withSocial) =>
+        DevFakeImages.layer.pipe(
+          Layer.provide(ConnectionSecrets.layer),
+          Layer.provideMerge(withSocial),
+        ),
     ),
-    Layer.provide(Scheduler.layer),
-    // Everything Kin builds above reads the time from here: a play-test's moved clock in dev.
-    Layer.provide(DevClock.layer),
-    // Inside `enabled`: built only with Kin on, and a secret store failure disables Kin, not the server.
-    Layer.provide(seal),
-    // The server's own instance: layers are shared by reference.
-    Layer.provide(ManagedPolicy.layer),
-  );
+  ),
+  Layer.provide(Scheduler.layer),
+  // Everything Kin builds above reads the time from here: a play-test's moved clock in dev.
+  Layer.provide(DevClock.layer),
+  // The server's own instance: layers are shared by reference.
+  Layer.provide(ManagedPolicy.layer),
+);
 const disabled = Layer.succeed(KinServer, {
   taskCardUpdater: Layer.empty,
   services: Option.none(),
   subscribeForViewer: Option.none(),
 });
 
-const runtime = <E, R>(seal: Layer.Layer<KeySeal.KinKeySeal, E, R>) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const config = yield* KinEnabled.KinEnabled;
-      return config.enabled
-        ? enabled(seal).pipe(
-            Layer.catchCause((cause) =>
-              Layer.effect(
-                KinServer,
-                config.reportFailure(cause).pipe(
-                  Effect.as({
-                    taskCardUpdater: Layer.empty,
-                    services: Option.none(),
-                    subscribeForViewer: Option.none(),
-                  }),
-                ),
+const runtime = Layer.unwrap(
+  Effect.gen(function* () {
+    const config = yield* KinEnabled.KinEnabled;
+    return config.enabled
+      ? enabled.pipe(
+          Layer.catchCause((cause) =>
+            Layer.effect(
+              KinServer,
+              config.reportFailure(cause).pipe(
+                Effect.as({
+                  taskCardUpdater: Layer.empty,
+                  services: Option.none(),
+                  subscribeForViewer: Option.none(),
+                }),
               ),
             ),
-          )
-        : disabled;
-    }),
-  ).pipe(
-    Layer.provide(KinEnabled.layer),
-    Layer.catchCause((cause) =>
-      Layer.effect(
-        KinServer,
-        Effect.logError("Kin disabled: invalid configuration.", Cause.pretty(cause)).pipe(
-          Effect.as({
-            taskCardUpdater: Layer.empty,
-            services: Option.none(),
-            subscribeForViewer: Option.none(),
-          }),
-        ),
+          ),
+        )
+      : disabled;
+  }),
+).pipe(
+  Layer.provide(KinEnabled.layer),
+  Layer.catchCause((cause) =>
+    Layer.effect(
+      KinServer,
+      Effect.logError("Kin disabled: invalid configuration.", Cause.pretty(cause)).pipe(
+        Effect.as({
+          taskCardUpdater: Layer.empty,
+          services: Option.none(),
+          subscribeForViewer: Option.none(),
+        }),
       ),
     ),
-  );
+  ),
+);
 
 const middleware = HttpRouter.middleware<{ provides: KinServer }>()(
   Effect.gen(function* () {
@@ -336,16 +309,12 @@ const middleware = HttpRouter.middleware<{ provides: KinServer }>()(
   }),
 ).layer;
 
-/** Tests pass `KeySeal.layerTest()` so they can seal the key rows they write. */
-export const layerWithSeal = <E, R>(seal: Layer.Layer<KeySeal.KinKeySeal, E, R>) =>
-  middleware.pipe(
-    Layer.provideMerge(runtime(seal)),
-    Layer.provideMerge(
-      Layer.mergeAll(SessionCarry.layer, KinSessionContext.layer, KinCacheSessions.layer),
-    ),
-  );
-
-export const layer = layerWithSeal(KeySeal.layer);
+export const layer = middleware.pipe(
+  Layer.provideMerge(runtime),
+  Layer.provideMerge(
+    Layer.mergeAll(SessionCarry.layer, KinSessionContext.layer, KinCacheSessions.layer),
+  ),
+);
 
 const taskCardUpdater = Layer.unwrap(
   Effect.gen(function* () {

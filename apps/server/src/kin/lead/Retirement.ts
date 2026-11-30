@@ -6,12 +6,9 @@ import {
   type KinOrgId,
   KinWakeupId,
 } from "@t3tools/contracts";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import type * as SqlError from "effect/sql/SqlError";
 
-import type { PersistenceDecodeError, PersistenceSqlError } from "../../persistence/Errors.ts";
 import type { KinChatService } from "../chat/KinChatService.ts";
 import { closeRetiredTroubles } from "../host/KinHostCare.ts";
 import {
@@ -25,23 +22,6 @@ import * as KinWatches from "../watches/KinWatches.ts";
  * What retiring an agent does to everything it has in flight, inside the transaction that sets
  * `retired_at`, and what restoring it undoes. Its chats, history, memory and Work entries stay.
  */
-
-/** Why its approval requests closed, on the request and in the audit log. */
-export const RETIRED_ACTION_REASON = "agent_retired";
-
-/**
- * Closes the approval requests a retired agent raised, in the retirement's transaction. The
- * approvals module provides it, so no lead module reaches pending actions (GrantVerifier.test).
- */
-export class KinRetiredActions extends Context.Service<
-  KinRetiredActions,
-  {
-    readonly close: (input: {
-      readonly orgId: KinOrgId;
-      readonly agentId: KinAgentId;
-    }) => Effect.Effect<void, SqlError.SqlError | PersistenceSqlError | PersistenceDecodeError>;
-  }
->()("t3/kin/lead/Retirement/KinRetiredActions") {}
 
 export const RETIRED_NOTICE_PREFIX = "kin-retired:";
 export const retiredNoticeId = (messageId: KinMessageId) =>
@@ -156,8 +136,6 @@ export const retire = Effect.fn("KinRetirement.retire")(function* (
   yield* sql`UPDATE kin_schedules SET pending_enabled = 0, updated_at = ${now}
     WHERE org_id = ${orgId} AND task_id IN (SELECT target_id FROM kin_retirement_holds
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND kind = 'schedule')`;
-  // What it asked the owner to approve closes; an approval can't act for a retired agent.
-  yield* (yield* KinRetiredActions).close({ orgId, agentId });
   // Its questions close at the retirement's instant, which is how a restore finds them.
   yield* closeHeldQuestions(
     {

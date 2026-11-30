@@ -3,7 +3,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // Written by the server when it activates a key; see `approvals/KeySeal.ts`.
+  // Written by the server when it activated an approver key.
   yield* sql`ALTER TABLE kin_approver_keys ADD COLUMN seal TEXT`;
   // Sessions a pairing credential was exchanged for. Environment-local, like `kin_auth_session_keys`.
   yield* sql`CREATE TABLE kin_auth_paired_sessions (

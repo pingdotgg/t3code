@@ -190,7 +190,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-/** Brings its own secret store, as `KeySeal.layer` does: the same files as the server's. */
+/** Brings its own secret store: the same files as the server's. */
 export const layer = Layer.effect(KinConnectionSecrets, make).pipe(
   Layer.provide(ServerSecretStore.layer),
 );
