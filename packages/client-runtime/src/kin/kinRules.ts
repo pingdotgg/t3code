@@ -29,7 +29,8 @@ export const KIN_RULES_COPY = {
   /** Above the list while there are no rules yet. */
   empty:
     "Standing rules tell every agent how your company works. Add your first, or start from an example.",
-  placeholder: "Ask me before agreeing a price with a client.",
+  // Said as a hint, so an empty field never reads as one already written.
+  placeholder: "For example, ask me before agreeing a price with a client.",
   add: "Add rule",
   /** The field a rule is written in. */
   field: "Rule",
