@@ -250,7 +250,11 @@ import { questionAttachmentDraftKey } from "./question-attachments";
 import { startQuestionImagePreparation } from "./question-attachment-preparation";
 import { abortComposerDraftOperations } from "./composerDraftOperations";
 
-const NO_SIDE_CHATS = { startSideChat: async () => false, detailStatus: "live" as const };
+const NO_SIDE_CHATS = {
+  startSideChat: async () => false,
+  detailStatus: "live" as const,
+  shellStatus: "live" as const,
+};
 
 beforeEach(() => {
   state.grantedEnvironments = new Set(["primary"]);
@@ -862,6 +866,13 @@ describe("mobile composer live shell fallback for stale cached detail", () => {
     });
     expect(synchronizing.interruptibleRunId).toBeNull();
     expect(synchronizing.activeThreadBusy).toBe(false);
+
+    const shellNotLive = useThreadComposerState({
+      ...NO_SIDE_CHATS,
+      detailStatus: "cached",
+      shellStatus: "synchronizing",
+    });
+    expect(shellNotLive.interruptibleRunId).toBe(runId);
 
     const live = useThreadComposerState({ ...NO_SIDE_CHATS, detailStatus: "live" });
     expect(live.interruptibleRunId).toBe(runId);

@@ -394,9 +394,13 @@ function ThreadRouteContent(
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
+  const selectedThreadShellStatus = useEnvironmentShellReadiness(
+    selectedThread?.environmentId ?? null,
+  ).status;
   const composer = useThreadComposerState({
     startSideChat,
     detailStatus: selectedThreadDetailState.status,
+    shellStatus: selectedThreadShellStatus,
   });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
@@ -899,9 +903,9 @@ function ThreadRouteContent(
   const awaitingBootstrapTurn =
     worktreeSetup !== null
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
-      : selectedThreadDetailState.status === "live"
-        ? (selectedThreadDetail?.runs.some((run) => run.status === "preparing") ?? false)
-        : selectedThread?.runtime?.status === "preparing";
+      : selectedThreadDetailState.status !== "live" && selectedThreadShellStatus === "live"
+        ? selectedThread?.runtime?.status === "preparing"
+        : (selectedThreadDetail?.runs.some((run) => run.status === "preparing") ?? false);
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup);
   const handleCancelWorktreeSetup = () => {
     if (!selectedThread) return;
