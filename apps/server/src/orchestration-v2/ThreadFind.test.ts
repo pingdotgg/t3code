@@ -417,7 +417,7 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("skips the empty-response fallback the timeline hides beside an HTML render", () =>
+  it.effect.each(["", "\n", "\t\u00a0"])("skips a blank reply with a render (%j)", (text) =>
     Effect.gen(function* () {
       const projection = yield* setup;
       const shownRunId = RunId.make("run:shown");
@@ -430,8 +430,8 @@ describe("V2 thread find", () => {
           input: {},
           output: { htmlRender: { attachmentId: "visual", title: "Result", height: 120 } },
         },
-        item("hidden", 1, ""),
-        { ...item("shown", 2, ""), runId: shownRunId },
+        item("hidden", 1, text),
+        { ...item("shown", 2, text), runId: shownRunId },
       ]);
       const result = yield* projection.searchThread({ threadId, query: "empty" });
       assert.equal(result.totalMatches, 1);
