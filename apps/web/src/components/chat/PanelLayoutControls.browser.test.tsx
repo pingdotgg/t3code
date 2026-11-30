@@ -2,8 +2,8 @@ import { useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
-import { startWorkspaceFocus } from "../../lib/workspaceFocus";
+import { act, render } from "../../../test/render";
+import { getWorkspaceFocusRequestVersion, startWorkspaceFocus } from "../../lib/workspaceFocus";
 import { PanelLayoutControls } from "./PanelLayoutControls";
 
 function Workspace() {
@@ -63,11 +63,38 @@ describe("PanelLayoutControls right panel toggle", () => {
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
     await expect.element(toggle).toHaveFocus();
 
+    const focusRequests = getWorkspaceFocusRequestVersion();
+
     await userEvent.keyboard("{Enter}");
 
     await expect
       .element(screen.getByRole("textbox", { name: "Message side chat" }))
       .not.toBeInTheDocument();
+    expect(getWorkspaceFocusRequestVersion()).toBe(focusRequests);
+    await expect.element(toggle).toHaveFocus();
+  });
+
+  it("keeps focus on the toggle when a keyboard close follows a press released off it", async () => {
+    using _focus = {
+      [Symbol.dispose]: startWorkspaceFocus({ subscribe: () => () => {} } as never),
+    };
+    await using screen = await render(<Workspace />);
+    const toggle = screen.getByRole("button", { name: "Toggle right panel" });
+    await userEvent.click(screen.getByRole("textbox", { name: "Message side chat" }));
+    await act(() =>
+      toggle.element().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })),
+    );
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(toggle).toHaveFocus();
+
+    const focusRequests = getWorkspaceFocusRequestVersion();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(screen.getByRole("textbox", { name: "Message side chat" }))
+      .not.toBeInTheDocument();
+    expect(getWorkspaceFocusRequestVersion()).toBe(focusRequests);
     await expect.element(toggle).toHaveFocus();
   });
 });

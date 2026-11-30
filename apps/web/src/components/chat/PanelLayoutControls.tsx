@@ -143,8 +143,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                 rightPanelOpen &&
                 document.activeElement?.closest('[data-workspace-area="panel"]') != null;
             }}
-            onPressedChange={() => {
-              const shouldFocusChat = closeFromPanelByPointer.current;
+            onPressedChange={(_pressed, { event }) => {
+              const isPointerClick = event instanceof MouseEvent && event.detail > 0;
+              const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
               closeFromPanelByPointer.current = false;
               onToggleRightPanel();
               if (shouldFocusChat) requestWorkspaceContentFocus();
