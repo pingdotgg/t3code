@@ -252,15 +252,14 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const { laptop, box, outDir, root } = yield* repos;
         const branch = "topic";
         yield* sh(laptop, ["checkout", "--quiet", "-b", branch]);
-
         yield* sh(laptop, ["update-ref", `refs/tags/${branch}`, "HEAD"]);
 
-        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "unicode-branch", outDir });
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "tagged-branch", outDir });
         const worktree = path.join(root, "box-worktree");
         yield* handoff.apply({
           repoRoot: box,
           worktreePath: worktree,
-          handoffId: "unicode-branch",
+          handoffId: "tagged-branch",
           bundlePath: packed.bundlePath,
           branch: packed.branch,
           tip: packed.tip,
