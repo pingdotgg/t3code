@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -16,6 +16,7 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { BackgroundThreadContext } from "./backgroundThread";
+import { ToastProvider } from "../ui/toast";
 import { useComposerStash } from "./useComposerStash";
 
 type StashInput = Parameters<typeof useComposerStash>[0];
@@ -278,4 +279,77 @@ it("restores a stashed code fragment with its first-line indentation", async () 
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   expect(promptRef.current).toBe(original);
+});
+
+function RestoreHarness({ input }: { input: StashInput }) {
+  const { restoreStashEntryStable, stashQueue } = useComposerStash(input);
+  return (
+    <button type="button" onClick={() => void restoreStashEntryStable(stashQueue[0]!)}>
+      Restore
+    </button>
+  );
+}
+
+it("keeps a stashed prompt in the stash and preserves the thread draft while a question is open", async () => {
+  const target = DraftId.make("stash-restore-during-question");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  useComposerDraftStore.getState().setPrompt(target, "Unsent draft before question");
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-plain-during-question",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: "Follow up after the question",
+    attachments: [],
+    droppedImageNames: [],
+  });
+  const promptRef = { current: "" };
+  const input: StashInput = {
+    ...queuedEditInput(target, promptRef),
+    pendingUserInputs: [
+      {
+        requestId: RuntimeRequestId.make("request-stash-question"),
+        createdAt: "2026-01-01T00:00:00.000Z",
+        questions: [
+          {
+            id: "scope",
+            header: "Scope",
+            question: "Which file should change?",
+            options: [{ label: "Strict", description: "Strict schema" }],
+            multiSelect: false,
+          },
+        ],
+        responseCapability: "live",
+        dismissible: false,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={input} />
+    </ToastProvider>,
+  );
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain(
+      "Restore this prompt after the agent's question is answered.",
+    );
+  });
+  expect(usePromptStashStore.getState().entries.map((stashed) => stashed.prompt)).toEqual([
+    "Follow up after the question",
+  ]);
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe(
+    "Unsent draft before question",
+  );
+  expect(promptRef.current).toBe("");
 });
