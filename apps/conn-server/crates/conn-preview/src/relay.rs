@@ -564,6 +564,11 @@ impl Relay {
                 // Never replay an action that may have run; a slow read keeps the host.
                 if call.update_current_tab {
                     disconnect(&mut state, &context.connection_id);
+                    let mut failure = context.timeout(None);
+                    failure.message.push_str(
+                        " The desktop did not answer, so the action may have run. Check the page before retrying.",
+                    );
+                    return Some(Err(failure));
                 }
                 return Some(Err(context.timeout(None)));
             }
@@ -638,6 +643,12 @@ fn selector(input: &Value) -> Option<(&'static str, usize)> {
     None
 }
 
+/// What a desktop said went wrong (`detail.reason`), cut to a bounded length.
+fn reason(detail: Option<&Value>) -> Option<String> {
+    let reason = detail?.get("reason")?.as_str()?.trim();
+    (!reason.is_empty()).then(|| reason.chars().take(1_000).collect())
+}
+
 #[derive(Debug)]
 struct Context {
     operation: String,
@@ -707,6 +718,10 @@ impl Context {
         );
         if let Some(stages) = stages.filter(|s| !s.is_empty()) {
             message.push_str(&format!(" Waiting for: {}.", stages.join(", ")));
+        }
+        if let Some(reason) = reason(detail) {
+            message.push(' ');
+            message.push_str(&reason);
         }
         Self::failure("PreviewAutomationTimeoutError", message)
     }
@@ -819,7 +834,10 @@ impl Context {
             ),
             _ => Self::failure(
                 "PreviewAutomationExecutionError",
-                format!("Preview automation {op} failed on client {client}."),
+                match reason(detail) {
+                    Some(reason) => format!("Preview automation {op} failed: {reason}"),
+                    None => format!("Preview automation {op} failed on client {client}."),
+                },
             ),
         }
     }

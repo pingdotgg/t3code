@@ -2,6 +2,7 @@
 //! `conn-preview/src/page.rs` ports them for the server's own browser. Browser-side work uses
 //! Playwright's pinned injected DOM engine; Rust owns the transport.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -458,7 +459,13 @@ pub(crate) fn upload_paths(input: &Value) -> Result<&Vec<Value>, PageError> {
 
 /// `click`, `hover`, `type`, `select`, `press`, `scroll`, `drag` and `upload` (into a located
 /// file input).
-pub(crate) async fn action(cdp: &dyn Cdp, action: &str, input: &Value) -> Result<Value, PageError> {
+/// `sent` turns true once a click's first mouse button event goes to the page.
+pub(crate) async fn action(
+    cdp: &dyn Cdp,
+    action: &str,
+    input: &Value,
+    sent: &AtomicBool,
+) -> Result<Value, PageError> {
     let input_json = serde_json::to_string(input).map_err(err)?;
     if action == "press" {
         return press(cdp, input).await;
@@ -535,6 +542,7 @@ pub(crate) async fn action(cdp: &dyn Cdp, action: &str, input: &Value) -> Result
             .and_then(Value::as_str)
             .unwrap_or("left");
         let count = input.get("clickCount").and_then(Value::as_u64).unwrap_or(1);
+        sent.store(true, Ordering::Release);
         for click in 1..=count {
             mouse(cdp, "mousePressed", &point, button, click).await?;
             mouse(cdp, "mouseReleased", &point, button, click).await?;
@@ -698,7 +706,7 @@ pub(crate) async fn wait_for(cdp: &dyn Cdp, input: &Value) -> Result<Value, Page
     })
 }
 
-/// What a click that timed out may have done to its target (`namedTargetTimeout`).
+/// Why a click that never reached the page timed out (`namedTargetTimeout`).
 pub(crate) async fn target_timeout(cdp: &dyn Cdp, input: &Value) -> String {
     let selector = input.get("locator").or_else(|| input.get("selector"));
     let Some(selector) = selector else {
@@ -715,14 +723,12 @@ pub(crate) async fn target_timeout(cdp: &dyn Cdp, input: &Value) -> String {
     );
     match tokio::time::timeout(Duration::from_millis(250), utility(cdp, &script)).await {
         Ok(Ok(value)) if value.as_u64() == Some(0) => format!(
-            " The click may have happened and removed its target or navigated; check the page before retrying. No element matches {target} after the timeout; take a fresh snapshot and use its locator."
+            " The click was not sent: no element matches {target}. Take a fresh snapshot and use its locator."
         ),
         Ok(Ok(_)) => format!(
-            " The click may have happened; check the page before retrying. {target} still matches an element after the timeout."
+            " The click was not sent: {target} matches an element that never became visible, stable, enabled and uncovered."
         ),
-        _ => format!(
-            " The click may have happened; check the page before retrying. Whether {target} still matches an element is unknown."
-        ),
+        _ => format!(" The click was not sent: {target} never became clickable."),
     }
 }
 
@@ -773,14 +779,16 @@ pub(crate) async fn evaluate(
         };
     }
     if let Some(details) = result.get("exceptionDetails") {
-        return Err(PageError(
+        // Marked so the page's own error text (such as a JSON parse "Unexpected token") is never
+        // read as a selector error.
+        return Err(PageError(format!(
+            "{PAGE_EXCEPTION} {}",
             details
                 .pointer("/exception/description")
                 .or_else(|| details.get("text"))
                 .and_then(Value::as_str)
                 .unwrap_or("JavaScript failed.")
-                .to_owned(),
-        ));
+        )));
     }
     let value = result
         .pointer("/result/value")
@@ -795,6 +803,9 @@ pub(crate) async fn evaluate(
     }
     Ok(value)
 }
+
+/// Marks an exception the evaluated expression threw.
+pub(crate) const PAGE_EXCEPTION: &str = "__conn_page_exception";
 
 /// T3's `MAX_EVALUATION_BYTES`.
 pub(crate) const MAX_EVALUATION_BYTES: usize = 64_000;

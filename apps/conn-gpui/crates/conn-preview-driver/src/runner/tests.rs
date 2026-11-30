@@ -24,6 +24,10 @@ impl Cdp for FakeCdp {
             .unwrap()
             .push((method.to_owned(), params.clone()));
         let reply = (self.script)(method, &params);
+        // A script answers `__hang` for a call the page never answers.
+        if reply.as_ref().is_err_and(|e| e == "__hang") {
+            return Box::pin(std::future::pending());
+        }
         Box::pin(async move { reply })
     }
     fn on_event(&self, listener: EventListener) -> Subscription {
@@ -310,6 +314,143 @@ async fn evaluate_reports_a_page_exception_as_an_execution_error() {
     let error = response.error.expect("failed");
     assert_eq!(error.tag, "PreviewAutomationExecutionError");
     assert_eq!(error.message, "Desktop tab operation failed.");
+    assert_eq!(
+        error.detail,
+        Some(Some(
+            json!({"reason": "The page threw: ReferenceError: nope is not defined"})
+        ))
+    );
+}
+
+/// A page's own `JSON.parse` failure is the page's error, never an invalid selector.
+#[tokio::test]
+async fn evaluate_reports_a_page_syntax_error_as_the_page_s_error() {
+    let page = FakePage::new(page_script(|_, _| {
+        Ok(
+            json!({"exceptionDetails": {"text": "Uncaught (in promise)", "exception": {
+                "description": "SyntaxError: Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON"
+            }}}),
+        )
+    }));
+    let response = runner(&page)
+        .respond(request(
+            PreviewAutomationOperation::Evaluate,
+            json!({"expression": "fetch('/x', {method: 'POST'}).then(r => r.json())"}),
+        ))
+        .await;
+    let error = response.error.expect("failed");
+    assert_eq!(error.tag, "PreviewAutomationExecutionError");
+    let reason = error.detail.flatten().expect("a detail")["reason"].clone();
+    assert!(
+        reason
+            .as_str()
+            .is_some_and(|r| r.contains("SyntaxError: Unexpected token")),
+        "{reason}"
+    );
+}
+
+fn click_script(
+    released: impl Fn() -> Result<Value, String> + Send + Sync + 'static,
+    ready: bool,
+) -> impl Fn(&str, &Value) -> Result<Value, String> + Send + Sync + 'static {
+    move |method, params| match method {
+        "Runtime.evaluate" if params.get("contextId").is_some() => {
+            let expression = params["expression"].as_str().unwrap_or_default();
+            if expression == "!!globalThis.__connInjected" {
+                Ok(json!({"result": {"value": true}}))
+            } else if expression.contains("expectHitTarget") {
+                if ready {
+                    Ok(json!({"result": {"value": {"x": 10, "y": 10}}}))
+                } else {
+                    Ok(json!({"exceptionDetails": {"exception": {
+                        "description": "Error: The target element is not ready."
+                    }}}))
+                }
+            } else if expression.contains("querySelectorAll(parsed,document).length") {
+                Ok(json!({"result": {"value": 1}}))
+            } else {
+                Ok(json!({"result": {"value": []}}))
+            }
+        }
+        "Input.dispatchMouseEvent" if params["type"] == "mouseReleased" => released(),
+        _ => page_script(|_, _| Ok(json!({})))(method, params),
+    }
+}
+
+/// A click whose handling never finishes reached the page, and the answer says so in time.
+#[tokio::test(start_paused = true)]
+async fn a_click_the_page_never_finishes_handling_says_it_was_sent() {
+    let page = FakePage::new(click_script(|| Err("__hang".to_owned()), true));
+    let response = runner(&page)
+        .respond(request(
+            PreviewAutomationOperation::Click,
+            json!({"locator": "aria-ref=t3-g-e1"}),
+        ))
+        .await;
+    let error = response.error.expect("failed");
+    assert_eq!(error.tag, "PreviewAutomationTimeoutError");
+    let reason = error.detail.flatten().expect("a detail")["reason"].clone();
+    assert!(
+        reason
+            .as_str()
+            .is_some_and(|r| r.contains("reached the page")),
+        "{reason}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_click_on_a_target_that_never_gets_ready_says_it_was_not_sent() {
+    let page = FakePage::new(click_script(|| Ok(json!({})), false));
+    let response = runner(&page)
+        .respond(request(
+            PreviewAutomationOperation::Click,
+            json!({"locator": "aria-ref=t3-g-e1"}),
+        ))
+        .await;
+    let error = response.error.expect("failed");
+    assert_eq!(error.tag, "PreviewAutomationTimeoutError");
+    let reason = error.detail.flatten().expect("a detail")["reason"].clone();
+    assert!(
+        reason.as_str().is_some_and(|r| r.contains("was not sent")),
+        "{reason}"
+    );
+    assert!(
+        !page
+            .methods()
+            .iter()
+            .any(|m| m == "Input.dispatchMouseEvent")
+    );
+}
+
+/// The server drops a tab that answers after `timeoutMs`; a request stuck behind a hung one
+/// (here a navigation the page never answers) still answers before then.
+#[tokio::test(start_paused = true)]
+async fn every_request_answers_within_the_server_s_time() {
+    let page = FakePage::new(page_script(|method, _| match method {
+        "Page.navigate" => Err("__hang".to_owned()),
+        _ => Ok(json!({})),
+    }));
+    let runner = runner(&page);
+    let started = tokio::time::Instant::now();
+    let navigate = runner.respond(request(
+        PreviewAutomationOperation::Navigate,
+        json!({"url": "https://example.com/"}),
+    ));
+    let evaluate = runner.respond(request(
+        PreviewAutomationOperation::Evaluate,
+        json!({"expression": "1"}),
+    ));
+    let (navigate, evaluate) = tokio::join!(navigate, evaluate);
+    for response in [navigate, evaluate] {
+        assert_eq!(
+            response.error.expect("failed").tag,
+            "PreviewAutomationTimeoutError"
+        );
+    }
+    // The server waits 1000 ms plus a second for an agent's call.
+    assert!(started.elapsed() < Duration::from_millis(2000));
+    // The tab is not left marked as driven by the agent.
+    assert!(!runner.acting.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
@@ -717,6 +858,14 @@ fn page_errors_map_to_t3s_error_tags() {
     );
     assert_eq!(tag("boom"), "PreviewAutomationExecutionError");
     assert_eq!(
+        tag("__conn_page_exception SyntaxError: Unexpected token '<'"),
+        "PreviewAutomationExecutionError"
+    );
+    assert_eq!(
+        tag("__conn_page_exception TimeoutError: signal timed out"),
+        "PreviewAutomationExecutionError"
+    );
+    assert_eq!(
         OperationError::from_page(PageError("Error: __conn_stale_ref".to_owned())).detail,
         Some(json!({"staleRef": true}))
     );
@@ -877,4 +1026,45 @@ async fn type_with_submit_presses_enter_after_typing() {
     assert_eq!(key_events[0]["code"], "Enter");
     assert_eq!(key_events[1]["type"], "keyUp");
     assert_eq!(key_events[1]["key"], "Enter");
+}
+
+/// A short time limit still leaves an action its full time when nothing waits ahead of it.
+#[tokio::test(start_paused = true)]
+async fn a_short_click_on_a_responsive_page_runs() {
+    let page = FakePage::new(click_script(|| Ok(json!({})), true));
+    let mut click = request(
+        PreviewAutomationOperation::Click,
+        json!({"locator": "aria-ref=t3-g-e1"}),
+    );
+    click.timeout_ms = 500;
+    let response = runner(&page).respond(click).await;
+    assert!(response.ok, "{:?}", response.error);
+}
+
+/// A dialog answer whose status read times out still hands dialogs back to the user.
+#[tokio::test(start_paused = true)]
+async fn a_dialog_answer_that_times_out_stops_intercepting() {
+    let page = FakePage::new(|method: &str, params: &Value| {
+        if method == "Page.getLayoutMetrics" {
+            return Err("__hang".to_owned());
+        }
+        page_script(|_, _| Ok(json!({})))(method, params)
+    });
+    let runner = runner(&page);
+    page.set_dialog(Some(DialogInfo {
+        dialog_type: "confirm".to_owned(),
+        message: "Sure?".to_owned(),
+        default_value: String::new(),
+    }));
+    let response = runner
+        .respond(request(
+            PreviewAutomationOperation::Dialog,
+            json!({"accept": true}),
+        ))
+        .await;
+    assert_eq!(
+        response.error.expect("failed").tag,
+        "PreviewAutomationTimeoutError"
+    );
+    assert!(!page.intercepting.load(Ordering::SeqCst));
 }
