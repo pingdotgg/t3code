@@ -4419,13 +4419,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         entries.some(({ entry, link }) => link?.watch?.startedAt !== entry.startedAt) ||
-        // News read under the other wake setting is dropped; the next read uses the current one.
+        // News read under the other wake setting is dropped, including an end it caused; the next
+        // read uses the current one.
         (wake &&
-          entries.some(
-            ({ entry, link }) =>
-              entry.watch !== null &&
-              (entry.watch.wakeOn ?? "changes") !== (link?.watch?.wakeOn ?? "changes"),
-          )) ||
+          entries.some(({ entry, link }) => {
+            const read = entry.watch ?? entry.endedWatch;
+            return (
+              read !== undefined &&
+              (read.wakeOn ?? "changes") !== (link?.watch?.wakeOn ?? "changes")
+            );
+          })) ||
         (wake && inactive) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.
         (entries.length > 1 && outdated.some(Boolean))
@@ -5635,6 +5638,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ...(existing.endedWatch && {
                         headSha: existing.endedWatch.headSha,
                         failedChecks: existing.endedWatch.failedChecks,
+                        ...(existing.endedWatch.cancelledChecks !== undefined && {
+                          cancelledChecks: existing.endedWatch.cancelledChecks,
+                        }),
                         passed: existing.endedWatch.passed,
                         passedChecks: existing.endedWatch.passedChecks,
                         conflicting: existing.endedWatch.conflicting,

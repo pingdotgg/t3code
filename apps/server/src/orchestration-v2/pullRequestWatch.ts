@@ -80,6 +80,7 @@ export function evaluatePullRequestWatch(
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
+  let cancelledChecks = headMoved ? [] : (watch.cancelledChecks ?? []);
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
@@ -94,7 +95,10 @@ export function evaluatePullRequestWatch(
   const checks = detail.checks.filter((check) => check.placeholder !== true);
   const failed = checks.filter(isFailed);
   const awaiting = checks.filter((check) => check.status === "action-required");
-  const failedBefore = failedChecks;
+  // Every change also records cancels as failed, which failures-only never reported.
+  const failedBefore = failuresOnly
+    ? failedChecks.filter((name) => !cancelledChecks.includes(name))
+    : failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
@@ -112,6 +116,13 @@ export function evaluatePullRequestWatch(
       approvalAnnounced = true;
     }
     failedChecks = failed.map((check) => check.name);
+    cancelledChecks = checks
+      .filter(
+        (check) =>
+          check.status === "cancelled" &&
+          !checks.some((other) => other.name === check.name && other.status === "failure"),
+      )
+      .map((check) => check.name);
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
     const awaitingNow = [...new Set(awaiting.map(approvalKey))];
@@ -294,6 +305,7 @@ export function evaluatePullRequestWatch(
       startedAt: watch.startedAt,
       headSha,
       failedChecks,
+      ...(cancelledChecks.length > 0 && { cancelledChecks }),
       passed,
       passedChecks,
       owedChecks,

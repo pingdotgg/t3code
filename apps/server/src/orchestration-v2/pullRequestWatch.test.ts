@@ -1370,6 +1370,22 @@ describe("evaluatePullRequestWatch with wakeOn failures", () => {
     assert.isUndefined(passed.next.wakeOn);
   });
 
+  it("wakes for a cancelled check that fails after switching from every change", () => {
+    const every = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [check("lint", "cancelled"), check("test", "failure")] }),
+      noRemarks,
+    );
+    const switched = evaluatePullRequestWatch(
+      { ...every.next, wakeOn: "failures" },
+      detail({ checks: [check("lint", "failure"), check("test", "failure")] }),
+      noRemarks,
+    );
+    assert.deepEqual(switched.changes, [
+      { kind: "checks-failed", failed: [check("lint", "failure")] },
+    ]);
+  });
+
   it("records passing CI without waking", () => {
     const running = evaluatePullRequestWatch(failuresOnly(), detail(), noRemarks);
     assert.deepEqual(running.changes, []);

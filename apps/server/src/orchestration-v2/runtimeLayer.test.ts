@@ -4619,7 +4619,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           wake: wake("pr-watch-failures-stale"),
         })
         .pipe(Effect.flip);
-      assert.equal(stale._tag, "OrchestratorDispatchError");
+      // Refused by the watch check itself, before any message is sent.
+      assert.equal(
+        stale._tag === "OrchestratorDispatchError" ? stale.commandType : stale._tag,
+        "thread.pull-request-watch.sync",
+      );
+      // Nor can that read's comment limit end the watch.
+      const staleEnd = yield* orchestrator
+        .dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make("pr-watch-failures-stale-end"),
+          threadId,
+          ...key,
+          startedAt: started.startedAt,
+          watch: null,
+          endedWatch: { ...readBefore, wakes: 10 },
+          wake: wake("pr-watch-failures-stale-end"),
+        })
+        .pipe(Effect.flip);
+      assert.equal(
+        staleEnd._tag === "OrchestratorDispatchError" ? staleEnd.commandType : staleEnd._tag,
+        "thread.pull-request-watch.sync",
+      );
+      assert.equal((yield* watchOf)?.wakeOn, "failures");
       const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
       assert.deepEqual(messages, []);
 
