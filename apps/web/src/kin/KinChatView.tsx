@@ -1202,7 +1202,7 @@ function KinChatFeed(props: {
                 ? retiredEmpty.detail
                 : props.agentName === null
                   ? KIN_CHAT_COPY.empty
-                  : (props.about ?? "Your first message starts the chat.")}
+                  : (props.about ?? KIN_CHAT_COPY.emptyDirect)}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

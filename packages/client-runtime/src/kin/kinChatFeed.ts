@@ -1405,7 +1405,8 @@ export const KIN_CHAT_COPY = {
   stopAgent: (name: string) => `Stop ${name}`,
   stopAll: "Stop all",
   earlierFailed: "Couldn't load earlier messages.",
-  empty: "Messages in this chat show up here.",
+  empty: "Everyone in this chat reads what you write here.",
+  emptyDirect: "It reads every message here.",
   awayHolds: (away: string) => `${away}. Kin holds what can wait until then.`,
   unseen: (count: number) =>
     `${count} new ${count === 1 ? "message" : "messages"}. Scroll to the latest.`,

@@ -1816,7 +1816,7 @@ function KinChatFeed(props: {
               ? retiredEmpty.detail
               : props.agentName === null && !props.direct
                 ? KIN_CHAT_COPY.empty
-                : (props.about ?? "It reads every message here.")
+                : (props.about ?? KIN_CHAT_COPY.emptyDirect)
           }
         />
       )}
