@@ -209,6 +209,13 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html.replaceAll(/<[^>]*>/g, "")).toBe(expected);
   });
 
+  it("limits nesting through chained Unicode alternatives", () => {
+    const chain = String.raw`\upr{}{\*\ud `.repeat(200);
+    expect(() => openRtf(bytes(String.raw`{\rtf1 ${chain}${"}".repeat(200)}}`))).toThrow(
+      expect.objectContaining({ code: "rtf-too-deep" }),
+    );
+  });
+
   it("shows RTF footnotes after the page text", () => {
     // LibreOffice Writer marks the footnote destination with \*; Word does not.
     const libreOffice = String.raw`{\rtf1\ansi{\pard The north region}{{\super \chftn{\*\footnote \chftn\pard\plain \s24\fi-340\li340{

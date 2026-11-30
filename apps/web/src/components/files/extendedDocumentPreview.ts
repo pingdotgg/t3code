@@ -733,13 +733,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       }
     }
   };
+  const enterGroup = () => {
+    if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
+    stack.push({ ...state });
+  };
   for (let i = 0; i < source.length;) {
     const char = source[i++];
     if (char === "{") {
       flush();
       fallback = 0;
-      if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
-      stack.push({ ...state });
+      enterGroup();
       // Only this destination's own row marker can render while its contents are skipped.
       nestedTablePropertiesHeader.lastIndex = i;
       state.nestedTableProperties = !state.skip && nestedTablePropertiesHeader.test(source);
@@ -836,7 +839,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const body = unicodeBody(i);
         // Skip the ANSI group and enter the Unicode group as if its header were read.
         if (body !== undefined) {
-          stack.push({ ...state });
+          enterGroup();
           i = body;
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
