@@ -24,13 +24,13 @@ interface FileAttachmentCapabilityState {
   readonly maxFileAttachmentBytes: number | null;
 }
 
-const IMAGE_MIME_TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
-  gif: "image/gif",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-};
+const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
+  ["gif", "image/gif"],
+  ["jpeg", "image/jpeg"],
+  ["jpg", "image/jpeg"],
+  ["png", "image/png"],
+  ["webp", "image/webp"],
+]);
 
 /**
  * Some sources (drags from other apps, files piped through a shell) hand over a
@@ -41,10 +41,7 @@ function inferImageMimeTypeFromName(name: string): string | null {
   if (dotIndex <= 0) {
     return null;
   }
-  const extension = name.slice(dotIndex + 1).toLowerCase();
-  return Object.hasOwn(IMAGE_MIME_TYPE_BY_EXTENSION, extension)
-    ? (IMAGE_MIME_TYPE_BY_EXTENSION[extension] ?? null)
-    : null;
+  return IMAGE_MIME_TYPE_BY_EXTENSION.get(name.slice(dotIndex + 1).toLowerCase()) ?? null;
 }
 
 function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
