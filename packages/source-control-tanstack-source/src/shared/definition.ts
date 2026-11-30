@@ -17,7 +17,7 @@ import { icon } from "./icon.ts";
 
 export const TANSTACK_SOURCE_HOST = "source.tanstack.com";
 
-/** Every web page and clone URL names the owner with a leading `@`, as `/@TanStack/router`. */
+/** Web pages name the owner with a leading `@`, as `/@TanStack/router`; clone URLs may omit it. */
 const CHANGE_REQUEST_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const ISSUE_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
