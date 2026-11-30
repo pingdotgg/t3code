@@ -111,15 +111,23 @@ export function WorkflowRunsView({
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
   const snapshot = live.data;
+  const linkedRun = useEnvironmentQuery(
+    snapshot !== null &&
+      selectedRunId !== null &&
+      !snapshot.runs.some((run) => run.runId === selectedRunId)
+      ? serverEnvironment.workflowRun({ environmentId, input: { runId: selectedRunId } })
+      : null,
+  );
+  const loading = (
+    <p className="p-6 text-sm text-muted-foreground" role="status">
+      <T>Loading workflow runs…</T>
+    </p>
+  );
   if (live.error) {
     return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
   }
   if (!snapshot) {
-    return (
-      <p className="p-6 text-sm text-muted-foreground" role="status">
-        <T>Loading workflow runs…</T>
-      </p>
-    );
+    return loading;
   }
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
   const problemAlert =
@@ -167,11 +175,10 @@ export function WorkflowRunsView({
       }
     />
   );
-  // A link to a run says it is not here, even where nothing has run at all.
-  if (snapshot.runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
-    return withProblem(notHere);
-  }
-  if (snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
+  const linked = linkedRun.data?.run;
+  const runs = linked == null ? snapshot.runs : [...snapshot.runs, linked];
+  if (runs.length === 0 && snapshot.workflows.length === 0) {
+    if (selectedRunId !== null) return withProblem(linkedRun.isPending ? loading : notHere);
     return withProblem(
       <WorkflowsEmpty
         title={gt("No workflow runs yet")}
@@ -201,17 +208,15 @@ export function WorkflowRunsView({
     );
   }
   // A skipped run opened by its link is shown all the same.
-  const openedSkipped = snapshot.runs.some(
-    (run) => run.runId === selectedRunId && run.status === "skipped",
-  );
-  const visible = listedWorkflowRuns(snapshot.runs, showSkipped || openedSkipped);
+  const openedSkipped = runs.some((run) => run.runId === selectedRunId && run.status === "skipped");
+  const visible = listedWorkflowRuns(runs, showSkipped || openedSkipped);
   const groups = groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions);
   const lists = workflowRunLists(groups);
   const all = allWorkflowRunNodes(groups);
   const section = groups.workflows.find((candidate) => candidate.name === workflow) ?? null;
   // With a workflow picked, the list holds only its runs, so count only its skipped ones.
   const skipped = listedWorkflowRuns(
-    section === null ? snapshot.runs : snapshot.runs.filter((run) => run.workflow === section.name),
+    section === null ? runs : runs.filter((run) => run.workflow === section.name),
     false,
   ).skipped;
   // A run that another invoked is not in the list itself; the one it is part of stands for it.
@@ -434,7 +439,9 @@ export function WorkflowRunsView({
           )}
         >
           {shown === null ? (
-            selectedRunId === null ? null : (
+            selectedRunId === null ? null : linkedRun.isPending ? (
+              loading
+            ) : (
               notHere
             )
           ) : (
