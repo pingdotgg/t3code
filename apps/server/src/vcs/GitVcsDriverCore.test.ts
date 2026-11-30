@@ -7027,6 +7027,42 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("refName operations", () => {
+    it.effect("resolves colliding branch names before paginating the mixed ref list", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const name = "origin/topic";
+        yield* git(cwd, ["remote", "add", "origin", "."]);
+        yield* git(cwd, ["branch", name]);
+        yield* git(cwd, ["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+        yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/topic"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        for (const { options, isRemote, totalCount } of [
+          { options: {}, isRemote: false, totalCount: 1 },
+          { options: { refKind: "remote" }, isRemote: true, totalCount: 1 },
+          { options: { includeMatchingRemoteRefs: true }, isRemote: true, totalCount: 2 },
+        ] as const) {
+          const first = yield* driver.listRefs({ cwd, query: name, limit: 1, ...options });
+          assert.deepEqual(
+            first.refs.map((ref) => [ref.name, ref.isRemote]),
+            [[name, isRemote]],
+          );
+          assert.equal(first.totalCount, totalCount);
+          if (totalCount === 2) {
+            assert.equal(first.nextCursor, 1);
+            const next = yield* driver.listRefs({ cwd, query: name, cursor: 1, ...options });
+            assert.deepEqual(
+              next.refs.map((ref) => [ref.name, ref.isRemote]),
+              [[name, false]],
+            );
+          } else {
+            assert.isNull(first.nextCursor);
+          }
+        }
+      }),
+    );
+
     it.effect("lists root and upstream metadata and optionally includes matching remote refs", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -9255,6 +9291,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
         assert.equal(added, "origin-1");
       }),
+    );
+
+    it.effect.each(["team\u00a0remote", "\u00a0"])(
+      "ensureRemote reuses a remote whose name contains Unicode whitespace (%j)",
+      (remoteName) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const url = "https://github.com/example/repository.git";
+          yield* git(cwd, ["init"]);
+          yield* git(cwd, ["remote", "add", remoteName, url]);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          assert.equal(yield* driver.ensureRemote({ cwd, preferredName: "fork", url }), remoteName);
+          assert.equal(
+            yield* git(cwd, ["config", "--get-regexp", "^remote\\..*\\.url$"]),
+            `remote.${remoteName}.url ${url}`,
+          );
+          assert.isTrue((yield* driver.statusDetailsLocal(cwd)).hasOriginRemote);
+          assert.isTrue((yield* driver.listRefs({ cwd })).hasPrimaryRemote);
+        }),
     );
 
     it.effect.each(["\n", "\r\n"])(
@@ -11746,6 +11802,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           timeoutMs: 10_000,
         });
         assert.notEqual(originMain.exitCode, 0);
+      }),
+    );
+
+    it.effect("pushes to a reused remote whose name ends in Unicode whitespace", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const trimmedRemote = yield* makeTmpDir("git-trimmed-remote-");
+        const publishRemote = yield* makeTmpDir("git-publish-remote-");
+        const remoteName = "team\u00a0";
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(trimmedRemote, ["init", "--bare"]);
+        yield* git(publishRemote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "team", trimmedRemote]);
+        yield* git(cwd, ["remote", "add", remoteName, publishRemote]);
+
+        const reused = yield* driver.ensureRemote({
+          cwd,
+          preferredName: "origin",
+          url: publishRemote,
+        });
+        assert.equal(reused, remoteName);
+        const pushed = yield* driver.pushCurrentBranch(cwd, null, { remoteName: reused });
+
+        assert.deepInclude(pushed, { status: "pushed", upstreamBranch: `${remoteName}/main` });
+        assert.equal(
+          yield* git(publishRemote, ["--git-dir=.", "log", "-1", "--pretty=%s", "main"]),
+          "initial commit",
+        );
+        assert.equal(yield* git(trimmedRemote, ["--git-dir=.", "for-each-ref"]), "");
       }),
     );
 

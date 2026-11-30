@@ -755,6 +755,8 @@ describe("question answer paths", () => {
   it.effect("preserves office structure and EPUB reading order with bounded archives", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+      const drawing =
+        '<draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>';
       const cases = [
         {
           ext: "epub",
@@ -1903,6 +1905,18 @@ describe("question answer paths", () => {
             ],
             [
               "odt",
+              '<office:text><text:p><draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>“Turn left”</text:p></office:text>',
+              "Dock map “Turn left”",
+            ],
+            [
+              "odt",
+              `<office:text><text:p>${drawing}„Turn left“</text:p><text:p>${drawing}‚Turn left‘</text:p><text:p>${drawing}(see inset)</text:p>` +
+                '<text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:desc>“Arrow”</svg:desc></draw:custom-shape></text:p>' +
+                `<text:p>See „${drawing}“ here.</text:p><text:p>See ‚${drawing}‘ here.</text:p><text:p>See "${drawing}" here.</text:p><text:p>See „${drawing.replace("Dock map", "Follow “Exit” signs")}“ here.</text:p><text:p>6"${drawing}</text:p><text:p>6<text:span>"</text:span>${drawing}</text:p><text:p>Use "a 6" gauge ${drawing}".</text:p><text:p>Use "a 6<text:span>"</text:span> gauge ${drawing}".</text:p><text:p>Han sa »se ${drawing}» och gick.</text:p><text:p>«Longue citation<text:line-break/>avec ${drawing}» ici</text:p><text:p>„Langes Zitat<text:line-break/>mit ${drawing}“ hier</text:p></office:text>`,
+              'Dock map „Turn left“\nDock map ‚Turn left‘\nDock map (see inset)\nTurn left “Arrow”\nSee „Dock map“ here.\nSee ‚Dock map‘ here.\nSee "Dock map" here.\nSee „Follow “Exit” signs“ here.\n6" Dock map\n6" Dock map\nUse "a 6" gauge Dock map".\nUse "a 6" gauge Dock map".\nHan sa »se Dock map» och gick.\n«Longue citation\navec Dock map» ici\n„Langes Zitat\nmit Dock map“ hier',
+            ],
+            [
+              "odt",
               '<office:text><text:p>Turn left.<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow</svg:desc></draw:custom-shape></text:p>' +
                 '<text:p>Press the button,<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow (red)</svg:desc></draw:custom-shape>then wait.</text:p>' +
                 '<text:p><draw:custom-shape text:anchor-type="as-char"><svg:desc>She said “Done.”</svg:desc></draw:custom-shape>Next.</text:p>' +
@@ -1919,6 +1933,17 @@ describe("question answer paths", () => {
           expected: [],
           exact,
         })),
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+            "chapter.xhtml":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p><img alt="Dock map"/>“Turn left”</p></body></html>',
+          },
+          expected: ["## Chapter 1\nDock map “Turn left”"],
+        },
         ...["<mismatch>", "<nested>".repeat(129) + "</nested>".repeat(129)].map((trailer) => ({
           ext: "odt",
           parts: {
@@ -2203,7 +2228,7 @@ describe("question answer paths", () => {
             "ppt/slides/_rels/slide2.xml.rels":
               '<Relationships><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../notesSlides/ignored.xml"/><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" TargetMode="External" Target="https://example.com/notes.xml"/><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes7.xml"/></Relationships>',
             "ppt/slides/_rels/slide1.xml.rels":
-              '<Relationships><Relationship Type="http://purl.oclc.org/ooxml/officeDocument/relationships/notesSlide" Target="/ppt/notesSlides/notes3.xml"/></Relationships>',
+              '<Relationships><Relationship Type="http://purl.oclc.org/ooxml/officeDocument/relationships/notesSlide" Target="/ppt/slides/../notesSlides/notes3.xml"/></Relationships>',
             "ppt/notesSlides/notes7.xml":
               '<p:notes><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>evacuation code ORCHID-81</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="hdr" sz="quarter"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Harbor briefing</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="dt" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:fld type="datetime1"><a:t>11/21/2026</a:t></a:fld></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="ftr" sz="quarter" idx="4"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Crew only</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="5"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:fld type="slidenum"><a:t>57</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
             "ppt/notesSlides/notes3.xml":
@@ -2490,11 +2515,18 @@ describe("question answer paths", () => {
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
               '<draw:frame ooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame ooo:display="printer"><draw:text-box><text:p>Printed handout only</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame draw:layer="PrintOnly"><draw:text-box><text:p>Print-only layer</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame draw:layer="layout"><draw:text-box><text:p>Layout layer</text:p></draw:text-box></draw:frame>' +
               '<draw:custom-shape foreign:display="none"><text:p>Foreign display</text:p></draw:custom-shape>' +
               "</draw:page></office:presentation></office:body></office:document-content>",
+            "styles.xml":
+              '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:master-styles><draw:layer-set>' +
+              '<draw:layer draw:name="layout"/><draw:layer draw:name="PrintOnly" draw:display="printer"/>' +
+              "</draw:layer-set></office:master-styles></office:document-styles>",
           },
           expected: [],
-          exact: "## Slide 1\nVisible slide text\nScreen-only text\nForeign display",
+          exact: "## Slide 1\nVisible slide text\nScreen-only text\nLayout layer\nForeign display",
         },
         {
           ext: "ods",
