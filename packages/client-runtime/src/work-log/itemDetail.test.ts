@@ -227,13 +227,15 @@ describe("tool text output formatting", () => {
     '{"id":9.007199254740993e15}',
     '{"id":1e309}',
     '{"ratio":1e-400}',
+    '{"price":123456789012345.6789}',
+    '{"ratio":0.1234567890123456789}',
   ])("keeps %j as returned when parsing would change a number", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
   });
 
   it.each([
     '{"id":42,"note":"12345678901234567890"}',
-    '{"ratio":0.1234567890123456789}',
+    '{"price":1.50,"rate":25e-1}',
     '{"ratio":0.00e-400}',
   ])("still pretty-prints %j", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
