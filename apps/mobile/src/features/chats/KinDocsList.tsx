@@ -1,3 +1,4 @@
+import { KIN_CLIENT_PAGE, kinClientNewestFile } from "@t3tools/client-runtime/kin/kinWorkClients";
 import type { KinViewerScope } from "@t3tools/client-runtime/kin/kinViewerScope";
 import { kinNothingShown } from "@t3tools/client-runtime/kin/kinViewerScope";
 import { useKinViewerScope } from "./state/kinChatOnly";
@@ -79,7 +80,12 @@ import { useNowMinuteMs } from "../../lib/clock";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { kinTabBar, useKinTab, kinTabFoot } from "./components/KinTab";
-import { KinWorkLoading, KinWorkPrivateMark, KinWorkStaleNotice } from "./components/KinWorkPieces";
+import {
+  KinFoldSection,
+  KinWorkLoading,
+  KinWorkPrivateMark,
+  KinWorkStaleNotice,
+} from "./components/KinWorkPieces";
 import { kinClient } from "./state/kinClient";
 import { useKinOpenPlace } from "./state/kinHomeTab";
 import { kinDocLeftDeletedAtom, useKinDocDelete } from "./state/useKinDocDelete";
@@ -1043,6 +1049,8 @@ export function KinDocsUnder(
   props: KinWorkTarget & {
     readonly under: KinDocsUnderOf;
     readonly names: KinWorkDirectory["names"];
+    /** One counted row that opens Docs narrowed here, as a client's page shows its files. */
+    readonly row?: boolean;
   },
 ) {
   const openRecord = useKinWorkLink();
@@ -1054,6 +1062,19 @@ export function KinDocsUnder(
     "party" in under ? { party: under.party.key } : { project: under.project.key },
   );
   if (read === null || read.total === 0) return null;
+  const seeAll = () =>
+    openPlace("docs", {
+      party: "party" in under ? under.party : null,
+      project: "project" in under ? under.project : null,
+    });
+  if (props.row === true)
+    return (
+      <KinFoldSection
+        title={KIN_CLIENT_PAGE.files}
+        summary={KIN_CLIENT_PAGE.filesSummary(read.total, kinClientNewestFile(read.docs, now))}
+        onOpen={seeAll}
+      />
+    );
   return (
     <ListSection title={`${KIN_DOCS.title} · ${read.total}`}>
       {read.docs.map((doc) => (
@@ -1072,15 +1093,7 @@ export function KinDocsUnder(
         />
       ))}
       {read.total > read.docs.length ? (
-        <ListActionRow
-          label={KIN_DOCS.allUnder(read.total)}
-          onPress={() =>
-            openPlace("docs", {
-              party: "party" in under ? under.party : null,
-              project: "project" in under ? under.project : null,
-            })
-          }
-        />
+        <ListActionRow label={KIN_DOCS.allUnder(read.total)} onPress={seeAll} />
       ) : null}
     </ListSection>
   );

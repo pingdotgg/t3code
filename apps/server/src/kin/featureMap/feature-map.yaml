@@ -845,11 +845,14 @@ features:
     phone: [tab:clients, KinClient]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
-      Amounts, contacts and history are owner-level. Someone who can't open it is told so. Its
-      Needs attention section, unfolded at the top, lists the client's late and due tasks.
+      Amounts, contacts and history are owner-level. Someone who can't open it is told so. It
+      opens short: who to call with Call and Email, what they owe to whoever sees Money, one Next
+      list of both sides (five, then All N open tasks), a few projects (five on the web, three on
+      the phone), then one counted row each for Contacts, Deals, Invoices and quotes, Files and
+      Last contact. On the phone adding sits under the bar's Add and Edit under More.
     proof:
       - apps/server/src/kin/work/crm.test.ts
-      - packages/client-runtime/src/kin/kinAttention.test.ts
+      - packages/client-runtime/src/kin/kinWorkClients.test.ts
       - .agents/skills/verify-kin/scripts/member-no-money.sh
       - .agents/skills/verify-kin/scripts/member-refused-client.sh
 
@@ -865,8 +868,8 @@ features:
   - id: contact
     name: A client's contacts
     tab: clients
-    web: [clients, "?client", dialog:Add contact]
-    phone: [tab:clients, KinClient, KinContactForm]
+    web: [clients, "?client", sheet:Contacts, dialog:Add contact]
+    phone: [tab:clients, KinClient, menu:Add, KinContactForm]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     proof: [apps/server/src/kin/work/crm.test.ts]
@@ -875,7 +878,7 @@ features:
     name: Log a call or meeting with a client
     tab: clients
     web: [clients, "?client", dialog:Log contact]
-    phone: [tab:clients, KinClient, KinTouchForm]
+    phone: [tab:clients, KinClient, menu:Add, KinTouchForm]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     tools: [touch_log]

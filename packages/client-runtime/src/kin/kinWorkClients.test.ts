@@ -23,6 +23,10 @@ import {
   kinClientContactLine,
   kinClientPageKeys,
   kinClientPageView,
+  kinClientNextList,
+  kinClientOwes,
+  kinClientCloseDetail,
+  KIN_CLIENT_PAGE,
   kinProjectsChip,
   kinProjectsQuery,
   kinProjectsSameFilter,
@@ -486,7 +490,9 @@ describe("kinClientPageView", () => {
     };
     const step = kinClientPageView(page({ next }), names, now, true).nextStep?.next;
     expect(step).toMatchObject({ title: "Send the revised proposal", late: true });
-    expect(step?.line).toMatch(/^Was due .+ · W-38$/);
+    // No task codes: the line says when, and who has it.
+    expect(step?.line).toMatch(/^Was due \S+ \S+ \S+$/);
+    expect(step?.line).not.toContain("W-38");
     expect(kinClientPageView(page({ kind: "vendor" }), names, now, true).nextStep).toBeNull();
   });
 
@@ -536,6 +542,128 @@ describe("kinClientPageView", () => {
     ]);
     expect(view.contract).toEqual({ text: "Renews 1 Mar · notice by 31 Dec", soon: false });
     expect(kinClientPageView(page({}), names, now, true).contract).toBeNull();
+  });
+
+  it("opens short: one Next list of both sides, late, today, waiting on them, then by date", () => {
+    const task = (
+      key: string,
+      side: "ours" | "theirs",
+      dueAt: string | null,
+      extra: object = {},
+    ) => ({
+      recordId: `r-${key}`,
+      orgId: "org",
+      key,
+      title: `Invented ${key}`,
+      state: "open",
+      waitingOn: null,
+      owner: { _tag: "person", personId: zoya },
+      category: "task",
+      side,
+      dueAt,
+      dueAllDay: true,
+      late: false,
+      confirmed: true,
+      sensitive: false,
+      working: false,
+      pullRequest: null,
+      rev: 1,
+      createdAt: "2026-11-10T10:00:00.000Z",
+      updatedAt: "2026-11-10T10:00:00.000Z",
+      closedAt: null,
+      ...extra,
+    });
+    const both = {
+      ...page({}),
+      weOwe: {
+        records: [
+          task("W-1", "ours", "2026-12-04T23:59:59.000Z"),
+          task("W-2", "ours", "2026-11-20T23:59:59.000Z"),
+          task("W-3", "ours", "2026-11-18T23:59:59.000Z", { late: true }),
+          task("W-4", "ours", null),
+          task("W-5", "ours", "2026-11-25T23:59:59.000Z"),
+        ],
+        total: 14,
+      },
+      theyOwe: {
+        records: [
+          task("W-6", "theirs", null, { createdAt: "2026-11-16T10:00:00.000Z" }),
+          task("W-7", "theirs", null, { createdAt: "2026-11-11T10:00:00.000Z" }),
+        ],
+        total: 6,
+      },
+    } as unknown as KinPartyPage;
+    const next = kinClientNextList(both, names, now);
+    expect(next.rows.map((row) => row.key)).toEqual(["W-3", "W-2", "W-7", "W-6", "W-5"]);
+    expect(next.more).toBe("All 20 open tasks");
+    // What waits on them says so where a holder would be, and how long ago it was asked.
+    expect(next.rows[2]).toMatchObject({
+      theirs: true,
+      holder: "Waiting on them",
+      detail: "asked 9 days ago",
+    });
+    expect(next.rows[0]).toMatchObject({ theirs: false, holder: "Zoya" });
+    // Everything shows when it fits, with no "All" row.
+    expect(kinClientNextList(page({}), names, now)).toEqual({ rows: [], total: 0, more: null });
+  });
+
+  it("says what a client owes from its own figures, and nothing where Money isn't seen", () => {
+    const owing = {
+      kind: "client" as const,
+      owed: [{ currency: "INR", minor: 24_800_000 }],
+      owedOverdue: [{ currency: "INR", minor: 9_600_000 }],
+      oldestOverdueDays: 18,
+    };
+    const owes = kinClientOwes(owing, true);
+    expect(owes?.line).toMatch(/^Owes .*2,48,000/);
+    expect(owes?.overdue).toMatch(/96,000 overdue by 18 days$/);
+    expect(kinClientOwes({ kind: "client" }, true)).toEqual({
+      line: "Nothing owed",
+      overdue: null,
+    });
+    expect(kinClientOwes(owing, false)).toBeNull();
+    expect(kinClientOwes({ ...owing, kind: "vendor" }, true)).toBeNull();
+    // Closing says what stays where; money only to whoever sees it.
+    expect(kinClientCloseDetail(owes, owing, 20)).toMatch(
+      /^It still owes .*2,48,000, of which .*96,000 is overdue; that stays in Money\. Its 20 open tasks stay in Tasks\. You can reopen it from More\.$/,
+    );
+    expect(kinClientCloseDetail(null, owing, 1)).toBe(
+      "Its 1 open task stays in Tasks. You can reopen it from More.",
+    );
+  });
+
+  it("counts contacts in one line, and shows fewer projects on the phone", () => {
+    expect(KIN_CLIENT_PAGE.contactsSummary(["Kavya Menon", "Asha Rao"], 12)).toBe(
+      "12 · Kavya Menon, Asha Rao and 10 more",
+    );
+    expect(KIN_CLIENT_PAGE.contactsSummary(["Kavya Menon", "Asha Rao"], 2)).toBe(
+      "2 · Kavya Menon and Asha Rao",
+    );
+    expect(KIN_CLIENT_PAGE.contactsSummary(["Kavya Menon"], 1)).toBe("Kavya Menon");
+    expect(KIN_CLIENT_PAGE.lastContactSummary("Last contact 21 Nov, 9 days ago: Call")).toBe(
+      "21 Nov, 9 days ago: Call",
+    );
+    const project = (n: number) => ({
+      key: `P-${n}`,
+      name: `Project ${n}`,
+      party: null,
+      owner: { _tag: "person", personId: zoya },
+      state: "open",
+      targetAt: null,
+      targetAllDay: false,
+      health: null,
+      open: 0,
+      late: 0,
+      sensitive: false,
+      sensitiveInherited: false,
+    });
+    const nine = {
+      ...page({}),
+      projects: Array.from({ length: 9 }, (_, n) => project(n + 1)),
+    } as unknown as KinPartyPage;
+    const phone = kinClientPageView(nine, names, now, true, null, null, 3);
+    expect(phone.projects).toHaveLength(3);
+    expect(phone.projectsMore).toBe("All 9 projects");
   });
 
   it("says who adds its contacts to a reader who can't", () => {

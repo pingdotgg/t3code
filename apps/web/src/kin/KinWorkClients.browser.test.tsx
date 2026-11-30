@@ -64,7 +64,10 @@ vi.mock(
       kinAttentionNames: () => new Map(),
     }) as never,
 );
-vi.mock(import("./KinWorkPlaceLists"), () => ({ KinWorkPlaceLists: () => null }) as never);
+vi.mock(
+  import("./KinWorkPlaceLists"),
+  () => ({ KinWorkPlaceLists: () => null, KinPlaceOwedRow: () => null }) as never,
+);
 vi.mock(import("./KinDocsList"), () => ({ KinDocsUnder: () => null }) as never);
 vi.mock(import("./useKinOwnerLevel"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -248,13 +251,13 @@ describe("a client's page", () => {
     await expect.element(page.getByText("Prospect · from Harbour trade fair")).toBeVisible();
     await expect.element(page.getByText(/^Looked after by\s*Zoya$/)).toBeVisible();
     await expect.element(page.getByText("No next step")).toHaveClass(/text-warning-foreground/);
-    await userEvent.click(page.getByRole("button", { name: "Add one" }));
+    await userEvent.click(page.getByRole("button", { name: "Add a task for them" }));
     expect(onAddTask).toHaveBeenCalledWith(
       expect.objectContaining({ party: { key: "C-7", title: "Brightwater Clinics" } }),
     );
   });
 
-  it("shows the soonest thing owed as the next step, and opens it", async () => {
+  it("shows what's next for them, and opens it", async () => {
     const next = {
       key: KinRecordKey.make("W-44"),
       title: "Call Ingrid about the pilot",
@@ -262,7 +265,38 @@ describe("a client's page", () => {
       dueAllDay: true,
       late: false,
     };
-    setup({ page: clientPage({ next, weOwe: 1 }) });
+    setup({
+      page: {
+        ...clientPage({ next, weOwe: 1 }),
+        weOwe: {
+          records: [
+            {
+              recordId: KinRecordId.make("r-W-44"),
+              orgId: target.orgId,
+              key: next.key,
+              title: next.title,
+              state: "open",
+              waitingOn: null,
+              owner: { _tag: "person", personId: zoya },
+              category: "task",
+              side: "ours",
+              dueAt: null,
+              dueAllDay: true,
+              late: false,
+              confirmed: true,
+              sensitive: false,
+              working: false,
+              pullRequest: null,
+              rev: 1,
+              createdAt: "2026-11-01T10:00:00.000Z",
+              updatedAt: "2026-11-01T10:00:00.000Z",
+              closedAt: null,
+            },
+          ],
+          total: 1,
+        },
+      },
+    });
     const onOpenTask = vi.fn();
     await using _screen = await render(clientScreen(null, onOpenTask));
     await userEvent.click(page.getByRole("button", { name: /^Call Ingrid about the pilot/ }));
