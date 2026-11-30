@@ -216,19 +216,18 @@ export function toolOutcome(
     | undefined,
   declared?: string,
 ) {
-  if (result === undefined) return { outcome: "error", errorCode: declared ?? "exception" };
+  // Codes and tags are identifiers; anything else may be a message or a value, which stays in
+  // local traces rather than analytics.
+  const closed = (code: string | undefined, fallback: string) =>
+    code !== undefined && ERROR_CODE_SHAPE.test(code) ? code : fallback;
+  if (result === undefined) return { outcome: "error", errorCode: closed(declared, "exception") };
   const content = asFields(result.structuredContent);
   // Results built by hand carry a closed `code` or an error tag in their structured content; the
-  // MCP layer does not always set isError for them.
+  // MCP layer does not always set isError for them. The handler's own code is the more exact.
   const code =
-    stringField(content, "code") ?? stringField(asFields(content.error), "_tag") ?? declared;
+    stringField(content, "code") ?? declared ?? stringField(asFields(content.error), "_tag");
   if (result.isError === true || (content._tag !== undefined && code !== undefined)) {
-    // Codes and tags are identifiers; anything else may be a message or a value, which stays in
-    // local traces rather than analytics.
-    return {
-      outcome: "error",
-      errorCode: code !== undefined && ERROR_CODE_SHAPE.test(code) ? code : "unknown",
-    };
+    return { outcome: "error", errorCode: closed(code, "unknown") };
   }
   return { outcome: "ok" };
 }

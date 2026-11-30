@@ -113,6 +113,17 @@ it("reports only identifier-shaped failure codes and known delivery values", () 
     errorCode: "PullRequestUnavailableError",
   });
   expect(toolOutcome({ isError: true })).toEqual({ outcome: "error", errorCode: "unknown" });
+  // The handler's code is more exact than the tag an image tool's result is built with.
+  expect(
+    toolOutcome(
+      { isError: true, structuredContent: { error: { _tag: "OrchestratorMcpFailure" } } },
+      "invalid_request",
+    ),
+  ).toEqual({ outcome: "error", errorCode: "invalid_request" });
+  expect(toolOutcome(undefined, "/home/ana/app")).toEqual({
+    outcome: "error",
+    errorCode: "exception",
+  });
   expect(toolOutcome({ isError: false, structuredContent: {} }, "stale")).toEqual({
     outcome: "ok",
   });
