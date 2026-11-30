@@ -1,3 +1,5 @@
+import { WorkflowReferenceKind } from "@t3tools/contracts";
+
 /**
  * What is open beside a run: agent transcripts and the things the run touched, one tab each. It
  * lives in the address, so a reload or a shared link opens the same tabs.
@@ -17,9 +19,11 @@ export interface WorkflowPaneState {
 // A link is typed into an address bar: what it holds is capped like the rest of the address.
 const MOST_TABS = 12;
 const LONGEST = 400;
+// A web address subject is keyed by the whole address, which can run past a short id.
+const LONGEST_URL = 8192;
 
-const text = (value: unknown): value is string =>
-  typeof value === "string" && value !== "" && value.length <= LONGEST;
+const text = (value: unknown, longest = LONGEST): value is string =>
+  typeof value === "string" && value !== "" && value.length <= longest;
 
 function readTab(raw: unknown): WorkflowPaneTab | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -29,7 +33,10 @@ function readTab(raw: unknown): WorkflowPaneTab | null {
       ? { thread: fields.thread, env: fields.env }
       : { thread: fields.thread };
   }
-  return text(fields.kind) && text(fields.key) ? { kind: fields.kind, key: fields.key } : null;
+  if (!text(fields.kind)) return null;
+  return text(fields.key, fields.kind === WorkflowReferenceKind.url ? LONGEST_URL : LONGEST)
+    ? { kind: fields.kind, key: fields.key }
+    : null;
 }
 
 const sameWorkflowPaneTab = (left: WorkflowPaneTab, right: WorkflowPaneTab) =>
