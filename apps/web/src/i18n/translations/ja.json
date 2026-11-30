@@ -13099,6 +13099,20 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "処理が空き CPU またはディスクを待っているため、エージェントの動作が遅くなっています。",
   "4fd13b4835da3ecf": "{model} · {harness} via Jcode",
+  "a0580bae67fe1786": "エラーの詳細はありません。",
+  "21a8dfe6b599577f": [
+    "エージェントの操作 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "83d94ea407a271ba": "エンジン",
+  "5c9e93ee1e56f6a8": "Obscura を使用",
+  "31ff27a50852ba25": "ブラウザータブを Chromium ではなくヘッドレスブラウザー Obscura で実行します（デスクトップアプリでも同様）。Obscura が未インストールの間は Chromium を使用します。新しいタブに適用され、ログイン状態は再起動後に保持されません。",
+  "ebfb57565ec6b5a1": "Obscura バイナリのパス",
+  "64a2ec6783db5819": "空欄にすると ~/.local/bin/obscura を使用します。",
   "f761386127b7e6d1": "Ports",
   "29cb69c2f2e26d6d": "The project board is only available when a project is open.",
   "0c53fef866977e24": "Board",

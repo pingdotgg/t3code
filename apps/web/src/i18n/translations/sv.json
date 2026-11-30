@@ -13170,6 +13170,20 @@
   "9429f8ff8866edac": "Processor",
   "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
   "4fd13b4835da3ecf": "{model} · {harness} via Jcode",
+  "a0580bae67fe1786": "Inga feldetaljer.",
+  "21a8dfe6b599577f": [
+    "Agentåtgärder ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "83d94ea407a271ba": "Motor",
+  "5c9e93ee1e56f6a8": "Använd Obscura",
+  "31ff27a50852ba25": "Kör webbläsarflikar i den huvudlösa webbläsaren Obscura i stället för Chromium, även i skrivbordsappen. Så länge Obscura inte är installerat används Chromium. Gäller nya flikar; inloggningar sparas inte mellan omstarter.",
+  "ebfb57565ec6b5a1": "Sökväg till Obscura-binären",
+  "64a2ec6783db5819": "Lämna tomt för att använda ~/.local/bin/obscura.",
   "f761386127b7e6d1": "Ports",
   "29cb69c2f2e26d6d": "The project board is only available when a project is open.",
   "0c53fef866977e24": "Board",

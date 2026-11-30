@@ -13158,6 +13158,20 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos.",
   "4fd13b4835da3ecf": "{model} · {harness} via Jcode",
+  "a0580bae67fe1786": "Sin detalles del error.",
+  "21a8dfe6b599577f": [
+    "Acciones del agente ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "83d94ea407a271ba": "Motor",
+  "5c9e93ee1e56f6a8": "Usar Obscura",
+  "31ff27a50852ba25": "Ejecuta las pestañas del navegador en el navegador headless Obscura en lugar de Chromium, también en la app de escritorio. Mientras Obscura no esté instalado, se usa Chromium. Se aplica a las pestañas nuevas; los inicios de sesión no se conservan entre reinicios.",
+  "ebfb57565ec6b5a1": "Ruta del binario de Obscura",
+  "64a2ec6783db5819": "Déjalo vacío para usar ~/.local/bin/obscura.",
   "f761386127b7e6d1": "Ports",
   "29cb69c2f2e26d6d": "The project board is only available when a project is open.",
   "0c53fef866977e24": "Board",

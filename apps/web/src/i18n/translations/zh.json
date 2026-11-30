@@ -13177,6 +13177,20 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "工作在等待空闲的 CPU 或磁盘，因此智能体运行缓慢。",
   "4fd13b4835da3ecf": "{model} · {harness} via Jcode",
+  "a0580bae67fe1786": "没有错误详情。",
+  "21a8dfe6b599577f": [
+    "智能体操作 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "83d94ea407a271ba": "引擎",
+  "5c9e93ee1e56f6a8": "使用 Obscura",
+  "31ff27a50852ba25": "在 Obscura 无头浏览器而非 Chromium 中运行浏览器标签页，桌面应用也是如此。未安装 Obscura 时使用 Chromium。仅对新标签页生效；重启后不会保留登录状态。",
+  "ebfb57565ec6b5a1": "Obscura 可执行文件路径",
+  "64a2ec6783db5819": "留空则使用 ~/.local/bin/obscura。",
   "f761386127b7e6d1": "Ports",
   "29cb69c2f2e26d6d": "The project board is only available when a project is open.",
   "0c53fef866977e24": "Board",

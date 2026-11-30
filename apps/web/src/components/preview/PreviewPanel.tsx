@@ -11,6 +11,7 @@ import { useEnvironmentScope } from "~/state/session";
 
 import { PreviewPanelShell, type PreviewPanelMode } from "./PreviewPanelShell";
 import { PreviewView } from "./PreviewView";
+import { TandemBrowserActionLog } from "~/tandem/TandemBrowserActionLog";
 
 interface Props {
   mode: PreviewPanelMode;
@@ -58,6 +59,7 @@ export function PreviewPanel({
         visible={visible}
         {...(onSendAnnotation ? { onSendAnnotation } : {})}
       />
+      <TandemBrowserActionLog threadRef={threadRef} />
     </PreviewPanelShell>
   );
 }

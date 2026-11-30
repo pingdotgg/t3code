@@ -13096,6 +13096,20 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "작업이 여유 CPU나 디스크를 기다리고 있어 에이전트가 느리게 실행됩니다.",
   "4fd13b4835da3ecf": "{model} · {harness} via Jcode",
+  "a0580bae67fe1786": "오류 세부 정보가 없습니다.",
+  "21a8dfe6b599577f": [
+    "에이전트 작업 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "83d94ea407a271ba": "엔진",
+  "5c9e93ee1e56f6a8": "Obscura 사용",
+  "31ff27a50852ba25": "브라우저 탭을 Chromium 대신 Obscura 헤드리스 브라우저에서 실행합니다(데스크톱 앱 포함). Obscura가 설치되지 않은 동안에는 Chromium을 사용합니다. 새 탭에 적용되며, 로그인 상태는 재시작 후 유지되지 않습니다.",
+  "ebfb57565ec6b5a1": "Obscura 바이너리 경로",
+  "64a2ec6783db5819": "비워 두면 ~/.local/bin/obscura를 사용합니다.",
   "f761386127b7e6d1": "Ports",
   "29cb69c2f2e26d6d": "The project board is only available when a project is open.",
   "0c53fef866977e24": "Board",

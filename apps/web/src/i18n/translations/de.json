@@ -13163,6 +13163,20 @@
   "9429f8ff8866edac": "CPU",
   "79a21371b8db96da": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam.",
   "4fd13b4835da3ecf": "{model} · {harness} via Jcode",
+  "a0580bae67fe1786": "Keine Fehlerdetails.",
+  "21a8dfe6b599577f": [
+    "Agent-Aktionen ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "83d94ea407a271ba": "Engine",
+  "5c9e93ee1e56f6a8": "Obscura verwenden",
+  "31ff27a50852ba25": "Browser-Tabs im Headless-Browser Obscura statt in Chromium ausführen, auch in der Desktop-App. Solange Obscura nicht installiert ist, wird Chromium verwendet. Gilt für neue Tabs; Anmeldungen bleiben nach einem Neustart nicht erhalten.",
+  "ebfb57565ec6b5a1": "Pfad zur Obscura-Binärdatei",
+  "64a2ec6783db5819": "Leer lassen, um ~/.local/bin/obscura zu verwenden.",
   "f761386127b7e6d1": "Ports",
   "29cb69c2f2e26d6d": "The project board is only available when a project is open.",
   "0c53fef866977e24": "Board",
