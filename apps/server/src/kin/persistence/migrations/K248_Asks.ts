@@ -29,6 +29,7 @@ export default Effect.gen(function* () {
     ending TEXT CHECK (ending IN ('answered', 'withdrawn', 'replaced', 'expired', 'moot')),
     ended_at INTEGER,
     answer_json TEXT,
+    client_action_id TEXT,
     PRIMARY KEY (org_id, ask_id),
     UNIQUE (org_id, serial),
     UNIQUE (org_id, agent_id, request_key),

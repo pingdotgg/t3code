@@ -230,7 +230,7 @@ export type ChoiceAnswerHandler = (input: {
   readonly orgId: KinOrgId;
   readonly widget: KinWidget;
   readonly personId: KinPersonId;
-  readonly memberId: KinMemberId;
+  readonly memberId: KinMemberId | undefined;
   readonly option: { readonly label: string; readonly kind?: "yes" | "no" | undefined };
   /** The fixed action the option runs, sealed when the card was drawn (`cardActions.ts`). */
   readonly plan?: CardPlans.CardPlan;
@@ -2121,22 +2121,16 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<KinMessage | KinChatError, ServiceError> {
     const card = yield* decodeChoiceCard(widget.state).pipe(Effect.mapError(cardTapError));
     if (card.askId === undefined) return yield* notFound;
-    const companyAgent = yield* asks
+    const companyAsk = yield* asks
       .ownerTap(widget, identity.personId)
       .pipe(Effect.mapError(askError));
-    const member =
-      companyAgent === undefined || widget.awaiting.includes(identity.personId)
-        ? (yield* tapTarget(identity, widget.widgetId)).member
-        : yield* Effect.gen(function* () {
-            const chat = yield* self.createDirect(identity, {
-              orgId: identity.orgId,
-              agentId: companyAgent,
-            });
-            return yield* memberFor(identity, chat.chatId);
-          });
-    yield* canWrite(identity, member);
+    const inHome =
+      !companyAsk || Option.isSome(yield* repo.activeMember({ ...widget, principal: identity }));
+    const member = inHome ? (yield* tapTarget(identity, widget.widgetId)).member : undefined;
     if (request.actionId === KIN_CHOICE_UNDO_ACTION)
-      return yield* undoChoice(identity, member, widget, request);
+      return member === undefined
+        ? yield* notAllowed
+        : yield* undoChoice(identity, member, widget, request);
     const input =
       request.actionId === KIN_CHOICE_DISMISS_ACTION
         ? { button: KIN_CHOICE_DISMISS_ACTION, dismiss: true as const }
@@ -2156,6 +2150,7 @@ const make = Effect.gen(function* () {
         personId: identity.personId,
         via: "tap",
         revision: request.revision,
+        clientActionId: request.clientActionId,
         run: (plan) =>
           handler === undefined
             ? Effect.fail(askUnavailable)
@@ -2163,7 +2158,7 @@ const make = Effect.gen(function* () {
                 orgId: identity.orgId,
                 widget,
                 personId: identity.personId,
-                memberId: member.memberId,
+                memberId: member?.memberId,
                 option: { label: input.button },
                 plan,
                 via: "tap",
@@ -2174,7 +2169,18 @@ const make = Effect.gen(function* () {
               ),
       })
       .pipe(Effect.mapError(askError));
-    if (settled !== undefined) return settled;
+    if (isKinChatError(settled)) return settled;
+    if (member === undefined) return yield* requireRecord(repo.getMessage(widget));
+    if (settled.replayed) {
+      const previous = yield* repo.findClientMessage({
+        ...member,
+        kind: "act",
+        clientId: request.clientActionId,
+      });
+      return Option.isSome(previous) && previous.value.widgetId === widget.widgetId
+        ? previous.value
+        : yield* requireRecord(repo.getMessage(widget));
+    }
     const body = yield* encodeAction({
       widgetId: widget.widgetId,
       revision: request.revision,
@@ -2182,23 +2188,20 @@ const make = Effect.gen(function* () {
       handled: true,
       ask: true,
     }).pipe(Effect.mapError(() => invalidState));
-    const sameChat = member.chatId === widget.chatId;
     const message = yield* post(identity, member, {
       chatId: member.chatId,
       kind: "widget_action",
       body,
       intent: null,
       mentions: [],
-      replyTo: sameChat ? widget.messageId : null,
-      widgetId: sameChat ? widget.widgetId : null,
+      replyTo: widget.messageId,
+      widgetId: widget.widgetId,
       replies: false,
       publish: false,
       clientId: { kind: "act", id: request.clientActionId },
     });
-    if (sameChat) {
-      const at = (yield* requireRecord(repo.getMessage(widget))).seq;
-      yield* sql.afterCommit(markAnswered(member, at).pipe(Effect.ignore));
-    }
+    const at = (yield* requireRecord(repo.getMessage(widget))).seq;
+    yield* sql.afterCommit(markAnswered(member, at).pipe(Effect.ignore));
     yield* sql.afterCommit(hub.publish({ type: "message.posted", orgId: identity.orgId, message }));
     return message;
   });
@@ -2214,7 +2217,8 @@ const make = Effect.gen(function* () {
       repo.getWidget({ ...identity, widgetId: request.widgetId }),
     );
     if (candidate.type === "choice" && Predicate.hasProperty(candidate.state, "askId")) {
-      return yield* actAsk(identity, candidate, request);
+      const result = yield* actAsk(identity, candidate, request);
+      return isKinChatError(result) ? result : { askMessage: result };
     }
     const { widget, member } = yield* tapTarget(identity, request.widgetId);
     if (widget.type === KIN_MAIL_RULE_CARD_TYPE)
@@ -4780,11 +4784,11 @@ const make = Effect.gen(function* () {
       return yield* refusedAfter(
         actInside(caller, input, committed).pipe(
           Effect.tap((result) =>
-            isKinChatError(result) ||
-            Option.exists(decodeTapBody(result.body), (tap) => tap.ask === true)
+            isKinChatError(result) || "askMessage" in result
               ? Effect.void
               : answeredCard(caller, input),
           ),
+          Effect.map((result) => ("askMessage" in result ? result.askMessage : result)),
         ),
         caller,
         input,

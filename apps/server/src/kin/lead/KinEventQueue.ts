@@ -100,7 +100,8 @@ const SteerInput = Schema.Struct({
  */
 const passiveAsk = (alias: string) => `COALESCE(${alias}.tag = 'deferral.due'
   AND json_extract(${alias}.json, '$.subject.type') = 'ask'
-  AND json_extract(${alias}.json, '$.subject.ending') IN ('withdrawn', 'replaced'), 0)`;
+  AND (json_extract(${alias}.json, '$.subject.receipt') = 1
+    OR json_extract(${alias}.json, '$.subject.ending') IN ('withdrawn', 'replaced')), 0)`;
 
 const LANE_OF = `CASE WHEN e.tag = 'bills.read' THEN 'bills:' || e.event_id
   WHEN e.tag = 'github' AND json_extract(e.json, '$.trigger.key') IS NOT NULL
@@ -577,10 +578,7 @@ const make = Effect.gen(function* () {
               orgId: input.orgId,
               agentId: input.agentId,
             });
-          if (
-            agents[0]?.retired_at !== null &&
-            !(input._tag === "deferral.due" && input.subject.type === "ask")
-          )
+          if (agents[0]?.retired_at !== null)
             return yield* new KinEventQueueRetiredAgent({
               orgId: input.orgId,
               agentId: input.agentId,
@@ -671,7 +669,9 @@ const make = Effect.gen(function* () {
               !(
                 event._tag === "deferral.due" &&
                 event.subject.type === "ask" &&
-                (event.subject.ending === "withdrawn" || event.subject.ending === "replaced")
+                (event.subject.receipt === true ||
+                  event.subject.ending === "withdrawn" ||
+                  event.subject.ending === "replaced")
               )
             )
               yield* sql.afterCommit(notify(event.orgId));
