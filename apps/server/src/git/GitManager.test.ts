@@ -5805,20 +5805,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
       expect(gitlabLabelWrites.map(({ labels }) => labels)).toEqual([["bug", "Bug"]]);
 
-      // Applying labels fails clearly when the host does not list the PR yet or refuses them.
+      // The PR stays open and reports labelsAdded: false when the host does not list it yet or refuses the labels.
       const unlistedLabels = yield* makeManager({
         providerScenario: { prListSequence: [[], []] },
       });
-      const missingForLabels = yield* Effect.flip(
-        unlistedLabels.manager.createPullRequest({
-          cwd: repoDir,
-          projectId: ProjectId.make("project-1"),
-          title: "Feature",
-          body: "Body",
-          labels: ["no-greptile"],
-        }),
-      );
-      expect(missingForLabels.message).toContain("does not list it yet to apply labels");
+      const missingForLabels = yield* unlistedLabels.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        labels: ["no-greptile"],
+      });
+      expect(missingForLabels.labelsAdded).toBe(false);
 
       const refusedLabels = yield* makeManager({
         providerScenario: { prListSequence: [[open]] },
@@ -5832,17 +5830,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             ),
         },
       });
-      const refusedError = yield* Effect.flip(
-        refusedLabels.manager.createPullRequest({
-          cwd: repoDir,
-          projectId: ProjectId.make("project-1"),
-          title: "Feature",
-          body: "Body",
-          labels: ["no-greptile"],
-        }),
-      );
-      expect(refusedError.message).toContain("could not apply labels");
-      expect(refusedError.message).not.toContain("triage access");
+      const refused = yield* refusedLabels.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        labels: ["no-greptile"],
+      });
+      expect(refused.labelsAdded).toBe(false);
 
       // Stacked actions apply labels when creating a PR and reject them on commit-only actions.
       const stackedLabels: Array<PullRequestLabelChangeInput> = [];

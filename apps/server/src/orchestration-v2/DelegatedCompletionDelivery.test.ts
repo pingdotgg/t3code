@@ -40,6 +40,7 @@ import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -128,7 +129,7 @@ const layerTest = Layer.mergeAll(
   ThreadCommandExecutor.layer,
   EffectOutbox.layer,
 ).pipe(
-  Layer.provideMerge(RuntimeLayer.layerProjectService),
+  Layer.provideMerge(Layer.merge(RuntimeLayer.layerProjectService, WorktreeSetupTracker.layer)),
   Layer.provide(
     Layer.mock(WorkspacePaths.WorkspacePaths)({
       normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
@@ -5509,6 +5510,56 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       assert.equal(statusOf(cut.taskId), "interrupted");
       assert.equal(statusOf(idle.taskId), "completed");
       assert.equal(statusOf(finished.taskId), "completed");
+    }),
+  );
+
+  it.effect("cancelling a delegated task stops its waiting worktree retry once", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const parentThreadId = ThreadId.make("thread:cancel-retry-parent");
+      const projectId = ProjectId.make("project:cancel-retry");
+      const parentRunId = RunId.make("run:cancel-retry-parent");
+      const rootNodeId = NodeId.make("node:cancel-retry-parent-root");
+      const now = yield* DateTime.now;
+      yield* seedParentWithTerminalTask({
+        threadId: parentThreadId,
+        projectId,
+        runId: parentRunId,
+        rootNodeId,
+        taskId: NodeId.make("node:cancel-retry-settled-task"),
+        deliveryState: "delivered",
+        now,
+      });
+      const child = yield* seedRestartCancelledChild({
+        parentThreadId,
+        projectId,
+        parentRunId,
+        rootNodeId,
+        name: "cancel-retry-child",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "interrupted",
+        now,
+      });
+      const cancel = orchestrator.cancelDelegatedTask({
+        parentThreadId,
+        taskId: child.taskId,
+        command: {
+          type: "thread.stop",
+          commandId: CommandId.make("command:cancel-retry-child"),
+          threadId: child.childThreadId,
+          stopDelegatedTasks: false,
+        },
+        stopDescendants: () => Effect.void,
+      });
+      const waitingRetry = yield* tracker.trackWorkspaceRetry(child.childThreadId);
+      yield* cancel;
+      assert.isTrue(yield* waitingRetry.isStopped);
+
+      const laterRetry = yield* tracker.trackWorkspaceRetry(child.childThreadId);
+      yield* cancel;
+      assert.isFalse(yield* laterRetry.isStopped);
     }),
   );
 

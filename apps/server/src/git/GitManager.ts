@@ -162,6 +162,8 @@ export interface GitCreatePullRequestResult {
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly title: string;
+  /** False when labels were asked for and could not be added; the pull request is open anyway. */
+  readonly labelsAdded?: boolean;
 }
 
 export class GitManager extends Context.Service<
@@ -224,13 +226,13 @@ export class GitManager extends Context.Service<
       readonly body: string;
       readonly baseBranch?: string | undefined;
       readonly draft?: boolean | undefined;
-      readonly labels?: ReadonlyArray<string> | undefined;
       /**
        * Opens it where only people with write access see it. The branch goes to the host's
        * private companion repository and never to the repository itself. Fails on a host
        * without private pull requests.
        */
       readonly private?: boolean | undefined;
+      readonly labels?: ReadonlyArray<string> | undefined;
       /**
        * For a caller whose own commands wait for a person: the push runs the repository's hooks
        * only when `approvedDigest` is the digest of what it would run, and otherwise fails with
@@ -3244,14 +3246,15 @@ export const make = Effect.gen(function* () {
       });
     }
     const labels = (input.labels ?? []).map((name) => name.trim()).filter(Boolean);
-    if (labels.length > 0 && !(yield* labelOpened(input, result, labels, "createPullRequest"))) {
-      return yield* new GitManagerError({
-        operation: "createPullRequest",
-        cwd: input.cwd,
-        detail: "Opened the pull request, but the host does not list it yet to apply labels.",
-      });
-    }
-    return result;
+    if (labels.length === 0) return result;
+    const labelsAdded = yield* labelOpened(input, result, labels, "createPullRequest").pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("GitManager.createPullRequest labels failed", {
+          errorTag: cause._tag,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+    return { ...result, labelsAdded };
   });
 
   /** Applies labels to a newly opened (or retried) pull request. */
