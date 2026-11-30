@@ -18039,14 +18039,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // The worker must run outside the dispatch lock and publish the detach before the UI reports success.
       const effectId = `effect:${command.commandId}:provider-session.detach:${command.providerSessionId}`;
-      const detach = yield* effectOutbox
-        .awaitSettled(effectId)
-        .pipe(
-          Effect.andThen(effectOutbox.get(effectId)),
-          mapDispatchError(command),
-          Effect.withSpan("OrchestratorV2.awaitClientDetach"),
-        );
-      if (Option.exists(detach, (effect) => effect.status !== "succeeded")) {
+      // Longer than the detach's own retries; an effect stuck ahead of it must not hang the client.
+      const detach = yield* effectOutbox.awaitSettled(effectId).pipe(
+        Effect.timeoutOption("5 minutes"),
+        Effect.flatMap((settled) =>
+          Option.isNone(settled) ? Effect.undefined : effectOutbox.get(effectId),
+        ),
+        mapDispatchError(command),
+        Effect.withSpan("OrchestratorV2.awaitClientDetach"),
+      );
+      if (
+        detach === undefined ||
+        Option.exists(detach, (effect) => effect.status !== "succeeded")
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
