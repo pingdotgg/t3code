@@ -69,6 +69,8 @@ export const KIN_PROJECT_LEAD = {
   /** Under whoever leads it now, in the lead picker. */
   leads: "Leads it",
   failed: "The lead didn't change.",
+  /** The phone's sheet: nothing changes until this is tapped. */
+  pick: "Pick who leads it, then Make lead.",
 } as const;
 
 /** Who is on a project: they see its tasks, milestones and docs. */
@@ -86,6 +88,15 @@ export const KIN_PROJECT_PEOPLE = {
   remove: (name: string) => `Take ${name} off`,
   failed: "Who's on it didn't change.",
   none: "Nobody else is on it yet.",
+  /** The add sheet's button, naming how many it puts on. */
+  addCount: (count: number) => `Add ${count}`,
+  removeAsk: (name: string) => `Take ${name} off this project?`,
+  removeDetail: "They stop seeing it, and its tasks leave their list at once.",
+  cancel: "Cancel",
+  morePeople: (count: number) => `Show ${count} more ${count === 1 ? "person" : "people"}`,
+  fewerPeople: "Show fewer",
+  /** New project's People with nobody picked: its maker leads it. */
+  justYou: "Just you",
 } as const;
 
 /**
@@ -325,7 +336,7 @@ export const KIN_PROJECTS = {
   milestones: "Milestones",
   addMilestone: "Add milestone",
   /** Only to someone who can add one: the owner, a co-owner, the project's lead. */
-  noMilestonesAdd: "No milestones yet. Ask an agent to plan it from the PRD, or add one.",
+  noMilestonesAdd: "No milestones yet. Add one, or ask an agent to plan it.",
   noMilestones: "No milestones yet.",
   people: "People",
   meetings: "Meetings",
@@ -334,6 +345,23 @@ export const KIN_PROJECTS = {
   seeAllMoney: "See all in Money",
   details: "Details",
   count: (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`,
+  /** "Tasks · 33 open": the page's task section. */
+  tasksOpen: (open: number) => `Tasks · ${open} open`,
+  allOpenTasks: (open: number) => `All ${open} open ${open === 1 ? "task" : "tasks"}`,
+  doneAndDropped: (count: number) => `${count} done and dropped`,
+  addATask: "Add a task",
+  noTasks: "No tasks yet",
+  addFirstTask: "Add the first task",
+  /** The one fold the rest of the page sits behind, and what it holds. */
+  more: "More",
+  moreHint: "Milestones, note for every task, history, details",
+  code: "Code",
+  codeHint: "Where this project's code is kept",
+  nextMilestone: "Next",
+  milestone: "Milestone",
+  milestoneHint: "To put a task under a milestone, open the task.",
+  nothingOwed: "nothing owed now",
+  pinLine: "Pick a chat; it stays at the top there",
 };
 
 export const KIN_PROJECT_GONE = {
@@ -1188,6 +1216,12 @@ const HEALTH: Record<KinProjectHealth, KinHealthView> = {
   late: { id: "late", label: "Late", tone: "bad" },
 };
 
+/** How many of each list a project's page shows before its counted row: the phone fits fewer. */
+export const KIN_PROJECT_SHOWN = {
+  phone: { tasks: 4, people: 5, docs: 3 },
+  web: { tasks: 7, people: 8, docs: 5 },
+} as const;
+
 const PROJECT_CLOSED: Record<KinProjectState, string | null> = {
   open: null,
   done: "Done",
@@ -1328,6 +1362,20 @@ export function kinProjectsByClient(
     );
 }
 
+/**
+ * How many projects a client's heading counts: only with two or more, and only once the whole
+ * list has come, since a page holds projects by target date and a client's may be on the next.
+ */
+export const kinProjectsGroupCount = (group: KinProjectsGroupView, more: boolean) =>
+  more || group.rows.length < 2 ? null : group.rows.length;
+
+/** The line a finished projects list ends on, so its end is never a silent stop. */
+export function kinProjectsEnd(filter: KinProjectsFilter, shown: number, more: boolean) {
+  if (more || shown === 0) return null;
+  const kind = filter.view === "open" ? "open" : filter.view;
+  return `That's everything · ${shown.toLocaleString()} ${kind} ${shown === 1 ? "project" : "projects"}`;
+}
+
 export interface KinWorkTimelineLine {
   readonly key: string;
   /** "9:41" today, "7 Nov" otherwise. */
@@ -1389,8 +1437,6 @@ export interface KinProjectPageView {
   /** Who leads it, by name ("You" for the viewer), and their person when a person does. */
   readonly lead: { readonly name: string; readonly personId: KinPersonId | null };
   readonly privacy: KinWorkPrivacy;
-  /** "3 not started · 2 in progress · 1 waiting · 5 done". */
-  readonly counts: string;
   readonly blocked: ReadonlyArray<{
     readonly key: KinRecordKey;
     readonly title: string;
@@ -1427,6 +1473,8 @@ export interface KinProjectPageView {
     readonly member: boolean;
     /** On it by name or by leading it, so not offered under Add people. */
     readonly onIt: boolean;
+    /** Leads it: the row that changes the lead. */
+    readonly lead: boolean;
   }>;
   /** This reader may put people on it and take them off (the host's `can`). */
   readonly changesPeople: boolean;
@@ -1444,6 +1492,16 @@ export interface KinProjectPageView {
   readonly kind: string | null;
   /** A campaign's audience tag. */
   readonly audience: string | null;
+  /** "3 of 23 done" and its share, dropped tasks left out; null with no tasks. */
+  readonly progress: { readonly line: string; readonly share: number } | null;
+  /** The first milestone not yet done or dropped, as Next shows it. */
+  readonly nextMilestone: KinMilestoneView | null;
+  /** Money as one folded row: "Client owes €9,625" when owed, else value and "nothing owed now". */
+  readonly moneyLine: { readonly text: string; readonly owed: boolean } | null;
+  /** Its open tasks by the host's count, what "All N open tasks" says. */
+  readonly openTasks: number;
+  /** "27 done and dropped" with "25 done · 2 dropped"; null when none are. */
+  readonly closedTasks: { readonly label: string; readonly detail: string } | null;
 }
 
 export interface KinMilestoneView {
@@ -1456,6 +1514,8 @@ export interface KinMilestoneView {
   readonly tone: "late" | "at_risk" | "done" | null;
   /** "Late", "At risk" or "Done". */
   readonly badge: string | null;
+  /** The first not done or dropped: the one Next shows. */
+  readonly next: boolean;
 }
 
 const BILLING: Record<string, string> = {
@@ -1466,6 +1526,10 @@ const BILLING: Record<string, string> = {
 /** "1 Dec" for a `YYYY-MM-DD` day, read as that calendar day wherever the viewer is. */
 const dayText = (day: string) =>
   formatKinWhen(new Date(`${day}T12:00:00Z`), "date", { zone: "UTC" });
+
+/** A form's day as words ("Dec 1, 2026"), never a numeric date read two ways. */
+export const kinFormDayText = (day: string) =>
+  formatKinWhen(new Date(`${day}T12:00:00Z`), "dateYear", { zone: "UTC" });
 
 function projectTerms(project: KinProjectPage["project"], target: string | null): string | null {
   const parts = [
@@ -1513,6 +1577,26 @@ function kinMilestoneView(
     tone,
     badge:
       tone === "done" ? "Done" : tone === "late" ? "Late" : tone === "at_risk" ? "At risk" : null,
+    next: false,
+  };
+}
+
+/** The money a project's page folds into one row, from the same sums its rows show. */
+function projectMoneyLine(
+  money: KinProjectPage["money"],
+): { readonly text: string; readonly owed: boolean } | null {
+  if (money === undefined) return null;
+  const sums = (list: ReadonlyArray<KinMoney>) =>
+    list.filter((one) => one.minor !== 0).map((one) => kinMoneyText(one));
+  const owed = sums(money.unpaid);
+  if (owed.length > 0) return { text: `Client owes ${owed.join(" + ")}`, owed: true };
+  const value = sums(money.quoted);
+  if (value.length === 0 && sums(money.invoiced).length === 0) return null;
+  return {
+    text: [value.length === 0 ? null : `${value.join(" + ")} value`, KIN_PROJECTS.nothingOwed]
+      .filter((part) => part !== null)
+      .join(" · "),
+    owed: false,
   };
 }
 
@@ -1559,6 +1643,15 @@ export function kinProjectPageView(
   const ledBy = kinWorkName(project.owner, names);
   const notes = project.notes.trim();
   const more = page.changedThisWeek.total - page.changedThisWeek.items.length;
+  const nextAt = (page.milestones ?? []).findIndex(
+    (one) => one.state !== "done" && one.state !== "dropped",
+  );
+  const milestones = (page.milestones ?? []).map((one, at) => ({
+    ...kinMilestoneView(one, names, now),
+    next: at === nextAt,
+  }));
+  const counted = counts.open + counts.doing + counts.waiting + counts.done;
+  const closedTasks = counts.done + counts.dropped;
   return {
     key: project.key,
     rev: project.rev,
@@ -1594,15 +1687,25 @@ export function kinProjectPageView(
           inherited: false,
           note: project.sensitive ? KIN_PROJECTS.privateOn : KIN_PROJECTS.privateOff,
         },
-    counts: [
-      `${counts.open} not started`,
-      `${counts.doing} in progress`,
-      `${counts.waiting} waiting`,
-      `${counts.done} done`,
-      counts.dropped > 0 ? `${counts.dropped} dropped` : null,
-    ]
-      .filter((part) => part !== null)
-      .join(" · "),
+    progress:
+      counted === 0
+        ? null
+        : { line: `${counts.done} of ${counted} done`, share: counts.done / counted },
+    nextMilestone: milestones.find((one) => one.next) ?? null,
+    moneyLine: invoices ? projectMoneyLine(page.money) : null,
+    openTasks: counts.open + counts.doing + counts.waiting,
+    closedTasks:
+      closedTasks === 0
+        ? null
+        : {
+            label: KIN_PROJECTS.doneAndDropped(closedTasks),
+            detail: [
+              `${counts.done} done`,
+              counts.dropped === 0 ? null : `${counts.dropped} dropped`,
+            ]
+              .filter((part) => part !== null)
+              .join(" · "),
+          },
     blocked: page.blocked.slice(0, PROJECT_BLOCKED_SHOWN).map((row) => ({
       key: row.record.key,
       title: row.record.title,
@@ -1634,7 +1737,7 @@ export function kinProjectPageView(
     repos: project.repos,
     notes: notes === "" ? null : notes,
     terms: projectTerms(project, target),
-    milestones: (page.milestones ?? []).map((one) => kinMilestoneView(one, names, now)),
+    milestones,
     changesPeople: page.can?.people === true,
     people: (page.people ?? []).map((one) => ({
       key: kinWorkPrincipalKey(one.who),
@@ -1643,6 +1746,7 @@ export function kinProjectPageView(
       avatar: kinWorkAvatar(one.who),
       member: one.member && !one.lead,
       onIt: one.member || one.lead,
+      lead: one.lead,
       line: [
         one.lead ? "Lead" : one.member ? "Member" : null,
         one.open === 0
@@ -1666,17 +1770,60 @@ export function kinProjectPageView(
         ? []
         : (
             [
-              ["Quoted", page.money.quoted],
+              ["Value", page.money.quoted],
               ["Invoiced", page.money.invoiced],
               ["Received", page.money.received],
-              ["Unpaid", page.money.unpaid],
+              ["Client owes", page.money.unpaid],
             ] as const
           ).flatMap(([label, sums]) =>
-            sums.length === 0
+            // Owed shows only when something is: a zero row says nothing.
+            sums.length === 0 || (label === "Client owes" && sums.every((one) => one.minor === 0))
               ? []
               : [{ label, value: sums.map((money) => kinMoneyText(money)).join(" + ") }],
           ),
   };
+}
+
+/** What a project page asks for its first open tasks: the same filter "All N open tasks" opens. */
+export const kinProjectTasksQuery = (orgId: KinOrgId, project: KinRecordKey, cap: number) => ({
+  orgId,
+  project,
+  open: true,
+  limit: cap,
+});
+
+/**
+ * The open tasks a project page draws, and the row past them. The count is the read's own total
+ * when it has one, so the row says what the list it opens will hold.
+ */
+export function kinProjectTasks<R>(
+  read: { readonly records: ReadonlyArray<R>; readonly total: number } | null,
+  openTasks: number,
+): {
+  readonly records: ReadonlyArray<R>;
+  readonly open: number;
+  /** "All 33 open tasks"; null when every open task is shown. */
+  readonly all: string | null;
+} {
+  const records = read?.records ?? [];
+  const open = read?.total ?? openTasks;
+  return {
+    records,
+    open,
+    all: read === null || open <= records.length ? null : KIN_PROJECTS.allOpenTasks(open),
+  };
+}
+
+/** A project's people as its page draws them: `cap` of them until the row that opens the rest. */
+export function kinProjectPeopleFold<R>(
+  rows: ReadonlyArray<R>,
+  cap: number,
+  open: boolean,
+): { readonly rows: ReadonlyArray<R>; readonly toggle: string | null } {
+  if (rows.length <= cap) return { rows, toggle: null };
+  return open
+    ? { rows, toggle: KIN_PROJECT_PEOPLE.fewerPeople }
+    : { rows: rows.slice(0, cap), toggle: KIN_PROJECT_PEOPLE.morePeople(rows.length - cap) };
 }
 
 /** Every key a project page shows something of. Its other tasks are asked about, not held. */

@@ -1078,7 +1078,7 @@ features:
   - id: project-people
     name: Who is on a project
     tab: clients
-    web: [clients, "?project", "sheet:Who's on this project"]
+    web: [clients, "?project", "sheet:Add people"]
     phone: [tab:clients, KinProject, KinProjectPeople]
     form: true
     roles: { owner: both, co_owner: both, lead: both, member: none }
@@ -1104,8 +1104,8 @@ features:
   - id: milestone
     name: Add a milestone
     tab: clients
-    web: [clients, "?project", dialog:Add milestone]
-    phone: [tab:clients, KinProject, KinMilestoneForm]
+    web: [clients, "?project", section:More, dialog:Add milestone]
+    phone: [tab:clients, KinProject, section:More, KinMilestoneForm]
     form: true
     roles: { owner: both, co_owner: both, lead: both, member: none }
     note: Members see the milestones; only those who can add one are told to.

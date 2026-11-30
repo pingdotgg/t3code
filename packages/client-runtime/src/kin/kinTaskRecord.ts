@@ -248,7 +248,7 @@ export const kinTaskLinkProblem = (url: string): string | null =>
 /** A project's one note, shown at the top of each of its tasks. */
 export const KIN_PROJECT_NOTE = {
   title: "Note for every task",
-  hint: "Every task in this project shows it at the top of its Activity.",
+  hint: "Shown at the top of every task in this project.",
   placeholder: "Write a note for every task…",
   empty: "No note yet.",
   edit: "Edit",

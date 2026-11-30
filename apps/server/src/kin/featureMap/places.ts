@@ -1576,7 +1576,7 @@ export const KIN_PLACES = [
     "web": [
       "clients",
       "?project",
-      "sheet:Who's on this project"
+      "sheet:Add people"
     ],
     "phone": [
       "tab:clients",
@@ -1619,11 +1619,13 @@ export const KIN_PLACES = [
     "web": [
       "clients",
       "?project",
+      "section:More",
       "dialog:Add milestone"
     ],
     "phone": [
       "tab:clients",
       "KinProject",
+      "section:More",
       "KinMilestoneForm"
     ],
     "roles": {

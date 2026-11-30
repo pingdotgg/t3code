@@ -16,6 +16,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { KinLoadFailed } from "./components/KinLoadFailed";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -77,6 +78,7 @@ function KinProjectLeadChoices(props: KinWorkTarget & { readonly projectKey: Kin
   const now = new Date(useNowMinuteMs());
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<KinWorkFormProblem | null>(null);
+  const [picked, setPicked] = useState<KinPersonId | null>(null);
   if (state._tag !== "ready") {
     return state._tag === "loading" ? (
       <View className="items-center py-12">
@@ -131,10 +133,22 @@ function KinProjectLeadChoices(props: KinWorkTarget & { readonly projectKey: Kin
         me={directory.names.me}
         agentLine={null}
         currentLine={KIN_PROJECT_LEAD.leads}
-        picked={[]}
+        picked={[`person:${picked ?? view.lead.personId ?? ""}`]}
         disabled={busy}
         onPress={(row) => {
-          if (row.principal._tag === "person") void choose(row.principal.personId);
+          if (row.principal._tag === "person") setPicked(row.principal.personId);
+        }}
+      />
+      <Text textRole="footnote" className="px-2 text-foreground-muted">
+        {KIN_PROJECT_LEAD.pick}
+      </Text>
+      <Button
+        tone="primary"
+        label={KIN_PROJECT_LEAD.save}
+        loading={busy}
+        disabled={busy || picked === null || picked === view.lead.personId}
+        onPress={() => {
+          if (picked !== null) void choose(picked);
         }}
       />
     </>

@@ -45,6 +45,7 @@ import {
   kinClientsQuery,
   kinClientsSameFilter,
   kinProjectPageKeys,
+  kinProjectTasksQuery,
   kinProjectsQuery,
   kinProjectsSameFilter,
   kinProjectClients,
@@ -548,6 +549,19 @@ export function makeKinWorkHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinWorkUse
     return { state, refresh };
   }
 
+  /** A project page's first `cap` open tasks and how many are open, read again as tasks change. */
+  function useKinProjectTasks(
+    { environmentId, orgId }: KinScreenTarget,
+    project: KinRecordKey,
+    cap: number,
+  ) {
+    const atom = kinClient.workProjectTasks({
+      environmentId,
+      input: kinProjectTasksQuery(orgId, project, cap),
+    });
+    return Option.getOrNull(AsyncResult.value(useAtomValue(atom)));
+  }
+
   const kinWorkChoicesAtom = ({ environmentId, orgId }: KinScreenTarget) =>
     kinClient.workChoices({ environmentId, input: { orgId } });
 
@@ -655,6 +669,7 @@ export function makeKinWorkHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinWorkUse
     useKinClientAccountsForTax,
     useKinClientPage,
     useKinProjectPage,
+    useKinProjectTasks,
     kinWorkChoicesAtom,
     useKinWorkChoices,
     useKinPickerSearch,

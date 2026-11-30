@@ -1,14 +1,16 @@
 import {
   KIN_PROJECT_PEOPLE,
+  KIN_PROJECT_LEAD,
   KIN_PROJECTS,
   kinProjectPeopleChoices,
+  kinProjectPeopleFold,
   type KinProjectPageView,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
 import { kinWorkSend, type KinWorkFormProblem } from "@t3tools/client-runtime/kin/kinWorkForms";
 import { kinWorkPrincipalKey, type KinWorkNames } from "@t3tools/client-runtime/kin/kinWork";
 import { kinPeoplePickerChoices } from "@t3tools/client-runtime/kin/kinWorkList";
 import type { KinPerson, KinWorkPrincipal } from "@t3tools/contracts";
-import { PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../components/ui/button";
@@ -36,12 +38,18 @@ export function KinProjectPeopleSection(
     readonly view: KinProjectPageView;
     readonly people: ReadonlyArray<KinPerson> | null;
     readonly names: KinWorkNames;
+    /** How many show before "Show N more people". */
+    readonly shown: number;
+    /** Opens the lead picker from the lead's row; null for whoever can't change it. */
+    readonly onChangeLead: (() => void) | null;
     readonly onChanged: () => void;
   },
 ) {
   const { environmentId, orgId, view } = props;
   const send = useAtomCommand(kinClient.workProjectPeople, { reportFailure: false });
   const [adding, setAdding] = useState(false);
+  const [allShown, setAllShown] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<KinWorkFormProblem | null>(null);
   const changes = view.changesPeople && view.closed === null;
@@ -65,49 +73,109 @@ export function KinProjectPeopleSection(
     else setProblem(outcome.problem);
     return outcome.ok;
   };
+  const fold = kinProjectPeopleFold(view.people, props.shown, allShown);
   return (
     <KinWorkSection
-      title={KIN_PROJECTS.people}
-      action={
-        changes ? (
-          <Button size="xs" variant="ghost" disabled={busy} onClick={() => setAdding(true)}>
-            <PlusIcon />
-            {KIN_PROJECT_PEOPLE.add}
-          </Button>
-        ) : null
+      title={
+        view.people.length === 0
+          ? KIN_PROJECTS.people
+          : `${KIN_PROJECTS.people} · ${view.people.length.toLocaleString()}`
       }
     >
       {view.people.length === 0 ? (
         <p className="text-sm text-muted-foreground">{KIN_PROJECT_PEOPLE.none}</p>
       ) : (
         <ul className="flex flex-col">
-          {view.people.map((row) => (
-            <li key={row.key} className="flex min-h-9 min-w-0 items-center gap-2">
-              <KinAvatar avatar={row.avatar} size="sm" />
-              <span className="min-w-0 flex-1 truncate text-sm text-foreground">{row.name}</span>
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {row.line}
-              </span>
-              {changes && row.member ? (
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={busy}
-                  aria-label={KIN_PROJECT_PEOPLE.remove(row.name)}
-                  title={KIN_PROJECT_PEOPLE.remove(row.name)}
-                  onClick={() => void change({ remove: [row.who] })}
-                >
-                  <XIcon />
-                </Button>
-              ) : null}
-            </li>
-          ))}
+          {fold.rows.map((row) =>
+            removing === row.key ? (
+              <li
+                key={row.key}
+                className="flex flex-col gap-2 rounded-md border border-border px-3 py-2"
+              >
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-sm font-medium text-foreground">
+                    {KIN_PROJECT_PEOPLE.removeAsk(row.name)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {KIN_PROJECT_PEOPLE.removeDetail}
+                  </span>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setRemoving(null)}
+                  >
+                    {KIN_PROJECT_PEOPLE.cancel}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="destructive"
+                    disabled={busy}
+                    aria-busy={busy}
+                    onClick={async () => {
+                      if (await change({ remove: [row.who] })) setRemoving(null);
+                    }}
+                  >
+                    {KIN_PROJECT_PEOPLE.remove(row.name)}
+                  </Button>
+                </div>
+              </li>
+            ) : (
+              <li key={row.key} className="flex min-h-9 min-w-0 items-center gap-2">
+                <KinAvatar avatar={row.avatar} size="sm" />
+                <span className="min-w-0 flex-1 truncate text-sm text-foreground">{row.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {row.line}
+                </span>
+                {row.lead && props.onChangeLead !== null ? (
+                  <Button size="xs" variant="outline" disabled={busy} onClick={props.onChangeLead}>
+                    {KIN_PROJECT_LEAD.change}
+                  </Button>
+                ) : null}
+                {changes && row.member ? (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={busy}
+                    aria-label={KIN_PROJECT_PEOPLE.remove(row.name)}
+                    title={KIN_PROJECT_PEOPLE.remove(row.name)}
+                    onClick={() => setRemoving(row.key)}
+                  >
+                    <XIcon />
+                  </Button>
+                ) : null}
+              </li>
+            ),
+          )}
         </ul>
+      )}
+      {fold.toggle === null && !changes ? null : (
+        <div className="flex flex-col items-start">
+          {fold.toggle === null ? null : (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-expanded={allShown}
+              onClick={() => setAllShown(!allShown)}
+            >
+              {allShown ? <ChevronUpIcon /> : <ChevronDownIcon />}
+              {fold.toggle}
+            </Button>
+          )}
+          {changes ? (
+            <Button size="xs" variant="ghost" disabled={busy} onClick={() => setAdding(true)}>
+              <PlusIcon />
+              {KIN_PROJECT_PEOPLE.add}
+            </Button>
+          ) : null}
+        </div>
       )}
       {problem === null ? null : <KinWorkProblem problem={problem} />}
       {adding ? (
         <KinProjectPeopleSheet
-          title={KIN_PROJECT_PEOPLE.choose}
+          title={KIN_PROJECT_PEOPLE.add}
           private={view.privacy.private}
           people={props.people}
           names={props.names}
@@ -198,7 +266,9 @@ function KinProjectPeopleSheet(props: {
             aria-busy={props.busy}
             onClick={() => void props.onSave(picked)}
           >
-            {KIN_PROJECT_PEOPLE.save}
+            {picked.length === 0
+              ? KIN_PROJECT_PEOPLE.save
+              : KIN_PROJECT_PEOPLE.addCount(picked.length)}
           </Button>
         </div>
       </SheetPopup>

@@ -27,6 +27,7 @@ export const {
   useKinClientAccountsForTax,
   useKinClientPage,
   useKinProjectPage,
+  useKinProjectTasks,
   kinWorkChoicesAtom,
   useKinWorkChoices,
   useKinPickerSearch,
