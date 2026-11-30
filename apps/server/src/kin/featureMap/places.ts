@@ -2425,7 +2425,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "",
+    "note": "Each row says who someone is one way (\"Co-owner · Design\"). Invites nobody has opened fold into \"Invited, not joined yet\" after the people, each opening its page with Make a new link and Cancel invite. A new company's Team is one Add teammate button and two lines.",
     "form": false
   },
   {
@@ -2451,7 +2451,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "With the name, the owner or a co-owner chooses what the new person will see (Money, Clients, Docs), kept with the invite and given when they join; a name that matches someone already on the team or an open invite is a warning, never a block.",
+    "note": "It asks the name; what the new person will see (Money, Clients, Docs) starts at the usual and sits behind More, whose line says it. The owner or a co-owner can change it there; it is kept with the invite and given when they join. A name that matches someone already on the team or an open invite is a warning, never a block.",
     "form": true
   },
   {

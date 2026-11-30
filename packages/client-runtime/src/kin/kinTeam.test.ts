@@ -15,6 +15,7 @@ import type { AtomCommandResult } from "../state/runtime.ts";
 
 import {
   KIN_NEW_TEAMMATE_SEES,
+  KIN_TEAM_GROUPS,
   KIN_TEAM_NO_EDITS,
   createKinTeamActions,
   kinInviteLink,
@@ -149,6 +150,16 @@ describe("kinTeamView", () => {
     expect(kinTeammateKindEditable(theOwner!, "owner")).toBe(false);
     const [, coOwner] = kinTeamView(kinds, KIN_TEAM_NO_EDITS, owner);
     expect([coOwner?.detail, coOwner?.line]).toEqual(["Co-owner", "Co-owner"]);
+    // Their kind comes first and their role after, written the same way on every row.
+    const [, withRole] = kinTeamView(
+      { ...kinds, profiles: [{ personId: mira, roleTags: ["design"] }] as never },
+      KIN_TEAM_NO_EDITS,
+      owner,
+    );
+    expect(withRole?.line).toBe("Co-owner · Design");
+    expect(KIN_TEAM_GROUPS.seesDefault(KIN_NEW_TEAMMATE_SEES)).toBe(
+      "Member · can also see Clients and Docs",
+    );
     expect(kinTeammateActions(coOwner!, "co_owner").remove).toBe(false);
     expect(kinTeammateActions(coOwner!, "owner").remove).toBe(true);
     expect(kinTeammateKindEditable(coOwner!, "owner")).toBe(true);
