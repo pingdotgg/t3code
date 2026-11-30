@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  canCommitIssueContinuation,
   continueIssuePage,
   groupIssues,
   holdIssuePages,
@@ -37,7 +38,15 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
@@ -248,6 +257,11 @@ export function IssuesPage() {
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
   const held = holdIssuePages(list.answers, pages, JSON.stringify(targets));
+  const latestHeld = useRef(held);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes the committed pages to in-flight continuations before they can settle.
+  useLayoutEffect(() => {
+    latestHeld.current = held;
+  }, [held]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
@@ -276,6 +290,7 @@ export function IssuesPage() {
     setLoadingMore(`${environmentId} ${host}`);
     const result = await readPage(environmentId, cursors);
     setLoadingMore(null);
+    if (!canCommitIssueContinuation(latestHeld.current.get(environmentId), page)) return;
     setPages((current) =>
       new Map(current).set(environmentId, continueIssuePage(page, result, cursors)),
     );

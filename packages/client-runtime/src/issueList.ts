@@ -90,6 +90,19 @@ export function holdIssuePages(
   return next;
 }
 
+/** A continuation can only update the listing and first page that issued its cursors. */
+export function canCommitIssueContinuation(
+  current: HeldIssuePage | undefined,
+  source: HeldIssuePage,
+): boolean {
+  return (
+    current?.list === source.list &&
+    current.answer === source.answer &&
+    current.rereading === null &&
+    current.nextCursors === source.nextCursors
+  );
+}
+
 /** Reads the pages "Load more" had reached again under the newer first page, so they show what changed. */
 export async function rereadIssuePage(
   page: HeldIssuePage & { readonly rereading: IssueListResult },

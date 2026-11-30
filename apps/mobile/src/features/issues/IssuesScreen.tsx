@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
+  canCommitIssueContinuation,
   continueIssuePage,
   groupIssues,
   holdIssuePages,
@@ -22,7 +23,7 @@ import type {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -165,6 +166,11 @@ export function IssuesScreen(
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
   const held = holdIssuePages(list.answers, pages, JSON.stringify(targets));
+  const latestHeld = useRef(held);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes the committed pages to in-flight continuations before they can settle.
+  useLayoutEffect(() => {
+    latestHeld.current = held;
+  }, [held]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const result = await loadPage({ environmentId, input: { ...listInput, cursors } });
@@ -194,17 +200,23 @@ export function IssuesScreen(
     loading.current = true;
     setLoadingMore(true);
     const loaded = await Promise.all(
-      continuable.map(
-        async ([environmentId, page]) =>
-          [
-            environmentId,
-            continueIssuePage(page, await readPage(environmentId, page.nextCursors)),
-          ] as const,
-      ),
+      continuable.map(async ([environmentId, page]) => ({
+        environmentId,
+        page,
+        result: await readPage(environmentId, page.nextCursors),
+      })),
     );
     loading.current = false;
     setLoadingMore(false);
-    setPages(new Map([...held, ...loaded]));
+    const continued = loaded
+      .filter(({ environmentId, page }) =>
+        canCommitIssueContinuation(latestHeld.current.get(environmentId), page),
+      )
+      .map(
+        ({ environmentId, page, result }) =>
+          [environmentId, continueIssuePage(page, result)] as const,
+      );
+    if (continued.length > 0) setPages((current) => new Map([...current, ...continued]));
   };
 
   const groups = groupIssues(held, query, projects, sort);
