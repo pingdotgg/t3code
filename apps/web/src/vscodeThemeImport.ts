@@ -196,13 +196,14 @@ function parseTokenColors(tokenColors: unknown, canvas: VsCodeRgb): ThemeSyntax 
   for (const [tokenType, ...scopes] of SYNTAX_SCOPES) {
     for (const scope of scopes) {
       const color = parseVsCodeColor(lookup(scope, "foreground"));
-      if (!color) continue;
       const fontStyle = String(lookup(scope, "fontStyle") ?? "");
-      syntax[tokenType] = {
-        color: flattenOver(color, canvas),
-        ...(fontStyle.includes("italic") ? { font_style: "italic" } : {}),
-        ...(fontStyle.includes("bold") ? { font_weight: 700 } : {}),
+      const style = {
+        ...(color ? { color: flattenOver(color, canvas) } : {}),
+        ...(fontStyle.includes("italic") ? { font_style: "italic" as const } : {}),
+        ...(fontStyle.includes("bold") ? { font_weight: 700 as const } : {}),
       };
+      if (Object.keys(style).length === 0) continue;
+      syntax[tokenType] = style;
       break;
     }
   }

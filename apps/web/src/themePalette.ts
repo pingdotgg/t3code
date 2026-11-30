@@ -201,13 +201,15 @@ function parseStoredThemeSyntax(value: unknown): ThemeDefinition["syntax"] {
     if (!isRecord(styles)) continue;
     const parsed: Record<string, ThemeSyntax[string]> = {};
     for (const [tokenType, style] of Object.entries(styles)) {
-      if (!isRecord(style) || typeof style.color !== "string") continue;
-      if (!/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(style.color)) continue;
-      parsed[tokenType] = {
-        color: style.color,
-        ...(style.font_style === "italic" ? { font_style: "italic" } : {}),
-        ...(style.font_weight === 700 ? { font_weight: 700 } : {}),
+      if (!isRecord(style)) continue;
+      const parsedStyle = {
+        ...(typeof style.color === "string" && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(style.color)
+          ? { color: style.color }
+          : {}),
+        ...(style.font_style === "italic" ? { font_style: "italic" as const } : {}),
+        ...(style.font_weight === 700 ? { font_weight: 700 as const } : {}),
       };
+      if (Object.keys(parsedStyle).length > 0) parsed[tokenType] = parsedStyle;
     }
     if (Object.keys(parsed).length > 0) syntax[appearance] = parsed;
   }

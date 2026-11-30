@@ -837,7 +837,9 @@ export function ThemeEditorPanel({
             ...(cssForSave ? { css: cssForSave } : {}),
           }),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
-          ...(mergeTarget.syntax ? { syntax: mergeTarget.syntax } : {}),
+          ...(mergeTarget.syntax || editingTheme.syntax
+            ? { syntax: { ...mergeTarget.syntax, ...editingTheme.syntax } }
+            : {}),
         });
         retiredTheme = editingTheme;
         retireMergedTheme(editingTheme, mergeTarget);

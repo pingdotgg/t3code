@@ -449,6 +449,7 @@ describe("VS Code theme import", () => {
         { scope: "keyword.control", settings: { foreground: "#ff0000" } },
         { scope: ["string", "source.ts comment"], settings: { foreground: "#00ff00" } },
         { scope: "comment", settings: { foreground: "#ffff0080", fontStyle: "italic bold" } },
+        { scope: "markup.heading", settings: { fontStyle: "bold" } },
       ],
     });
     expect(theme.syntax?.dark).toMatchObject({
@@ -457,6 +458,7 @@ describe("VS Code theme import", () => {
       string: { color: "#00ff00" },
       comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
     });
+    expect(theme.syntax?.dark?.title).toEqual({ font_weight: 700 });
   });
 
   it("pairs light and dark files from one family into dual-mode themes", () => {
