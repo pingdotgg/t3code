@@ -1699,7 +1699,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         // A kept line holds its height with nothing on it.
         "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
-        // Clipped across only: the line is shorter than the badge's reach below the icon.
+        // Clipped across only: the line can be shorter than the badge's reach below the icon.
         LINE_BADGE_ROOM_CLASS_NAME,
         titleLine === "bottom" &&
           !inFolderVariant &&
@@ -1996,7 +1996,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 the card. */}
             <div
               className={cn(
-                "flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden",
+                "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip",
                 LINE_BADGE_ROOM_CLASS_NAME,
               )}
             >
