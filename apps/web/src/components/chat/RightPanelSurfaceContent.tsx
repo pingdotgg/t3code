@@ -15,6 +15,7 @@ import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { SubThreadsPanel } from "../../fork/subThreads/SubThreadsPanel";
+import { TaskboardPanel } from "../../fork/taskboard/TaskboardPanel";
 import { WhiteboardPanel } from "../../fork/whiteboard/WhiteboardPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -243,6 +244,8 @@ export function RightPanelSurfaceContent(props: {
           parentPanel={props.sideChatParentPanel}
         />
       );
+    case "taskboard":
+      return <TaskboardPanel threadRef={threadRef} visible={visible} />;
     case "whiteboard":
       return <WhiteboardPanel threadRef={threadRef} />;
     case "thread":

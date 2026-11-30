@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { MessageSquareReply, Presentation } from "lucide-react";
+import { ListTodo, MessageSquareReply, Presentation } from "lucide-react";
 import { createElement } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -21,8 +21,9 @@ import {
 /** The fork's right-panel tabs. `shortcut` is the built-in menu letter; "" is none. */
 export const FORK_SURFACES = {
   replies: { label: "Replies", icon: MessageSquareReply, shortcut: "" },
+  taskboard: { label: "Taskboard", icon: ListTodo, shortcut: "A" },
   whiteboard: { label: "Whiteboard", icon: Presentation, shortcut: "W" },
-} as const satisfies Record<ModeSurfaceKind | "whiteboard", unknown>;
+} as const satisfies Record<ModeSurfaceKind | "taskboard" | "whiteboard", unknown>;
 
 type ForkSurfaceKind = keyof typeof FORK_SURFACES;
 
@@ -47,11 +48,12 @@ export const ModeSurfaceIcon = (props: { readonly kind: ForkSurfaceKind }) =>
 /** Whether the thread offers the tab `kind`, read outside React. Upstream tabs always pass. */
 export function threadHasModeSurface(threadRef: ScopedThreadRef, kind: string): boolean {
   if (kind === "whiteboard") return boardOfferedFor(threadRef);
+  if (kind === "taskboard") return true;
   if (!(kind in FORK_SURFACES)) return true;
   return modeSurfaces(readThreadDisplayMode(threadRef)).some((surface) => surface === kind);
 }
 
-/** The fork's "+" items: the mode's Replies, then Whiteboard on a board host. */
+/** The fork's "+" items: the mode's Replies, Taskboard, then Whiteboard on a board host. */
 export function useModeSurfaceActions(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyArray<ModeSurfaceAction> {
@@ -63,6 +65,7 @@ export function useModeSurfaceActions(
   });
   return [
     ...modeSurfaces(mode).map((kind) => forkSurfaceAction(kind, true, () => open(kind))),
+    forkSurfaceAction("taskboard", threadRef !== null, () => open("taskboard")),
     ...(boardPanel
       ? [forkSurfaceAction("whiteboard", boardOffered, () => open("whiteboard"))]
       : []),

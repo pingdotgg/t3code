@@ -669,6 +669,7 @@ function surfaceTitle(
         resolve(msg("Thread on {label}", { label: surface.label })),
       );
     case "replies":
+    case "taskboard":
     case "whiteboard":
       return modeSurfaceLabel(surface.kind);
     case "preview": {
@@ -766,6 +767,7 @@ function SurfaceIcon({
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
     case "replies":
+    case "taskboard":
     case "whiteboard":
       return <ModeSurfaceIcon kind={surface.kind} />;
     case "device":

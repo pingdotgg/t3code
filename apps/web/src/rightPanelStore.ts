@@ -44,6 +44,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "replies",
+  "taskboard",
   "whiteboard",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
@@ -124,6 +125,7 @@ export type RightPanelSurface =
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
   | LinkedThreadSurface
   | { id: "replies"; kind: "replies" }
+  | { id: "taskboard"; kind: "taskboard" }
   | { id: "whiteboard"; kind: "whiteboard" };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -331,6 +333,8 @@ const singletonSurface = (
       return { id: "device", kind };
     case "replies":
       return { id: "replies", kind };
+    case "taskboard":
+      return { id: "taskboard", kind };
     case "whiteboard":
       return { id: "whiteboard", kind };
   }
