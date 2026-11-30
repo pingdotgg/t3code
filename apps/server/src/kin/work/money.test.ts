@@ -8143,6 +8143,56 @@ describe("money answers", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("recent money is cut by the day it left the company, newest first", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* defined(1, { template: "expenses" });
+      const records = yield* KinRecords.KinRecords;
+      const spend = (key: string, day: string, rupees: number, fields = {}) =>
+        records.create(orgId, system, {
+          owner,
+          originKey: key,
+          list: "expenses",
+          title: `Invented ${key}`,
+          state: "done",
+          amount: inr(rupees),
+          dateAt: on(day),
+          fields,
+        });
+      const { row: laptop } = yield* spend("laptop", "2026-11-01", 4_000, {
+        reimbursement: "repaid",
+        repaidOn: "2026-11-12",
+      });
+      for (const [n, day] of [
+        "2026-11-02",
+        "2026-11-03",
+        "2026-11-04",
+        "2026-11-05",
+        "2026-11-06",
+      ].entries())
+        yield* spend(`supplies-${n}`, day, 100 * (n + 1));
+      // Stored as repaid later this month: it hasn't left yet, and takes no place.
+      const { row: chair } = yield* spend("chair", "2026-11-07", 900, {
+        reimbursement: "repaid",
+        repaidOn: "2026-11-12",
+      });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_records SET fields_json = json_set(fields_json, '$.repaidOn', '2026-11-20')
+        WHERE org_id = ${orgId} AND record_id = ${chair.recordId}`;
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(
+        cash.recent?.map((one) => [one.title, one.day]),
+        [
+          [laptop.title, "2026-11-12"],
+          ["Invented supplies-4", "2026-11-06"],
+          ["Invented supplies-3", "2026-11-05"],
+          ["Invented supplies-2", "2026-11-04"],
+          ["Invented supplies-1", "2026-11-03"],
+        ],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "read one account's monthly CSV statements as one account, whatever each said of its digits",
     () =>

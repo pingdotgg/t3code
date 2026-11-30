@@ -783,38 +783,75 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
       } as const;
     });
   const today = dayIn(now, zone);
+  // Cut and ordered by the day money moved, newest first, ties by key: what the owner sees.
   const received = yield* sql<{
+    id: string;
     key: string;
     title: string;
     list: string;
     cashMinor: number;
     cashCurrency: string;
     day: string;
-  }>`SELECT r.key, r.title, g.name AS list, ${arrived(sql)}, p.paid_on AS day
+  }>`SELECT p.payment_id AS id, r.key, r.title, g.name AS list, ${arrived(sql)}, p.paid_on AS day
     FROM kin_record_payments p
     JOIN kin_records r ON r.org_id = p.org_id AND r.record_id = p.record_id
     JOIN kin_registers g ON g.org_id = r.org_id AND g.register_id = r.register_id
     WHERE p.org_id = ${orgId} AND ${countedPayment(sql)} AND p.withheld = 0
       AND r.register_id IN ('invoices', 'receipts') AND p.paid_on <= ${today}
-    ORDER BY p.paid_on DESC, r.key DESC LIMIT ${RECENT}`;
-  const spent = yield* sql<{
+    ORDER BY p.paid_on DESC, r.key DESC, p.payment_id DESC LIMIT ${RECENT}`;
+  // A partner's expense leaves on the day it is paid back; the company's own on its own day.
+  const spentWhere = (repaid: boolean) => sql`r.org_id = ${orgId}
+    AND r.register_id = 'expenses' AND r.state = 'done' AND ${countedEntry(sql)}
+    AND r.amount_minor IS NOT NULL AND ${companyCashOut(sql)}
+    AND ${
+      repaid
+        ? sql`${partnerRepaidDay(sql)} <= ${today}`
+        : sql`${partnerRepaidDay(sql)} IS NULL AND ${moneyDay(sql)} <= ${endOfDay(today, zone)}`
+    }`;
+  const repaid = yield* sql<{
+    key: string;
+    title: string;
+    list: string;
+    minor: number;
+    currency: string;
+    day: string;
+  }>`SELECT r.key, r.title, g.name AS list, r.amount_minor AS minor, r.currency,
+      ${partnerRepaidDay(sql)} AS day
+    FROM kin_records r
+    JOIN kin_registers g ON g.org_id = r.org_id AND g.register_id = r.register_id
+    WHERE ${spentWhere(true)}
+    ORDER BY day DESC, r.key DESC LIMIT ${RECENT}`;
+  // Times sort within a day another way than keys do: take every row from the fifth one's day.
+  const [fifth] = yield* sql<{ at: number }>`SELECT ${moneyDay(sql)} AS at FROM kin_records r
+    WHERE ${spentWhere(false)} ORDER BY at DESC LIMIT 1 OFFSET ${RECENT - 1}`;
+  const own = yield* sql<{
     key: string;
     title: string;
     list: string;
     minor: number;
     currency: string;
     at: number;
-    repaid: string | null;
   }>`SELECT r.key, r.title, g.name AS list, r.amount_minor AS minor, r.currency,
-      ${moneyDay(sql)} AS at, ${partnerRepaidDay(sql)} AS repaid
+      ${moneyDay(sql)} AS at
     FROM kin_records r
     JOIN kin_registers g ON g.org_id = r.org_id AND g.register_id = r.register_id
-    WHERE r.org_id = ${orgId} AND r.register_id = 'expenses' AND r.state = 'done'
-      AND ${countedEntry(sql)} AND r.amount_minor IS NOT NULL AND ${companyCashOut(sql)}
-      AND ${moneyDay(sql)} <= ${endOfDay(today, zone)}
-    ORDER BY at DESC, r.key DESC LIMIT ${RECENT}`;
+    WHERE ${spentWhere(false)}
+      AND ${moneyDay(sql)} >= ${fifth === undefined ? 0 : startOfDay(dayIn(fifth.at, zone), zone)}
+    ORDER BY at DESC, r.key DESC`;
+  const spent = [...repaid, ...own.map(({ at, ...one }) => ({ ...one, day: dayIn(at, zone) }))].map(
+    (one) => ({
+      id: one.key,
+      key: one.key,
+      title: one.title,
+      line: one.list,
+      money: { minor: -one.minor, currency: one.currency },
+      day: one.day,
+      state: "recorded" as const,
+    }),
+  );
   return [
     ...received.map((one) => ({
+      id: one.id,
       key: one.key,
       title: one.title,
       line: one.list,
@@ -822,18 +859,23 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
       day: one.day,
       state: "recorded" as const,
     })),
-    ...spent.map((one) => ({
+    ...spent,
+  ]
+    .toSorted(
+      (a, b) =>
+        (a.day === b.day ? 0 : a.day < b.day ? 1 : -1) ||
+        (a.key === b.key ? 0 : a.key < b.key ? 1 : -1) ||
+        (a.id === b.id ? 0 : a.id < b.id ? 1 : -1),
+    )
+    .slice(0, RECENT)
+    .map((one) => ({
       key: one.key,
       title: one.title,
-      line: one.list,
-      money: { minor: -one.minor, currency: one.currency },
-      day: one.repaid ?? dayIn(one.at, zone),
-      state: "recorded" as const,
-    })),
-  ]
-    .filter((one) => one.day <= today)
-    .toSorted((a, b) => (a.day === b.day ? (a.key < b.key ? 1 : -1) : a.day < b.day ? 1 : -1))
-    .slice(0, RECENT);
+      line: one.line,
+      money: one.money,
+      day: one.day,
+      state: one.state,
+    }));
 });
 
 type Expected = {
