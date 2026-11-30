@@ -52,6 +52,18 @@ describe("rewriteMarkdownFileUriHref", () => {
     ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69");
   });
 
+  it("decodes escaped spaces beside a literal percent once the scheme is gone", () => {
+    const href = rewriteMarkdownFileUriHref("file:///tmp/My%20Folder/100%/notes.md#L10-L20");
+    expect(resolveMarkdownFileLinkMeta(href ?? undefined, "/tmp")).toMatchObject({
+      targetPath: "/tmp/My Folder/100%/notes.md:10",
+      line: 10,
+      endLine: 20,
+    });
+    expect(
+      resolveInlineCodeFileLinkMeta("/tmp/repo/report%20final-100%.md:10", "/tmp"),
+    ).toMatchObject({ targetPath: "/tmp/repo/report%20final-100%.md:10" });
+  });
+
   it("keeps the scheme when only it marks the path as a file", () => {
     const href = "file:///nix/store/test/bin/tool#L10-L20";
     expect(rewriteMarkdownFileUriHref(href)).toBe(href);
