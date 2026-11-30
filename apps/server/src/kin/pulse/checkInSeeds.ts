@@ -11,10 +11,9 @@ import { ownerZone } from "../work/recordRows.ts";
 
 const WEEKDAYS = [1, 2, 3, 4, 5];
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
-// Keep the old defaults here so schedules seeded before the change still follow the owner's zone.
+// These fixed check-ins are offered in the owner's time; only Morning check-in starts on.
 const CHECK_IN_SEEDS = [
   {
-    seed: "check-ins",
     slug: "morning",
     title: "Morning check-in",
     at: "09:30",
@@ -22,7 +21,6 @@ const CHECK_IN_SEEDS = [
     what: "Morning check-in: look over what needs attention and what came in since the last check-in, and move what you can.",
   },
   {
-    seed: "check-ins",
     slug: "afternoon",
     title: "Afternoon check-in",
     at: "15:30",
@@ -30,7 +28,6 @@ const CHECK_IN_SEEDS = [
     what: "Afternoon check-in: look over what needs attention and what came in since the last check-in, and move what you can.",
   },
   {
-    seed: "check-ins",
     slug: "weekly",
     title: "Weekly brief",
     at: "09:00",
@@ -38,7 +35,6 @@ const CHECK_IN_SEEDS = [
     what: "Weekly brief: in one short message, tell the owner what slipped last week, what is due this week and what needs their decision.",
   },
   {
-    seed: "check-in-evening",
     slug: "evening",
     title: "Evening summary",
     at: "18:30",
@@ -195,21 +191,18 @@ export const followOwnerZone = Effect.fn("KinPulse.followOwnerZone")(function* (
   }
 });
 
-/**
- * Writes the default check-ins once per company, for the Chief of staff, once it has one; true
- * once every batch is written, now or before. A company that removed them doesn't get them back.
- */
+// Record both markers so an older backend also treats the check-ins as initialized.
+const SEED_BATCHES = ["check-ins", "check-in-evening"] as const;
+
+// Seeds the four check-ins once per company when its Chief of staff is ready.
 export const seedCheckIns = Effect.fn("KinPulse.seedCheckIns")(function* (
   orgId: KinOrgId,
   schedules: KinSchedules.KinSchedules["Service"],
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const done = new Set(
-    (yield* sql<{ seed: string }>`SELECT seed FROM kin_pulse_seeds
-      WHERE org_id = ${orgId} ORDER BY seed`).map((row) => row.seed),
-  );
-  const due = CHECK_IN_SEEDS.filter((seed) => seed.slug === "morning" && !done.has(seed.seed));
-  if (due.length === 0) return true;
+  const [done] = yield* sql`SELECT 1 FROM kin_pulse_seeds
+    WHERE org_id = ${orgId} AND seed IN ${sql.in(SEED_BATCHES)} LIMIT 1`;
+  if (done !== undefined) return true;
   const chief = yield* liveLead(sql, orgId, { prefer: CHIEF_OF_STAFF_DOMAIN });
   if (chief === undefined) return false;
   const [owner] = yield* sql<{ personId: string }>`SELECT owner_person_id AS "personId"
@@ -217,12 +210,15 @@ export const seedCheckIns = Effect.fn("KinPulse.seedCheckIns")(function* (
   if (owner === undefined) return false;
   const now = yield* Clock.currentTimeMillis;
   const zone = yield* ownerZone(orgId);
-  for (const seed of due)
+  for (const seed of CHECK_IN_SEEDS) {
+    const scheduleId = KinMemoryItemId.make(`checkin-${seed.slug}`);
+    if ((yield* KinSchedules.readSchedule(sql, orgId, scheduleId)) !== undefined) continue;
     yield* schedules.save({
       orgId,
       agentId: KinAgentId.make(chief.agentId),
-      scheduleId: KinMemoryItemId.make(`checkin-${seed.slug}`),
+      scheduleId,
       existing: false,
+      startPaused: seed.slug !== "morning",
       chatId: KinChatId.make(chief.ownerChatId),
       sourceEvent: seedSource(orgId),
       saidBy: owner.personId,
@@ -233,8 +229,9 @@ export const seedCheckIns = Effect.fn("KinPulse.seedCheckIns")(function* (
       checkIn: true,
       now,
     });
-  for (const seed of new Set(due.map((one) => one.seed)))
-    yield* sql`INSERT INTO kin_pulse_seeds (org_id, seed, seeded_at)
-      VALUES (${orgId}, ${seed}, ${now}) ON CONFLICT (org_id, seed) DO NOTHING`;
+  }
+  yield* sql`INSERT INTO kin_pulse_seeds ${sql.insert(
+    SEED_BATCHES.map((seed) => ({ org_id: orgId, seed, seeded_at: now })),
+  )} ON CONFLICT (org_id, seed) DO NOTHING`;
   return true;
 });

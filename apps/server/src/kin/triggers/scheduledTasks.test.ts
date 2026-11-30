@@ -885,10 +885,11 @@ it.effect("the card's Pause, Run now and Delete act on the native task", () => {
 });
 
 const legacyCheckIn = Effect.fn("test.legacyCheckIn")(function* (
-  kind: "afternoon" | "weekly" | "evening",
+  kind: "morning" | "afternoon" | "weekly" | "evening",
 ) {
   const [title, at, days] = (
     {
+      morning: ["Morning check-in", "09:30", [0, 1, 2, 3, 4, 5, 6]],
       afternoon: ["Afternoon check-in", "15:30", [1, 2, 3, 4, 5]],
       weekly: ["Weekly brief", "09:00", [1]],
       evening: ["Evening summary", "18:30", [1, 2, 3, 4, 5]],
@@ -980,7 +981,6 @@ it.effect(
       assert.include(kept, { at: "08:15" });
       assert.notProperty(kept, "numbers");
       // Only the weekly brief has the pipeline switch: off until turned on, and off again.
-      yield* legacyCheckIn("weekly");
       const weekly = KinMemoryItemId.make("checkin-weekly");
       const weeklyRow = (read: { readonly checkIns: ReadonlyArray<KinCheckIn> }) =>
         read.checkIns.find((row) => row.scheduleId === weekly);
@@ -1058,42 +1058,118 @@ it.effect("a check-in the host slept through fires once when Kin is back that da
 });
 
 it.effect(
-  "a new company gets only Morning check-in, and seeding again keeps existing check-ins",
+  "seeds all four check-ins with only morning on; the weekly switch restores its run",
   () => {
     const projects = new Set<string>();
-    const { layer, kinTicks } = harness(projects);
+    const { layer, kinTicks, workers } = harness(projects);
     return Effect.gen(function* () {
       yield* setup();
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE kin_leads SET models_json = ${MODELS} WHERE org_id = ${orgId}`;
-      yield* kinTicks.get("kin-scheduled-tasks")!;
+      const host = KinSchedules.hostTimeZone();
+      const weeklyTime = Date.parse("2026-11-16T03:30:00Z");
+      const weeklyAt = onHostClock("09:00", [1], "Asia/Kolkata", host, weeklyTime).at;
+      const opens = KinSchedules.looseWindowStartAt(weeklyTime, host, weeklyAt);
+      yield* TestClock.setTime(opens - 60_000);
+      const tick = kinTicks.get("kin-scheduled-tasks")!;
+      yield* tick;
       assert.isTrue(projects.has(`kin:${orgId}:lead-a`));
       const people = [owner];
-      const listed = yield* CheckIns.list(people, orgId);
-      assert.deepStrictEqual(
-        listed.checkIns.map((row) => row.scheduleId),
-        ["checkin-morning"],
-      );
-      const added = yield* CheckIns.save(people, {
-        orgId,
-        agentId: KinAgentId.make("lead-a"),
-        title: "Evening check-in",
-        what: "Look over the day.",
-        at: "18:00",
-        days: [1, 2, 3, 4, 5],
+      const listed = (yield* CheckIns.list(people, orgId)).checkIns;
+      assert.deepStrictEqual(Object.fromEntries(listed.map((row) => [row.scheduleId, row.on])), {
+        "checkin-weekly": false,
+        "checkin-morning": true,
+        "checkin-afternoon": false,
+        "checkin-evening": false,
       });
-      assert.lengthOf(added.checkIns, 2);
-      for (const kind of ["afternoon", "weekly", "evening"] as const) yield* legacyCheckIn(kind);
-      const stored = sql`SELECT * FROM kin_schedules WHERE org_id = ${orgId} ORDER BY schedule_id`;
-      const before = yield* stored;
-      const existing = (yield* CheckIns.list(people, orgId)).checkIns;
-      assert.lengthOf(existing, 5);
-      yield* seedCheckIns(orgId, yield* KinSchedules.KinSchedules);
-      assert.deepStrictEqual(yield* stored, before);
-      assert.deepStrictEqual((yield* CheckIns.list(people, orgId)).checkIns, existing);
+
+      const weekly = KinMemoryItemId.make("checkin-weekly");
+      const taskId = KinSchedules.scheduleTaskId(orgId, weekly);
+      const drain = (yield* ScheduledTasks.KinScheduledTasks).drain(orgId);
+      const runNative = workers.get("scheduled-tasks")!;
+      const fires = sql`SELECT fire_id AS id FROM kin_trigger_inbox
+        WHERE org_id = ${orgId} AND fire_id LIKE ${`ns:${taskId}:%`}`;
+      const weeklyPulse = sql`SELECT dedupe_key AS key FROM kin_events WHERE org_id = ${orgId}
+        AND tag = 'pulse' AND json_extract(json, '$.checkIn.scheduleId') = ${weekly}`;
+      yield* TestClock.setTime(opens);
+      yield* runNative;
+      yield* tick;
+      assert.isEmpty(yield* fires);
+      assert.isEmpty(yield* weeklyPulse);
+
+      const zone = "Asia/Dubai";
+      yield* sql`UPDATE kin_trigger_settings SET time_zone = ${zone} WHERE org_id = ${orgId}`;
+      yield* followOwnerZone(orgId, yield* KinSchedules.KinSchedules);
+      assert.deepStrictEqual(
+        (yield* CheckIns.list(people, orgId)).checkIns.map(({ scheduleId, at, on }) => ({
+          scheduleId,
+          at,
+          on,
+        })),
+        listed.map(({ scheduleId, at, on }) => ({ scheduleId, at, on })),
+      );
+      for (const row of listed) {
+        const stored = (yield* KinSchedules.readSchedule(sql, orgId, row.scheduleId))!;
+        const native = (yield* KinSchedules.readNativeTask(sql, stored.taskId))!;
+        assert.deepStrictEqual(
+          KinSchedules.everyOf(native, stored.looseAt),
+          onHostClock(row.at, row.days, zone, host, opens),
+        );
+        assert.equal(native.enabled, row.on ? 1 : 0);
+      }
+
+      const enabled = yield* CheckIns.act(people, { orgId, scheduleId: weekly, action: "turn_on" });
+      assert.isTrue(enabled.checkIns.find((row) => row.scheduleId === weekly)!.on);
+      yield* drain;
+      const native = (yield* KinSchedules.readNativeTask(sql, taskId))!;
+      assert.equal(native.enabled, 1);
+      const due = Date.parse(native.nextRunAt!);
+      assert.equal(
+        due,
+        KinSchedules.looseWindowStartAt(
+          Date.parse("2026-11-16T05:00:00Z"),
+          host,
+          onHostClock("09:00", [1], zone, host, opens).at,
+        ),
+      );
+      yield* TestClock.setTime(due);
+      yield* runNative;
+      yield* drain;
+      assert.deepStrictEqual(yield* fires, [{ id: `ns:${taskId}:${due}:scheduled` }]);
+      assert.deepStrictEqual(yield* weeklyPulse, [{ key: "checkin:checkin-weekly:2026-11-16" }]);
     }).pipe(Effect.provide(Layer.merge(layer, identity)));
   },
 );
+
+it.effect("startup and reseeding leave an existing company's enabled check-ins unchanged", () => {
+  const { layer, kinTicks } = harness();
+  return Effect.gen(function* () {
+    yield* setup();
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE kin_leads SET models_json = ${MODELS} WHERE org_id = ${orgId}`;
+    for (const kind of ["morning", "afternoon", "weekly", "evening"] as const)
+      yield* legacyCheckIn(kind);
+    yield* sql`INSERT INTO kin_pulse_seeds (org_id, seed, seeded_at)
+      VALUES (${orgId}, 'check-ins', 0)`;
+    const schedules = sql`SELECT * FROM kin_schedules WHERE org_id = ${orgId} ORDER BY schedule_id`;
+    const native = sql`SELECT task.* FROM scheduled_tasks task
+      JOIN kin_schedules row ON row.task_id = task.task_id WHERE row.org_id = ${orgId}
+      ORDER BY task.task_id`;
+    const ledger = sql`SELECT * FROM kin_pulse_seeds WHERE org_id = ${orgId} ORDER BY seed`;
+    const before = { schedules: yield* schedules, native: yield* native, ledger: yield* ledger };
+    const listed = (yield* CheckIns.list([owner], orgId)).checkIns;
+    assert.lengthOf(
+      listed.filter((row) => row.on),
+      4,
+    );
+    yield* kinTicks.get("kin-scheduled-tasks")!;
+    yield* seedCheckIns(orgId, yield* KinSchedules.KinSchedules);
+    assert.deepStrictEqual(
+      { schedules: yield* schedules, native: yield* native, ledger: yield* ledger },
+      before,
+    );
+  }).pipe(Effect.provide(Layer.merge(layer, identity)));
+});
 
 it.effect(
   "briefs are their receiver's own: Settings and the chat move one schedule, and days and off reach it",
@@ -1118,8 +1194,14 @@ it.effect(
       const people = [owner];
       const native = (title: string) =>
         tasks.list().pipe(Effect.map(({ tasks }) => tasks.find((row) => row.title === title)!));
-      yield* legacyCheckIn("afternoon");
-      yield* legacyCheckIn("evening");
+      for (const kind of ["afternoon", "evening"] as const) {
+        yield* CheckIns.act(people, {
+          orgId,
+          scheduleId: KinMemoryItemId.make(`checkin-${kind}`),
+          action: "turn_on",
+        });
+      }
+      yield* drain;
       assert.deepStrictEqual((yield* CheckIns.briefs(people, orgId)).briefs, [
         { kind: "morning", at: "09:30", days: [0, 1, 2, 3, 4, 5, 6], around: true, on: true },
         { kind: "afternoon", at: "15:30", days: weekdays, around: true, on: true },

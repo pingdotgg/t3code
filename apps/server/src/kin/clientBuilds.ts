@@ -4,6 +4,8 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { DAY_MS } from "./durations.ts";
+
 type Surface = Exclude<ClientSurface, "cli"> | "unknown";
 
 export const seen = Effect.fn("KinClientBuilds.seen")(function* (input: {
@@ -17,6 +19,7 @@ export const seen = Effect.fn("KinClientBuilds.seen")(function* (input: {
     VALUES (${input.sessionId}, ${input.surface}, ${input.build}, ${input.at}, ${input.at})
     ON CONFLICT (session_id) DO UPDATE SET
       surface = excluded.surface, build = excluded.build, last_seen_at = excluded.last_seen_at`;
+  yield* sql`DELETE FROM kin_client_builds WHERE last_seen_at < ${input.at - 90 * DAY_MS}`;
 });
 
 export const olderThan = Effect.fn("KinClientBuilds.olderThan")(function* ({
@@ -29,7 +32,7 @@ export const olderThan = Effect.fn("KinClientBuilds.olderThan")(function* ({
   readonly withinDays?: number;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  const cutoff = (yield* Clock.currentTimeMillis) - withinDays * 24 * 60 * 60_000;
+  const cutoff = (yield* Clock.currentTimeMillis) - withinDays * DAY_MS;
   const rows = yield* sql<{ build: string }>`SELECT build FROM kin_client_builds
     WHERE surface = ${surface} AND last_seen_at >= ${cutoff}`;
   const validFloor = parseSemver(build) !== null;
