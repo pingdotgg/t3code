@@ -69,7 +69,7 @@ export const SCENARIOS = [
     name: "Command output",
     file: "./dev-replay/command_output_transcript.ndjson",
   },
-  // scripts/client-metrics.ts: a heavy timeline that seeds fast, and a turn that streams for minutes.
+  // scripts/metrics/web/client-metrics.ts: a heavy timeline that seeds fast, and a turn that streams for minutes.
   { id: "bench-heavy", name: "Heavy turn", file: "./dev-replay/bench_heavy_transcript.ndjson" },
   { id: "bench-stream", name: "Long stream", file: "./dev-replay/bench_stream_transcript.ndjson" },
 ] as const;
@@ -150,7 +150,7 @@ function materialize(
   value: unknown,
   live: { readonly sessionId: string; readonly workspace: string; readonly turnKey: string },
 ): unknown {
-  if (typeof value === "string") return value.replaceAll("<workspace>", live.workspace);
+  if (typeof value === "string") return value.replaceAll("<workspace>", () => live.workspace);
   if (Array.isArray(value)) return value.map((entry) => materialize(entry, live));
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(

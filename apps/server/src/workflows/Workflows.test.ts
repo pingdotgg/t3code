@@ -20,7 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
+import { checkTriggers, daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
@@ -1083,6 +1083,46 @@ const status =
   (...statuses: ReadonlyArray<WorkflowRunStatus>) =>
   (run: WorkflowRun) =>
     statuses.includes(run.status);
+
+it.effect("a paused run with an infinite retry delay stays readable and resumable", () =>
+  Effect.gen(function* () {
+    const paused = yield* Deferred.make<void>();
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          runPaused: (runId, ...rest) =>
+            Effect.tap(real.runPaused(runId, ...rest), () => Deferred.succeed(paused, undefined)),
+        }),
+      ),
+    );
+    const { boot } = yield* harness(store);
+    const definition = workflow(
+      "pause-infinity",
+      { version: 1, payload: Schema.Struct({}), resumeAfter: ["Infinity"] },
+      () => step("fail", { returns: Schema.Void, ...once }, Effect.fail("synthetic failure")),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("pause-infinity", {}, { idempotencyKey: "one" });
+        yield* Deferred.await(paused);
+
+        const listed = yield* workflows.list({ status: "paused" });
+        assert.lengthOf(listed, 1);
+        assert.include(listed[0], { runId, status: "paused", resumesAt: null });
+        assert.include((yield* workflows.get(runId)).run, { status: "paused", resumesAt: null });
+        assert.isNull((yield* workflows.waitFor(runId, status("paused"))).resumesAt);
+
+        yield* workflows.resume(runId);
+        const pausedAgain = yield* workflows.waitFor(runId, (run) => run.pauses === 2);
+        assert.equal(pausedAgain.status, "paused");
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",
@@ -2333,6 +2373,37 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an unrepresentable workflow interval does not block a healthy schedule", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-01-01T00:00:00Z"));
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const swept = yield* Effect.exit(workflows.sweep);
+        assert.isTrue(
+          Exit.isSuccess(swept),
+          Exit.isFailure(swept) ? Cause.pretty(swept.cause) : "",
+        );
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        assert.deepStrictEqual(
+          new Set((yield* workflows.list()).map((run) => run.workflow)),
+          new Set(["healthy"]),
+        );
+      }),
+      (
+        [
+          ["oversized", every("20000000 weeks")],
+          ["healthy", every("1 minute")],
+        ] as const
+      ).map(([name, trigger]) =>
+        workflow(name, { version: 1, payload: Tick, triggers: [trigger] }, () => Effect.void),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a wait on a pull request ends when its checks have, and says how", () =>
   Effect.gen(function* () {
     const { boot, forge } = yield* harness();
@@ -2392,10 +2463,111 @@ it("hooks of different workflows never share an id", () => {
   assert.equal(Workflows.hookId("inbound", "push"), "wf-inbound.push");
 });
 
-it("every accepts bigint nanoseconds and names short ones in its error", () => {
+it("every accepts bigint nanoseconds and rejects short or infinite workflow intervals", () => {
   assert.deepStrictEqual(every(60_000_000_000n), every("1 minute"));
   assert.throws(() => every(1_000n), /^every\(1000n\) is shorter than the shortest, one minute\.$/);
+  assert.throws(() => every("Infinity"), /^every\("Infinity"\) needs a finite interval\.$/);
 });
+
+it("a workflow refuses two daily schedules that fire at the same times", () => {
+  const twice = /^workflow\("standup"\) lists the same schedule twice\. List it once\.$/;
+  const refused = (...triggers: ReadonlyArray<ReturnType<typeof daily>>) =>
+    assert.throws(() => checkTriggers("standup", triggers), twice);
+  refused(daily("9:00"), daily("09:00"));
+  refused(daily("09:00"), daily("09:00", { weekdays: [] }));
+  refused(daily("09:00"), daily("09:00", { weekdays: [6, 5, 4, 3, 2, 1, 0] }));
+  refused(daily("09:00", { weekdays: [3, 1, 1] }), daily("09:00", { weekdays: [1, 3] }));
+  checkTriggers("standup", [daily("09:00", { weekdays: [1] }), daily("09:00")]);
+});
+
+it.effect("a daily workflow summary lists weekdays only when restricted", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const definitions = [
+      ["empty", daily("09:00", { weekdays: [] })],
+      ["omitted", daily("09:00")],
+      ["restricted", daily("09:00", { weekdays: [1, 3] })],
+      ["repeated", daily("09:00", { weekdays: [3, 1, 1] })],
+      ["everyDay", daily("09:00", { weekdays: [6, 5, 4, 3, 2, 1, 0] })],
+    ] as const;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const snapshot = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const summaries = Object.fromEntries(
+          snapshot.workflows.map(({ name, triggers }) => [name, triggers]),
+        );
+        assert.deepStrictEqual(summaries, {
+          empty: ["daily at 09:00"],
+          omitted: ["daily at 09:00"],
+          restricted: ["daily at 09:00 on Mon, Wed"],
+          repeated: ["daily at 09:00 on Mon, Wed"],
+          everyDay: ["daily at 09:00"],
+        });
+      }),
+      definitions.map(([name, trigger]) =>
+        workflow(name, { version: 1, payload: Tick, triggers: [trigger] }, () => Effect.void),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("a workflow refuses two issue triggers whose labels differ only by repetition", () => {
+  assert.throws(
+    () =>
+      checkTriggers("triage", [
+        issues.opened({ project: "p", labels: ["bug"] }),
+        issues.opened({ project: "p", labels: ["bug", "bug"] }),
+      ]),
+    /^workflow\("triage"\) lists the same trigger twice\. List it once\.$/,
+  );
+  checkTriggers("triage", [
+    issues.opened({ project: "p", labels: ["bug"] }),
+    issues.opened({ project: "p", labels: ["bug", "ui"] }),
+  ]);
+});
+
+it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    const db = <A, E>(query: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
+      Effect.flatMap(SqlClient.SqlClient, query).pipe(Effect.provide(database));
+    const standup = (...written: Parameters<typeof daily>) =>
+      [
+        workflow(
+          "standup",
+          { version: 1, payload: Tick, triggers: [daily(...written)] },
+          () => Effect.void,
+        ),
+      ] as never;
+    const swept = Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep).pipe(
+      Effect.andThen(
+        db((sql) => sql<{ idempotency_key: string }>`SELECT idempotency_key FROM workflow_runs`),
+      ),
+      Effect.map((runs) => runs.map((run) => run.idempotency_key)),
+    );
+    const saved = db(
+      (sql) => sql<{ trigger_id: string; next_at: string }>`SELECT * FROM workflow_triggers`,
+    );
+    // Saved by a server from before ids stopped following the spelling.
+    assert.deepStrictEqual(yield* boot(swept, standup("09:00")), []);
+    const [first] = yield* saved;
+    yield* db((sql) => sql`UPDATE workflow_triggers SET trigger_id = 'standup/daily:9:00:all'`);
+    // Down until a minute past the time, which is within what a daily schedule catches up on.
+    yield* TestClock.setTime(Date.parse(first!.next_at) + 60_000);
+    const key = `trigger:standup/daily:9:00:all:${first!.next_at}`;
+    assert.deepStrictEqual(yield* boot(swept, standup("09:00")), [key]);
+    const [moved, ...others] = yield* saved;
+    assert.deepStrictEqual(others, []);
+    assert.equal(moved!.trigger_id, "standup/daily:9:00:all");
+    assert.isAbove(Date.parse(moved!.next_at), Date.parse(first!.next_at));
+    // A crash between the start and moving on left the time it had started: not started again.
+    yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${first!.next_at}`);
+    assert.deepStrictEqual(yield* boot(swept, standup(" 9:00", { weekdays: [] })), [key]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("the sweep deletes skipped runs past the number the settings keep", () =>
   Effect.gen(function* () {
@@ -2749,6 +2921,120 @@ it.effect("a step of a paused run waits for the resume, even when the engine rep
         yield* workflows.resume(runId);
         assert.equal((yield* workflows.waitFor(runId, status("completed"))).status, "completed");
         assert.equal((yield* Ref.get(counts)).take, 1);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("about keeps the waiting run when 500 newer skipped runs are about the same item", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const issue = {
+          projectId: "p1",
+          tracker: "github",
+          host: "github.com",
+          scope: "acme/app",
+          key: "412",
+          title: "Crash on save",
+          url: "https://github.com/acme/app/issues/412",
+        };
+        const target = yield* workflows.start(
+          "about",
+          { subjects: [issue] },
+          { idempotencyKey: "t" },
+        );
+        yield* workflows.waitFor(target.runId, status("waiting"));
+        // Skipped runs about the same issue, all newer than the waiting one.
+        yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+            INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key,
+              title, status, pauses, started_at, updated_at, ended_at, held, tags_json,
+              subject_kind, subject_key, subject_url, subject_json)
+            SELECT 'skip-' || i, workflow, version, engine_tag, 'skip-' || i, title, 'skipped',
+              0, '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z',
+              '2999-01-01T00:00:00.000Z', 0, tags_json,
+              subject_kind, subject_key, subject_url, subject_json
+            FROM n, workflow_runs WHERE run_id = ${target.runId}
+          `,
+        ).pipe(Effect.provide(database));
+        const about = yield* workflows.about({ subject: issue.url });
+        assert.include(
+          about.runs.map((run) => run.runId),
+          target.runId,
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a list by tag keeps the runs that did something apart from skipped ones", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("sorter", { tags: ["pr"] }, { idempotencyKey: "kept" });
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        // A trigger that skips most of what it brings: 500 newer skipped runs with the same tag.
+        yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+            INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key,
+              title, status, pauses, started_at, updated_at, ended_at, held, tags_json)
+            SELECT 'skip-' || i, workflow, version, engine_tag, 'skip-' || i, title, 'skipped',
+              0, '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z',
+              '2999-01-01T00:00:00.000Z', 0, tags_json
+            FROM n, workflow_runs WHERE run_id = ${run.runId}
+          `,
+        ).pipe(Effect.provide(database));
+        assert.include(
+          (yield* workflows.list({ tag: "pr" })).map((listed) => listed.runId),
+          run.runId,
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a list by tag shows a run once when it turns skipped between the two reads", () =>
+  Effect.gen(function* () {
+    const skipAfterRead = yield* Ref.make<string | undefined>(undefined);
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.gen(function* () {
+        const real = yield* WorkflowStore.make;
+        return WorkflowStore.WorkflowStore.of({
+          ...real,
+          runsWhere: (where) =>
+            Effect.tap(real.runsWhere(where), () =>
+              where.skippedTopLevel === false
+                ? Effect.flatMap(Ref.getAndSet(skipAfterRead, undefined), (runId) =>
+                    runId === undefined
+                      ? Effect.void
+                      : real.runEnded(runId, "skipped", "not applicable", null),
+                  )
+                : Effect.void,
+            ),
+        });
+      }),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("sorter", { tags: ["triage"] }, { idempotencyKey: "r" });
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* Ref.set(skipAfterRead, run.runId);
+        assert.deepStrictEqual(
+          (yield* workflows.list({ tag: "triage" })).map((listed) => [listed.runId, listed.status]),
+          [[run.runId, "skipped"]],
+        );
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

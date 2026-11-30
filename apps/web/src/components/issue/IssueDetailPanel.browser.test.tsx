@@ -1,8 +1,9 @@
 import type { IssueDetail } from "@t3tools/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 const url = "https://github.com/owner/repo/issues/7";
 const detail = vi.hoisted(() => ({
@@ -23,13 +24,13 @@ const detail = vi.hoisted(() => ({
   commentCount: 0,
   projectId: "project-1",
   projectTitle: "Project",
-  writable: false,
+  writable: true,
   capabilities: {
     create: false,
-    edit: false,
+    edit: true,
     comment: false,
-    labels: false,
-    assignees: false,
+    labels: true,
+    assignees: true,
     reactions: false,
     templates: false,
     linkedPullRequests: false,
@@ -39,9 +40,9 @@ const detail = vi.hoisted(() => ({
   viewerPermissions: {
     setState: false,
     comment: false,
-    edit: false,
-    labels: false,
-    assignees: false,
+    edit: true,
+    labels: true,
+    assignees: true,
   },
   states: [],
   viewer: null,
@@ -52,20 +53,68 @@ const detail = vi.hoisted(() => ({
   linkedPullRequests: [],
 })) as unknown as IssueDetail;
 
-const state = vi.hoisted(() => ({ openLink: vi.fn(async () => {}) }));
+const state = vi.hoisted(() => ({
+  openLink: vi.fn(async () => {}),
+  comment: vi.fn(async (_value: unknown) => ({ _tag: "Success" })),
+}));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const actual = await original();
+  const { issueEnvironment } = await import("~/state/issues");
+  return {
+    useAtomCommand: ((command, options) =>
+      command.label === issueEnvironment.comment.label
+        ? state.comment
+        : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
+  };
+});
 vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
+  const serviceDeskAtom = Atom.make(
+    AsyncResult.success({
+      ...detail,
+      tracker: "jira",
+      host: "example.atlassian.net",
+      scope: "SUP",
+      key: "SUP-12",
+      displayKey: "SUP-12",
+      url: "https://example.atlassian.net/browse/SUP-12",
+      capabilities: { ...detail.capabilities, comment: true },
+      viewerPermissions: { ...detail.viewerPermissions, comment: true },
+      commentAudiences: true,
+    }),
+  );
+  const candidatesAtom = Atom.make(
+    AsyncResult.success({
+      labels: [
+        { name: "bug", color: "d73a4a", description: null },
+        { name: "docs", color: "0075ca", description: null },
+      ],
+      assignees: [
+        { id: "1", login: "alice", name: null, avatarUrl: null },
+        { id: "2", login: "bob", name: null, avatarUrl: null },
+      ],
+      truncated: false,
+    }),
+  );
+  const allowed = Atom.make(true);
   return {
     ...actual,
-    issueEnvironment: { ...actual.issueEnvironment, detail: (() => detailAtom) as never },
+    issueEnvironment: {
+      ...actual.issueEnvironment,
+      detail: (({ input }: { input: { key: string } }) =>
+        input.key === "SUP-12" ? serviceDeskAtom : detailAtom) as never,
+      candidates: (() => candidatesAtom) as never,
+      comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
+    },
   };
 });
 
+import { RightPanelSheet } from "../RightPanelSheet";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -129,5 +178,78 @@ describe("IssueDetailPanel", () => {
     expect(click.defaultPrevented).toBe(true);
     expect(state.openLink).toHaveBeenCalledOnce();
     expect(state.openLink).toHaveBeenCalledWith(commentUrl, { event: expect.anything() });
+  });
+
+  it("Escape cancels the title edit without closing the right panel sheet", async () => {
+    setComments([]);
+    const onCloseSheet = vi.fn();
+    await using _screen = await render(
+      <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </RightPanelSheet>,
+    );
+    await act(() =>
+      (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
+    );
+    const input = page.getByRole("textbox", { name: "Issue title" });
+    await expect.element(input).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(input).not.toBeInTheDocument();
+    expect(onCloseSheet).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+    expect(onCloseSheet).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds a label when the search has surrounding spaces", async () => {
+    setComments([]);
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    await screen.getByRole("combobox", { name: "Change labels" }).click();
+    await userEvent.fill(page.getByRole("combobox", { name: "Search labels" }), " bug ");
+
+    await expect.element(page.getByRole("option", { name: "bug" })).toBeInTheDocument();
+    await expect.element(page.getByRole("option", { name: "docs" })).not.toBeInTheDocument();
+  });
+
+  it("finds an assignee when the search has surrounding spaces", async () => {
+    setComments([]);
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    await screen.getByRole("combobox", { name: "Change assignees" }).click();
+    await userEvent.fill(page.getByRole("combobox", { name: "Search people" }), " alice ");
+
+    await expect.element(page.getByRole("option", { name: "alice" })).toBeInTheDocument();
+    await expect.element(page.getByRole("option", { name: "bob" })).not.toBeInTheDocument();
+  });
+
+  it("goes back to an internal note after a reply to the customer is posted", async () => {
+    state.comment.mockClear();
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-12" }}
+      />,
+    );
+    const field = page.getByRole("textbox", { name: "Add a comment" });
+    const send = page.getByRole("button", { name: "Comment", exact: true });
+
+    await page.getByRole("button", { name: "Internal note" }).click();
+    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
+    await userEvent.fill(field, "We have shipped a fix.");
+    await send.click();
+    await expect.element(page.getByRole("button", { name: "Internal note" })).toBeInTheDocument();
+    await userEvent.fill(field, "Customer confirmed on a call.");
+    await send.click();
+    await vi.waitFor(() =>
+      expect(
+        state.comment.mock.calls.map(
+          ([value]) => (value as { input: { audience?: string } }).input.audience,
+        ),
+      ).toEqual(["public", "internal"]),
+    );
   });
 });
