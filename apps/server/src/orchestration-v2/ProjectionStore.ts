@@ -3905,11 +3905,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WITH compaction AS (
             SELECT run.ordinal, run.requested_at
             FROM orchestration_v2_projection_turn_items AS item
-              INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+              INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
             INNER JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
             WHERE item.thread_id = ${threadId}
               AND item.type = 'compaction' AND item.status = 'completed'
-              AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
               AND run.status <> 'rolled_back'
             ORDER BY item.ordinal DESC
             LIMIT 1
