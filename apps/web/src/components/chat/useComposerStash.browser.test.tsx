@@ -9,7 +9,6 @@ import {
   PROMPT_STASH_STORAGE_KEY,
   usePromptStashStore,
   writePromptStashStorageForTest,
-  withQueuedMoveLock,
 } from "../../promptStashStore";
 import {
   addPreparingComposerImages,
@@ -197,38 +196,38 @@ function pressStashShortcut() {
   );
 }
 
-it("moves an edited queued message to the stash and ends the edit", async () => {
-  const target = DraftId.make("stash-queued-edit");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  const promptRef = { current: "Queued follow-up, edited" };
-  const removeQueuedMessage = vi.fn().mockResolvedValue(true);
-  await using _screen = await render(
-    <Harness
-      input={queuedEditInput(target, promptRef, {
-        runId: "queued-run",
-        canMoveToStash: true,
-        removeQueuedMessage,
-      })}
-    />,
-  );
+it.each([true, false])(
+  "keeps an edited queued message in the stash only once it left the queue (removed: %s)",
+  async (removed) => {
+    const target = DraftId.make("stash-queued-edit");
+    using _draft = {
+      [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+    };
+    using _stash = {
+      [Symbol.dispose]: () => {
+        writePromptStashStorageForTest("");
+        removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+      },
+    };
+    const promptRef = { current: "Queued follow-up, edited" };
+    const removeQueuedMessage = vi.fn().mockResolvedValue(removed);
+    await using _screen = await render(
+      <Harness
+        input={queuedEditInput(target, promptRef, { canMoveToStash: true, removeQueuedMessage })}
+      />,
+    );
 
-  await act(pressStashShortcut);
+    await act(pressStashShortcut);
 
-  await vi.waitFor(() => {
-    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
-      "Queued follow-up, edited",
-    ]);
-  });
-  expect(removeQueuedMessage).toHaveBeenCalledTimes(1);
-});
+    await vi.waitFor(() => expect(removeQueuedMessage).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => {
+      expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual(
+        removed ? ["Queued follow-up, edited"] : [],
+      );
+    });
+    expect(promptRef.current).toBe(removed ? "" : "Queued follow-up, edited");
+  },
+);
 
 it("leaves an edited queued message alone when the stash cannot hold all of it", async () => {
   const target = DraftId.make("stash-queued-edit-attachments");
@@ -242,14 +241,10 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
     },
   };
   const promptRef = { current: "Queued follow-up with a screenshot" };
-  const removeQueuedMessage = vi.fn().mockResolvedValue(true);
+  const removeQueuedMessage = vi.fn();
   await using _screen = await render(
     <Harness
-      input={queuedEditInput(target, promptRef, {
-        runId: "queued-run",
-        canMoveToStash: false,
-        removeQueuedMessage,
-      })}
+      input={queuedEditInput(target, promptRef, { canMoveToStash: false, removeQueuedMessage })}
     />,
   );
 
@@ -286,27 +281,4 @@ it("restores a stashed code fragment with its first-line indentation", async () 
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   expect(promptRef.current).toBe(original);
-});
-
-it("claims a queued run once and lets recovery wait for the claim", async () => {
-  const move = { threadKey: "stash-thread", runId: "same-run", pending: true };
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const first = withQueuedMoveLock(
-    move,
-    async () => {
-      entered.resolve();
-      await release.promise;
-    },
-    true,
-  );
-  await entered.promise;
-  const competitor = vi.fn();
-  await withQueuedMoveLock({ ...move }, competitor, true);
-  expect(competitor).not.toHaveBeenCalled();
-  const recover = vi.fn();
-  const recovering = withQueuedMoveLock(move, recover);
-  release.resolve();
-  await Promise.all([first, recovering]);
-  expect(recover).toHaveBeenCalledTimes(1);
 });

@@ -363,31 +363,6 @@ describe("promptStashStore", () => {
   );
 });
 
-it("replaces an abandoned move under the same queue claim", async () => {
-  vi.stubGlobal("localStorage", createMemoryStorage());
-  vi.resetModules();
-  try {
-    const { usePromptStashStore: firstTab } = await import("./promptStashStore");
-    firstTab.getState().stashEntry({
-      ...makeEntry({ id: "queued-edit" }),
-      queuedMove: { threadKey: "local-thread", runId: "queued-run", pending: true },
-    });
-    vi.resetModules();
-    const { usePromptStashStore: secondTab } = await import("./promptStashStore");
-    secondTab.getState().stashEntry({
-      ...makeEntry({ id: "other-edit" }),
-      queuedMove: { threadKey: "local-thread", runId: "queued-run", pending: true },
-    });
-    expect(secondTab.getState().takeEntry("queued-edit").entry).toBeNull();
-    expect(secondTab.getState().settleQueuedMove("queued-edit").written).toBe(false);
-    expect(secondTab.getState().settleQueuedMove("other-edit").written).toBe(true);
-    expect(firstTab.getState().takeEntry("other-edit").entry?.prompt).toBe("prompt other-edit");
-  } finally {
-    vi.unstubAllGlobals();
-    vi.resetModules();
-  }
-});
-
 describe("prompt stash context records", () => {
   it("restores the records behind a persisted prompt's chips", () => {
     const records = [

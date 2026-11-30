@@ -1,6 +1,5 @@
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ComposerContextRecord,
@@ -27,7 +26,6 @@ import {
   type PromptStashEntry,
   partitionStashAttachments,
   usePromptStashStore,
-  withQueuedMoveLock,
 } from "../../promptStashStore";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
@@ -108,11 +106,10 @@ export function useComposerStash(input: {
   readonly expandMobileComposer: () => void;
   /** Set while the composer edits a queued message: stashing moves that message to the stash. */
   readonly editingQueuedMessage?: {
-    readonly runId: string;
     /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
-    /** Removes the queued message and closes the edit on success. */
-    readonly removeQueuedMessage: (entryId: string) => Promise<boolean>;
+    /** Removes the queued message once its text is stashed; false keeps the edit open. */
+    readonly removeQueuedMessage: () => Promise<boolean>;
   } | null;
 }) {
   const {
@@ -195,7 +192,6 @@ export function useComposerStash(input: {
   });
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
-    if (menuEntry.queuedMove?.pending) return;
     const filesToVerify = menuEntry.files ?? [];
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({
@@ -490,16 +486,6 @@ export function useComposerStash(input: {
   const restoreStashEntryStable = useStableCallback(restoreStashEntry);
 
   const deleteStashEntry = (entry: PromptStashEntry) => {
-    if (entry.queuedMove?.pending) {
-      void withQueuedMoveLock(
-        entry.queuedMove,
-        () => {
-          usePromptStashStore.getState().settleQueuedMove(entry.id, "discard");
-        },
-        true,
-      );
-      return;
-    }
     const { entry: removed, durable } = takeStashEntry(entry.id);
     if (!stashQueue.some((candidate) => candidate.id !== entry.id)) {
       setIsStashMenuOpen(false);
@@ -563,9 +549,7 @@ export function useComposerStash(input: {
       ),
     ];
     if (prompt.length === 0 && images.length === 0 && files.length === 0) {
-      const entries = usePromptStashStore
-        .getState()
-        .entries.filter((entry) => !entry.queuedMove?.pending);
+      const entries = usePromptStashStore.getState().entries;
       const entry = entries.length === 1 ? entries[0] : undefined;
       if (entry && !entry.pendingImageCount) {
         await restoreStashEntry(entry);
@@ -624,11 +608,6 @@ export function useComposerStash(input: {
     const stashTarget = composerDraftTarget;
     const movedQueuedMessage = editingQueuedMessage ?? null;
     const entryId = randomUUID();
-    const queuedMove = movedQueuedMessage && {
-      pending: true,
-      threadKey: scopedThreadKey(routeThreadRef),
-      runId: movedQueuedMessage.runId,
-    };
     const stashAndEncode = async () => {
       // Ordering matters in both directions: writing before clearing means a
       // crash or closed tab mid-encode still leaves the prompt recoverable,
@@ -642,7 +621,6 @@ export function useComposerStash(input: {
         ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
         droppedImageNames: [],
         unreadableImageNames: [],
-        ...(queuedMove ? { queuedMove } : {}),
         pendingImageCount: images.length,
         ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
       });
@@ -688,37 +666,32 @@ export function useComposerStash(input: {
         });
       }
 
-      const removed = movedQueuedMessage
-        ? await movedQueuedMessage.removeQueuedMessage(entryId)
-        : false;
-      if (
-        movedQueuedMessage &&
-        !removed &&
-        !usePromptStashStore.getState().entries.some(({ id }) => id === entryId)
-      )
+      // The stash now holds the edited text; leaving the message queued would still send it.
+      if (movedQueuedMessage && !(await movedQueuedMessage.removeQueuedMessage())) {
+        takeStashEntry(entryId);
         return;
-      if (!movedQueuedMessage) {
-        promptRef.current = "";
-        clearComposerDraftPromptAndImages(stashTarget);
-        clearComposerDraftTerminalContexts(stashTarget);
-        setComposerDraftThreadContexts(stashTarget, []);
-        setComposerDraftEnvironmentContexts(stashTarget, []);
-        setComposerDraftReplyTo(stashTarget, null);
-        for (const comment of composerReviewComments) {
-          removeComposerDraftReviewComment(stashTarget, comment.id);
-        }
-        for (const annotation of composerPreviewAnnotations) {
-          releaseAttachmentUpload(annotation.id);
-          removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
-        }
-        setComposerDraftPrompt(stashTarget, "");
-        for (const image of images) {
-          releaseAttachmentUpload(image.id);
-        }
-        setComposerCursor(0);
-        setComposerTrigger(null);
       }
-      if (!movedQueuedMessage || removed) pulseStashBadge();
+
+      promptRef.current = "";
+      clearComposerDraftPromptAndImages(stashTarget);
+      clearComposerDraftTerminalContexts(stashTarget);
+      setComposerDraftThreadContexts(stashTarget, []);
+      setComposerDraftEnvironmentContexts(stashTarget, []);
+      setComposerDraftReplyTo(stashTarget, null);
+      for (const comment of composerReviewComments) {
+        removeComposerDraftReviewComment(stashTarget, comment.id);
+      }
+      for (const annotation of composerPreviewAnnotations) {
+        releaseAttachmentUpload(annotation.id);
+        removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
+      }
+      setComposerDraftPrompt(stashTarget, "");
+      for (const image of images) {
+        releaseAttachmentUpload(image.id);
+      }
+      setComposerCursor(0);
+      setComposerTrigger(null);
+      pulseStashBadge();
 
       // Images are re-encoded for the stash rather than stored verbatim: the
       // composer allows up to 10MB per image, but localStorage gives the whole
@@ -765,7 +738,7 @@ export function useComposerStash(input: {
             data: { hideCopyButton: true },
           });
         }
-      } else if (kept.length > 0 && (!movedQueuedMessage || removed)) {
+      } else if (kept.length > 0) {
         toastManager.add({
           type: "warning",
           title: m(msg("Stashed images did not attach")),
@@ -779,10 +752,7 @@ export function useComposerStash(input: {
         });
       }
     };
-    const stash = queuedMove
-      ? withQueuedMoveLock(queuedMove, stashAndEncode, true)
-      : stashAndEncode();
-    await stash.finally(() => stashInFlightRef.current.delete(snapshotKey));
+    await stashAndEncode().finally(() => stashInFlightRef.current.delete(snapshotKey));
   };
   const stashCurrentPromptStable = useStableCallback(stashCurrentPrompt);
 
