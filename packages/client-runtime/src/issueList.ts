@@ -18,12 +18,21 @@ export interface EnvironmentIssueEntry extends IssueListEntry {
   readonly environmentId: EnvironmentId;
 }
 
+interface HeldIssueSlice {
+  readonly target: number;
+  readonly rows: ReadonlyArray<{ readonly entry: IssueListEntry; readonly depth: number }>;
+}
+
 /** Rows from every environment that answered, with any continuation pages laid over them. */
 export interface HeldIssuePage {
   /** Which listing (its filters) the pages belong to; another listing starts over. */
   readonly list: string;
   readonly answer: IssueListResult;
   readonly entries: ReadonlyArray<IssueListEntry>;
+  readonly readEntries: ReadonlyArray<IssueListEntry>;
+  readonly entryDepth: ReadonlyMap<string, number>;
+  /** Rows from older slices, removed as their scope is read to the previous depth. */
+  readonly fallback: ReadonlyMap<string, HeldIssueSlice>;
   readonly errors: ReadonlyArray<IssueListProjectError>;
   /** What continuations reported, each beside the cursors it was asked to carry on. */
   readonly moreErrors: ReadonlyArray<{
@@ -52,6 +61,9 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
     list,
     answer,
     entries: answer.entries,
+    readEntries: answer.entries,
+    entryDepth: new Map(),
+    fallback: new Map(),
     errors: answer.errors,
     moreErrors: [],
     nextCursors: answer.nextCursors,
@@ -82,7 +94,9 @@ export function holdIssuePages(
         ? freshIssuePage(answer, list)
         : previous.answer === answer
           ? previous
-          : Object.keys(previous.depth).length > 0
+          : Object.keys(previous.depth).length > 0 ||
+              previous.fallback.size > 0 ||
+              (answer.errors.length > 0 && previous.entries.length > 0)
             ? { ...previous, rereading: answer }
             : freshIssuePage(answer, list),
     );
@@ -90,54 +104,103 @@ export function holdIssuePages(
   return next;
 }
 
-/** Reads the pages "Load more" had reached again under the newer first page, so they show what changed. */
-export async function rereadIssuePage(
-  page: HeldIssuePage & { readonly rereading: IssueListResult },
-  load: (cursors: IssueListCursors) => Promise<IssueListResult | { readonly failure: string }>,
+function entryCursorKey(entry: IssueListEntry): string {
+  return entry.cursorKey ?? `${entry.host.toLowerCase()} ${entry.scope.toLowerCase()}`;
+}
+
+function entriesWithFallback(page: HeldIssuePage): HeldIssuePage {
+  if (page.fallback.size === 0) return { ...page, entries: page.readEntries };
+  const readKeys = new Set(page.readEntries.map(issueEntryKey));
+  const retained = [...page.fallback.values()].flatMap(({ rows }) =>
+    rows.flatMap(({ entry }) => (readKeys.has(issueEntryKey(entry)) ? [] : [entry])),
+  );
+  return { ...page, entries: mergeIssueListPage(page.readEntries, retained) };
+}
+
+type ReadIssuePage = (
+  cursors: IssueListCursors,
+) => Promise<IssueListResult | { readonly failure: string }>;
+
+function failedIssueCursors(
+  result: IssueListResult | { readonly failure: string },
+  asked: IssueListCursors,
+): ReadonlySet<string> {
+  if ("failure" in result) return new Set(Object.keys(asked));
+  const exact = new Set(result.errors.flatMap((error) => error.cursorKey ?? []));
+  const legacy = result.errors.some((error) => error.cursorKey === undefined);
+  return new Set(
+    Object.keys(asked).filter(
+      (key) => exact.has(key) || (legacy && result.nextCursors[key] === asked[key]),
+    ),
+  );
+}
+
+/** Reads one more page, or finishes replacing the held pages of a failed refresh. */
+export async function loadIssuePage(
+  page: HeldIssuePage,
+  asked: IssueListCursors,
+  load: ReadIssuePage,
 ): Promise<HeldIssuePage> {
-  let next = freshIssuePage(page.rereading, page.list);
-  const failedDepth: Record<string, number> = {};
-  for (;;) {
-    const asked = Object.fromEntries(
+  let next = page;
+  while (Object.keys(asked).length > 0) {
+    const result = await load(asked);
+    const failed = failedIssueCursors(result, asked);
+    next = continueIssuePage(next, result, asked);
+    asked = Object.fromEntries(
       Object.entries(next.nextCursors).filter(
-        ([key]) => !(key in failedDepth) && (next.depth[key] ?? 0) < (page.depth[key] ?? 0),
+        ([key]) => key in asked && !failed.has(key) && next.fallback.has(key),
       ),
     );
-    if (Object.keys(asked).length === 0) break;
-    const result = await load(asked);
-    const moreErrors = next.moreErrors;
-    next = continueIssuePage(next, result, asked);
-    if ("failure" in result) {
-      for (const key of Object.keys(asked)) failedDepth[key] = page.depth[key]!;
-      break;
-    }
-    if (result.errors.length > 0) {
-      // A failed scope returns its input cursor. Other scopes can still advance.
-      const failed = Object.keys(asked).filter((key) => result.nextCursors[key] === asked[key]);
-      for (const key of failed) failedDepth[key] = page.depth[key]!;
-      next = {
-        ...next,
-        moreErrors: [...moreErrors, { asked: failed, errors: result.errors }],
-      };
-    }
   }
-  if (next.moreFailure === null && next.moreErrors.length === 0) return next;
+  return next;
+}
 
-  const refreshedKeys = new Set([...page.answer.entries, ...next.entries].map(issueEntryKey));
-  const failedProjects = new Set(
-    next.moreErrors.flatMap(({ errors }) => errors.map((e) => e.projectId)),
+/** Reads the pages "Load more" had reached again under the newer first page. */
+export async function rereadIssuePage(
+  page: HeldIssuePage & { readonly rereading: IssueListResult },
+  load: ReadIssuePage,
+): Promise<HeldIssuePage> {
+  const next = freshIssuePage(page.rereading, page.list);
+  const answered = new Set(next.entries.map(entryCursorKey));
+  const failedScopes = new Set(next.errors.flatMap((error) => error.cursorKey ?? []));
+  const legacyFailures = new Set(
+    next.errors.filter((error) => error.cursorKey === undefined).map((error) => error.projectId),
   );
-  const retained = page.entries.filter(
-    (entry) =>
-      !refreshedKeys.has(issueEntryKey(entry)) &&
-      (next.moreFailure !== null || failedProjects.has(entry.projectId)),
+  const fallback = new Map<
+    string,
+    { target: number; rows: Array<HeldIssueSlice["rows"][number]> }
+  >();
+  for (const key of new Set([...Object.keys(next.nextCursors), ...failedScopes])) {
+    const target = page.fallback.get(key)?.target ?? page.depth[key] ?? 0;
+    if (target > 0) fallback.set(key, { target, rows: [] });
+  }
+  const oldDepth = new Map<string, number>();
+  for (const { rows } of page.fallback.values()) {
+    for (const { entry, depth } of rows) oldDepth.set(issueEntryKey(entry), depth);
+  }
+  for (const entry of page.readEntries) {
+    const key = issueEntryKey(entry);
+    oldDepth.set(key, page.entryDepth.get(key) ?? 0);
+  }
+  for (const entry of page.entries) {
+    const key = entryCursorKey(entry);
+    const failedFirstPage =
+      failedScopes.has(key) ||
+      (!(key in next.nextCursors) && !answered.has(key) && legacyFailures.has(entry.projectId));
+    const scope =
+      fallback.get(key) ??
+      (failedFirstPage
+        ? { target: page.fallback.get(key)?.target ?? page.depth[key] ?? 0, rows: [] }
+        : undefined);
+    if (!scope) continue;
+    scope.rows.push({ entry, depth: oldDepth.get(issueEntryKey(entry)) ?? 0 });
+    fallback.set(key, scope);
+  }
+  return loadIssuePage(
+    entriesWithFallback({ ...next, fallback }),
+    Object.fromEntries(Object.entries(next.nextCursors).filter(([key]) => fallback.has(key))),
+    load,
   );
-  return {
-    ...next,
-    entries: mergeIssueListPage(next.entries, retained),
-    depth: { ...next.depth, ...failedDepth },
-    moreFailed: true,
-  };
 }
 
 /**
@@ -192,30 +255,57 @@ export function continueIssuePage(
     const moreFailures = { ...page.moreFailures, ...failed };
     return { ...page, moreFailure: next.failure, moreFailures, moreFailed: true };
   }
-  const moreErrors = page.moreErrors.filter((more) => !more.asked.some((key) => key in asked));
-  if (next.errors.length > 0) moreErrors.push({ asked: Object.keys(asked), errors: next.errors });
-  return {
-    list: page.list,
-    answer: page.answer,
-    entries: mergeIssueListPage(page.entries, next.entries),
+  const failed = failedIssueCursors(next, asked);
+  const moreErrors = page.moreErrors
+    .map((more) => ({ ...more, asked: more.asked.filter((key) => !(key in asked)) }))
+    .filter((more) => more.asked.length > 0);
+  for (const error of next.errors) {
+    const keys = error.cursorKey === undefined ? [...failed] : [error.cursorKey];
+    const retryKeys = keys.filter((key) => key in asked);
+    moreErrors.push({
+      asked: retryKeys.length > 0 ? retryKeys : Object.keys(asked),
+      errors: [error],
+    });
+  }
+  const moreFailures = Object.fromEntries(
+    Object.entries(page.moreFailures).filter(([key]) => !(key in asked)),
+  );
+  const depth = { ...page.depth };
+  const fallback = new Map(page.fallback);
+  for (const key of Object.keys(asked)) {
+    if (failed.has(key)) continue;
+    depth[key] = (depth[key] ?? 0) + 1;
+    const held = fallback.get(key);
+    if (!held) continue;
+    if (depth[key] >= held.target || !(key in next.nextCursors)) {
+      fallback.delete(key);
+    } else {
+      fallback.set(key, {
+        ...held,
+        rows: held.rows.filter((row) => row.depth > depth[key]),
+      });
+    }
+  }
+  const entryDepth = new Map(page.entryDepth);
+  for (const entry of next.entries) {
+    entryDepth.set(issueEntryKey(entry), depth[entryCursorKey(entry)] ?? 0);
+  }
+  return entriesWithFallback({
+    ...page,
+    readEntries: mergeIssueListPage(page.readEntries, next.entries),
+    entryDepth,
+    fallback,
     errors: [...page.answer.errors, ...moreErrors.flatMap((more) => more.errors)],
     moreErrors,
     nextCursors: {
       ...Object.fromEntries(Object.entries(page.nextCursors).filter(([key]) => !(key in asked))),
       ...next.nextCursors,
     },
-    moreFailure: null,
-    moreFailures: Object.fromEntries(
-      Object.entries(page.moreFailures).filter(([key]) => !(key in asked)),
-    ),
-    // A scope that failed keeps its cursor, so the page failed even though the request answered.
-    moreFailed: next.errors.length > 0,
-    depth: {
-      ...page.depth,
-      ...Object.fromEntries(Object.keys(asked).map((key) => [key, (page.depth[key] ?? 0) + 1])),
-    },
-    rereading: page.rereading,
-  };
+    moreFailure: Object.values(moreFailures)[0] ?? null,
+    moreFailures,
+    moreFailed: moreErrors.length > 0 || Object.keys(moreFailures).length > 0,
+    depth,
+  });
 }
 
 /** Newest first by the date the trackers were asked to sort on, so merged rows keep that order. */
@@ -276,7 +366,11 @@ export function groupIssues(
       const host = kind
         ? sourceControlClients.changeRequestHost(project?.repositoryIdentity, kind)
         : null;
+      const failedHost = error.cursorKey?.split(" ", 1)[0];
       const group =
+        (failedHost
+          ? [...byTracker.values()].find(({ tracker }) => tracker.host === failedHost)
+          : undefined) ??
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
       group?.errors.push({ ...error, environmentId });

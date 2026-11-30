@@ -1,9 +1,9 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
-  continueIssuePage,
   groupIssues,
   holdIssuePages,
+  loadIssuePage,
   issueFilterScopes,
   issueOrder,
   createIssuePageRereader,
@@ -198,13 +198,19 @@ export function IssuesScreen(
         async ([environmentId, page]) =>
           [
             environmentId,
-            continueIssuePage(page, await readPage(environmentId, page.nextCursors)),
+            await loadIssuePage(page, page.nextCursors, (asked) => readPage(environmentId, asked)),
           ] as const,
       ),
     );
     loading.current = false;
     setLoadingMore(false);
-    setPages(new Map([...held, ...loaded]));
+    setPages((current) => {
+      const next = new Map(current);
+      for (const [environmentId, page] of loaded) {
+        if (current.get(environmentId) === pages.get(environmentId)) next.set(environmentId, page);
+      }
+      return next;
+    });
   };
 
   const groups = groupIssues(held, query, projects, sort);

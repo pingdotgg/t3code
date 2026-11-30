@@ -133,6 +133,8 @@ export type IssueSummary = typeof IssueSummary.Type;
 
 export const IssueListEntry = Schema.Struct({
   ...IssueSummary.fields,
+  /** Identifies the listing scope, including the account on hosts with multiple accounts. */
+  cursorKey: Schema.optional(TrimmedNonEmptyString),
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
 });
@@ -346,6 +348,8 @@ export const IssueTrackerSummary = Schema.Struct({
 export type IssueTrackerSummary = typeof IssueTrackerSummary.Type;
 
 export const IssueListProjectError = Schema.Struct({
+  /** The failed scope, even when a first-page failure has no continuation cursor. */
+  cursorKey: Schema.optional(TrimmedNonEmptyString),
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   message: TrimmedNonEmptyString,

@@ -557,6 +557,7 @@ const make = Effect.gen(function* () {
               (other) => other.project.id === project.project.id && other.scope !== project.scope,
             );
             errors.push({
+              cursorKey: key,
               projectId: project.project.id,
               projectTitle: forked
                 ? `${project.project.title} (${project.scope})`
@@ -569,6 +570,7 @@ const make = Effect.gen(function* () {
           for (const item of page.success.items) {
             entries.push({
               ...item,
+              cursorKey: key,
               tracker: project.tracker,
               host: project.host,
               scope: project.scope,

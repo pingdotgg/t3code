@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  continueIssuePage,
   groupIssues,
   holdIssuePages,
+  loadIssuePage,
   issueCursorsForHost,
   issueMoreFailureForHost,
   issueFilterScopes,
@@ -274,10 +274,12 @@ export function IssuesPage() {
     if (!page || page.rereading || Object.keys(cursors).length === 0 || loadingMore !== null)
       return;
     setLoadingMore(`${environmentId} ${host}`);
-    const result = await readPage(environmentId, cursors);
+    const next = await loadIssuePage(page, cursors, (asked) => readPage(environmentId, asked));
     setLoadingMore(null);
     setPages((current) =>
-      new Map(current).set(environmentId, continueIssuePage(page, result, cursors)),
+      current.get(environmentId) === pages.get(environmentId)
+        ? new Map(current).set(environmentId, next)
+        : current,
     );
   };
 
