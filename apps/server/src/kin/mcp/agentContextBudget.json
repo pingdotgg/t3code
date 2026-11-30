@@ -7,13 +7,13 @@
   },
   "kinSharedInstructionsHash": "3d1a882d0a792ff86e93240857bff3f69253677890246643d0dbe57d886c083a",
   "kinLeadToolListJsonBytes": {
-    "engineering": 146583,
-    "engineeringBesideFinanceAndSales": 126631,
-    "finance": 125761,
-    "shared": 71968,
-    "social": 128490,
-    "socialBesideFinanceAndSales": 108538,
-    "support": 125761
+    "engineering": 146195,
+    "engineeringBesideFinanceAndSales": 126257,
+    "finance": 125373,
+    "shared": 71954,
+    "social": 128102,
+    "socialBesideFinanceAndSales": 108164,
+    "support": 125373
   },
   "kinLeadOwnerNativeTools": ["Bash", "Read", "Edit", "Write", "WebSearch"],
   "kinLeadAlwaysLoadedToolBytes": 28323,
@@ -291,7 +291,7 @@
       "schema": 280
     },
     "money_propose": {
-      "desc": 1127,
+      "desc": 753,
       "schema": 292
     },
     "money_query": {
