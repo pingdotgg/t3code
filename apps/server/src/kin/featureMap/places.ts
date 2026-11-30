@@ -2062,7 +2062,7 @@ export const KIN_PLACES = [
     ],
     "phone": [
       "SettingsKin",
-      "section:Your check-ins",
+      "section:Briefs",
       "KinCheckInForm"
     ],
     "roles": {
@@ -2071,7 +2071,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Settings is a modal, so on web the form opens as a dialog over it; on the phone, a sheet. On the phone the weekly brief sits in Your check-ins after the person's own briefs; its sheet is time, days, on or off and Run now. Adding one, its words and Remove are on the computer. This includes the afternoon check-in. A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning check-in is the brief; one in quiet hours (22:00 to 07:00 unless set) waits for their end.",
+    "note": "Settings is a modal, so on web the form opens as a dialog over it; on the phone, a sheet. On the phone the weekly brief sits in Briefs after the person's own briefs; its sheet is time, days, on or off and Run now. Adding one, its words and Remove are on the computer. This includes the afternoon check-in. A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning check-in is the brief; one in quiet hours (22:00 to 07:00 unless set) waits for their end.",
     "form": true
   },
   {
@@ -2079,12 +2079,12 @@ export const KIN_PLACES = [
     "name": "Your briefs, when the morning brief, afternoon check-in and evening summary come",
     "web": [
       "settings",
-      "section:Your check-ins",
+      "section:Briefs",
       "dialog:Morning brief"
     ],
     "phone": [
       "SettingsKin",
-      "section:Your check-ins",
+      "section:Briefs",
       "KinBriefForm"
     ],
     "roles": {

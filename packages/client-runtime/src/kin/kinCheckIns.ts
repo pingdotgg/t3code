@@ -124,9 +124,8 @@ export function kinCheckInProblem(draft: KinCheckInDraft): string | null {
 
 /** A person's own briefs, under You in Settings: the seeded check-ins they receive. */
 export const KIN_BRIEFS = {
-  // One name with Settings' Check-ins: these are the check-ins Kin sends this person.
-  title: "Your check-ins",
-  detail: "When Kin checks in with you.",
+  title: "Briefs",
+  detail: "When Kin sends you the day's briefs.",
   /** A brief that can't be turned off, where the others have their switch. */
   alwaysOn: "Always on",
   titles: {
