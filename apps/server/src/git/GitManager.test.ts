@@ -5920,7 +5920,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ).toEqual([true]);
       expect(newActions).toEqual([]);
 
-      // A host failure after the push says the branch was pushed, and a retry that it already was.
+      // A host failure after the push says the branch was pushed, and a retry that none was needed.
       NodeFS.writeFileSync(NodePath.join(repoDir, "limited.txt"), "limited\n");
       yield* runGit(repoDir, ["add", "limited.txt"]);
       yield* runGit(repoDir, ["commit", "-m", "Rate limited"]);
@@ -5953,7 +5953,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
       expect((yield* createLimited).message).toContain(
-        "feature/unpushed was already pushed, but could not open the pull request: GitHub API rate limit exceeded.",
+        "feature/unpushed needed no push, but could not open the pull request: GitHub API rate limit exceeded.",
       );
     }),
   );

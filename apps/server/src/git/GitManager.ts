@@ -3186,7 +3186,7 @@ export const make = Effect.gen(function* () {
             new GitManagerError({
               operation: "createPullRequest",
               cwd,
-              detail: `${pushState}, but could not open the pull request: ${"detail" in cause ? cause.detail : cause.message}`,
+              detail: `${pushState}, but could not open the pull request: ${"detail" in cause ? cause.detail : "the host request failed."}`,
               cause,
             }),
         ),
@@ -3245,7 +3245,9 @@ export const make = Effect.gen(function* () {
           input.cwd,
           push?.status === "pushed"
             ? `Pushed ${status.branch}${push.upstreamBranch ? ` to ${push.upstreamBranch}` : ""}`
-            : `${status.branch} was already pushed`,
+            : push === null
+              ? `${status.branch} needed no push`
+              : `${status.branch} was already pushed`,
         ),
       );
     }).pipe(
