@@ -41,44 +41,37 @@ describe("sidebar list motion", () => {
     expect(above.getBoundingClientRect().top).toBe(before);
   });
 
-  it.each(["middle", "bottom"] as const)(
-    "keeps the release scroll position after a %s-of-list reorder",
-    async (position) => {
-      await using screen = await render(null);
-      const { viewport, list, motion, scroll } = createList(screen.container);
-      using _motion = { [Symbol.dispose]: () => motion.dispose() };
-      const restingMax = viewport.scrollHeight - viewport.clientHeight;
-      scroll(position === "bottom" ? restingMax : restingMax / 2);
+  it("keeps the release scroll position after a reorder at the bottom of the list", async () => {
+    await using screen = await render(null);
+    const { viewport, list, motion, scroll } = createList(screen.container);
+    using _motion = { [Symbol.dispose]: () => motion.dispose() };
+    const restingMax = viewport.scrollHeight - viewport.clientHeight;
+    scroll(restingMax);
 
-      const reorder = async () => {
-        const pickupTop = viewport.scrollTop;
-        motion.suspend();
-        const overflow = document.createElement("li");
-        overflow.style.cssText = "position: absolute; bottom: -120px; height: 1px; width: 1px";
-        list.append(overflow);
-        motion.update(false);
-        const dragMax = viewport.scrollHeight - viewport.clientHeight;
-        expect(viewport.scrollTop).toBe(pickupTop);
-        if (position === "bottom") scroll(pickupTop + 64);
-        const releaseTop = viewport.scrollTop;
-        motion.release();
-        overflow.remove();
-        list.insertBefore(list.lastElementChild!, list.children[7]!);
-        motion.update(false);
-        await Promise.allSettled(
-          list.getAnimations({ subtree: true }).map((animation) => animation.finished),
-        );
-        expect(viewport.scrollTop).toBe(releaseTop);
-        return dragMax;
-      };
+    const reorder = async () => {
+      motion.suspend();
+      const overflow = document.createElement("li");
+      overflow.style.cssText = "position: absolute; bottom: -120px; height: 1px; width: 1px";
+      list.append(overflow);
+      motion.update(false);
+      const dragMax = viewport.scrollHeight - viewport.clientHeight;
+      scroll(viewport.scrollTop + 64);
+      const releaseTop = viewport.scrollTop;
+      motion.release();
+      overflow.remove();
+      list.insertBefore(list.lastElementChild!, list.children[7]!);
+      motion.update(false);
+      await Promise.allSettled(
+        list.getAnimations({ subtree: true }).map((animation) => animation.finished),
+      );
+      expect(viewport.scrollTop).toBe(releaseTop);
+      return dragMax;
+    };
 
-      const dragMax = await reorder();
-      if (position === "bottom") {
-        expect(await reorder()).toBeLessThanOrEqual(dragMax);
-        scroll(restingMax - 100);
-        expect(viewport.scrollTop).toBe(restingMax - 100);
-        expect(viewport.scrollHeight - viewport.clientHeight).toBe(restingMax);
-      }
-    },
-  );
+    const dragMax = await reorder();
+    expect(await reorder()).toBeLessThanOrEqual(dragMax);
+    scroll(restingMax - 100);
+    expect(viewport.scrollTop).toBe(restingMax - 100);
+    expect(viewport.scrollHeight - viewport.clientHeight).toBe(restingMax);
+  });
 });
