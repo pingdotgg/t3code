@@ -836,6 +836,8 @@ export const titleFromMessage = (message: string) => {
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
   let end = TITLE_MAX_CHARS - 1;
+  // Never cut a combining mark off its letter.
+  while (end > 0 && /\p{M}/u.test(firstLine.charAt(end))) end -= 1;
   const previous = firstLine.charCodeAt(end - 1);
   const next = firstLine.charCodeAt(end);
   if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {

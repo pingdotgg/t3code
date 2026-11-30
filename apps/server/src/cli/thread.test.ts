@@ -805,6 +805,13 @@ it("titles from a long first line without splitting an emoji", () => {
   assert.strictEqual(title, `${"a".repeat(78)}…`);
 });
 
+it("titles from a long first line without cutting a combining mark off its letter", () => {
+  const title = titleFromMessage(`${"a".repeat(78)}कि and the rest of a long first line`);
+  assert.strictEqual(title, `${"a".repeat(78)}…`);
+  const decomposed = titleFromMessage(`${"a".repeat(78)}e\u0301 and the rest of a long first line`);
+  assert.strictEqual(decomposed, `${"a".repeat(78)}…`);
+});
+
 const git = Effect.fn("test.git")(function* (cwd: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const exitCode = yield* spawner.exitCode(ChildProcess.make("git", args, { cwd }));

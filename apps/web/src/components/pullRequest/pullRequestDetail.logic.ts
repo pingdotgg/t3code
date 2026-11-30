@@ -735,6 +735,8 @@ function markdownExcerpt(body: string): string | null {
   const words: string[] = [];
   const visit = (node: Nodes) => {
     if (node.type === "text") words.push(node.value);
+    if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
+      words.push(" ");
     if (node.type === "element" && node.tagName === "pre") return;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (
@@ -755,7 +757,7 @@ function markdownExcerpt(body: string): string | null {
     if ("children" in node) for (const child of node.children) visit(child);
   };
   visit(markdownTree(body, { skipHtml: true }));
-  const text = words.join(" ").replace(/\s+/gu, " ").trim();
+  const text = words.join("").replace(/\s+/gu, " ").trim();
   if (text === "") return null;
   if (text.length <= LINK_EXCERPT_LENGTH) return text;
   let end = LINK_EXCERPT_LENGTH - 1;
