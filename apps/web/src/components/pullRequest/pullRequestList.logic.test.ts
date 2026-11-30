@@ -234,6 +234,7 @@ describe("ranking what a search found", () => {
     ["welcome wizard", "Add the welcome wizard"],
     ["24", "Upgrade Node to 24"],
     ["cafe\u0301", "Fix caf\u00e9"],
+    ["έλεγχοσ", "Έλεγχος σύνδεσης"],
   ])(
     "puts the pull request whose title says %j above one that merely mentions it",
     (query, title) => {
