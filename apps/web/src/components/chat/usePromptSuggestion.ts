@@ -56,15 +56,19 @@ export function promptSuggestionToAccept(suggestion: string | null, draft: strin
   return draft.length === 0 ? suggestion : null;
 }
 
-/** The predicted prompt first, then the quick prompt; each until Escape dismisses it for that run. */
+/**
+ * The predicted prompt first, then the quick prompt; each until Escape dismisses it for that run.
+ * A working chat gets only the quick prompt: a prediction answers a finished turn.
+ */
 export function promptSuggestionToShow(input: {
   readonly environmentId: EnvironmentId;
   readonly predicted: { readonly runId: RunId; readonly text: string } | null;
+  readonly running: boolean;
   readonly latestRunId: RunId | undefined;
   readonly quickPrompt: string;
   readonly dismissed: ReadonlySet<string>;
 }): { readonly text: string; readonly key: string } | null {
-  if (input.predicted !== null) {
+  if (input.predicted !== null && !input.running) {
     const key = dismissKey(input.environmentId, input.predicted.runId);
     if (!input.dismissed.has(key)) return { text: input.predicted.text, key };
   }
@@ -83,6 +87,7 @@ export function usePromptSuggestion(
   thread: Thread | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
   quickPrompt: string,
+  running: boolean,
 ): { readonly suggestion: string | null; readonly dismiss: () => void } {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
@@ -101,6 +106,7 @@ export function usePromptSuggestion(
   const shown = promptSuggestionToShow({
     environmentId,
     predicted: offeredPromptSuggestion(data, thread?.latestRun, runs),
+    running,
     latestRunId: thread?.latestRun?.runId,
     quickPrompt,
     dismissed,
