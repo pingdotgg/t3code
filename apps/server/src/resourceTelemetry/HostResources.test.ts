@@ -269,10 +269,12 @@ const quiet: HostResources.PressureSample = {
   memorySome: 0,
   memoryFull: 0,
   agentsMemoryFull: 0,
+  memoryAvailableShare: 0.6,
   darwinMemoryLevel: null,
   cpuSome: 0,
   ioFull: 0,
   loadPerCpu: null,
+  cpuIdle: null,
   diskFreeBytes: 500 * GiB,
   diskTotalBytes: 1000 * GiB,
 };
@@ -280,10 +282,12 @@ const unread: HostResources.PressureSample = {
   memorySome: null,
   memoryFull: null,
   agentsMemoryFull: null,
+  memoryAvailableShare: null,
   darwinMemoryLevel: null,
   cpuSome: null,
   ioFull: null,
   loadPerCpu: null,
+  cpuIdle: null,
   diskFreeBytes: null,
   diskTotalBytes: null,
 };
@@ -348,31 +352,31 @@ describe("pressure levels", () => {
     {
       name: "brief memory stalls",
       previous: {},
-      sample: { ...quiet, memorySome: 12 },
+      sample: { ...quiet, memorySome: 12, memoryAvailableShare: 0.05 },
       expected: { memory: "elevated" },
     },
     {
       name: "severe memory pressure easing but not gone",
       previous: { memory: "severe" },
-      sample: { ...quiet, memoryFull: 5 },
+      sample: { ...quiet, memoryFull: 5, memoryAvailableShare: 0.05 },
       expected: { memory: "severe" },
     },
     {
       name: "severe memory pressure easing to stalls",
       previous: { memory: "severe" },
-      sample: { ...quiet, memoryFull: 1 },
+      sample: { ...quiet, memoryFull: 1, memoryAvailableShare: 0.05 },
       expected: { memory: "elevated" },
     },
     {
       name: "elevated memory pressure fading below its entry threshold",
       previous: { memory: "elevated" },
-      sample: { ...quiet, memorySome: 5 },
+      sample: { ...quiet, memorySome: 5, memoryAvailableShare: 0.05 },
       expected: { memory: "elevated" },
     },
     {
       name: "elevated memory pressure gone",
       previous: { memory: "elevated" },
-      sample: { ...quiet, memorySome: 1 },
+      sample: { ...quiet, memorySome: 1, memoryAvailableShare: 0.05 },
       expected: {},
     },
     {
@@ -396,8 +400,26 @@ describe("pressure levels", () => {
     {
       name: "a load average three times the CPUs, without PSI",
       previous: {},
-      sample: { ...unread, loadPerCpu: 3.2 },
+      sample: { ...unread, loadPerCpu: 3.2, cpuIdle: 0.02 },
       expected: { cpu: "severe" },
+    },
+    {
+      name: "a load average three times the CPUs while they sit mostly idle",
+      previous: {},
+      sample: { ...unread, loadPerCpu: 3.2, cpuIdle: 0.85 },
+      expected: {},
+    },
+    {
+      name: "an overload easing while the CPUs stay busy",
+      previous: { cpu: "severe" },
+      sample: { ...unread, loadPerCpu: 1.3, cpuIdle: 0.2 },
+      expected: { cpu: "severe" },
+    },
+    {
+      name: "an overload whose CPUs went mostly idle, as on macOS under memory pressure",
+      previous: { cpu: "severe" },
+      sample: { ...unread, loadPerCpu: 1.2, cpuIdle: 0.85 },
+      expected: {},
     },
     {
       name: "storage stalling every task",
@@ -437,6 +459,25 @@ describe("pressure levels", () => {
     },
   ] as const)("reads $name", ({ previous, sample, expected }) => {
     expect(HostResources.nextPressureLevels(levels(previous), sample)).toEqual(levels(expected));
+  });
+
+  it("does not say memory is slowing agents while only a job outside T3 stalls at its own limit", () => {
+    // Host-wide `full` tracks one cgroup throttled at its own limit while the agents never wait.
+    const sample = { ...quiet, memorySome: 35, memoryFull: 33, agentsMemoryFull: 0 };
+    expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
+  });
+
+  it("stops blaming memory once the agents recover while a job outside T3 keeps stalling", () => {
+    const outside = { ...quiet, memorySome: 35, memoryFull: 33, memoryAvailableShare: 0.18 };
+    let current = HostResources.nextPressureLevels(levels({}), {
+      ...outside,
+      agentsMemoryFull: 25,
+    });
+    expect(current.memory).toBe("severe");
+    for (let sample = 0; sample < 3; sample++) {
+      current = HostResources.nextPressureLevels(current, outside);
+    }
+    expect(current.memory).toBe("none");
   });
 });
 
@@ -479,6 +520,42 @@ describe("HostResources pressure on Linux", () => {
       expect(second?.heaviestAgents).toEqual([
         { threadId: "thread-1", agent: "claude", memoryBytes: 960 * MiB, cpuCores: 3 },
       ]);
+    }).pipe(Effect.provide(pressured({}))),
+  );
+
+  it.effect("stamps when each severe episode began, so a new one is told apart", () =>
+    Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const starts: Array<number | undefined> = [];
+      for (let sample = 0; sample < 4; sample++) {
+        yield* TestClock.adjust("5 seconds");
+        starts.push((yield* hostResources.readPressure).severeSince?.cpu);
+      }
+      expect(starts).toEqual([5_000, 5_000, undefined, 20_000]);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": [
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("starts a new episode after a gap nobody sampled", () =>
+    Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      yield* TestClock.adjust("5 seconds");
+      const first = (yield* hostResources.readPressure).severeSince?.cpu;
+      yield* TestClock.adjust("1 minute");
+      const afterGap = (yield* hostResources.readPressure).severeSince?.cpu;
+      expect([first, afterGap]).toEqual([5_000, 65_000]);
     }).pipe(Effect.provide(pressured({}))),
   );
 
@@ -563,7 +640,24 @@ const answersOnce = (level: number) => {
   });
 };
 
-describe("HostResources memory pressure on macOS", () => {
+const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
+  HostResources.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FileSystem.layerNoop({}),
+        layerConfig,
+        // Under pressure a new process may never start, so sampling must not spawn one.
+        Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
+        ),
+      ),
+    ),
+  );
+
+describe("HostResources pressure on macOS", () => {
   it.effect("reads the level from the running sidecar instead of spawning sysctl", () =>
     Effect.gen(function* () {
       setup();
@@ -580,26 +674,19 @@ describe("HostResources memory pressure on macOS", () => {
         "severe",
         "none",
       ]);
-    }).pipe(
-      Effect.provide(
-        HostResources.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              NativeTelemetryClient.layerTest({
-                memoryPressureLevel: answersOnce(4),
-              }),
-              Layer.succeed(HostProcess.Platform, "darwin"),
-              FileSystem.layerNoop({}),
-              layerConfig,
-              // Under pressure a new process may never start, so sampling must not spawn one.
-              Layer.succeed(
-                ChildProcessSpawner.ChildProcessSpawner,
-                ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(layerDarwin(answersOnce(4)))),
+  );
+
+  it.effect("reads a high load average as overload only while the CPUs are busy", () =>
+    Effect.gen(function* () {
+      setup(0.15);
+      host.load = 32;
+      const hostResources = yield* HostResources.HostResources;
+      yield* hostResources.readPressure;
+      expect((yield* hostResources.readPressure).cpu).toBe("none");
+      host.busy = 0.98;
+      yield* hostResources.readPressure;
+      expect((yield* hostResources.readPressure).cpu).toBe("severe");
+    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
   );
 });

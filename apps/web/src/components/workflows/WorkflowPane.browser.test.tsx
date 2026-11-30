@@ -9,7 +9,35 @@ const environmentId = EnvironmentId.make("laptop");
 const state = vi.hoisted(() => ({
   linked: [] as ReadonlyArray<string>,
   openThreadPage: null as unknown as (...input: ReadonlyArray<unknown>) => void,
+  // Only read for a non-null run; the other cases pass `runId={null}` and keep the real query.
+  detail: null as {
+    readonly data: null;
+    readonly error: string;
+    readonly isPending: boolean;
+  } | null,
 }));
+
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      workflowRun: ((target: { readonly input: { readonly runId: string } }) =>
+        target.input) as never,
+    },
+  };
+});
+vi.mock(import("../../state/query"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useEnvironmentQuery: ((atom: never) =>
+      state.detail === null || atom === null
+        ? actual.useEnvironmentQuery(atom)
+        : { ...state.detail, refresh: vi.fn() }) as never,
+  };
+});
 
 vi.mock(import("../../state/peerLinks"), async (original) => ({
   ...(await original()),
@@ -43,6 +71,22 @@ const pane = (env: string | undefined, electron = false) => (
 );
 
 describe("WorkflowPane", () => {
+  it("shows why a reference cannot load instead of Loading forever", async () => {
+    state.detail = { data: null, error: "Workflow run not found.", isPending: false };
+    await using screen = await render(
+      <WorkflowPane
+        environmentId={environmentId}
+        runId="missing-run"
+        state={{ pane: [{ kind: "issue", key: "demo" }] }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    await expect
+      .element(screen.getByRole("tabpanel").getByRole("status"))
+      .toHaveTextContent("Workflow run not found.");
+  });
+
   it("opens a thread on a linked environment through the run's environment", async () => {
     state.linked = ["build-box"];
     state.openThreadPage = vi.fn();
