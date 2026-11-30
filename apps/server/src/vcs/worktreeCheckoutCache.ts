@@ -49,6 +49,8 @@ const CACHE_INDEX_CONFIG = [
   // Private builds must not run the repository's hooks.
   "core.hooksPath=/dev/null",
   "checkout.workers=0",
+  // The linked worktree has no gitdir for a submodule, so recursing breaks it.
+  "submodule.recurse=false",
 ].flatMap((setting) => ["-c", setting]);
 
 // How a case- and normalization-insensitive volume such as default APFS compares names.
@@ -608,6 +610,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         `checkout.workers=${input.checkoutWorkers}`,
         "-c",
         "core.hooksPath=/dev/null",
+        "-c",
+        "submodule.recurse=false",
         "read-tree",
         "-m",
         "-u",
