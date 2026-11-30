@@ -97,7 +97,6 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
           return {
             ...(themeId === undefined ? {} : { themeId }),
             ...(appearance === undefined ? {} : { appearance }),
-            ...(sidebarRowLayout === undefined ? {} : { sidebarRowLayout }),
             published: theme !== undefined,
           };
         });

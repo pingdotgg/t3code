@@ -75,11 +75,9 @@ export function sidebarRowLayoutProblem(layout: StoredSidebarRowLayout): string 
   let spacers = 0;
   for (const [line, values] of Object.entries(layout)) {
     if (line === "keep") {
-      if (
-        values.some((value) => value !== "middle" && value !== "bottom") ||
-        new Set(values).size < values.length
-      ) {
-        return '`keep` may hold only "middle" and "bottom", once each.';
+      // Clients keep both lines or neither, so one alone would not mean what it says.
+      if (values.length > 0 && [...values].sort().join() !== "bottom,middle") {
+        return '`keep` must be [] or ["middle", "bottom"].';
       }
       continue;
     }

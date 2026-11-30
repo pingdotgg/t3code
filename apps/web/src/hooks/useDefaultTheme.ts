@@ -121,24 +121,18 @@ function adoptDefaultSidebarRowLayout(): void {
   if (environmentId === null) return;
   const { defaultSidebarRowLayout, defaultSidebarRowLayoutSetAt: setAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
-  if (setAt === "") return;
-  const storageKey = `${APPLIED_DEFAULT_SIDEBAR_ROW_LAYOUT_STORAGE_PREFIX}${environmentId}`;
-  if ((readAppliedGeneration(storageKey) ?? "") >= setAt) return;
-  const newest = newestSidebarRowLayoutSets.get(storageKey);
-  if (
-    newest !== undefined &&
-    (newest.setAt > setAt || (newest.setAt === setAt && !newest.failed))
-  ) {
-    return;
-  }
+  const key = `${APPLIED_DEFAULT_SIDEBAR_ROW_LAYOUT_STORAGE_PREFIX}${environmentId}`;
+  const newest = newestSidebarRowLayoutSets.get(key);
+  if (newest && (newest.setAt > setAt || (newest.setAt === setAt && !newest.failed))) return;
+  if ((readAppliedGeneration(key) ?? "") >= setAt) return;
   const started = { setAt, failed: false };
-  newestSidebarRowLayoutSets.set(storageKey, started);
+  newestSidebarRowLayoutSets.set(key, started);
   // Recorded only once saved, so a failed save retries on the next settings change or launch.
   void persistClientSettingsUpdate((settings) => ({
     ...settings,
     sidebarRowLayout: defaultSidebarRowLayout,
   })).then(
-    () => writeAppliedGeneration(storageKey, setAt),
+    () => writeAppliedGeneration(key, setAt),
     () => {
       started.failed = true;
     },

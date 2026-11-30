@@ -98,7 +98,12 @@ describe("adopting both defaults together", () => {
     refreshTheme();
   };
 
-  const adopt = (defaults: Partial<ServerSettings>) => {
+  const adopt = (
+    defaults: Pick<
+      ServerSettings,
+      "defaultTheme" | "defaultThemeSetAt" | "defaultAppearance" | "defaultAppearanceSetAt"
+    >,
+  ) => {
     stubWindowStorage();
     appAtomRegistry.set(server.settings, { ...DEFAULT_SERVER_SETTINGS, ...defaults });
     const stop = startDefaultThemeAdoption();
@@ -174,7 +179,6 @@ describe("adopting both defaults together", () => {
     const adoptLayout = (defaultSidebarRowLayoutSetAt: string) => {
       appAtomRegistry.set(server.settings, {
         ...DEFAULT_SERVER_SETTINGS,
-        defaultSidebarRowLayout: { top: ["title"] },
         defaultSidebarRowLayoutSetAt,
       });
       startDefaultThemeAdoption()();
@@ -184,9 +188,7 @@ describe("adopting both defaults together", () => {
       persistClientSettingsUpdate.mockClear();
       persistClientSettingsUpdate.mockRejectedValueOnce(new Error("disk full"));
       for (let attempt = 0; attempt < 3; attempt++) await adoptLayout("2026-11-29T10:00:00.000Z");
-      expect(persistClientSettingsUpdate.mock.calls[1]?.[0]({})).toEqual({
-        sidebarRowLayout: { top: ["title"] },
-      });
+      expect(persistClientSettingsUpdate.mock.calls[1]?.[0]({})).toEqual({ sidebarRowLayout: {} });
 
       // An older set from a stale cached config arrives while a newer one saves.
       const newer = Promise.withResolvers<object>();

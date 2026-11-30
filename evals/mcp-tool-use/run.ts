@@ -49,7 +49,11 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { SIDEBAR_ROW_LAYOUT_GUIDE } from "@t3tools/shared/sidebarRowLayout";
+import {
+  SIDEBAR_ROW_LAYOUT_GUIDE,
+  sidebarRowLayoutProblem,
+  type StoredSidebarRowLayout,
+} from "@t3tools/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
@@ -2351,6 +2355,12 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       sent: true,
     });
   }
+  // The real tool refuses an incomplete layout, so a mock must not accept one.
+  const layoutProblem =
+    name === "t3_theme_set" && isRecord(input.sidebarRowLayout)
+      ? sidebarRowLayoutProblem(input.sidebarRowLayout as StoredSidebarRowLayout)
+      : null;
+  if (layoutProblem !== null) return failed(layoutProblem);
   // A pasted secret is saved without a card, so a mocked card outcome does not apply.
   if (mock !== undefined && mock !== "default" && !pastedSecret(name, input)) {
     if (name === "request_secret") savedSecretFile(sample, input, mock);

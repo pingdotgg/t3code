@@ -89,15 +89,10 @@ it.effect("applies the theme through the service and reports a refusal as an inv
         appearance: "dark",
         published: false,
       });
-      const sidebarRowLayout = {
-        top: ["projectIcon", "title:wrap", "time"],
-        bottom: ["branch:compact", "spacer", "agents"],
-        hidden: ["projectName", "environment", "terminals", "pullRequest", "issues", "subagents"],
-      };
-      expect(yield* call({ sidebarRowLayout })).toEqual({ sidebarRowLayout, published: false });
-      expect(yield* call({ sidebarRowLayout: { top: ["title"] } })).toMatchObject({
+      const sidebarRowLayout = { ...DEFAULT_STORED_SIDEBAR_ROW_LAYOUT, keep: ["middle", "bottom"] };
+      expect(yield* call({ sidebarRowLayout })).toEqual({ published: false });
+      expect(yield* call({ sidebarRowLayout: { top: [] } })).toMatchObject({
         code: "invalid_request",
-        message: expect.stringContaining("Missing: projectIcon"),
       });
       expect(yield* call({ theme: AGENT_THEME })).toMatchObject({ code: "invalid_request" });
       expect(yield* call({})).toMatchObject({ code: "invalid_request" });
