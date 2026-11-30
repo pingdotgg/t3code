@@ -19,6 +19,7 @@ import {
   type PreparedConnection,
 } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
+import { connectionRouteId } from "./routes.ts";
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({
@@ -108,6 +109,124 @@ describe("ConnectionDriver", () => {
       expect(error).toBe(refused);
     }),
   );
+
+  it.effect.each([
+    { name: "timed out", failure: new ConnectionTransientError({ reason: "timeout", detail: "" }) },
+    {
+      name: "was refused a connection",
+      failure: new ConnectionTransientError({ reason: "network", detail: "" }),
+      answered: true,
+    },
+    {
+      name: "lost its socket",
+      failure: new ConnectionTransientError({ reason: "transport", detail: "" }),
+      answered: true,
+    },
+    {
+      name: "got a status",
+      failure: new ConnectionTransientError({ reason: "timeout", detail: "", httpStatus: 504 }),
+      answered: true,
+    },
+    {
+      name: "was refused sign-in",
+      failure: new ConnectionBlockedError({ reason: "authentication", detail: "" }),
+      answered: true,
+    },
+  ])("reports whether a route that $name answered", ({ failure, answered = false }) =>
+    Effect.gen(function* () {
+      const reports: Array<readonly [string, boolean]> = [];
+      yield* ConnectionDriver.connectOverRoutes(
+        { target: ENTRY.target, profile: Option.none(), enabled: true },
+        () => Effect.succeed<ConnectionDriver.RouteCheck>("unchecked"),
+        () => Effect.fail(failure),
+        {
+          reportAnswer: (route, answered) =>
+            Effect.sync(() => reports.push([route.target.label, answered])),
+        },
+      ).pipe(Effect.scoped, Effect.flip);
+
+      expect(reports).toEqual([[ENTRY.target.label, answered]]);
+    }),
+  );
+
+  describe("route answers", () => {
+    const first = connectionRouteId(ENTRY.target);
+    const second = connectionRouteId(ENTRY.alternateRoutes![0]!.target);
+    const unanswered = () => new ConnectionTransientError({ reason: "timeout", detail: "" });
+    const run = (input: {
+      readonly firstReached: boolean;
+      readonly second: "connects" | "unanswered" | "refused";
+      readonly skipRouteIds?: ReadonlySet<string>;
+    }) =>
+      Effect.gen(function* () {
+        const checked: Array<string> = [];
+        const reports: Array<readonly [string, boolean]> = [];
+        yield* ConnectionDriver.connectOverRoutes(
+          ENTRY,
+          (route, reportReached) => {
+            const id = connectionRouteId(route.target);
+            checked.push(id);
+            return id === first
+              ? reportReached(input.firstReached).pipe(Effect.as("silent" as const))
+              : Effect.succeed("unchecked" as const);
+          },
+          (route) =>
+            connectionRouteId(route.target) === second && input.second === "connects"
+              ? Effect.succeed({
+                  prepared: { target: route.target } as PreparedConnection,
+                  session: {} as RpcSession.RpcSession,
+                })
+              : Effect.fail(
+                  connectionRouteId(route.target) === second && input.second === "refused"
+                    ? new ConnectionBlockedError({ reason: "authentication", detail: "" })
+                    : unanswered(),
+                ),
+          {
+            ...(input.skipRouteIds === undefined ? {} : { skipRouteIds: input.skipRouteIds }),
+            reportAnswer: (route, answered) =>
+              Effect.sync(() => reports.push([connectionRouteId(route.target), answered])),
+          },
+        ).pipe(Effect.scoped, Effect.exit);
+        return { checked, reports };
+      });
+
+    it.effect("reports a check that got no answer even when another route connects", () =>
+      Effect.gen(function* () {
+        expect((yield* run({ firstReached: false, second: "connects" })).reports).toEqual([
+          [first, false],
+          [second, true],
+        ]);
+      }),
+    );
+
+    it.effect("reports a silent route's check and its later connect as separate misses", () =>
+      Effect.gen(function* () {
+        // The refusal keeps the attempt going, so the silent route is tried too.
+        expect((yield* run({ firstReached: false, second: "refused" })).reports).toEqual([
+          [first, false],
+          [second, true],
+          [first, false],
+        ]);
+      }),
+    );
+
+    it.effect("counts a check that got an error status as an answer", () =>
+      Effect.gen(function* () {
+        expect((yield* run({ firstReached: true, second: "unanswered" })).reports).toEqual([
+          [first, true],
+          [second, false],
+        ]);
+      }),
+    );
+
+    it.effect("neither checks nor reports a route it is told to skip", () =>
+      Effect.gen(function* () {
+        expect(
+          yield* run({ firstReached: false, second: "unanswered", skipRouteIds: new Set([first]) }),
+        ).toEqual({ checked: [], reports: [[second, false]] });
+      }),
+    );
+  });
 
   describe("publish-only relay", () => {
     const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };

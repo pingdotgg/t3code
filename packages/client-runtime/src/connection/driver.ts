@@ -17,7 +17,7 @@ import type {
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
-import { isHostCredentialRefusal } from "./errors.ts";
+import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
@@ -52,6 +52,19 @@ export interface EnvironmentConnectionLease extends RouteConnection {
 }
 
 export type RouteCheck = "answered" | "silent" | "unchecked";
+
+/** Whether a request on a route got any answer at all, even a refusal or an error status. */
+export type ReportReached = (reached: boolean) => Effect.Effect<void>;
+
+export interface RouteAttemptOptions {
+  /** Saved routes this attempt leaves out. */
+  readonly skipRouteIds?: ReadonlySet<string>;
+  /**
+   * Called on each answer from a route and on each probe of it that got none. A check and a
+   * connect can both miss on one route in the same attempt.
+   */
+  readonly reportAnswer?: (route: ConnectionRoute, answered: boolean) => Effect.Effect<void>;
+}
 /**
  * "unprepared" means the route answered its check but could not be prepared;
  * "refused" means its host refused this device's credential.
@@ -70,28 +83,48 @@ export class ConnectionDriver extends Context.Service<
     readonly connect: (
       entry: ConnectionCatalogEntry,
       reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+      options?: RouteAttemptOptions,
     ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
     readonly preflight: (
       entry: ConnectionCatalogEntry,
       route: ConnectionRoute,
+      reportReached?: ReportReached,
     ) => Effect.Effect<RoutePreflight>;
     /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
     readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
+// Only a timeout means nothing answered: a refused connection or a DNS failure
+// answers at once, and a socket failure follows a descriptor read that answered.
+const isUnanswered = (error: ConnectionAttemptError): boolean =>
+  error._tag === "ConnectionTransientError" &&
+  error.reason === "timeout" &&
+  error.httpStatus === undefined;
+
 export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
-  checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
+  checkRoute: (route: ConnectionRoute, reportReached: ReportReached) => Effect.Effect<RouteCheck>,
   connectRoute: (
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
+  options?: RouteAttemptOptions,
 ) {
-  const routes = usableRoutes(entry);
+  const routes = usableRoutes(entry).filter(
+    (route) => options?.skipRouteIds?.has(connectionRouteId(route.target)) !== true,
+  );
+  // Once a route answered, a later miss on it in this attempt says nothing about the peer.
+  const answered = new Set<ConnectionRoute>();
+  const hear = (route: ConnectionRoute) => (reached: boolean) =>
+    Effect.suspend(() => {
+      if (reached) answered.add(route);
+      else if (answered.has(route)) return Effect.void;
+      return options?.reportAnswer?.(route, reached) ?? Effect.void;
+    });
   const checks =
     routes.length === 1
       ? []
-      : yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+      : yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route, hear(route))));
   const headStart = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS));
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
@@ -120,6 +153,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
     }
+    yield* hear(route)(result._tag === "Success" || !isUnanswered(result.failure));
     return result;
   });
   const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
@@ -199,11 +233,20 @@ export const make = Effect.gen(function* () {
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
+  const checkDescriptor = (
+    httpBaseUrl: string,
+    environmentId: string,
+    keepsItsHost: boolean,
+    reportReached?: ReportReached,
+  ) =>
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
     }).pipe(
+      Effect.tap(() => reportReached?.(true) ?? Effect.void),
+      Effect.tapError(
+        (error) => reportReached?.(!isUnanswered(mapRemoteEnvironmentError(error))) ?? Effect.void,
+      ),
       Effect.option,
       // The connect this check leads to skips its own read. Every answer, even a
       // failure, replaces what an older check remembered.
@@ -220,10 +263,19 @@ export const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
 
-  const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
+  const checkRoute = (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+    reportReached?: ReportReached,
+  ) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+    return checkDescriptor(
+      httpBaseUrl,
+      entry.target.environmentId,
+      routeKeepsItsHost(route),
+      reportReached,
+    ).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),
@@ -244,6 +296,7 @@ export const make = Effect.gen(function* () {
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+    options?: RouteAttemptOptions,
   ) {
     const target = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -254,7 +307,7 @@ export const make = Effect.gen(function* () {
     yield* reportProgress({ stage: "preparing" });
     return yield* connectOverRoutes(
       entry,
-      (route) => checkRoute(entry, route),
+      (route, reportReached) => checkRoute(entry, route, reportReached),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
@@ -281,14 +334,19 @@ export const make = Effect.gen(function* () {
         }
         return { prepared, session } satisfies RouteConnection;
       }),
+      options,
     );
   });
 
-  const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
+  const preflight = (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+    reportReached?: ReportReached,
+  ) =>
     preflightRoute(
       sendsTokenInClear(connectionRoutes(entry), route)
         ? Effect.succeed("silent" as const)
-        : checkRoute(entry, route),
+        : checkRoute(entry, route, reportReached),
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 

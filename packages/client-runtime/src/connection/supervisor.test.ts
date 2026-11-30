@@ -231,8 +231,15 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     return PREPARED_CONNECTION;
   });
 
-  const checkRoute = (route: ConnectionRoute) =>
-    options?.checkRoute?.(route) ?? Effect.succeed<ConnectionDriver.RouteCheck>("unchecked");
+  // Like the real check, a "silent" result here means nothing answered.
+  const checkRoute = (route: ConnectionRoute, reportReached?: ConnectionDriver.ReportReached) =>
+    (options?.checkRoute?.(route) ?? Effect.succeed<ConnectionDriver.RouteCheck>("unchecked")).pipe(
+      Effect.tap((check) =>
+        check === "unchecked"
+          ? Effect.void
+          : (reportReached?.(check === "answered") ?? Effect.void),
+      ),
+    );
 
   const connectRoute = Effect.fn("TestConnectionDriver.connectRoute")(function* (
     target: ConnectionTarget,
@@ -279,10 +286,14 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   const connect = Effect.fn("TestConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
+    routeOptions?: ConnectionDriver.RouteAttemptOptions,
   ) {
     yield* reportProgress({ stage: "preparing" });
-    return yield* ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
-      connectRoute(route.target, reportProgress),
+    return yield* ConnectionDriver.connectOverRoutes(
+      entry,
+      checkRoute,
+      (route) => connectRoute(route.target, reportProgress),
+      routeOptions,
     );
   });
 
@@ -305,9 +316,9 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
       ConnectionDriver.ConnectionDriver,
       ConnectionDriver.ConnectionDriver.of({
         connect,
-        preflight: (_entry, route) =>
+        preflight: (_entry, route, reportReached) =>
           options?.preflight?.(route) ??
-          checkRoute(route).pipe(
+          checkRoute(route, reportReached).pipe(
             Effect.map((check): ConnectionDriver.RoutePreflight =>
               check === "answered" ? "ready" : check,
             ),
@@ -3024,6 +3035,337 @@ describe("EnvironmentSupervisor routes", () => {
           `learned:${TARGET.environmentId}:${discovery !== "initial" ? "https://fixture.tail1234.ts.net" : "http://192.168.1.10:3773"}`,
         ]);
       }),
+  );
+});
+
+describe("EnvironmentSupervisor silent VPN routes", () => {
+  const tailnetTarget = new BearerConnectionTarget({
+    environmentId: TARGET.environmentId,
+    label: TARGET.label,
+    connectionId: "bearer:tailnet",
+  });
+  const tailnetRoute = {
+    target: tailnetTarget,
+    profile: Option.some(
+      new BearerConnectionProfile({
+        connectionId: tailnetTarget.connectionId,
+        environmentId: TARGET.environmentId,
+        label: TARGET.label,
+        httpBaseUrl: "http://100.100.1.2:3773/",
+        wsBaseUrl: "ws://100.100.1.2:3773/",
+        network: "tailscale",
+      }),
+    ),
+  } satisfies ConnectionRoute;
+  const tailnetEntry: ConnectionCatalogEntry = { ...tailnetRoute, enabled: true };
+  const tailnetThenRelayEntry: ConnectionCatalogEntry = {
+    ...tailnetEntry,
+    alternateRoutes: [{ target: RELAY_TARGET, profile: Option.none() }],
+  };
+  const unanswered = () =>
+    new ConnectionTransientError({
+      reason: "timeout",
+      detail: "The host did not answer.",
+      hop: "server",
+      via: "direct",
+    });
+  // A dead peer makes the descriptor read wait out its whole timeout.
+  const silentPrepare = (probedAt: Array<number>) => (_attempt: number, target: ConnectionTarget) =>
+    Effect.gen(function* () {
+      if (target._tag === "BearerConnectionTarget") {
+        probedAt.push(yield* Clock.currentTimeMillis);
+        yield* Effect.sleep("10 seconds");
+      }
+      return yield* unanswered();
+    });
+
+  it.effect("probes a silent tailnet-only host at most twice every two minutes", () =>
+    Effect.gen(function* () {
+      const probedAt: Array<number> = [];
+      const harness = yield* makeHarness({ prepare: silentPrepare(probedAt) });
+      const supervisor = yield* EnvironmentSupervisor.make(tailnetEntry, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      for (let second = 5; second <= 600; second += 5) {
+        yield* TestClock.adjust("5 seconds");
+        yield* harness.wake(second % 10 === 0 ? "network-changed" : "application-active-probe");
+      }
+
+      expect(probedAt.filter((at) => at < 120_000)).toHaveLength(2);
+      expect(probedAt.length).toBeGreaterThanOrEqual(4);
+      for (let index = 2; index < probedAt.length; index += 1) {
+        expect(probedAt[index]! - probedAt[index - 1]!).toBeGreaterThanOrEqual(120_000);
+      }
+      // The countdown shows when the route is probed next.
+      const lastProbeEnded = probedAt.at(-1)! + 10_000;
+      expect(
+        yield* awaitState(supervisor.state, (state) => state.phase === "backoff"),
+      ).toMatchObject({ retryAt: lastProbeEnded + 120_000 });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps the ladder for a tailnet host that refuses while its server restarts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: (_attempt, target) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) =>
+              now < 10_000
+                ? Effect.fail(
+                    new ConnectionTransientError({ reason: "network", detail: "Refused." }),
+                  )
+                : Effect.succeed(preparedFor(target)),
+            ),
+          ),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(tailnetEntry, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      // Refused at 0, 2 and 6 seconds, then connected at 14 on the ladder.
+      for (let second = 1; second <= 14; second += 1) {
+        yield* TestClock.adjust("1 second");
+      }
+      expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(4);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each([
+    {
+      name: "relay keeps its retry delays while a silent tailnet route rests",
+      entry: tailnetThenRelayEntry,
+      directChecks: 2,
+    },
+    {
+      name: "a silent LAN route keeps its retry delays and is checked on every attempt",
+      entry: LAN_THEN_RELAY_ENTRY,
+      directChecks: 6,
+    },
+  ])("$name", ({ entry, directChecks }) =>
+    Effect.gen(function* () {
+      const checks = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        checkRoute: (route) =>
+          route.target._tag === "BearerConnectionTarget"
+            ? Ref.update(checks, (count) => count + 1).pipe(
+                Effect.andThen(Effect.sleep("2500 millis")),
+                Effect.as("silent" as const),
+              )
+            : Effect.succeed("unchecked"),
+        prepare: (_attempt, target) =>
+          target._tag === "RelayConnectionTarget"
+            ? Effect.fail(
+                new ConnectionTransientError({
+                  reason: "endpoint-unavailable",
+                  detail: "The host is offline.",
+                  hop: "tunnel",
+                }),
+              )
+            : Effect.never,
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(entry, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      const delays: Array<number> = [];
+      yield* SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.filter((state) => state.phase === "backoff"),
+        Stream.runForEach((state) =>
+          Clock.currentTimeMillis.pipe(Effect.map((now) => delays.push(state.retryAt! - now))),
+        ),
+        Effect.forkScoped,
+      );
+
+      for (let second = 1; second <= 120; second += 1) {
+        yield* TestClock.adjust("1 second");
+      }
+
+      expect(delays).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 64_000]);
+      expect(yield* Ref.get(checks)).toBe(directChecks);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each([
+    {
+      name: "an explicit retry",
+      trigger: (
+        supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+        _harness: Effect.Success<ReturnType<typeof makeHarness>>,
+      ) => supervisor.retryNow,
+    },
+    {
+      name: "a long resume",
+      trigger: (
+        _supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+        harness: Effect.Success<ReturnType<typeof makeHarness>>,
+      ) => harness.wake("application-active-long"),
+    },
+    {
+      name: "the network returning",
+      trigger: (
+        _supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+        harness: Effect.Success<ReturnType<typeof makeHarness>>,
+      ) =>
+        harness
+          .setNetworkStatus("offline")
+          .pipe(Effect.andThen(harness.setNetworkStatus("online"))),
+    },
+  ])("probes a resting tailnet route at once after $name", ({ trigger }) =>
+    Effect.gen(function* () {
+      const probedAt: Array<number> = [];
+      const harness = yield* makeHarness({ prepare: silentPrepare(probedAt) });
+      const supervisor = yield* EnvironmentSupervisor.make(tailnetEntry, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* TestClock.adjust("25 seconds");
+      expect(probedAt).toEqual([0, 12_000]);
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "backoff",
+        retryAt: 142_000,
+      });
+
+      yield* trigger(supervisor, harness);
+      yield* TestClock.adjust("1 second");
+      expect(probedAt).toEqual([0, 12_000, 25_000]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "rests a route from the end of its last probe when its connect outlasts its check",
+    () =>
+      Effect.gen(function* () {
+        const secondTarget = new BearerConnectionTarget({
+          ...tailnetTarget,
+          connectionId: "bearer:tailnet-2",
+        });
+        const firstProbedAt: Array<number> = [];
+        const harness = yield* makeHarness({
+          checkRoute: (route) =>
+            Effect.gen(function* () {
+              if (route.target === tailnetTarget)
+                firstProbedAt.push(yield* Clock.currentTimeMillis);
+              yield* Effect.sleep("2500 millis");
+              return "silent" as const;
+            }),
+          prepare: (attempt, target) =>
+            Effect.gen(function* () {
+              if (target === tailnetTarget) firstProbedAt.push(yield* Clock.currentTimeMillis);
+              return yield* silentPrepare([])(attempt, target);
+            }),
+        });
+        yield* EnvironmentSupervisor.make(
+          {
+            ...tailnetEntry,
+            alternateRoutes: [
+              {
+                target: secondTarget,
+                profile: Option.some(
+                  new BearerConnectionProfile({
+                    connectionId: secondTarget.connectionId,
+                    environmentId: TARGET.environmentId,
+                    label: TARGET.label,
+                    httpBaseUrl: "http://100.100.1.3:3773/",
+                    wsBaseUrl: "ws://100.100.1.3:3773/",
+                    network: "tailscale",
+                  }),
+                ),
+              },
+            ],
+          },
+          { initiallyDesired: true },
+        ).pipe(Effect.provide(harness.dependencies));
+
+        for (let second = 1; second <= 200; second += 1) {
+          yield* TestClock.adjust("1 second");
+        }
+
+        // Its second attempt checks it at 14.5 s and connects from 17 s until 27 s.
+        expect(firstProbedAt.slice(0, 4)).toEqual([0, 2_500, 14_500, 17_000]);
+        expect(firstProbedAt[4]).toBeGreaterThanOrEqual(27_000 + 120_000);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("checks a silent tailnet route rarely while connected over T3 Connect", () =>
+    Effect.gen(function* () {
+      const checkedAt: Array<number> = [];
+      const harness = yield* makeHarness({
+        checkRoute: (route) =>
+          route.target._tag === "BearerConnectionTarget"
+            ? Clock.currentTimeMillis.pipe(
+                Effect.tap((now) => Effect.sync(() => checkedAt.push(now))),
+                Effect.andThen(Effect.sleep("2500 millis")),
+                Effect.as("silent" as const),
+              )
+            : Effect.succeed("unchecked"),
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(tailnetThenRelayEntry, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* TestClock.adjust("1 second");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+      for (let second = 5; second <= 600; second += 5) {
+        yield* TestClock.adjust("5 seconds");
+        yield* harness.wake("network-changed");
+      }
+
+      expect(checkedAt.filter((at) => at < 120_000).length).toBeLessThanOrEqual(3);
+      for (let index = 3; index < checkedAt.length; index += 1) {
+        expect(checkedAt[index]! - checkedAt[index - 1]!).toBeGreaterThanOrEqual(120_000);
+      }
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 1,
+      });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("moves a live tailnet session to T3 Connect when the phone switches to cellular", () =>
+    Effect.gen(function* () {
+      const tailnetReachable = yield* Ref.make(true);
+      const harness = yield* makeHarness({
+        checkRoute: (route) =>
+          route.target._tag === "BearerConnectionTarget"
+            ? Ref.get(tailnetReachable).pipe(
+                Effect.flatMap((reachable) =>
+                  reachable
+                    ? Effect.succeed("answered" as const)
+                    : Effect.sleep("2500 millis").pipe(Effect.as("silent" as const)),
+                ),
+              )
+            : Effect.succeed("unchecked"),
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        probe: () =>
+          Ref.get(tailnetReachable).pipe(
+            Effect.flatMap((reachable) => (reachable ? Effect.void : Effect.never)),
+          ),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(tailnetThenRelayEntry, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      const connectedTarget = Effect.gen(function* () {
+        return Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag;
+      });
+
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 1,
+      );
+      expect(yield* connectedTarget).toBe("BearerConnectionTarget");
+
+      yield* Ref.set(tailnetReachable, false);
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("16 seconds");
+
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      expect(yield* connectedTarget).toBe("RelayConnectionTarget");
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 });
 

@@ -13,6 +13,13 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket.
+- A tailnet or VPN route that nothing answered twice in a row, in attempts or better-route checks,
+  rests for two minutes after each probe; other routes keep the normal ladder, and the retry waits
+  when every route rests. Packets to an offline peer can stall Tailscale on iOS for every peer
+  until it drops them about 100 seconds later
+  ([tailscale/tailscale#21773](https://github.com/tailscale/tailscale/issues/21773)).
+  An explicit retry, a long resume, or the network returning ends the rest; foreground probes and
+  path changes do not, since they can arrive every few seconds.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
