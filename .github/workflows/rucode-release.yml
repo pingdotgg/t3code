@@ -132,8 +132,8 @@ jobs:
   desktop-macos-arm64:
     name: Build macOS arm64 app
     needs: version
-    # GitHub left macos-15 arm64 jobs unassigned for capacity; macos-14 is also Apple Silicon.
-    runs-on: macos-14
+    # GitHub left macos-15 arm64 jobs unassigned for capacity; macos-14 is retired.
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.version.outputs.version }}
