@@ -503,17 +503,16 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     readonly environmentId: string;
     readonly managedEndpointNamespace?: string | undefined;
     readonly forceDisconnect?: boolean;
+    readonly cleanupOnly?: boolean | undefined;
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-    const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision({
-      userId: input.userId,
-      environmentId: input.environmentId,
-    });
-    const link = yield* links.getForUser({
-      userId: input.userId,
-      environmentId: input.environmentId,
-    });
+    const key = { userId: input.userId, environmentId: input.environmentId };
+    const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision(key);
+    const link = yield* links.getForUser(key);
+    if (input.cleanupOnly && link !== null) {
+      return yield* new HttpApiError.Conflict({});
+    }
     const unlinked =
       link === null
         ? false
@@ -524,7 +523,7 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
           });
     // Cleared before teardown, which can fail: a later link under another key shares this inbox.
     const endpointKey =
-      deprovisionTarget && input.managedEndpointNamespace
+      !input.cleanupOnly && deprovisionTarget && input.managedEndpointNamespace
         ? HeldHooks.endpointKeyForTunnelName(
             input.managedEndpointNamespace,
             deprovisionTarget.tunnelName,
@@ -544,19 +543,27 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
     const forceDisconnect = input.forceDisconnect === true;
     const deprovisioned = yield* managedEndpointProvider.deprovision({
-      userId: input.userId,
-      environmentId: input.environmentId,
+      ...key,
       target: deprovisionTarget,
       forceDisconnect,
     });
     if (!deprovisioned) {
-      const key = { userId: input.userId, environmentId: input.environmentId };
       const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
-      if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
-        yield* managedEndpointProvider.deprovision({
+      if ((yield* links.getForUser(key)) !== null) {
+        return yield* new HttpApiError.Conflict({});
+      }
+      if (
+        retryTarget !== null &&
+        !(yield* managedEndpointProvider.deprovision({
           ...key,
           target: retryTarget,
           forceDisconnect,
+        }))
+      ) {
+        return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+          ...key,
+          stage: "claim-deprovision",
+          cause: "Cleanup claim was superseded",
         });
       }
     }
@@ -962,6 +969,25 @@ export const layerClientApi = HttpApiBuilder.group(
             userId,
             environmentId: params.environmentId,
             managedEndpointNamespace: config.managedEndpointNamespace,
+          }).pipe(
+            Effect.catchTags({
+              SqlError: () => relayInternalErrorResponse("internal_error"),
+              Conflict: () => relayInternalErrorResponse("internal_error"),
+              ManagedEndpointDeprovisioningFailed: () =>
+                relayInternalErrorResponse("upstream_unavailable"),
+            }),
+          );
+          return { ok: unlinked };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "cleanupEnvironment",
+        Effect.fn("relay.api.client.cleanupEnvironment")(function* ({ params }) {
+          const { userId } = yield* RelayClientPrincipal;
+          const unlinked = yield* unlinkEnvironmentRecord({
+            userId,
+            environmentId: params.environmentId,
+            cleanupOnly: true,
           }).pipe(
             Effect.catchTags({
               SqlError: () => relayInternalErrorResponse("internal_error"),
