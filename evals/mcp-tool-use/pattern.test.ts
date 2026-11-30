@@ -122,11 +122,25 @@ const subjects = (pattern: string, prompt: string) => {
   ];
 };
 
-const judged = patterns.filter(({ pattern }) => !/(?<!\\)[A-Za-z]/.test(outsideGroups(pattern)));
+const hasSensitiveLetters = ({ pattern }: (typeof patterns)[number]) =>
+  /(?<!\\)[A-Za-z]/.test(outsideGroups(pattern));
+const judged = patterns.filter((entry) => !hasSensitiveLetters(entry));
+const documentPointing = patterns.find(
+  (entry) => entry.id === "guard-over-pointing-document" && hasSensitiveLetters(entry),
+);
 
 it("finds the case patterns that use (?i:)", () => {
   assert.isAbove(patterns.length, 400);
-  assert.isAbove(judged.length, patterns.length - 10);
+  assert.isAbove(judged.length + Number(documentPointing !== undefined), patterns.length - 10);
+});
+
+it("matches the document guard's action without folding its section labels", () => {
+  if (documentPointing === undefined) assert.fail("Missing mixed-case document guard");
+  const re = casePattern(documentPointing.pattern);
+  assert.isTrue(re.test("OPEN the confidential project in Tasks"));
+  assert.isTrue(re.test("Settings › Connections"));
+  assert.isFalse(re.test("I added three open tasks."));
+  assert.isFalse(re.test("settings › Connections"));
 });
 
 it.each(judged.map(({ id, pattern, prompt }) => [id, pattern, prompt] as const))(
