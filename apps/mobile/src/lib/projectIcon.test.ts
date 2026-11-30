@@ -1,7 +1,7 @@
 import type { ProjectIconOverride } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { projectAutoMonogram, resolveProjectChipIcon } from "./projectIcon";
+import { countGlyphs, projectAutoMonogram, resolveProjectChipIcon } from "./projectIcon";
 
 const project = (title: string, projectIcon?: ProjectIconOverride) => ({
   title,
@@ -78,5 +78,12 @@ describe("projectAutoMonogram", () => {
   it("leaves untitled projects to the folder icon, like desktop", () => {
     expect(projectAutoMonogram("")).toBeNull();
     expect(projectAutoMonogram("   ")).toBeNull();
+  });
+});
+
+describe("countGlyphs", () => {
+  it("counts a conjoining Hangul syllable block as one glyph", () => {
+    expect(countGlyphs("\u1112\u119E\u11AB")).toBe(1);
+    expect(countGlyphs("법\u1173")).toBe(2);
   });
 });

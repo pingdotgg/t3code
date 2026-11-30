@@ -26,6 +26,15 @@ describe("projectMonogram", () => {
     expect(projectMonogram("か\u309Aな")).toBe("か\u309A");
   });
 
+  it("keeps conjoining Hangul jamo in one syllable block", () => {
+    expect(projectMonogram("\u1112\u119E\u11AB글")).toBe("\u1112\u119E\u11AB");
+    expect(projectMonogram("구\u1173\u11B7")).toBe("구");
+    expect(projectMonogram("법ㆍ규정")).toBe("법");
+    expect(projectMonogram("ㅋㅋㅋ")).toBe("\u110F");
+    expect(projectMonogram("ㅠㅠ")).toBe("\u1172");
+    expect(projectMonogram("ㅋㅋ앱")).toBe("\u110F");
+  });
+
   it("keeps combining marks attached to their letter", () => {
     expect(projectMonogram("v\u0301elo")).toBe("V\u0301O");
     expect(projectMonogram("สวัสดี")).toBe("สดี");
