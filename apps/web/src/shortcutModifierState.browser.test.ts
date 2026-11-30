@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   shortcutModifierStateAfterKeyboardEvent,
+  shortcutModifierStore,
   type ShortcutModifierState,
 } from "./shortcutModifierState";
 
@@ -108,4 +109,53 @@ describe("shortcutModifierState", () => {
     );
     expect(state).toEqual(emptyState());
   });
+
+  it.each([
+    {
+      name: "the first release reports the other Shift still held",
+      events: [
+        ["keydown", "ShiftLeft", true],
+        ["keydown", "ShiftRight", true],
+        ["keyup", "ShiftLeft", true],
+        ["keyup", "ShiftRight", false],
+      ],
+      expected: [true, true, true, false],
+    },
+    {
+      name: "the final release carries a stale Shift flag",
+      events: [
+        ["keydown", "ShiftLeft", true],
+        ["keydown", "ShiftRight", true],
+        ["keyup", "ShiftLeft", true],
+        ["keyup", "ShiftRight", true],
+      ],
+      expected: [true, true, true, false],
+    },
+    {
+      name: "both releases arrive as one keyup, then Shift is tapped",
+      events: [
+        ["keydown", "ShiftLeft", true],
+        ["keydown", "ShiftRight", true],
+        ["keyup", "ShiftRight", false],
+        ["keydown", "ShiftRight", true],
+        ["keyup", "ShiftRight", true],
+      ],
+      expected: [true, true, false, true, false],
+    },
+  ] as const)(
+    "keeps Shift held only while a Shift key is down when $name",
+    ({ events, expected }) => {
+      const shiftKeyStates: boolean[] = [];
+      const unsubscribe = shortcutModifierStore.subscribe(() => {});
+      try {
+        for (const [type, code, shiftKey] of events) {
+          window.dispatchEvent(new KeyboardEvent(type, { key: "Shift", code, shiftKey }));
+          shiftKeyStates.push(shortcutModifierStore.getSnapshot().shiftKey);
+        }
+      } finally {
+        unsubscribe();
+      }
+      expect(shiftKeyStates).toEqual(expected);
+    },
+  );
 });
