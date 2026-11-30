@@ -30,15 +30,17 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { SlackDirectory, type SlackConversationInfo } from "./SlackDirectory.ts";
+import { mentionNames, SlackDirectory, type SlackConversationInfo } from "./SlackDirectory.ts";
 import { SlackGateway, type SlackToolArgs, type SlackToolResponse } from "./SlackGateway.ts";
 import { SlackLocalState } from "./SlackLocalState.ts";
 import { SlackSearchBudget } from "./SlackSearchBudget.ts";
 import {
   conversationKindFromId,
+  historyMessageText,
   messageFromHistory,
   rowFromHistoryMessage,
   rowFromSearchMessage,
+  searchMessageText,
   threadTsFromPermalink,
   tsBefore,
 } from "./slackRows.ts";
@@ -393,6 +395,7 @@ export const make = Effect.gen(function* () {
         author: searchAuthor(entry.hit),
         seenTs: yield* localState.seenTs(slackConversationKey(ref)),
         withUnreadCount: tab === "dms",
+        userNames: yield* mentionNames(directory, searchMessageText(entry.hit)),
       });
       return { row: { ...row, ref }, degraded: infoDegraded };
     }
@@ -423,6 +426,7 @@ export const make = Effect.gen(function* () {
             message: entry.hit,
             threadTs,
             author: searchAuthor(entry.hit),
+            userNames: yield* mentionNames(directory, searchMessageText(entry.hit)),
           })
         : rowFromHistoryMessage({
             ...context,
@@ -430,6 +434,7 @@ export const make = Effect.gen(function* () {
             message: { ...lastReply, thread_ts: threadTs },
             ...(entry.hit.permalink === undefined ? {} : { permalink: entry.hit.permalink }),
             author: yield* historyAuthor(lastReply),
+            userNames: yield* mentionNames(directory, historyMessageText(lastReply)),
           });
     const replyCount = parent?.reply_count;
     return {
@@ -482,6 +487,7 @@ export const make = Effect.gen(function* () {
                 ...(threadTs === undefined ? {} : { threadTs }),
               }),
             ),
+            userNames: yield* mentionNames(directory, searchMessageText(entry.hit)),
           });
           return options?.fullText ? { row, text: entry.hit.content ?? "" } : { row };
         }),
@@ -545,7 +551,11 @@ export const make = Effect.gen(function* () {
     const nextCursor = response.has_more ? response.response_metadata?.next_cursor : undefined;
     return {
       ref,
-      conversation: { ...info.summary, ...(team === undefined ? {} : { teamId: team }) },
+      conversation: {
+        ...info.summary,
+        ...(team === undefined ? {} : { teamId: team }),
+        ...(info.topic === undefined ? {} : { topic: info.topic }),
+      },
       messages,
       ...(nextCursor ? { nextCursor } : {}),
       unread: isSlackUnread({ latestTs: latestKnownTs, slackLastReadTs, seenTs }),

@@ -13,6 +13,7 @@ import { ArrowLeftIcon, ExternalLinkIcon, MailIcon, PaperclipIcon } from "lucide
 import type { ReactNode } from "react";
 
 import { usePrimarySettings } from "~/hooks/useSettings";
+import { cn } from "~/lib/utils";
 import { formatShortTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
@@ -257,6 +258,7 @@ function SlackConversationReaderBody({
   const status = reader.activity.state?.status;
   const summary = conversation?.conversation ?? row?.conversation;
   const isThread = conversationRef.threadTs !== undefined;
+  const topic = conversation?.conversation.topic;
   const teamId =
     (status !== undefined && status._tag !== "not-connected" ? status.teamId : undefined) ??
     summary?.teamId;
@@ -274,7 +276,8 @@ function SlackConversationReaderBody({
   const readable = failure?.reason !== "not-found" && (row?.readable ?? true);
   const title = conversationTitle(gt, summary, row);
   const kind = conversationKindLabel(gt, conversationRef, summary);
-  const reconnecting = status?._tag === "reconnecting" && status.userId !== undefined;
+  const reconnecting =
+    placement === "panel" && status?._tag === "reconnecting" && status.userId !== undefined;
   const viewerId =
     status !== undefined && status._tag !== "not-connected" ? status.userId : undefined;
   const mentionNames = slackMentionNames(
@@ -389,14 +392,33 @@ function SlackConversationReaderBody({
         onBack();
       }}
     >
-      <div className="flex h-11 shrink-0 items-center gap-1.5 px-2">
+      <div
+        className={cn(
+          "flex h-11 shrink-0 items-center gap-1.5",
+          placement === "page" ? "px-4" : "px-2",
+        )}
+      >
         {placement === "panel" && onBack !== undefined ? (
           <IconAction label={gt("Back")} onClick={onBack}>
             <ArrowLeftIcon aria-hidden className="size-3.5" />
           </IconAction>
         ) : null}
-        <h2 className="min-w-0 truncate text-sm font-medium text-foreground">{title}</h2>
-        <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
+        <div className="flex min-w-0 flex-col">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="min-w-0 truncate text-sm font-medium text-foreground">{title}</h2>
+            <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
+          </div>
+          {placement === "page" && !isThread && !reader.isPending && topic ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<p className="shrink-0 truncate text-xs text-muted-foreground" />}
+              >
+                {topic}
+              </TooltipTrigger>
+              <TooltipPopup>{topic}</TooltipPopup>
+            </Tooltip>
+          ) : null}
+        </div>
         <span className="ms-auto flex shrink-0 items-center gap-1">
           {markUnseenAction}
           {placement === "panel" ? (

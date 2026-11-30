@@ -256,7 +256,19 @@ describe("SlackFixture", () => {
         expect(readMention.channel).toMatchObject({
           last_read: "1799999760.123000",
           latest: { ts: "1799999760.123000" },
+          topic: { value: "Release train status. Ping <@U0000000002|Ada Park> for rollbacks" },
         });
+        const designInfo = yield* gateway.call("slack_get_channel_info", { channel_id: design });
+        expect(designInfo.channel).toMatchObject({
+          topic: { value: "" },
+          purpose: { value: "Share design drafts and coordinate reviews." },
+        });
+        const incidentInfo = yield* gateway.call("slack_get_channel_info", {
+          channel_id: incidents,
+        });
+        expect(incidentInfo.channel?.id).toBe(incidents);
+        expect(incidentInfo.channel).not.toHaveProperty("topic");
+        expect(incidentInfo.channel).not.toHaveProperty("purpose");
         const botHistory = yield* gateway
           .call("slack_get_channel_history", { channel_id: botDm })
           .pipe(Effect.flip);
