@@ -25,8 +25,25 @@ import {
 const decodeProjectCreatePayload = Schema.decodeUnknownSync(ProjectCreatePayload);
 const decodeProjectUpdatePayload = Schema.decodeUnknownSync(ProjectUpdatePayload);
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
+const decodeProjectReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
+const decodeProjectWriteFileInput = Schema.decodeUnknownSync(ProjectWriteFileInput);
 
 describe("project RPC errors", () => {
+  it("accepts deeply nested file paths longer than 512 characters", () => {
+    const relativePath = ["a".repeat(200), "b".repeat(200), "c".repeat(110), "demo.txt"].join("/");
+    expect(relativePath).toHaveLength(521);
+    const cwd = "/workspace";
+    expect(decodeProjectReadFileInput({ cwd, relativePath })).toEqual({
+      cwd,
+      relativePath,
+    });
+    expect(decodeProjectWriteFileInput({ cwd, relativePath, contents: "edited" })).toEqual({
+      cwd,
+      relativePath,
+      contents: "edited",
+    });
+  });
+
   it("keeps whitespace in file paths across the wire", () => {
     const roundTrip = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]) =>
       Schema.decodeUnknownSync(schema)(Schema.encodeSync(schema)(value));
