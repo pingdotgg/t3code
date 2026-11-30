@@ -275,7 +275,15 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
   ) {
     return frame;
   }
-  const { cwd: _cwd, model: _model, config, ...params } = record.params as Record<string, unknown>;
+  // Older recordings omitted the thread's permissions; turn/start still carries them.
+  const {
+    cwd: _cwd,
+    model: _model,
+    sandbox: _sandbox,
+    approvalPolicy: _approvalPolicy,
+    config,
+    ...params
+  } = record.params as Record<string, unknown>;
   // Older recordings omitted the source for ordinary threads.
   if (record.method === "thread/start" && params.threadSource === "user") {
     delete params.threadSource;
