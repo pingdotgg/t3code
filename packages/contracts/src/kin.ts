@@ -1,3 +1,4 @@
+export * from "./kinAsk.ts";
 export * from "./kinChat.ts";
 export * from "./kinChart.ts";
 export * from "./kinPage.ts";
