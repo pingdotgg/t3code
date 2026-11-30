@@ -33,7 +33,7 @@ function text(value: unknown): string {
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
-// claude-agent runs the Claude Code CLI, whose own transcript the Claude Code reader counts.
+// claude-agent runs the Claude Code CLI, which also records the turn in its own transcript.
 const CLAUDE_CODE_PROVIDER_ID = "claude-agent";
 
 function parseOpenCodeMessage(
@@ -43,6 +43,7 @@ function parseOpenCodeMessage(
     readonly sessionId?: string;
     readonly timestampMs?: number;
   } = {},
+  claudeTranscriptDir?: string,
 ): UsageRecord | null {
   let parsed: unknown;
   try {
@@ -57,7 +58,6 @@ function parseOpenCodeMessage(
   const modelReference = object(message.model);
   const model = text(modelReference.id) || text(modelReference.modelID) || text(message.modelID);
   const providerId = text(modelReference.providerID) || text(message.providerID);
-  if (providerId === CLAUDE_CODE_PROVIDER_ID) return null;
   const timestampMs = object(message.time).created ?? fallback.timestampMs;
   if (!model || typeof timestampMs !== "number" || !Number.isFinite(timestampMs)) return null;
   const reasoningTokens = tokens(usage.reasoning);
@@ -88,6 +88,9 @@ function parseOpenCodeMessage(
         : null,
     speed: "standard",
     dedupeKey: id ? `opencode:${id}` : null,
+    ...(providerId === CLAUDE_CODE_PROVIDER_ID && claudeTranscriptDir !== undefined
+      ? { alsoRecordedIn: claudeTranscriptDir }
+      : {}),
   };
 }
 
@@ -104,7 +107,8 @@ interface CachedRow {
   readonly record: UsageRecord | null;
 }
 
-// Parsed rows by `${databasePath}\0${table}`, then rowid, so unchanged rows are not read again.
+// Parsed rows by database, table and Claude transcript folder, then rowid, so unchanged rows are
+// not read again.
 const rowCache = new Map<string, { version: string; rows: Map<number, CachedRow> }>();
 // Concurrent scans of the same database would each read every uncached row.
 const scanLock = Semaphore.makeUnsafe(1);
@@ -133,6 +137,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   root: string,
   sinceMs: number,
   retentionCutoffMs = sinceMs,
+  claudeTranscriptDir?: string,
 ): Effect.fn.Return<OpenCodeUsageReadResult, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -298,7 +303,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           timestamp === "NULL" ? [] : [sinceMs],
         )).toSorted((a, b) => a.row_id - b.row_id);
         databaseRows += listed.length;
-        const key = `${file.path}\0${table}`;
+        const key = `${file.path}\0${table}\0${claudeTranscriptDir ?? ""}`;
         const previous = rowCache.get(key);
         const reusable = previous?.version === version ? previous.rows : undefined;
         const cached = new Map<number, CachedRow>();
@@ -340,11 +345,15 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           for (const row of rows) {
             parsed.set(
               row.row_id,
-              parseOpenCodeMessage(text(row.data), {
-                id: text(row.id),
-                sessionId: text(row.session_id),
-                ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
-              }),
+              parseOpenCodeMessage(
+                text(row.data),
+                {
+                  id: text(row.id),
+                  sessionId: text(row.session_id),
+                  ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
+                },
+                claudeTranscriptDir,
+              ),
             );
           }
           // Rows the SQL filter dropped are cached as empty so they are not read again either.
@@ -436,7 +445,9 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
             const file = { path: entry, records: [] as UsageRecord[] };
             files.push(file);
             yield* fileSystem.readFileString(entry).pipe(
-              Effect.map((source) => append(file.records, parseOpenCodeMessage(source, { id }))),
+              Effect.map((source) =>
+                append(file.records, parseOpenCodeMessage(source, { id }, claudeTranscriptDir)),
+              ),
               Effect.catchTags({
                 PlatformError: (cause) => {
                   if (!isNotFound(cause)) error = true;
@@ -500,14 +511,26 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
     windowStartMs,
     retentionCutoffMs,
   }) {
-    const roots = new Set<string>();
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    // Each data folder, with the Claude Code transcript folder its claude-agent turns go to.
+    const roots = new Map<string, string>();
     for (const instance of instances) {
-      for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) roots.add(root);
+      const claudeHome =
+        instance.environment.CLAUDE_CONFIG_DIR?.trim() || path.join(homeDirectory, ".claude");
+      const projects = path.resolve(expandHomePath(claudeHome, homeDirectory), "projects");
+      const claudeTranscriptDir = yield* fileSystem
+        .realPath(projects)
+        .pipe(Effect.orElseSucceed(() => projects));
+      for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) {
+        if (!roots.has(root)) roots.set(root, claudeTranscriptDir);
+      }
     }
     return yield* Effect.forEach(
       roots,
-      (dir) =>
-        readOpenCodeUsage(dir, windowStartMs, retentionCutoffMs).pipe(
+      ([dir, claudeTranscriptDir]) =>
+        readOpenCodeUsage(dir, windowStartMs, retentionCutoffMs, claudeTranscriptDir).pipe(
           Effect.map((result) => ({
             dir,
             files: result.missing && !result.error ? null : result.files,

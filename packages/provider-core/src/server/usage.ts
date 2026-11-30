@@ -26,6 +26,8 @@ export interface UsageRecord {
   readonly modelCalls?: number;
   readonly unresolvedServiceTierTurnId?: string;
   readonly dedupeKey: string | null;
+  /** A transcript folder that also records this usage; aggregation skips it while that folder is read. */
+  readonly alsoRecordedIn?: string;
 }
 
 export const EMPTY_TOTALS: UsageTokenTotals = {

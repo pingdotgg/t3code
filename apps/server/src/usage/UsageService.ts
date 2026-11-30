@@ -980,6 +980,8 @@ export const make = Effect.gen(function* () {
         return within;
       };
     };
+    // Usage another provider's agent recorded in a transcript folder read here counts there alone.
+    const readDirs = new Set(scannedDirs.map((source) => source.dir));
     const filesByDir = scannedDirs.map(({ provider, dir, files }) => {
       const retainedFiles = [...(files ?? [])];
       const livePaths = new Set(retainedFiles.map((file) => file.path));
@@ -1004,7 +1006,9 @@ export const make = Effect.gen(function* () {
       return retainedFiles.flatMap((file) => {
         // A keyed copy outside the window still claims its key, so a later copy is not counted.
         const records = file.records.filter(
-          (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
+          (record) =>
+            (record.alsoRecordedIn === undefined || !readDirs.has(record.alsoRecordedIn)) &&
+            (record.dedupeKey !== null || inWindow(record.timestampMs)),
         );
         const malformedRecords = file.malformedRecords.filter(inWindow);
         return records.length === 0 && malformedRecords.length === 0

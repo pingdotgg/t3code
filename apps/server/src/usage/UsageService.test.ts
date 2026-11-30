@@ -2416,6 +2416,55 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("counts OpenCode claude-agent turns once, under Claude Code while it is read", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const message = yield* encodeUnknownJson({
+        id: "msg_claude_agent",
+        sessionID: "session-1",
+        role: "assistant",
+        model: { id: "haiku", providerID: "claude-agent" },
+        time: { created: Date.parse("2026-08-01T10:00:00Z") },
+        tokens: { input: 2, output: 4, reasoning: 0, cache: { read: 0, write: 0 } },
+      });
+      yield* Effect.promise(async () => {
+        const directory = NodePath.join(home, "opencode", "storage", "message", "session-1");
+        await NodeFSP.mkdir(directory, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(directory, "msg_claude_agent.json"), message);
+      });
+      const openCodeOutput = (prefix: string, claudeAccess: "allowed" | "denied") =>
+        Effect.gen(function* () {
+          const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
+          return summary.buckets
+            .filter((bucket) => bucket.provider === "opencode")
+            .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0);
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix,
+              home,
+              environment: { CLAUDE_CONFIG_DIR: NodePath.join(home, "claude") },
+              settings: withDefaultInstances(
+                {
+                  ...settings,
+                  providerInstances: {
+                    ...settings.providerInstances,
+                    [ProviderInstanceId.make("claudeAgent")]: {
+                      ...settings.providerInstances[ProviderInstanceId.make("claudeAgent")],
+                      usageAccess: claudeAccess,
+                    },
+                  },
+                },
+                "opencode",
+              ),
+            }),
+          ),
+        );
+      assert.strictEqual(yield* openCodeOutput("usage-service-claude-agent-read", "allowed"), 0);
+      assert.strictEqual(yield* openCodeOutput("usage-service-claude-agent-unread", "denied"), 4);
+    }),
+  );
+
   it.effect("counts unpriced tokens from the unpriced records of a mixed model", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
