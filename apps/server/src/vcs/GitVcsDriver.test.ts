@@ -3080,13 +3080,13 @@ it.effect.each(["empty", "failed", "truncated"] as const)(
                 }),
               );
             }
-            return liveProcess
-              .run(input)
-              .pipe(
-                Effect.map((result) =>
-                  probe === "truncated" ? { ...result, stdoutTruncated: true } : result,
-                ),
-              );
+            return Effect.succeed({
+              exitCode: ChildProcessSpawner.ExitCode(0),
+              stdout: "100644\0",
+              stderr: "",
+              stdoutTruncated: probe === "truncated",
+              stderrTruncated: false,
+            });
           },
         }),
       );
