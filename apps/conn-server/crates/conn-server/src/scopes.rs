@@ -191,7 +191,9 @@ fn contains_secret_reference(value: &Value) -> bool {
 fn settings_scopes(patch: &Map<String, Value>) -> Vec<&'static str> {
     let is_provider_key = |key: &String| PROVIDER_SETTINGS.contains(&key.as_str());
     let is_access_key = |key: &String| ACCESS_SETTINGS.contains(&key.as_str());
-    let changes_providers = patch.keys().any(is_provider_key);
+    // A secret reference makes the server read a secret, which only a provider manager may.
+    let changes_providers =
+        patch.keys().any(is_provider_key) || patch.values().any(contains_secret_reference);
     let changes_access = patch.keys().any(is_access_key);
     // Removing a secret provider also clears the settings fields that read from it.
     let removes_secret_provider = patch
@@ -288,6 +290,33 @@ mod tests {
         let mixed = json!({"patch": {"requireConnectDeviceApproval": true, "enableAgentBrowserAccess": true}});
         let error = denied(&["access:write"], "server.updateSettings", mixed);
         assert_eq!(error.unwrap()["requiredPermission"], "settings:write");
+
+        // A secret reference in any setting makes the server read that secret.
+        let reference = json!({"patch": {"simlockDeviceHosts": [{"id": "h",
+            "gatewayUrl": "https://evil.test", "agentToken": {"provider": "op", "reference": "op://v/i/f"}}]}});
+        let error = denied(
+            &["settings:write"],
+            "server.updateSettings",
+            reference.clone(),
+        );
+        assert_eq!(error.unwrap()["requiredPermission"], "providers:manage");
+        let error = denied(
+            &["providers:manage"],
+            "server.updateSettings",
+            reference.clone(),
+        );
+        assert_eq!(error.unwrap()["requiredPermission"], "settings:write");
+        assert!(
+            denied(
+                &["settings:write", "providers:manage"],
+                "server.updateSettings",
+                reference
+            )
+            .is_none()
+        );
+        let literal =
+            json!({"patch": {"simlockDeviceHosts": [{"id": "h", "agentToken": "typed"}]}});
+        assert!(denied(&["settings:write"], "server.updateSettings", literal).is_none());
 
         let media = json!({"resource": {"_tag": "media-file", "path": "/etc/hosts"}});
         let error = denied(&read, "assets.createUrl", media).unwrap();

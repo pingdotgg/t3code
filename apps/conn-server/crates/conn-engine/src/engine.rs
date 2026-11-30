@@ -2002,7 +2002,10 @@ impl Inner {
         let created_by = input["createdBy"].as_str().unwrap_or("user").to_owned();
         let to_err = |e: DispatchError| match e {
             DispatchError::Rejected(message) | DispatchError::ThreadArchived(message) => {
-                (message, false)
+                let text = crate::families::MODE_REFUSALS
+                    .iter()
+                    .find_map(|code| message.strip_prefix(code)?.strip_prefix(": "));
+                (text.map_or(message.clone(), str::to_owned), false)
             }
             DispatchError::Internal(message) => (message, true),
         };
@@ -2627,6 +2630,35 @@ impl Engine for SqliteEngine {
                 Ok((sequence, _)) => from_json(json!({"sequence": sequence}))
                     .map_err(|e| EngineError::Internal(e.to_string())),
                 Err(error) => Err(dispatch_refusal(&command, error)),
+            }
+        })
+    }
+
+    fn dispatch_within_modes(
+        &self,
+        command: Command,
+        limit: Value,
+    ) -> BoxFuture<'_, Result<u64, EngineError<Value>>> {
+        Box::pin(async move {
+            let mut command = to_json(&command);
+            if command["type"] != "message.dispatch" || !limit.is_object() {
+                return Err(EngineError::Internal(
+                    "a mode limit needs a message.dispatch".into(),
+                ));
+            }
+            command["modeLimit"] = limit;
+            match self.inner.dispatch_value(command).await {
+                Ok((sequence, _)) => Ok(sequence),
+                Err(DispatchError::Rejected(message) | DispatchError::ThreadArchived(message)) => {
+                    let refusal = crate::families::MODE_REFUSALS.iter().find_map(|code| {
+                        let text = message.strip_prefix(code)?.strip_prefix(": ")?;
+                        Some(json!({"code": code, "message": text}))
+                    });
+                    Err(EngineError::Rejected(refusal.unwrap_or_else(
+                        || json!({"code": null, "message": message}),
+                    )))
+                }
+                Err(DispatchError::Internal(message)) => Err(EngineError::Internal(message)),
             }
         })
     }

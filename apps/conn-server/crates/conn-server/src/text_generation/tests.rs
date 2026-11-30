@@ -294,7 +294,7 @@ async fn lists_once_per_config_following_anthropic_pages_until_refreshed() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn checks_unsaved_settings_keeping_the_saved_key_behind_the_marker() {
+async fn checks_unsaved_settings_keeping_the_saved_key_behind_the_marker_for_its_address() {
     let stub = Stub::start(|request| {
         let body = if request.path.ends_with("/chat/completions") {
             json!({"choices": [{"finish_reason": "stop", "message": {"content": "OK"}}]})
@@ -336,8 +336,20 @@ async fn checks_unsaved_settings_keeping_the_saved_key_behind_the_marker() {
         seen,
         [
             ("/new/v1/models", Some("Bearer typed-key")),
-            ("/new/v1/models", Some("Bearer saved-key")),
+            ("/new/v1/models", None),
         ]
+    );
+    // The saved address still gets the saved key.
+    f.generators
+        .list_models(input(json!({"id": ID, "config": {
+            "kind": "openaiCompatible", "baseUrl": format!("{}/v1", stub.base),
+            "apiKey": crate::settings::SECRET_REDACTED, "enabled": true,
+        }})))
+        .await
+        .unwrap();
+    assert_eq!(
+        stub.taken()[0].header("authorization"),
+        Some("Bearer saved-key")
     );
     // Listing alone proves nothing about the key on some APIs; a test asks the model itself.
     let tested = f

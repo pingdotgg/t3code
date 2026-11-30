@@ -563,6 +563,19 @@ pub trait Engine: Send + Sync {
         ))))
     }
 
+    /// [`Engine::dispatch`] for a `message.dispatch` that a caller limited to `limit`
+    /// (`{runtimeMode, interactionMode}`, T3 `DispatchModeLimit`). The check runs in the
+    /// command's write, so a user who raised the thread's modes meanwhile wins. Refused, with
+    /// `code` `runtime_mode_escalation_denied` or `interaction_mode_escalation_denied`, when the
+    /// thread runs above it. Resolves with the sequence of the last event.
+    fn dispatch_within_modes(
+        &self,
+        _command: Command,
+        _limit: Value,
+    ) -> BoxFuture<'_, Result<u64, EngineError<Value>>> {
+        unsupported("a dispatch with a mode limit")
+    }
+
     /// Whether a thread with this ID was ever deleted, so its ID may carry an earlier
     /// thread's rows. An engine that cannot tell answers `true`.
     fn thread_ever_deleted(&self, _thread_id: &str) -> BoxFuture<'_, Result<bool, String>> {

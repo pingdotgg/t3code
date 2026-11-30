@@ -250,8 +250,10 @@ impl TextGenerators {
             None => saved.clone(),
             Some(mut unsaved) => {
                 if unsaved.get("apiKey").and_then(Value::as_str) == Some(SECRET_REDACTED) {
+                    // The saved key goes only to the address it was saved for.
                     let key = saved
                         .as_ref()
+                        .filter(|s| s.get("baseUrl") == unsaved.get("baseUrl"))
                         .and_then(|s| s.get("apiKey"))
                         .cloned()
                         .unwrap_or_else(|| Value::String(String::new()));

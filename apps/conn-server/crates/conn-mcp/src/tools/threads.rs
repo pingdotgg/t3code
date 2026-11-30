@@ -715,6 +715,38 @@ pub(super) async fn launch(cx: &Cx<'_>, args: &Args) -> ToolResult {
         Some(key) => cx.hashed_id("mcp:launch:", key),
         None => format!("mcp:launch:{}", conn_support::uuid_v4()),
     };
+    if str_arg(args, "clientRequestId").is_some() {
+        match cx.projection(&command_id).await {
+            Ok(launched)
+                if launched["thread"]["deletedAt"].is_null()
+                    && launched["thread"]["projectId"] != project_id.as_str() =>
+            {
+                return Err(fail(
+                    "invalid_request",
+                    "A launch retry must use the original project.",
+                ));
+            }
+            Ok(_)
+            | Err(ToolError::Failure {
+                code: "thread_not_found",
+                ..
+            }) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    // A retry is checked too: the path is what the thread binds.
+    if let Some(strategy) = args.get("workspaceStrategy")
+        && strategy["type"] == "existing_worktree"
+    {
+        let root = super::worktree::project(cx, &json!({"projectId": project_id}))
+            .await
+            .map_err(|_| fail("invalid_request", "The project was not found."))?["workspaceRoot"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert_project_worktree(&root, strategy["worktreePath"].as_str().unwrap_or_default())
+            .await?;
+    }
     let model_selection = args
         .get("modelSelection")
         .cloned()
@@ -779,6 +811,28 @@ pub(super) async fn launch(cx: &Cx<'_>, args: &Args) -> ToolResult {
         "runId": run.map_or(Value::Null, |r| r["id"].clone()),
         "status": run.map_or(Value::Null, |r| r["status"].clone()),
     }))
+}
+
+/// TS `assertProjectWorktree`: an `existing_worktree` launch binds only one of the project's
+/// git worktrees (its root among them), never any folder on the host.
+async fn assert_project_worktree(root: &str, worktree_path: &str) -> Result<(), ToolError> {
+    let real = |path: std::path::PathBuf| async move {
+        tokio::fs::canonicalize(&path).await.unwrap_or(path)
+    };
+    let mut worktrees = Vec::new();
+    for worktree in conn_vcs::worktree::list_worktrees(std::path::Path::new(root))
+        .await
+        .unwrap_or_default()
+    {
+        worktrees.push(real(worktree.path).await);
+    }
+    if worktree_path.is_empty() || !worktrees.contains(&real(worktree_path.into()).await) {
+        return Err(fail(
+            "invalid_request",
+            "worktreePath must be one of the project's git worktrees. conn_worktree_list shows them.",
+        ));
+    }
+    Ok(())
 }
 
 /// `{instanceId, model, options?}`; `provider` names the instance in older clients.

@@ -152,6 +152,9 @@ pub fn content_type(path: &str) -> &'static str {
             ".js" | ".mjs" => Some("text/javascript; charset=utf-8"),
             ".json" => Some("application/json"),
             ".txt" | ".md" => Some("text/plain; charset=utf-8"),
+            ".shtml" => Some("text/html"),
+            ".xhtml" => Some("application/xhtml+xml"),
+            ".xml" => Some("application/xml"),
             _ => None,
         })
         .unwrap_or("application/octet-stream")

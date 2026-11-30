@@ -98,6 +98,40 @@ async fn create_threads_inherits_checkout_records_timeline_and_retries() {
         )
         .await;
     assert_eq!(code, "runtime_mode_escalation_denied");
+
+    // A retry with a prompt may not start an idle child its user raised above the caller.
+    let idle = agent
+        .ok(
+            "create_threads",
+            json!({"threads":[{}],"clientRequestId":"raised"}),
+        )
+        .await;
+    let child = idle["threads"][0]["threadId"].as_str().unwrap().to_owned();
+    f.service
+        .config
+        .engine
+        .dispatch(
+            conn_contract::from_json(json!({"type": "thread.runtime-mode.set",
+                "commandId": "raise-child", "threadId": child, "runtimeMode": "full-access"}))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (code, _) = agent
+        .failure(
+            "create_threads",
+            json!({"threads":[{"prompt":"go"}],"clientRequestId":"raised"}),
+        )
+        .await;
+    assert_eq!(code, "runtime_mode_escalation_denied");
+    let projection = f
+        .service
+        .config
+        .engine
+        .get_thread_projection(child.as_str().into())
+        .await
+        .unwrap();
+    assert_eq!(projection["runs"].as_array().unwrap().len(), 0);
 }
 
 #[tokio::test(flavor = "current_thread")]

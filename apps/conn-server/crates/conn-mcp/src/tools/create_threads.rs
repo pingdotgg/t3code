@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+use conn_contract::from_json;
+
 use super::{Args, Cx, ToolResult, encode, fail, internal, threads};
 use crate::view;
 
@@ -100,12 +102,37 @@ pub(super) async fn create(cx: &Cx<'_>, args: &Args) -> ToolResult {
                     .map_err(internal)?,
                 &projection["thread"]["modelSelection"],
             )?;
-            cx.dispatch(json!({
+            // A retry may start a thread its user raised since it was made idle: the prompt
+            // may not run above the caller's current modes (T3 `DispatchModeLimit`).
+            let limits = cx.writing_caller().await?;
+            cx.within_limits(&limits, &projection["thread"])?;
+            let command: conn_contract::Command = from_json(json!({
                 "type":"message.dispatch", "commandId":dispatch_id,
                 "threadId":thread_id,"messageId":message_id,"text":prompt,"attachments":[],
                 "senderThreadId":caller.thread_id,"modelSelection":projection["thread"]["modelSelection"],
                 "dispatchMode":{"type":"start_immediately"},"createdBy":"agent","creationSource":"mcp",
-            })).await.map_err(|e| indexed_dispatch_error(e, &format!("Unable to start thread {}", index + 1)))?;
+            }))
+            .map_err(|e| internal(format!("bad command: {e}")))?;
+            let limit = json!({"runtimeMode":limits.runtime_mode,"interactionMode":limits.interaction_mode});
+            match cx.engine().dispatch_within_modes(command, limit).await {
+                Ok(_) => {}
+                Err(conn_engine::EngineError::Rejected(error)) => {
+                    let message = error["message"].as_str().unwrap_or_default();
+                    return Err(match error["code"].as_str() {
+                        Some("runtime_mode_escalation_denied") => {
+                            fail("runtime_mode_escalation_denied", message)
+                        }
+                        Some("interaction_mode_escalation_denied") => {
+                            fail("interaction_mode_escalation_denied", message)
+                        }
+                        _ => fail(
+                            "orchestration_error",
+                            format!("Unable to start thread {}: {message}", index + 1),
+                        ),
+                    });
+                }
+                Err(conn_engine::EngineError::Internal(message)) => return Err(internal(message)),
+            }
             projection = cx.projection(&thread_id).await?;
         }
         let child_run = projection["runs"].as_array().and_then(|runs| runs.last());

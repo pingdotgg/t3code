@@ -185,14 +185,17 @@ fn refuse_above_mode_limit(
     use conn_support::modes::{interaction_rank, runtime_rank};
     let mode = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
     let (runtime, interaction) = (mode(thread, "runtimeMode"), mode(thread, "interactionMode"));
-    if runtime_rank(&runtime) > runtime_rank(&mode(limit, "runtimeMode"))
-        || interaction_rank(&interaction) > interaction_rank(&mode(limit, "interactionMode"))
-    {
-        return reject(format!(
-            "Thread {thread_id} now runs in {runtime}/{interaction} mode, above what this caller may change."
-        ));
-    }
-    Ok(())
+    let code = if runtime_rank(&runtime) > runtime_rank(&mode(limit, "runtimeMode")) {
+        "runtime_mode_escalation_denied"
+    } else if interaction_rank(&interaction) > interaction_rank(&mode(limit, "interactionMode")) {
+        "interaction_mode_escalation_denied"
+    } else {
+        return Ok(());
+    };
+    // Starts with its code, as `families::MODE_REFUSALS` reads it.
+    reject(format!(
+        "{code}: Thread {thread_id} now runs in {runtime}/{interaction} mode, above what this caller may change."
+    ))
 }
 
 /// A launch's own checks, run in its command's write before the decision. T3 runs them in

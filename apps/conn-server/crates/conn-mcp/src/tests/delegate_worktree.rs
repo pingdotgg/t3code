@@ -280,19 +280,22 @@ async fn a_parent_commit_missing_from_the_project_is_refused() {
     git(&other, &["init", "-q", "-b", "main"]);
     std::fs::write(other.join("x.txt"), "x\n").unwrap();
     commit_all(&other, "other");
-    let mut c = Client::open(&f.service, client(true)).await;
-    let parent = c
-        .ok(
-            "conn_thread_launch",
-            json!({
-                "projectId": project_id(), "title": "Parent", "message": "hang",
-                "modelSelection": {"instanceId": "claudeAgent", "model": "claude-haiku-5-5"},
-                "runtimeMode": "auto",
-                "workspaceStrategy": {"type": "existing_worktree", "worktreePath": other, "branch": "main"},
-            }),
-        )
-        .await;
-    let caller = agent_of(&f, parent["threadId"].as_str().unwrap());
+    // `conn_thread_launch` binds only project worktrees, so the client launch binds it.
+    f.service
+        .config
+        .engine
+        .launch_thread(json!({
+            "commandId": "foreign-parent", "threadId": "foreign-parent",
+            "projectId": project_id(), "title": "Parent",
+            "modelSelection": {"instanceId": "claudeAgent", "model": "claude-haiku-5-5"},
+            "runtimeMode": "auto", "interactionMode": "default",
+            "workspaceStrategy": {"type": "existing_worktree", "worktreePath": other, "branch": "main"},
+            "initialMessage": {"messageId": "foreign-parent", "text": "hang", "attachments": []},
+            "createdBy": "user", "creationSource": "web",
+        }))
+        .await
+        .unwrap();
+    let caller = agent_of(&f, "foreign-parent");
     let mut agent = Client::open(&f.service, caller).await;
     let (code, message) = agent
         .failure(
@@ -744,4 +747,72 @@ async fn child_thread_projection(f: &Fixture, child: &str) -> Value {
         .await
         .map(|p| conn_contract::to_json(&p))
         .unwrap()
+}
+
+/// `assertProjectWorktree` (upstream #37822): `existing_worktree` binds the project's root or
+/// one of its git worktrees, on a first launch and on a retry; a retry keeps its project.
+#[tokio::test(flavor = "current_thread")]
+async fn a_launch_binds_only_a_worktree_of_its_project() {
+    let f = fixture_with_host("launch-existing-worktree", Some(GitHost::new("launch")));
+    let root = git_project(&f).await;
+    let linked = f.dir.join("linked");
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let outside = f.dir.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let mut c = Client::open(&f.service, client(true)).await;
+    let launch = |path: &std::path::Path, key: &str| {
+        json!({
+            "projectId": project_id(), "title": "Bound", "clientRequestId": key,
+            "modelSelection": {"instanceId": "claudeAgent", "model": "claude-haiku-5-5"},
+            "workspaceStrategy": {"type": "existing_worktree", "worktreePath": path},
+        })
+    };
+    for (path, key) in [(&root, "root"), (&linked, "linked")] {
+        c.ok("conn_thread_launch", launch(path, key)).await;
+    }
+    let refused =
+        "worktreePath must be one of the project's git worktrees. conn_worktree_list shows them.";
+    for path in [
+        outside.clone(),
+        root.join("../outside"),
+        std::path::PathBuf::from("/"),
+        f.dir.join("missing"),
+    ] {
+        let (code, message) = c
+            .failure("conn_thread_launch", launch(&path, "outside"))
+            .await;
+        assert_eq!(
+            (code.as_str(), message.as_str()),
+            ("invalid_request", refused),
+            "{path:?}"
+        );
+    }
+    // A retry of an accepted launch is checked again.
+    let (code, message) = c
+        .failure("conn_thread_launch", launch(&outside, "linked"))
+        .await;
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        ("invalid_request", refused)
+    );
+    let mut moved = launch(&linked, "linked");
+    moved["projectId"] = json!("project:other");
+    let (code, message) = c.failure("conn_thread_launch", moved).await;
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        (
+            "invalid_request",
+            "A launch retry must use the original project."
+        )
+    );
 }

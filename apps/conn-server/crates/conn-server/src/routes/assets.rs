@@ -201,13 +201,11 @@ async fn serve_file(
         }
     }
     response_headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    let media = response_headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|t| {
-            let t = t.to_ascii_lowercase();
-            t.starts_with("audio/") || t.starts_with("video/")
-        });
+    // The signed type, not the served one: a page's own video keeps its cache.
+    let media = mime_type.as_deref().is_some_and(|t| {
+        let t = t.to_ascii_lowercase();
+        t.starts_with("audio/") || t.starts_with("video/")
+    });
     if media {
         response_headers.insert(
             header::CACHE_CONTROL,
@@ -438,6 +436,33 @@ mod mcp_app_asset_tests {
                 .status(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    /// Upstream #42999: a signed media type is not cached; a page's own video, signed with no
+    /// type, keeps the page's cache.
+    #[tokio::test(flavor = "current_thread")]
+    async fn media_is_uncached_by_its_signed_type() {
+        let dir =
+            std::env::temp_dir().join(format!("conn-media-cache-{}", conn_support::uuid_v4()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let path = dir.join("clip.mp4");
+        tokio::fs::write(&path, b"fake").await.unwrap();
+        let cache = |mime: Option<&str>| {
+            let path = path.clone();
+            let mime = mime.map(str::to_owned);
+            async move {
+                serve_file(&path, false, None, mime, None, None, true)
+                    .await
+                    .unwrap()
+                    .headers()[header::CACHE_CONTROL]
+                    .to_str()
+                    .unwrap()
+                    .to_owned()
+            }
+        };
+        assert_eq!(cache(Some("video/mp4")).await, "private, no-store");
+        assert_eq!(cache(None).await, "private, max-age=3600");
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 }

@@ -381,14 +381,17 @@ impl Files {
                             .and_then(|p| dimensions_of(&p))
                     })
                     .flatten();
+                let download = generic && video_mime.is_none() && inline_mime.is_none();
+                // A client-named type is kept only where it cannot make the bytes render as a
+                // document: a video, or a download (its headers drop unsafe types).
                 let mime_type = inline_mime
                     .map(str::to_owned)
-                    .or_else(|| video_mime.clone())
-                    .or_else(|| attachment.mime_type.clone());
+                    .or(video_mime)
+                    .or_else(|| download.then(|| attachment.mime_type.clone()).flatten());
                 Finalized {
                     claims: Claims::Attachment {
                         attachment_id: attachment.attachment_id.clone(),
-                        download: generic && video_mime.is_none() && inline_mime.is_none(),
+                        download,
                         file_name: attachment.file_name.clone(),
                         mime_type,
                         render_intent: (inline_mime == Some("text/html"))
@@ -1043,8 +1046,6 @@ pub fn response_headers(
 ) -> Vec<(&'static str, String)> {
     const SVG_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
     const HTML_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
-    let lower = path.to_string_lossy().to_lowercase();
-    let inline = mime_type.map(|m| m.split(';').next().unwrap_or_default().trim().to_owned());
     let mut headers = vec![
         ("cache-control", "private, max-age=3600".to_owned()),
         ("x-content-type-options", "nosniff".to_owned()),
@@ -1062,33 +1063,42 @@ pub fn response_headers(
         ));
         return headers;
     }
-    match inline.as_deref() {
-        Some(m)
-            if is_token_mime(m)
-                && (m.to_ascii_lowercase().starts_with("audio/")
-                    || m.to_ascii_lowercase().starts_with("video/")) =>
-        {
-            headers.push(("content-type", m.to_owned()));
+    // One type decides both what the browser renders and the sandbox it renders in.
+    let served = inline_mime_type(path, mime_type);
+    let base = served.split(';').next().unwrap_or_default().trim();
+    if base.eq_ignore_ascii_case("text/html") {
+        headers.push(("content-type", "text/html; charset=utf-8".into()));
+        headers.push(("content-security-policy", HTML_CSP.into()));
+    } else {
+        if is_xml_document_mime(base) {
+            headers.push(("content-security-policy", SVG_CSP.into()));
         }
-        Some(m) if m.eq_ignore_ascii_case("application/pdf") => {
-            headers.push(("content-type", "application/pdf".into()));
-        }
-        Some(m) if m.eq_ignore_ascii_case("text/html") => {
-            headers.push(("content-type", "text/html; charset=utf-8".into()));
-            headers.push(("content-security-policy", HTML_CSP.into()));
-        }
-        _ if lower.ends_with(".html") || lower.ends_with(".htm") => {
-            headers.push(("content-type", "text/html; charset=utf-8".into()));
-            headers.push(("content-security-policy", HTML_CSP.into()));
-        }
-        _ => {
-            headers.push(("content-type", mime::content_type(&lower).to_owned()));
-            if lower.ends_with(".svg") {
-                headers.push(("content-security-policy", SVG_CSP.into()));
-            }
-        }
+        headers.push(("content-type", served));
     }
     headers
+}
+
+/// The type an inline file is served as: the signed type when it is a valid one, else the
+/// type of its extension. Signed types are the server's own choice, never a client's.
+fn inline_mime_type(path: &Path, claimed: Option<&str>) -> String {
+    match claimed.map(|m| m.split(';').next().unwrap_or_default().trim()) {
+        Some(m) if is_token_mime(m) => m.to_ascii_lowercase(),
+        _ => mime::content_type(&path.to_string_lossy()).to_owned(),
+    }
+}
+
+/// A type the browser parses as an XML document, which can run script (`text/xml`,
+/// `application/xhtml+xml`, `image/svg+xml`).
+fn is_xml_document_mime(m: &str) -> bool {
+    let lower = m
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    lower
+        .split_once('/')
+        .is_some_and(|(_, sub)| sub == "xml" || sub.starts_with("xml-") || sub.ends_with("+xml"))
 }
 
 fn is_token_mime(m: &str) -> bool {
@@ -1101,8 +1111,8 @@ fn is_token_mime(m: &str) -> bool {
 }
 
 fn is_safe_download_mime(m: &str) -> bool {
-    let lower = m.trim().to_ascii_lowercase();
-    is_token_mime(m) && lower != "text/html" && !lower.contains("/xml") && !lower.ends_with("+xml")
+    let m = m.trim();
+    is_token_mime(m) && !m.eq_ignore_ascii_case("text/html") && !is_xml_document_mime(m)
 }
 
 /// `downloadContentDisposition`.

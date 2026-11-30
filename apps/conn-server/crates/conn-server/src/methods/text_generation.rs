@@ -2,11 +2,9 @@
 //! an optional one-prompt test (`TextGenerators.ts`). The client's "Add text generator" wizard
 //! needs it to save. `crate::text_generation` holds the service.
 //!
-//! A deliberate difference from the T3 server: an unsaved config that carries the redaction
-//! marker as its key gets the saved key only when the caller holds `providers:manage`, the
-//! scope that changes text generators. Otherwise the server sends no key. The T3 server fills
-//! the saved key in for any `settings:write` caller, whatever host the config names
-//! (`TextGenerators.ts:133-138`), so that caller can send the key to a host of its choice.
+//! An unsaved config that carries the redaction marker as its key gets the saved key only for
+//! the saved `baseUrl` (`TextGenerators.ts`, upstream #38037). A deliberate difference from the
+//! T3 server: it also needs `providers:manage`, the scope that changes text generators.
 
 use conn_contract::{ListTextGeneratorModelsInput, SettingsSecretValue, TextGeneratorError, lit};
 
@@ -134,14 +132,20 @@ mod tests {
         assert_eq!(sent[0].path, "/new/v1/models");
         assert_eq!(sent[0].header("authorization"), None, "no key");
 
-        // The owner's Check after a changed host keeps working.
+        // Even the owner's Check sends the saved key only to the address it was saved for.
         let owner = caller(&["settings:write", "providers:manage"]);
         let result = handler(owner.clone(), check_with_marker(&other.base))
             .await
             .unwrap();
         assert_eq!(result["models"][0]["id"], "m");
-        let sent = other.taken();
-        assert_eq!(sent[0].header("authorization"), Some("Bearer saved-key"));
+        assert_eq!(other.taken()[0].header("authorization"), None, "no key");
+        let mut same = check_with_marker(&saved.base);
+        same["config"]["baseUrl"] = json!(format!("{}/v1", saved.base));
+        handler(owner.clone(), same).await.unwrap();
+        assert_eq!(
+            saved.taken()[0].header("authorization"),
+            Some("Bearer saved-key")
+        );
 
         // A typed key is the caller's own, so it is sent for either caller.
         let mut typed = check_with_marker(&other.base);

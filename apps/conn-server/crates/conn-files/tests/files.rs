@@ -1593,3 +1593,125 @@ fn serves_a_published_theme_background_and_nothing_else() {
     assert!(mint("../secrets").is_err());
     assert!(mint("Night").is_err());
 }
+
+/// Upstream #42999: an inline image attachment is served by its own type, never one the
+/// client names, so its bytes cannot render as a page with scripts.
+#[test]
+fn ignores_a_client_named_document_type_for_image_attachments() {
+    let f = fixture("assets-claimed-type");
+    let input = PersistChatAttachmentsInput {
+        thread_id: "t1".into(),
+        message_id: "m1".into(),
+        attachments: vec![UploadChatImageAttachment {
+            id: None,
+            r#type: lit::Image,
+            name: "a.png".into(),
+            mime_type: "image/png".into(),
+            size_bytes: 2,
+            data_url: "data:image/png;base64,aGk=".into(),
+            source: None,
+        }],
+    };
+    let ChatAttachment::Image(image) = &f.files.attachments.persist_data_urls(&input).unwrap()[0]
+    else {
+        panic!()
+    };
+    let context = AssetContext {
+        workspace_root: None,
+        project_favicon_path: None,
+    };
+    let now = now_ms();
+    for claimed in ["text/html", "image/svg+xml", "application/xhtml+xml"] {
+        let url = f
+            .files
+            .create_asset_url(
+                &resource(
+                    json!({"_tag": "attachment", "attachmentId": image.id, "mimeType": claimed}),
+                ),
+                &context,
+                now,
+            )
+            .unwrap();
+        let (token, name) = token_and_name(&url.relative_url);
+        let Some(Served::File {
+            mime_type,
+            download,
+            ..
+        }) = f.files.resolve_asset(&token, &name, now)
+        else {
+            panic!("not served")
+        };
+        assert_eq!((mime_type, download), (None, false), "{claimed}");
+    }
+}
+
+/// Upstream #42999: one type decides the `Content-Type` and the sandbox of an inline file.
+#[test]
+fn response_headers_choose_the_sandbox_from_the_type_they_serve() {
+    use conn_files::assets::{Disposition, response_headers};
+    const HTML_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
+    const SVG_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+    let served = |path: &str, claimed: Option<&str>| {
+        let headers = response_headers(Path::new(path), Disposition::Inline, None, claimed);
+        let get = |name: &str| {
+            headers
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.clone())
+        };
+        (get("content-type").unwrap(), get("content-security-policy"))
+    };
+    let html = (
+        "text/html; charset=utf-8".to_owned(),
+        Some(HTML_CSP.to_owned()),
+    );
+    for (path, claimed) in [
+        ("a.html", None),
+        ("A.HTM", None),
+        ("a.shtml", None),
+        ("upload.bin", Some("text/html")),
+        ("upload.bin", Some("TEXT/HTML; charset=latin1")),
+    ] {
+        assert_eq!(served(path, claimed), html, "{path} {claimed:?}");
+    }
+    for (path, claimed, expected) in [
+        ("a.xhtml", None, "application/xhtml+xml"),
+        ("a.xml", None, "application/xml"),
+        ("a.SVG", None, "image/svg+xml"),
+        ("upload.bin", Some("image/svg+xml"), "image/svg+xml"),
+        ("a.png", Some("text/xml"), "text/xml"),
+    ] {
+        assert_eq!(
+            served(path, claimed),
+            (expected.to_owned(), Some(SVG_CSP.to_owned())),
+            "{path} {claimed:?}"
+        );
+    }
+    assert_eq!(
+        served("a.docx", None),
+        (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document".to_owned(),
+            None
+        )
+    );
+    assert_eq!(
+        served("a.bin", None),
+        ("application/octet-stream".to_owned(), None)
+    );
+    assert_eq!(
+        served("a.css", None),
+        ("text/css; charset=utf-8".to_owned(), None)
+    );
+    assert_eq!(
+        served("clip.mp4", Some("video/mp4")),
+        ("video/mp4".to_owned(), None)
+    );
+    // A download never renders, whatever its type.
+    let download = response_headers(
+        Path::new("a.svg"),
+        Disposition::Download,
+        Some("a.svg"),
+        Some("image/svg+xml"),
+    );
+    assert!(download.contains(&("content-type", "application/octet-stream".to_owned())));
+}

@@ -360,6 +360,113 @@ pub(super) fn restore_echoed_references(
     });
 }
 
+/// `withoutRedirectedSecrets`: a save that changes where an entry sends its secret and keeps
+/// that secret (the marker, or the same reference) clears it, so a caller cannot send a saved
+/// secret to an address of its choice. A secret typed in the same save is kept.
+pub(super) fn without_redirected_secrets(
+    current: &Map<String, Value>,
+    next: &mut Map<String, Value>,
+) {
+    let entry = |section: &str, id: &str| {
+        current
+            .get(section)
+            .and_then(|entries| entries.get(id))
+            .and_then(Value::as_object)
+    };
+    if let Some(Value::Object(instances)) = next.get_mut("providerInstances") {
+        for (id, instance) in instances.iter_mut() {
+            let Some(previous) = entry("providerInstances", id) else {
+                continue;
+            };
+            let opencode = |i: &Map<String, Value>| i.get("driver") == Some(&json!("opencode"));
+            if let Value::Object(instance) = instance
+                && opencode(instance)
+                && opencode(previous)
+                && let Some(Value::Object(config)) = instance.get_mut("config")
+            {
+                let before = previous.get("config").and_then(Value::as_object);
+                rebound(config, before, "serverPassword", "serverUrl");
+            }
+        }
+    }
+    for (section, secret, url) in [
+        ("usageLimitSources", "managementKey", "url"),
+        ("textGenerators", "apiKey", "baseUrl"),
+    ] {
+        if let Some(Value::Object(entries)) = next.get_mut(section) {
+            for (id, value) in entries.iter_mut() {
+                if let Value::Object(value) = value {
+                    rebound(value, entry(section, id), secret, url);
+                }
+            }
+        }
+    }
+    let previous_hosts: Vec<&Map<String, Value>> = current
+        .get("simlockDeviceHosts")
+        .and_then(Value::as_array)
+        .map(|hosts| hosts.iter().filter_map(Value::as_object).collect())
+        .unwrap_or_default();
+    if let Some(Value::Array(hosts)) = next.get_mut("simlockDeviceHosts") {
+        for host in hosts.iter_mut().filter_map(Value::as_object_mut) {
+            let Some(id) = host.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let previous = previous_hosts
+                .iter()
+                .find(|h| h.get("id").and_then(Value::as_str) == Some(id))
+                .copied();
+            rebound(host, previous, "agentToken", "gatewayUrl");
+        }
+    }
+}
+
+fn rebound(
+    entry: &mut Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+    secret: &str,
+    url: &str,
+) {
+    let Some(previous) = previous else {
+        return;
+    };
+    if destination(previous.get(url)) != destination(entry.get(url))
+        && kept_secret(entry.get(secret), previous.get(secret))
+    {
+        entry.insert(secret.to_owned(), Value::String(String::new()));
+    }
+}
+
+/// The slot keeps the saved secret: the marker, or the reference that was saved.
+fn kept_secret(next: Option<&Value>, saved: Option<&Value>) -> bool {
+    match (next, saved) {
+        (Some(Value::String(marker)), _) => marker == SECRET_REDACTED,
+        (Some(next), Some(saved)) if is_secret_reference(next) && is_secret_reference(saved) => {
+            next.get("provider") == saved.get("provider")
+                && next.get("reference") == saved.get("reference")
+        }
+        _ => false,
+    }
+}
+
+/// Where a URL sends a request, as the WHATWG parser sees it, without trailing slashes in the
+/// path. A value that does not parse compares as it is. Upstream decodes these fields as
+/// trimmed strings with `""` as the default, so a missing, empty or blank URL is one address.
+fn destination(value: Option<&Value>) -> Option<Value> {
+    if let Some(Value::String(raw)) = value {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if let Ok(mut parsed) = url::Url::parse(raw) {
+            let path = parsed.path().trim_end_matches('/').to_owned();
+            parsed.set_path(&path);
+            return Some(Value::String(parsed.into()));
+        }
+        return Some(Value::String(raw.to_owned()));
+    }
+    value.cloned()
+}
+
 /// `redactServerSettingsForClient` for a client without `secretReferences`: a saved
 /// secret shows `••••••`, a sensitive variable shows `""` with `valueRedacted`, and a
 /// reference shows the marker.
@@ -429,6 +536,7 @@ pub(super) fn persist(current: &Map<String, Value>, next: &mut Map<String, Value
         Mapped::keep(secret)
     });
     restore_echoed_references(current, next);
+    without_redirected_secrets(current, next);
     let mut changes: Vec<Change> = Vec::new();
     let mut next_names: Vec<String> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
