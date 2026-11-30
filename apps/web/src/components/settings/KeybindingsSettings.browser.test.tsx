@@ -2,7 +2,7 @@ import { RegistryProvider } from "@effect/atom-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
@@ -111,6 +111,34 @@ describe("Esc in a shortcut recorder", () => {
     await userEvent.keyboard("{Escape}");
     expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything());
   });
+
+  it.each([
+    { name: "existing binding", field: existingField, open: () => activate(existingPill, "click") },
+    {
+      name: "new binding",
+      field: newField,
+      open: async () => {
+        await activate(page.getByRole("button", { name: "Add keybinding" }), "click");
+        await activate(newField, "focus");
+      },
+    },
+  ])("records Shift+Esc in the $name field", async ({ field, open }) => {
+    const onOpenChange = vi.fn();
+    await using _screen = await render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogPopup>
+          <DialogTitle>Settings</DialogTitle>
+          <KeybindingsSettingsPanel />
+        </DialogPopup>
+      </Dialog>,
+    );
+
+    await open();
+    await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+
+    await expect.element(field).toHaveValue("shift+esc");
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
 });
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
@@ -169,11 +197,50 @@ it("Esc in the keybindings search clears the query without closing Settings", as
   );
   const search = page.getByRole("searchbox", { name: "Search keybindings" });
   await search.fill("sidebar");
+  for (const composition of [
+    { key: "Escape", isComposing: true, keyCode: 27 },
+    { key: "Escape", isComposing: false, keyCode: 229 },
+  ]) {
+    const keydown = new KeyboardEvent("keydown", {
+      ...composition,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => {
+      // Safari ends the composition just before the Escape keydown.
+      if (!composition.isComposing)
+        search.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      search.element().dispatchEvent(keydown);
+    });
+    expect(keydown.defaultPrevented).toBe(false);
+    await expect.element(search).toHaveValue("sidebar");
+    await expect.element(search).toHaveFocus();
+  }
+  expect(search.element().getAttribute("type")).toBe("text");
 
   await userEvent.keyboard("{Escape}");
-
   await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
+
+  await act(() =>
+    search.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
   expect(onOpenChange).not.toHaveBeenCalled();
+
+  await search.fill("sidebar");
+  await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+  await expect.element(search).toHaveValue("sidebar");
+  await expect.element(search).toHaveFocus();
+  expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything());
 });
 
 it("re-enables Save when a When editor closes on an expression it could not parse", async () => {
@@ -195,6 +262,32 @@ it("re-enables Save when a When editor closes on an expression it could not pars
 
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+it("blocks visual When builder edits while the expression cannot be parsed", async () => {
+  await using screen = await render(<KeybindingsSettingsPanel />);
+  await screen.getByRole("button", { name: "Edit when clause for Terminal: Close" }).click();
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+  const addCondition = screen.getByRole("button", { name: "Condition", exact: true });
+  const addGroup = screen.getByRole("button", { name: "Group", exact: true });
+  const negate = screen.getByRole("button", { name: "Negate terminalFocus" });
+  await expect.element(expression).toHaveValue("terminalFocus");
+
+  await expression.fill("terminalFocus &&");
+  const overlay = screen.getByText("Fix the expression above to continue editing visually.");
+  await expect.element(overlay).toBeVisible();
+  await expect.element(addCondition).toBeDisabled();
+  await expect.element(addGroup).toBeDisabled();
+
+  await negate.click({ force: true });
+  await expect.element(expression).toHaveValue("terminalFocus &&");
+
+  await expression.fill("terminalFocus");
+  await expect.element(overlay).not.toBeInTheDocument();
+  await expect.element(addCondition).toBeEnabled();
+  await expect.element(addGroup).toBeEnabled();
+  await negate.click();
+  await expect.element(expression).toHaveValue("!terminalFocus");
 });
 
 it("filters actions and allows additional shortcuts for assigned commands", async () => {
@@ -226,4 +319,95 @@ it("filters actions and allows additional shortcuts for assigned commands", asyn
   await expect
     .element(screen.getByRole("combobox", { name: "Command", exact: true }))
     .toHaveTextContent("Composer: Cycle Host");
+});
+
+it.each([
+  {
+    name: "macOS",
+    platform: "MacIntel",
+    terminalPreviousMac: {
+      ariaLabel: "Edit shortcut for Terminal: Previous: ⇧⌘[",
+      keys: ["⇧", "⌘", "["],
+    },
+    terminalPreviousCtrl: {
+      ariaLabel: "Edit shortcut for Terminal: Previous: ⌃⌥[",
+      keys: ["⌃", "⌥", "["],
+    },
+    editQueued: {
+      ariaLabel: "Edit shortcut for Queue: Edit Last Queued Message: ⌥Up",
+      keys: ["⌥", "Up"],
+    },
+    focusNext: { ariaLabel: "Edit shortcut for Focus Next Workspace Area: F6", keys: ["F6"] },
+  },
+  {
+    name: "Linux",
+    platform: "Linux x86_64",
+    terminalPreviousMac: {
+      ariaLabel: "Edit shortcut for Terminal: Previous: Shift+Meta+[",
+      keys: ["Shift", "Meta", "["],
+    },
+    terminalPreviousCtrl: {
+      ariaLabel: "Edit shortcut for Terminal: Previous: Ctrl+Alt+[",
+      keys: ["Ctrl", "Alt", "["],
+    },
+    editQueued: {
+      ariaLabel: "Edit shortcut for Queue: Edit Last Queued Message: Alt+Up",
+      keys: ["Alt", "Up"],
+    },
+    focusNext: { ariaLabel: "Edit shortcut for Focus Next Workspace Area: F6", keys: ["F6"] },
+  },
+])(
+  "renders platform modifier symbols and formatted key labels in shortcut pills on $name",
+  async ({ platform, terminalPreviousMac, terminalPreviousCtrl, editQueued, focusNext }) => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    await using screen = await render(<KeybindingsSettingsPanel />);
+
+    for (const expected of [terminalPreviousMac, terminalPreviousCtrl, editQueued, focusNext]) {
+      const button = screen.getByRole("button", { name: expected.ariaLabel, exact: true });
+      await expect.element(button).toBeVisible();
+      const kbdTexts = Array.from(
+        button.element().querySelectorAll('[data-slot="kbd"]'),
+        (el) => el.textContent,
+      );
+      expect(kbdTexts).toEqual(expected.keys);
+    }
+  },
+);
+
+it("keeps an unsaved new keybinding open when another row's shortcut is saved", async () => {
+  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
+  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+    () => mutate as never,
+    async () => {
+      await using screen = await render(<KeybindingsSettingsPanel />);
+
+      await screen.getByRole("button", { name: "Add keybinding" }).click();
+      await userEvent.keyboard("composer.cycleHost");
+      await page.getByRole("option", { name: "Composer: Cycle Host" }).click();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Command", exact: true }))
+        .toHaveTextContent("Composer: Cycle Host");
+
+      await existingPill.click();
+      await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+      const saves = screen.getByRole("button", { name: "Save" });
+      await vi.waitFor(() => expect(saves.elements()).toHaveLength(2));
+      const rowSave = saves.elements().find((button) => !(button as HTMLButtonElement).disabled);
+      (rowSave as HTMLButtonElement).click();
+      await vi.waitFor(() =>
+        expect(mutate).toHaveBeenLastCalledWith({
+          environmentId: "env",
+          input: expect.objectContaining({ command: "sidebar.toggle" }),
+        }),
+      );
+      await act(async () => {
+        await mutate.mock.results.at(-1)?.value;
+      });
+      await expect.element(screen.getByText("Saving")).not.toBeInTheDocument();
+
+      expect(
+        screen.getByRole("combobox", { name: "Command", exact: true }).elements(),
+      ).toHaveLength(1);
+    },
+  );
 });
