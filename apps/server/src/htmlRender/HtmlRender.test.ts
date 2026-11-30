@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
@@ -21,6 +22,7 @@ import * as NodeURL from "node:url";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import { HtmlRenderBrowserError } from "./headlessChrome.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -34,6 +36,7 @@ const layerHtmlRender = (
   ),
 ) =>
   HtmlRender.layer.pipe(
+    Layer.provideMerge(ThreadViewers.layer),
     Layer.provide(
       Layer.succeed(
         PreviewBrowser.PreviewBrowser,
@@ -630,6 +633,46 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
             text: appearance === "light" ? "false rgb(24, 24, 27)" : "true rgb(250, 250, 250)",
           });
         }
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }),
+  );
+
+  it.live("uses the viewing client's palette for a preview of its thread", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const viewers = yield* ThreadViewers.ThreadViewers;
+        const threadId = ThreadId.make("themed-thread");
+        const ready = yield* Deferred.make<void>();
+        const viewer = yield* viewers
+          .watchPreviewTheme(threadId, {
+            appearance: "light",
+            colors: { "--background": "#f5e8fe", "--chart-1": "#98329b" },
+          })
+          .pipe(
+            Stream.runForEach(() => Deferred.succeed(ready, undefined)),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(ready);
+
+        const html = [
+          "<p>Palette preview</p>",
+          "<script>const root = getComputedStyle(document.documentElement);",
+          'console.log(root.getPropertyValue("--background").trim(),',
+          'root.getPropertyValue("--chart-1").trim(),',
+          'matchMedia("(prefers-color-scheme: light)").matches);</script>',
+        ].join("");
+        const matchesViewer = { level: "log", text: "#f5e8fe #98329b true" };
+        const preview = yield* htmlRender.preview({ threadId, html });
+        expect(preview.consoleMessages).toContainEqual(matchesViewer);
+        const override = yield* htmlRender.preview({ threadId, html, appearance: "dark" });
+        expect(override.consoleMessages).not.toContainEqual(matchesViewer);
+        expect(override.consoleMessages[0]?.text.endsWith(" false")).toBe(true);
+        expect(viewers.previewTheme(ThreadId.make("other-thread"))).toBeUndefined();
+        yield* Fiber.interrupt(viewer);
+        expect(viewers.previewTheme(threadId)).toBeUndefined();
       }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),
   );
