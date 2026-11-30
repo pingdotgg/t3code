@@ -134,13 +134,23 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["[(https://example.com/path)]", "https://example.com/path", 2],
+    ["[(https://example.com/wiki/Dune_(2021))]", "https://example.com/wiki/Dune_(2021)", 2],
+    ["{[(/tmp/docs)]}", "/tmp/docs", 3],
+  ])("trims mixed nested wrapper delimiters from %s", (raw, text, start) => {
+    expect(extractTerminalLinks(raw)).toEqual([
+      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["https://example.com/a(b)c)", "https://example.com/a(b)c"],
     ["https://example.com/(docs)", "https://example.com/(docs)"],
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
-    ["https://example.com/docs)}])", "https://example.com/docs)"],
+    ["https://example.com/docs)}])", "https://example.com/docs"],
     ["https://example.com/docs):", "https://example.com/docs):"],
     ["/tmp/a[b]c]", "/tmp/a[b]c"],
-    ["/tmp/docs)}])", "/tmp/docs)"],
+    ["/tmp/docs)}])", "/tmp/docs"],
     ["/tmp/docs):", "/tmp/docs"],
     ["/(60)", "/(60)"],
     ["/tmp/:[60]", "/tmp/:[60]"],
