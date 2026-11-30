@@ -3783,81 +3783,74 @@ export const layerWithOptions = (
                 }),
               );
             }
-            const detachResult = yield* Ref.modify(
-              sessions,
-              (
-                current,
-              ): readonly [
-                (
-                  | {
-                      readonly entry: LiveSessionEntry;
-                      /** Omitted when only previously recorded native unloads are being retried. */
-                      readonly idleUnloadFibers?: ReadonlyArray<Fiber.Fiber<void, never>>;
-                    }
-                  | undefined
-                ),
-                typeof current,
-              ] => {
-                const entry = current.get(key);
-                if (entry === undefined || entry.runtime !== currentEntry?.runtime) {
-                  return [undefined, current];
-                }
-                if (!entry.attachedThreadIds.has(input.threadId)) {
-                  return [
-                    entry.pendingDetachUnloads.has(input.threadId) ? { entry } : undefined,
-                    current,
-                  ];
-                }
-                const pendingDetachUnloads = new Map(entry.pendingDetachUnloads);
-                if (entry.exposedRuntime.unloadThread !== undefined) {
-                  const pending = new Map(
-                    pendingDetachUnloads.get(input.threadId)?.map((thread) => [thread.id, thread]),
-                  );
-                  for (const thread of detachedProviderThreads) {
-                    if (thread.nativeThreadRef !== null && thread.id !== handoff?.id) {
-                      pending.set(thread.id, thread);
-                    }
-                  }
-                  if (pending.size > 0)
-                    pendingDetachUnloads.set(input.threadId, [...pending.values()]);
-                }
-                const attachedThreadIds = new Set(entry.attachedThreadIds);
-                attachedThreadIds.delete(input.threadId);
-                const loadedProviderThreadKeyByThread = new Map(
-                  entry.loadedProviderThreadKeyByThread,
+            type DetachResult = {
+              readonly entry: LiveSessionEntry;
+              /** Omitted when only previously recorded native unloads are being retried. */
+              readonly idleUnloadFibers?: ReadonlyArray<Fiber.Fiber<void, never>>;
+            };
+            const detachResult = yield* Ref.modify<
+              Map<string, LiveSessionEntry>,
+              DetachResult | undefined
+            >(sessions, (current) => {
+              const entry = current.get(key);
+              if (entry === undefined || entry.runtime !== currentEntry?.runtime) {
+                return [undefined, current];
+              }
+              if (!entry.attachedThreadIds.has(input.threadId)) {
+                return [
+                  entry.pendingDetachUnloads.has(input.threadId) ? { entry } : undefined,
+                  current,
+                ];
+              }
+              const pendingDetachUnloads = new Map(entry.pendingDetachUnloads);
+              if (entry.exposedRuntime.unloadThread !== undefined) {
+                const pending = new Map(
+                  pendingDetachUnloads.get(input.threadId)?.map((thread) => [thread.id, thread]),
                 );
-                loadedProviderThreadKeyByThread.delete(input.threadId);
-                const linkedEnvironmentsByThread = new Map(entry.linkedEnvironmentsByThread);
-                linkedEnvironmentsByThread.delete(input.threadId);
-                const mcpCredentialIdByThread =
-                  input.revokeMcpCredential === true
-                    ? (() => {
-                        const pruned = new Map(entry.mcpCredentialIdByThread);
-                        pruned.delete(input.threadId);
-                        return pruned;
-                      })()
-                    : entry.mcpCredentialIdByThread;
-                const idleThreadUnloads = new Map(entry.idleThreadUnloads);
-                const idleUnloadFibers: Array<Fiber.Fiber<void, never>> = [];
-                for (const [providerThreadId, pending] of entry.idleThreadUnloads) {
-                  if (pending.threadId !== input.threadId) continue;
-                  idleThreadUnloads.delete(providerThreadId);
-                  if (pending.fiber !== null) idleUnloadFibers.push(pending.fiber);
+                for (const thread of detachedProviderThreads) {
+                  if (thread.nativeThreadRef !== null && thread.id !== handoff?.id) {
+                    pending.set(thread.id, thread);
+                  }
                 }
-                const updatedEntry = {
-                  ...entry,
-                  attachedThreadIds,
-                  loadedProviderThreadKeyByThread,
-                  linkedEnvironmentsByThread,
-                  mcpCredentialIdByThread,
-                  idleThreadUnloads,
-                  pendingDetachUnloads,
-                };
-                const updated = new Map(current);
-                updated.set(key, updatedEntry);
-                return [{ entry: updatedEntry, idleUnloadFibers }, updated];
-              },
-            );
+                if (pending.size > 0)
+                  pendingDetachUnloads.set(input.threadId, [...pending.values()]);
+              }
+              const attachedThreadIds = new Set(entry.attachedThreadIds);
+              attachedThreadIds.delete(input.threadId);
+              const loadedProviderThreadKeyByThread = new Map(
+                entry.loadedProviderThreadKeyByThread,
+              );
+              loadedProviderThreadKeyByThread.delete(input.threadId);
+              const linkedEnvironmentsByThread = new Map(entry.linkedEnvironmentsByThread);
+              linkedEnvironmentsByThread.delete(input.threadId);
+              const mcpCredentialIdByThread =
+                input.revokeMcpCredential === true
+                  ? (() => {
+                      const pruned = new Map(entry.mcpCredentialIdByThread);
+                      pruned.delete(input.threadId);
+                      return pruned;
+                    })()
+                  : entry.mcpCredentialIdByThread;
+              const idleThreadUnloads = new Map(entry.idleThreadUnloads);
+              const idleUnloadFibers: Array<Fiber.Fiber<void, never>> = [];
+              for (const [providerThreadId, pending] of entry.idleThreadUnloads) {
+                if (pending.threadId !== input.threadId) continue;
+                idleThreadUnloads.delete(providerThreadId);
+                if (pending.fiber !== null) idleUnloadFibers.push(pending.fiber);
+              }
+              const updatedEntry = {
+                ...entry,
+                attachedThreadIds,
+                loadedProviderThreadKeyByThread,
+                linkedEnvironmentsByThread,
+                mcpCredentialIdByThread,
+                idleThreadUnloads,
+                pendingDetachUnloads,
+              };
+              const updated = new Map(current);
+              updated.set(key, updatedEntry);
+              return [{ entry: updatedEntry, idleUnloadFibers }, updated];
+            });
             if (detachResult?.idleUnloadFibers !== undefined) {
               yield* Effect.forEach(detachResult.idleUnloadFibers, cancelIdleFiber, {
                 discard: true,
