@@ -89,6 +89,7 @@ const sameViewport = (a: DeviceDisplayViewport | null, b: DeviceDisplayViewport 
     sameRegion(a.touch, b.touch));
 
 const RECONNECT_DELAY_MS = 1_000;
+const REFUSAL_CHECK_TIMEOUT_MS = 10_000;
 // A first connection can meet a hub that is still starting; a server without the route refuses
 // every attempt, and the frame stays uncropped.
 const CONNECTION_ATTEMPTS = 4;
@@ -133,6 +134,8 @@ export function watchDisplayViewport(options: {
   const checkRefusal = (refused: EventSource) => {
     const controller = new AbortController();
     probe = controller;
+    // A check that hangs before its headers would otherwise leave the watch stopped for good.
+    const deadline = setTimeout(() => controller.abort(), REFUSAL_CHECK_TIMEOUT_MS);
     void fetch(options.url, {
       credentials: options.credentials ? "include" : "same-origin",
       signal: controller.signal,
@@ -140,6 +143,7 @@ export function watchDisplayViewport(options: {
       .then((response) => response.status)
       .catch(() => 0)
       .then((status) => {
+        clearTimeout(deadline);
         controller.abort();
         if (source !== refused) return;
         probe = null;

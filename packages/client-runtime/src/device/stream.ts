@@ -615,7 +615,7 @@ export function createDeviceStreamClient(
       screen = {
         width: shownWidth,
         height: shownHeight,
-        orientation: width > height ? "landscape_left" : "portrait",
+        orientation: shownWidth > shownHeight ? "landscape_left" : "portrait",
       };
       events.onScreen(screen);
     }
@@ -1441,6 +1441,8 @@ export function createDeviceStreamClient(
     rotationCursor = null;
     viewportWatch?.stop();
     viewportWatch = null;
+    displayViewport = null;
+    touchRegion = null;
     gestureTouch = null;
     for (const panel of panelClients) panel.stop();
     panelClients = [];

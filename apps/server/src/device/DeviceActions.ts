@@ -534,11 +534,14 @@ const readIos = Effect.fn("DeviceActions.readIos")(function* (
 const VIEWPORT_PATTERN =
   /DisplayViewport\{type=INTERNAL, valid=true,(?: isActive=(\w+),)? displayId=0,[^}]*?logicalFrame=Rect\((\d+), (\d+) - (\d+), (\d+)\), physicalFrame=Rect\((\d+), (\d+) - (\d+), (\d+)\), deviceWidth=(\d+), deviceHeight=(\d+)\}/g;
 
-/** Reads the internal display's viewport from `dumpsys display`; null when it fills the panel. */
+/**
+ * Reads the internal display's viewport from `dumpsys display`; null when it fills the panel,
+ * undefined when no valid active record is listed, as during a display change.
+ */
 const parseAndroidDisplayViewport = (
   dump: string,
   touchSpace: AndroidTouchSpace,
-): DeviceDisplayViewport | null => {
+): DeviceDisplayViewport | null | undefined => {
   for (const match of dump.matchAll(VIEWPORT_PATTERN)) {
     if (match[1] === "false") continue;
     const [logicalLeft, logicalTop, logicalRight, logicalBottom, left, top, right, bottom] = match
@@ -587,7 +590,7 @@ const parseAndroidDisplayViewport = (
       touch.height === 1;
     return fills ? null : { width, height, content, touch };
   }
-  return null;
+  return undefined;
 };
 
 export const readAndroidDisplayViewport = (
@@ -600,7 +603,20 @@ export const readAndroidDisplayViewport = (
     serial,
     ["shell", "dumpsys display 2>/dev/null | grep -m1 mViewports="],
     "display viewport",
-  ).pipe(Effect.map((dump) => parseAndroidDisplayViewport(dump, touchSpace)));
+  ).pipe(
+    Effect.flatMap((dump) => {
+      const viewport = parseAndroidDisplayViewport(dump, touchSpace);
+      return viewport === undefined
+        ? Effect.fail(
+            new DeviceOperationError({
+              operation: "display viewport",
+              reason: "invalid_payload",
+              cause: "no active internal display viewport",
+            }),
+          )
+        : Effect.succeed(viewport);
+    }),
+  );
 
 const isColorFilter = (value: unknown): value is DeviceSettings["colorFilter"] & string =>
   value === "none" ||

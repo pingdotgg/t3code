@@ -868,10 +868,31 @@ describe("WebRTC device streams", () => {
     video.callback?.();
     client.stop();
     video = await streamFrame(fixture, 540, 1200);
+    // The display may have changed while stopped, so nothing is cropped before the first event.
+    video.callback?.();
+    expect(present).toHaveBeenLastCalledWith(video, 540, 1200);
     pushViewport(null);
     video.callback?.();
     expect(present).toHaveBeenLastCalledWith(video, 540, 1200);
     client.stop();
+  });
+
+  it("reports a landscape display letterboxed in a portrait frame as landscape", async () => {
+    const fixture = setup();
+    const video = await streamFrame(fixture, 540, 1200);
+    fixture.pushViewport({
+      width: 1080,
+      height: 2400,
+      content: { x: 0, y: 957, width: 1080, height: 486 },
+      touch: { x: 0, y: 957 / 2400, width: 1, height: 486 / 2400 },
+    });
+    video.callback?.();
+    expect(fixture.events.onScreen).toHaveBeenLastCalledWith({
+      width: 540,
+      height: 243,
+      orientation: "landscape_left",
+    });
+    fixture.client.stop();
   });
 
   it("retries a refused first viewport connection a few times, then shows the frame whole", async () => {
@@ -948,6 +969,32 @@ describe("WebRTC device streams", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(events.onUnauthorized).toHaveBeenCalledOnce();
     client.stop();
+  });
+
+  it("retries the viewport stream when checking why it was refused hangs", async () => {
+    const fixture = setup();
+    const { fetch, viewportSources } = fixture;
+    const answer = fetch.getMockImplementation()!;
+    fetch.mockImplementation((url, init) =>
+      url.includes("/t3/display-viewport")
+        ? new Promise((_, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+          )
+        : answer(url, init),
+    );
+    await streamFrame(fixture, 540, 1200);
+    viewportSources[0]!.onopen?.();
+    viewportSources[0]!.readyState = 2;
+    viewportSources[0]!.onerror?.();
+    await vi.advanceTimersByTimeAsync(1_000);
+    viewportSources[1]!.readyState = 2;
+    viewportSources[1]!.onerror?.();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(viewportSources).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(viewportSources).toHaveLength(3);
+    expect(fixture.events.onUnauthorized).not.toHaveBeenCalled();
+    fixture.client.stop();
   });
 
   it("streams an iOS simulator over WebRTC instead of MJPEG when WebCodecs is missing", async () => {

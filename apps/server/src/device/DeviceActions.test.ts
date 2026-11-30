@@ -281,7 +281,6 @@ describe("readAndroidDisplayViewport", () => {
       "display",
       null,
     ],
-    ["a frame outside the panel", viewport("72, 0 - 1200, 2400"), "framebuffer", null],
     [
       "a valid viewport after an invalid one",
       viewport(
@@ -296,12 +295,6 @@ describe("readAndroidDisplayViewport", () => {
       { ...letterboxed, touch: onPanel },
     ],
     [
-      "an internal display that is not active",
-      viewport("72, 0 - 1008, 2400").replace("isActive=true", "isActive=false"),
-      "framebuffer",
-      null,
-    ],
-    [
       "the internal display beside a virtual one",
       viewport(
         "72, 0 - 1008, 2400",
@@ -310,7 +303,6 @@ describe("readAndroidDisplayViewport", () => {
       "framebuffer",
       { ...letterboxed, touch: onPanel },
     ],
-    ["output without viewports", "Display Power Controller:\n", "framebuffer", null],
   ] as const)("reads %s", ([_name, stdout, touchSpace, expected]) =>
     Effect.gen(function* () {
       const { ready, calls } = makeReady(() => ({ stdout }));
@@ -320,6 +312,24 @@ describe("readAndroidDisplayViewport", () => {
       expect(calls.map((call) => call.args)).toEqual([
         ["-s", "emulator-5554", "shell", "dumpsys display 2>/dev/null | grep -m1 mViewports="],
       ]);
+    }),
+  );
+
+  it.effect.each([
+    ["a frame outside the panel", viewport("72, 0 - 1200, 2400")],
+    [
+      "an internal display that is not active",
+      viewport("72, 0 - 1008, 2400").replace("isActive=true", "isActive=false"),
+    ],
+    ["output without viewports", "Display Power Controller:\n"],
+  ] as const)("fails to read %s, so a kept crop is not reset", ([_name, stdout]) =>
+    Effect.gen(function* () {
+      const { ready } = makeReady(() => ({ stdout }));
+      expect(
+        yield* readAndroidDisplayViewport(ready.run, "emulator-5554", "framebuffer").pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ _tag: "DeviceOperationError", reason: "invalid_payload" });
     }),
   );
 });
