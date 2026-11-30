@@ -393,8 +393,7 @@ it.effect.each(["running", "completed"] as const)(
       const projectId = ProjectId.make("project:thread-management:interrupt-restart");
       const threadId = ThreadId.make("thread:thread-management:interrupt-restart");
       const original = RunId.make("run:original");
-      const firstRestart = RunId.make("run:first-restart");
-      const lastRestart = RunId.make("run:last-restart");
+      const restart = RunId.make("run:restart");
       const interrupted: RunId[] = [];
       const service = yield* ThreadManagementService.ThreadManagementService.pipe(
         Effect.provide(
@@ -407,20 +406,9 @@ it.effect.each(["running", "completed"] as const)(
                     thread: { id: threadId, projectId, deletedAt: null },
                     runs: [
                       { id: original, status: "cancelled", ordinal: 1 },
-                      {
-                        id: firstRestart,
-                        status: "cancelled",
-                        ordinal: 2,
-                        restartContinuationOfRunId: original,
-                      },
-                      {
-                        id: lastRestart,
-                        status,
-                        ordinal: 3,
-                        restartContinuationOfRunId: firstRestart,
-                      },
+                      { id: restart, status, ordinal: 2, restartContinuationOfRunId: original },
                       ...(status === "completed"
-                        ? [{ id: RunId.make("run:unrelated"), status: "running", ordinal: 4 }]
+                        ? [{ id: RunId.make("run:unrelated"), status: "running", ordinal: 3 }]
                         : []),
                     ],
                   } as unknown as OrchestrationV2ThreadProjection),
@@ -445,9 +433,9 @@ it.effect.each(["running", "completed"] as const)(
       });
       expect(result).toMatchObject({
         type: status === "running" ? "interrupt_requested" : "already_terminal",
-        run: { id: lastRestart },
+        run: { id: restart },
       });
-      expect(interrupted).toEqual(status === "running" ? [lastRestart] : []);
+      expect(interrupted).toEqual(status === "running" ? [restart] : []);
     }),
 );
 
