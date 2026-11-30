@@ -343,7 +343,8 @@ const kinNoticeChoices = (state: unknown, asked: boolean) => {
   if (!asked) return undefined;
   const card = Option.getOrUndefined(decodeChoiceCard(state));
   if (card === undefined || card.answer !== null || card.replaced === true) return undefined;
-  if (card.send !== undefined || card.options.length !== 2) return undefined;
+  if (card.askId !== undefined || card.send !== undefined || card.options.length !== 2)
+    return undefined;
   const [first, second] = card.options;
   if (first === undefined || second === undefined) return undefined;
   if (first.action !== undefined || second.action !== undefined) return undefined;
@@ -617,9 +618,10 @@ const make = Effect.gen(function* () {
       seq: number;
       relay_json: string | null;
       client_message_id: string | null;
+      is_ask_ref: number;
     }>`
       SELECT m.chat_id, m.seq, m.author_kind, m.author_person_id, m.author_member_id, m.body,
-        m.form, m.mentions_json, m.relay_json, m.client_message_id,
+        m.form, m.mentions_json, m.relay_json, m.client_message_id, m.ask_ref_json IS NOT NULL AS is_ask_ref,
         COALESCE(
           (SELECT display_name FROM kin_agents a
             WHERE a.org_id = m.org_id AND a.agent_id = m.author_agent_id),
@@ -770,7 +772,7 @@ const make = Effect.gen(function* () {
       const subject =
         row.is_card === 1 || brief
           ? ({ _tag: "message", messageId } as const)
-          : card !== undefined
+          : card !== undefined && row.is_ask_ref !== 1
             ? ({ _tag: "message", messageId: card.messageId } as const)
             : yield* subjectFor(orgId, messageId, recipient.personId);
       const told = { personId: recipient.personId, ...(subject === undefined ? {} : { subject }) };
@@ -852,9 +854,11 @@ const make = Effect.gen(function* () {
         COALESCE(m.source_wakeup_id, (SELECT k.wakeup_id FROM kin_wakeups k
           WHERE k.org_id = m.org_id AND k.agent_id = m.author_agent_id AND k.status = 'running'
           ORDER BY k.started_at DESC, k.wakeup_id LIMIT 1)) AS turn_id,
-        EXISTS (SELECT 1 FROM kin_questions q WHERE q.org_id = w.org_id AND q.state = 'open'
+        (EXISTS (SELECT 1 FROM kin_questions q WHERE q.org_id = w.org_id AND q.state = 'open'
           AND (q.widget_id = w.widget_id OR q.raise_widget_id = w.widget_id)
-          AND q.draft_json IS NULL) AS asked,
+          AND q.draft_json IS NULL) OR EXISTS (
+          SELECT 1 FROM kin_asks a WHERE a.org_id = w.org_id AND a.widget_id = w.widget_id
+            AND a.ending IS NULL)) AS asked,
         COALESCE(
           (SELECT display_name FROM kin_agents a
             WHERE a.org_id = m.org_id AND a.agent_id = m.author_agent_id),

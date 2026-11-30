@@ -1,3 +1,4 @@
+import type { KinChoiceOutcome } from "@t3tools/contracts";
 import {
   type KinChatId,
   KinMessageId,
@@ -15,6 +16,19 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /** The fixed actions a `kin_ask` option may run (`cardActions.ts`), and what each names. */
+export const ASK_ACTIONS = {
+  "task.done": "done",
+  "task.drop": "drop",
+  "list.create": "create_list",
+} as const;
+
+const stalePlan = Symbol("staleCardPlan");
+export const markStalePlan = (outcome: KinChoiceOutcome) => ({
+  ...outcome,
+  [stalePlan]: true,
+});
+export const isStalePlan = (outcome: KinChoiceOutcome) => stalePlan in outcome;
+
 const CARD_ACTIONS = [
   "done",
   "drop",

@@ -1,4 +1,5 @@
 import type { KinMailRules } from "./arrivals/KinMailRules.ts";
+import type { KinAsks } from "./questions/KinAsks.ts";
 import type * as Layer from "effect/Layer";
 import type { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as Context from "effect/Context";
@@ -49,6 +50,7 @@ import type { KinNumbers } from "./numbers/KinNumbers.ts";
 import type { KinFollowUpItems } from "./watches/followUps.ts";
 
 export type Services =
+  | KinAsks
   | KinFollowUpItems
   | KinNumbers
   | KinShell

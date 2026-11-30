@@ -1,6 +1,7 @@
 import {
+  formatKinWhen,
   KinChatError,
-  KinChatId,
+  KinWidgetId,
   type KinOrgId,
   KinPersonId,
   KinWakeupId,
@@ -14,6 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure, synchronous retry-key hash; Digest would add a service.
 import * as NodeCrypto from "node:crypto";
 
+import { KinChatService } from "../chat/KinChatService.ts";
 import { keySentSql } from "../chat/keySent.ts";
 import { effectiveAudience } from "../lead/Audience.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
@@ -24,13 +26,15 @@ import {
   renderSource,
 } from "../lead/OutsideContent.ts";
 import { ownerLevel, ownerLevelSql } from "../people/KinAccess.ts";
+import { signedIn } from "../people/signedIn.ts";
+import { choiceCardState, DETAIL_MAX } from "../widgets/choiceCard.ts";
 import { dayWord } from "../questions/rules.ts";
 import { directChatWith } from "../triggers/deferralOrigin.ts";
-import { companyMoney } from "./companyProfile.ts";
+import { companyMoney, textLocale } from "./companyProfile.ts";
 import { KinRecords } from "./KinRecords.ts";
 import type { Lead } from "./leadWork.ts";
 import { fieldText, parseFields } from "./lists.ts";
-import { ownerZone, type RecordRow } from "./recordRows.ts";
+import { ownerZone, type FieldChange, type RecordRow } from "./recordRows.ts";
 import { regionOf } from "./region.ts";
 import { orgOwner } from "./toolNames.ts";
 
@@ -97,6 +101,21 @@ const Proposal = Schema.Struct({ recordId: Schema.String, items: Schema.Array(It
 const ProposalJson = Schema.fromJsonString(Proposal);
 const decodeProposal = Schema.decodeUnknownOption(ProposalJson);
 const encodeProposal = Schema.encodeEffect(ProposalJson);
+
+type Proposal = typeof Proposal.Type;
+const BatchJson = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Proposal) }));
+const decodeBatch = Schema.decodeUnknownOption(BatchJson);
+const encodeBatch = Schema.encodeEffect(BatchJson);
+// The widget's unique decision row keeps the whole batch. A single entry keeps the legacy shape.
+const proposals = (patch: string): ReadonlyArray<Proposal> =>
+  Option.match(decodeBatch(patch), {
+    onNone: () => [Option.getOrThrow(decodeProposal(patch))],
+    onSome: ({ entries }) => entries,
+  });
+const encodeProposals = (entries: ReadonlyArray<Proposal>) =>
+  (entries.length === 1 ? encodeProposal(entries[0]!) : encodeBatch({ entries })).pipe(
+    Effect.orDie,
+  );
 
 type Turn = Pick<Lead, "orgId" | "agentId" | "wakeupId">;
 
@@ -261,15 +280,25 @@ const pendingRows = Effect.fn("KinUnconfirmed.pending")(function* (
   recordId: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ changeId: string; widgetId: string | null; patch: string }>`
-    SELECT change_id AS "changeId", widget_id AS "widgetId", patch_json AS patch
-    FROM kin_profile_changes
-    WHERE org_id = ${orgId} AND substr(change_id, 1, 3) = ${UNCONFIRMED_CHANGE}
-      AND applied_at IS NULL AND declined_at IS NULL
-      AND json_extract(patch_json, '$.recordId') = ${recordId}
-    ORDER BY rowid`;
+  const rows = yield* sql<{
+    changeId: string;
+    widgetId: string | null;
+    patch: string;
+    entry: string;
+    chatId: string | null;
+    open: number;
+  }>`
+    SELECT c.change_id AS "changeId", c.widget_id AS "widgetId", c.patch_json AS patch, e.value AS entry,
+      w.chat_id AS "chatId", (w.widget_id IS NOT NULL AND w.closed_at IS NULL) AS open
+    FROM kin_profile_changes c LEFT JOIN kin_widgets w
+      ON w.org_id = c.org_id AND w.widget_id = c.widget_id,
+      json_each(COALESCE(json_extract(c.patch_json, '$.entries'), json_array(json(c.patch_json)))) e
+    WHERE c.org_id = ${orgId} AND substr(c.change_id, 1, 3) = ${UNCONFIRMED_CHANGE}
+      AND c.applied_at IS NULL AND c.declined_at IS NULL
+      AND json_extract(e.value, '$.recordId') = ${recordId}
+    ORDER BY c.rowid`;
   return rows.flatMap((row) =>
-    Option.toArray(decodeProposal(row.patch)).map((proposal) => ({ ...row, proposal })),
+    Option.toArray(decodeProposal(row.entry)).map((proposal) => ({ ...row, proposal })),
   );
 });
 
@@ -294,24 +323,94 @@ const awaits = Effect.fn("KinUnconfirmed.awaits")(function* (
   return rows.length > 0;
 });
 
+const cardSubjects = Effect.fn("KinUnconfirmed.cardSubjects")(function* (
+  orgId: KinOrgId,
+  entries: ReadonlyArray<Proposal>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ recordId: string; key: string; title: string }>`SELECT
+      record_id AS "recordId", key, title FROM kin_records
+    WHERE org_id = ${orgId} AND record_id IN ${sql.in(entries.map((one) => one.recordId))}`;
+  const byId = new Map(rows.map((row) => [row.recordId, row]));
+  return entries.map((proposal) => ({ ...byId.get(proposal.recordId)!, proposal }));
+});
+
+const bindBatch = Effect.fn("KinUnconfirmed.bindBatch")(function* (
+  orgId: KinOrgId,
+  changeId: string,
+  widget: { readonly widgetId: string; readonly revision: number },
+  entries: ReadonlyArray<Proposal>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const patch = yield* encodeProposals(entries);
+  yield* sql`UPDATE kin_profile_changes SET widget_id = ${widget.widgetId},
+      base_rev = ${widget.revision}, patch_json = ${patch}
+    WHERE org_id = ${orgId} AND change_id = ${changeId}`;
+});
+
+const factsCard = (
+  changes: ReadonlyArray<{
+    readonly key: string;
+    readonly title: string;
+    readonly proposal: { readonly items: ReadonlyArray<UnconfirmedItem> };
+  }>,
+  label: (field: PrintedField) => string,
+) => ({
+  question:
+    changes.length === 1
+      ? `${changes[0]!.proposal.items.length === 1 ? "Use this" : "Use these"} for ${changes[0]!.title}?`
+      : "Use these client details?",
+  detail: cardDetail(changes, label),
+  options: [
+    { label: "Use it", kind: "yes" },
+    { label: "Not this", kind: "no" },
+  ] as const,
+});
+
+const reviseBatch = Effect.fn("KinUnconfirmed.reviseBatch")(function* (
+  orgId: KinOrgId,
+  widgetId: string,
+  changeId: string,
+  remaining: ReadonlyArray<Proposal>,
+  label: (field: PrintedField) => string,
+  settled?: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const chat = Option.getOrThrow(yield* Effect.serviceOption(KinChatService));
+  const [open] = yield* sql<{ revision: number }>`SELECT revision FROM kin_widgets
+    WHERE org_id = ${orgId} AND widget_id = ${widgetId} AND closed_at IS NULL`;
+  if (open === undefined) return;
+  const card = factsCard(yield* cardSubjects(orgId, remaining), label);
+  const room = DETAIL_MAX - card.detail.length - 2;
+  const detail =
+    settled === undefined || room < 1 ? card.detail : `${card.detail}\n\n${fitText(settled, room)}`;
+  yield* chat.reviseChoice({
+    orgId,
+    widgetId: KinWidgetId.make(widgetId),
+    expectedRevision: open.revision,
+    state: choiceCardState({ ...card, detail }),
+    rebind: (widget) =>
+      bindBatch(orgId, changeId, widget, remaining).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      ),
+  });
+});
+
 const fits = (item: Pick<UnconfirmedItem, "value">) =>
   item.value === null || item.value.length <= SHOWN_MAX;
 
 /** A new row's id: a retry's own card-less row, else one this client's rows haven't used. */
 const rowId = Effect.fn("KinUnconfirmed.rowId")(function* (
   orgId: KinOrgId,
-  recordId: string,
   base: string,
   retry: string | undefined,
 ) {
   if (retry !== undefined) return retry;
   const sql = yield* SqlClient.SqlClient;
-  const [made] = yield* sql<{ taken: number; count: number }>`
-    SELECT COALESCE(SUM(change_id = ${base}), 0) AS taken, COUNT(*) AS count
-    FROM kin_profile_changes
-    WHERE org_id = ${orgId} AND substr(change_id, 1, 3) = ${UNCONFIRMED_CHANGE}
-      AND json_extract(patch_json, '$.recordId') = ${recordId}`;
-  return !made?.taken ? base : hashed(`${base}|${made.count}`);
+  const [made] = yield* sql<{ taken: number; last: number }>`SELECT
+      COALESCE(MAX(change_id = ${base}), 0) AS taken, COALESCE(MAX(rowid), 0) AS last
+    FROM kin_profile_changes WHERE org_id = ${orgId}`;
+  return !made?.taken ? base : hashed(`${base}|${made.last}`);
 });
 
 /**
@@ -321,7 +420,7 @@ const rowId = Effect.fn("KinUnconfirmed.rowId")(function* (
  */
 export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
   lead: Lead,
-  record: Pick<RecordRow, "recordId" | "title" | "fieldsJson" | "ownerKind" | "ownerId">,
+  record: Pick<RecordRow, "recordId" | "key" | "title" | "fieldsJson" | "ownerKind" | "ownerId">,
   given: ReadonlyArray<{
     readonly field: PrintedField;
     readonly value: string | null;
@@ -330,186 +429,320 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
   heardFrom: string | undefined,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const orgId = lead.orgId;
-  const now = yield* Clock.currentTimeMillis;
-  const label = yield* labeller(orgId);
-  const who = yield* confirmer(orgId, record);
-  const name = who?.name ?? "the owner";
-  // A value a person said no to is told, with who and when, and never asked again (`heldBack`).
-  const declined = yield* declinedFor(orgId, [record.recordId]);
-  const noTo = ({ field, value }: (typeof given)[number]) =>
-    value === null
-      ? undefined
-      : declined.find((item) => item.field === field && folded(item.value) === folded(value));
-  const held = given.filter((one) => noTo(one) === undefined);
-  const older = yield* pendingRows(orgId, record.recordId);
-  // An item whose field changed since it was proposed is no longer asked.
-  const live = (item: UnconfirmedItem) => same(holding(record, item.field), item.before);
-  const stamp = yield* outsideStamp(lead);
-  const from =
-    heardFrom?.trim() ||
-    (stamp === undefined ? null : renderSource(stamp, false, who?.personId)) ||
-    null;
-  const store = Effect.fn("KinUnconfirmed.store")(function* (
-    changeId: string,
-    items: ReadonlyArray<UnconfirmedItem>,
-  ) {
-    const patch = yield* encodeProposal({ recordId: record.recordId, items }).pipe(Effect.orDie);
-    yield* sql`INSERT INTO kin_profile_changes (org_id, change_id, agent_id, wakeup_id,
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const orgId = lead.orgId;
+      const now = yield* Clock.currentTimeMillis;
+      const label = yield* labeller(orgId);
+      const who = yield* confirmer(orgId, record);
+      const name = who?.name ?? "the owner";
+      // A value a person said no to is told, with who and when, and never asked again (`heldBack`).
+      const declined = yield* declinedFor(orgId, [record.recordId]);
+      const noTo = ({ field, value }: (typeof given)[number]) =>
+        value === null
+          ? undefined
+          : declined.find((item) => item.field === field && folded(item.value) === folded(value));
+      const held = given.filter((one) => noTo(one) === undefined);
+      const older = yield* pendingRows(orgId, record.recordId);
+      // An item whose field changed since it was proposed is no longer asked.
+      const live = (item: UnconfirmedItem) => same(holding(record, item.field), item.before);
+      const stamp = yield* outsideStamp(lead);
+      const from =
+        heardFrom?.trim() ||
+        (stamp === undefined ? null : renderSource(stamp, false, who?.personId)) ||
+        null;
+      const store = Effect.fn("KinUnconfirmed.store")(function* (
+        changeId: string,
+        items: ReadonlyArray<UnconfirmedItem>,
+      ) {
+        const patch = yield* encodeProposal({ recordId: record.recordId, items }).pipe(
+          Effect.orDie,
+        );
+        yield* sql`INSERT INTO kin_profile_changes (org_id, change_id, agent_id, wakeup_id,
         patch_json, base_rev, proposed_at)
       VALUES (${orgId}, ${changeId}, ${lead.agentId}, ${lead.wakeupId}, ${patch}, 0, ${now})
       ON CONFLICT (org_id, change_id) DO NOTHING`;
-  });
-  const decline = (rows: ReadonlyArray<{ readonly changeId: string }>) =>
-    rows.length === 0
-      ? Effect.void
-      : sql`UPDATE kin_profile_changes SET declined_at = ${now}
+      });
+      const decline = (rows: ReadonlyArray<{ readonly changeId: string }>) =>
+        rows.length === 0
+          ? Effect.void
+          : sql`UPDATE kin_profile_changes SET declined_at = ${now}
           WHERE org_id = ${orgId} AND change_id IN ${sql.in(rows.map((row) => row.changeId))}`.pipe(
-          Effect.asVoid,
-        );
-  const wake = `${orgId}|${lead.agentId}|${lead.wakeupId}|${record.recordId}`;
-  const describe = (some: typeof held) =>
-    some
-      .map((one) =>
-        one.value === null
-          ? `removing its ${label(one.field)}`
-          : `${label(one.field)} "${one.value}"`,
-      )
-      .join(" and ");
-  const heldField = (item: UnconfirmedItem) => held.some((one) => one.field === item.field);
-
-  // A value the card can't show whole waits on the record alone, one row each: no tap writes it.
-  const long = held.filter((one) => !fits(one));
-  const stored: Array<string> = [];
-  for (const one of long) {
-    const items = [{ ...one, from, at: now }];
-    const key = itemsKey(items);
-    const retry = older.find((row) => itemsKey(row.proposal.items) === key)?.changeId;
-    const changeId = yield* rowId(orgId, record.recordId, hashed(`${wake}|long|${key}`), retry);
-    yield* store(changeId, items);
-    stored.push(changeId);
-  }
-  yield* decline(
-    older.filter(
-      (row) =>
-        !row.proposal.items.every(fits) &&
-        !stored.includes(row.changeId) &&
-        row.proposal.items.some(heldField),
-    ),
-  );
-  const short = held.filter(fits);
-  const tooLong =
-    long.length === 0
-      ? []
-      : [
-          tooLongLine(
-            record.title,
-            long.map((one) => label(one.field)),
-            name,
-          ),
-        ];
-  const day = yield* saidOn(orgId);
-  const saidNo = given.flatMap((one) => {
-    const no = noTo(one);
-    return no === undefined ? [] : [saidNoLine(record.title, describe([one]), no.name, day(no.at))];
-  });
-  const say = (line: string | undefined) =>
-    [...(line === undefined ? [] : [line]), ...tooLong, ...saidNo].join(" ");
-  const waiting = (carded: boolean) =>
-    say(short.length === 0 ? undefined : waitingLine(record.title, describe(short), name, carded));
-
-  const carded = older.filter((row) => row.proposal.items.every(fits));
-  const latest = carded.at(-1);
-  const asked = (latest?.proposal.items ?? []).filter(live);
-  const items: ReadonlyArray<UnconfirmedItem> = [
-    ...asked.filter((item) => !heldField(item)),
-    ...short.map((one) => ({ ...one, from, at: now })),
-  ];
-  const unchanged =
-    asked.length === items.length &&
-    short.every((one) => asked.some((item) => sameItem(item, one)));
-  if (
-    unchanged &&
-    (short.length === 0 ||
-      (latest !== undefined && (yield* awaits(orgId, latest.widgetId, who?.personId))))
-  )
-    return waiting(true);
-  // Only values too long for a card: no card replaces the older one, so the person keeps it.
-  if (items.length === 0) return waiting(true);
-  const gate = Option.getOrUndefined(yield* Effect.serviceOption(KinLevelGate));
-  const key = itemsKey(items);
-  const changeId = yield* rowId(
-    orgId,
-    record.recordId,
-    hashed(`${wake}|${key}`),
-    carded.find((row) => row.widgetId === null && itemsKey(row.proposal.items) === key)?.changeId,
-  );
-  yield* store(changeId, items);
-  const chatId =
-    who === undefined ? undefined : yield* directChatWith(sql, orgId, who.personId, lead.agentId);
-  // Tools without Kin's chat (an import, a test of the write alone) keep the value and ask in words.
-  const posted =
-    who === undefined || chatId === undefined || gate === undefined
-      ? undefined
-      : yield* gate
-          .askTo(
-            { ...lead, wakeupId: KinWakeupId.make(lead.wakeupId) },
-            who.personId,
-            {
-              chatId: KinChatId.make(chatId),
-              clientMessageId: `kin-unconfirmed:${changeId}`,
-              untilAnswered: true,
-              question: `${items.length === 1 ? "Use this" : "Use these"} for ${record.title}?`,
-              detail: cardDetail(items, label),
-              options: [
-                { label: "Use it", kind: "yes" },
-                { label: "Not this", kind: "no" },
-              ],
-            },
-            (widget) =>
-              widget === null
-                ? Effect.void
-                : sql`UPDATE kin_profile_changes SET widget_id = ${widget.widgetId}
-                    WHERE org_id = ${orgId} AND change_id = ${changeId} AND widget_id IS NULL`.pipe(
-                    Effect.asVoid,
-                  ),
+              Effect.asVoid,
+            );
+      const wake = `${orgId}|${lead.agentId}|${lead.wakeupId}|${record.recordId}`;
+      const describe = (some: typeof held) =>
+        some
+          .map((one) =>
+            one.value === null
+              ? `removing its ${label(one.field)}`
+              : `${label(one.field)} "${one.value}"`,
           )
-          // The value is kept either way; a card that can't be shown now is asked for in words.
-          .pipe(Effect.catchTags({ KinChatError: () => Effect.undefined }));
-  if (posted === undefined || "_tag" in posted || gate === undefined) return waiting(false);
-  // Only a card now shown replaces the older ones; until then the person keeps theirs.
-  const replaced = carded.filter((row) => row.changeId !== changeId);
-  yield* decline(replaced);
-  const widgets = replaced.flatMap((row) => (row.widgetId === null ? [] : [row.widgetId]));
-  if (widgets.length > 0)
-    yield* gate
-      .closeReplaced(lead, widgets, posted.widgetId)
-      .pipe(Effect.catchTags({ KinChatError: () => Effect.void }));
-  return waiting(true);
+          .join(" and ");
+      const heldField = (item: UnconfirmedItem) => held.some((one) => one.field === item.field);
+
+      // A value the card can't show whole waits on the record alone, one row each: no tap writes it.
+      const long = held.filter((one) => !fits(one));
+      const stored: Array<string> = [];
+      for (const one of long) {
+        const items = [{ ...one, from, at: now }];
+        const key = itemsKey(items);
+        const retry = older.find((row) => itemsKey(row.proposal.items) === key)?.changeId;
+        const changeId = yield* rowId(orgId, hashed(`${wake}|long|${key}`), retry);
+        yield* store(changeId, items);
+        stored.push(changeId);
+      }
+      yield* decline(
+        older.filter(
+          (row) =>
+            !row.proposal.items.every(fits) &&
+            !stored.includes(row.changeId) &&
+            row.proposal.items.some(heldField),
+        ),
+      );
+      const short = held.filter(fits);
+      const tooLong =
+        long.length === 0
+          ? []
+          : [
+              `Not on a card: ${record.key} (${long.map((one) => label(one.field)).join(" and ")} too long to confirm on a card). ${name} can set it on ${record.title}'s page.`,
+            ];
+      const day = yield* saidOn(orgId);
+      const saidNo = given.flatMap((one) => {
+        const no = noTo(one);
+        return no === undefined
+          ? []
+          : [saidNoLine(record.title, describe([one]), no.name, day(no.at))];
+      });
+      const say = (line?: string) => [line, ...tooLong, ...saidNo].filter(Boolean).join(" ");
+      if (short.length === 0) return say();
+
+      const onCard = () => say(unconfirmedOnCard(record.key, record.title, describe(short), name));
+      const noCard = (why: string) =>
+        say(
+          `Not on a card: ${record.key} (${why}); these details are kept unconfirmed, and Kin asks for a card again when you next call record_update for them. Invoices and quotes print what they had; ${DONT} ${record.title}'s.`,
+        );
+      const carded = older.filter((row) => row.proposal.items.every(fits));
+      const latest = carded.at(-1);
+      const chatId =
+        who === undefined
+          ? undefined
+          : yield* directChatWith(sql, orgId, who.personId, lead.agentId);
+      const alreadyOpen =
+        latest !== undefined &&
+        latest.chatId === chatId &&
+        (yield* awaits(orgId, latest.widgetId, who?.personId));
+      const asked = (latest?.proposal.items ?? []).filter(live);
+      if (alreadyOpen && short.every((one) => asked.some((item) => sameItem(item, one))))
+        return onCard();
+
+      const items: ReadonlyArray<UnconfirmedItem> = [
+        ...(alreadyOpen ? asked.filter((item) => !heldField(item)) : []),
+        ...short.map((one) => ({ ...one, from, at: now })),
+      ];
+      const key = itemsKey(items);
+      const changeId = yield* rowId(
+        orgId,
+        hashed(`${wake}|${key}`),
+        carded.find((row) => row.widgetId === null && itemsKey(row.proposal.items) === key)
+          ?.changeId,
+      );
+      const keepWithoutCard = (why: string) => store(changeId, items).pipe(Effect.as(noCard(why)));
+      if (who === undefined) return yield* keepWithoutCard("no owner is available to confirm");
+      if (!(yield* signedIn(orgId, who.personId)))
+        return yield* keepWithoutCard(`${name} hasn't signed in`);
+      const gate = Option.getOrUndefined(yield* Effect.serviceOption(KinLevelGate));
+      if (chatId === undefined || gate === undefined)
+        return yield* keepWithoutCard("Kin cannot post in this chat");
+
+      const [open] = yield* sql<{
+        widgetId: string;
+        changeId: string;
+        revision: number;
+        patch: string;
+      }>`
+    SELECT w.widget_id AS "widgetId", c.change_id AS "changeId", w.revision, c.patch_json AS patch
+    FROM kin_profile_changes c JOIN kin_widgets w
+      ON w.org_id = c.org_id AND w.widget_id = c.widget_id
+    WHERE c.org_id = ${orgId} AND c.agent_id = ${lead.agentId} AND c.wakeup_id = ${lead.wakeupId}
+      AND substr(c.change_id, 1, 3) = ${UNCONFIRMED_CHANGE}
+      AND c.applied_at IS NULL AND c.declined_at IS NULL
+      AND w.chat_id = ${chatId} AND w.closed_at IS NULL
+      AND EXISTS (SELECT 1 FROM json_each(w.awaiting_json) WHERE value = ${who.personId})
+    ORDER BY c.rowid LIMIT 1`;
+      const batch = open === undefined ? [] : proposals(open.patch);
+      const next = { recordId: record.recordId, items };
+      const entries = batch.some((one) => one.recordId === record.recordId)
+        ? batch.map((one) => (one.recordId === record.recordId ? next : one))
+        : [...batch, next];
+      const card = factsCard(yield* cardSubjects(orgId, entries), label);
+      if (card.detail.length > DETAIL_MAX)
+        return yield* keepWithoutCard("the card has no room for these details");
+      const posted = yield* gate
+        .askTo(
+          { ...lead, wakeupId: KinWakeupId.make(lead.wakeupId) },
+          who.personId,
+          {
+            ...card,
+            chatId,
+            clientMessageId: `kin-unconfirmed:${changeId}`,
+            untilAnswered: true,
+            ...(open === undefined
+              ? {}
+              : {
+                  revise: {
+                    widgetId: KinWidgetId.make(open.widgetId),
+                    expectedRevision: open.revision,
+                  },
+                }),
+          },
+          (widget) =>
+            widget === null
+              ? Effect.void
+              : (open === undefined ? store(changeId, items) : Effect.void).pipe(
+                  Effect.andThen(bindBatch(orgId, open?.changeId ?? changeId, widget, entries)),
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                ),
+        )
+        .pipe(Effect.result);
+      if (posted._tag === "Failure")
+        return yield* keepWithoutCard(
+          posted.failure.reason === "limit"
+            ? "the ask limit for this turn"
+            : posted.failure.message,
+        );
+      if ("_tag" in posted.success) {
+        const { at, zone, why } = posted.success;
+        const time = formatKinWhen(at, why === "quiet" ? "time" : "dayTime", {
+          zone,
+          locale: yield* textLocale(orgId),
+        });
+        return yield* keepWithoutCard(
+          why === "quiet"
+            ? `held for ${name}'s quiet hours until ${time}`
+            : why === "away"
+              ? `held while ${name} is away until ${time}`
+              : `held outside ${name}'s working hours until ${time}`,
+        );
+      }
+      // Keep other clients on an older batch when this client's new card supersedes its part.
+      for (const row of carded) {
+        if (row.changeId === (open?.changeId ?? changeId)) continue;
+        if (row.widgetId !== null && row.open === 1) {
+          const remaining = proposals(row.patch).filter((one) => one.recordId !== record.recordId);
+          if (remaining.length > 0) {
+            yield* reviseBatch(orgId, row.widgetId, row.changeId, remaining, label);
+            continue;
+          }
+          yield* gate.closeReplaced(lead, [row.widgetId], posted.success.widgetId);
+        }
+        yield* decline([row]);
+      }
+      return onCard();
+    }),
+  );
 });
 
 /** A value's own line breaks, shown on one line so they can't draw lines that look like Kin's. */
 const oneLine = (text: string) => text.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, " ⏎ ");
 
 const cardDetail = (
-  items: ReadonlyArray<UnconfirmedItem>,
+  changes: Parameters<typeof factsCard>[0],
   label: (field: PrintedField) => string,
 ) =>
   [
-    ...items.map((item) =>
+    ...changes.map((one) =>
       [
-        `${label(item.field)}: ${item.value === null ? "remove it" : oneLine(item.value)}`,
-        `Now: ${oneLine(shown(item.before))}`,
-        item.from === null
-          ? "The agent did not say where it came from."
-          : `The agent says it came from: ${oneLine(item.from)}`,
-      ].join("\n"),
+        ...(changes.length === 1 ? [] : [`${one.key} · ${oneLine(one.title)}`]),
+        ...one.proposal.items.map((item) =>
+          [
+            `${label(item.field)}: ${item.value === null ? "remove it" : oneLine(item.value)}`,
+            `Now: ${oneLine(shown(item.before))}`,
+            item.from === null
+              ? "The agent did not say where it came from."
+              : `The agent says it came from: ${oneLine(item.from)}`,
+          ].join("\n"),
+        ),
+      ].join(changes.length === 1 ? "\n\n" : "\n"),
     ),
     "Invoices and quotes print it only after you tap Use it.",
   ].join("\n\n");
 
+const fitText = (text: string, room: number) =>
+  text.length <= room ? text : `${text.slice(0, room - 1).trimEnd()}…`;
+
+type FactSettlement = {
+  readonly field: PrintedField;
+  readonly value: string | null;
+  readonly reason: "already_saved" | "changed_by_hand";
+};
+
+const settlementText = (fact: FactSettlement, label: (field: PrintedField) => string) => {
+  const value = oneLine(shown(fact.value));
+  return fact.reason === "already_saved"
+    ? `Already saved: ${label(fact.field)} is ${value}.`
+    : `Changed by hand since: ${label(fact.field)} is now ${value}.`;
+};
+
+/** From the record write's transaction. A settled proposal is not a person's Not this. */
+export const closeSavedFacts = Effect.fn("KinUnconfirmed.closeSavedFacts")(function* (
+  orgId: KinOrgId,
+  recordId: string,
+  fields: ReadonlyArray<FieldChange>,
+) {
+  const written = new Set(fields.filter((one) => one.from !== one.to).map((one) => one.field));
+  if (!PRINTED.some((field) => written.has(field))) return;
+  const pending = (yield* pendingRows(orgId, recordId)).filter((row) => row.open === 1);
+  if (pending.length === 0) return;
+  const sql = yield* SqlClient.SqlClient;
+  const chat = yield* KinChatService;
+  const [record] = yield* sql<{ title: string; fieldsJson: string }>`SELECT
+      title, fields_json AS "fieldsJson" FROM kin_records
+    WHERE org_id = ${orgId} AND record_id = ${recordId}`;
+  if (record === undefined) return;
+  const label = yield* labeller(orgId);
+  const now = yield* Clock.currentTimeMillis;
+  for (const row of pending) {
+    if (row.widgetId === null) continue;
+    const settled = new Map<PrintedField, FactSettlement>();
+    for (const item of row.proposal.items) {
+      const value = holding(record, item.field);
+      if (same(value, item.value))
+        settled.set(item.field, { field: item.field, value, reason: "already_saved" });
+      else if (written.has(item.field))
+        settled.set(item.field, { field: item.field, value, reason: "changed_by_hand" });
+    }
+    if (settled.size === 0) continue;
+    const items = row.proposal.items.filter((one) => !settled.has(one.field));
+    const remaining = proposals(row.patch).flatMap((one) =>
+      one.recordId !== recordId ? [one] : items.length === 0 ? [] : [{ ...one, items }],
+    );
+    const text = [...settled.values()].map((one) => settlementText(one, label)).join(" ");
+    if (remaining.length > 0) {
+      yield* reviseBatch(orgId, row.widgetId, row.changeId, remaining, label, text);
+      continue;
+    }
+    const changed = [...settled.values()].some((one) => one.reason === "changed_by_hand");
+    yield* sql`UPDATE kin_profile_changes
+      SET ${sql.literal(changed ? "declined_at" : "applied_at")} = ${now}
+      WHERE org_id = ${orgId} AND change_id = ${row.changeId}`;
+    yield* chat.closeReplaced({
+      orgId,
+      widgetId: KinWidgetId.make(row.widgetId),
+      outcome: {
+        title: changed ? "Changed by hand" : "Already saved",
+        text: fitText(text, 600),
+        alone: true,
+      },
+    });
+  }
+});
+
 /** Each answer line opens with what is true of the record and ends with what to say. */
 const DONT = "never say it is added or on the record, or give it as";
+
+export const unconfirmedOnCard = (key: string, title: string, what: string, name: string) =>
+  `On the card Kin showed ${name}: ${key}. Not saved: ${what}. Until ${name} taps Use it, invoices and quotes print what they had; ${DONT} ${title}'s.`;
 
 /** How a value a person said no to may come back. */
 const UNLESS_TYPED = "unless the owner or a co-owner types it to you in their own chat";
@@ -554,14 +787,6 @@ export const declinedAsked = Effect.fn("KinUnconfirmed.declinedAsked")(function*
   return `${named.name} said no to ${label(named.field)} "${named.value}" for ${named.client} on Kin's card ${day(named.at)}, so Kin doesn't put it on a card again. If ${named.client} asked for it again, tell ${named.name} so in plain words, with no card: it goes on the record only when the owner or a co-owner types it to you in their own chat. A question that doesn't name "${named.value}" is fine to ask.`;
 });
 
-const tooLongLine = (client: string, labels: ReadonlyArray<string>, name: string) =>
-  `Not saved, and nothing on ${client} changed: the ${labels.join(" and ")} you gave ${labels.length === 1 ? "is" : "are"} too long to confirm on a card, so ${name} sets it on ${client}'s page. Until they do, invoices and quotes print what they had. Say in one line that ${name} sets it there; ${DONT} ${client}'s.`;
-
-export const waitingLine = (client: string, what: string, name: string, carded: boolean) =>
-  carded
-    ? `Not saved, and nothing on ${client} changed: no one here typed ${what}, so ${name} confirms it on a card Kin showed them. Until they tap Use it, invoices and quotes print what they had. Say in one line that it needs ${name}'s confirmation; ${DONT} ${client}'s.`
-    : `Not saved, and nothing on ${client} changed: no one here typed ${what}, so ${name} confirms it, and Kin couldn't show them a card now. Until they do, invoices and quotes print what they had. Ask ${name} in one line to confirm it; ${DONT} ${client}'s.`;
-
 /**
  * What waits unconfirmed on a client, as its read answer says it: never as the client's own. A
  * field changed since it was proposed no longer waits on it.
@@ -570,9 +795,10 @@ export const unconfirmedLines = Effect.fn("KinUnconfirmed.lines")(function* (
   orgId: KinOrgId,
   record: Pick<RecordRow, "recordId" | "ownerKind" | "ownerId" | "title" | "fieldsJson">,
 ) {
-  const newest = new Map<PrintedField, UnconfirmedItem>();
+  const newest = new Map<PrintedField, UnconfirmedItem & { readonly open: boolean }>();
   for (const row of yield* pendingRows(orgId, record.recordId))
-    for (const item of row.proposal.items) newest.set(item.field, item);
+    for (const item of row.proposal.items)
+      newest.set(item.field, { ...item, open: row.open === 1 });
   const waiting = [...newest.values()].filter((item) =>
     same(holding(record, item.field), item.before),
   );
@@ -589,7 +815,7 @@ export const unconfirmedLines = Effect.fn("KinUnconfirmed.lines")(function* (
   return [
     ...waiting.map(
       (item) =>
-        `Unconfirmed ${label(item.field)}: ${item.value === null ? "remove it" : `"${shown(item.value)}"`}, from ${item.from ?? "a source not said"}. It waits for ${name}'s tap and is not on invoices or quotes; never state it as fact.`,
+        `Unconfirmed ${label(item.field)}: ${item.value === null ? "remove it" : `"${shown(item.value)}"`}, from ${item.from ?? "a source not said"}. ${item.open ? `It waits for ${name}'s tap` : "It has no card"} and is not on invoices or quotes; never state it as fact.`,
     ),
     ...declined.map(
       (one) =>
@@ -612,78 +838,87 @@ export const answerUnconfirmed = Effect.fn("KinUnconfirmed.answer")(function* (i
   readonly now: number;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{ changeId: string; patch: string; done: number }>`
-    SELECT change_id AS "changeId", patch_json AS patch,
-      (applied_at IS NOT NULL OR declined_at IS NOT NULL) AS done
-    FROM kin_profile_changes
-    WHERE org_id = ${input.orgId} AND widget_id = ${input.widgetId}
-      AND substr(change_id, 1, 3) = ${UNCONFIRMED_CHANGE}`;
-  if (row === undefined) return undefined;
-  if (!(yield* ownerLevel(input.orgId, input.personId).pipe(Effect.orDie)))
-    return yield* new KinChatError({
-      reason: "not_allowed",
-      message: "Only the owner or a co-owner confirms a client's invoice details.",
-    });
-  if (input.via === "reaction")
-    return yield* new KinChatError({
-      reason: "not_allowed",
-      message: "Tap Use it or Not this on the card to answer.",
-    });
-  if (row.done === 1)
-    return yield* new KinChatError({
-      reason: "widget_changed",
-      message: "This card was already answered or replaced by a newer one.",
-    });
-  if (!input.confirmed) {
-    yield* sql`UPDATE kin_profile_changes SET declined_at = ${input.now},
-        patch_json = json_set(patch_json, '$.declinedBy', ${input.personId})
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const [row] = yield* sql<{ changeId: string; patch: string; done: number }>`
+        SELECT change_id AS "changeId", patch_json AS patch,
+          (applied_at IS NOT NULL OR declined_at IS NOT NULL) AS done
+        FROM kin_profile_changes WHERE org_id = ${input.orgId} AND widget_id = ${input.widgetId}
+          AND substr(change_id, 1, 3) = ${UNCONFIRMED_CHANGE}`;
+      if (row === undefined) return undefined;
+      if (!(yield* ownerLevel(input.orgId, input.personId).pipe(Effect.orDie)))
+        return yield* new KinChatError({
+          reason: "not_allowed",
+          message: "Only the owner or a co-owner confirms a client's invoice details.",
+        });
+      if (input.via === "reaction")
+        return yield* new KinChatError({
+          reason: "not_allowed",
+          message: "Tap Use it or Not this on the card to answer.",
+        });
+      if (row.done === 1)
+        return yield* new KinChatError({
+          reason: "widget_changed",
+          message: "This card was already answered or replaced by a newer one.",
+        });
+      const entries = proposals(row.patch);
+      if (!input.confirmed) {
+        const one = entries.length === 1 && entries[0]!.items.length === 1;
+        yield* sql`UPDATE kin_profile_changes SET declined_at = ${input.now}
+        ${one ? sql`, patch_json = json_set(patch_json, '$.declinedBy', ${input.personId})` : sql``}
       WHERE org_id = ${input.orgId} AND change_id = ${row.changeId}`;
-    return {
-      title: "Not used",
-      text: "You said no, so the client's details stay as they were.",
-      alone: true,
-    } as const;
-  }
-  const proposal = yield* Effect.fromOption(decodeProposal(row.patch)).pipe(Effect.orDie);
-  const records = yield* KinRecords;
-  const record = yield* records.getById(input.orgId, proposal.recordId);
-  const left =
-    record === undefined
-      ? []
-      : proposal.items.filter((item) => !same(holding(record, item.field), item.value));
-  if (
-    record === undefined ||
-    record.state === "dropped" ||
-    left.some((item) => !same(holding(record, item.field), item.before))
-  )
-    return yield* new KinChatError({
-      reason: "conflict",
-      message:
-        "This client's details changed since this card was made, so nothing was changed. Ask for it again.",
-    });
-  const title = left.find((item) => item.field === "title")?.value;
-  const changed = Object.fromEntries(
-    left.flatMap((item) => (item.field === "title" ? [] : [[item.field, item.value]])),
-  );
-  if (left.length > 0)
-    yield* records.update(
-      input.orgId,
-      {
-        actor: { _tag: "person", personId: input.personId },
-        via: "owner",
-        askedBy: input.personId,
-      },
-      record.key,
-      {
-        ...(typeof title === "string" ? { title } : {}),
-        ...(Object.keys(changed).length === 0 ? {} : { fields: changed }),
-      },
-    );
-  yield* sql`UPDATE kin_profile_changes SET applied_at = ${input.now}
+        return {
+          title: "Not used",
+          text:
+            entries.length === 1
+              ? "You said no, so the client's details stay as they were."
+              : "You said no, so these clients' details stay as they were.",
+          alone: true,
+        } as const;
+      }
+      const records = yield* KinRecords;
+      yield* sql`UPDATE kin_profile_changes SET applied_at = ${input.now}
     WHERE org_id = ${input.orgId} AND change_id = ${row.changeId}`;
-  return {
-    title: "Saved",
-    text: "Saved. Invoices and quotes made from now on print it.",
-    alone: true,
-  } as const;
+      for (const proposal of entries) {
+        const record = yield* records.getById(input.orgId, proposal.recordId);
+        const left =
+          record === undefined
+            ? []
+            : proposal.items.filter((item) => !same(holding(record, item.field), item.value));
+        if (
+          record === undefined ||
+          record.state === "dropped" ||
+          left.some((item) => !same(holding(record, item.field), item.before))
+        )
+          return yield* new KinChatError({
+            reason: "conflict",
+            message:
+              "This client's details changed since this card was made, so nothing was changed. Ask for it again.",
+          });
+        if (left.length === 0) continue;
+        const title = left.find((item) => item.field === "title")?.value;
+        const changed = Object.fromEntries(
+          left.flatMap((item) => (item.field === "title" ? [] : [[item.field, item.value]])),
+        );
+        yield* records.update(
+          input.orgId,
+          {
+            actor: { _tag: "person", personId: input.personId },
+            via: "owner",
+            askedBy: input.personId,
+          },
+          record.key,
+          {
+            ...(typeof title === "string" ? { title } : {}),
+            ...(Object.keys(changed).length === 0 ? {} : { fields: changed }),
+          },
+        );
+      }
+      return {
+        title: "Saved",
+        text: "Saved. Invoices and quotes made from now on print it.",
+        alone: true,
+      } as const;
+    }),
+  );
 });

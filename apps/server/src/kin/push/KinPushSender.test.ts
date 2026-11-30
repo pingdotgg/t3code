@@ -311,6 +311,25 @@ const categories = (sent: ReadonlyArray<KinApnsPush>) =>
   sent.map((push) => (push.payload as { aps: { category: string } }).aps.category);
 
 describe("KinPushSender", () => {
+  it.effect("a group ask reference pushes only the public line to a teammate's phone", () => {
+    const apns = makeApns();
+    return Effect.gen(function* () {
+      const { sql, notify } = yield* seed;
+      const line = "Finance asked Zoya a question. The card is in Zoya's chat with Finance.";
+      const messageId = yield* postMessage(sql, { agentMemberId: "m_fin" }, "posted", {
+        chatId: "chat_team",
+        body: line,
+        mentions: ["m_priya"],
+      });
+      yield* sql`UPDATE kin_messages SET ask_ref_json = json_object('askId', 'ASK-1', 'personId', 'zoya')
+        WHERE org_id = ${orgId} AND message_id = ${messageId}`;
+      yield* notify({ _tag: "message", orgId, messageId });
+      assert.deepStrictEqual(alerts(apns.sent), [{ title: "Payments team · Finance", body: line }]);
+      assert.include(JSON.stringify(apns.sent[0]?.payload), "/chats/chat_team");
+      assert.notInclude(JSON.stringify(apns.sent[0]?.payload), "ASK-1");
+    }).pipe(Effect.provide(build(apns)));
+  });
+
   it.effect("picks the category from the widget and routes only to who it awaits", () => {
     const apns = makeApns();
     return Effect.gen(function* () {

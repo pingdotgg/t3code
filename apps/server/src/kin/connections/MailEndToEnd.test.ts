@@ -134,6 +134,9 @@ import * as McpGateway from "./McpGateway.ts";
 import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
 
 // An invented company with two mail accounts on a local fake; nothing leaves the process.
+const buttons = "Confirm, Edit, Cancel";
+const withButtons = (note: string) => `${note} Its buttons are ${buttons}.`;
+
 const orgId = KinOrgId.make("org");
 const owner = KinPersonId.make("owner");
 const coOwner = KinPersonId.make("asha");
@@ -1051,7 +1054,7 @@ it.effect("a rule wake quotes the tapped words and a send still waits on Confirm
         subject: "Invoice 42",
         body: "Tidewater Freight received the invoice.",
       });
-      assert.strictEqual(asked.note, Connections.DRAFTED);
+      assert.strictEqual(asked.note, withButtons(Connections.DRAFTED));
       assert.strictEqual(cards.length, 1);
       assert.strictEqual(
         cards[0]!.question,
@@ -2253,6 +2256,66 @@ describe("Mail tool results with the sender's memory", () => {
 });
 
 describe("Kin mail end to end, on a fake mailbox", () => {
+  it.effect(
+    "a second identical mail_reply in one wake names the open card, where it is and its buttons, and draws none",
+    () =>
+      setUpWithGate(
+        () =>
+          Layer.unwrap(
+            Effect.map(ChatService.KinChatService, (chat) =>
+              Layer.mock(LevelGate.KinLevelGate)({
+                ask: (identity, input, bind) =>
+                  chat.ask({ ...identity, hostPosted: true }, input).pipe(
+                    Effect.tap((widget) => bind?.(widget).pipe(Effect.orDie) ?? Effect.void),
+                    Effect.catchTags({
+                      PersistenceSqlError: Effect.die,
+                      PersistenceDecodeError: Effect.die,
+                    }),
+                  ),
+              }),
+            ),
+          ).pipe(Layer.provideMerge(ChatService.layer)),
+        (fake) =>
+          Effect.gen(function* () {
+            yield* (yield* Chat.KinChatRepository).registerAgentThread({
+              orgId,
+              agentId: lead,
+              threadId: scope.thread!.threadId,
+              startedAt: stamp,
+              endedAt: null,
+            });
+            yield* setRuleClock("Asia/Kolkata", "{}");
+            yield* connect(fake, "microsoft", HELLO);
+            const inbound = fake.deliver({
+              to: HELLO,
+              from: CLIENT,
+              subject: "Friday delivery",
+              body: "Does Friday work?",
+              at: NOW - 60_000,
+            });
+            yield* wake({ person: owner });
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`UPDATE kin_chats SET last_seq = (
+              SELECT MAX(seq) FROM kin_messages WHERE chat_id = 'cos-owner'
+            ) WHERE chat_id = 'cos-owner'`;
+            const reply = callTool(HELLO, "mail_reply", {
+              threadId: inbound.threadId,
+              body: "Friday works.",
+            });
+            const first = yield* reply;
+            yield* TestClock.adjust("2 minutes");
+            const second = yield* reply;
+            assert.lengthOf(yield* sql`SELECT 1 FROM kin_connection_asks`, 1);
+            assert.lengthOf(yield* sql`SELECT 1 FROM kin_widgets WHERE type = 'choice'`, 1);
+            assert.strictEqual(
+              second.note,
+              "That card is already up, unchanged: in Chief of staff, posted 2:30 pm. Its buttons are Confirm, Edit, Cancel. Tell them where it is in one line; don't draw another.",
+            );
+            assert.include(first.note, "Its buttons are Confirm, Edit, Cancel.");
+          }),
+      ),
+  );
+
   it.effect("Cancel closes an Outlook send card, sends nothing and wakes the Chief of staff", () =>
     setUpWithGate(
       () =>
@@ -2340,7 +2403,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             subject: "Friday delivery",
             body: "Hi Zoya, can you confirm the Friday delivery? Thanks, Rhea",
           });
-          assert.strictEqual(draft.note, ASKED);
+          assert.strictEqual(draft.note, withButtons(ASKED));
           const asks = sql<{
             widgetId: KinWidgetId;
             state: string;
@@ -2495,7 +2558,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           threadId: inbound.threadId,
           body: "Friday works. I'll confirm the time tomorrow.",
         });
-        assert.strictEqual(asked.note, ASKED);
+        assert.strictEqual(asked.note, withButtons(ASKED));
         const card = cards.at(-1)!;
         assert.strictEqual(card.question, "Send this reply from Outlook?");
         assert.strictEqual(card.chatId, "cos-owner");
@@ -2519,7 +2582,10 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           threadId: inbound.threadId,
           body: "Friday works. I'll confirm 11:00 tomorrow.",
         });
-        assert.strictEqual(redrafted.note, `${ASKED} ${REPLACED(1)} ${EDITED_OVER("Arjun")}`);
+        assert.strictEqual(
+          redrafted.note,
+          `${withButtons(ASKED)} ${REPLACED(1)} ${EDITED_OVER("Arjun")}`,
+        );
         assert.include(redrafted.quoted ?? "", theirs);
         const corrected = cards.at(-2)!;
         // The first card is replaced by the time the correction shows, so no tap lands between.
@@ -5457,7 +5523,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           says: "Draft a short mail to Ravi about W-1, for my approval.",
         });
         const first = yield* draft("Pilot check");
-        assert.strictEqual(first.note, ASKED);
+        assert.strictEqual(first.note, withButtons(ASKED));
         yield* stored(first);
         assert.strictEqual(yield* entry, "rec_w1");
         assert.strictEqual(yield* row, first.widgetId);
@@ -5465,7 +5531,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
         // The redraft about the same task replaces it, there and in the chat.
         yield* wake({ person: owner, says: "Redraft the W-1 mail as one short sentence." });
         const second = yield* draft("Pilot check, short");
-        assert.strictEqual(second.note, `${ASKED} ${REPLACED(1)}`);
+        assert.strictEqual(second.note, `${withButtons(ASKED)} ${REPLACED(1)}`);
         yield* stored(second);
         assert.include(
           cards.map((one) => one.widgetId),
@@ -5477,7 +5543,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
         yield* TestClock.adjust("1 minute");
         yield* wake({ person: owner, says: "Also mail Asha about W-1." });
         const other = yield* draft("Pilot check", "asha@lumen.example");
-        assert.strictEqual(other.note, ASKED);
+        assert.strictEqual(other.note, withButtons(ASKED));
         yield* stored(other);
         assert.notInclude(
           cards.map((one) => one.widgetId),
@@ -5587,10 +5653,10 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             subject: "Following up on the kickoff",
             body: "Here is what we agreed.",
           });
-          assert.strictEqual(drafted.note, ASKED_OWN);
+          assert.strictEqual(drafted.note, withButtons(ASKED_OWN));
           assert.include(
             drafted.note,
-            "from their own mailbox; their tap on Confirm sends it, and Cancel drops it.",
+            "from the person's own mailbox. Only their tap on Confirm sends it; Cancel drops it.",
           );
           const card = cards.at(-1)!;
           assert.strictEqual(card.chatId, `cos-${member}`);
@@ -5688,7 +5754,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           const drafted = yield* propose("review");
           assert.strictEqual(
             drafted.note,
-            "Nothing was deleted yet: the event is deleted only if Confirm is tapped on the card. Say in one short line that the card is waiting. A typed yes does not delete it.",
+            "Nothing was deleted yet: the event is deleted only if Confirm is tapped on the card. Say in one short line that the card is waiting. A typed yes does not delete it. Its buttons are Confirm, Cancel.",
           );
           const card = cards.at(-1)!;
           assert.strictEqual(card.chatId, `cos-${member}`);
@@ -6164,7 +6230,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           const mail = (subject: string) => ({ to: ["ravi@lumen.example"], subject, body: "x" });
           assert.strictEqual(
             (yield* callTool(homes[1]!, "mail_send", mail("From home"))).note,
-            ASKED_OWN,
+            withButtons(ASKED_OWN),
           );
           const fromHome = cards.at(-1)!;
           assert.deepStrictEqual(
@@ -6684,7 +6750,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           subject: "Following up",
           body: "Checking in on the kickoff notes.",
         });
-        assert.strictEqual(drafted.note, ASKED_OWN);
+        assert.strictEqual(drafted.note, withButtons(ASKED_OWN));
         assert.strictEqual(cards.at(-1)!.chatId, chatId);
         const [ask] = yield* sql<{ entry: string | null }>`SELECT entry_record_id AS entry
           FROM kin_connection_asks ORDER BY proposed_at DESC LIMIT 1`;
@@ -7527,7 +7593,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           yield* sql`DROP TABLE crowd`;
           yield* wake({ person: owner }, finance);
           assert.deepStrictEqual(yield* reply("Friday works, from Finance.", financeScope), {
-            note: `${ASKED} ${REPLACED(1)}`,
+            note: `${withButtons(ASKED)} ${REPLACED(1)}`,
           });
           const fromFinance = cards.findLast((one) => !one.widgetId.startsWith("closed:"))!;
           assert.strictEqual(fromFinance.chatId, "fin-owner");
@@ -7545,7 +7611,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           const again = yield* savedReply(ours);
           yield* wake({ person: coOwner });
           assert.deepStrictEqual(yield* reply("Friday works, Asha here."), {
-            note: `${ASKED} ${REPLACED(1)}`,
+            note: `${withButtons(ASKED)} ${REPLACED(1)}`,
           });
           const fromAsha = cards.findLast((one) => !one.widgetId.startsWith("closed:"))!;
           assert.strictEqual(fromAsha.chatId, `cos-${coOwner}`);
@@ -7567,7 +7633,10 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           yield* saveEdited(twin, owner, 1, { ...draft, body: "See you Monday at 10." });
           yield* callTool("mail", "mail_search", { query: "from:ravi@lumen.example" });
           const marked = yield* callTool(ACCOUNTS, "mail_send", draft);
-          assert.strictEqual(marked.note, `${DRAFTED} ${REPLACED(1)} ${EDITED_OVER("Arjun")}`);
+          assert.strictEqual(
+            marked.note,
+            `${withButtons(DRAFTED)} ${REPLACED(1)} ${EDITED_OVER("Arjun")}`,
+          );
           assert.include(marked.quoted ?? "", "See you Monday at 10.");
           assert.strictEqual(yield* stateOf(twin), "stale");
           assert.isTrue(closed(twin));
@@ -7594,7 +7663,10 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             body: "Friday it is. The invoice is attached.",
             attachments: ["INV-1"],
           });
-          assert.strictEqual(both.note, `${ASKED} ${REPLACED(2)} ${EDITED_OVER("Arjun", 2)}`);
+          assert.strictEqual(
+            both.note,
+            `${withButtons(ASKED)} ${REPLACED(2)} ${EDITED_OVER("Arjun", 2)}`,
+          );
           assert.include(both.quoted ?? "", "The November invoice.");
           assert.include(both.quoted ?? "", "Friday it is, at the studio.");
           assert.deepStrictEqual(
@@ -7893,7 +7965,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             { threadId: inbound.threadId, body: "Yes, and the PDF is attached. Finance" },
             financeScope,
           ),
-          { note: `${ASKED} ${REPLACED(1)}` },
+          { note: `${withButtons(ASKED)} ${REPLACED(1)}` },
         );
         const redraft = cards.findLast((one) => !one.widgetId.startsWith("closed:"))!;
         assert.strictEqual(redraft.chatId, "fin-owner");

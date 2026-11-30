@@ -170,6 +170,7 @@ import SessionSeen from "./migrations/K246_SessionSeen.ts";
 import ClientBuilds from "./migrations/K247_ClientBuilds.ts";
 import ReferenceRates from "./migrations/K248_ReferenceRates.ts";
 import ClientBuildLevel from "./migrations/K249_ClientBuildLevel.ts";
+import Asks from "./migrations/K248_Asks.ts";
 
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
@@ -421,6 +422,7 @@ const migrations = {
   "247_ClientBuilds": ClientBuilds,
   "248_ReferenceRates": ReferenceRates,
   "249_ClientBuildLevel": ClientBuildLevel,
+  "248_Asks": Asks,
 };
 const loader = Migrator.fromRecord(migrations);
 

@@ -74,6 +74,7 @@ import { reportRuleWordingChanged } from "../arrivals/ruleWake.ts";
 import { holdRuleWake } from "../arrivals/ruleRunStore.ts";
 import { draftWakeGone, isDraftWake } from "../pulse/draftWake.ts";
 import { feedOf } from "../numbers/numberRows.ts";
+import { askTurnText } from "../questions/KinAsks.ts";
 import { dueTurnText } from "../questions/openQuestions.ts";
 import { dismissalGone } from "../questions/dismissed.ts";
 import { writeQueuedApproval } from "../questions/sentUpDraft.ts";
@@ -768,6 +769,17 @@ const make = Effect.gen(function* () {
         );
       if (event._tag !== "deferral.due") return false;
       const subject = event.subject;
+      if (subject.type === "ask")
+        return (
+          event.chatId === undefined ||
+          (yield* askTurnText({
+            orgId,
+            agentId: event.agentId,
+            chatId: event.chatId,
+            askId: subject.askId,
+            ending: subject.ending,
+          })) === undefined
+        );
       if (subject.type === "deferral") return yield* staleStart(orgId, subject.itemId);
       if (subject.type === "scheduled_task") {
         const schedule = yield* KinSchedules.readSchedule(sql, orgId, subject.itemId);

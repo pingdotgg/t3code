@@ -108,7 +108,7 @@ import {
 import { bankAnswer } from "../../apps/server/src/kin/work/statements/bankKnown.ts";
 import { cashAnswer, outlookAnswer } from "../../apps/server/src/kin/work/moneyAnswers.ts";
 import { partnersAnswer } from "../../apps/server/src/kin/work/partnersOwed.ts";
-import { waitingLine } from "../../apps/server/src/kin/work/unconfirmedFacts.ts";
+import { unconfirmedOnCard } from "../../apps/server/src/kin/work/unconfirmedFacts.ts";
 import { budgetsAnswer } from "../../apps/server/src/kin/work/budgets.ts";
 import { cardLines, type Snapshot } from "../../apps/server/src/kin/gendocs/receiptProposals.ts";
 import { RECEIPT_PROPOSED_NEXT } from "../../apps/server/src/kin/gendocs/leadDocuments.ts";
@@ -1905,8 +1905,8 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
     },
   }),
   // record_create or record_update's line for a client's printed detail kept unconfirmed.
-  unconfirmed: (input: { client: string; what: string; name: string; carded: boolean }) =>
-    waitingLine(input.client, input.what, input.name, input.carded),
+  unconfirmed: (input: { key: string; client: string; what: string; name: string }) =>
+    unconfirmedOnCard(input.key, input.client, input.what, input.name),
   overpaymentCase,
   bankAnswer: (input: { through: string | null }) =>
     bankAnswer({ through: input.through, accounts: [] }),

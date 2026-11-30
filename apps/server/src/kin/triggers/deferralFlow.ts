@@ -849,6 +849,15 @@ const make = Effect.gen(function* () {
               ),
             ),
           ),
+          Effect.andThen(
+            chat
+              .sweepAsks(orgId, now)
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Kin asks not settled", { orgId, cause }),
+                ),
+              ),
+          ),
           // Open questions whose day came: a default taken, or raised once more, once each.
           Effect.andThen(
             settleDue(orgId, now, { chat, queue, records: Option.getOrUndefined(records) }).pipe(

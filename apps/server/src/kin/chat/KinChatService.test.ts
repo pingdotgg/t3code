@@ -4465,3 +4465,27 @@ describe("KinChatService", () => {
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });
+
+it.effect("a reply in the chat does not settle a one-ask waiting row", () =>
+  Effect.gen(function* () {
+    const { person, service, repo, agent, chat } = yield* seed();
+    const card = yield* service.ask(agent, {
+      chatId: chat.chatId,
+      clientMessageId: "ask-reply-fence",
+      question: "Which day works?",
+      options: [{ label: "Monday" }, { label: "Tuesday" }],
+    });
+    const sql = yield* SqlClient.SqlClient;
+    const askId = "ASK-1";
+    yield* sql`UPDATE kin_widgets SET state_json = json_set(state_json, '$.askId', ${askId})
+      WHERE org_id = ${person.orgId} AND widget_id = ${card.widgetId}`;
+    yield* TestClock.adjust("2 days");
+    yield* service.send(person, {
+      chatId: chat.chatId,
+      clientMessageId: "reply-to-ask",
+      body: "Tuesday would work.",
+    });
+    const waiting = yield* repo.listOpenWaiting(person);
+    assert.isTrue(waiting.some((row) => row.widgetId === card.widgetId));
+  }).pipe(Effect.provide(layer)),
+);

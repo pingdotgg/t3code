@@ -6,6 +6,7 @@
 //   node scripts/kin-model.ts <name> --chart <file.md>    also draw the statechart to <file.md>
 //   node scripts/kin-model.ts <name> --broken <variant>   check a deliberately broken variant
 //   node scripts/kin-model.ts <name> --variants           every broken variant must break its rule
+//   node scripts/kin-model.ts <name> --bound <bound>      check with a larger bound the view names
 //   node scripts/kin-model.ts <name> --if-java            skip, and pass, when no Java is installed
 //
 // TLC is the pinned tla2tools.jar, fetched once into ~/.cache/kin-model (or $KIN_MODEL_CACHE) and
@@ -107,15 +108,6 @@ export const MODEL_COVERS: Readonly<Record<string, ReadonlyArray<string>>> = {
     "apps/server/src/kin/work/teamView.ts",
     "apps/server/src/kin/pulse/senses/work.ts",
   ],
-  questions: [
-    "apps/server/src/kin/questions/openQuestions.ts",
-    "apps/server/src/kin/questions/askPerson.ts",
-    "apps/server/src/kin/questions/rules.ts",
-    "apps/server/src/kin/widgets/choiceCard.ts",
-    "apps/server/src/kin/work/cardAnswers.ts",
-    "apps/server/src/kin/lead/mcp/handlers.ts",
-    "apps/server/src/kin/triggers/deferralFlow.ts",
-  ],
   discussion: [
     "apps/server/src/kin/team/turns.ts",
     "apps/server/src/kin/team/KinTeam.ts",
@@ -136,6 +128,12 @@ export const MODEL_COVERS: Readonly<Record<string, ReadonlyArray<string>>> = {
     "apps/server/src/kin/social/SocialService.ts",
     "apps/server/src/kin/social/cards.ts",
     "apps/server/src/kin/social/rows.ts",
+  ],
+  ask: [
+    "apps/server/src/kin/questions/KinAsks.ts",
+    "apps/server/src/kin/questions/openQuestions.ts",
+    "apps/server/src/kin/widgets/cardPlans.ts",
+    "apps/server/src/kin/widgets/cardActions.ts",
   ],
 };
 /**
@@ -176,6 +174,8 @@ export interface View {
   readonly step: (action: string, from: Vars, to: Vars) => string | null;
   /** Smaller constants for drawing a chart whose full graph is too large to draw. */
   readonly chartConstants?: Readonly<Record<string, string>>;
+  /** Named larger bounds (constants to set), checked only when asked for with `--bound`. */
+  readonly bounds?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** Several smaller charts in place of one, each its own lens on the same graph. */
   readonly charts?: ReadonlyArray<Pick<View, "title" | "guide" | "state" | "step">>;
 }
@@ -480,6 +480,14 @@ const configWith = (config: string, keep: ReadonlyArray<string>, broken: string)
     .map((line) => line.replace(/^(\s*Broken\s*=\s*)"[^"]*"/, `$1"${broken}"`))
     .join("\n");
 
+/** The config with some constants set to other values. */
+const withConstants = (config: string, constants: Readonly<Record<string, string>>) =>
+  Object.entries(constants).reduce(
+    (text, [name, value]) =>
+      text.replace(new RegExp(`^(\\s*${name}\\s*=\\s*).*$`, "m"), `$1${value}`),
+    config,
+  );
+
 const runTlc = async (
   model: Model,
   config: string,
@@ -674,7 +682,7 @@ const main = async (args: ReadonlyArray<string>) => {
   const name = args[0];
   if (name === undefined || name.startsWith("-")) {
     console.error(
-      "Usage: node scripts/kin-model.ts <name> [--chart <file.md>] [--broken <variant>] [--variants]",
+      "Usage: node scripts/kin-model.ts <name> [--chart <file.md>] [--broken <variant>] [--variants] [--bound <bound>]",
     );
     return 2;
   }
@@ -686,7 +694,17 @@ const main = async (args: ReadonlyArray<string>) => {
       return 0;
     }
   }
-  const model = await loadModel(name);
+  const loaded = await loadModel(name);
+  const bound = argValue(args, "--bound");
+  const constants = bound === undefined ? undefined : loaded.view.bounds?.[bound];
+  if (bound !== undefined && constants === undefined)
+    throw new Error(
+      `No bound ${bound}; bounds: ${Object.keys(loaded.view.bounds ?? {}).join(", ") || "none"}.`,
+    );
+  const model =
+    constants === undefined
+      ? loaded
+      : { ...loaded, config: withConstants(loaded.config, constants) };
   const { view } = model;
   const started = performance.now();
 
@@ -719,18 +737,16 @@ const main = async (args: ReadonlyArray<string>) => {
     throw new Error(
       `No variant ${broken}; variants: ${view.variants.map((one) => one.name).join(", ")}.`,
     );
-  console.log(`${view.title}${broken === "none" ? "" : `  [broken: ${broken}]`}\n`);
+  console.log(
+    `${view.title}${broken === "none" ? "" : `  [broken: ${broken}]`}${bound === undefined ? "" : `  [bound: ${bound}]`}\n`,
+  );
   const results = await checkRules(model, broken);
   for (const result of results) for (const line of say(view, result)) console.log(line);
   const failed = results.filter((one) => one.verdict._tag !== "pass");
 
   const chartPath = argValue(args, "--chart");
   if (chartPath !== undefined) {
-    const drawn = Object.entries(view.chartConstants ?? {}).reduce(
-      (config, [name, value]) =>
-        config.replace(new RegExp(`^(\\s*${name}\\s*=\\s*).*$`, "m"), `$1${value}`),
-      configWith(model.config, [], broken),
-    );
+    const drawn = withConstants(configWith(model.config, [], broken), view.chartConstants ?? {});
     const { verdict, dot } = await runTlc(model, drawn, true);
     if (dot === null) throw new Error(`TLC drew no state graph: ${JSON.stringify(verdict)}`);
     const breaking = failed.flatMap((one) =>

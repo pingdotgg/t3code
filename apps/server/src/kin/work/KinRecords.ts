@@ -274,8 +274,16 @@ export const isHelperRefusal = (error: unknown) => error instanceof KinHelperRef
 export const helperRefusal = (holder: string, key: string) =>
   `${holder} holds ${key}: put it to them as a comment or a card.`;
 
-/** What closes the open things about an entry that closed, in its move's transaction. */
-export type Closing = (subject: ClosedSubject) => Effect.Effect<void, { readonly _tag: string }>;
+type Closing = {
+  readonly subject: (subject: ClosedSubject) => Effect.Effect<void, { readonly _tag: string }>;
+  readonly mootAsks?: (subject: ClosedSubject) => Effect.Effect<void, { readonly _tag: string }>;
+  readonly savedFacts: (
+    orgId: KinOrgId,
+    recordId: string,
+    fields: ReadonlyArray<FieldChange>,
+  ) => Effect.Effect<void, { readonly _tag: string }>;
+};
+
 /** Whose words a write's text is: the person writing, else the human a lead wrote it for. */
 const textBy = (writer: Writer) =>
   writer.actor._tag === "person" ? writer.actor.personId : (writer.askedBy ?? null);
@@ -1030,7 +1038,7 @@ export class KinRecords extends Context.Service<
       orgId: KinOrgId,
       recordIds?: ReadonlyArray<string>,
     ) => Effect.Effect<void, KinChatError>;
-    /** Kin's layer attaches `closeSubject`, which sits above chat, for as long as its scope. */
+    /** The card reconciler sits above chat; Kin attaches it for the server scope. */
     readonly attachClosing: (closing: Closing) => Effect.Effect<void, never, Scope.Scope>;
     /**
      * In the caller's transaction: these people's level or places changed, so what they may see
@@ -1170,8 +1178,8 @@ const make = Effect.gen(function* () {
       closed?.to != null &&
       closed.to !== closed.from &&
       (CLOSED as ReadonlyArray<string>).includes(closed.to)
-    )
-      yield* closing({
+    ) {
+      const subject = {
         orgId,
         recordId: row.recordId,
         key: row.key,
@@ -1179,7 +1187,17 @@ const make = Effect.gen(function* () {
         state: closed.to,
         sparing: writer.answering ?? [],
         now,
-      });
+      };
+      yield* closing.subject(subject);
+      if (closing.mootAsks !== undefined) yield* closing.mootAsks(subject);
+    }
+    if (
+      closing !== undefined &&
+      stored?.registerId === "clients" &&
+      writer.actor._tag === "person" &&
+      kind === "updated"
+    )
+      yield* closing.savedFacts(orgId, row.recordId, fields);
     const holders =
       kind === "created" || fields.some((one) => one.field === "owner" || one.field === "project");
     const shifted = fields.find((one) => one.field === "project");

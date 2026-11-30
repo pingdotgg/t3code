@@ -324,6 +324,9 @@ export const KinTurnChanges = Schema.Struct({
 });
 export type KinTurnChanges = typeof KinTurnChanges.Type;
 
+export const KinAskId = KinTrimmedText.check(Schema.isMaxLength(80));
+export type KinAskId = typeof KinAskId.Type;
+
 export const KinMessage = Schema.Struct({
   orgId: KinOrgId,
   chatId: KinChatId,
@@ -352,6 +355,13 @@ export const KinMessage = Schema.Struct({
   progress: Schema.optional(Schema.Literal(true)),
   // A plain kin_ask card in its own turn's chat, not the Team room or a confirmation.
   ordinaryTurnAsk: Schema.optional(Schema.Boolean),
+  /** A pointer for the asked person; the group's message contains no private card content. */
+  askRef: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ askId: KinAskId, personId: KinPersonId, ownerLevel: Schema.Literal(true) }),
+      Schema.Struct({ askId: KinAskId, personId: KinPersonId }),
+    ]),
+  ),
   intent: Schema.NullOr(KinAgentIntent),
   mentions: Schema.Array(KinMemberId),
   replyTo: Schema.NullOr(KinMessageId),
@@ -550,6 +560,16 @@ export type KinSendCard = typeof KinSendCard.Type;
 export const KinChoiceCardState = Schema.Struct({
   question: KinTrimmedText.check(Schema.isMaxLength(240)),
   detail: Schema.NullOr(KinText.check(Schema.isMaxLength(2000))),
+  /** Decode separately with decodeKinAskBlocks; keep question, detail and options for older clients. */
+  blocks: Schema.optionalKey(Schema.Unknown),
+  /** The ask this card represents; absent on legacy cards. */
+  askId: Schema.optionalKey(KinAskId),
+  addressedTo: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ kind: Schema.Literal("person"), personId: KinPersonId }),
+      Schema.Struct({ kind: Schema.Literal("owner_level") }),
+    ]),
+  ),
   /**
    * Asked for someone else: who asks, and through which agent, as the card's first line, above
    * the question. `detail` opens with the same line for older clients.
@@ -573,6 +593,7 @@ export const KinChoiceCardState = Schema.Struct({
     Schema.Struct({ recordId: KinTrimmedText, key: KinRefKey, version: PositiveInt }),
   ),
   // An agent's kin_ask offers at most four; Kin's own cards, such as a statement's currency, up to eight.
+  /** For one-button asks, include that button plus the ask's other option or "Reply in words". */
   options: Schema.Array(KinChoiceOption).check(Schema.isMinLength(2), Schema.isMaxLength(8)),
   /** A picture of what is asked about, such as a new logo: a file in this card's chat. */
   image: Schema.optionalKey(
@@ -827,6 +848,11 @@ export const KinWaitingItem = Schema.Struct({
   question: Schema.optional(Schema.NullOr(KinTrimmedText)),
   /** Set while an agent's question on that card is open; absent from servers without it. */
   ask: Schema.optional(KinWaitingAsk),
+  /** One-ask rows still use the "question" reason. */
+  askId: Schema.optional(KinAskId),
+  /** When the person was notified or is due to be notified. */
+  toldAt: Schema.optional(IsoDateTime),
+  status: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(200))),
   /** The agent and source wake-up, only for an ordinary question card raised in its own turn. */
   ordinaryTurnAsk: Schema.optional(KinActiveWakeup),
   /** What the waiting card is, when more than a question: a mail ready to send, a draft sent up. */
@@ -1285,11 +1311,19 @@ export const KIN_CHAT_WS_METHODS = {
   chatUnpin: "kin.chat.unpin",
   messagesSend: "kin.messages.send",
   messagesMarkRead: "kin.messages.markRead",
+  asksGet: "kin.asks.get",
   widgetsAct: "kin.widgets.act",
   messagesReact: "kin.messages.react",
 } as const;
 
+export const KinAsksGetRpc = Rpc.make(KIN_CHAT_WS_METHODS.asksGet, {
+  payload: Schema.Struct({ askId: KinAskId }),
+  success: Schema.Struct({ askId: KinAskId, chatId: KinChatId, widget: KinWidget }),
+  error: Schema.Union([KinChatError, EnvironmentAuthorizationError]),
+});
+
 export const KinChatRpcs = [
+  KinAsksGetRpc,
   Rpc.make(KIN_CHAT_WS_METHODS.orgsList, {
     payload: KinOrgsListInput,
     success: KinOrgsListResult,
@@ -1409,6 +1443,7 @@ export const KIN_CHAT_RPC_SCOPES = {
   [KIN_CHAT_WS_METHODS.chatUnpin]: AuthKinChatScope,
   [KIN_CHAT_WS_METHODS.messagesSend]: AuthKinChatScope,
   [KIN_CHAT_WS_METHODS.messagesMarkRead]: AuthKinChatScope,
+  [KIN_CHAT_WS_METHODS.asksGet]: AuthKinChatScope,
   [KIN_CHAT_WS_METHODS.widgetsAct]: AuthKinChatScope,
   [KIN_CHAT_WS_METHODS.messagesReact]: AuthKinChatScope,
 } as const satisfies Record<

@@ -1171,6 +1171,13 @@ export const make = Effect.gen(function* () {
               WHERE org_id = ${input.orgId} AND person_id = ${input.personId}`.pipe(
               Effect.mapError(toPersistenceSqlError("KinPeople.removeAccessReset")),
             );
+            if (Option.isSome(chats))
+              yield* chats.value
+                .mootAsks({
+                  orgId: input.orgId,
+                  reason: { kind: "person_removed", personId: input.personId },
+                })
+                .pipe(Effect.mapError(sqlError("KinPeople.removeAccessAsks")));
             yield* viewMoved(input.orgId, input.personId);
             if (gone.access === "co_owner") yield* closeStranded(input.orgId, gone);
             if (Option.isSome(records))
