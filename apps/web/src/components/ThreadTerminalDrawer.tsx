@@ -1515,7 +1515,14 @@ function TerminalSidebarGroup({
             isGroupActive ? "bg-accent/50 text-foreground" : "text-muted-foreground",
           )}
         >
-          <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+          <CollapsibleTrigger
+            render={
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+          >
             <ChevronRight aria-hidden className={cn("size-3 shrink-0", expanded && "rotate-90")} />
             <GroupIcon aria-hidden className="size-3 shrink-0" />
             <span className="min-w-0 flex-1 truncate">{groupLabel}</span>
@@ -2088,7 +2095,7 @@ export default function ThreadTerminalDrawer({
                       render={
                         <button
                           type="button"
-                          className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-64"
+                          className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 outline-none hover:bg-accent/70 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-64"
                         />
                       }
                     >
