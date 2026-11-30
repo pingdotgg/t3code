@@ -3,19 +3,22 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
-import { animateSidebarLayoutChanges, sidebarMarkerId } from "../Sidebar.logic";
+import {
+  animateSidebarLayoutChanges,
+  sidebarMarkerId,
+  type SidebarListMarker,
+} from "../Sidebar.logic";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
 
-export function SortableSidebarMarker(props: {
-  sortableId: string;
-  placeholder?: boolean;
+function SortableSidebarMarker(props: {
+  marker: SidebarListMarker;
   className?: string;
   children?: ReactNode;
   revealOverflow?: boolean;
   "data-testid"?: string;
 }) {
   const { node, setNodeRef, transform, transition } = useSortable({
-    id: props.sortableId,
+    id: sidebarMarkerId(props.marker),
     disabled: SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
@@ -33,7 +36,7 @@ export function SortableSidebarMarker(props: {
       className={cn("list-none", props.className)}
       style={{
         transform: CSS.Translate.toString(transform),
-        transition: props.placeholder ? "none" : transition,
+        transition: props.marker.endsWith("-placeholder") ? "none" : transition,
         visibility: transform?.scaleY === 0 ? "hidden" : undefined,
       }}
     >
@@ -50,8 +53,7 @@ export function SidebarSectionPlaceholder(props: {
 }) {
   return (
     <SortableSidebarMarker
-      sortableId={sidebarMarkerId(props.marker)}
-      placeholder
+      marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
       className="relative mx-0.5 -mb-px h-0"
       // Revealing on every drag scrolls the list out from under the pointer.
@@ -81,7 +83,7 @@ export function SidebarDragBoundary(props: {
 }) {
   return (
     <SortableSidebarMarker
-      sortableId={sidebarMarkerId(props.marker)}
+      marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
       className="pointer-events-none relative mx-0.5 -mb-px h-0"
     >
@@ -109,7 +111,7 @@ export function SidebarDragBoundary(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "needs-you-header" | "working-header" | "snoozed-header" | "settled-header";
+  marker: "working-header" | "snoozed-header" | "settled-header";
   label: string;
   /** A muted trailing count. */
   count: number;
@@ -118,10 +120,15 @@ export function SidebarSectionHeader(props: {
   isDropTarget?: boolean;
   toggle: { expanded: boolean; onToggle: () => void };
 }) {
-  const shelf = props.marker.slice(0, -"-header".length);
+  const shelf =
+    props.marker === "working-header"
+      ? "working"
+      : props.marker === "snoozed-header"
+        ? "snoozed"
+        : "settled";
   return (
     <SortableSidebarMarker
-      sortableId={sidebarMarkerId(props.marker)}
+      marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
       className={cn("relative mx-0.5 h-8", props.className)}
     >
@@ -137,12 +144,4 @@ export function SidebarSectionHeader(props: {
       </CollapsibleSectionHeader>
     </SortableSidebarMarker>
   );
-}
-
-export function initiativeGroupHeaderId(groupKey: string): string {
-  return `sidebar-initiative-header:${groupKey}`;
-}
-
-export function initiativeGroupRowId(groupKey: string): string {
-  return `initiative:${groupKey}`;
 }

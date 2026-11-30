@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 import { ipcRenderer } from "electron";
 import type { DesktopPreviewAnnotationTheme } from "@t3tools/contracts";
 
@@ -8,14 +9,13 @@ import {
   REVIEW_PINS_CHANNEL,
 } from "./preview/GuestProtocol.ts";
 import { installPasskeyBridge } from "./preview/PasskeyBridge.ts";
+=======
+import { PRIMARY_PASTE_DISABLED_ARGUMENT } from "./preview/GuestProtocol.ts";
+>>>>>>> 163c174803
 import "./preview/PickPreload.ts";
 import { createReviewPins, decodeReviewPinsInput } from "./preview/ReviewPins.ts";
 
 // Electron hands webPreferences.additionalArguments to sandboxed preloads in process.argv.
-if (process.argv.includes(PASSKEY_BRIDGE_ARGUMENT)) {
-  installPasskeyBridge((channel, publicKey) => ipcRenderer.invoke(channel, publicKey));
-}
-
 if (process.argv.includes(PRIMARY_PASTE_DISABLED_ARGUMENT)) {
   // Same guard as the app preload: Blink pastes PRIMARY on an uncancelled middle mouseup.
   window.addEventListener(

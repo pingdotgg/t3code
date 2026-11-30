@@ -5,9 +5,12 @@ import { enableCliCompileCache } from "./cliCompileCache.ts";
 // paths dispatch before the full CLI module graph (seconds of evaluation) loads.
 export async function runCliCommand() {
   const command = process.argv[2];
-  // Install the socket guard before importing code that can open outbound connections.
-  const { ignoreMacosTypeOfServiceEinval } = await import("./outboundHttp.ts");
+  // Install the socket guards before importing code that can open outbound connections.
+  // Fast paths such as the Cursor SDK worker never reach runCli, so they need these here too.
+  const { extendConnectionAttemptTimeout, ignoreMacosTypeOfServiceEinval } =
+    await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
+  extendConnectionAttemptTimeout();
   if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {
@@ -30,9 +33,18 @@ export async function runCliCommand() {
     if (mode !== "discover" && mode !== "model") throw new Error("Unknown speech worker mode.");
     const { runNativeSpeechWorker } = await import("./speech/native.ts");
     await runNativeSpeechWorker(mode, process.argv[4]);
+<<<<<<< HEAD
   } else if (command === "__terminal-host") {
     const { runTerminalHost } = await import("./terminalHost/main.ts");
     await runTerminalHost(process.argv.slice(3));
+=======
+  } else if (command === "__cursor-sdk-worker") {
+    const [NodeServices, { runCursorSdkWorker }] = await Promise.all([
+      import("@effect/platform-node/NodeServices"),
+      import("@t3tools/provider-cursor/server/worker"),
+    ]);
+    await runCursorSdkWorker(NodeServices.layer);
+>>>>>>> 163c174803
   } else {
     enableCliCompileCache();
     // Windows desktop launches without stdin; attach before reading, except on fast paths using pipes.

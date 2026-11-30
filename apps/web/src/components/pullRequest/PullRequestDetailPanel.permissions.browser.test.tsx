@@ -7,13 +7,18 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+import appCss from "~/index.css?inline";
+import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { isMacPlatform } from "~/lib/utils";
 import { act, fakeTimers, render } from "../../../test/render";
 
-const { permissions, reads } = vi.hoisted(() => ({
+const { command, permissions, reads, shown } = vi.hoisted(() => ({
+  command: vi.fn(),
   permissions: { checkout: true, operate: true },
   reads: { diff: [] as unknown[] },
+  shown: { detail: null as PullRequestDetailView | null },
 }));
 
 vi.mock(import("~/state/session"), async (original) => ({
@@ -38,9 +43,9 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
     detailQuery: { isPending: false, refresh: vi.fn() },
     activityQuery: { isPending: false, refresh: vi.fn(), error: null },
     activity: null,
-    sharedSummary: detail,
-    coreDetail: detail,
-    detail,
+    sharedSummary: shown.detail,
+    coreDetail: shown.detail,
+    detail: shown.detail,
   })) as never,
 }));
 vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
@@ -68,9 +73,11 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 });
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => vi.fn()) as never,
+  useAtomCommand: (() => command) as never,
 }));
 
+import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
+import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
 const detail: PullRequestDetailView = {
@@ -127,12 +134,13 @@ const detail: PullRequestDetailView = {
 
 const environmentId = EnvironmentId.make("environment");
 const draftId = DraftId.make("conflicts-draft");
-const panel = (attach = false) => (
+const panel = (attach = false, reference = detail, shortcutsEnabled = false, tabOnPage = false) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
-    reference={detail}
+    reference={reference}
     context="page"
-    shortcutsEnabled={false}
+    tabOnPage={tabOnPage}
+    shortcutsEnabled={shortcutsEnabled}
     getShortcutContext={() => ({
       terminalFocus: false,
       terminalOpen: false,
@@ -149,7 +157,10 @@ function setup() {
   permissions.checkout = true;
   permissions.operate = true;
   reads.diff = [];
+  shown.detail = detail;
+  command.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  useGuideRunStore.setState(useGuideRunStore.getInitialState());
 }
 
 it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
@@ -179,6 +190,62 @@ it("can still add conflict resolution to an existing composer without checkout s
   expect(draft?.prompt).toContain(detail.url);
 });
 
+it("keeps a merge and a review on the head the reader was shown until they load new commits", async () => {
+  setup();
+  command.mockResolvedValue({ _tag: "Success", value: undefined });
+  const at = (headSha: string): PullRequestDetailView => ({
+    ...detail,
+    headSha,
+    mergeability: "mergeable",
+    mergeCapabilities: { merge: false, squash: true, rebase: false },
+    capabilities: {
+      ...detail.capabilities,
+      actions: ["merge"],
+      mergeMethods: ["squash"],
+      review: { ...detail.capabilities.review, verdicts: ["approve"] },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, actions: ["merge"], verdicts: ["approve"] },
+  });
+  const sent = (key: "action" | "verdict") =>
+    command.mock.calls.flatMap(([call]) =>
+      call?.input?.[key] === undefined ? [] : [call.input.expectedHeadSha],
+    );
+  const merge = async () => {
+    await screen.getByRole("button", { name: "Squash and merge" }).click();
+    await screen.getByRole("button", { name: "Confirm merge?" }).click();
+  };
+  shown.detail = at("shown-head");
+  await using screen = await render(panel());
+  await expect.element(screen.getByRole("button", { name: "Squash and merge" })).toBeVisible();
+  // A background refresh brings a push the reader has not looked at.
+  shown.detail = at("pushed-head");
+  await screen.rerender(panel());
+  await expect.element(screen.getByText(/still applies to shown-h/)).toBeVisible();
+  await merge();
+  await screen.getByRole("button", { name: "Review pull request" }).click();
+  // The composer popup is portalled outside the rendered tree.
+  await page.getByRole("button", { name: "Submit review" }).click();
+  await vi.waitFor(() => expect(sent("verdict")).toEqual(["shown-head"]));
+  expect(sent("action")).toEqual(["shown-head"]);
+
+  // The pin moves once the reload has been asked of the host, not at the click.
+  const reload = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
+  command.mockImplementation((call) =>
+    call?.input?.reference === undefined
+      ? Promise.resolve({ _tag: "Success", value: undefined })
+      : reload.promise,
+  );
+  await screen.getByRole("button", { name: "Load new commits" }).click();
+  await merge();
+  await vi.waitFor(() => expect(sent("action")).toEqual(["shown-head", "shown-head"]));
+  reload.resolve({ _tag: "Success", value: undefined });
+  await expect.element(screen.getByText(/still applies to/)).not.toBeInTheDocument();
+  await merge();
+  await vi.waitFor(() =>
+    expect(sent("action")).toEqual(["shown-head", "shown-head", "pushed-head"]),
+  );
+});
+
 it("reads the first diff page once the pointer rests on the Code tab", async () => {
   setup();
   await using screen = await render(panel());
@@ -186,7 +253,8 @@ it("reads the first diff page once the pointer rests on the Code tab", async () 
   const code = screen.getByRole("button", { name: "Code", exact: true });
   await expect.element(code).toBeVisible();
 
-  await userEvent.hover(code);
+  // userEvent advances fake timers while it runs (vitest#11242), blurring the 150 ms boundary.
+  await act(() => code.element().dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
   await act(() => vi.advanceTimersByTime(149));
   expect(reads.diff).toEqual([]);
   await act(() => vi.advanceTimersByTime(1));
@@ -195,4 +263,113 @@ it("reads the first diff page once the pointer rests on the Code tab", async () 
     environmentId,
     input: { projectId: detail.projectId, repository: detail.repository, number: detail.number },
   });
+});
+
+it("keeps a screen reader's place when scrolling the description condenses the header", async () => {
+  setup();
+  shown.detail = {
+    ...detail,
+    body: Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n"),
+  };
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const controller = createWorkspaceFocusController(document);
+  using _controller = { [Symbol.dispose]: () => controller.dispose() };
+  await using screen = await render(
+    <div {...workspaceAreaProps("pull-requests", 1)} className="flex h-[600px] flex-col">
+      {panel()}
+    </div>,
+  );
+  const openOnHost = screen.getByRole("button", { name: "Open pull request #1 on host" });
+  await expect.element(openOnHost).toBeVisible();
+  const expanded = openOnHost.element() as HTMLButtonElement;
+  expanded.focus();
+  await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
+  let scroller = screen.getByText("Line 79").element().parentElement;
+  while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
+    scroller = scroller.parentElement;
+  }
+  using _timers = fakeTimers();
+  using moves = vi.spyOn(HTMLElement.prototype, "focus");
+  // Browse mode scrolls a heading into view without moving DOM focus.
+  await act(() => {
+    scroller!.scrollTop = scroller!.scrollHeight;
+  });
+  await vi.waitFor(() => expect(expanded.closest("[inert]")).not.toBeNull());
+  await act(() => vi.advanceTimersToNextFrame());
+  // A programmatic focus() pulls the screen reader's browse cursor back to the header.
+  expect(moves).not.toHaveBeenCalled();
+});
+
+it("leaves the copy-number shortcut alone in background threads and keybinding capture fields", async () => {
+  setup();
+  const received: boolean[] = [];
+  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  const shortcut = `{${mod}>}{Shift>}K{/Shift}{/${mod}}`;
+  const onKeyDown = (event: { key: string; defaultPrevented: boolean }) => {
+    if (event.key.toLowerCase() === "k") received.push(event.defaultPrevented);
+  };
+  const view = (background: boolean) => (
+    <>
+      <BackgroundThreadContext value={background}>
+        {panel(false, detail, true)}
+      </BackgroundThreadContext>
+      <input aria-label="Keybinding" data-keybinding-capture="" readOnly onKeyDown={onKeyDown} />
+      <button type="button" onKeyDown={onKeyDown}>
+        Outside
+      </button>
+    </>
+  );
+
+  await using screen = await render(view(false));
+  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const outside = screen.getByRole("button", { name: "Outside" });
+  const capture = screen.getByRole("textbox", { name: "Keybinding" });
+
+  await userEvent.click(outside);
+  await userEvent.keyboard(shortcut);
+  await vi.waitFor(() => expect(write).toHaveBeenCalledWith("#1"));
+  expect(received).toEqual([]);
+
+  write.mockClear();
+  await userEvent.click(capture);
+  await userEvent.keyboard(shortcut);
+  expect(write).not.toHaveBeenCalled();
+  expect(received).toEqual([false]);
+
+  await screen.rerender(view(true));
+  await userEvent.click(outside);
+  await userEvent.keyboard(shortcut);
+  expect(write).not.toHaveBeenCalled();
+  expect(received).toEqual([false, false]);
+});
+
+it("keeps each pull request's selected detail tab when switching pull requests on the page", async () => {
+  setup();
+  const pr1: PullRequestDetailView = { ...detail, number: 101 };
+  const pr2: PullRequestDetailView = { ...detail, number: 102 };
+  const show = (pr: PullRequestDetailView) => {
+    shown.detail = pr;
+    return <div key={pr.number}>{panel(false, pr, false, true)}</div>;
+  };
+
+  await using screen = await render(show(pr1));
+  const tabButton = (name: "Summary" | "Timeline" | "Code") =>
+    screen.getByRole("button", { name, exact: true });
+  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
+  await tabButton("Code").click();
+  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr2));
+  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
+  await tabButton("Timeline").click();
+  await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr1));
+  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr2));
+  await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
 });

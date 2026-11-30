@@ -41,4 +41,26 @@ describe("pull requests route search", () => {
     expect(matchedSearch("/pull-requests?author=4089")?.author).toBeUndefined();
     expect(matchedSearch("/pull-requests?labels=4089")?.labels).toBeUndefined();
   });
+
+  it("drops a repository, host or selectedHost the URL parser turned into a non-string", () => {
+    expect(matchedSearch("/pull-requests?repository=123")?.repository).toBeUndefined();
+    expect(matchedSearch("/pull-requests?repository=null")?.repository).toBeUndefined();
+    expect(matchedSearch("/pull-requests?repository=a%2Fb&host=8080&selectedHost=1")).toMatchObject(
+      {
+        repository: "a/b",
+        host: undefined,
+        selectedHost: undefined,
+      },
+    );
+  });
+
+  it("cuts a long author and label before an emoji the limit would split", () => {
+    const author = "a".repeat(199);
+    const label = "b".repeat(199);
+    expect(
+      matchedSearch(
+        `/pull-requests?${new URLSearchParams({ author: `${author}😀`, labels: `${label}🐛` })}`,
+      ),
+    ).toMatchObject({ author, labels: [label] });
+  });
 });

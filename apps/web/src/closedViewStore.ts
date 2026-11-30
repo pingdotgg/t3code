@@ -10,9 +10,10 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
-import { type RightPanelSurface } from "./rightPanelStore";
+import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
 
 export type ClosedView =
   | {
@@ -90,8 +91,13 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
             typeof surface.target.name === "string" &&
             (surface.target.platform === "ios" || surface.target.platform === "android")))
       );
-    case "side-chat":
-      return typeof surface.threadId === "string" && surface.id === `side-chat:${surface.threadId}`;
+    case "thread":
+      return typeof surface.threadId === "string" && surface.id === `thread:${surface.threadId}`;
+    case "linked-thread":
+      return (
+        (surface.title === null || typeof surface.title === "string") &&
+        decodeLinkedThreadSurface(surface)?.id === surface.id
+      );
     case "pull-request":
       return (
         typeof surface.projectId === "string" &&
@@ -117,8 +123,17 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   }
 };
 
+<<<<<<< HEAD
 const restorableEntries = (entries: unknown): ClosedViewEntry[] =>
   Array.isArray(entries) ? entries.filter(isClosedViewEntry).filter(isPersistentView) : [];
+=======
+/** A closed side chat tab saved before its surface became `thread`. */
+const renamedSideChatTab = (entry: unknown): unknown => {
+  const view = entry as { kind?: unknown; surface?: { kind?: unknown } | null } | null;
+  if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
+  return { ...view, surface: decodeThreadSurface(view.surface) };
+};
+>>>>>>> 163c174803
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
@@ -149,6 +164,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
+<<<<<<< HEAD
       version: 2,
       migrate: (persisted) => ({
         entries: restorableEntries((persisted as { entries?: unknown } | null)?.entries),
@@ -157,6 +173,18 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         persisted
           ? { ...current, entries: restorableEntries((persisted as { entries?: unknown }).entries) }
           : current,
+=======
+      version: 3,
+      migrate: (persisted) => {
+        const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
+          ?.entries;
+        return {
+          entries: Array.isArray(entries)
+            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
+            : [],
+        };
+      },
+>>>>>>> 163c174803
       partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
     },
   ),

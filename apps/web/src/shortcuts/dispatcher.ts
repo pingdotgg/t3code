@@ -55,10 +55,11 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   };
 }
 
-function isInsideConfirmation(target: EventTarget | null): boolean {
+export function isInsideConfirmation(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
 }
 
+<<<<<<< HEAD
 function scopeCommand(
   scope: CommandScope,
   event: KeyboardEvent,
@@ -66,6 +67,15 @@ function scopeCommand(
 ) {
   const { options } = scope;
   return resolveShortcutCommand(
+=======
+function isInsideKeybindingCapture(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
+}
+
+function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
+  const { commands, options } = scope;
+  const command = resolveShortcutCommand(
+>>>>>>> 163c174803
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     { context: { ...readFocusContext(event), ...options.context?.(), ...extraContext } },
@@ -175,7 +185,11 @@ function handlePrefixKeyDown(event: KeyboardEvent): boolean {
 }
 
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
+<<<<<<< HEAD
   if (handlePrefixKeyDown(event)) return;
+=======
+  if (isInsideKeybindingCapture(event.target)) return;
+>>>>>>> 163c174803
   runScopes(captureScopes, event);
 }
 

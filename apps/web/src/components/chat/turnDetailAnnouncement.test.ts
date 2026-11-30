@@ -157,6 +157,31 @@ describe("turnDetail", () => {
     expect(turnDetail([prompt, edit], undefined, null).activity).not.toMatch(/[\uD800-\uDFFF]/u);
   });
 
+  it("cuts a long step at a word break without a space before the ellipsis", () => {
+    const edit = work("edit", {
+      itemType: "file_change",
+      changedFiles: [`${"a".repeat(111)} word`],
+    });
+    expect(turnDetail([prompt, edit], undefined, null).activity).toBe(
+      `Editing ${"a".repeat(111)}…`,
+    );
+  });
+
+  it("cuts a long step without splitting a combining mark from its base", () => {
+    const accented = work("edit", {
+      itemType: "file_change",
+      changedFiles: [`${"a".repeat(111)}e\u0301z`],
+    });
+    expect(turnDetail([prompt, accented], undefined, null).activity).toBe(
+      `Editing ${"a".repeat(111)}…`,
+    );
+
+    const thai = work("edit", { itemType: "file_change", changedFiles: [`${"a".repeat(110)}ที่z`] });
+    expect(turnDetail([prompt, thai], undefined, null).activity).toBe(
+      `Editing ${"a".repeat(110)}…`,
+    );
+  });
+
   it.each<{
     name: string;
     entries: ReadonlyArray<TimelineEntry>;
