@@ -265,7 +265,7 @@ function itemSummary({
   );
 }
 
-function DiscoveryItemRow({
+export function DiscoveryItemRow({
   item,
   offered,
   children,
