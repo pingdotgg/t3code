@@ -26,10 +26,13 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
-  const searchHistory = useThreadSearchHistory((query) => {
-    onSearchQueryChange(query);
-    searchInputRef.current?.focus();
-  });
+  const searchHistory = useThreadSearchHistory(
+    (query) => {
+      onSearchQueryChange(query);
+      searchInputRef.current?.focus();
+    },
+    () => onSearchQueryChange(""),
+  );
   const [searchOpen, setSearchOpen] = useState(false);
   const searching = searchOpen || search.value.length > 0;
   const openSearch = () => {

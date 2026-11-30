@@ -81,7 +81,12 @@ it("keeps the search query and results after opening a result", async () => {
   await expect
     .element(page.getByRole("menuitem", { name: "search-", exact: true }))
     .toHaveLength(1);
+  await page.getByRole("menuitem", { name: "search-", exact: true }).click();
+  await recent.click();
   await page.getByRole("menuitem", { name: "Clear search history" }).click();
+  await expect.element(search).toHaveValue("");
+  await search.click();
+  await userEvent.keyboard("{Escape}");
   await expect.element(recent).not.toBeInTheDocument();
 
   const storageKey = "t3code:thread-search-history:v1";

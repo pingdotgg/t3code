@@ -103,7 +103,12 @@ export function SidebarThreadHeader({
                 </MenuItem>
               ))}
               <MenuSeparator />
-              <MenuItem onClick={history.clear}>
+              <MenuItem
+                onClick={() => {
+                  onSearchQueryChange("");
+                  history.clear();
+                }}
+              >
                 <MenuItemLabel>{gt("Clear search history")}</MenuItemLabel>
               </MenuItem>
             </MenuPopup>

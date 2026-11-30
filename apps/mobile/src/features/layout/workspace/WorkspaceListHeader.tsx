@@ -25,11 +25,17 @@ function SidebarColumnHeader(
   const m = useMessages();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
-  const searchHistory = useThreadSearchHistory((query) => {
-    searchBarRef.current?.setText(query);
-    search.onChangeText(query);
-    searchBarRef.current?.focus();
-  });
+  const searchHistory = useThreadSearchHistory(
+    (query) => {
+      searchBarRef.current?.setText(query);
+      search.onChangeText(query);
+      searchBarRef.current?.focus();
+    },
+    () => {
+      searchBarRef.current?.setText("");
+      search.onChangeText("");
+    },
+  );
   useHardwareKeyboardCommand("focusSearch", () => {
     const focus = () => searchBarRef.current?.focus();
     if (!sidebar.visible) {
