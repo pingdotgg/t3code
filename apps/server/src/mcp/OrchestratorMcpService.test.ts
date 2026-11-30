@@ -2078,7 +2078,7 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   // Command receipts dedupe by commandId, so a later run reusing the identity gets no card.
-  it.effect("opens a new secret card when a later run reuses a clientRequestId", () =>
+  it.effect("reopens an expired secret card only with a fresh request identity", () =>
     Effect.gen(function* () {
       const runId = yield* Ref.make(parentRunId);
       const pending = yield* Queue.unbounded<{
@@ -2122,25 +2122,29 @@ describe("OrchestratorMcpService provider resolution", () => {
       );
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const ask = Effect.gen(function* () {
-          const call = yield* service
-            .requestSecret(scope, {
-              label: "Router API key",
-              reason: "Reads the firewall rules.",
-              clientRequestId: "router-key",
-              timeoutMs: 1_000,
-            })
-            .pipe(Effect.forkChild);
-          const card = yield* Queue.take(pending);
-          yield* TestClock.adjust(Duration.seconds(1));
-          assert.include(yield* Fiber.join(call), { status: "timed_out" });
-          return card;
-        });
+        const ask = (clientRequestId = "router-key") =>
+          Effect.gen(function* () {
+            const call = yield* service
+              .requestSecret(scope, {
+                label: "Router API key",
+                reason: "Reads the firewall rules.",
+                clientRequestId,
+                timeoutMs: 1_000,
+              })
+              .pipe(Effect.forkChild);
+            const card = yield* Queue.take(pending);
+            yield* TestClock.adjust(Duration.seconds(1));
+            assert.include(yield* Fiber.join(call), { status: "timed_out" });
+            return card;
+          });
 
-        const first = yield* ask;
-        assert.deepEqual(yield* ask, first);
+        const first = yield* ask();
+        assert.deepEqual(yield* ask(), first);
+        const retry = yield* ask("router-key-retry");
+        assert.notEqual(retry.commandId, first.commandId);
+        assert.notEqual(retry.turnItemId, first.turnItemId);
         yield* Ref.set(runId, RunId.make("run:mcp-providers-parent-later"));
-        const later = yield* ask;
+        const later = yield* ask();
         assert.notEqual(later.commandId, first.commandId);
         assert.notEqual(later.turnItemId, first.turnItemId);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));

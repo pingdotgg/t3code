@@ -55,6 +55,7 @@ function activatesOnRegistration(tool: RegisteredTool) {
 export async function loadMcpBridge(
   options: {
     readonly modern?: boolean;
+    readonly includeSecretRequest?: boolean;
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
@@ -89,6 +90,14 @@ export async function loadMcpBridge(
       annotations: { readOnlyHint: false },
     },
     { name: "preview_snapshot", description: "Inspect the collaborative browser." },
+    ...(options.includeSecretRequest
+      ? [
+          {
+            name: "request_secret",
+            description: "Ask for private input without posting it in chat.",
+          },
+        ]
+      : []),
   ].map((tool) => ({
     ...tool,
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },

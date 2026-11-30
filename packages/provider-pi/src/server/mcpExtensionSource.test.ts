@@ -329,6 +329,56 @@ describe("Pi MCP tool exposure", () => {
     assert.equal(bridge.requests.at(-1)?.method, "tools/call");
   });
 
+  it.each(["anthropic-messages", "openai-responses", "openai-completions"])(
+    "declares the secret card for %s after a timeout and a restored loadout without tool search",
+    async (api) => {
+      const toolName = "mcp__t3-code__request_secret";
+      const bridge = await loadMcpBridge({
+        modern: true,
+        toolSearchAvailable: true,
+        activatesOnRegistration: true,
+        includeSecretRequest: true,
+        result: { structuredContent: { status: "timed_out" } },
+      });
+      const context = { ...discoveryContext, model: { api } };
+      const event = { systemPrompt: "" };
+      await bridge.handlers.get("session_start")!(event, context);
+      assert.include(bridge.declaredTools(), toolName);
+      const first = await bridge.callModelTool(toolName, {
+        label: "Test token",
+        clientRequestId: "first-card",
+      });
+      assert.deepEqual(first.structuredContent, { structuredContent: { status: "timed_out" } });
+      bridge.restoreActiveTools(["read", "tool_search"]);
+      await bridge.handlers.get("session_tree")!(event, context);
+      await bridge.handlers.get("before_agent_start")!(event, context);
+      assert.include(bridge.declaredTools(), toolName);
+      assert.notInclude(bridge.declaredTools(), "mcp__t3_code__request_secret");
+      const retry = { label: "Test token", clientRequestId: "retry-card" };
+      assert.notEqual((await bridge.callModelTool(toolName, retry)).isError, true);
+      assert.deepEqual(
+        bridge.requests.filter(({ method }) => method === "tools/call").at(-1)?.params,
+        { name: "request_secret", arguments: retry },
+      );
+    },
+  );
+
+  it("does not re-enable an explicitly excluded secret request", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+      includeSecretRequest: true,
+      allowsTool: (name) => name !== "mcp__t3-code__request_secret",
+    });
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, discoveryContext);
+    await bridge.handlers.get("session_tree")!(event, discoveryContext);
+    assert.notInclude(bridge.declaredTools(), "mcp__t3-code__request_secret");
+    assert.isTrue((await bridge.callModelTool("mcp__t3_code__request_secret", {})).isError);
+    assert.isFalse(bridge.requests.some(({ method }) => method === "tools/call"));
+  });
+
   it("restores gateway declarations after model switches and older tree loadouts without excluded tools", async () => {
     const bridge = await loadMcpBridge({
       modern: true,

@@ -424,7 +424,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Tool exposure arrived with registerMcpServer in Pi 0.99. Keep the HTTP
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
-  const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
+  // A private card is the only safe way to ask for a secret. Keep its exact
+  // schema visible on every turn, including retries, without relying on search.
+  const secretRequestName = "request_secret";
+  const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status", secretRequestName]);
   const ALIAS_PREFIX = "mcp__t3_code__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
@@ -528,7 +531,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // Pi still applies --tools/--exclude-tools to this active loadout.
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
-      ...(ctx.model?.api === "openai-completions" ? catalog.map((tool) => "mcp__t3-code__" + tool.name) : []),
+      ...catalog.flatMap((tool) =>
+        ctx.model?.api === "openai-completions" || tool.name === secretRequestName
+          ? ["mcp__t3-code__" + tool.name]
+          : [],
+      ),
     ];
     const current = pi.getActiveTools();
     const missing = required.filter((name) => !current.includes(name));
