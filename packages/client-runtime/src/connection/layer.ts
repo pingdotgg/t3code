@@ -10,7 +10,7 @@ import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
-import { connectionRoutes, hasRelayRoute, isLearned } from "./routes.ts";
+import { connectionRoutes, hasRelayRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -47,8 +47,8 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
             const independentRoutes = connectionRoutes(saved).filter((route) => {
               const profile = Option.getOrNull(route.profile);
               return !(
-                isLearned(route) &&
                 profile?._tag === "BearerConnectionProfile" &&
+                profile.learned === true &&
                 profile.authorization === "t3-connect"
               );
             });
