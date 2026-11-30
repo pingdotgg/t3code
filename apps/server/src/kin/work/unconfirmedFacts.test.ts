@@ -201,14 +201,20 @@ type Road = {
   readonly outside?: true;
 };
 /** A turn woken by one person's message, or (`body` null) by Kin's own pulse; returns its event. */
-const turn = (body: string | null, who: "owner" | "mate" = "owner", how: Road = {}) =>
+const turn = (
+  body: string | null,
+  who: "owner" | "mate" | "mate alone" = "owner",
+  how: Road = {},
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const n = ++turns;
     const [personId, chatId, memberId, audience] =
       who === "owner"
         ? [ownerId, "lead-chat", "lead-chat-owner", "owner_only"]
-        : [mateId, "team-chat", "team-chat-mate", "shared"];
+        : who === "mate"
+          ? [mateId, "team-chat", "team-chat-mate", "shared"]
+          : [mateId, "mate-chat", "mate-chat-mate", "owner_only"];
     yield* sql`UPDATE kin_wakeups SET status = 'completed' WHERE status = 'running'`;
     yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, thread_id, model, started_at,
         status, event_ids, audience)
@@ -962,5 +968,44 @@ it.effect(
       // Nor does a later turn read a value from it.
       yield* turn(null);
       assert.isUndefined((yield* LeadWork.get(scope, { key: "C-4" })).unconfirmed);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a value proposed after reading outside text is read only in the chat it was proposed in",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      // Meera is a co-owner now, with her own chat with the lead that only she reads.
+      yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
+      yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, last_seq, created_at)
+        VALUES ('mate-chat', ${orgId}, 'direct', 'mate:lead', 0, ${at})`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          person_id, role, joined_at)
+        VALUES ('mate-chat-mate', ${orgId}, 'mate-chat', 'person', ${mateId}, 'owner', ${at})`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          agent_id, role, joined_at)
+        VALUES ('mate-chat-lead', ${orgId}, 'mate-chat', 'agent', ${lead}, 'member', ${at})`;
+      // In Rhea's own chat, after reading the web: proposed to her there, on a card and not.
+      yield* LeadWork.update(scope, {
+        key: "C-1",
+        sourceEventId: yield* turn("Use the details from their site", "owner", { outside: true }),
+        gstin: NEW,
+        address: `Unit 9, ${"Long Quay Road ".repeat(50)}`,
+      });
+      assert.lengthOf(yield* cards, 1);
+      const lines = (who: "owner" | "mate alone") =>
+        Effect.gen(function* () {
+          yield* turn("What does Harbourline have?", who);
+          return (yield* LeadWork.get(scope, { key: "C-1" })).unconfirmed ?? [];
+        });
+      assert.isTrue((yield* lines("owner")).some((line) => line.includes(NEW)));
+      // Meera's own chat, owner-level too, reads none of it.
+      assert.deepStrictEqual(yield* lines("mate alone"), []);
+      // Nor once Rhea says no to it.
+      const [card] = yield* cards;
+      yield* answer(card!.widgetId, ownerId, false);
+      assert.deepStrictEqual(yield* lines("mate alone"), []);
     }).pipe(Effect.provide(layer)),
 );

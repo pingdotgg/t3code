@@ -1,5 +1,6 @@
 import {
   formatKinWhen,
+  KinAgentId,
   KinChatError,
   KinWidgetId,
   type KinOrgId,
@@ -121,6 +122,24 @@ const encodeProposals = (entries: ReadonlyArray<Proposal>) =>
 type Turn = Pick<Lead, "orgId" | "agentId" | "wakeupId">;
 
 /**
+ * The proposals `reader` may read: one made after an outside read only in the chat its turn
+ * answered, the rest as made. With no reader (Kin's own upkeep of the cards), all of them.
+ */
+const readableBy = Effect.fn("KinUnconfirmed.readableBy")(function* <
+  A extends { readonly agentId: string; readonly wakeupId: string },
+>(orgId: KinOrgId, reader: Turn | undefined, rows: ReadonlyArray<A>) {
+  if (reader === undefined) return rows;
+  const here = (yield* turnChat(reader))?.chatId;
+  return yield* Effect.filter(rows, (row) =>
+    Effect.gen(function* () {
+      const made = { orgId, agentId: KinAgentId.make(row.agentId), wakeupId: row.wakeupId };
+      if ((yield* outsideStamp(made)) === undefined) return true;
+      return here !== undefined && (yield* turnChat(made))?.chatId === here;
+    }),
+  );
+});
+
+/**
  * What people of the company wrote themselves in the messages that woke this turn, folded; `owner`
  * when an owner-level person wrote it in their own direct chat.
  */
@@ -163,7 +182,7 @@ export const heldBack = Effect.fn("KinUnconfirmed.heldBack")(function* (
   const messages = yield* ownWords(turn);
   const said = messages.map((one) => one.words);
   const ownerSaid = messages.flatMap((one) => (one.owner ? [one.words] : []));
-  const declined = recordId === undefined ? [] : yield* declinedFor(turn.orgId, [recordId]);
+  const declined = recordId === undefined ? [] : yield* declinedFor(turn.orgId, [recordId], turn);
   const clears =
     said.length > 0 &&
     !(yield* outsideRead(turn)) &&
@@ -185,6 +204,7 @@ export const heldBack = Effect.fn("KinUnconfirmed.heldBack")(function* (
 const declinedFor = Effect.fn("KinUnconfirmed.declined")(function* (
   orgId: KinOrgId,
   recordIds: ReadonlyArray<string>,
+  reader: Turn | undefined,
 ) {
   if (recordIds.length === 0) return [];
   const sql = yield* SqlClient.SqlClient;
@@ -194,8 +214,10 @@ const declinedFor = Effect.fn("KinUnconfirmed.declined")(function* (
     name: string | null;
     title: string;
     fieldsJson: string;
+    agentId: string;
+    wakeupId: string;
   }>`SELECT c.patch_json AS patch, c.declined_at AS at, p.display_name AS name, r.title,
-      r.fields_json AS "fieldsJson"
+      r.fields_json AS "fieldsJson", c.agent_id AS "agentId", c.wakeup_id AS "wakeupId"
     FROM kin_profile_changes c
     JOIN kin_records r ON r.org_id = c.org_id
       AND r.record_id = json_extract(c.patch_json, '$.recordId') AND r.register_id = 'clients'
@@ -210,7 +232,7 @@ const declinedFor = Effect.fn("KinUnconfirmed.declined")(function* (
           AND ${sql.literal(ownerLevelSql("ch.org_id", "ch.actor_id"))}
           AND json_extract(f.value, '$.field') = json_extract(c.patch_json, '$.items[0].field'))
     ORDER BY c.declined_at DESC, c.rowid DESC`;
-  return rows.flatMap((row) =>
+  return (yield* readableBy(orgId, reader, rows)).flatMap((row) =>
     Option.toArray(decodeProposal(row.patch)).flatMap((proposal) =>
       proposal.items.length !== 1
         ? []
@@ -279,6 +301,7 @@ const confirmer = Effect.fn("KinUnconfirmed.confirmer")(function* (
 const pendingRows = Effect.fn("KinUnconfirmed.pending")(function* (
   orgId: KinOrgId,
   recordId: string,
+  reader: Turn | undefined,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
@@ -288,9 +311,12 @@ const pendingRows = Effect.fn("KinUnconfirmed.pending")(function* (
     entry: string;
     chatId: string | null;
     open: number;
+    agentId: string;
+    wakeupId: string;
   }>`
     SELECT c.change_id AS "changeId", c.widget_id AS "widgetId", c.patch_json AS patch, e.value AS entry,
-      w.chat_id AS "chatId", (w.widget_id IS NOT NULL AND w.closed_at IS NULL) AS open
+      w.chat_id AS "chatId", (w.widget_id IS NOT NULL AND w.closed_at IS NULL) AS open,
+      c.agent_id AS "agentId", c.wakeup_id AS "wakeupId"
     FROM kin_profile_changes c LEFT JOIN kin_widgets w
       ON w.org_id = c.org_id AND w.widget_id = c.widget_id,
       json_each(COALESCE(json_extract(c.patch_json, '$.entries'), json_array(json(c.patch_json)))) e
@@ -298,7 +324,7 @@ const pendingRows = Effect.fn("KinUnconfirmed.pending")(function* (
       AND c.applied_at IS NULL AND c.declined_at IS NULL
       AND json_extract(e.value, '$.recordId') = ${recordId}
     ORDER BY c.rowid`;
-  return rows.flatMap((row) =>
+  return (yield* readableBy(orgId, reader, rows)).flatMap((row) =>
     Option.toArray(decodeProposal(row.entry)).map((proposal) => ({ ...row, proposal })),
   );
 });
@@ -438,13 +464,13 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
       const who = yield* confirmer(orgId, record);
       const name = who?.name ?? "the owner";
       // A value a person said no to is told, with who and when, and never asked again (`heldBack`).
-      const declined = yield* declinedFor(orgId, [record.recordId]);
+      const declined = yield* declinedFor(orgId, [record.recordId], lead);
       const noTo = ({ field, value }: (typeof given)[number]) =>
         value === null
           ? undefined
           : declined.find((item) => item.field === field && folded(item.value) === folded(value));
       const held = given.filter((one) => noTo(one) === undefined);
-      const older = yield* pendingRows(orgId, record.recordId);
+      const older = yield* pendingRows(orgId, record.recordId, lead);
       // An item whose field changed since it was proposed is no longer asked.
       const live = (item: UnconfirmedItem) => same(holding(record, item.field), item.before);
       const stamp = yield* outsideStamp(lead);
@@ -703,7 +729,7 @@ export const closeSavedFacts = Effect.fn("KinUnconfirmed.closeSavedFacts")(funct
 ) {
   const written = new Set(fields.filter((one) => one.from !== one.to).map((one) => one.field));
   if (!PRINTED.some((field) => written.has(field))) return;
-  const pending = (yield* pendingRows(orgId, recordId)).filter((row) => row.open === 1);
+  const pending = (yield* pendingRows(orgId, recordId, undefined)).filter((row) => row.open === 1);
   if (pending.length === 0) return;
   const sql = yield* SqlClient.SqlClient;
   const chat = yield* KinChatService;
@@ -785,6 +811,7 @@ export const declinedAsked = Effect.fn("KinUnconfirmed.declinedAsked")(function*
   const declined = (yield* declinedFor(
     turn.orgId,
     parties.flatMap((one) => (one.id === null ? [] : [one.id])),
+    turn,
   )).filter((one) => one.field !== "title" && !typedIn(folded(one.value), [words(one.client)]));
   if (declined.length === 0) return undefined;
   const asked = texts.flatMap((text) => (text === undefined ? [] : [words(text)]));
@@ -803,18 +830,19 @@ export const declinedAsked = Effect.fn("KinUnconfirmed.declinedAsked")(function*
  * field changed since it was proposed no longer waits on it.
  */
 export const unconfirmedLines = Effect.fn("KinUnconfirmed.lines")(function* (
-  orgId: KinOrgId,
+  turn: Turn,
   record: Pick<RecordRow, "recordId" | "ownerKind" | "ownerId" | "title" | "fieldsJson">,
 ) {
+  const { orgId } = turn;
   const newest = new Map<PrintedField, UnconfirmedItem & { readonly open: boolean }>();
-  for (const row of yield* pendingRows(orgId, record.recordId))
+  for (const row of yield* pendingRows(orgId, record.recordId, turn))
     for (const item of row.proposal.items)
       newest.set(item.field, { ...item, open: row.open === 1 });
   const waiting = [...newest.values()].filter((item) =>
     same(holding(record, item.field), item.before),
   );
   const day = yield* saidOn(orgId);
-  const declined = (yield* declinedFor(orgId, [record.recordId])).filter(
+  const declined = (yield* declinedFor(orgId, [record.recordId], turn)).filter(
     (one, at, all) =>
       all.findIndex(
         (other) => other.field === one.field && folded(other.value) === folded(one.value),

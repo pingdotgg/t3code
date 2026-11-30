@@ -2905,7 +2905,7 @@ const runGet = Effect.fnUntraced(function* (lead: Lead, input: typeof GetInput.T
   ]);
   // A client's tax details are the owner level's, so only their turns read what waits on them.
   const unconfirmed =
-    list === "clients" && team === undefined ? yield* unconfirmedLines(lead.orgId, row) : [];
+    list === "clients" && team === undefined ? yield* unconfirmedLines(lead, row) : [];
   const notBank =
     team === undefined &&
     moneyOn &&
