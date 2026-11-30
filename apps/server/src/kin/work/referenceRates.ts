@@ -40,21 +40,97 @@ class RateFetchError extends Schema.TaggedError<RateFetchError>()("RateFetchErro
   }
 }
 
-const DAY = /\btime\s*=\s*["'](\d{4}-\d{2}-\d{2})["']/;
-const PAIR = /\bcurrency\s*=\s*["']([^"']*)["']\s+rate\s*=\s*["']([^"']*)["']/g;
 const CODE = /^[A-Z]{3}$/;
 const RATE = /^\d{1,7}(?:\.\d{1,10})?$/;
+/** The day's list has had about thirty currencies for years: fewer is not the whole file. */
+const MIN_CURRENCIES = 20;
 
-/** The file's day and every currency it lists with a usable rate; whatever it lists is kept. */
+type XmlNode = {
+  readonly name: string;
+  readonly attributes: ReadonlyMap<string, string>;
+  readonly children: Array<XmlNode>;
+  text: string;
+};
+const PROLOG = /﻿?(?:<\?xml[^<>?]*\?>)?/y;
+const TAG =
+  /<(\/?)([A-Za-z_][\w.:-]*)((?:\s+[A-Za-z_][\w.:-]*\s*=\s*(?:'[^'<]*'|"[^"<]*"))*)\s*(\/?)>/y;
+const TEXT = /[^<]+/y;
+const ATTRIBUTE = /([A-Za-z_][\w.:-]*)\s*=\s*(?:'([^']*)'|"([^"]*)")/g;
+
+/**
+ * The document's one root element, or nothing unless every tag closes in order with only space
+ * around the root. No entity, doctype, comment or processing instruction is read or expanded.
+ */
+const xmlRoot = (text: string) => {
+  const stack: Array<XmlNode> = [];
+  let root: XmlNode | undefined;
+  PROLOG.lastIndex = 0;
+  PROLOG.exec(text);
+  let at = PROLOG.lastIndex;
+  while (at < text.length) {
+    TAG.lastIndex = at;
+    const tag = TAG.exec(text);
+    if (tag === null) {
+      TEXT.lastIndex = at;
+      const words = TEXT.exec(text);
+      const parent = stack.at(-1);
+      if (words === null || (parent === undefined && words[0].trim() !== "")) return undefined;
+      if (parent !== undefined) parent.text += words[0];
+      at = TEXT.lastIndex;
+      continue;
+    }
+    at = TAG.lastIndex;
+    const [, closing, name = "", attributeText = "", selfClosing] = tag;
+    if (closing === "/") {
+      if (attributeText !== "" || selfClosing === "/" || stack.pop()?.name !== name)
+        return undefined;
+      continue;
+    }
+    if (root !== undefined && stack.length === 0) return undefined;
+    const attributes = new Map<string, string>();
+    for (const [, key = "", single, double] of attributeText.matchAll(ATTRIBUTE)) {
+      if (attributes.has(key)) return undefined;
+      attributes.set(key, single ?? double ?? "");
+    }
+    const node: XmlNode = { name, attributes, children: [], text: "" };
+    stack.at(-1)?.children.push(node);
+    root ??= node;
+    if (selfClosing !== "/") stack.push(node);
+  }
+  return stack.length === 0 ? root : undefined;
+};
+
+const only = (node: XmlNode, ...names: ReadonlyArray<string>) =>
+  node.attributes.size === names.length && names.every((name) => node.attributes.has(name));
+
+/**
+ * The file's day and its rates, only from the whole document: its envelope, one euro rates node
+ * holding one dated node, and in that every currency node with its code and rate, and at least
+ * `MIN_CURRENCIES` usable ones. A pair whose code or rate is unusable is left out, as before;
+ * whatever else it lists is kept. Anything cut short or otherwise shaped is unreadable.
+ */
 const parse = (text: string) => {
-  const day = DAY.exec(text)?.[1];
+  const root = xmlRoot(text);
+  if (root?.name !== "gesmes:Envelope") return undefined;
+  const [outer, ...more] = root.children.filter((node) => node.name === "Cube");
+  if (outer === undefined || more.length > 0 || outer.attributes.size > 0) return undefined;
+  const [dated, ...others] = outer.children;
+  if (dated === undefined || others.length > 0 || outer.text.trim() !== "") return undefined;
+  const day = dated.attributes.get("time");
+  if (dated.name !== "Cube" || !only(dated, "time") || dated.text.trim() !== "") return undefined;
+  if (day === undefined || !isCalendarDay(day)) return undefined;
   const rates = new Map<string, string>();
-  for (const [, currency = "", rate = ""] of text.matchAll(PAIR))
+  for (const node of dated.children) {
+    const currency = node.attributes.get("currency");
+    const rate = node.attributes.get("rate");
+    if (node.name !== "Cube" || !only(node, "currency", "rate") || currency === undefined)
+      return undefined;
+    if (node.children.length > 0 || node.text.trim() !== "" || rate === undefined) return undefined;
+    if (rates.has(currency)) return undefined;
     if (CODE.test(currency) && currency !== BASE && RATE.test(rate) && /[1-9]/.test(rate))
-      if (!rates.has(currency)) rates.set(currency, rate);
-  return day === undefined || !isCalendarDay(day) || rates.size === 0
-    ? undefined
-    : { day, rates: [...rates] };
+      rates.set(currency, rate);
+  }
+  return rates.size < MIN_CURRENCIES ? undefined : { day, rates: [...rates] };
 };
 
 /** The guard's own refusals carry no cause; its lookup's is `EgressRefused` under undici's. */

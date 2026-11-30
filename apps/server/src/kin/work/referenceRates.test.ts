@@ -41,29 +41,62 @@ const NOW = Date.parse("2026-11-26T09:00:00.000Z");
 const YESTERDAY = "2026-11-25";
 const AFTER_PUBLICATION = Date.parse("2026-11-26T15:30:00.000Z");
 
+/** The daily file's shape: single-quoted attributes, one dated node, about 1.5 KB. */
 const ratesFile = (day: string, pairs: ReadonlyArray<readonly [string, string]>) =>
   `<?xml version="1.0" encoding="UTF-8"?>
 <gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
-  <gesmes:subject>Reference rates</gesmes:subject>
-  <Cube>
-    <Cube time='${day}'>
-${pairs.map(([currency, rate]) => `      <Cube currency='${currency}' rate='${rate}'/>`).join("\n")}
-    </Cube>
-  </Cube>
+\t<gesmes:subject>Reference rates</gesmes:subject>
+\t<gesmes:Sender>
+\t\t<gesmes:name>European Central Bank</gesmes:name>
+\t</gesmes:Sender>
+\t<Cube>
+\t\t<Cube time='${day}'>
+${pairs.map(([currency, rate]) => `\t\t\t<Cube currency='${currency}' rate='${rate}'/>`).join("\n")}
+\t\t</Cube>
+\t</Cube>
 </gesmes:Envelope>`;
-const TODAYS = ratesFile("2026-11-26", [
+/** The 29 currencies the file quotes against the euro, at invented rates; AED is not among them. */
+const PUBLISHED = [
   ["USD", "1.0400"],
-  ["INR", "91.2000"],
+  ["JPY", "161.20"],
+  ["CZK", "25.110"],
+  ["DKK", "7.4590"],
   ["GBP", "0.8500"],
-]);
+  ["HUF", "389.40"],
+  ["PLN", "4.2300"],
+  ["RON", "4.9770"],
+  ["SEK", "11.0200"],
+  ["CHF", "0.9340"],
+  ["ISK", "146.30"],
+  ["NOK", "11.7400"],
+  ["TRY", "44.1000"],
+  ["AUD", "1.6000"],
+  ["BRL", "6.1200"],
+  ["CAD", "1.4600"],
+  ["CNY", "7.4100"],
+  ["HKD", "8.0900"],
+  ["IDR", "17250.00"],
+  ["ILS", "3.8400"],
+  ["INR", "91.2000"],
+  ["KRW", "1520.30"],
+  ["MXN", "19.8000"],
+  ["MYR", "4.5100"],
+  ["NZD", "1.8200"],
+  ["PHP", "60.900"],
+  ["SGD", "1.3500"],
+  ["THB", "35.400"],
+  ["ZAR", "19.2000"],
+] as const;
+const TODAYS = ratesFile("2026-11-26", PUBLISHED);
+const DATED_END = "\t\t</Cube>\n";
 
 /** A fake server under the real egress guard: it answers each request and keeps it. */
-const fakeServer = (answer: () => Response) => {
+const fakeServer = (answer: (index: number) => Response) => {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push(request);
-      return HttpClientResponse.fromWeb(request, answer());
+      return HttpClientResponse.fromWeb(request, answer(requests.length - 1));
     }),
   );
   return {
@@ -83,8 +116,14 @@ const withTimer = <A, E, R>(
     const logger = Logger.make(({ message }) => {
       Queue.offerUnsafe(logs, String(message));
     });
+    // Each run that fetches ends in one of the two lines; the other one fails the test.
     const logged = (text: string) =>
-      Queue.take(logs).pipe(Effect.repeat({ until: (line) => line.includes(text) }));
+      Queue.take(logs).pipe(
+        Effect.repeat({ until: (line) => line.includes(STORED) || line.includes(FAILED) }),
+        Effect.flatMap((line) =>
+          line.includes(text) ? Effect.succeed(line) : Effect.die(new Error(`Logged "${line}"`)),
+        ),
+      );
     return yield* Effect.gen(function* () {
       yield* Layer.build(
         ReferenceRates.layer.pipe(
@@ -428,7 +467,7 @@ describe("reference rates", () => {
         () =>
           new Response(
             ratesFile("2026-11-26", [
-              ["INR", "91.2000"],
+              ...PUBLISHED,
               ["ZZZ", "4.5600"],
               ["zz1", "2.0"],
               ["QQQ", "0"],
@@ -437,18 +476,18 @@ describe("reference rates", () => {
           ),
       );
       yield* withTimer(server, (logged) => logged(STORED));
+      const currencies = (yield* sql<{ currency: string }>`SELECT currency
+        FROM kin_reference_rates ORDER BY currency`).map((row) => row.currency);
       assert.deepStrictEqual(
-        yield* sql`SELECT currency, per_eur FROM kin_reference_rates ORDER BY currency`,
-        [
-          { currency: "EUR", per_eur: "1" },
-          { currency: "INR", per_eur: "91.2000" },
-          { currency: "ZZZ", per_eur: "4.5600" },
-        ],
+        currencies,
+        ["EUR", ...PUBLISHED.map(([currency]) => currency), "ZZZ"].toSorted(),
       );
-      assert.deepStrictEqual((yield* readProfile(orgId)).referenceRates, [
-        { currency: "EUR", rate: "91.2", day: "2026-11-26", source: "ECB" },
+      const offered = (yield* readProfile(orgId)).referenceRates ?? [];
+      assert.lengthOf(offered, 30);
+      assert.deepStrictEqual(
+        offered.find((one) => one.currency === "ZZZ"),
         { currency: "ZZZ", rate: "20", day: "2026-11-26", source: "ECB" },
-      ]);
+      );
       assert.deepStrictEqual(
         yield* ReferenceRates.effectiveRate(orgId, "ZZZ", "INR", "2026-11-26"),
         { currency: "ZZZ", rate: "20", asOf: "2026-11-26", basis: "reference" },
@@ -461,7 +500,52 @@ describe("reference rates", () => {
       const big = fakeServer(() => new Response(`${" ".repeat(64 * 1024)}${TODAYS}`));
       yield* withTimer(big, (logged) => logged(FAILED));
       assert.strictEqual((yield* status)?.lastError, "too_big");
-      assert.strictEqual(yield* count, 3);
+      assert.strictEqual(yield* count, 31);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("only a whole file is stored, so a good one later that day still lands", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      yield* TestClock.setTime(AFTER_PUBLICATION);
+      const day = "2026-11-26";
+      const broken = [
+        // Cut off after its first rate, as a dropped connection leaves it.
+        "<gesmes:Envelope><Cube><Cube time='2026-11-26'><Cube currency='USD' rate='1.2000'/>",
+        TODAYS.slice(0, Math.floor(TODAYS.length / 2)),
+        "<!DOCTYPE html><html><body>time='2026-11-26' currency='USD' rate='1.2000'</body></html>",
+        "time='2026-11-26' currency='USD' rate='1.2000' currency='INR' rate='99.0000'",
+        // Well formed, but a rate outside the dated node, or two dated nodes.
+        TODAYS.replace(DATED_END, `${DATED_END}\t\t<Cube currency='USD' rate='1.2000'/>\n`),
+        TODAYS.replace(
+          DATED_END,
+          `${DATED_END}\t\t<Cube time='2026-11-25'><Cube currency='USD' rate='1.2000'/></Cube>\n`,
+        ),
+        TODAYS.replace("<Cube currency='INR' rate='91.2000'/>", "<Cube currency='INR'/>"),
+        `${TODAYS}<Cube currency='USD' rate='1.2000'/>`,
+        // Too few currencies to be the day's whole list.
+        ratesFile(day, PUBLISHED.slice(0, 19)),
+      ];
+      const server = fakeServer((index) => new Response(broken[index] ?? TODAYS));
+      yield* withTimer(server, (logged) =>
+        Effect.gen(function* () {
+          for (const _ of broken) {
+            yield* logged(FAILED);
+            assert.strictEqual(yield* count, 0);
+            assert.strictEqual((yield* status)?.lastError, "unreadable");
+            yield* TestClock.adjust("1 hour");
+          }
+          yield* logged(STORED);
+        }),
+      );
+      assert.strictEqual(server.requests.length, broken.length + 1);
+      assert.strictEqual(yield* count, 30);
+      assert.deepStrictEqual(
+        yield* sql`SELECT day, per_eur FROM kin_reference_rates WHERE currency = 'USD'`,
+        [{ day, per_eur: "1.0400" }],
+      );
+      assert.deepStrictEqual(yield* status, { lastError: null, failingSince: null });
     }).pipe(Effect.provide(layer)),
   );
 
