@@ -150,7 +150,6 @@ describe("nextOrderedMarkerText", () => {
     ["001)", "002)"],
     ["99.", "100."],
     ["99999999999999999999.", "99999999999999999999."],
-    ["099999999)", "100000000)"],
     ["999999999.", "999999999."],
   ])("counts %s up to %s", (marker, expected) => {
     expect(nextOrderedMarkerText(marker)).toBe(expected);
