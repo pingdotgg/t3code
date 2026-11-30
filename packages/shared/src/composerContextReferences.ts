@@ -422,7 +422,7 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       return [
         `label: ${record.label}`,
         `environmentId: ${record.environmentId}`,
-        "The user means this machine. Not linked here yet: call t3_environment_link with this environmentId. Linked: pass it as environmentId, or target.environmentId for delegate_task.",
+        "To move this thread, pass this environmentId to t3_thread_handoff. For other work, link it if needed with t3_environment_link. Pass environmentId, or target.environmentId for delegate_task.",
       ].join("\n");
   }
 }
@@ -478,7 +478,11 @@ export function projectComposerContextForProvider(input: {
 }
 
 const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;
-const PROVIDER_MARKER = /\[([A-Z][^[\]:;\n]*): ([^[\];\n]*); ref=([^[\]\s]+)\]/g;
+const PROVIDER_MARKER = /\[([A-Z][^[\]:;\n]*): ((?:&lt;|[^[\];\n])*); ref=([^[\]\s]+)\]/g;
+const ESCAPED_ENVELOPE_TAG = new RegExp(
+  String.raw`&lt;(?=/?(?:${CONTEXT_ENVELOPE_TAG}|${CONTEXT_ENTRY_TAG})\b)`,
+  "gi",
+);
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
 /**
@@ -489,7 +493,9 @@ export function composerContextProviderTextForDisplay(text: string): string {
   let result = "";
   let cursor = 0;
   for (const match of text.matchAll(PROVIDER_MARKER)) {
-    if (match.index < cursor) continue;
+    if (match.index < cursor || match[2]!.replace(ESCAPED_ENVELOPE_TAG, "").includes("&lt;")) {
+      continue;
+    }
     const markerEnd = match.index + match[0].length;
     if (!text.startsWith(MARKER_ENVELOPE_PREFIX, markerEnd)) continue;
     const kindEnd = text.indexOf('"', markerEnd + MARKER_ENVELOPE_PREFIX.length);
@@ -498,7 +504,7 @@ export function composerContextProviderTextForDisplay(text: string): string {
     }
     const close = text.indexOf(ENVELOPE_CLOSE, kindEnd);
     if (close === -1) continue;
-    result += `${text.slice(cursor, match.index)}[${match[1]}: ${match[2]}]`;
+    result += `${text.slice(cursor, match.index)}[${match[1]}: ${match[2]!.replace(ESCAPED_ENVELOPE_TAG, "<")}]`;
     cursor = close + ENVELOPE_CLOSE.length;
   }
   return result + text.slice(cursor);

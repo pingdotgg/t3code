@@ -104,6 +104,15 @@ describe("composer attachment files", () => {
     ]);
   });
 
+  it.each(["notes.constructor", "notes.__proto__"])(
+    "keeps %s with no MIME type on the file path",
+    (name) => {
+      const file = new File(["plain text"], name, { type: "" });
+      expect(classifyComposerAttachmentFile(file)).toBe("file");
+      expect(normalizeComposerImageFileMimeType(file)).toBe(file);
+    },
+  );
+
   it("preserves text paste when an application adds a synthetic generic file", () => {
     const file = new File(["clipboard"], "clipboard.rtf", { type: "application/rtf" });
 

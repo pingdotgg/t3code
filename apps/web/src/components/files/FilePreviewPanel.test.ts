@@ -8,6 +8,8 @@ import { ProjectReadFileError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { isBrowserPreviewFile } from "~/browser/openFileInPreview";
+import { isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
   filePreviewReadErrorMessage,
@@ -91,6 +93,16 @@ describe("isMarkdownPreviewFile", () => {
     expect(isMarkdownPreviewFile("docs/guide.MARKDOWN")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mdown")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mkd")).toBe(true);
+  });
+});
+
+describe("browser document file detection", () => {
+  it("treats hash and question marks in workspace paths as filename characters", () => {
+    expect(isPdfPreviewFile("spec.pdf#notes.txt")).toBe(false);
+    expect(isPdfPreviewFile("Q#4/report.pdf")).toBe(true);
+    expect(isPdfPreviewFile("why?.pdf")).toBe(true);
+    expect(isBrowserPreviewFile("page.html#notes.txt")).toBe(false);
+    expect(isBrowserPreviewFile("Q#4/index.html")).toBe(true);
   });
 });
 
@@ -182,10 +194,38 @@ describe("document preview contents", () => {
       String.raw`{\rtf1\ansi\trowd\cellx3000\pard\intbl\itap2 Inner A\nestcell\pard\intbl\itap2 Inner B\nestcell{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}\pard\intbl\itap1\cell\row}`,
       "Inner A\tInner B\t",
     ],
+    ["a Unicode alternative", String.raw`{\rtf1\ansi {\upr{caf?}{\*\ud caf\u233?}}}`, "café"],
+    [
+      "a Unicode alternative without its hidden destinations",
+      String.raw`{\rtf1\ansi A{\upr{?}{\*\ud{\u945?}}}{\*\ud B}{\*\unknown{\upr{C}{\*\ud D}}}E}`,
+      "AαE",
+    ],
+    [
+      "an ANSI alternative without a Unicode alternative",
+      String.raw`{\rtf1\ansi Price: {\upr{fallback}{\*\unknown alternate}} confirmed.{\upr{ once}}}`,
+      "Price: fallback confirmed. once",
+    ],
+    [
+      "an ANSI alternative whose binary data resembles a Unicode alternative",
+      String.raw`{\rtf1\ansi Price: {\upr{fallback{\*\pict\bin10 }}{\*\ud x}}} confirmed.}`,
+      "Price: fallback confirmed.",
+    ],
+    [
+      "a Unicode alternative after deeply nested ANSI groups and binary data",
+      String.raw`{\rtf1\ansi {\upr{\{{{{caf}}}{\*\pict\bin3 }}{}?\}}{\*\ud {{{caf}}}\u233?}}}`,
+      "café",
+    ],
   ])("keeps the text of %s", (_name, source, expected) => {
     const result = openRtf(bytes(source));
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html.replaceAll(/<[^>]*>/g, "")).toBe(expected);
+  });
+
+  it("limits nesting through chained Unicode alternatives", () => {
+    const chain = String.raw`\upr{}{\*\ud `.repeat(200);
+    expect(() => openRtf(bytes(String.raw`{\rtf1 ${chain}${"}".repeat(200)}}`))).toThrow(
+      expect.objectContaining({ code: "rtf-too-deep" }),
+    );
   });
 
   it("shows RTF footnotes after the page text", () => {
@@ -207,6 +247,15 @@ describe("document preview contents", () => {
     );
     expect(html(word)).toBe(
       "<p data-rtf-whitespace>The shipment left.<sup>1</sup> Finance booked revenue.<br></p><hr><p data-rtf-whitespace><sup>1</sup> Inspect the seals.</p>",
+    );
+  });
+
+  it("keeps RTF footnotes after blank source lines", () => {
+    const source = String.raw`{\rtf1 A{\super\chftn}{\*${"\r\n".repeat(40)}\footnote\pard{\super\chftn} Comment.}B}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A<sup>1</sup>B</p><hr><p data-rtf-whitespace><sup>1</sup> Comment.</p>",
     );
   });
 
@@ -580,6 +629,14 @@ Third}`;
                 { data: { "text/html": ["<b>Results</b>"], "text/plain": ["Results"] } },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
+                { data: { "text/plain": "", "text/markdown": "**ready**" } },
+                {
+                  data: {
+                    "text/plain":
+                      "\u001b[0m\u001b[2K\u001b[?25l\u001b]0;title\u0007\u001b]0;title\u001b\\",
+                    "text/markdown": "ANSI fallback",
+                  },
+                },
                 { output_type: "stream", name: "stdout", text: "Status: 10%" },
                 { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
                 { output_type: "stream", name: "stderr", text: "\rDiagnostic" },
@@ -609,6 +666,8 @@ Third}`;
             { kind: "html", text: "<b>Results</b>" },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
+            { kind: "text", text: "**ready**" },
+            { kind: "text", text: "ANSI fallback" },
             { kind: "text", text: "Status: Done\n" },
             { kind: "text", text: "Diagnostic" },
             { kind: "text", text: "Keep this" },
@@ -723,7 +782,7 @@ Third}`;
     ).toThrow(expect.objectContaining({ code: "notebook-unsupported" }));
   });
 
-  it("removes saved terminal cursor and erase sequences from notebook output", () => {
+  it("applies saved line erases only to notebook stream output", () => {
     const result = openNotebook(
       bytes(
         JSON.stringify({
@@ -737,14 +796,15 @@ Third}`;
                   output_type: "stream",
                   name: "stderr",
                   text: [
-                    "\u001b[?25lepoch 1\u001b[K\n",
+                    "\u001b[?25lepoch 10\repoch 1\u001b[K\n",
                     "\u001b[Aepoch 2\u001b[",
                     "2K\u001b[?25h\n",
+                    "abcde\rX\u001b[1K\n",
                   ],
                 },
                 {
                   output_type: "execute_result",
-                  data: { "text/plain": "\u001b[1Gready\u001b[0K" },
+                  data: { "text/plain": "\u001b[1Gready\u001b[2K" },
                 },
               ],
             },
@@ -754,7 +814,7 @@ Third}`;
     );
     if (result.type !== "notebook") throw new Error("Expected notebook");
     expect(result.cells[0]!.outputs).toEqual([
-      { kind: "text", text: "epoch 1\nepoch 2\n" },
+      { kind: "text", text: "epoch 1\n\n  cde\n" },
       { kind: "text", text: "ready" },
     ]);
   });
@@ -780,6 +840,60 @@ Third}`;
     expect(() => openNotebook(notebook(results))).toThrow(
       expect.objectContaining({ code: "notebook-too-many-outputs" }),
     );
+  });
+
+  it("keeps ODS column addresses after a hidden run wider than 1,024 columns", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document><table:table><table:table-column table:number-columns-repeated="1025" table:visibility="collapse"/><table:table-column/><table:table-row><table:table-cell table:number-columns-repeated="1025"/><table:table-cell office:string-value="In stock"/></table:table-row></table:table></office:document>',
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows).toEqual([["In stock"]]);
+    expect(result.sheets[0]!.columnIndexes?.[0]).toBe(1025);
+  });
+
+  it.each([
+    {
+      name: "a populated hidden run",
+      count: 1025,
+      cells:
+        '<table:table-cell table:number-columns-repeated="1025" office:string-value="Hidden"/>',
+    },
+    {
+      name: "an oversized hidden cell",
+      count: 1101,
+      cells: `<table:table-cell table:number-columns-repeated="1100"/><table:table-cell office:string-value="${"x".repeat(10001)}"/>`,
+    },
+  ])("excludes $name from ODS preview limits", async ({ count, cells }) => {
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document><table:table><table:table-column table:number-columns-repeated="${count}" table:visibility="collapse"/><table:table-row>${cells}<table:table-cell office:string-value="Visible"/></table:table-row></table:table></office:document>`,
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]).toMatchObject({ rows: [["Visible"]], truncated: false });
+  });
+
+  it.each([
+    {
+      name: "column declarations",
+      columns: `<table:table-column table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}" table:visibility="collapse"/><table:table-column/>`,
+      cells: "",
+    },
+    {
+      name: "row cells",
+      columns: "",
+      cells: `<table:table-cell table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}"/>`,
+    },
+  ])("rejects overflowing ODS $name", async ({ columns, cells }) => {
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document><table:table>${columns}<table:table-row>${cells}<table:table-cell office:string-value="Visible"/></table:table-row></table:table></office:document>`,
+    );
+    await expect(openDocument(archive, "ods")).rejects.toMatchObject({
+      code: "repeated-content-invalid",
+    });
   });
 
   it("bounds repeated OpenDocument spreadsheet cells and keeps sheet names and values", async () => {
@@ -1204,6 +1318,21 @@ Third}`;
       archive.file("content.xml", source);
       await expect(openDocument(archive, kind)).rejects.toMatchObject({ code: "xml-invalid" });
     }
+  });
+
+  it("leaves ODP objects hidden on screen out of slides", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:drawooo="http://openoffice.org/2010/draw"><office:body><office:presentation><draw:page>' +
+        '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
+        '<draw:custom-shape draw:name="Draft" drawooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
+        '<draw:frame drawooo:display="printer"><draw:text-box><text:p>Printer-only text</text:p></draw:text-box></draw:frame>' +
+        '<draw:frame drawooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
+        "</draw:page></office:presentation></office:body></office:document-content>",
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<p>Visible slide text</p><p>Screen-only text</p>");
   });
 
   it("counts ODT footnote marks against the preview size limit", async () => {
