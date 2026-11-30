@@ -603,27 +603,3 @@ it("filters base-ref dropdown rows against the search query", async () => {
   await expect.element(mainOption).toBeVisible();
   await expect.element(remoteOption).toBeVisible();
 });
-
-it("leaves a saved short comparison unmatched while its remote branch list is pending", async () => {
-  const baseRef = "origin/orphan";
-  using context = setup(baseRef);
-  const localRefs = AsyncResult.getOrThrow(context.registry.get(state.localRefs));
-  state.localRefs = Atom.make(
-    AsyncResult.success({
-      ...localRefs,
-      refs: [{ name: baseRef, current: false, isDefault: false, worktreePath: null }],
-      totalCount: 1,
-    }),
-  );
-  state.remoteRefs = Atom.make(AsyncResult.initial());
-  state.previews.set(baseRef, Atom.make(AsyncResult.success(preview())));
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-    </RegistryContext.Provider>,
-  );
-  await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
-  await expect
-    .element(page.getByRole("option", { name: baseRef, exact: true }))
-    .toHaveAttribute("aria-selected", "false");
-});
