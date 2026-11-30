@@ -29,7 +29,11 @@ export function MessageQuoteCard(props: {
         accessibilityLabel={props.accessibilityLabel}
         className="rounded-[10px] bg-user-bubble-foreground/10 px-2.5 py-1.5 active:bg-user-bubble-foreground/15"
         onPress={() => {
-          requestThreadMessageJump(scopedThreadKey(props.citation), props.citation.messageId);
+          requestThreadMessageJump(
+            scopedThreadKey(props.citation),
+            props.citation.messageId,
+            props.opening ? undefined : props.citation,
+          );
           openLinkedThread(props.citation);
         }}
       >

@@ -169,6 +169,7 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
+  highlightJumpedCitation,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
@@ -1645,7 +1646,10 @@ function ThreadDetailBody(
                   freeze={freeze}
                   anchorMessageId={anchorMessageId}
                   jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                  onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                  onJumpedToMessage={() => {
+                    highlightJumpedCitation(selectedThreadKey);
+                    finishThreadMessageJump(selectedThreadKey);
+                  }}
                   contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                   keyboardOffset={composerKeyboardOffset}
                   sendingWithKeyboard={sendingWithKeyboard}

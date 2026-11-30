@@ -228,6 +228,8 @@ import {
 } from "../review/reviewCommentSelection";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { MessageQuoteCard } from "./MessageQuoteCard";
+import { highlightedCitation, subscribeThreadMessageJump } from "./threadMessageJump";
+import { highlightAssistantCitation } from "../../lib/assistantCitationHighlight";
 import { splitMessageQuoteBlocks } from "./messageQuoteBlocks";
 import {
   ReviewCommentCard,
@@ -1389,6 +1391,13 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
   );
+  const citationSource = props.citationSource;
+  const highlightCitation = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    citationSource ? highlightedCitation(citationSource) : null,
+  );
+  const highlightedMarkdown = highlightCitation
+    ? highlightAssistantCitation(liveMarkdown, highlightCitation)
+    : null;
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
@@ -1422,7 +1431,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   return (
     <>
       <AssistantMarkdownBlocks
-        markdown={liveMarkdown}
+        markdown={highlightedMarkdown ?? liveMarkdown}
+        highlight={highlightedMarkdown !== null}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
             ? (text, path) => {
@@ -1487,6 +1497,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
+  readonly highlight?: boolean;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
@@ -1551,6 +1562,7 @@ function AssistantMarkdownBlocks(props: {
           skills={props.skills}
           models={props.models}
           textStyle={props.markdownStyles.nativeTextStyle}
+          highlight={props.highlight}
           onCiteText={
             props.onCiteText
               ? (text) =>
