@@ -27,10 +27,10 @@ const state = vi.hoisted(() => ({
     vi.fn<
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
     >(),
+  registry: null as unknown as AtomRegistry.AtomRegistry,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
-const registry = AtomRegistry.make();
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -65,7 +65,7 @@ vi.mock(import("~/state/issues"), async (original) => ({
   ...(await original()),
   useIssueList: () => ({
     answers: useAtomValue(answers),
-    readAnswers: () => registry.get(answers),
+    readAnswers: () => state.registry.get(answers),
     isPending: false,
     error: null,
     refresh: () => {},
@@ -93,7 +93,11 @@ import { IssuesPage } from "./IssuesPage";
 
 function setup() {
   state.navigate.mockReset();
+  state.loadPage.mockReset();
+  const registry = AtomRegistry.make();
+  state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
+  return { registry, [Symbol.dispose]: () => registry.dispose() };
 }
 
 const panelSurfaces = () =>
@@ -101,7 +105,7 @@ const panelSurfaces = () =>
 
 describe("IssuesPage shortcuts", () => {
   it("closes the active issue tab on the right panel close shortcut", async () => {
-    setup();
+    using _setup = setup();
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using _screen = await render(<IssuesPage />);
     expect(panelSurfaces()).toHaveLength(1);
@@ -161,11 +165,11 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
 }
 
 it("ignores a continuation that settles before React renders the published refresh", async () => {
-  setup();
+  using setupState = setup();
+  const { registry } = setupState;
   registry.set(answers, [[environmentId, issuePage("1", "Old first page", "old-2")]]);
   const late = Promise.withResolvers<AsyncResult.AsyncResult<IssueListResult>>();
   state.loadPage
-    .mockReset()
     .mockResolvedValueOnce(AsyncResult.success(issuePage("2", "Old second page", "old-3")))
     .mockReturnValueOnce(late.promise)
     .mockResolvedValueOnce(AsyncResult.success(issuePage("5", "Refreshed second page", "new-3")))
