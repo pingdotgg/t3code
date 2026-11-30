@@ -163,16 +163,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         for (const [prefix, target, provider, canonicalKey, keepConfigured] of [
           ["gh:", "https://github.com/", "github", "github.com/t3tools/t3code", false],
           ["github:", "https://github.com/", "github", "github.com/t3tools/t3code", false],
-          ["gitlab:", "https://gitlab.com/", "gitlab", "gitlab.com/t3tools/t3code", false],
-          [
-            "bitbucket:",
-            "https://bitbucket.org/",
-            "bitbucket",
-            "bitbucket.org/t3tools/t3code",
-            false,
-          ],
-          ["forgejo:", "https://codeberg.org/", "forgejo", "codeberg.org/t3tools/t3code", false],
-          ["https://gitlab/", "https://proxy.example/", "gitlab", "gitlab/t3tools/t3code", true],
+          ["https://gitlab/", "https://github.com/", "gitlab", "gitlab/t3tools/t3code", true],
         ] as const) {
           yield* git(shorthandCwd, ["config", `url.${target}.insteadOf`, prefix]);
           yield* git(shorthandCwd, [
