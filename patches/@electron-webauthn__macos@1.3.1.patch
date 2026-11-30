@@ -1,18 +1,31 @@
 diff --git a/dist/index.js b/dist/index.js
-index b86cce0..31b281c 100644
+index b86cce0..59fcc67 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -233,6 +233,10 @@ var WebauthnGetController = NobjcClass.define({
-           }
+@@ -227,13 +227,17 @@ var WebauthnGetController = NobjcClass.define({
+         const context = NobjcClass.super(self, "_requestContextWithRequests$error$", requests, outError);
+         const selfPointer = getObjectPointerString(self);
+         if (getControllerState.has(selfPointer)) {
+-          let assertionOptions = context.platformKeyCredentialAssertionOptions();
+-          if (!assertionOptions) {
+-            assertionOptions = context.securityKeyCredentialAssertionOptions();
+-          }
            const clientDataHash = getControllerState.get(selfPointer);
-           assertionOptions.setClientDataHash$(NSDataFromBuffer(clientDataHash));
+-          assertionOptions.setClientDataHash$(NSDataFromBuffer(clientDataHash));
+-          context.setPlatformKeyCredentialAssertionOptions$(assertionOptions.copyWithZone$(null));
++          const platformOptions = context.platformKeyCredentialAssertionOptions();
++          if (platformOptions) {
++            platformOptions.setClientDataHash$(NSDataFromBuffer(clientDataHash));
++            context.setPlatformKeyCredentialAssertionOptions$(platformOptions.copyWithZone$(null));
++          }
 +          const securityKeyOptions = context.securityKeyCredentialAssertionOptions();
 +          if (securityKeyOptions) {
 +            securityKeyOptions.setClientDataHash$(NSDataFromBuffer(clientDataHash));
++            context.setSecurityKeyCredentialAssertionOptions$(securityKeyOptions.copyWithZone$(null));
 +          }
-           context.setPlatformKeyCredentialAssertionOptions$(assertionOptions.copyWithZone$(null));
          }
          return context;
+       }
 @@ -291,6 +295,7 @@ var ASAuthorizationPublicKeyCredentialPRFAssertionInputValues = /* @__PURE__ */
  var ASAuthorizationPublicKeyCredentialPRFRegistrationInput = /* @__PURE__ */ _bindClass(AuthenticationServices, "ASAuthorizationPublicKeyCredentialPRFRegistrationInput");
  var ASAuthorizationPublicKeyCredentialParameters = /* @__PURE__ */ _bindClass(AuthenticationServices, "ASAuthorizationPublicKeyCredentialParameters");

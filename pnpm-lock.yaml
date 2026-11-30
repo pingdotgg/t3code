@@ -406,7 +406,7 @@ patchedDependencies:
   '@cursor/sdk@1.5.2': 38c103d5c83bd2276fa1b8788747df0b9aedb5ae0006aeb5bc351cd4cd32f95a
   '@effect/platform-node-shared@4.1.6': 738594a41b7e461013c4a91a15d6a7491618786dbe2cb2dd172147ce576c66ae
   '@effect/vitest@4.1.6': f87ba071dd4f5cfa3b1ba14d5d59363e64372cd49af4d8282c322939e6bf3af2
-  '@electron-webauthn/macos@1.3.1': d9c6a58e5fb323d3ef0420edd0bd8bdf73429e237caf3765b907fd1d7162d630
+  '@electron-webauthn/macos@1.3.1': 2234299e9a660b996fec762bf95c5422397880b44501af8d6e70c85219d4f601
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/ui@58.0.29': 2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
@@ -14786,7 +14786,7 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.5': {}
 
-  '@electron-webauthn/macos@1.3.1(patch_hash=d9c6a58e5fb323d3ef0420edd0bd8bdf73429e237caf3765b907fd1d7162d630)(typescript@6.0.3)':
+  '@electron-webauthn/macos@1.3.1(patch_hash=2234299e9a660b996fec762bf95c5422397880b44501af8d6e70c85219d4f601)(typescript@6.0.3)':
     dependencies:
       '@electron-webauthn/types': 1.3.1
       '@oslojs/webauthn': 1.0.0
@@ -19441,7 +19441,7 @@ snapshots:
       '@electron-webauthn/types': 1.3.1
       typescript: 6.0.3
     optionalDependencies:
-      '@electron-webauthn/macos': 1.3.1(patch_hash=d9c6a58e5fb323d3ef0420edd0bd8bdf73429e237caf3765b907fd1d7162d630)(typescript@6.0.3)
+      '@electron-webauthn/macos': 1.3.1(patch_hash=2234299e9a660b996fec762bf95c5422397880b44501af8d6e70c85219d4f601)(typescript@6.0.3)
 
   electron-winstaller@5.4.0(supports-color@8.1.1):
     dependencies:
