@@ -3038,8 +3038,15 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             failure: makeProviderFailure({
               message: status.message,
               code: status.action?.reason ?? null,
-              class: isOpenCodeUsageLimitRetry(status) ? "usage_limit" : "provider_error",
               retryable: true,
+              ...(isOpenCodeUsageLimitRetry(status)
+                ? {
+                    class: "usage_limit",
+                    resetAt: Option.getOrNull(
+                      Option.map(DateTime.make(status.next), DateTime.formatIso),
+                    ),
+                  }
+                : { class: "provider_error" }),
             }),
             startedAt,
           };

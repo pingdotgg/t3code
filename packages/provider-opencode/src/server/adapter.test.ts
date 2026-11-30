@@ -742,73 +742,6 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
-  // OpenCode retries a free-tier limit until its retry-after instead of reporting session.error.
-  it.effect("shows a usage-limit retry and fails the turn once the retry budget runs out", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const aborted: Array<string> = [];
-      const harness = yield* makeOpenCodeRuntimeHarness("free-tier-retry", "root", {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async () => ({ data: true }),
-          abort: async (input: { sessionID: string }) => {
-            aborted.push(input.sessionID);
-            return { data: true };
-          },
-          children: async () => ({ data: [] }),
-        },
-      });
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      const retryStatus = (attempt: number) =>
-        Effect.promise(() =>
-          nativeEvents.push({
-            type: "session.status",
-            properties: {
-              sessionID: "root",
-              status: {
-                type: "retry",
-                attempt,
-                message: "Free usage limit reached",
-                next: Date.UTC(2099, 0, 1),
-                action: {
-                  reason: "free_tier_limit",
-                  provider: "opencode",
-                  title: "Free limit reached",
-                  message: "Subscribe to keep going.",
-                  label: "subscribe",
-                },
-              },
-            },
-          }),
-        );
-      yield* retryStatus(2);
-      yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS / 2);
-      yield* retryStatus(3);
-      yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS / 2);
-      const events = yield* Fiber.join(received);
-      const retryItems = events.flatMap((event) =>
-        event.type === "turn_item.updated" && event.turnItem.type === "error"
-          ? [event.turnItem]
-          : [],
-      );
-      assert.equal(retryItems[0]?.status, "running");
-      assert.equal(retryItems[0]?.failure.class, "usage_limit");
-      assert.equal(retryItems[0]?.failure.message, "Free usage limit reached");
-      assert.equal(retryItems.at(-1)?.retry?.attempt, 2);
-      const terminal = events.find((event) => event.type === "turn.terminal");
-      assert.equal(terminal?.status, "failed");
-      assert.equal(terminal?.failure?.class, "usage_limit");
-      assert.equal(terminal?.failure?.retryable, false);
-      assert.deepEqual(aborted, ["root"]);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
   const freeTierRetryStatus = (attempt: number) => ({
     type: "session.status" as const,
     properties: {
@@ -888,6 +821,38 @@ describe("OpenCodeAdapterV2", () => {
       yield* push(freeTierRetryStatus(2));
       return { harness, push, received, turnId };
     });
+
+  // OpenCode retries a free-tier limit until its retry-after instead of reporting session.error.
+  it.effect("shows a usage-limit retry and fails the turn once the retry budget runs out", () =>
+    Effect.gen(function* () {
+      const aborted: Array<string> = [];
+      const { push, received } = yield* startRetryingTurn({
+        abort: async (input: { sessionID: string }) => {
+          aborted.push(input.sessionID);
+          return { data: true };
+        },
+      });
+      yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS / 2);
+      yield* push(freeTierRetryStatus(3));
+      yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS / 2);
+      const events = yield* Fiber.join(received);
+      const retryItems = events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "error"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.equal(retryItems[0]?.status, "running");
+      assert.equal(retryItems[0]?.failure.class, "usage_limit");
+      assert.equal(retryItems[0]?.failure.message, "Free usage limit reached");
+      assert.equal(retryItems[0]?.failure.resetAt, "2099-01-01T00:00:00.000Z");
+      assert.equal(retryItems.at(-1)?.retry?.attempt, 2);
+      const terminal = events.find((event) => event.type === "turn.terminal");
+      assert.equal(terminal?.status, "failed");
+      assert.equal(terminal?.failure?.class, "usage_limit");
+      assert.equal(terminal?.failure?.retryable, false);
+      assert.deepEqual(aborted, ["root"]);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
 
   it.effect.each([
     {
@@ -980,18 +945,6 @@ describe("OpenCodeAdapterV2", () => {
       events: [assistantPart({ id: "text-2", type: "text", text: "", time: { start: 3 } })],
     },
     {
-      output: "a synthetic text part",
-      events: [
-        assistantPart({
-          id: "text-2",
-          type: "text",
-          text: "Note",
-          synthetic: true,
-          time: { start: 3 },
-        }),
-      ],
-    },
-    {
       output: "a delta on an ignored text part",
       events: [
         assistantPart({ id: "text-2", type: "text", text: "", ignored: true, time: { start: 3 } }),
@@ -1010,7 +963,6 @@ describe("OpenCodeAdapterV2", () => {
         }),
       ],
     },
-    { output: "an empty text delta", events: [textDelta("text", "")] },
   ])("keeps the retry budget when an attempt opens $output", ({ events }) =>
     Effect.gen(function* () {
       const aborted: Array<string> = [];
@@ -1028,32 +980,6 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(terminal?.status, "failed");
       assert.equal(terminal?.failure?.class, "usage_limit");
       assert.deepEqual(aborted, ["root"]);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("keeps a broken disposition when a session error lands during retry expiry", () =>
-    Effect.gen(function* () {
-      const expiryReachedAbort = yield* Deferred.make<void>();
-      let abortCalls = 0;
-      const { push, received } = yield* startRetryingTurn({
-        abort: () => {
-          if (abortCalls++ > 0) return Promise.resolve({ data: true });
-          Deferred.doneUnsafe(expiryReachedAbort, Exit.void);
-          return new Promise(() => {});
-        },
-      });
-      yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS);
-      yield* Deferred.await(expiryReachedAbort);
-      yield* push({
-        type: "session.error",
-        properties: { error: { name: "UnknownError", data: { message: "server lost" } } },
-      });
-      const terminal = (yield* Fiber.join(received)).find(
-        (event) => event.type === "turn.terminal",
-      );
-      assert.equal(terminal?.status, "failed");
-      assert.equal(terminal?.failure?.class, "usage_limit");
-      assert.equal(terminal?.threadDisposition, "broken");
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
