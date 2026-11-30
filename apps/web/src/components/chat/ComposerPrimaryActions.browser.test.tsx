@@ -12,7 +12,7 @@ vi.mock("../SidebarStageBackdrop", () => ({
   useSidebarStageBackdropVariant: () => null,
 }));
 
-import { CollapsedComposerStopAction } from "./ComposerPrimaryActions";
+import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 
 function setup() {
   const onInterrupt = vi.fn();
@@ -85,4 +85,41 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
   expect(stoppingButton(screen).element()).toBeDisabled();
   await screen.rerender(view({ runId: "second" }));
   expect(stopButton(screen).element()).toBeEnabled();
+});
+
+it("previews Steer only for the modifier that sends the alternate action on macOS", async () => {
+  using _platform = (() => {
+    const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    return { [Symbol.dispose]: () => spy.mockRestore() };
+  })();
+  await using screen = await render(
+    <ComposerPrimaryActions
+      compact={false}
+      canOperateThread={true}
+      pendingAction={null}
+      isRunning={true}
+      followUpBehavior="queue"
+      canSteer={true}
+      isSendBusy={false}
+      sendDisabledReason={null}
+      isEnvironmentUnavailable={false}
+      isPreparingWorktree={false}
+      hasSendableContent={true}
+      onPreviousPendingQuestion={vi.fn()}
+    />,
+  );
+  const press = (type: "keydown" | "keyup", key: string) =>
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+    });
+  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+
+  await press("keydown", "Control");
+  // Ctrl+Enter resolves no binding on macOS, so it queues; the button must not promise Steer.
+  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await press("keyup", "Control");
+
+  await press("keydown", "Meta");
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await press("keyup", "Meta");
 });
