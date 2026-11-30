@@ -558,7 +558,14 @@ describe("device targeting across hosts", () => {
                 threadId: holder,
               })),
             ),
-          close: (input) => Effect.sync(() => void released.push(input.threadId)),
+          releaseIdleClaim: (claim, idle) =>
+            idle.pipe(
+              Effect.tap((isIdle) =>
+                Effect.sync(() => {
+                  if (isIdle) released.push(claim.threadId);
+                }),
+              ),
+            ),
         },
         (id) =>
           id === gone

@@ -221,7 +221,7 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
 
 /**
  * agent-device refuses a device another session holds, and a thread keeps its session after its
- * run ends. Closes the device for threads that are no longer running and returns the rest, which
+ * run ends. Releases the claims of threads that are no longer running and returns the rest, which
  * may still be using it.
  */
 const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
@@ -233,32 +233,37 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const holders: Array<string> = [];
   for (const claim of yield* devices.agentClaims(opened)) {
-    // An unreadable thread is treated as running: only a thread known to be idle loses the device.
-    const shell = yield* threads.getThreadShell(claim.threadId).pipe(Effect.option);
-    const thread = Option.getOrUndefined(shell);
-    const idle =
-      Option.isSome(shell) &&
-      (!thread ||
-        thread.archivedAt !== null ||
-        // Work the thread resumes after keeps the device; a dev server left running does not.
-        (thread.activeRunId === null &&
-          !thread.pendingBackgroundTasks?.some(
-            (task) => task.kind === "subagent" || task.awaited,
-          )));
-    const released =
-      idle &&
-      (yield* devices
-        .close({ threadId: claim.threadId, hostId: claim.hostId, deviceId: claim.deviceId })
-        .pipe(
-          Effect.as(true),
-          Effect.catch((cause) =>
-            Effect.logWarning("Could not release an idle thread's device claim", { cause }).pipe(
-              Effect.as(false),
-            ),
+    let holder: string | undefined;
+    // Read under the device lifecycle lock right before release, so a holder that resumed while
+    // the release waited keeps its session. An unreadable thread is treated as running.
+    const idle = threads.getThreadShell(claim.threadId).pipe(
+      Effect.option,
+      Effect.map((shell) => {
+        const thread = Option.getOrUndefined(shell);
+        holder = thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId;
+        return (
+          Option.isSome(shell) &&
+          (!thread ||
+            thread.archivedAt !== null ||
+            // Work the thread resumes after keeps the device; a dev server left running does not.
+            (thread.activeRunId === null &&
+              !thread.pendingBackgroundTasks?.some(
+                (task) => task.kind === "subagent" || task.awaited,
+              )))
+        );
+      }),
+    );
+    const released = yield* devices
+      .releaseIdleClaim(claim, idle)
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not release an idle thread's device claim", { cause }).pipe(
+            Effect.as(false),
           ),
-        ));
-    if (!released)
-      holders.push(thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId);
+        ),
+      );
+    // No holder means the check never ran: the claim had already retired or its host is reconnecting.
+    if (!released && holder) holders.push(holder);
   }
   return holders;
 });
