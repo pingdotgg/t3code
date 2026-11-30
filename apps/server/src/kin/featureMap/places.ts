@@ -1819,7 +1819,7 @@ export const KIN_PLACES = [
     "web": [
       "docs",
       "?list",
-      "dialog:Edit list"
+      "dialog:List settings"
     ],
     "phone": [
       "tab:docs",

@@ -1252,7 +1252,7 @@ features:
   - id: list-settings
     name: Define or change a list
     tab: docs
-    web: [docs, "?list", dialog:Edit list]
+    web: [docs, "?list", dialog:List settings]
     phone: [tab:docs, KinList, KinListSettings]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
