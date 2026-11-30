@@ -77,6 +77,7 @@ import {
   type ThreadPullRequestKey,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -709,9 +710,11 @@ function rankFilterOptions<A>(
     readonly textsOf: (item: A) => ReadonlyArray<string | null>;
     /** Ties keep the hosts' order instead of sorting by key. */
     readonly hostOrder?: boolean;
+    readonly fold?: (text: string) => string;
   },
 ): { readonly items: ReadonlyArray<A>; readonly truncated: boolean } {
-  const query = input.query?.trim().toLowerCase() ?? "";
+  const fold = input.fold ?? ((text: string) => text.toLowerCase());
+  const query = fold(input.query?.trim() ?? "");
   const unique = new Map<string, A>();
   for (const page of pages) {
     for (const item of page.items) {
@@ -720,7 +723,7 @@ function rankFilterOptions<A>(
     }
   }
   const rank = (item: A) => {
-    const texts = input.textsOf(item).flatMap((text) => (text ? [text.toLowerCase()] : []));
+    const texts = input.textsOf(item).flatMap((text) => (text ? [fold(text)] : []));
     if (query.length === 0) return 0;
     if (texts.includes(query)) return 0;
     if (texts.some((text) => text.startsWith(query))) return 1;
@@ -2860,6 +2863,7 @@ export const make = Effect.gen(function* () {
         keyOf: (candidate) => candidate.reference,
         textsOf: (candidate) => [String(candidate.number), candidate.title],
         hostOrder: true,
+        fold: foldPullRequestCompletionSearch,
       });
       return { labels: [], authors: [], references: items, truncated };
     }
@@ -2870,6 +2874,7 @@ export const make = Effect.gen(function* () {
       query: input.query,
       keyOf: (author) => author.login,
       textsOf: (author) => [author.login, author.name],
+      fold: foldPullRequestCompletionSearch,
     });
     return { labels: [], authors: items, references: [], truncated };
   });
