@@ -15,12 +15,12 @@ issues → Slack → CLI command**. It takes one executable name or path, with n
 section shows the connection state, and **Check again** tests it again after you fix something.
 
 When Slack is not connected, the Slack page and panel say what is missing: the CLI is not installed,
-you are signed out, or the account you signed in with has no Slack access. **Connect Slack** opens the
-settings section. If Slack can't be reached, choose **Try again**.
+you are signed out, or the account you signed in with has no Slack access. **Connect Slack** opens Source
+control & issues settings, where the Slack section is. If Slack can't be reached, choose **Try again**.
 
 ## The Slack page
 
-Open it from **Slack** in the sidebar, from **Open Slack** in the command palette, or with
+Open it from the Slack button in the sidebar footer, from **Open Slack** in the command palette, or with
 `Cmd+Option+S` (`Ctrl+Alt+S` on Windows and Linux). The sidebar entry shows how many items are new.
 
 The page has four tabs:
@@ -50,7 +50,7 @@ RuCode keeps its own record of what you have seen and dismissed. It never change
 state. An item is new when it arrived after both what you have read in Slack and what you have seen in
 RuCode, so reading it in either place clears it. Opening a conversation in RuCode marks it seen.
 
-On an Activity row, **Dismiss** removes it from the list, and **Undo** in the toast brings it back. A
+Row actions appear when you hover a row. On an Activity row, **Dismiss** removes it from the list, and **Undo** in the toast brings it back. A
 newer message in the same conversation appears as its own row. In a reader, **Mark as unread** makes the
 conversation new again; it is offered only while Slack itself still counts it as unread.
 
