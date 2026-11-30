@@ -4089,6 +4089,60 @@ describe("streaming v2 row projection", () => {
     },
   );
 
+  it("drops hidden reasoning and keeps every row while it streams", () => {
+    const source = makeStreamingWorkTimelineFixture("reasoning");
+    const rowsInput = (timelineEntries: ReadonlyArray<TimelineEntry>) => ({
+      timelineEntries,
+      latestRun: {
+        runId: source.runId,
+        status: "running" as const,
+        startedAt: source.time(5),
+        completedAt: null,
+      },
+      runningRunId: source.runId,
+      isWorking: true,
+      activeTurnStartedAt: source.time(5),
+      turnDiffSummaries: [],
+      supportsConversationRollback: true,
+      showReasoning: false,
+    });
+    const holdsReasoning = (row: MessagesTimelineRow) =>
+      (row.kind === "work" || row.kind === "work-live") &&
+      (row.groupedEntries.some((entry) => entry.itemType === "reasoning") ||
+        (row.kind === "work-live" && row.thought !== undefined));
+    let timelineInput = {
+      visibleTurnItems: withStreamedText(
+        source.visibleTurnItems,
+        source.streamingItemId,
+        "Let",
+        source.time(20),
+      ),
+      optimisticMessages: [],
+    };
+    let timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(timelineInput);
+    expect(
+      deriveMessagesTimelineRows({ ...rowsInput(timeline.entries), showReasoning: true }).some(
+        holdsReasoning,
+      ),
+    ).toBe(true);
+    let projection = deriveMessagesTimelineRowsWithState(rowsInput(timeline.entries));
+    expect(projection.rows.some(holdsReasoning)).toBe(false);
+
+    timelineInput = {
+      visibleTurnItems: withStreamedText(
+        timelineInput.visibleTurnItems,
+        source.streamingItemId,
+        "Let me check the tests",
+        source.time(21),
+      ),
+      optimisticMessages: [],
+    };
+    const previous = projection;
+    timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(timelineInput, timeline);
+    projection = deriveMessagesTimelineRowsWithState(rowsInput(timeline.entries), previous);
+    expect(projection.rows).toBe(previous.rows);
+  });
+
   it.each(["reasoning", "proposed_plan"] as const)(
     "matches a full derivation when streaming %s text turns blank or completes",
     (kind) => {

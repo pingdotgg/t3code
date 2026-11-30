@@ -21,6 +21,10 @@ Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Se
 
 Approvals, questions, and errors are always shown. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
 
+## Hide reasoning
+
+On web and desktop, turn off **Settings → Chat → Reasoning in chat** to hide the agent's thinking, both the finished thoughts and the live thought line while it works. Its actions and messages still show. This setting applies per device or browser.
+
 ## Screen reader announcements
 
 On web and desktop, configure **Settings → Chat → Screen reader announcements** to hear turn progress for the open thread (per device/browser):

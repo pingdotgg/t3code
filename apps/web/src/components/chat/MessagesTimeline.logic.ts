@@ -1553,6 +1553,7 @@ function timelineRowEntries(
     MessagesTimelineRowsInput,
     | "timelineEntries"
     | "toolCallVisibility"
+    | "showReasoning"
     | "revealedMessageId"
     | "isWorking"
     | "latestRun"
@@ -1561,7 +1562,12 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = input.timelineEntries;
+  const entries =
+    input.showReasoning === false
+      ? input.timelineEntries.filter(
+          (entry) => entry.kind !== "work" || entry.entry.itemType !== "reasoning",
+        )
+      : input.timelineEntries;
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
@@ -1605,6 +1611,7 @@ function deriveTimelineTurnFolds(
     | "runlessWorkActive"
     | "runningRunId"
     | "toolCallVisibility"
+    | "showReasoning"
     | "revealedMessageId"
   >,
 ) {
@@ -1650,6 +1657,8 @@ export function deriveMessagesTimelineRows(
     availableRevertTurnCounts?: ReadonlySet<number> | undefined;
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
+    /** False drops the agent's reasoning from the timeline. */
+    showReasoning?: boolean;
     revealedMessageId?: MessageId | null;
   },
   resolve: MessageResolver = m,
@@ -2557,6 +2566,7 @@ export function timelineTurnFoldRunIdsByEntryId(
     | "runlessWorkActive"
     | "runningRunId"
     | "toolCallVisibility"
+    | "showReasoning"
     | "revealedMessageId"
   >,
 ): ReadonlyMap<string, RunId> {
@@ -2636,7 +2646,7 @@ function replaceStreamingMessageRows(
     }
     if (entry.kind === "work" && previousEntry.kind === "work") {
       if (!isStreamingThoughtUpdate(previousEntry.entry, entry.entry)) return null;
-      thoughts.set(entry.id, entry.entry);
+      if (input.showReasoning !== false) thoughts.set(entry.id, entry.entry);
       continue;
     }
     if (entry.kind === "proposed-plan" && previousEntry.kind === "proposed-plan") {
