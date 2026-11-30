@@ -2200,13 +2200,14 @@ export const sendIssueComment = Effect.fn("KinGitHubWatch.sendIssueComment")(
 export const postedResult = (
   sent: Extract<Sent, { _tag: "posted" }>,
   review?: "asked" | "kins" | "outside",
+  checks?: string,
 ) => {
   const asOwner = sent.asOwner ? " as the owner: Kin's GitHub App can't write there" : "";
   return {
     status: "posted" as const,
     url: sent.url,
     next:
-      review === "asked"
+      (review === "asked"
         ? `Posted on the PR${asOwner}. Tell the person who asked, in one or two sentences, what it found, with the link.`
         : review === "kins"
           ? `Posted on the PR${asOwner}. If nothing in it blocks, end with kin_skip; if it blocks, send the owner the one sentence your instructions shape, with the link.`
@@ -2214,7 +2215,10 @@ export const postedResult = (
             ? "Posted on the PR as a comment. Kin tells the owner itself if it blocks; write nothing more."
             : sent.asOwner
               ? "Posted on the PR as the owner: Kin's GitHub App can't write there. Tell the owner in one line with the link, and that it went out as them."
-              : "Posted on the PR. Tell the owner in one line with the link.",
+              : "Posted on the PR. Tell the owner in one line with the link.") +
+      (checks === undefined || review === "outside"
+        ? ""
+        : ` Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`),
   };
 };
 
@@ -2318,7 +2322,7 @@ export const ownerGitHubReview = Effect.fn("KinGitHubWatch.ownerGitHubReview")(f
         ),
       );
     }
-    return postedResult(sent);
+    return postedResult(sent, undefined, line);
   }
   return yield* new KinChatError({
     reason: sent._tag === "refused" ? sent.reason : "unavailable",

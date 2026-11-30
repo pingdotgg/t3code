@@ -44,6 +44,14 @@ describe("kin_place", () => {
   );
 
   it.each([
+    ["make a new agent", "agent-create", "New › New agent"],
+    ["get rid of the Sales section", "sections-settings", "Settings › Sections"],
+    ["change my name", "profile", "Settings › Profile"],
+    [
+      "turn on github reviews",
+      "github-review-settings",
+      "Settings › Connections › GitHub › Repos Kin watches",
+    ],
     ["remove a section", "sections-settings", "Settings › Sections"],
     ["rename a section", "sections-settings", "Settings › Sections"],
     ["turn off the Money section", "sections-settings", "Settings › Sections"],
@@ -79,7 +87,11 @@ describe("kin_place", () => {
     ["create a check-in", "check-ins", "Settings › Check-ins › Add check-in"],
     ["set the daily limit", "daily-limit", "Settings › Company details › Daily limit"],
   ])("points %s to the actual control", (about, id, say) => {
-    const first = findPlaces(about, "owner").matches[0];
+    const { matches, note } = findPlaces(about, "owner");
+    const first = matches[0];
+    expect(note).toBe(
+      "Candidates from Kin's map. Use one only when its name is what the person asked for; otherwise say you don't know where that is in Kin.",
+    );
     expect(first).toMatchObject({ id, say, reach: "yes" });
     expect(first?.phone).toBe(say.startsWith("Settings") ? settingsGear : undefined);
   });
@@ -112,6 +124,15 @@ describe("kin_place", () => {
     expect(findPlaces(about, "owner").matches.map((match) => match.id)).not.toContain(id);
   });
 
+  it("does not speak generic paths as directions", () => {
+    expect(findPlaces("where are my chats?", "owner").matches.map(({ say }) => say)).not.toContain(
+      "Chats",
+    );
+    expect(findPlaces("GitHub linked issues", "owner").matches.map(({ say }) => say)).not.toContain(
+      "a chat",
+    );
+  });
+
   it.each([
     "flurble zazzle",
     "change my password",
@@ -121,6 +142,7 @@ describe("kin_place", () => {
     "dismiss a card",
     "Where is Dismiss",
     "where can I find it?",
+
     "Where is Dismiss on the duplicate card?",
     "Cancel the pending email card",
     "Where is the Confirm button?",

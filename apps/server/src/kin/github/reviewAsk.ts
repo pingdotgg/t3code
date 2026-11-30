@@ -675,7 +675,7 @@ export const postReview = Effect.fn("KinGitHubReviewAsk.post")(function* (
             WHERE org_id = ${lead.orgId} AND event_id = ${bound.eventId}`;
         }),
       );
-      return postedResult(sent, bound.asked ? "asked" : bound.outside ? "outside" : "kins");
+      return postedResult(sent, bound.asked ? "asked" : bound.outside ? "outside" : "kins", line);
     case "refused":
       yield* giveBack;
       return yield* new KinChatError({ reason: sent.reason, message: sent.message });

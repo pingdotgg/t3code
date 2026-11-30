@@ -54,17 +54,21 @@ const SYNONYMS: Readonly<Record<string, string>> = {
   person: "teammate",
   someone: "teammate",
   change: "set",
+  make: "add",
   create: "add",
+  new: "add",
+  delete: "remove",
   off: "pause",
   stripe: "service",
 };
-const ACTIONS = new Set(["add", "connect", "delete", "invite", "pause", "remove", "rename", "set"]);
-const NAME_ACTIONS = new Set(["add", "connect", "delete", "invite", "pause"]);
+const ACTIONS = new Set(["add", "connect", "invite", "pause", "remove", "rename", "set"]);
+const NAME_ACTIONS = new Set(["add", "connect", "invite", "pause", "remove"]);
 const tokens = (text: string) =>
   new Set(
     (
       text
         .toLowerCase()
+        .replace(/\bget rid of\b/g, "remove")
         .replace(/\bcheck-ins?\b/g, "checkin")
         .match(/[\p{L}\p{N}]+/gu) ?? []
     )
@@ -90,6 +94,10 @@ const NO_PLACE = {
   matches: [],
   note: "Kin's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
 } as const;
+
+const CANDIDATES_NOTE =
+  "Candidates from Kin's map. Use one only when its name is what the person asked for; otherwise say you don't know where that is in Kin.";
+const GENERIC_PATHS = new Set(["", "Chats", ...Object.values(RECORD_STEPS)]);
 
 type Place = (typeof KIN_PLACES)[number];
 
@@ -123,22 +131,28 @@ export function findPlaces(about: string, role: Role): typeof PlaceResult.Type {
     const ownerOnly = place.roles[role] === "none";
     const reach = ownerOnly ? place.roles.owner : place.roles[role];
     if (reach !== "both" && reach !== "web") return [];
+    const say = sayPlace(place, query);
+    if (GENERIC_PATHS.has(say)) return [];
     const name = tokens(place.name);
     if (!topics.some((word) => name.has(word)) || !actions.every((word) => name.has(word)))
       return [];
+    if (query.has("remove")) {
+      const nameWords = [...name];
+      if (!topics.includes(nameWords[nameWords.indexOf("remove") + 1] ?? "")) return [];
+    }
     const note = tokens(place.note);
     const overlap = words.filter((word) => name.has(word) || note.has(word)).length;
     if (overlap * 2 < words.length) return [];
     const inName = words.filter((word) => name.has(word)).length;
-    return [{ place, ownerOnly, score: overlap + inName }];
+    return [{ place, ownerOnly, say, score: overlap + inName }];
   }).sort((a, b) => b.score - a.score);
   const matches = candidates
     .filter(({ score }) => score === candidates[0]?.score)
     .slice(0, 3)
-    .map(({ place, ownerOnly }) => ({
+    .map(({ place, ownerOnly, say }) => ({
       id: place.id,
       name: place.name,
-      say: sayPlace(place, query),
+      say,
       ...(place.web[0] === "settings"
         ? { phone: "On the phone, Settings is the gear on Chats." }
         : {}),
@@ -152,7 +166,7 @@ export function findPlaces(about: string, role: Role): typeof PlaceResult.Type {
           }
         : {}),
     }));
-  return matches.length > 0 ? { matches } : NO_PLACE;
+  return matches.length > 0 ? { matches, note: CANDIDATES_NOTE } : NO_PLACE;
 }
 
 const enabled = McpToolAccess.threadBoundGate(() => {

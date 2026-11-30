@@ -201,6 +201,7 @@ export const proposeMoney = Effect.fn("KinOwnerCards.proposeMoney")(function* (
   // Every new card names the payer and the invoice as the owner knows them.
   const asked: ReceiptRequest = { ...request, version: 2 };
   const snapshot = preparedSnapshot ?? (yield* snapshotOf(lead.orgId, asked));
+  const now = yield* Clock.currentTimeMillis;
   const proposal = yield* proposeReceipt({
     orgId: lead.orgId,
     agentId: lead.agentId,
@@ -208,7 +209,7 @@ export const proposeMoney = Effect.fn("KinOwnerCards.proposeMoney")(function* (
     chatId: chat.chatId,
     request: asked,
     snapshot,
-    now: yield* Clock.currentTimeMillis,
+    now,
   });
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{
@@ -277,7 +278,13 @@ export const proposeMoney = Effect.fn("KinOwnerCards.proposeMoney")(function* (
   const { noBankEvidence: _computedEvidence, ...firstAsk } = asked;
   const shown =
     row?.detail == null
-      ? cardLines(snapshot, { ...firstAsk, ...(noBankEvidence ? { noBankEvidence: true } : {}) })
+      ? cardLines(
+          snapshot,
+          { ...firstAsk, ...(noBankEvidence ? { noBankEvidence: true } : {}) },
+          firstAsk.correct === undefined
+            ? ""
+            : dayIn(now, yield* ownerZone(lead.orgId)).slice(0, 7),
+        )
       : row.detail.split("\n");
   const card = yield* askOwner(
     lead,
@@ -761,6 +768,10 @@ const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(func
       const old = { minor: held.minor, currency: held.currency };
       const total = amountOf(target);
       // A tax-withheld row's figure is said as withheld, as the tool asks it to be recorded.
+      if (held.withheld === 0 && input.withheld !== undefined)
+        return yield* invalid(
+          "Nothing was changed: this is a cash payment. Change amount, not withheld.",
+        );
       const given = held.withheld === 1 ? (input.withheld ?? input.amount) : input.amount;
       const parsed =
         given === undefined ? undefined : parseAmount(given, total?.currency ?? old.currency);
@@ -847,6 +858,10 @@ const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(func
             },
           },
         };
+      } else if (input.note !== undefined || input.received !== undefined) {
+        return yield* invalid(
+          "Nothing was changed: change the amount, payment day or invoice to correct it. To take it back, use void alone.",
+        );
       }
       const snapshot = yield* snapshotOf(orgId, { ...request, version: 2 });
       return { request, snapshot, key: target.key };

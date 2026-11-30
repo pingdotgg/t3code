@@ -152,6 +152,7 @@ const cutJpeg = new Uint8Array([
   0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11,
   0x00, 0x3f, 0x00, 0xd2, 0xcf, 0x20, 0x8a, 0x28,
 ]);
+const decodeCreateInput = Schema.decodeEffect(LeadWork.CreateInput);
 const system = { actor: { _tag: "system" as const }, via: "import" as const };
 
 const scope: McpInvocationScope = {
@@ -3543,7 +3544,7 @@ describe("the owner's taps", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  const correctionFixture = Effect.fn("Test.correctionFixture")(function* () {
+  const correctionFixture = Effect.fn("Test.correctionFixture")(function* (paidOn = "2026-11-05") {
     yield* seed;
     yield* defined(1, { template: "invoices" });
     const sourceEventId = yield* turn(3, "Invoice Juniper Cold Chain and Tidewater Freight");
@@ -3571,7 +3572,7 @@ describe("the owner's taps", () => {
       amount: "90k",
       withheld: "10k",
       received: "USD 1000",
-      paidOn: "2026-11-05",
+      paidOn,
       note: "Invented wire",
     });
     const paymentId = first.paymentId ?? assert.fail("expected a cash payment");
@@ -3615,7 +3616,7 @@ describe("the owner's taps", () => {
         "Correct to: ₹80,000.00 on Tue, 27 Oct 2026.",
         "This fixes what was recorded. If money was sent back to Juniper Cold Chain, that is a refund, not this.",
         "The tax withheld on it stays as it is.",
-        "October's money received changes with it.",
+        "October's and November's money received change with it.",
       ]);
       assert.strictEqual(
         drawn.next,
@@ -3633,7 +3634,7 @@ describe("the owner's taps", () => {
       if (tapped?._tag !== "corrected") return assert.fail("expected a correction");
       assert.deepStrictEqual(tapped.outcome, {
         title: "Corrected",
-        text: "Taken back ₹90,000.00; recorded ₹80,000.00.",
+        text: `Corrected: ₹80,000.00 on Tue, 27 Oct 2026, on ${number}.`,
       });
       const after = yield* read();
       assert.lengthOf(after.payments!, 3);
@@ -3664,6 +3665,31 @@ describe("the owner's taps", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect.each([
+    {
+      paidOn: "2026-10-05",
+      patch: { amount: "80k" },
+      expected: ["October's money received changes with it."],
+    },
+    {
+      paidOn: "2026-09-05",
+      patch: { paidOn: "2026-10-05" },
+      expected: ["September's and October's money received change with it."],
+    },
+    { paidOn: "2026-11-05", patch: { paidOn: "2026-11-06" }, expected: [] },
+  ] as const)(
+    "names the changed months for a correction from $paidOn",
+    ({ paidOn, patch, expected }) =>
+      Effect.gen(function* () {
+        const { draw } = yield* correctionFixture(paidOn);
+        const drawn = yield* draw(patch);
+        assert.deepStrictEqual(
+          drawn.shown.filter((line) => line.includes("money received change")),
+          [...expected],
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("move a correction to an issued invoice for the same client", () =>
     Effect.gen(function* () {
       const { first, draw, read } = yield* correctionFixture();
@@ -3673,10 +3699,14 @@ describe("the owner's taps", () => {
       assert.deepStrictEqual(drawn.shown, [
         `Recorded: ₹90,000.00 on Thu, 5 Nov 2026, on ${from.fields?.number}.`,
         `Correct to: ${to.fields?.number}.`,
-        `${from.fields?.number} will show ₹90,000.00 owed again; ${to.fields?.number} ₹0.00 owed.`,
+        `${from.fields?.number} will show ₹90,000.00 owed again; ${to.fields?.number} will be settled.`,
         "The tax withheld on it stays as it is.",
       ]);
-      yield* agentPaymentTap(orgId, ownerId, drawn.proposal);
+      const tapped = yield* agentPaymentTap(orgId, ownerId, drawn.proposal);
+      assert.strictEqual(
+        tapped?.outcome.text,
+        `Corrected: ₹90,000.00 on Thu, 5 Nov 2026, on ${to.fields?.number}.`,
+      );
       const afterFrom = yield* read();
       const afterTo = yield* read("INV-2");
       assert.deepStrictEqual([afterFrom.state, afterTo.state], ["waiting", "done"]);
@@ -3700,6 +3730,15 @@ describe("the owner's taps", () => {
           "Nothing was changed: INV-3 is another client's invoice. A payment moves only between one client's invoices.",
         );
         assert.include(yield* Effect.flip(call({ key: "INV-4" })), { reason: "invalid_state" });
+        for (const patch of [{ note: "New note" }, { received: "USD 900" }])
+          assert.strictEqual(
+            (yield* Effect.flip(call(patch))).message,
+            "Nothing was changed: change the amount, payment day or invoice to correct it. To take it back, use void alone.",
+          );
+        assert.strictEqual(
+          (yield* Effect.flip(call({ withheld: "5k" }))).message,
+          "Nothing was changed: this is a cash payment. Change amount, not withheld.",
+        );
         assert.strictEqual(
           (yield* Effect.flip(call({ key: "INV-2", amount: "90,000.01" }))).message,
           "That is more than the ₹90,000.00 still owed on INV-2.",
@@ -4387,21 +4426,22 @@ describe("the owner's taps", () => {
         }),
       );
       assert.include(refused.message, "On hand takes a number, such as 12 or 3.5.");
-      yield* LeadWork.create(scope, {
+      const input = {
         sourceEventId: asked,
         records: [
           {
             list: "stock",
             title: "Blue mugs",
-            fields: { onHand: "3", reorderPoint: "10", active: "yes" },
+            fields: { onHand: 1.5, reorderPoint: "10", active: "yes" },
           },
         ],
-      });
+      };
+      yield* LeadWork.create(scope, yield* decodeCreateInput(input));
       const [row] = (yield* LeadWork.query(scope, { list: "stock" })).records;
-      assert.deepStrictEqual(row?.fields, { onHand: 3, reorderPoint: 10, active: true });
+      assert.deepStrictEqual(row?.fields, { onHand: 1.5, reorderPoint: 10, active: true });
       const records = yield* KinRecords.KinRecords;
       const stored = yield* records.get(orgId, row!.key);
-      assert.include(stored!.fieldsJson, '"onHand":"3"');
+      assert.include(stored!.fieldsJson, '"onHand":"1.5"');
       const ownerEdit = OwnerWork.update(people, {
         orgId,
         key: row!.key,

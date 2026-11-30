@@ -10,6 +10,7 @@ import {
   type KinOrgId,
   KinPersonId,
   formatKinWhen,
+  kinWhenFormat,
   KIN_TEXT_LOCALE,
 } from "@t3tools/contracts";
 import { stableStringify } from "@t3tools/shared/relaySigning";
@@ -297,7 +298,7 @@ const NO_BANK_EVIDENCE =
   "No bank statement or alert shows this money yet. This rests on what Kin was told.";
 
 /** The card's lines: figures from the records, the agent's own words labelled as its note. */
-export const cardLines = (snapshot: Snapshot, request: ReceiptRequest) => {
+export const cardLines = (snapshot: Snapshot, request: ReceiptRequest, currentMonth: string) => {
   const note = [
     request.towards === undefined ? undefined : `towards ${request.towards}`,
     request.mode === undefined ? undefined : `by ${request.mode}`,
@@ -306,7 +307,8 @@ export const cardLines = (snapshot: Snapshot, request: ReceiptRequest) => {
   const against = snapshot.against;
   if (request.received !== undefined)
     return paymentLines(snapshot, request.received, request.noBankEvidence === true);
-  if (request.correct !== undefined) return correctLines(snapshot, request.correct.to);
+  if (request.correct !== undefined)
+    return correctLines(snapshot, request.correct.to, currentMonth);
   if (request.takeBack !== undefined) return takeBackLines(snapshot, request.takeBack.key);
   return [
     `Client: ${payerOf(snapshot) ?? "none named"}`,
@@ -413,9 +415,17 @@ const takeBackLines = (snapshot: Snapshot, key: string) => {
 export const correctQuestion = (snapshot: Snapshot) =>
   `Correct this payment from ${payerOf(snapshot) ?? "the invoice's client"}?`;
 
-const monthName = new Intl.DateTimeFormat(KIN_TEXT_LOCALE, { month: "long", timeZone: "UTC" });
+const monthFormat = kinWhenFormat("longDay", { zone: "UTC", locale: KIN_TEXT_LOCALE });
 
-const correctLines = (snapshot: Snapshot, to: Received) => {
+function monthLabel(month: string, withYear: boolean) {
+  const name =
+    monthFormat
+      .formatToParts(Date.parse(`${month}-01T12:00:00Z`))
+      .find(({ type }) => type === "month")?.value ?? month;
+  return withYear ? `${name} ${month.slice(0, 4)}` : name;
+}
+
+const correctLines = (snapshot: Snapshot, to: Received, currentMonth: string) => {
   const taking = takingOf(snapshot);
   const amount = to.amount ?? to.withheld;
   const against = snapshot.against;
@@ -424,9 +434,19 @@ const correctLines = (snapshot: Snapshot, to: Received) => {
   const oldName = against.name ?? against.key;
   const correction = "correction" in snapshot ? snapshot.correction : undefined;
   const target = correction?.target;
+  const oldMonth = taking.paidOn.slice(0, 7);
+  const newMonth = to.paidOn.slice(0, 7);
+  const changedAmount = amount.minor !== taking.minor || amount.currency !== taking.currency;
+  const months = [...new Set([oldMonth, newMonth])].sort();
+  const acrossYears = oldMonth.slice(0, 4) !== newMonth.slice(0, 4);
+  const changedMonths =
+    taking.withheld === 0 && (oldMonth !== newMonth || changedAmount) && months[0]! < currentMonth
+      ? months.map((month) => `${monthLabel(month, acrossYears)}'s`)
+      : [];
+  const targetOwed =
+    target?.owed == null ? undefined : { ...target.owed, minor: target.owed.minor - amount.minor };
   const changed = [];
-  if (amount.minor !== taking.minor || amount.currency !== taking.currency)
-    changed.push(formatMoney(amount));
+  if (changedAmount) changed.push(formatMoney(amount));
   if (to.paidOn !== taking.paidOn)
     changed.push(`${changed.length === 0 ? "" : "on "}${dayText(to.paidOn)}`);
   let revised = changed.join(" ");
@@ -440,17 +460,17 @@ const correctLines = (snapshot: Snapshot, to: Received) => {
           `This fixes what was recorded. If money was sent back to ${payerOf(snapshot) ?? "the client"}, that is a refund, not this.`,
         ]
       : []),
-    ...(target?.owed == null || total === null
+    ...(target == null || targetOwed === undefined || total === null
       ? []
       : [
-          `${oldName} will show ${formatMoney({ ...total, minor: total.minor - against.paid + taking.minor })} owed again; ${target.name} ${formatMoney({ ...target.owed, minor: target.owed.minor - amount.minor })} owed.`,
+          `${oldName} will show ${formatMoney({ ...total, minor: total.minor - against.paid + taking.minor })} owed again; ${target.name} ${targetOwed.minor === 0 ? "will be settled" : `${formatMoney(targetOwed)} owed`}.`,
         ]),
     ...(correction?.tdsPaymentId == null ? [] : ["The tax withheld on it stays as it is."]),
-    ...(taking.withheld === 0 && to.paidOn.slice(0, 7) < taking.paidOn.slice(0, 7)
-      ? [
-          `${monthName.format(Date.parse(`${to.paidOn}T12:00:00Z`))}'s money received changes with it.`,
-        ]
-      : []),
+    ...(changedMonths.length === 0
+      ? []
+      : [
+          `${changedMonths.join(" and ")} money received ${changedMonths.length === 1 ? "changes" : "change"} with it.`,
+        ]),
   ];
 };
 
@@ -703,7 +723,7 @@ export const answerReceiptCard = Effect.fn("KinReceipts.answerCard")(function* (
       paymentId,
       outcome: {
         title: "Corrected",
-        text: `Taken back ${formatMoney(old)}; recorded ${formatMoney(replacement)}.`,
+        text: `Corrected: ${formatMoney(replacement)} on ${dayText(correct.to.paidOn)}, on ${("correction" in shown ? shown.correction.target?.name : undefined) ?? shown.against?.name ?? correct.to.key}.`,
       },
     };
   }

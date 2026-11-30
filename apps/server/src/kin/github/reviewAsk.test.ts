@@ -1021,6 +1021,10 @@ it.effect(
       const done = yield* post(APP, posted);
       assert.isTrue(done.ok, JSON.stringify(done.value));
       assert.strictEqual(
+        done.value.next,
+        `Posted on the PR. Tell the person who asked, in one or two sentences, what it found, with the link. Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`,
+      );
+      assert.strictEqual(
         (yield* post(APP, posted)).value.message,
         POST_REFUSAL.again(refOf(posted)),
       );
@@ -1519,6 +1523,10 @@ it.effect(
       github.world.refusing = [];
       const done = yield* post(pulls[1]!, "REQUEST_CHANGES");
       assert.isTrue(done.ok, JSON.stringify(done.value));
+      assert.strictEqual(
+        done.value.next,
+        "Posted on the PR as a comment. Kin tells the owner itself if it blocks; write nothing more.",
+      );
       yield* end("completed");
       assert.deepStrictEqual(
         github.world.reviews.map((one) => [one.number, one.event, one.commit_id]),

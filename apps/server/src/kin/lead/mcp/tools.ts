@@ -239,7 +239,7 @@ export const KinLeadToolkit = turnEventToolkit(
     description:
       "End this turn with nothing to send. In a turn a trigger started, nothing is posted and the turn ends. In a turn a person started, what you wrote is still your reply; this ends such a turn only where no answer is owed, such as a reaction to a statement or another agent's answer that adds nothing, and is refused where someone waits on your words. note: your reason, kept in your journal, never shown.",
     parameters: Schema.Struct({
-      note: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(280))),
+      note: Schema.optionalKey(TrimmedNonEmptyString),
     }),
     success: Schema.String,
     toModelOutput: (text) => [Prompt.textPart({ text })],

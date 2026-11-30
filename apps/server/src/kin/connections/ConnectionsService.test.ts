@@ -810,6 +810,7 @@ describe("KinConnections", () => {
             arguments: { flag: "beta" },
           });
           assert.strictEqual(asked.note, ASKED);
+          assert.include(asked.note, "their tap on Confirm sends it, and Cancel drops it.");
           assert.strictEqual(calls(), before);
           assert.strictEqual(cards.length, 1);
           assert.strictEqual(cards[0]!.send?.action, "call");
@@ -3155,6 +3156,10 @@ describe("KinConnections sending", () => {
             );
           const asked = yield* sendCall("mail_send", { ...mail, body: "Attached." });
           assert.strictEqual(asked.note, Connections.DRAFTED);
+          assert.include(
+            asked.note,
+            "the owner or a co-owner taps Confirm there; Cancel drops it.",
+          );
           assert.lengthOf(vendor.vendor.sent, 0);
           const searched = vendor.vendor.googleRequests.length;
           const found = yield* connections.call(scope, {

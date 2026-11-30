@@ -2,18 +2,18 @@
   "mcpToolListJsonBytes": 64826,
   "kinToolListJsonBytes": 3103,
   "kinInstructionsBytes": {
-    "owner": 47631,
-    "confined": 47579
+    "owner": 47734,
+    "confined": 47682
   },
-  "kinSharedInstructionsHash": "409f649886d7bfe5fa2522bafd3f6454806133b4c387c015675bb2e120b508e5",
+  "kinSharedInstructionsHash": "faad86ed2a3acef0e68b5c344da891d90b442bf6f4882222f36522cfa8c2b5e8",
   "kinLeadToolListJsonBytes": {
-    "engineering": 147276,
-    "engineeringBesideFinanceAndSales": 128278,
-    "finance": 126454,
-    "shared": 75373,
-    "social": 129183,
-    "socialBesideFinanceAndSales": 110185,
-    "support": 126454
+    "engineering": 148091,
+    "engineeringBesideFinanceAndSales": 128605,
+    "finance": 127269,
+    "shared": 75700,
+    "social": 129998,
+    "socialBesideFinanceAndSales": 110512,
+    "support": 127269
   },
   "kinLeadOwnerNativeTools": ["Bash", "Read", "Edit", "Write", "WebSearch"],
   "kinLeadAlwaysLoadedToolBytes": 32029,
@@ -39,7 +39,7 @@
       "schema": 587
     },
     "bill_set": {
-      "desc": 454,
+      "desc": 628,
       "schema": 1074
     },
     "bills_add": {
@@ -214,6 +214,10 @@
       "desc": 3458,
       "schema": 344
     },
+    "kin_place": {
+      "desc": 195,
+      "schema": 79
+    },
     "kin_react": {
       "desc": 317,
       "schema": 221
@@ -315,7 +319,7 @@
       "schema": 1059
     },
     "payment_record": {
-      "desc": 940,
+      "desc": 1252,
       "schema": 858
     },
     "people_read": {

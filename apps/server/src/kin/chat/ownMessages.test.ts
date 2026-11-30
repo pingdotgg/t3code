@@ -309,7 +309,10 @@ it.effect("an agent takes back or puts right only its own message that no one ha
           VALUES (${widget}, ${orgId}, ${chatOf("finance")}, ${message}, 'native', ${type}, 1,
             '{}', ${awaiting}, ${at})`;
       }
-      refused(yield* withdraw("finance", "m-confirm"), OWN_MESSAGE_REFUSALS.confirm);
+      refused(
+        yield* withdraw("finance", "m-confirm"),
+        "That message carries a Confirm card for money or mail, so nothing changed here. The owner's Cancel on that card drops it; for mail, Cancel then asks Don't send.",
+      );
       refused(
         yield* callAs("finance", "message_replace", { messageId: "m-confirm", body: "New" }),
         OWN_MESSAGE_REFUSALS.confirm,

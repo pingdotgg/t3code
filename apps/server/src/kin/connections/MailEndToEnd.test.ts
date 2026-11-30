@@ -5588,6 +5588,10 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             body: "Here is what we agreed.",
           });
           assert.strictEqual(drafted.note, ASKED_OWN);
+          assert.include(
+            drafted.note,
+            "from their own mailbox; their tap on Confirm sends it, and Cancel drops it.",
+          );
           const card = cards.at(-1)!;
           assert.strictEqual(card.chatId, `cos-${member}`);
           // Not the owner, not a co-owner: hers alone, and a reaction never counts.

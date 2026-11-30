@@ -236,8 +236,8 @@ function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleW
         return {
           what:
             more === 0
-              ? `${name} stopped being read at ${at(since)}. New mail there isn't reaching Kin until it is signed in again.`
-              : `${name} and ${more} other mailbox${more === 1 ? "" : "es"} stopped being read at ${at(since)}. New mail there isn't reaching Kin until they are signed in again.`,
+              ? `${name} stopped being read at ${at(since)}. New mail there isn't reaching Kin; signing it in again usually fixes it.`
+              : `${name} and ${more} other mailbox${more === 1 ? "" : "es"} stopped being read at ${at(since)}. New mail there isn't reaching Kin; signing them in again usually fixes it.`,
           doing: null,
           actions: ["open_connection"],
           actionLabels: { open_connection: KIN_TROUBLE_ACTION_LABELS.sign_in },

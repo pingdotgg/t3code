@@ -2396,6 +2396,25 @@ export const KIN_PLACES = [
     "form": true
   },
   {
+    "id": "github-review-settings",
+    "name": "Turn on GitHub reviews for a repo",
+    "web": [
+      "settings",
+      "section:Connections",
+      "section:GitHub",
+      "section:Repos Kin watches"
+    ],
+    "phone": [],
+    "roles": {
+      "owner": "web",
+      "co_owner": "web",
+      "lead": "none",
+      "member": "none"
+    },
+    "note": "Choose which connected repositories Kin watches for pull requests.",
+    "form": false
+  },
+  {
     "id": "github-work",
     "name": "The agent works on GitHub as Kin's GitHub App, or as the owner, through delegated tasks",
     "web": [
@@ -2580,10 +2599,10 @@ export const KIN_PLACES = [
   },
   {
     "id": "profile",
-    "name": "Your profile, name, time zone, hours and how to talk to you",
+    "name": "Change your profile, name, time zone, hours and how to talk to you",
     "web": [
-      "home",
-      "sheet:Profile"
+      "settings",
+      "section:Profile"
     ],
     "phone": [
       "SettingsKin",
@@ -2597,7 +2616,7 @@ export const KIN_PLACES = [
       "member": "both"
     },
     "note": "Only the person sets how they like to be spoken to, their quiet hours, and whether Kin holds non-urgent messages outside their working hours; others see these read-only. Their own away date they also set by saying so in their own chat with an agent.",
-    "form": true
+    "form": false
   },
   {
     "id": "github-username",

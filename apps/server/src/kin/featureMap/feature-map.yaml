@@ -1594,6 +1594,14 @@ features:
       - apps/server/src/kin/github/KinGitHubApp.test.ts
       - apps/web/src/kin/KinGitHubConnect.browser.test.tsx
 
+  - id: github-review-settings
+    name: Turn on GitHub reviews for a repo
+    tab: settings
+    web: [settings, section:Connections, section:GitHub, section:Repos Kin watches]
+    roles: { owner: web, co_owner: web, lead: none, member: none }
+    note: Choose which connected repositories Kin watches for pull requests.
+    proof: [apps/web/src/kin/KinGitHubConnect.browser.test.tsx]
+
   - id: github-work
     name: The agent works on GitHub as Kin's GitHub App, or as the owner, through delegated tasks
     tab: chats
@@ -1778,11 +1786,10 @@ features:
     proof: [packages/client-runtime/src/kin/kinProfiles.test.ts]
 
   - id: profile
-    name: Your profile, name, time zone, hours and how to talk to you
+    name: Change your profile, name, time zone, hours and how to talk to you
     tab: settings
-    web: [home, sheet:Profile]
+    web: [settings, section:Profile]
     phone: [SettingsKin, KinProfile, KinProfileEdit]
-    form: true
     roles: { owner: both, co_owner: both, lead: both, member: both }
     tools: [away_set]
     note: >-
