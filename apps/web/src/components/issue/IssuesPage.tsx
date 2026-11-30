@@ -641,20 +641,11 @@ export function IssuesPage() {
               </p>
             ) : null}
             {group.rows.map((row) => {
-              const key = issueEntryKey(row);
-              const selected =
-                renderedSurface?.kind === "issue" &&
-                renderedSurface.environmentId === row.environmentId &&
-                issueEntryKey({
-                  ...renderedSurface,
-                  host: renderedSurface.host ?? "",
-                  projectId: renderedSurface.projectId as ProjectId,
-                }) === key;
               return (
                 <IssueRow
-                  key={`${row.environmentId}:${key}`}
+                  key={`${row.environmentId}:${issueEntryKey(row)}`}
                   entry={row}
-                  selected={selected}
+                  selected={row === panelListEntry}
                   showScope={showScope}
                   showTracker={showTracker}
                   {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)

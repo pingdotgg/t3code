@@ -244,6 +244,34 @@ describe("settings scope navigation", () => {
     expect(router.state.location.pathname).toBe("/settings/general");
     expect(router.state.location.search).toEqual({ machine: "remote-server" });
   });
+
+  it("drops boolean, numeric, and blank scope params and keeps legacy environmentId fallback", async () => {
+    for (const [url, expected] of [
+      ["/settings/integrations?checkout=true", {}],
+      ["/settings/integrations?project=123&machine=456&checkout=789", {}],
+      ["/settings/integrations?project=%20&machine=%20&checkout=%20", {}],
+      ["/settings/integrations?project=t3code&checkout=true", { project: "t3code" }],
+      [
+        "/settings/providers?environmentId=provider-server&machine=123",
+        { machine: "provider-server" },
+      ],
+      [
+        "/settings/providers?environmentId=provider-server&project=%20",
+        { machine: "provider-server" },
+      ],
+      ["/settings/providers?environmentId=%20", {}],
+    ] as const) {
+      const router = createSettingsRouter(url);
+      const matched = router.matchRoutes(router.latestLocation).at(-1)?.search;
+      expect(matched).toBeDefined();
+      expect(matched?.project).toBe("project" in expected ? expected.project : undefined);
+      expect(matched?.machine).toBe("machine" in expected ? expected.machine : undefined);
+      expect(matched?.checkout).toBeUndefined();
+      // Navigate straight from the uncleaned URL to exercise retainSettingsScope on client navigation.
+      await router.navigate({ to: "/settings/source-control" });
+      expect(router.state.location.search).toEqual(expected);
+    }
+  });
 });
 
 describe("scheduled task scope navigation", () => {

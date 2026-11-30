@@ -220,3 +220,41 @@ it("ignores a continuation that settles before React renders the published refre
     "new-2",
   ]);
 });
+
+describe("IssuesPage selection", () => {
+  it("marks the linked row current when the link omits the public host", async () => {
+    using setupState = setup();
+    const page = issuePage("7", "Public issue", "next");
+    const enterprise = issuePage("7", "Enterprise issue", "next");
+    const entry = enterprise.entries[0]!;
+    const enterpriseEntry = {
+      ...entry,
+      host: "ghe.example.com",
+      url: "https://ghe.example.com/owner/repo/issues/7",
+      projectId: ProjectId.make("project-2"),
+    };
+    const tracker = { ...enterprise.trackers[0]!, host: "ghe.example.com" };
+    setupState.registry.set(answers, [
+      [
+        environmentId,
+        {
+          ...page,
+          trackers: [...page.trackers, tracker],
+          entries: [...page.entries, enterpriseEntry],
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+
+    await expect
+      .element(screen.getByRole("button", { name: /Public issue/ }))
+      .toHaveAttribute("aria-current", "true");
+    await expect
+      .element(screen.getByRole("button", { name: /Enterprise issue/ }))
+      .not.toHaveAttribute("aria-current");
+  });
+});
