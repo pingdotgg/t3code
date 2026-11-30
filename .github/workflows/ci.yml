@@ -423,7 +423,17 @@ jobs:
           fi
 
       - name: Test
+        id: web_tests
+        env:
+          DEBUG: vitest:browser:pool,vitest:browser:api,vitest:browser:playwright,vitest:browser:gc,pw:browser
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Collect browser failure diagnostics
+        if: ${{ failure() && steps.web_tests.outcome == 'failure' }}
+        run: |
+          free -m || true
+          df -h /tmp /dev/shm || true
+          sudo -n dmesg --time-format iso | tail -80 || true
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
