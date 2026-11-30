@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - Node's errno names define the spawn diagnostic allowlist.
+import * as NodeOS from "node:os";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -265,20 +267,48 @@ function finalizeRunProcess<R>(
 
 const commandName = (command: string) => command.replace(/^.*[\\/]/, "");
 
+const spawnDiagnosticCodes = new Set([
+  ...Object.keys(NodeOS.constants.errno),
+  "ERR_INVALID_ARG_TYPE",
+  "ERR_INVALID_ARG_VALUE",
+  "ERR_OUT_OF_RANGE",
+]);
+
 // The spawner puts the full command line, arguments included, in pathOrDescriptor and the
-// nested Node error's spawnargs. Keep the reason fields callers match NotFound on.
+// nested Node error's spawnargs. Keep the reason fields callers match NotFound on. Other
+// defects keep only validated structural fields: their free text can quote any argument fragment.
 const withoutSpawnArguments = (cause: unknown, executableName: string): unknown => {
-  if (!PlatformError.isPlatformError(cause)) return cause;
-  const reason = cause.reason;
-  if (reason._tag === "BadArgument" || reason.module !== "ChildProcess") return cause;
-  return PlatformError.systemError({
-    _tag: reason._tag,
-    module: reason.module,
-    method: reason.method,
-    syscall: reason.syscall,
-    description: reason.description,
-    pathOrDescriptor: executableName,
-  });
+  const spawnFailed = () => new Error("Process spawn failed.");
+  try {
+    if (PlatformError.isPlatformError(cause)) {
+      const reason = cause.reason;
+      if (reason._tag === "BadArgument" || reason.module !== "ChildProcess") return cause;
+      return PlatformError.systemError({
+        _tag: reason._tag,
+        module: reason.module,
+        method: reason.method,
+        syscall: reason.syscall,
+        description: reason.description,
+        pathOrDescriptor: executableName,
+      });
+    }
+    if (typeof cause !== "object" || cause === null) return spawnFailed();
+    const data = (key: string): unknown => {
+      const descriptor = Object.getOwnPropertyDescriptor(cause, key);
+      return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+    };
+    const code = data("code");
+    const errno = data("errno");
+    const syscall = data("syscall");
+    return Object.assign(spawnFailed(), {
+      ...(typeof code === "string" && spawnDiagnosticCodes.has(code) ? { code } : {}),
+      ...(typeof errno === "number" && Number.isSafeInteger(errno) ? { errno } : {}),
+      ...(syscall === "spawn" || syscall === `spawn ${executableName}` ? { syscall } : {}),
+    });
+  } catch {
+    // Even descriptor access can throw for a Proxy received from an external spawner.
+    return spawnFailed();
+  }
 };
 
 const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (

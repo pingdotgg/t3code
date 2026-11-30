@@ -145,7 +145,77 @@ describe("runProcess", () => {
         return expect.fail("Expected ProcessSpawnError");
       }
       expect(error).toMatchObject({ command: "jj", argumentCount: 1, cwd: "/repo" });
-      expect(error.cause).toBe(defect);
+      expect(error.cause).toMatchObject({ message: "Process spawn failed.", code: "ENOTDIR" });
+    }),
+  );
+
+  it.effect("removes arguments from non-platform spawn defects while retaining diagnostics", () =>
+    Effect.gen(function* () {
+      const secret = "fixture-value";
+      // Defects may quote only part of a joined argument, so no argument-matching redaction is safe.
+      const message = `Invalid token: ${secret}`;
+      const stack = `Error: ${message}\n    at spawnFixture (/fixture.ts:1:1)`;
+      const diagnostics = {
+        code: "ENOTDIR",
+        errno: -20,
+        syscall: "spawn jj",
+        spawnargs: [`--token=${secret}`],
+        cause: { message, code: "ENOTDIR" },
+      };
+      const defects = [
+        Object.defineProperty(Object.assign(new Error(message), diagnostics), "stack", {
+          value: stack,
+          configurable: true,
+        }),
+        { message, ...diagnostics },
+        message,
+      ];
+
+      for (const defect of defects) {
+        const spawner = makeSpawner(() => Effect.die(defect));
+        const error = yield* runWith(spawner)({
+          command: "jj",
+          args: [`--token=${secret}`],
+        }).pipe(Effect.flip);
+
+        if (error._tag !== "ProcessSpawnError") {
+          return expect.fail("Expected ProcessSpawnError");
+        }
+        expect(JSON.stringify(encodeProcessRunError(error))).not.toContain(secret);
+        expect(Cause.pretty(Cause.fail(error))).not.toContain(secret);
+        expect(error.cause).toBeInstanceOf(Error);
+        expect(error.cause).toMatchObject({ message: "Process spawn failed." });
+        expect(error.cause).not.toHaveProperty("cause");
+        expect(error.cause).not.toHaveProperty("spawnargs");
+        if (typeof defect !== "string") {
+          expect(error.cause).toMatchObject({ code: "ENOTDIR", errno: -20, syscall: "spawn jj" });
+          expect(defect).toMatchObject({ message, ...diagnostics });
+        }
+        if (defect instanceof Error) {
+          expect(defect.stack).toBe(stack);
+        }
+      }
+
+      const getterReads: string[] = [];
+      const unreadable = Object.assign(new Error(message), { errno: -2, syscall: "spawn jj" });
+      Object.defineProperty(unreadable, "code", {
+        get() {
+          getterReads.push("code");
+          throw new Error(secret);
+        },
+      });
+      const error = yield* runWith(makeSpawner(() => Effect.die(unreadable)))({
+        command: "jj",
+        args: [`--token=${secret}`],
+      }).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "ProcessSpawnError",
+        cause: { message: "Process spawn failed.", errno: -2, syscall: "spawn jj" },
+      });
+      expect(error).not.toHaveProperty("cause.code");
+      expect(getterReads).toEqual([]);
+      expect(JSON.stringify(encodeProcessRunError(error))).not.toContain(secret);
+      expect(Cause.pretty(Cause.fail(error))).not.toContain(secret);
     }),
   );
 
@@ -168,6 +238,18 @@ describe("runProcess", () => {
       expect(error.resolvedCommand).toBe("t3-missing-command-for-spawn-test");
       expect(JSON.stringify(encodeProcessRunError(error))).not.toContain(secret);
       expect(Cause.pretty(Cause.fail(error))).not.toContain(secret);
+      const invalidArgumentError = yield* runWith(spawner)({
+        command: process.execPath,
+        args: [`${secret}\u0000`],
+      }).pipe(Effect.flip);
+      if (invalidArgumentError._tag !== "ProcessSpawnError") {
+        return expect.fail("Expected ProcessSpawnError for an invalid argument");
+      }
+      expect(invalidArgumentError.cause).toMatchObject({
+        reason: { _tag: "BadArgument", module: "ChildProcess", method: "spawn" },
+      });
+      expect(JSON.stringify(encodeProcessRunError(invalidArgumentError))).not.toContain(secret);
+      expect(Cause.pretty(Cause.fail(invalidArgumentError))).not.toContain(secret);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
