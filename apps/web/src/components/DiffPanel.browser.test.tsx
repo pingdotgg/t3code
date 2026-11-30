@@ -104,6 +104,14 @@ vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => async ()
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
 vi.mock("./diffs/DiffCommentAnnotation", () => ({ DiffCommentAnnotation: () => null }));
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrlState: () => ({
+    _tag: "Success",
+    url: "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==",
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  }),
+}));
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
@@ -352,6 +360,39 @@ it.each([false, true])(
   },
 );
 
+it("previews a changed image when its file row is expanded", async () => {
+  using context = setup("origin/orphan");
+  const path = "changed.png";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path, previousPath: null, additions: 0, deletions: 0 }],
+  };
+  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: `Expand ${path}`, exact: true }));
+  await act(() =>
+    context.registry.set(
+      context.patch,
+      AsyncResult.success({
+        ...source,
+        diff: `diff --git a/${path} b/${path}\nindex 19fc4a5..fd0af9e 100644\nBinary files a/${path} and b/${path} differ\n`,
+      }),
+    ),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: `Collapse ${path}`, exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByRole("img", { name: path })).toBeVisible();
+});
+
 it("says a turn diff cut off at the server's size limit is incomplete", async () => {
   using context = setup("origin/orphan");
   state.checkpoints = [
@@ -493,8 +534,9 @@ it.each([
     .toHaveAttribute("aria-expanded", "true");
 });
 
-it("opens a file from a tool call's diff by the path its agent recorded", async () => {
+it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
   using context = setup("origin/orphan");
+  state.diffFilesCollapsed = true;
   // A local thread in a project that is the repository's apps/web folder.
   state.thread = { ...state.thread!, worktreePath: null };
   state.project = { workspaceRoot: "/repo/apps/web", repositoryIdentity: { rootPath: "/repo" } };
@@ -520,10 +562,48 @@ it("opens a file from a tool call's diff by the path its agent recorded", async 
       </div>
     </RegistryContext.Provider>,
   );
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
   await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
   await vi.waitFor(() =>
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
     ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
   );
+});
+
+it("filters base-ref dropdown rows against the search query", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
+  const searchInput = page.getByPlaceholder("Search refs...");
+  const automaticOption = page.getByRole("option", { name: "Automatic", exact: true });
+  const mainOption = page.getByRole("option", { name: "main", exact: true });
+  const remoteOption = page.getByRole("option", { name: /origin\/orphan/ });
+
+  await expect.element(automaticOption).toBeVisible();
+  await expect.element(mainOption).toBeVisible();
+  await expect.element(remoteOption).toBeVisible();
+
+  await userEvent.fill(searchInput, "zzz-no-match");
+  await expect.element(page.getByText("No matching refs.", { exact: true })).toBeVisible();
+  await expect.element(automaticOption).not.toBeInTheDocument();
+  await expect.element(mainOption).not.toBeInTheDocument();
+  await expect.element(remoteOption).not.toBeInTheDocument();
+
+  await userEvent.fill(searchInput, "main");
+  await expect.element(mainOption).toBeVisible();
+  await expect.element(automaticOption).not.toBeInTheDocument();
+  await expect.element(remoteOption).not.toBeInTheDocument();
+
+  await userEvent.clear(searchInput);
+  await expect.element(automaticOption).toBeVisible();
+  await expect.element(mainOption).toBeVisible();
+  await expect.element(remoteOption).toBeVisible();
 });
