@@ -102,6 +102,32 @@ const workOnLaptop = (laptop: string) =>
   });
 
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
+  it.effect("refuses to leave uncommitted submodule work behind", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const files = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { origin, laptop, outDir } = yield* repos;
+        yield* sh(laptop, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          origin,
+          "module",
+        ]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "Add submodule"]);
+        yield* handoff.pack({ cwd: laptop, handoffId: "clean-module", outDir });
+        yield* files.writeFileString(path.join(laptop, "module", "new.txt"), "only here");
+        const refused = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "dirty-module", outDir }),
+        );
+        assert.match(refused.message, /uncommitted changes in a Git submodule/);
+      }),
+    ),
+  );
+
   it.effect("carries an unpushed commit, edits, deletes and new files exactly", () =>
     Effect.scoped(
       Effect.gen(function* () {

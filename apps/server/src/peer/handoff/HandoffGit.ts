@@ -196,6 +196,18 @@ const make = Effect.gen(function* () {
     if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
+    const status = yield* out(input.cwd, [
+      "status",
+      "--porcelain=v2",
+      "--ignore-submodules=none",
+      "-z",
+    ]);
+    if (status.split("\0").some((entry) => /^[12] \S{2} S.(?:M.|.U) /u.test(entry))) {
+      return yield* new HandoffGitStepError({
+        step: "pack",
+        detail: "Commit or stash the uncommitted changes in a Git submodule before moving.",
+      });
+    }
     const tip = yield* out(input.cwd, ["rev-parse", "HEAD"]);
     const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
       allowNonZeroExit: true,

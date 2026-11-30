@@ -925,7 +925,13 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         messages: [],
         worktreePath: alias,
       })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(Layer.merge(dependencies, imports)));
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+        ),
+      );
     expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
 
     yield* fileSystem.remove(worktree, { recursive: true });

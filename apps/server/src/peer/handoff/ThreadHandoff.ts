@@ -5,6 +5,7 @@ import {
   linkOriginIsFenced,
   type OrchestratorMcpFailure,
   ThreadHandoffError,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
@@ -250,31 +251,42 @@ const make = Effect.gen(function* () {
 
   /** The conversation as the thread there will see it. */
   const conversation = (threadId: ThreadId) =>
-    threads.getThreadRecords(threadId, ["messages"], { messageRoles: ["user", "assistant"] }).pipe(
-      Effect.map((records) =>
-        records.messages
-          .filter(
-            (message) =>
-              !message.streaming &&
-              message.notification === undefined &&
-              message.delegatedCompletion === undefined &&
-              message.text.trim() !== "",
-          )
-          .slice(-2_000)
-          .map((message): OrchestratorMcpImportedMessage => ({
-            role: message.role === "user" ? "user" : "assistant",
-            text: message.text.slice(0, 200_000),
-            createdAt: DateTime.formatIso(message.createdAt),
-          })),
-      ),
-      Effect.mapError(
-        () =>
-          new ThreadHandoffError({
-            reason: "failed",
-            message: "The conversation could not be read.",
-          }),
-      ),
-    );
+    threads
+      .getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user", "assistant"],
+        recentMessageLimit: 2_000,
+      })
+      .pipe(
+        Effect.map((records) => {
+          const messages: Array<OrchestratorMcpImportedMessage> = [];
+          let bytes = 0;
+          for (const message of records.messages.toReversed()) {
+            if (
+              message.streaming ||
+              message.notification !== undefined ||
+              message.delegatedCompletion !== undefined ||
+              message.text.trim() === ""
+            )
+              continue;
+            const imported = {
+              role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+              text: message.text.slice(0, 200_000),
+              createdAt: DateTime.formatIso(message.createdAt),
+            };
+            bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+            if (bytes > 4 * 1024 * 1024) break;
+            messages.push(imported);
+          }
+          return messages.reverse();
+        }),
+        Effect.mapError(
+          () =>
+            new ThreadHandoffError({
+              reason: "failed",
+              message: "The conversation could not be read.",
+            }),
+        ),
+      );
 
   /** Uploads the bundle there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
@@ -337,18 +349,17 @@ const make = Effect.gen(function* () {
   });
 
   /** The move itself, from `departing`: package, send, import, then mark departed. */
-  const departOnce = Effect.fn("ThreadHandoff.depart")(function* (threadId: ThreadId) {
-    const records = yield* threads
-      .getThreadRecords(threadId, [])
-      .pipe(
-        Effect.mapError(
-          () =>
-            new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-        ),
-      );
-    const thread = records.thread;
-    const handoff = thread.handoff;
-    if (handoff?.state !== "departing") return handoff;
+  const recovering = new Map<ThreadId, string>();
+  const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
+    thread: OrchestrationV2AppThread,
+    handoff: Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>,
+  ) {
+    const threadId = thread.id;
+    const stopRecovering = () => {
+      if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
+    };
+    let uncertain = handoff.confirmingImport === true;
+    if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
       const projectId = yield* remoteProject(
@@ -385,8 +396,11 @@ const make = Effect.gen(function* () {
             );
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
-      const importThere = forwarding
-        .call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, {
+      const importThere = forwarding.call(
+        scope,
+        ProjectToolkit.tools.t3_thread_import,
+        handoff.environmentId,
+        {
           source: {
             environmentId: hereId,
             threadId,
@@ -398,7 +412,11 @@ const make = Effect.gen(function* () {
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
           messages: yield* conversation(threadId),
-          continuationPrompt: handoff.continuationPrompt ?? DEFAULT_CONTINUATION,
+          continuationPrompt:
+            handoff.continuationPrompt ??
+            (packed === undefined
+              ? "This thread was moved here with its conversation. Continue where it left off."
+              : DEFAULT_CONTINUATION),
           ...(packed === undefined || attachmentId === undefined
             ? {}
             : {
@@ -409,15 +427,28 @@ const make = Effect.gen(function* () {
                   snapshot: packed.snapshot,
                 },
               }),
-        })
-        .pipe(Effect.mapError(fromRemote));
-      // An answer lost on the way back may hide a thread already made there. Asking again with
-      // the same handoff returns that thread; a real refusal is reported as it first came.
-      return yield* importThere.pipe(
-        Effect.catch((first) => importThere.pipe(Effect.mapError(() => first))),
+        },
       );
+      // Persist the fence before sending an import whose reply may be lost.
+      if (handoff.confirmingImport !== true) {
+        yield* setHandoff(
+          threadId,
+          "departing",
+          { ...handoff, confirmingImport: true },
+          "confirming-import",
+        ).pipe(
+          Effect.tap(() => Effect.sync(() => recovering.set(threadId, handoff.handoffId))),
+          Effect.uninterruptible,
+        );
+      }
+      const reply = yield* Effect.result(importThere);
+      if (reply._tag === "Success") return reply.success;
+      if (reply.failure.code !== "orchestration_error") return yield* fromRemote(reply.failure);
+      uncertain = true;
+      return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {
+      if (uncertain) return yield* result.failure;
       yield* setHandoff(
         threadId,
         "departing",
@@ -429,7 +460,8 @@ const make = Effect.gen(function* () {
           lastError: result.failure.message,
         },
         "failed",
-      ).pipe(Effect.ignore);
+      );
+      stopRecovering();
       return yield* result.failure;
     }
     const departed: OrchestrationV2ThreadHandoff = {
@@ -440,19 +472,33 @@ const make = Effect.gen(function* () {
       threadId: result.success.threadId,
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
+    stopRecovering();
     return departed;
   });
 
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
-  const departing = new Set<ThreadId>();
-  const depart = (threadId: ThreadId) =>
-    Effect.suspend(() => {
-      if (departing.has(threadId)) return Effect.undefined;
-      departing.add(threadId);
-      return departOnce(threadId).pipe(
-        Effect.ensuring(Effect.sync(() => departing.delete(threadId))),
+  const departing = new Set<string>();
+  const depart = Effect.fn("ThreadHandoff.departCurrent")(function* (threadId: ThreadId) {
+    const { thread } = yield* threads
+      .getThreadRecords(threadId, [])
+      .pipe(
+        Effect.mapError(
+          () =>
+            new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
+        ),
       );
-    });
+    const handoff = thread.handoff;
+    if (handoff?.state !== "departing") {
+      recovering.delete(threadId);
+      return handoff;
+    }
+    const { handoffId } = handoff;
+    if (departing.has(handoffId)) return undefined;
+    departing.add(handoffId);
+    return yield* departOnce(thread, handoff).pipe(
+      Effect.ensuring(Effect.sync(() => departing.delete(handoffId))),
+    );
+  });
 
   /** Background subagents outlive their turn and still change the checkout a move would pack. */
   const subagentsStillWork = (threadId: ThreadId) =>
@@ -903,7 +949,13 @@ const make = Effect.gen(function* () {
                 stored.event.payload.status,
               ),
           ),
-          Stream.runForEach((stored) => settle(stored.event.threadId)),
+          Stream.map((stored) => stored.event.threadId),
+          Stream.merge(
+            Stream.tick("30 seconds").pipe(
+              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+            ),
+          ),
+          Stream.runForEach(settle),
         );
       }).pipe(Effect.ignoreCause({ log: true })),
     );
