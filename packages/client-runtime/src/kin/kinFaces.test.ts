@@ -290,13 +290,26 @@ describe("kinEndedTurns", () => {
 
 describe("kinFaceBeat", () => {
   it("beats every few seconds awake and rarely once the chat has gone quiet", () => {
-    const awake = Array.from({ length: 8 }, (_, index) => kinFaceBeat(index, 0));
+    const awake = Array.from({ length: 8 }, (_, index) => kinFaceBeat(index, 0, "web"));
     expect(new Set(awake.map((one) => one.beat))).toEqual(new Set(["blink", "tilt", "breath"]));
     expect(Math.max(...awake.map((one) => one.waitMs))).toBeLessThan(10_000);
     const dozing = Array.from({ length: 3 }, (_, index) =>
-      kinFaceBeat(index, KIN_FACE_DOZE_AFTER_MS),
+      kinFaceBeat(index, KIN_FACE_DOZE_AFTER_MS, "web"),
     );
     expect(Math.min(...dozing.map((one) => one.waitMs))).toBeGreaterThanOrEqual(14_000);
+  });
+
+  it("keeps the phone's costly beats rare: blinks at the web's rhythm, a tilt or breath now and then", () => {
+    const web = Array.from({ length: 24 }, (_, index) => kinFaceBeat(index, 0, "web"));
+    const phone = Array.from({ length: 24 }, (_, index) => kinFaceBeat(index, 0, "phone"));
+    const costly = (one: { beat: string }) => one.beat !== "blink";
+    expect(phone.map((one) => one.waitMs)).toEqual(web.map((one) => one.waitMs));
+    expect(phone.filter(costly).length).toBeLessThan(web.filter(costly).length / 2);
+    expect(phone.filter(costly).length).toBeGreaterThan(0);
+    expect(phone.some((one, i) => i > 0 && costly(one) && costly(phone[i - 1]!))).toBe(false);
+    expect(new Set(phone.filter(costly).map((one) => one.beat))).toEqual(
+      new Set(["tilt", "breath"]),
+    );
   });
 });
 

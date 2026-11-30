@@ -85,7 +85,7 @@ function LiveFace(props: {
   const beats = useRef<ReturnType<typeof createKinFaceBeats> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the face's beat timer for as long as it is mounted
   useEffect(() => {
-    const own = createKinFaceBeats((beat) => playBeat(beat, body.current) ?? null);
+    const own = createKinFaceBeats("web", (beat) => playBeat(beat, body.current) ?? null);
     beats.current = own;
     return () => {
       own.dispose();

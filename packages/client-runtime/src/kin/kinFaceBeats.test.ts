@@ -13,7 +13,7 @@ describe("createKinFaceBeats", () => {
   it("plays beats only while the face can move, and schedules nothing while it can't", () => {
     vi.useFakeTimers({ now: START });
     const played: Array<string> = [];
-    const beats = createKinFaceBeats((beat) => {
+    const beats = createKinFaceBeats("web", (beat) => {
       played.push(beat);
       return { cancel: () => {} };
     });
@@ -42,7 +42,7 @@ describe("createKinFaceBeats", () => {
   it("cancels a beat already playing the moment the face stops moving", () => {
     vi.useFakeTimers({ now: START });
     const cancelled: Array<string> = [];
-    const beats = createKinFaceBeats((beat) => ({ cancel: () => cancelled.push(beat) }));
+    const beats = createKinFaceBeats("web", (beat) => ({ cancel: () => cancelled.push(beat) }));
     beats.update({ moving: true, quietSince: START });
     vi.advanceTimersByTime(4_200);
     expect(cancelled).toEqual([]);

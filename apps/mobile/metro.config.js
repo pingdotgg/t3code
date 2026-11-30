@@ -38,8 +38,6 @@ config.resolver = {
   },
 };
 
-require("./kin-metro.js").withKinMetro(config);
-
 async function writeFileIfChanged(filePath, contents) {
   try {
     if ((await fs.promises.readFile(filePath, "utf8")) === contents) return;
