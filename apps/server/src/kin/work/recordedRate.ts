@@ -4,6 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { aboutTotal, dayIn } from "./money.ts";
 import { countedPayment, keyWithheld, ownerZone } from "./recordRows.ts";
+import { effectiveRate } from "./referenceRates.ts";
 
 export type RecordedRate = {
   readonly receivedCurrency: string;
@@ -49,6 +50,10 @@ export const recordedRate = Effect.fn("KinRecordedRate.read")(function* (
       } satisfies RecordedRate);
 });
 
+/**
+ * Totals in `home` at the newest settled rate for each currency, else the day's reference rate. A
+ * rate a person typed is no evidence here: it still wins over the reference, so neither is used.
+ */
 export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
   orgId: KinOrgId,
   totals: ReadonlyArray<KinMoney>,
@@ -59,16 +64,22 @@ export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
   const currencies = new Set(totals.map((money) => money.currency));
   if (currencies.size < 2) return undefined;
   const rates = [];
+  let day: string | undefined;
   for (const currency of currencies) {
     if (currency === home) continue;
     const found = yield* read(orgId, currency, home, asOf);
     if (
-      found === undefined ||
-      found.invoiceCurrency !== currency ||
-      found.receivedCurrency !== home
-    )
-      return undefined;
-    rates.push({ currency, rate: found.rate, asOf: found.day });
+      found !== undefined &&
+      found.invoiceCurrency === currency &&
+      found.receivedCurrency === home
+    ) {
+      rates.push({ currency, rate: found.rate, asOf: found.day });
+      continue;
+    }
+    day ??= dayIn(asOf, yield* ownerZone(orgId));
+    const reference = yield* effectiveRate(orgId, currency, home, day);
+    if (reference?.basis !== "reference") return undefined;
+    rates.push({ currency, rate: reference.rate, asOf: reference.asOf });
   }
   const estimate = aboutTotal(totals, home, rates);
   if (estimate === undefined || estimate.missing.length > 0) return undefined;

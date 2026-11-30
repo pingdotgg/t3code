@@ -14,7 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { companyMoney, homeCurrency, readProfile } from "./companyProfile.ts";
+import { companyMoney, homeCurrency } from "./companyProfile.ts";
 import {
   aboutTotal,
   addUp,
@@ -44,6 +44,7 @@ import {
   toRecord,
 } from "./recordRows.ts";
 import { LISTS, parseFields, TEAM_LIST_RESERVED } from "./lists.ts";
+import { effectiveRates, type EffectiveRate } from "./referenceRates.ts";
 import { companyCashOut, partnerRepaidDay, repaidDay } from "./reimbursement.ts";
 import { findBankList } from "./statements/bankList.ts";
 import {
@@ -403,10 +404,6 @@ export const moneySummary = Effect.fn("KinMoneyViews.summary")(function* (
   const seen = seenBy(sql, viewer);
   const zone = yield* ownerZone(orgId);
   const { homeCurrency: home, financialYearStartMonth } = yield* companyMoney(orgId);
-  const rates = yield* readProfile(orgId).pipe(
-    Effect.map((profile) => profile.rates),
-    Effect.orElseSucceed(() => []),
-  );
   const today = dayIn(now, zone);
   const thisMonth = monthOf(today);
   const lastMonth = shiftMonth(thisMonth, -1);
@@ -616,7 +613,30 @@ export const moneySummary = Effect.fn("KinMoneyViews.summary")(function* (
   const through = endOfDay(sixth, zone);
   const todayStart = startOfDay(today, zone);
   const soon = bills.filter((one) => one.dueAt !== null && one.dueAt <= through);
-  const about = (totals: Parameters<typeof aboutTotal>[0]) => aboutTotal(totals, home, rates);
+  // Estimates of now at today's rates; last month's at its last day's, as fetched while it ran.
+  const ratesFor = (
+    totals: ReadonlyArray<ReadonlyArray<{ readonly currency: string }>>,
+    day: string,
+    monthEnded?: number,
+  ) =>
+    effectiveRates(
+      orgId,
+      home,
+      totals.flat().map((one) => one.currency),
+      day,
+      monthEnded,
+    ).pipe(Effect.orElseSucceed(() => ({ rates: [], held: false })));
+  const current = yield* ratesFor(
+    [owedTotal, overdueTotal, received.thisMonth, thisMonthSpent],
+    today,
+  );
+  const ended = yield* ratesFor(
+    [received.lastMonth, lastMonthSpent],
+    DateTime.formatIsoDate(DateTime.subtract(DateTime.makeUnsafe(`${thisMonth}-01`), { days: 1 })),
+    monthStart(thisMonth, zone),
+  );
+  const about = (totals: Parameters<typeof aboutTotal>[0], table: typeof current) =>
+    aboutWith(totals, home, table);
   return {
     asOf: iso(now),
     timeZone: zone,
@@ -683,15 +703,41 @@ export const moneySummary = Effect.fn("KinMoneyViews.summary")(function* (
     })),
     // Always present, so a live change that drops an estimate replaces the held one.
     about: {
-      owed: about(owedTotal),
-      overdue: about(overdueTotal),
-      receivedThisMonth: about(received.thisMonth),
-      receivedLastMonth: about(received.lastMonth),
-      spentThisMonth: about(thisMonthSpent),
-      spentLastMonth: about(lastMonthSpent),
+      owed: about(owedTotal, current),
+      overdue: about(overdueTotal, current),
+      receivedThisMonth: about(received.thisMonth, current),
+      receivedLastMonth: about(received.lastMonth, ended),
+      spentThisMonth: about(thisMonthSpent, current),
+      spentLastMonth: about(lastMonthSpent, ended),
     },
   } satisfies KinMoneySummary;
 });
+
+/**
+ * An estimate at the effective rates. Once the host holds reference rates it could have used, it
+ * says whose rates it used and the oldest reference day; before that it reads as it always did.
+ */
+const aboutWith = (
+  totals: Parameters<typeof aboutTotal>[0],
+  home: string,
+  table: { readonly rates: ReadonlyArray<EffectiveRate>; readonly held: boolean },
+): KinMoneyAbout | undefined => {
+  const about = aboutTotal(totals, home, table.rates);
+  if (about === undefined || !table.held) return about;
+  const counted = new Set(
+    totals.map((one) => (one.charged?.currency === home ? home : one.currency)),
+  );
+  const used = table.rates.filter((one) => counted.has(one.currency));
+  const kinds = new Set(used.map((one) => one.basis));
+  const [basis] = kinds;
+  if (basis === undefined) return about;
+  const [asOf] = used.flatMap((one) => (one.basis === "reference" ? [one.asOf] : [])).toSorted();
+  return {
+    ...about,
+    basis: kinds.size > 1 ? "mixed" : basis,
+    ...(asOf === undefined ? {} : { asOf }),
+  };
+};
 
 const shown = (totals: ReadonlyArray<KinMoney>) =>
   totals.length === 0 ? "none" : totals.map(formatMoney).join(" + ");

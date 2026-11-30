@@ -1,10 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { KinOrgId } from "@t3tools/contracts";
+import { KinCompanyProfile, KinOrgId, KinPersonId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -12,18 +13,32 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import { KinIdentity } from "../chat/KinIdentity.ts";
+import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import * as EgressGuard from "../connections/EgressGuard.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
-import { readProfile } from "./companyProfile.ts";
+import { readProfile, setProfile } from "./companyProfile.ts";
+import { moneySummary } from "./moneyViews.ts";
+import * as OwnerMoney from "./ownerMoney.ts";
+import { aboutInHome } from "./recordedRate.ts";
 import * as ReferenceRates from "./referenceRates.ts";
+import { KIN_OWNER_LEVEL } from "./teamView.ts";
 
 // Invented companies, people, amounts and rates only; no request leaves this test.
 const orgId = KinOrgId.make("org");
 const otherOrg = KinOrgId.make("other");
-const layer = KinPersistence.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const owner = { _tag: "person" as const, orgId, personId: KinPersonId.make("owner") };
+const layer = Layer.mergeAll(
+  KinPersistence.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)),
+  Layer.mock(KinIdentity)({ owner, isAgentThread: () => false, isLeadThread: () => false }),
+  // Saving a profile wakes agents only once a new company's country is chosen; none waits here.
+  Layer.mock(KinEventQueue)({}),
+);
+const member = { _tag: "person" as const, orgId, personId: KinPersonId.make("member") };
 const ADDRESS = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
+/** A Thursday morning, the same day in India and UTC; that day's file is out after 15:00 UTC. */
+const NOW = Date.parse("2026-11-26T09:00:00.000Z");
 const YESTERDAY = "2026-11-25";
-/** A Thursday afternoon, after that day's file is out at 15:00 UTC. */
 const AFTER_PUBLICATION = Date.parse("2026-11-26T15:30:00.000Z");
 
 const ratesFile = (day: string, pairs: ReadonlyArray<readonly [string, string]>) =>
@@ -100,6 +115,15 @@ const seed = Effect.gen(function* () {
   yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in, created_at)
     VALUES (${orgId}, 'invoices', 'Invoices', 'INV', 1, 0)`;
 });
+const invoice = (key: string, minor: number, currency: string, state = "waiting") =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title, state,
+        owner_kind, owner_id, amount_minor, currency, confirmed, created_by_kind, created_by_id,
+        origin_key, created_at, updated_at)
+      VALUES (${orgId}, ${`r-${key}`}, 'invoices', ${key}, ${`Invented ${key}`}, ${state},
+        'person', 'owner', ${minor}, ${currency}, 1, 'person', 'owner', ${key}, 0, 0)`;
+  });
 /** Rows as a fetch stores them: one per currency, the base at one. */
 const stored = (day: string, fetchedAt: number, pairs: ReadonlyArray<readonly [string, string]>) =>
   Effect.gen(function* () {
@@ -131,8 +155,116 @@ const status = Effect.gen(function* () {
     FROM kin_reference_rate_status WHERE source = 'ECB'`;
   return row;
 });
+const byOwner = { _tag: "person", personId: "owner" } as const;
 
 describe("reference rates", () => {
+  it.effect("an about total uses the reference rate when no rate is typed", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* invoice("INV-1", 1_000_00, "INR");
+      yield* invoice("INV-2", 100_00, "EUR");
+      yield* stored(YESTERDAY, FETCHED_YESTERDAY, YESTERDAYS);
+      const summary = yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL);
+      // ₹1,000 and €100 at ₹90.50.
+      assert.deepStrictEqual(summary.about?.owed, {
+        home: "INR",
+        total: { minor: 10_050_00, currency: "INR" },
+        missing: [],
+        basis: "reference",
+        asOf: YESTERDAY,
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a typed rate wins over the reference and says so", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* invoice("INV-1", 1_000_00, "INR");
+      yield* invoice("INV-2", 100_00, "EUR");
+      yield* invoice("INV-3", 100_00, "USD");
+      yield* stored(YESTERDAY, FETCHED_YESTERDAY, YESTERDAYS);
+      const euros = { currency: "EUR", rate: "80", asOf: "2026-11-20" };
+      yield* setProfile(orgId, byOwner, { rates: [euros] }, undefined);
+      // ₹1,000, €100 at the typed ₹80 and $100 at the reference ₹86.190476.
+      assert.deepStrictEqual((yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL)).about?.owed, {
+        home: "INR",
+        total: { minor: 17_619_00, currency: "INR" },
+        missing: [],
+        basis: "mixed",
+        asOf: YESTERDAY,
+      });
+      const dollars = { currency: "USD", rate: "85", asOf: "2026-11-20" };
+      yield* setProfile(orgId, byOwner, { rates: [euros, dollars] }, undefined);
+      assert.deepStrictEqual((yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL)).about?.owed, {
+        home: "INR",
+        total: { minor: 17_500_00, currency: "INR" },
+        missing: [],
+        basis: "mine",
+      });
+      // A budget's or a goal's estimate takes a settled or a published rate, never a typed one.
+      const totals = [
+        { minor: 1_000_00, currency: "INR" },
+        { minor: 100_00, currency: "GBP" },
+      ];
+      assert.isUndefined(yield* aboutInHome(orgId, totals, "INR", NOW));
+      yield* stored(YESTERDAY, FETCHED_YESTERDAY, [["GBP", "0.8000"]]);
+      assert.deepStrictEqual(yield* aboutInHome(orgId, totals, "INR", NOW), {
+        total: { minor: 12_313_00, currency: "INR" },
+        rateDays: [YESTERDAY],
+      });
+      assert.isUndefined(
+        yield* aboutInHome(orgId, [...totals, { minor: 100_00, currency: "EUR" }], "INR", NOW),
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a later fetch changes no closed month and no payment", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      yield* invoice("INV-1", 1_000_00, "INR", "done");
+      yield* invoice("INV-2", 100_00, "EUR", "done");
+      yield* sql`INSERT INTO kin_record_payments (org_id, payment_id, record_id, amount_minor,
+          currency, paid_on, origin_key, created_at, created_by_kind, created_by_id,
+          received_minor, received_currency, rate)
+        VALUES (${orgId}, 'p1', 'r-INV-1', 100000, 'INR', '2026-10-20', 'pay-1', 0, 'person',
+            'owner', NULL, NULL, NULL),
+          (${orgId}, 'p2', 'r-INV-2', 10000, 'EUR', '2026-10-28', 'pay-2', 0, 'person', 'owner',
+            880000, 'INR', '88.000000')`;
+      yield* stored("2026-10-30", Date.parse("2026-10-30T15:10:00.000Z"), [["INR", "89.0000"]]);
+      const payments = sql`SELECT payment_id, amount_minor, currency, received_minor,
+        received_currency, rate FROM kin_record_payments ORDER BY payment_id`;
+      const paidBefore = yield* payments;
+      const before = (yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL)).about?.receivedLastMonth;
+      assert.deepStrictEqual(before, {
+        home: "INR",
+        total: { minor: 9_900_00, currency: "INR" },
+        missing: [],
+        basis: "reference",
+        asOf: "2026-10-30",
+      });
+      // October's last day, but fetched only in November: too late for October.
+      yield* stored("2026-10-31", Date.parse("2026-11-02T15:10:00.000Z"), [["INR", "95.0000"]]);
+      yield* TestClock.setTime(AFTER_PUBLICATION);
+      const server = fakeServer(() => new Response(TODAYS));
+      yield* withTimer(server, (logged) => logged(STORED));
+      assert.strictEqual(server.requests.length, 1);
+      const after = (yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL)).about?.receivedLastMonth;
+      assert.strictEqual(JSON.stringify(after), JSON.stringify(before));
+      assert.deepStrictEqual(yield* payments, paidBefore);
+      // The fetch added its own day and changed none stored before it.
+      assert.deepStrictEqual(
+        yield* sql`SELECT day, per_eur FROM kin_reference_rates WHERE currency = 'INR'
+          ORDER BY day`,
+        [
+          { day: "2026-10-30", per_eur: "89.0000" },
+          { day: "2026-10-31", per_eur: "95.0000" },
+          { day: "2026-11-26", per_eur: "91.2000" },
+        ],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("a failed fetch keeps the last good rate with its day", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -236,6 +368,54 @@ describe("reference rates", () => {
       yield* withTimer(server, () => TestClock.adjust("2 days"), false);
       assert.strictEqual(server.requests.length, 0);
       assert.isUndefined(yield* status);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("turning rates off is an owner-level change and stops their use", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* company(otherOrg);
+      yield* invoice("INV-1", 1_000_00, "INR");
+      yield* invoice("INV-2", 100_00, "EUR");
+      yield* stored(YESTERDAY, FETCHED_YESTERDAY, YESTERDAYS);
+      const on = yield* readProfile(orgId);
+      assert.strictEqual(on.autoRates, true);
+      // On is the default: the wire and the stored profile carry only an owner's off.
+      const encode = Schema.encodeEffect(KinCompanyProfile);
+      assert.notProperty(yield* encode(on), "autoRates");
+      const refused = yield* Effect.flip(
+        OwnerMoney.setCompanyProfile([member], { orgId, rev: 0, autoRates: false }),
+      );
+      assert.strictEqual(refused.reason, "not_allowed");
+      const off = yield* OwnerMoney.setCompanyProfile([owner], { orgId, rev: 0, autoRates: false });
+      assert.strictEqual(off.autoRates, false);
+      assert.propertyVal(yield* encode(off), "autoRates", false);
+      assert.notProperty(off, "referenceRates");
+      assert.notProperty(off, "rateFetch");
+      // As before reference rates: the euros have no rate, so they are left out and named.
+      assert.deepStrictEqual((yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL)).about?.owed, {
+        home: "INR",
+        total: { minor: 1_000_00, currency: "INR" },
+        missing: ["EUR"],
+      });
+      assert.isUndefined(yield* ReferenceRates.effectiveRate(orgId, "EUR", "INR", "2026-11-26"));
+      // The other company still has them on, so the host still fetches.
+      yield* TestClock.setTime(AFTER_PUBLICATION);
+      const server = fakeServer(() => new Response(TODAYS));
+      yield* withTimer(server, (logged) => logged(STORED));
+      assert.strictEqual(server.requests.length, 1);
+      yield* setProfile(otherOrg, byOwner, { autoRates: false }, undefined);
+      // With every company off, no run asks, however long it waits.
+      yield* TestClock.adjust("1 day");
+      const quiet = fakeServer(() => new Response(TODAYS));
+      yield* withTimer(quiet, () => TestClock.adjust("2 days"));
+      assert.strictEqual(quiet.requests.length, 0);
+      // Back on, the estimate uses the reference again.
+      yield* OwnerMoney.setCompanyProfile([owner], { orgId, rev: off.rev, autoRates: true });
+      assert.strictEqual(
+        (yield* moneySummary(orgId, NOW, KIN_OWNER_LEVEL)).about?.owed?.basis,
+        "reference",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
