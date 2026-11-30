@@ -43,6 +43,7 @@ import { indexStoredSteps } from "./work/searchIndex.ts";
 import { seedPlaybooks } from "./work/playbookSeeds.ts";
 import { seedCharacters, splitCharacters } from "./lead/characters.ts";
 import { closeSubject } from "./open/closeSubject.ts";
+import { closeSavedFacts } from "./work/unconfirmedFacts.ts";
 
 import { KinServer, type Services } from "./KinServer.ts";
 export { KinServer } from "./KinServer.ts";
@@ -90,9 +91,11 @@ const enabled = Layer.effect(
     const services = yield* Effect.context<Services | KinSessionContext | KinCacheSessions>();
     yield* requireRefreshObserver(services);
     const chat = yield* KinChatService;
-    yield* (yield* KinRecords.KinRecords).attachClosing((subject) =>
-      closeSubject(subject, chat).pipe(Effect.provide(services)),
-    );
+    yield* (yield* KinRecords.KinRecords).attachClosing({
+      subject: (subject) => closeSubject(subject, chat).pipe(Effect.provide(services)),
+      savedFacts: (orgId, recordId, fields) =>
+        closeSavedFacts(orgId, recordId, fields).pipe(Effect.provide(services)),
+    });
     const { owner } = yield* KinIdentity;
     yield* HostPolicy.check();
     yield* checkPublicUrl();

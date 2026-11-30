@@ -34,7 +34,7 @@ import { companyMoney, textLocale } from "./companyProfile.ts";
 import { KinRecords } from "./KinRecords.ts";
 import type { Lead } from "./leadWork.ts";
 import { fieldText, parseFields } from "./lists.ts";
-import { ownerZone, type RecordRow } from "./recordRows.ts";
+import { ownerZone, type FieldChange, type RecordRow } from "./recordRows.ts";
 import { regionOf } from "./region.ts";
 import { orgOwner } from "./toolNames.ts";
 
@@ -373,17 +373,22 @@ const reviseBatch = Effect.fn("KinUnconfirmed.reviseBatch")(function* (
   changeId: string,
   remaining: ReadonlyArray<Proposal>,
   label: (field: PrintedField) => string,
+  settled?: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const chat = Option.getOrThrow(yield* Effect.serviceOption(KinChatService));
   const [open] = yield* sql<{ revision: number }>`SELECT revision FROM kin_widgets
     WHERE org_id = ${orgId} AND widget_id = ${widgetId} AND closed_at IS NULL`;
   if (open === undefined) return;
+  const card = factsCard(yield* cardSubjects(orgId, remaining), label);
+  const room = DETAIL_MAX - card.detail.length - 2;
+  const detail =
+    settled === undefined || room < 1 ? card.detail : `${card.detail}\n\n${fitText(settled, room)}`;
   yield* chat.reviseChoice({
     orgId,
     widgetId: KinWidgetId.make(widgetId),
     expectedRevision: open.revision,
-    state: choiceCardState(factsCard(yield* cardSubjects(orgId, remaining), label)),
+    state: choiceCardState({ ...card, detail }),
     rebind: (widget) =>
       bindBatch(orgId, changeId, widget, remaining).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
@@ -665,6 +670,76 @@ const cardDetail = (
     ),
     "Invoices and quotes print it only after you tap Use it.",
   ].join("\n\n");
+
+const fitText = (text: string, room: number) =>
+  text.length <= room ? text : `${text.slice(0, room - 1).trimEnd()}…`;
+
+type FactSettlement = {
+  readonly field: PrintedField;
+  readonly value: string | null;
+  readonly reason: "already_saved" | "changed_by_hand";
+};
+
+const settlementText = (fact: FactSettlement, label: (field: PrintedField) => string) => {
+  const value = oneLine(shown(fact.value));
+  return fact.reason === "already_saved"
+    ? `Already saved: ${label(fact.field)} is ${value}.`
+    : `Changed by hand since: ${label(fact.field)} is now ${value}.`;
+};
+
+/** From the record write's transaction. A settled proposal is not a person's Not this. */
+export const closeSavedFacts = Effect.fn("KinUnconfirmed.closeSavedFacts")(function* (
+  orgId: KinOrgId,
+  recordId: string,
+  fields: ReadonlyArray<FieldChange>,
+) {
+  const written = new Set(fields.filter((one) => one.from !== one.to).map((one) => one.field));
+  if (!PRINTED.some((field) => written.has(field))) return;
+  const pending = (yield* pendingRows(orgId, recordId)).filter((row) => row.open === 1);
+  if (pending.length === 0) return;
+  const sql = yield* SqlClient.SqlClient;
+  const chat = yield* KinChatService;
+  const [record] = yield* sql<{ title: string; fieldsJson: string }>`SELECT
+      title, fields_json AS "fieldsJson" FROM kin_records
+    WHERE org_id = ${orgId} AND record_id = ${recordId}`;
+  if (record === undefined) return;
+  const label = yield* labeller(orgId);
+  const now = yield* Clock.currentTimeMillis;
+  for (const row of pending) {
+    if (row.widgetId === null) continue;
+    const settled = new Map<PrintedField, FactSettlement>();
+    for (const item of row.proposal.items) {
+      const value = holding(record, item.field);
+      if (same(value, item.value))
+        settled.set(item.field, { field: item.field, value, reason: "already_saved" });
+      else if (written.has(item.field))
+        settled.set(item.field, { field: item.field, value, reason: "changed_by_hand" });
+    }
+    if (settled.size === 0) continue;
+    const items = row.proposal.items.filter((one) => !settled.has(one.field));
+    const remaining = proposals(row.patch).flatMap((one) =>
+      one.recordId !== recordId ? [one] : items.length === 0 ? [] : [{ ...one, items }],
+    );
+    const text = [...settled.values()].map((one) => settlementText(one, label)).join(" ");
+    if (remaining.length > 0) {
+      yield* reviseBatch(orgId, row.widgetId, row.changeId, remaining, label, text);
+      continue;
+    }
+    const changed = [...settled.values()].some((one) => one.reason === "changed_by_hand");
+    yield* sql`UPDATE kin_profile_changes
+      SET ${sql.literal(changed ? "declined_at" : "applied_at")} = ${now}
+      WHERE org_id = ${orgId} AND change_id = ${row.changeId}`;
+    yield* chat.closeReplaced({
+      orgId,
+      widgetId: KinWidgetId.make(row.widgetId),
+      outcome: {
+        title: changed ? "Changed by hand" : "Already saved",
+        text: fitText(text, 600),
+        alone: true,
+      },
+    });
+  }
+});
 
 /** Each answer line opens with what is true of the record and ends with what to say. */
 const DONT = "never say it is added or on the record, or give it as";

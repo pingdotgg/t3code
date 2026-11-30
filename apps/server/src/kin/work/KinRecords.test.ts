@@ -1,6 +1,6 @@
 import { CodingAgentCall } from "./keyCall.ts";
 // Loaded first: the chat and trigger modules import each other.
-import { KinChatService } from "../chat/KinChatService.ts";
+import * as ChatService from "../chat/KinChatService.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ServerConfig } from "../../config.ts";
@@ -8,7 +8,10 @@ import {
   AuthSessionId,
   AuthStandardClientScopes,
   EnvironmentId,
+  KIN_CHOICE_CARD_ACTION,
   KIN_WORK_WS_METHODS,
+  KinChoiceCardState,
+  KinWidgetId,
   type KinAgentChange,
   KinAgentId,
   KinChat,
@@ -61,7 +64,7 @@ import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import * as KinLevels from "../lead/KinLevels.ts";
 import * as LeadAccess from "../lead/LeadAccess.ts";
 import * as Reach from "../lead/Reach.ts";
-import { KinLevelGate } from "../lead/LevelGate.ts";
+import * as LevelGate from "../lead/LevelGate.ts";
 import { followsOutside, QUOTE_LABELS, TEAMMATE_WORDS, workEventText } from "../lead/LeadPrompt.ts";
 import { quote } from "../lead/quote.ts";
 import { afterReadingFor } from "./recordRows.ts";
@@ -115,6 +118,7 @@ import { buildWorkSection } from "./workPrompt.ts";
 import { markQuotesSent } from "../connections/Sending.ts";
 import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
 import { indexStoredSteps } from "./searchIndex.ts";
+import { closeSavedFacts } from "./unconfirmedFacts.ts";
 import { withFixtureClock } from "../fixtureClock.testkit.ts";
 
 // Invented org, people and work only; nothing here reads a real database or memory.
@@ -155,7 +159,7 @@ const identity = Layer.mock(KinIdentity)({
     }),
 });
 // No chat to show a card in: a proposal stands on the owner's typed answer.
-const gate = Layer.mock(KinLevelGate)({
+const gate = Layer.mock(LevelGate.KinLevelGate)({
   ask: () => Effect.fail(new KinChatError({ reason: "unavailable", message: "No chat here." })),
 });
 const sqlite = makeMigratedSqliteLayer();
@@ -3569,6 +3573,123 @@ const ownerWrites = {
   via: "owner" as const,
   askedBy: ownerId,
 };
+it.effect("a fee saved by hand closes its Use-it card; a late tap changes nothing", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* turn();
+    const sql = yield* SqlClient.SqlClient;
+    const records = yield* KinRecords.KinRecords;
+    const chat = yield* ChatService.KinChatService;
+    const closeWith = yield* Effect.context<SqlClient.SqlClient | ChatService.KinChatService>();
+    yield* records.attachClosing({
+      subject: () => Effect.void,
+      savedFacts: (orgId, recordId, fields) =>
+        closeSavedFacts(orgId, recordId, fields).pipe(Effect.provide(closeWith)),
+    });
+    const repo = yield* ChatRepository.KinChatRepository;
+    yield* repo.registerAgentThread({
+      orgId,
+      agentId: lead,
+      threadId: scopeOf(lead).thread!.threadId,
+      startedAt: at,
+      endedAt: null,
+    });
+    const fee = "Net 30, 1.5% late fee";
+    const address = "Invented 9 Dock Lane";
+    const decode = Schema.decodeUnknownEffect(KinChoiceCardState);
+    for (const sample of [
+      {
+        label: "Juniper Cold Chain",
+        partial: false,
+        saved: fee,
+        outcome: `Already saved: Terms is ${fee}.`,
+      },
+      {
+        label: "Invented Dockside",
+        partial: false,
+        saved: "Net 45",
+        outcome: "Changed by hand since: Terms is now Net 45.",
+      },
+      {
+        label: "Invented Tidewater",
+        partial: true,
+        saved: "Net 60",
+        outcome: "Changed by hand since: Terms is now Net 60.",
+      },
+    ]) {
+      const { row: client } = yield* records.create(orgId, ownerWrites, {
+        list: "clients",
+        originKey: sample.label,
+        title: sample.label,
+        owner: { _tag: "person", personId: ownerId },
+      });
+      const proposed = yield* LeadWork.update(scopeOf(lead), {
+        key: client.key,
+        sourceEventId: "ask-event",
+        terms: fee,
+        ...(sample.partial ? { address } : {}),
+      });
+      assert.include(proposed.unconfirmed, `On the card Kin showed Owner: ${client.key}.`);
+      const [open, ...extra] = yield* sql<{ widgetId: string; revision: number }>`SELECT
+          widget_id AS "widgetId", revision FROM kin_widgets
+        WHERE org_id = ${orgId} AND type = 'choice' AND closed_at IS NULL`;
+      assert.lengthOf(extra, 0);
+      assert.isDefined(open);
+      const widgetId = KinWidgetId.make(open!.widgetId);
+      const before = (yield* records.get(orgId, client.key))!;
+      const save = OwnerClients.updateParty([owner], {
+        orgId,
+        key: client.key,
+        rev: before.rev,
+        terms: sample.saved,
+      });
+      if (sample.saved === fee) {
+        const failed = yield* sql
+          .withTransaction(save.pipe(Effect.andThen(Effect.fail("rollback"))))
+          .pipe(Effect.flip);
+        assert.strictEqual(failed, "rollback");
+        const unchanged = Option.getOrThrow(yield* repo.getWidget({ orgId, widgetId }));
+        assert.isNull(unchanged.closedAt);
+        assert.strictEqual(unchanged.revision, open!.revision);
+        assert.deepStrictEqual(yield* records.get(orgId, client.key), before);
+      }
+      yield* save;
+      const saved = (yield* records.get(orgId, client.key))!;
+      const updated = Option.getOrThrow(yield* repo.getWidget({ orgId, widgetId }));
+      const state = yield* decode(updated.state);
+      assert.strictEqual(updated.revision, open!.revision + 1);
+      if (sample.partial) {
+        assert.isNull(updated.closedAt);
+        assert.include(state.detail, `Billing address: ${address}`);
+        assert.include(state.detail, sample.outcome);
+        assert.notInclude(state.detail, `Terms: ${fee}`);
+      } else {
+        assert.isNotNull(updated.closedAt);
+        assert.strictEqual(state.outcome?.text, sample.outcome);
+      }
+      const refused = yield* chat
+        .act([owner], {
+          widgetId,
+          revision: open!.revision,
+          actionId: KIN_CHOICE_CARD_ACTION,
+          value: "option-1",
+          clientActionId: `late-${client.key}`,
+        })
+        .pipe(Effect.flip);
+      assert.include(refused, { reason: "widget_changed" });
+      assert.deepStrictEqual(yield* records.get(orgId, client.key), saved);
+    }
+  }).pipe(
+    Effect.provide(
+      LevelGate.layer.pipe(
+        Layer.provideMerge(ChatService.layer),
+        Layer.provideMerge(ChatHub.layer.pipe(Layer.provideMerge(ChatRepository.layer))),
+        Layer.provideMerge(layer),
+      ),
+    ),
+  ),
+);
+
 const keysOf = (page: { readonly records: ReadonlyArray<{ readonly key: string }> }) =>
   page.records.map((record) => record.key).toSorted();
 const ownerTask = (title: string, extra: Partial<KinRecords.CreateInput> = {}) =>
@@ -4859,7 +4980,7 @@ it.effect("a teammate's change stands only on what is still true when it commits
       Effect.flip(
         OwnerWork.assign([mate], { orgId, key, to: toLead }).pipe(
           Effect.provide(
-            Layer.mock(KinChatService)({
+            Layer.mock(ChatService.KinChatService)({
               createDirect: () =>
                 meanwhile.pipe(
                   Effect.provideContext(services),
