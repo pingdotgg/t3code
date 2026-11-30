@@ -764,40 +764,40 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (definition?.onEnd === undefined || ending.has(row.run_id)) return;
     const onEnd = definition.onEnd;
     ending.add(row.run_id);
-    // A step still running would race the cleanup: a machine deleted before it is made.
-    yield* link.inFlight.settled(row.run_id);
-    // The body may have run its own `onEnd` just as the run was cancelled: once is enough.
-    const steps = yield* store.steps(row.run_id);
-    if (
-      steps.some((step) => step.name === END_STEP && step.status === "completed") ||
-      !(yield* store.cancelStopReady(row.run_id))
-    ) {
-      ending.delete(row.run_id);
-      return;
-    }
-    yield* store.stepStarted(row.run_id, END_STEP, "step");
-    const payloadCodec = Schema.toCodecJson(definition.payload);
-    const decode = Schema.decodeEffect(payloadCodec);
-    yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
-      Effect.flatMap((input) =>
-        withoutRoutineSpans(
-          onEnd(input as never, {
-            id: row.run_id,
-            outcome: "cancelled",
-            reason: row.detail ?? undefined,
-          }),
+    yield* Effect.gen(function* () {
+      // A step still running would race the cleanup: a machine deleted before it is made.
+      yield* link.inFlight.settled(row.run_id);
+      // The body may have run its own `onEnd` just as the run was cancelled: once is enough.
+      const steps = yield* store.steps(row.run_id);
+      if (
+        steps.some((step) => step.name === END_STEP && step.status === "completed") ||
+        !(yield* store.cancelStopReady(row.run_id))
+      ) {
+        return;
+      }
+      yield* store.stepStarted(row.run_id, END_STEP, "step");
+      const payloadCodec = Schema.toCodecJson(definition.payload);
+      const decode = Schema.decodeEffect(payloadCodec);
+      yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
+        Effect.flatMap((input) =>
+          withoutRoutineSpans(
+            onEnd(input as never, {
+              id: row.run_id,
+              outcome: "cancelled",
+              reason: row.detail ?? undefined,
+            }),
+          ),
         ),
-      ),
-      Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
-      // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
-      Effect.provideService(SqlClient.SafeIntegers, false),
-      Effect.matchCauseEffect({
-        onSuccess: () => store.stepEnded(row.run_id, END_STEP, "completed", null),
-        onFailure: (cause) =>
-          store.stepEnded(row.run_id, END_STEP, "failed", text(Cause.squash(cause))),
-      }),
-      Effect.ensuring(Effect.sync(() => ending.delete(row.run_id))),
-    );
+        Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
+        // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
+        Effect.provideService(SqlClient.SafeIntegers, false),
+        Effect.matchCauseEffect({
+          onSuccess: () => store.stepEnded(row.run_id, END_STEP, "completed", null),
+          onFailure: (cause) =>
+            store.stepEnded(row.run_id, END_STEP, "failed", text(Cause.squash(cause))),
+        }),
+      );
+    }).pipe(Effect.ensuring(Effect.sync(() => ending.delete(row.run_id))));
   });
 
   const prune = Effect.fn("WorkflowEngine.prune")(function* (at: DateTime.Utc) {
