@@ -10,11 +10,13 @@ import {
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
+import { initializeI18n } from "../../i18n/initializeI18n";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
 import {
   useEnvironmentSpeechInput,
@@ -742,6 +744,33 @@ it("keeps punctuation in a saved dictionary term and its alias", async () => {
   expect(getClientSettings().speechCustomWords).toEqual([
     { term: "O'Reilly", aliases: ['"Oh Really"'] },
   ]);
+});
+
+it("names the personal dictionary field and its entries in the UI language", async () => {
+  const previous = getClientSettings();
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => __setClientSettingsForTests(previous));
+  // GTProvider leaves its locale in a cookie; this sets it back to English.
+  cleanup.defer(() => initializeI18n(() => {}));
+  __setClientSettingsForTests({
+    ...previous,
+    speechCustomWords: [{ term: "Kubernetes", aliases: [] }],
+  });
+  const translations = await getTranslationsSnapshot("de");
+  await using screen = await render(
+    <GTProvider locale="de" translations={translations}>
+      <SettingsScopeProvider search={{}} onChange={() => {}}>
+        <VoiceSettingsPanel />
+      </SettingsScopeProvider>
+    </GTProvider>,
+  );
+  const field = screen.getByPlaceholder("Wörter hinzufügen, durch Kommas getrennt").first();
+  await expect
+    .element(field)
+    .toHaveAttribute("aria-label", "Wörterbuch: Wort oder Phrase hinzufügen");
+  expect(field.element().closest("div:has(> ul)")?.querySelector("ul")?.ariaLabel).toBe(
+    "Wörterbuch: Einträge",
+  );
 });
 
 it("keeps a dictionary term and alias draft on the Enter that confirms an IME candidate", async () => {
