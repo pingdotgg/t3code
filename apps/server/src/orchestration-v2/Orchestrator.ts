@@ -7476,12 +7476,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
-  // The completed compaction items of the thread's latest started run, which command reads skip.
+  // The completed compaction items of a conversation's latest started run, which command reads skip.
   const latestRunCompactions = (
     threadId: ThreadId,
     projection: OrchestrationV2ThreadProjection,
+    providerThreadId: OrchestrationV2ProviderThread["id"] | undefined,
   ) => {
-    const run = latestIdleCompactionRun(projection.runs);
+    const run =
+      providerThreadId === undefined
+        ? null
+        : latestIdleCompactionRun(
+            projection.runs.filter((candidate) => candidate.providerThreadId === providerThreadId),
+          );
     return run === null
       ? Effect.succeed<ReadonlyArray<OrchestrationV2TurnItem>>([])
       : projectionStore
@@ -7676,6 +7682,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // restart's rerun of a compaction keeps its place ahead of the message queued behind it.
     const returnCompaction =
       command.idleCompaction === "onReturn" && command.restartContinuationOfRunId === undefined;
+    // The conversation the compaction dispatches to, whose cache and last compaction count.
+    const returnProviderThreadId = returnCompaction
+      ? conversationProviderThread(projection)?.id
+      : undefined;
     if (
       (command.idleCompaction === "beforeCacheExpires" || returnCompaction) &&
       (projection.runs.some(
@@ -7695,9 +7705,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             {
               ...projection,
               // The command projection reads no compaction items, so read the latest run's own.
-              turnItems: yield* latestRunCompactions(command.threadId, projection),
-              // Read the cache of the conversation the compaction dispatches to.
-              providerThreadId: conversationProviderThread(projection)?.id,
+              turnItems: yield* latestRunCompactions(
+                command.threadId,
+                projection,
+                returnProviderThreadId,
+              ),
+              providerThreadId: returnProviderThreadId,
             },
             DateTime.toEpochMillis(yield* DateTime.now),
           )))

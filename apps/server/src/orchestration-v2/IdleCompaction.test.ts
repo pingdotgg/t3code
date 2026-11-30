@@ -319,6 +319,57 @@ describe("returnCompactionIsMoot", () => {
     ).toBe(false);
     expect(returnCompactionIsMoot({ ...warm, providerThreadId: undefined }, NOW_MS)).toBe(false);
   });
+
+  it("drops a compaction after the conversation compacted, past a scheduled side run", () => {
+    const thread = records({ cacheExpiresInMs: -MINUTE_MS });
+    thread.messages = [{ ...thread.messages[0]!, text: "/compact" }];
+    thread.turnItems = [
+      {
+        id: TurnItemId.make("compaction-item"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("root-node"),
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: at(-MINUTE_MS),
+        completedAt: at(),
+        updatedAt: at(),
+        type: "compaction",
+        driver: ProviderDriverKind.make("claudeAgent"),
+      },
+    ];
+    thread.runs = [
+      ...thread.runs,
+      {
+        ...thread.runs[0]!,
+        id: RunId.make("scheduled-run"),
+        ordinal: 2,
+        userMessageId: MessageId.make("scheduled-message"),
+        providerThreadId: ProviderThreadId.make("scheduled-provider-thread"),
+        startedAt: at(-MINUTE_MS),
+      },
+    ];
+    expect(returnCompactionIsMoot({ ...thread, providerThreadId }, NOW_MS)).toBe(true);
+    // A later run that grew the conversation, then restarted on another provider, moved away.
+    thread.providerThreads = [{ ...thread.providerThreads[0]!, lastRunOrdinal: 2 }];
+    thread.runs = [
+      thread.runs[0]!,
+      {
+        ...thread.runs[0]!,
+        id: RunId.make("moved-run"),
+        ordinal: 2,
+        userMessageId: MessageId.make("moved-message"),
+        providerThreadId: ProviderThreadId.make("other-provider-thread"),
+        startedAt: at(-MINUTE_MS),
+      },
+    ];
+    expect(returnCompactionIsMoot({ ...thread, providerThreadId }, NOW_MS)).toBe(false);
+  });
 });
 
 describe("IdleCompactionService", () => {

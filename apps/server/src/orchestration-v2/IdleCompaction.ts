@@ -123,17 +123,21 @@ const COMPACT_COMMAND = /^\/compact(?:\s|$)/i;
 /**
  * Whether a compaction a client sent on return is no longer needed: its synced copy can miss a
  * compaction or a cache refresh. `providerThreadId` is the conversation the compaction continues,
- * not the active one after a fresh-session schedule run; `turnItems` needs the latest run's
- * completed compaction items.
+ * not the active one after a fresh-session schedule run; `turnItems` needs that conversation's
+ * latest run's completed compaction items.
  */
 export function returnCompactionIsMoot(
   {
     runs,
     messages,
+    providerThreads,
     providerTurns,
     turnItems,
     providerThreadId,
-  }: Pick<IdleCompactionRecords, "runs" | "messages" | "providerTurns" | "turnItems"> & {
+  }: Pick<
+    IdleCompactionRecords,
+    "runs" | "messages" | "providerThreads" | "providerTurns" | "turnItems"
+  > & {
     readonly providerThreadId:
       | IdleCompactionRecords["thread"]["activeProviderThreadId"]
       | undefined;
@@ -141,10 +145,19 @@ export function returnCompactionIsMoot(
   nowMs: number,
 ): boolean {
   if (providerThreadId === undefined || providerThreadId === null) return false;
-  const latestRun = latestIdleCompactionRun(runs);
+  // A scheduled fresh run's side conversation keeps its own runs, so read this conversation's latest.
+  const latestRun = latestIdleCompactionRun(
+    runs.filter((run) => run.providerThreadId === providerThreadId),
+  );
   const message = messages.find((candidate) => candidate.id === latestRun?.userMessageId);
+  // A run that a restart moved to another conversation still counts in this one's last run ordinal.
+  const lastOnConversation =
+    latestRun !== null &&
+    providerThreads.find((candidate) => candidate.id === providerThreadId)?.lastRunOrdinal ===
+      latestRun.ordinal;
   // Only a compaction that finished counts; a failed or stopped one left the context as it was.
   if (
+    lastOnConversation &&
     message !== undefined &&
     COMPACT_COMMAND.test(message.text.trim()) &&
     turnItems.some(
