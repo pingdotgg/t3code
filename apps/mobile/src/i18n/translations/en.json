@@ -4916,7 +4916,7 @@
   "c6339e4d34ec73c1": "Shows the full Pi status",
   "18c6460bce3132af": "Open agents, {agents}",
   "5e3c9bba8874ee07": "Opens this turn's subagents",
-  "033b171a794d21df": "{count, plural, other {Open queue, {count} messages}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Open queue, {count} message} other {Open queue, {count} messages}}",
   "8b860386e64fd37e": "Opens queued messages to send now, edit, or remove",
   "9d95dabc4cf982ea": "{count, plural, other {{count} queued}}",
   "9073907c0a93baa1": "Scroll to end",
