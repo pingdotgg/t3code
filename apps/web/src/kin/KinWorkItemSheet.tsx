@@ -64,6 +64,7 @@ import {
   kinWorkStatusOffer,
   kinWorkEditMoved,
   kinWorkTakeLabel,
+  kinWorkUndoInToast,
   type KinWorkAction,
   type KinWorkEdit,
   type KinWorkNotice,
@@ -170,7 +171,7 @@ import {
 import { KinListEntry } from "./KinWorkEntry";
 import { KinPeoplePickerMenu } from "./KinPeoplePicker";
 import { KinWorkAudienceRow } from "./KinWorkShareRow";
-import { KinWorkRow } from "./KinWorkTasks";
+import { KinTasksUndoToast, KinWorkRow } from "./KinWorkTasks";
 import { KinWorkSection as Section } from "./KinWorkParts";
 import { KinWorkStateIcon } from "./KinWorkStateIcon";
 import { KinAskRecord } from "./KinAskRecord";
@@ -391,6 +392,7 @@ export function KinWorkItemSheet(
           })
         }
         onUndo={() => void changes.undo(names, state.item)}
+        onDismiss={changes.dismiss}
         onStartEdit={() => changes.startEdit(state.item)}
         onEdit={changes.setEdit}
         onCancelEdit={changes.cancelEdit}
@@ -557,8 +559,14 @@ function KinWorkNoticeLine(props: {
   readonly notice: KinWorkNotice;
   readonly saving: boolean;
   readonly onUndo: () => void;
+  readonly onDismiss: () => void;
 }) {
   const { notice } = props;
+  // A change with a way back, such as Mark done or a new due date, offers it in the toast.
+  if (kinWorkUndoInToast(notice))
+    return (
+      <KinTasksUndoToast text={notice.text} onUndo={props.onUndo} onDismiss={props.onDismiss} />
+    );
   if (notice.kind !== "saved") {
     return (
       <Alert variant={notice.kind === "failed" ? "error" : "warning"}>
@@ -734,6 +742,7 @@ function KinWorkItem(
     readonly onAct: (action: KinWorkAction) => void;
     readonly onLeave: (action: KinWorkAction) => void;
     readonly onUndo: () => void;
+    readonly onDismiss: () => void;
     readonly onStartEdit: () => void;
     readonly onEdit: (patch: Partial<Pick<KinWorkEdit, "title" | "notes">>) => void;
     readonly onCancelEdit: () => void;
@@ -1052,7 +1061,12 @@ function KinWorkItem(
               )}
             </div>
             {props.notice === null ? null : (
-              <KinWorkNoticeLine notice={props.notice} saving={saving} onUndo={props.onUndo} />
+              <KinWorkNoticeLine
+                notice={props.notice}
+                saving={saving}
+                onUndo={props.onUndo}
+                onDismiss={props.onDismiss}
+              />
             )}
             <div className="flex justify-end gap-2">
               <Button
@@ -1205,7 +1219,12 @@ function KinWorkItem(
             )}
           </KinNextStepCard>
           {props.notice === null || edit !== null ? null : (
-            <KinWorkNoticeLine notice={props.notice} saving={saving} onUndo={props.onUndo} />
+            <KinWorkNoticeLine
+              notice={props.notice}
+              saving={saving}
+              onUndo={props.onUndo}
+              onDismiss={props.onDismiss}
+            />
           )}
         </div>
         {view.steps === null ? null : (

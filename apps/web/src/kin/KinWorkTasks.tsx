@@ -614,8 +614,8 @@ export function KinWorkTaskList(
   );
 }
 
-/** The way back from marking a task done or reopening it, for eight seconds, in the toast. */
-function KinTasksUndoToast(props: {
+/** The way back from marking a task done or re-dating it, for eight seconds, in the toast. */
+export function KinTasksUndoToast(props: {
   readonly text: string;
   readonly onUndo: () => void;
   readonly onDismiss: () => void;

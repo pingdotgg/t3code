@@ -50,7 +50,6 @@ import {
   type KinWorkRef,
 } from "@t3tools/client-runtime/kin/kinWork";
 import {
-  KIN_WORK_COPY,
   kinWorkApplied,
   kinWorkListNotice,
   kinWorkNoticeLine,
@@ -85,12 +84,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { KinTasksUndoToast } from "./components/KinTasksUndoToast";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ListSection } from "../../components/ui/ListSection";
 import { NavigationRow } from "../../components/ui/NavigationRow";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { Toast } from "../../components/ui/Toast";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
@@ -840,41 +839,6 @@ function KinTasksDoneRow(props: { readonly count: number; readonly onPress: () =
     </View>
   );
 }
-
-/** Marked done or reopened from a row: the way back, for eight seconds, over the dock. */
-function KinTasksUndoToast(props: {
-  readonly text: string;
-  readonly bottom: number;
-  readonly onUndo: (() => void) | null;
-  readonly onDismiss: () => void;
-}) {
-  const { onDismiss, onUndo } = props;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the Undo stays eight seconds, then the change only lives in the task's Activity
-  useEffect(() => {
-    const timer = setTimeout(onDismiss, UNDO_MS);
-    return () => clearTimeout(timer);
-  }, [onDismiss]);
-  return (
-    <View
-      collapsable={false}
-      className="absolute right-4 left-4 z-[100]"
-      style={{ bottom: props.bottom }}
-      pointerEvents="box-none"
-    >
-      <Toast
-        // Without an Undo beside it, a notice wraps so its whole sentence is read.
-        singleLine={onUndo !== null}
-        opaque
-        message={props.text}
-        {...(onUndo === null ? {} : { action: { label: KIN_WORK_COPY.undo, onPress: onUndo } })}
-        dismissMode="swipe"
-        onDismiss={onDismiss}
-      />
-    </View>
-  );
-}
-
-const UNDO_MS = 8_000;
 
 /** Stable, so the toast's eight seconds don't start again on every render. */
 const forgetLeft = () => appAtomRegistry.set(kinTaskLeftAtom, null);
