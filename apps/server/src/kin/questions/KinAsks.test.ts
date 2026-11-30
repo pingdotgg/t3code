@@ -790,7 +790,8 @@ it.effect(
       );
       assert.strictEqual(
         yield* turnText(widget.chatId),
-        `Raised from: Zoya's chat with Finance.\nMeera answered "Which shipment should we move?": Record payment.\nRecorded.`,
+        // Raised from Zoya's own chat: the line never names one person's private chat to another.
+        `Raised from: another chat.\nMeera answered "Which shipment should we move?": Record payment.\nRecorded.`,
       );
       assert.deepStrictEqual(yield* outcomeRows, [
         ...laneRows(result.askId, "moot"),

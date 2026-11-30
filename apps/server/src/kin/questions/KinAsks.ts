@@ -911,14 +911,10 @@ export const askTurnText = Effect.fn("KinAsks.turnText")(function* (input: {
     return `${row.askId}: the private ask is ${input.ending === "due" ? "still waiting" : input.ending}.`;
   let raisedFrom: string | undefined;
   if (row.askerChatId !== row.chatId) {
-    const [source] = yield* sql<{ title: string | null }>`SELECT title FROM kin_chats
-      WHERE org_id = ${row.orgId} AND chat_id = ${row.askerChatId}`;
-    const from = yield* personOfChat(row.orgId, row.askerChatId);
-    const name = from === undefined ? undefined : yield* personName(row.orgId, from);
-    const sourceName =
-      source?.title ??
-      (name === undefined ? "another chat" : `${name}'s chat with ${row.agentName}`);
-    raisedFrom = `Raised from: ${sourceName}.`;
+    // A group is named; someone's own chat never is, to another person's lane.
+    const [source] = yield* sql<{ title: string | null; kind: string }>`SELECT title, kind
+      FROM kin_chats WHERE org_id = ${row.orgId} AND chat_id = ${row.askerChatId}`;
+    raisedFrom = `Raised from: ${source?.kind === "direct" ? "another chat" : (source?.title ?? "another chat")}.`;
   }
   if (input.ending === "due")
     return [
