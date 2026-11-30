@@ -15,6 +15,7 @@ let entries = 1;
 let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
+let signature = true;
 let columns = 1;
 const MAX_RECORD_BYTES = 1024 * 1024;
 function reply(value: TextPreviewResult) {
@@ -51,7 +52,7 @@ async function read(start: number, end: number) {
     if (part.start >= end) break;
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: start > 0 }).decode(
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: start > 0 || !signature }).decode(
     await new Blob(parts).arrayBuffer(),
   );
 }
@@ -76,6 +77,7 @@ async function page(index: number) {
 }
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
+  signature = input.text === undefined;
   let response =
     input.sizeBytes === 0
       ? new Response(new Blob([]))
@@ -108,7 +110,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     if (delimiter === ",") {
       const parts: Uint8Array<ArrayBuffer>[] = [];
       const detector = createCsvPreviewDetector({ stripBom: false });
-      const decoder = new TextDecoder();
+      const decoder = new TextDecoder("utf-8", { ignoreBOM: !signature });
       let length = 0;
       let detected: "," | ";" | undefined;
       while (length <= 1024 * 1024 && detected === undefined) {
@@ -135,9 +137,10 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         const byte = value[i]!;
         const pos = size + i;
         if (
-          (pos === 0 && byte === 239) ||
-          (pos === 1 && byte === 187) ||
-          (pos === 2 && byte === 191)
+          signature &&
+          ((pos === 0 && byte === 239) ||
+            (pos === 1 && byte === 187) ||
+            (pos === 2 && byte === 191))
         )
           continue;
         if (byte === 0) throw new PreviewError({ code: "text-binary" });

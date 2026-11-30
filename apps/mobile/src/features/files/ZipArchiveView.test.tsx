@@ -139,6 +139,11 @@ vi.mock("../../lib/copyTextWithHaptic", () => ({}));
 vi.mock("./SourceFileSurface", () => ({
   SourceFileSurface: (props: { readonly contents: string }) => <pre>{props.contents}</pre>,
 }));
+vi.mock("./DelimitedFilePreview", () => ({
+  DelimitedFilePreview: (props: { readonly table: { readonly rows: string[][] } }) => (
+    <output>{JSON.stringify(props.table.rows)}</output>
+  ),
+}));
 vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
@@ -318,4 +323,30 @@ it("keeps the archive and selected entry when the parent re-renders with a new r
     expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
   );
   expect(navigation.remove).not.toBeNull();
+});
+
+it("keeps a literal BOM character in the first CSV cell after the file signature", async () => {
+  const screen = setup();
+  files.set(
+    "file:///first.zip",
+    Uint8Array.from(
+      atob(
+        "UEsDBBQAAAAAAAAAIVynrbHCEgAAABIAAAAIAAAAZGF0YS5jc3bvu7/vu79pZCxuYW1lDQoxLEFQSwECFAMUAAAAAAAAACFcp62xwhIAAAASAAAACAAAAAAAAAAAAAAApIEAAAAAZGF0YS5jc3ZQSwUGAAAAAAEAAQA2AAAAOAAAAAAA",
+      ),
+      (character) => character.charCodeAt(0),
+    ),
+  );
+  await screen.render();
+  await screen.settle(() =>
+    expect(screen.container.querySelector('[aria-label="data.csv"]')).not.toBeNull(),
+  );
+  await act(async () =>
+    screen.container.querySelector<HTMLButtonElement>('[aria-label="data.csv"]')!.click(),
+  );
+  await screen.settle(() =>
+    expect(JSON.parse(screen.container.querySelector("output")?.textContent ?? "null")).toEqual([
+      ["\ufeffid", "name"],
+      ["1", "A"],
+    ]),
+  );
 });

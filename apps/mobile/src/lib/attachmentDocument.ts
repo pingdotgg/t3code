@@ -146,7 +146,10 @@ export function useAttachmentDocument(input: {
     : null;
   const table =
     content && delimiter
-      ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
+      ? parseDelimitedPreview(content.text, delimiter, {
+          inputComplete: !content.truncated,
+          stripBom: false,
+        })
       : null;
   const presentation = attachmentDocumentPresentation({
     kind,

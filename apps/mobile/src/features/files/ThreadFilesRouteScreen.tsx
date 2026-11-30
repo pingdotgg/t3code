@@ -364,6 +364,7 @@ function FileContent(props: {
         <DelimitedFilePreview
           table={parseDelimitedPreview(props.fileContents, delimiter, {
             inputComplete: !props.truncated,
+            stripBom: false,
           })}
         />
       ) : props.activeMode === "preview" && isMarkdown ? (

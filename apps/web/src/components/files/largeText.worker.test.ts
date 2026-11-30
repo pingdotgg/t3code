@@ -41,15 +41,37 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
 it.each([
   ["without a file BOM", `${"a\tb\n".repeat(PREVIEW_PAGE_ROWS)}\uFEFF"kept"\tlast\n`],
   [
-    "with a file BOM",
+    "with a leading U+FEFF",
     `\uFEFF"header"\tvalue\n${"a\tb\n".repeat(PREVIEW_PAGE_ROWS - 1)}\uFEFF"kept"\tlast\n`,
   ],
 ])("pages a TSV %s the same way as parsing it whole", async (_name, text) => {
   try {
-    const expected = parseDelimitedPreview(text, "\t").rows;
+    const expected = parseDelimitedPreview(text, "\t", { stripBom: false }).rows;
     const page = await openWorker({ text, delimiter: "\t" });
     expect(await page(0)).toEqual(expected.slice(0, PREVIEW_PAGE_ROWS));
     expect(await page(1)).toEqual([['\uFEFF"kept"', "last"]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("strips the file signature once and keeps a literal leading U+FEFF", async () => {
+  const bytes = Uint8Array.from([
+    0xef,
+    0xbb,
+    0xbf,
+    ...new TextEncoder().encode("\uFEFFid,name\r\n1,A"),
+  ]);
+  const expected = [
+    ["\uFEFFid", "name"],
+    ["1", "A"],
+  ];
+  vi.stubGlobal("fetch", async () => new Response(bytes));
+  try {
+    const fromBytes = await openWorker({ src: "/data.csv", delimiter: "," });
+    expect(await fromBytes(0)).toEqual(expected);
+    const fromText = await openWorker({ text: "\uFEFFid,name\r\n1,A", delimiter: "," });
+    expect(await fromText(0)).toEqual(expected);
   } finally {
     vi.unstubAllGlobals();
   }
