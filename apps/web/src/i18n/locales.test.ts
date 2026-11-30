@@ -6,6 +6,9 @@ describe("resolveWebLocaleSelection", () => {
   it.each([
     ["system", ["en-GB"], "en", undefined],
     ["system", ["zh-TW", "en-GB"], "en", undefined],
+    ["system", ["pt-BR-u-nu-latn", "en-GB"], "pt-BR", undefined],
+    ["system", ["PT-br-u-nu-latn"], "pt-BR", undefined],
+    ["system", ["pt-PT", "en-GB"], "en", undefined],
     ["en", ["en-GB"], "en", undefined],
     ["en", ["de-DE"], "en", "en"],
     ["de", ["en-US"], "de", "de"],
