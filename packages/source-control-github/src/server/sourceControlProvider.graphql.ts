@@ -3,6 +3,13 @@ import { GraphQL, GraphQLGroup } from "effect/graphql"
 import * as Schema from "effect/Schema"
 import * as Shared from "../../schema/github.graphql.ts"
 
+/** Represents a Git commit. */
+export const Commit = Schema.Struct({
+  /** The Git object ID */
+  oid: Shared.GitObjectID
+})
+export interface Commit extends Schema.Struct.Type<typeof Commit.fields> {}
+
 /** A repository contains the content for a project. */
 export const HeadRepositoryRepository = Schema.Struct({
   /** The name of the repository. */
@@ -38,6 +45,8 @@ export const PullRequestNode = Schema.Struct({
   headRefName: Schema.String,
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
+  /** The commit that was created when this pull request was merged. */
+  mergeCommit: Schema.NullOr(Commit),
   /** Identifies the state of the pull request. */
   state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
   /** Identifies if the pull request is a draft. */
@@ -85,7 +94,7 @@ export const PullRequestsByHead = GraphQL.query("PullRequestsByHead", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequests(headRefName:$", "head", " states:$", "states", " first:$", "first", " orderBy:{field:CREATED_AT direction:DESC}){nodes{...PullRequestNode}}}"] }
     ],
     fragments: [
-      { name: "PullRequestNode", body: ["on PullRequest{number title url baseRefName headRefName headRefOid state isDraft mergedAt closedAt updatedAt isCrossRepository headRepository{name nameWithOwner}headRepositoryOwner{__typename login}}"] }
+      { name: "PullRequestNode", body: ["on PullRequest{number title url baseRefName headRefName headRefOid mergeCommit{oid}state isDraft mergedAt closedAt updatedAt isCrossRepository headRepository{name nameWithOwner}headRepositoryOwner{__typename login}}"] }
     ]
   },
   variables: {
@@ -124,7 +133,7 @@ export const PullRequestByNumber = GraphQL.query("PullRequestByNumber", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestNode}}"] }
     ],
     fragments: [
-      { name: "PullRequestNode", body: ["on PullRequest{number title url baseRefName headRefName headRefOid state isDraft mergedAt closedAt updatedAt isCrossRepository headRepository{name nameWithOwner}headRepositoryOwner{__typename login}}"] }
+      { name: "PullRequestNode", body: ["on PullRequest{number title url baseRefName headRefName headRefOid mergeCommit{oid}state isDraft mergedAt closedAt updatedAt isCrossRepository headRepository{name nameWithOwner}headRepositoryOwner{__typename login}}"] }
     ]
   },
   variables: {
