@@ -1579,17 +1579,22 @@ export function VoiceSettingsPanel() {
                         <MicOffIcon aria-hidden className="size-4" />
                       )}
                       <span className="truncate">
-                        {destination.device
-                          ? appleSpeechLabel
-                          : destination.cloudProvider
-                            ? gt("{provider} via {environment}", {
-                                provider: CLOUD_SPEECH_LABELS[destination.cloudProvider],
-                                environment:
-                                  chosenEnvironment?.label ?? gt("unavailable environment"),
-                              })
-                            : destination.environmentId
-                              ? (chosenEnvironment?.label ?? gt("Chosen environment (unavailable)"))
-                              : gt("Off")}
+                        {destination.device ? (
+                          appleSpeechLabel
+                        ) : destination.cloudProvider ? (
+                          <T>
+                            <Var>{CLOUD_SPEECH_LABELS[destination.cloudProvider]}</Var>
+                            <span className="text-muted-foreground">
+                              {" "}
+                              via{" "}
+                              <Var>{chosenEnvironment?.label ?? gt("unavailable environment")}</Var>
+                            </span>
+                          </T>
+                        ) : destination.environmentId ? (
+                          (chosenEnvironment?.label ?? gt("Chosen environment (unavailable)"))
+                        ) : (
+                          gt("Off")
+                        )}
                       </span>
                     </span>
                   </SelectValue>

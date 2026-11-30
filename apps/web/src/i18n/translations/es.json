@@ -11670,6 +11670,25 @@
   "8ce2d4078f890b77": "Añadir una palabra o frase al {label}",
   "30dbd0a74751e1f8": "diccionario",
   "737f811fb42ce78d": "Entradas del {label}",
+  "13602504d338b625": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "6f40d219fdbe4ae9": "Alias de {term}",
   "1b452bbc834775e2": "Error ortográfico",
   "2eeb89c6e132a5ba": "Añadir un alias para {term}",

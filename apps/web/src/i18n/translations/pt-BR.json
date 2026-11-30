@@ -11675,6 +11675,25 @@
   "8ce2d4078f890b77": "Adicionar uma palavra ou frase ao {label}",
   "30dbd0a74751e1f8": "dicionário",
   "737f811fb42ce78d": "Entradas do {label}",
+  "13602504d338b625": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "6f40d219fdbe4ae9": "Alias de {term}",
   "1b452bbc834775e2": "Erro de grafia",
   "2eeb89c6e132a5ba": "Adicionar um alias para {term}",
