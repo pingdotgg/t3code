@@ -1,10 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - runs as plain `node` from the repo root, where `effect` does not resolve.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { rebrandText } from "../../../../scripts/rucode-rebrand.ts";
+import { rebrandText, runRebrand } from "../../../../scripts/rucode-rebrand.ts";
 
 export type RegisterDecision = "keep ours" | "adopt theirs" | "adopt theirs, rebuild ours";
 
@@ -181,27 +182,45 @@ function diffAgainstUpstream(input: { cwd: string; upstream: string }): ForkDiff
   const { cwd } = input;
   const upstreamSha = resolveCommit(cwd, input.upstream);
   const mergeBase = git(cwd, ["merge-base", "HEAD", upstreamSha]).stdout.trim();
-  const tokens = git(cwd, ["diff", "--no-renames", "--name-status", "-z", mergeBase, "HEAD", "--"])
+  const tokens = git(cwd, ["diff", "--no-renames", "--raw", "-z", mergeBase, "HEAD", "--"])
     .stdout.split("\0")
     .filter((token) => token.length > 0);
 
   const changed: Array<string> = [];
   const renameOnly = new Set<string>();
-  for (let index = 0; index + 1 < tokens.length; index += 2) {
-    const status = tokens[index]!;
-    const path = tokens[index + 1]!;
-    if (path.startsWith(VENDORED_PREFIX)) continue;
-    if (status !== "A" && status !== "D") {
-      const theirs = decodeLossless(gitBlob(cwd, `${mergeBase}:${path}`));
-      const ours = decodeLossless(gitBlob(cwd, `HEAD:${path}`));
-      if (theirs !== undefined && ours !== undefined && rebrandText(path, theirs).text === ours) {
-        renameOnly.add(path);
-        continue;
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "register-rebrand-"));
+  try {
+    for (let index = 0; index + 1 < tokens.length; index += 2) {
+      const [oldMode, newMode, , , status] = tokens[index]!.slice(1).split(" ");
+      const path = tokens[index + 1]!;
+      if (path.startsWith(VENDORED_PREFIX)) continue;
+      if (status === "M" && oldMode === newMode) {
+        const theirs = decodeLossless(gitBlob(cwd, `${mergeBase}:${path}`));
+        const ours = decodeLossless(gitBlob(cwd, `HEAD:${path}`));
+        if (
+          theirs !== undefined &&
+          ours !== undefined &&
+          rebrandText(path, theirs).text === ours &&
+          rebrandRewrites(scratch, path, theirs)
+        ) {
+          renameOnly.add(path);
+          continue;
+        }
       }
+      changed.push(path);
     }
-    changed.push(path);
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
   }
   return { mergeBase, changed, renameOnly };
+}
+
+// The rebrand skips excluded paths such as `.github/`, and `runRebrand` is the only place that knows which.
+function rebrandRewrites(scratch: string, path: string, text: string): boolean {
+  const file = NodePath.join(scratch, path);
+  NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+  NodeFS.writeFileSync(file, text);
+  return runRebrand({ root: scratch, files: [path], mode: "apply" }).changed.includes(path);
 }
 
 /** Paths the fork changed since it diverged from upstream, minus vendored `.repos/` and files that differ only by the RuCode rename. */
@@ -209,7 +228,7 @@ export function forkChangedPaths(input: { cwd: string; upstream: string }): Read
   return diffAgainstUpstream(input).changed;
 }
 
-// `**` does not descend into dot-directories, so a row covering one needs an explicit `.dir/**` glob.
+// `*` and `**` skip dotfiles and dot-directories, so a row covering one needs an explicit `.*` or `.dir/**` glob.
 function matchesRow(row: RegisterRow, path: string): boolean {
   return row.paths.some((glob) => NodePath.posix.matchesGlob(path, glob));
 }
