@@ -3851,12 +3851,16 @@ export const layer = Layer.unwrap(
           const services = Option.flatMap(kin, (kin) => kin.services);
           if (Option.isSome(services)) {
             const { surface, appVersion } = clientAnalyticsProps;
-            yield* ClientBuilds.seen({
-              sessionId: session.sessionId,
-              surface: surface === "cli" ? "unknown" : (surface ?? "unknown"),
-              build: appVersion ?? "unknown",
-              at: yield* Clock.currentTimeMillis,
-            }).pipe(
+            // Stamped on Kin's clock, as `olderThan` reads it: a dev play-test's moved clock too.
+            yield* Clock.currentTimeMillis.pipe(
+              Effect.flatMap((at) =>
+                ClientBuilds.seen({
+                  sessionId: session.sessionId,
+                  surface: surface === "cli" ? "unknown" : (surface ?? "unknown"),
+                  build: appVersion ?? "unknown",
+                  at,
+                }),
+              ),
               Effect.provideContext(services.value),
               Effect.catchCause((cause) =>
                 Effect.logWarning("Could not record Kin client build", cause),
