@@ -350,6 +350,7 @@ pub async fn switch_ref(input: VcsSwitchRefInput) -> VcsResult<VcsSwitchRefResul
     args.push(target);
     args.push("--".into());
     git("GitVcsDriver.switchRef", &cwd, args)
+        .user_action()
         .timeout(Duration::from_secs(600))
         .run()
         .await?;
@@ -425,6 +426,7 @@ pub async fn pull(cwd: &Path) -> VcsResult<VcsPullResult> {
     let sole_upstream = sole_upstream(cwd, &branch).await?;
     let run_pull = |args: Vec<String>| {
         git("GitVcsDriver.pullCurrentBranch.pull", cwd, args)
+            .user_action()
             .timeout(Duration::from_secs(600))
             .max_stdout(1_000_000, OnLimit::Truncate)
             .env("GCM_INTERACTIVE", "never")
@@ -558,6 +560,7 @@ pub async fn init(input: VcsInitInput) -> VcsResult<()> {
     }
     let cwd = PathBuf::from(&input.cwd);
     match git("GitVcsDriver.initRepository", &cwd, ["init"])
+        .user_action()
         .timeout(Duration::from_secs(10))
         .max_stdout(64 * 1024, OnLimit::Truncate)
         .run()

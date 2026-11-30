@@ -1,6 +1,7 @@
 //! Short `git` calls that classify files: `ls-files`, `check-ignore` and `worktree list`. Blocking; each call
 //! gets one helper thread that feeds stdin and kills git at its deadline, so a stuck git ends.
 
+use conn_support::git_guard;
 use std::{
     io::{Read, Write},
     path::Path,
@@ -16,13 +17,17 @@ pub(crate) struct Output {
     pub truncated: bool,
 }
 
+/// Only commands that read the index, refs and ignore rules: none starts a program the
+/// repository's config names, so the guards need no config listing.
 fn command(cwd: &Path, args: &[&str], stdin: bool) -> std::io::Result<Child> {
-    Command::new("git")
-        .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
+    let mut command = Command::new("git");
+    command
+        .args(["-c", "core.quotePath=false"])
         .args(args)
         .current_dir(cwd)
-        .envs(conn_support::login_env::vars())
-        .env("GIT_TERMINAL_PROMPT", "0")
+        .envs(conn_support::login_env::vars());
+    git_guard::apply(&mut command, git_guard::Trust::Background, false, &[]);
+    command
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())

@@ -45,6 +45,7 @@ async fn probe(cwd: &Path, exe: &str, args: &[&str]) -> Result<Probe, ProbeError
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    conn_support::git_guard::scrub_inherited_env(command.as_std_mut());
     conn_support::spawn_guard::check(command.as_std());
     let mut child = command.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => ProbeError::Missing,

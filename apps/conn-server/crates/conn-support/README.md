@@ -12,6 +12,11 @@ Small helpers that more than one crate needs. Each exists once, here.
 - `login_env`: the login shell's `PATH`, `__MISE_DIFF` and `JAVA_HOME` for child processes
   (T3's `fixPath` and `refreshPathFromLoginShell`), kept beside the environment because
   `std::env::set_var` is unsafe once threads exist. Every spawn site adds `login_env::vars()`.
+- `git_guard`: what keeps a repository's own config from running programs through the
+  server's `git`: the inherited `GIT_*` scrub, fixed command-scope settings, and overrides
+  from `git config --list --show-scope -z` that put the owner's values back. Background runs
+  get no hooks, filters, drivers, signing, lazy fetches or prompts; a user's action keeps
+  hooks, signing and the owner's filters (Git LFS).
 
 The optional `tls` feature shares the existing rustls HTTP configuration between HTTPS callers.
 Without it, dependencies are std, `sha2`, `uuid` and `getrandom`. There is no async work.

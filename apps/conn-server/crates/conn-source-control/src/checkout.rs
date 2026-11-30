@@ -230,7 +230,9 @@ async fn resolve_inner(
 
 async fn git(cwd: &Path, args: Vec<String>) -> Result<String, Error> {
     Ok(
+        // The user asked for this checkout: hooks and the owner's filters run.
         conn_vcs::process::GitCommand::new("GitManager.preparePullRequestThread", cwd, args)
+            .user_action()
             .timeout(Duration::from_secs(300))
             .text()
             .await?

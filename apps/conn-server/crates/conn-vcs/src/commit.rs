@@ -177,7 +177,8 @@ async fn stage(
         if let Some((index, alternates)) = index {
             indexed(c, index, alternates)
         } else {
-            c
+            // The real index, for the user's commit: the owner's filters (Git LFS) run.
+            c.user_action()
         }
     };
     let selected = selected.filter(|paths| !paths.is_empty());
@@ -493,11 +494,11 @@ pub async fn create(
         args.extend(["--only".into(), "--".into()]);
         args.extend(paths(selected));
     }
-    command(cwd, args).run().await?;
+    command(cwd, args).user_action().run().await?;
     if let Some(selected) = only {
         let mut args = vec!["reset".into(), "--quiet".into(), "HEAD".into(), "--".into()];
         args.extend(paths(selected));
-        command(cwd, args).run().await?;
+        command(cwd, args).user_action().run().await?;
     }
     Ok(command(cwd, ["rev-parse", "HEAD"])
         .text()

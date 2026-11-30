@@ -3,6 +3,7 @@
 
 pub mod base64;
 pub mod fs;
+pub mod git_guard;
 pub mod hex;
 pub mod hmac;
 pub mod home;

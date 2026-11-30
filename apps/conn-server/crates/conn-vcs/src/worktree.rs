@@ -254,6 +254,7 @@ pub async fn create_worktree_claiming(
         target.clone(),
     ]);
     let mut added = git(OPERATION, cwd, add)
+        .user_action()
         .timeout(Duration::from_secs(3600))
         .max_stdout(1_000_000, OnLimit::Truncate)
         .run()
@@ -426,6 +427,7 @@ async fn sparse_checkout(path: &Path, workers: &str, patterns: Vec<u8>) -> VcsRe
         path,
         ["sparse-checkout", "set", "--no-cone", "--stdin"],
     )
+    .user_action()
     .stdin(patterns)
     .run()
     .await?;
@@ -438,6 +440,7 @@ async fn sparse_checkout(path: &Path, workers: &str, patterns: Vec<u8>) -> VcsRe
             "checkout".into(),
         ],
     )
+    .user_action()
     .timeout(Duration::from_secs(3600))
     .max_stdout(1_000_000, OnLimit::Truncate)
     .run()
@@ -540,6 +543,7 @@ pub async fn update_submodules(worktree: &Path, mode: Submodules) -> VcsResult<(
             worktree,
             args,
         )
+        .user_action()
         .timeout(Duration::from_secs(3600))
         .max_stdout(1_000_000, OnLimit::Truncate)
         .run()
@@ -555,6 +559,7 @@ pub async fn update_submodules(worktree: &Path, mode: Submodules) -> VcsResult<(
         worktree,
         ["submodule", "init"],
     )
+    .user_action()
     .run()
     .await
     {
@@ -727,6 +732,7 @@ async fn recreate_worktree(project_root: &Path, path: &Path, branch: &str) -> Vc
         let mut full = vec!["worktree".to_owned(), "add".to_owned()];
         full.extend(args);
         git(OPERATION, project_root, full)
+            .user_action()
             .timeout(Duration::from_secs(3600))
             .max_stdout(1_000_000, OnLimit::Truncate)
             .run()

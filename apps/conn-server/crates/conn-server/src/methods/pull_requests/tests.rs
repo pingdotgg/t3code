@@ -3194,8 +3194,33 @@ fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// Runs the ignored test `name` in a copy of this test binary with an empty owner config
+/// (`GIT_CONFIG_GLOBAL`, process-wide), where [`guide_repo`] puts its ssh stub: a
+/// repository's own `core.sshCommand` never runs.
+fn with_owner_git_config(name: &str) {
+    let dir = TestDir::new();
+    let config = dir.0.join("gitconfig");
+    std::fs::write(&config, "").expect("owner config");
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            &format!("methods::pull_requests::tests::{name}"),
+            "--ignored",
+        ])
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .output()
+        .expect("test binary runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A project checkout of `git@github.com:a/b.git` whose ssh is a local script serving a bare
-/// repository, with `main` and a pushed `feature` (the pull request's head).
+/// repository, with `main` and a pushed `feature` (the pull request's head). The script is
+/// the owner's `core.sshCommand` ([`with_owner_git_config`]).
 fn guide_repo(dir: &TestDir) -> (PathBuf, String) {
     let work = dir.0.join("work");
     let bare = dir.0.join("b.git");
@@ -3209,13 +3234,20 @@ fn guide_repo(dir: &TestDir) -> (PathBuf, String) {
     .expect("ssh stub");
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("executable");
     git_in(&work, &["init", "-q", "-b", "main"]);
-    for (key, value) in [
-        ("user.name", "Test"),
-        ("user.email", "test@example.com"),
-        ("core.sshCommand", ssh.to_str().expect("path")),
-    ] {
+    for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
         git_in(&work, &["config", key, value]);
     }
+    let owner = std::env::var_os("GIT_CONFIG_GLOBAL").expect("an owner config");
+    git_in(
+        &work,
+        &[
+            "config",
+            "--file",
+            &owner.to_string_lossy(),
+            "core.sshCommand",
+            ssh.to_str().expect("path"),
+        ],
+    );
     git_in(
         &work,
         &["remote", "add", "origin", "git@github.com:a/b.git"],
@@ -3338,8 +3370,17 @@ async fn settled_guide(table: &MethodTable) -> Value {
     panic!("the guide run never ended");
 }
 
+#[test]
+fn a_guide_is_written_from_a_temporary_checkout_and_a_second_request_joins_it() {
+    with_owner_git_config(
+        "a_guide_is_written_from_a_temporary_checkout_and_a_second_request_joins_it_with_owner_config",
+    );
+}
+
 #[tokio::test]
-async fn a_guide_is_written_from_a_temporary_checkout_and_a_second_request_joins_it() {
+#[ignore = "run by a_guide_is_written_from_a_temporary_checkout_and_a_second_request_joins_it"]
+async fn a_guide_is_written_from_a_temporary_checkout_and_a_second_request_joins_it_with_owner_config()
+ {
     let dir = TestDir::new();
     let (work, head) = guide_repo(&dir);
     let (base, task) = guide_api(head.clone()).await;
@@ -3468,8 +3509,17 @@ async fn a_guide_is_written_from_a_temporary_checkout_and_a_second_request_joins
     task.abort();
 }
 
+#[test]
+fn guides_are_off_until_turned_on_and_a_text_generator_falls_back_to_codex() {
+    with_owner_git_config(
+        "guides_are_off_until_turned_on_and_a_text_generator_falls_back_to_codex_with_owner_config",
+    );
+}
+
 #[tokio::test]
-async fn guides_are_off_until_turned_on_and_a_text_generator_falls_back_to_codex() {
+#[ignore = "run by guides_are_off_until_turned_on_and_a_text_generator_falls_back_to_codex"]
+async fn guides_are_off_until_turned_on_and_a_text_generator_falls_back_to_codex_with_owner_config()
+{
     let dir = TestDir::new();
     let (work, head) = guide_repo(&dir);
     let (base, task) = guide_api(head).await;
@@ -3542,8 +3592,16 @@ async fn guides_are_off_until_turned_on_and_a_text_generator_falls_back_to_codex
     task.abort();
 }
 
+#[test]
+fn a_failed_guide_run_reports_its_detail_and_keeps_the_stored_guide() {
+    with_owner_git_config(
+        "a_failed_guide_run_reports_its_detail_and_keeps_the_stored_guide_with_owner_config",
+    );
+}
+
 #[tokio::test]
-async fn a_failed_guide_run_reports_its_detail_and_keeps_the_stored_guide() {
+#[ignore = "run by a_failed_guide_run_reports_its_detail_and_keeps_the_stored_guide"]
+async fn a_failed_guide_run_reports_its_detail_and_keeps_the_stored_guide_with_owner_config() {
     let dir = TestDir::new();
     let (work, head) = guide_repo(&dir);
     let (base, task) = guide_api(head.clone()).await;

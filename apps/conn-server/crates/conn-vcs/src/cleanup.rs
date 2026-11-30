@@ -59,24 +59,32 @@ pub async fn local_changes(cwd: &Path, keep: KeepWhen) -> VcsResult<Option<Strin
     } else {
         "--untracked-files=all"
     };
-    let status = git(
-        "StorageCleanup.localChanges",
-        cwd,
-        [
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--ignore-submodules=none",
-            untracked,
-        ],
-    )
-    .max_stdout(INSPECT_LIMIT, OnLimit::Truncate)
-    .run()
-    .await?;
-    if status.stdout_truncated {
-        return Ok(Some("local changes exceed the inspection limit".into()));
+    // Each submodule is read by a run of its own, under its own config's guards: a status
+    // that recursed would run git inside it with only this repository's guards.
+    let Some(submodules) = populated_submodules(cwd).await? else {
+        return Ok(Some("submodule inspection exceeded the limit".into()));
+    };
+    let mut count = 0;
+    for repo in std::iter::once(cwd).chain(submodules.iter().map(PathBuf::as_path)) {
+        let status = git(
+            "StorageCleanup.localChanges",
+            repo,
+            [
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--ignore-submodules=dirty",
+                untracked,
+            ],
+        )
+        .max_stdout(INSPECT_LIMIT, OnLimit::Truncate)
+        .run()
+        .await?;
+        if status.stdout_truncated {
+            return Ok(Some("local changes exceed the inspection limit".into()));
+        }
+        count += changed_records(&status.stdout);
     }
-    let count = changed_records(&status.stdout);
     if count > 0 {
         return Ok(Some(format!(
             "has uncommitted changes ({count} {})",
@@ -479,29 +487,9 @@ async fn submodule_inspection(cwd: &Path, keep: KeepWhen) -> VcsResult<Submodule
     if !stored && !is_present(&cwd.join(".gitmodules")).await {
         return Ok(SubmoduleRemoval::default());
     }
-    let populated = inspect(
-        [
-            "submodule",
-            "foreach",
-            "--recursive",
-            "--quiet",
-            "printf \"%s\\0\" \"$toplevel/$sm_path\"",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
-        INSPECT_LIMIT,
-    )
-    .run()
-    .await?;
-    if populated.stdout_truncated {
+    let Some(paths) = populated_submodules(cwd).await? else {
         return Ok(keep_for(limited));
-    }
-    let paths: Vec<PathBuf> = populated
-        .stdout_text()
-        .split('\0')
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .collect();
+    };
     let mut pending = vec![modules];
     for submodule in &paths {
         let dir = inspect(
@@ -773,30 +761,50 @@ pub async fn submodule_paths(cwd: &Path) -> VcsResult<Option<Vec<PathBuf>>> {
     if !is_present(&cwd.join(".gitmodules")).await {
         return Ok(Some(Vec::new()));
     }
-    let out = git(
-        "StorageCleanup.nestedRepositories",
-        cwd,
-        [
-            "submodule",
-            "foreach",
-            "--recursive",
-            "--quiet",
-            "printf \"%s\\0\" \"$toplevel/$sm_path\"",
-        ],
-    )
-    .max_stdout(INSPECT_LIMIT, OnLimit::Truncate)
-    .run()
-    .await?;
-    if out.stdout_truncated {
-        return Ok(None);
+    populated_submodules(cwd).await
+}
+
+/// The checked-out submodules below `cwd`, nested ones included, as `git submodule foreach
+/// --recursive` visits them: each gitlink in the index whose folder holds a `.git`. Read from
+/// the index only, so no submodule's own config or shell runs. `None` past the limit.
+async fn populated_submodules(cwd: &Path) -> VcsResult<Option<Vec<PathBuf>>> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut found = Vec::new();
+    let mut pending = vec![cwd.to_owned()];
+    while let Some(repo) = pending.pop() {
+        let index = git(
+            "StorageCleanup.submodules",
+            &repo,
+            ["ls-files", "--stage", "-z"],
+        )
+        .max_stdout(64 * 1024 * 1024, OnLimit::Truncate)
+        .run()
+        .await?;
+        if index.stdout_truncated {
+            return Ok(None);
+        }
+        for entry in index.stdout.split(|b| *b == 0) {
+            let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
+                continue;
+            };
+            let (Some(meta), Some(name)) = (entry.get(..tab), entry.get(tab + 1..)) else {
+                continue;
+            };
+            if !meta.starts_with(b"160000 ") {
+                continue;
+            }
+            let path = repo.join(std::ffi::OsStr::from_bytes(name));
+            if !is_present(&path.join(".git")).await {
+                continue;
+            }
+            if found.len() >= SUBMODULE_LIMIT {
+                return Ok(None);
+            }
+            found.push(path.clone());
+            pending.push(path);
+        }
     }
-    Ok(Some(
-        out.stdout_text()
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-            .collect(),
-    ))
+    Ok(Some(found))
 }
 
 /// The remote's default branch: `refs/remotes/<remote>/HEAD`, else the remote's own answer

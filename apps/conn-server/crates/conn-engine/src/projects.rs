@@ -439,12 +439,20 @@ fn make_project_folder(home: &Path, name: &str) -> ProjectResult<(PathBuf, Optio
     }
     let folder =
         folder.ok_or_else(|| ProjectFailure::rejected("No free folder name for this project."))?;
+    // The user's new project: their identity, signing and hooks apply, as in a terminal.
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        command
             .args(args)
             .current_dir(&folder)
-            .envs(conn_support::login_env::vars())
-            .output()
+            .envs(conn_support::login_env::vars());
+        conn_support::git_guard::apply(
+            &mut command,
+            conn_support::git_guard::Trust::User,
+            false,
+            &[],
+        );
+        command.stdin(std::process::Stdio::null()).output()
     };
     let fail = |message: String| {
         let _ = std::fs::remove_dir_all(&folder);

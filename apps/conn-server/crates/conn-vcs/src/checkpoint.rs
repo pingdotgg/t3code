@@ -482,6 +482,9 @@ pub async fn restore(cwd: &Path, reference: &str) -> VcsResult<bool> {
                 ".",
             ],
         )
+        // Restoring files is the user's rollback: their filters (Git LFS smudge) write the
+        // real content, not the pointer text the checkpoint holds.
+        .user_action()
         .timeout(CAPTURE_TIMEOUT)
         .run()
         .await?;
@@ -503,6 +506,7 @@ pub async fn restore(cwd: &Path, reference: &str) -> VcsResult<bool> {
     let reset_index = || async {
         recreate().await?;
         git(OP, cwd, ["reset", "--quiet", "--", "."])
+            .user_action()
             .run()
             .await
             .map(|_| ())

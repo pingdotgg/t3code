@@ -1232,12 +1232,11 @@ async fn working_contents_collapse_a_git_ident_keyword_like_the_diff() {
 }
 
 /// T3 collapses `$Id: … $` in a file marked `ident` only after the `filter.unspecified.*`
-/// lookup exits 1 with nothing found; a lookup that exits otherwise keeps the text read. The
-/// same file shows both: a healthy lookup collapses the keyword, and a malformed `GIT_CONFIG`
-/// (read only by `git config`, so `check-attr` and `hash-object` still work) keeps it. The
-/// variable is process-wide, so that case runs in a copy of this test binary.
+/// lookup exits 1 with nothing found. An inherited `GIT_CONFIG` (malformed here, so a plain
+/// `git config` fails) never reaches our git: the keyword still collapses. The variable is
+/// process-wide, so that case runs in a copy of this test binary.
 #[tokio::test]
-async fn working_ident_text_collapses_only_after_a_clean_filter_lookup() {
+async fn working_ident_text_collapses_after_a_clean_filter_lookup() {
     let (_dir, input) = literal_ident_file("ident-healthy");
     let healthy = review::diff_file_contents(input, |_| false).await.unwrap();
     assert_eq!(healthy.new_contents, "$Id$\nedited\n");
@@ -1263,7 +1262,7 @@ async fn working_ident_text_collapses_only_after_a_clean_filter_lookup() {
 }
 
 #[tokio::test]
-#[ignore = "run by working_ident_text_collapses_only_after_a_clean_filter_lookup"]
+#[ignore = "run by working_ident_text_collapses_after_a_clean_filter_lookup"]
 async fn literal_ident_text_under_a_failing_filter_lookup() {
     let (dir, input) = literal_ident_file("ident-literal");
     let lookup = std::process::Command::new("git")
@@ -1276,7 +1275,7 @@ async fn literal_ident_text_under_a_failing_filter_lookup() {
         "Git read a healthy configuration: {lookup:?}"
     );
     let contents = review::diff_file_contents(input, |_| false).await.unwrap();
-    assert_eq!(contents.new_contents, LITERAL_IDENT_TEXT);
+    assert_eq!(contents.new_contents, "$Id$\nedited\n");
 }
 
 const LITERAL_IDENT_TEXT: &str = "$Id: literal $\nedited\n";

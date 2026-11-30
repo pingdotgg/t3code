@@ -826,6 +826,9 @@ pub async fn fetch_remote_branch(
                 refspec.as_str(),
             ],
         )
+        // Only a worktree or pull request checkout the user started fetches here: the
+        // repository's own transport settings (a per-repository SSH command) apply.
+        .user_action()
         .timeout(Duration::from_secs(300))
         .env("GCM_INTERACTIVE", "never")
         .env("GIT_ASKPASS", "")

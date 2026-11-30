@@ -967,10 +967,20 @@ fn real_path(path: &Path) -> PathBuf {
 /// `listGitCheckouts`: the non-bare checkouts of the repository at `directory`.
 fn list_git_checkouts(directory: &Path) -> Vec<String> {
     let list = |extra: &[&str]| -> Option<String> {
-        let output = std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        command
             .args(["worktree", "list", "--porcelain"])
             .args(extra)
             .current_dir(directory)
+            .envs(conn_support::login_env::vars());
+        conn_support::git_guard::apply(
+            &mut command,
+            conn_support::git_guard::Trust::Background,
+            false,
+            &[],
+        );
+        let output = command
+            .env("GIT_OPTIONAL_LOCKS", "0")
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output()

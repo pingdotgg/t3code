@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use conn_support::git_guard::{self, Trust};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -48,6 +49,8 @@ pub struct GitCommand {
     pub allow_exit: &'static [i32],
     pub stdin: Option<Vec<u8>>,
     pub env: Vec<(&'static str, OsString)>,
+    /// Who the run is for; see [`conn_support::git_guard`].
+    pub trust: Trust,
 }
 
 impl GitCommand {
@@ -67,6 +70,7 @@ impl GitCommand {
             allow_exit: &[],
             stdin: None,
             env: Vec::new(),
+            trust: Trust::Background,
         }
     }
 
@@ -107,6 +111,13 @@ impl GitCommand {
 
     pub fn stdin(mut self, input: Vec<u8>) -> Self {
         self.stdin = Some(input);
+        self
+    }
+
+    /// A run the user asked for (a commit, a checkout, a pull, a push): the repository's hooks
+    /// and the owner's filters and signing work, as in a terminal.
+    pub fn user_action(mut self) -> Self {
+        self.trust = Trust::User;
         self
     }
 
@@ -252,15 +263,32 @@ async fn run(command: GitCommand, scan: Option<Scanner<'_>>) -> Result<GitOutput
         cwd: command.cwd.to_string_lossy().into_owned(),
         argument_count: command.args.len(),
     };
+    let (overrides, mut flags) =
+        if command.is_git() && git_guard::needs_listing(&command.args, command.trust) {
+            Box::pin(list_overrides(&command, &context)).await?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+    if command.is_git()
+        && let Some(flag) = git_guard::submodule_flag(&command.args, command.trust)
+    {
+        flags.push(flag);
+    }
+    let args = if flags.is_empty() {
+        command.args.clone()
+    } else {
+        git_guard::with_flags(&command.args, &flags)
+    };
     let mut child = Command::new(&command.program);
-    child.args(&command.args).current_dir(&command.cwd);
+    child.args(&args).current_dir(&command.cwd);
+    // The login shell's PATH (`conn_support::login_env`); the guards and the caller's own
+    // variables come after it and win.
+    child.envs(conn_support::login_env::vars());
     if command.is_git() {
-        unset_inherited_repository_env(&mut child);
+        let network = git_guard::is_network(&command.args);
+        git_guard::apply(child.as_std_mut(), command.trust, network, &overrides);
         // Status reads must not take `index.lock` from under an agent's own git commands.
-        child
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("LC_ALL", "C");
+        child.env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C");
     } else {
         for (key, value) in explicit_bare_repository_env() {
             child.env(key, value);
@@ -278,8 +306,6 @@ async fn run(command: GitCommand, scan: Option<Scanner<'_>>) -> Result<GitOutput
         // what it started, such as a `post-checkout` hook and the hook's children.
         .process_group(0)
         .kill_on_drop(true);
-    // The login shell's PATH (`conn_support::login_env`); the caller's own variables win.
-    child.envs(conn_support::login_env::vars());
     for (key, value) in &command.env {
         child.env(key, value);
     }
@@ -392,32 +418,40 @@ async fn run(command: GitCommand, scan: Option<Scanner<'_>>) -> Result<GitOutput
     })
 }
 
+/// Reads the config the run will see (`git config --list --show-scope -z`, with the caller's
+/// repository selectors) and returns the settings and flags that neutralize its programs. A
+/// listing that fails fails the run: git would read the same config.
+async fn list_overrides(
+    command: &GitCommand,
+    context: &ProcessContext,
+) -> Result<(Vec<(String, String)>, Vec<String>), ProcessError> {
+    let mut list = GitCommand::new(
+        command.operation,
+        &command.cwd,
+        ["config", "--list", "--show-scope", "-z"],
+    )
+    .timeout(command.timeout);
+    list.env = command.env.clone();
+    list.trust = command.trust;
+    let listed = list.run().await.map_err(|mut error| {
+        // Reported as the run it guards.
+        match &mut error {
+            ProcessError::Spawn { context: c, .. }
+            | ProcessError::Timeout { context: c, .. }
+            | ProcessError::OutputLimit { context: c, .. }
+            | ProcessError::Exit { context: c, .. } => *c = context.clone(),
+        }
+        error
+    })?;
+    Ok((
+        git_guard::overrides(&listed.stdout, git_guard::is_network(&command.args)),
+        git_guard::transport_args(&listed.stdout, &command.args),
+    ))
+}
+
 /// `explicitBareRepositoryEnv` in `VcsProcess.ts`: one more `GIT_CONFIG_KEY_<n>` /
 /// `GIT_CONFIG_VALUE_<n>` pair after the ones the server inherited, so a `git` that a host CLI
 /// starts opens a bare repository only when told to.
-/// `REPOSITORY_SELECTORS` in `VcsProcess.ts`.
-const REPOSITORY_SELECTORS: [&str; 6] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-];
-
-/// Remove inherited Git selectors before applying the command's own environment.
-pub fn unset_inherited_repository_env(command: &mut Command) {
-    unset_repository_selectors(command, |name| std::env::var_os(name).is_some());
-}
-
-fn unset_repository_selectors(command: &mut Command, inherited: impl Fn(&str) -> bool) {
-    for name in REPOSITORY_SELECTORS {
-        if inherited(name) {
-            command.env_remove(name);
-        }
-    }
-}
-
 pub fn explicit_bare_repository_env() -> Vec<(String, String)> {
     git_config_env(std::env::var("GIT_CONFIG_COUNT").ok().as_deref())
 }
@@ -495,36 +529,6 @@ async fn read_bounded<R: AsyncRead + Unpin>(
 
 #[cfg(test)]
 mod tests {
-    // `unsetInheritedRepositoryEnv` on a POSIX host: exact names only, each once.
-    #[test]
-    fn finds_the_inherited_repository_selectors() {
-        let names = [
-            "PATH",
-            "GIT_DIR",
-            "git_dir",
-            "GIT_WORK_TREE",
-            "GIT_DIR",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_CONFIG_COUNT",
-        ];
-        let mut git = tokio::process::Command::new("git");
-        super::unset_repository_selectors(&mut git, |name| names.contains(&name));
-        let mut found: Vec<_> = git
-            .as_std()
-            .get_envs()
-            .filter_map(|(key, value)| value.is_none().then_some(key))
-            .collect();
-        found.sort_unstable();
-        assert_eq!(
-            found,
-            [
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                "GIT_DIR",
-                "GIT_WORK_TREE"
-            ]
-        );
-    }
-
     #[test]
     fn host_clis_get_the_bare_repository_guard() {
         use super::git_config_env;

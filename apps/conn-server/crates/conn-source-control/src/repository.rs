@@ -25,9 +25,10 @@ use conn_contract::{
     SourceControlRepositoryInfo, SourceControlRepositoryLookupInput,
     SourceControlRepositoryVisibility, lit,
 };
+use conn_support::git_guard;
 use conn_vcs::{
     error::classify,
-    process::{GitCommand, ProcessError, explicit_bare_repository_env},
+    process::{GitCommand, ProcessError},
 };
 use tokio::{io::AsyncReadExt, process::Command};
 
@@ -485,22 +486,19 @@ async fn run_clone(
         .arg(normalize_clone_url(clone_url))
         .arg(name)
         .current_dir(parent);
-    conn_vcs::process::unset_inherited_repository_env(&mut command);
-    command.env("GIT_OPTIONAL_LOCKS", "0");
-    for (key, value) in explicit_bare_repository_env() {
-        command.env(key, value);
-    }
+    command.envs(conn_support::login_env::vars());
+    // A clone the user asked for: the owner's credentials and filters (Git LFS) work.
+    git_guard::apply(command.as_std_mut(), git_guard::Trust::User, true, &[]);
     command
+        .env("GIT_OPTIONAL_LOCKS", "0")
         // Piped progress at once; no credential prompt that would hang without a tty; English
         // progress without overriding LC_CTYPE, which a global post-checkout hook inherits.
         .env("GIT_PROGRESS_DELAY", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
         .env("LANGUAGE", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    command.envs(conn_support::login_env::vars());
     for (key, value) in ctx.child_env {
         command.env(key, value);
     }
@@ -768,6 +766,7 @@ async fn push_current_branch(
         cwd,
         &["push", "--", remote, &refspec],
     )
+    .user_action()
     .timeout(Duration::MAX);
     if let Err(error) = push.run().await {
         return Err(match classify(error.stderr()) {
