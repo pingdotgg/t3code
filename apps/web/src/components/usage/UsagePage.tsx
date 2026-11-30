@@ -806,7 +806,8 @@ function UsageOverview({
                   )}
                 >
                   {metric === "cost"
-                    ? gt("{share} of cost · {tokens} tokens", {
+                    ? gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
+                        n: Math.round(totals?.totalTokens ?? 0),
                         share: formatPercent(share),
                         tokens: formatTokens(totals?.totalTokens ?? 0),
                       })
