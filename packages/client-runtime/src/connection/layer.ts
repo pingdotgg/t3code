@@ -72,16 +72,18 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 );
 
 export function layerWithOptions(options: RpcSession.RpcSessionOptions) {
+  const layerDiscovery = RelayEnvironmentDiscovery.layer;
+  const layerResolver = ConnectionResolver.layer.pipe(Layer.provide(layerDiscovery));
   const layerDriver = ConnectionDriver.layer.pipe(
-    Layer.provide(Layer.mergeAll(ConnectionResolver.layer, RpcSession.layer(options))),
+    Layer.provide(Layer.mergeAll(layerResolver, RpcSession.layer(options))),
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
-    RelayEnvironmentDiscovery.layer,
+    layerDiscovery,
     layerOnboarding,
-    ConnectionResolver.layer,
+    layerResolver,
   );
   const layerConnectionStartup = Layer.effectDiscard(
     Effect.gen(function* () {

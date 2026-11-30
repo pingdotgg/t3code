@@ -30,6 +30,7 @@ import * as Option from "effect/Option";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { WebSocket as UndiciWebSocket } from "undici";
 
+import { createOpenConnectE2eeWebSocketConstructor } from "../../../../packages/client-runtime/src/rpc/e2eeSocket.ts";
 import { verifyRequestDpopProof } from "../auth/dpop.ts";
 import { makeDpopKey } from "../auth/dpop.testkit.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -559,10 +560,7 @@ describe("EdgeTunnelUplink", () => {
             }),
           });
 
-          const negotiatedProtocol = yield* Deferred.await(receivedProtocols);
-          expect(negotiatedProtocol).toBe("t3-rpc-v2");
-
-          // Complete E2EE handshake
+          // Complete E2EE handshake (localWs is opened only after E2EE_INIT succeeds)
           const clientHandshake = yield* Effect.promise(() =>
             EdgeE2eeSession.createClientHandshake({
               environmentId: descriptor.environmentId,
@@ -596,6 +594,9 @@ describe("EdgeTunnelUplink", () => {
                 check();
               }),
           );
+
+          const negotiatedProtocol = yield* Deferred.await(receivedProtocols);
+          expect(negotiatedProtocol).toBe("t3-rpc-v2");
 
           const ackFrame = mockWs.sent
             .slice(beforeAck)
@@ -1149,5 +1150,451 @@ describe("EdgeTunnelUplink", () => {
           ),
         ),
       ),
+  );
+
+  it.effect(
+    "negotiates client createOpenConnectE2eeWebSocketConstructor <-> EdgeTunnelUplink <-> local WS and forwards guest cookies on /api/guest/ws",
+    () =>
+      Effect.gen(function* () {
+        const keys = yield* Effect.promise(() => generateEd25519Pair());
+        const receivedRpcAuth = yield* Deferred.make<string>();
+        const receivedRpcPayload = yield* Deferred.make<string>();
+        const receivedGuestInfo = yield* Deferred.make<{
+          readonly cookie: string | undefined;
+          readonly origin: string | undefined;
+          readonly url: string | undefined;
+        }>();
+
+        const wsRoute = HttpRouter.add(
+          "GET",
+          "/ws",
+          Effect.gen(function* () {
+            const req = yield* HttpServerRequest.HttpServerRequest;
+            expect(req.headers["sec-websocket-protocol"]).toBe("t3-rpc-v2");
+            const socket = yield* req.upgrade;
+            const reader = yield* socket.reader;
+            const writer = yield* socket.writer;
+            while (true) {
+              const batch = yield* reader.pull;
+              for (const msg of batch) {
+                const text = typeof msg === "string" ? msg : new TextDecoder().decode(msg);
+                const parsed = JSON.parse(text) as { readonly type?: string };
+                if (parsed.type === "t3_ws_auth_v2") {
+                  yield* Deferred.succeed(receivedRpcAuth, text);
+                  continue;
+                }
+                yield* Deferred.succeed(receivedRpcPayload, text);
+                yield* writer.write(JSON.stringify({ serverEcho: text }));
+              }
+            }
+          }).pipe(
+            Effect.scoped,
+            Effect.orElseSucceed(() => HttpServerResponse.empty()),
+          ),
+        );
+
+        const guestWsRoute = HttpRouter.add(
+          "GET",
+          "/api/guest/ws",
+          Effect.gen(function* () {
+            const req = yield* HttpServerRequest.HttpServerRequest;
+            yield* Deferred.succeed(receivedGuestInfo, {
+              cookie: req.headers.cookie,
+              origin: req.headers.origin,
+              url: req.url,
+            });
+            const socket = yield* req.upgrade;
+            const reader = yield* socket.reader;
+            const writer = yield* socket.writer;
+            yield* writer.write('{"guest":"hello-from-host"}');
+            while (true) {
+              yield* reader.pull;
+            }
+          }).pipe(
+            Effect.scoped,
+            Effect.orElseSucceed(() => HttpServerResponse.empty()),
+          ),
+        );
+
+        const serverLayer = HttpRouter.serve(Layer.mergeAll(wsRoute, guestWsRoute), {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const httpServer = yield* HttpServer.HttpServer;
+          const port = (httpServer.address as { readonly port: number }).port;
+
+          let mockUplinkWs!: MockEdgeWebSocket;
+          const clientWsMap = new Map<number, MockEdgeWebSocket>();
+          const uplink = new EdgeTunnelUplink({
+            uplinkUrl: "wss://relay.example.test/v2/uplink/env-uplink-test",
+            connectorToken: "oc_env_secret_token",
+            localOrigin: `http://127.0.0.1:${port}`,
+            environmentId: descriptor.environmentId,
+            environmentPublicKeyPem: keys.publicKeyPem,
+            environmentPrivateKeyPem: keys.privateKeyPem,
+            getDescriptor: async () => descriptor,
+            coalesceMs: 4,
+            createWebSocket: (url, opts) => {
+              if (url.startsWith("wss://relay.example.test")) {
+                mockUplinkWs = new MockEdgeWebSocket(url, opts);
+                return mockUplinkWs;
+              }
+              const protocols =
+                opts?.protocols === undefined
+                  ? undefined
+                  : typeof opts.protocols === "string"
+                    ? [opts.protocols]
+                    : [...opts.protocols];
+              return new UndiciWebSocket(url, {
+                ...(protocols ? { protocols } : {}),
+                ...(opts?.headers ? { headers: opts.headers } : {}),
+              }) as unknown as EdgeUplinkWebSocketLike;
+            },
+          });
+
+          yield* Effect.acquireRelease(
+            Effect.promise(() => uplink.start()),
+            () => Effect.promise(() => uplink.stop()),
+          );
+          mockUplinkWs.open();
+
+          const origSend = mockUplinkWs.send.bind(mockUplinkWs);
+          mockUplinkWs.send = (data) => {
+            origSend(data);
+            if (typeof data === "string") return;
+            const frame = decodeEdgeMuxFrame(data);
+            const targetClient = clientWsMap.get(frame.channelId);
+            if (!targetClient) return;
+            if (frame.type === EdgeMuxFrameType.E2EE_ACK) {
+              targetClient.emit("message", { data });
+            } else if (frame.type === EdgeMuxFrameType.RPC_DATA) {
+              if ((frame.flags & EdgeMuxFlags.ENCRYPTED_E2EE_V1) !== 0) {
+                targetClient.emit("message", { data });
+              } else {
+                const items =
+                  (frame.flags & EdgeMuxFlags.BATCHED_FRAMES) !== 0
+                    ? unpackBatchPayloads(frame.payload)
+                    : [frame.payload];
+                for (const item of items) {
+                  targetClient.emit("message", { data: new TextDecoder().decode(item) });
+                }
+              }
+            }
+          };
+
+          const clientReply = Promise.withResolvers<string>();
+          const clientOpened = Promise.withResolvers<void>();
+          const clientCtor = createOpenConnectE2eeWebSocketConstructor(
+            (url, opts) => {
+              expect(url).not.toContain("wsTicket");
+              expect(url).not.toContain("dpop");
+              expect(opts).toBe("t3-rpc-v2");
+              const sock = new MockEdgeWebSocket(
+                url,
+                typeof opts === "string" ? { protocols: opts } : undefined,
+              );
+              clientWsMap.set(11, sock);
+              const origClientSend = sock.send.bind(sock);
+              sock.send = (data) => {
+                origClientSend(data);
+                if (typeof data === "string") {
+                  if (data === "ping") return;
+                  mockUplinkWs.emit("message", {
+                    data: encodeEdgeMuxFrame({
+                      version: EDGE_MUX_VERSION,
+                      type: EdgeMuxFrameType.RPC_DATA,
+                      flags: EdgeMuxFlags.NONE,
+                      channelId: 11,
+                      seq: 0,
+                      payload: new TextEncoder().encode(data),
+                    }),
+                  });
+                  return;
+                }
+                const rewritten = new Uint8Array(data);
+                new DataView(
+                  rewritten.buffer,
+                  rewritten.byteOffset,
+                  rewritten.byteLength,
+                ).setUint16(3, 11, false);
+                mockUplinkWs.emit("message", { data: rewritten });
+              };
+              return sock as unknown as ReturnType<typeof clientCtor>;
+            },
+            {
+              environmentId: descriptor.environmentId,
+              environmentPublicKey: keys.publicKeyPem,
+            },
+          );
+
+          mockUplinkWs.emit("message", {
+            data: encodeEdgeMuxFrame({
+              version: EDGE_MUX_VERSION,
+              type: EdgeMuxFrameType.HELLO,
+              flags: EdgeMuxFlags.NONE,
+              channelId: 11,
+              seq: 0,
+              payload: encodeJsonPayload({
+                role: "client_rpc",
+                protocolVersion: "v2",
+                pathWithSearch: "/ws?orchestrationProtocol=2",
+                headers: { "sec-websocket-protocol": "t3-rpc-v2" },
+              }),
+            }),
+          });
+
+          const rpcSocket = clientCtor(
+            "wss://env.example.com/ws?orchestrationProtocol=2&wsTicket=tkt-1&dpop=dp-1",
+          );
+          rpcSocket.addEventListener("open", () => {
+            clientOpened.resolve();
+          });
+          rpcSocket.addEventListener("message", (ev) => {
+            if (typeof ev.data === "string") {
+              clientReply.resolve(ev.data);
+            }
+          });
+          clientWsMap.get(11)!.open();
+
+          yield* Effect.promise(() => clientOpened.promise);
+          rpcSocket.send('{"prompt":"e2ee-secret-prompt"}');
+
+          expect(JSON.parse(yield* Deferred.await(receivedRpcAuth))).toEqual({
+            type: "t3_ws_auth_v2",
+            wsTicket: "tkt-1",
+            dpop: "dp-1",
+          });
+          expect(yield* Deferred.await(receivedRpcPayload)).toBe('{"prompt":"e2ee-secret-prompt"}');
+          expect(JSON.parse(yield* Effect.promise(() => clientReply.promise))).toEqual({
+            serverEcho: '{"prompt":"e2ee-secret-prompt"}',
+          });
+
+          // Guest WS over v1 preserves cookie + origin + query string
+          const guestMessage = Promise.withResolvers<string>();
+          const guestWs = new MockEdgeWebSocket("wss://env.example.com/api/guest/ws?share=share-1");
+          guestWs.addEventListener("message", (ev) => {
+            if (typeof ev.data === "string") {
+              guestMessage.resolve(ev.data);
+            }
+          });
+          clientWsMap.set(12, guestWs);
+          mockUplinkWs.emit("message", {
+            data: encodeEdgeMuxFrame({
+              version: EDGE_MUX_VERSION,
+              type: EdgeMuxFrameType.HELLO,
+              flags: EdgeMuxFlags.NONE,
+              channelId: 12,
+              seq: 0,
+              payload: encodeJsonPayload({
+                role: "client_guest",
+                protocolVersion: "v1",
+                pathWithSearch: "/api/guest/ws?share=share-1",
+                headers: {
+                  cookie: "t3_guest_share_1=guest-cookie-abc",
+                  origin: "https://env.example.com",
+                },
+              }),
+            }),
+          });
+
+          const guestInfo = yield* Deferred.await(receivedGuestInfo);
+          expect(guestInfo.cookie).toBe("t3_guest_share_1=guest-cookie-abc");
+          expect(guestInfo.origin).toBe("https://env.example.com");
+          expect(guestInfo.url).toBe("/api/guest/ws?share=share-1");
+          expect(yield* Effect.promise(() => guestMessage.promise)).toBe(
+            '{"guest":"hello-from-host"}',
+          );
+        }).pipe(Effect.provide(serverLayer));
+      }),
+  );
+
+  it.effect(
+    "isolates local WebSocket constructor failures, rejects plaintext RPC_DATA on v2, and propagates local close codes",
+    () =>
+      Effect.gen(function* () {
+        const keys = yield* Effect.promise(() => generateEd25519Pair());
+        let mockUplinkWs!: MockEdgeWebSocket;
+        const localSockets = new Map<string, MockEdgeWebSocket>();
+
+        const uplink = new EdgeTunnelUplink({
+          uplinkUrl: "wss://relay.example.test/v2/uplink/env-uplink-hardening",
+          connectorToken: "oc_env_secret_token",
+          localOrigin: "http://127.0.0.1:3773",
+          environmentId: descriptor.environmentId,
+          environmentPublicKeyPem: keys.publicKeyPem,
+          environmentPrivateKeyPem: keys.privateKeyPem,
+          getDescriptor: async () => descriptor,
+          createWebSocket: (url, opts) => {
+            if (url.startsWith("wss://relay.example.test")) {
+              mockUplinkWs = new MockEdgeWebSocket(url, opts);
+              return mockUplinkWs;
+            }
+            if (url.includes("throw=1")) {
+              throw new Error("Simulated Undici invalid subprotocol SyntaxError");
+            }
+            const ws = new MockEdgeWebSocket(url, opts);
+            localSockets.set(url, ws);
+            return ws;
+          },
+        });
+
+        yield* Effect.acquireRelease(
+          Effect.promise(() => uplink.start()),
+          () => Effect.promise(() => uplink.stop()),
+        );
+        mockUplinkWs.open();
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                if (mockUplinkWs.sent.length > 0) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+
+        // 1. Constructor throw on guest/v1 closes ONLY channel 20 with code 1011 (never crashes uplink)
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HELLO,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 20,
+            seq: 0,
+            payload: encodeJsonPayload({
+              role: "client_guest",
+              protocolVersion: "v1",
+              pathWithSearch: "/api/guest/ws?throw=1",
+              headers: { "sec-websocket-protocol": "dup, dup" },
+            }),
+          }),
+        });
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                const found = mockUplinkWs.sent
+                  .filter((x): x is Uint8Array => x instanceof Uint8Array)
+                  .map(decodeEdgeMuxFrame)
+                  .some((f) => f.channelId === 20 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+                if (found) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+        const ch20Close = mockUplinkWs.sent
+          .filter((x): x is Uint8Array => x instanceof Uint8Array)
+          .map(decodeEdgeMuxFrame)
+          .find((f) => f.channelId === 20 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+        expect(ch20Close).toBeDefined();
+        expect(decodeJsonPayload<{ code?: number }>(ch20Close!.payload).code).toBe(1011);
+
+        // 2. Unencrypted RPC_DATA on v2 channel 21 before E2EE_INIT is rejected with 4403
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HELLO,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 21,
+            seq: 0,
+            payload: encodeJsonPayload({
+              role: "client_rpc",
+              protocolVersion: "v2",
+              pathWithSearch: "/ws",
+              headers: { "sec-websocket-protocol": "t3-rpc-v2" },
+            }),
+          }),
+        });
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.RPC_DATA,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 21,
+            seq: 1,
+            payload: new TextEncoder().encode('{"type":"t3_ws_auth_v2","wsTicket":"leak"}'),
+          }),
+        });
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                const found = mockUplinkWs.sent
+                  .filter((x): x is Uint8Array => x instanceof Uint8Array)
+                  .map(decodeEdgeMuxFrame)
+                  .some((f) => f.channelId === 21 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+                if (found) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+        const ch21Close = mockUplinkWs.sent
+          .filter((x): x is Uint8Array => x instanceof Uint8Array)
+          .map(decodeEdgeMuxFrame)
+          .find((f) => f.channelId === 21 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+        expect(decodeJsonPayload<{ code?: number }>(ch21Close!.payload).code).toBe(4403);
+
+        // 3. Local close code 4401 propagates via CHANNEL_CLOSE payload
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HELLO,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 22,
+            seq: 0,
+            payload: encodeJsonPayload({
+              role: "client_guest",
+              protocolVersion: "v1",
+              pathWithSearch: "/api/guest/ws?share=revoked",
+              headers: { "sec-websocket-protocol": "bad, bad" },
+            }),
+          }),
+        });
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                if (localSockets.has("ws://127.0.0.1:3773/api/guest/ws?share=revoked")) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+        const localGuest = localSockets.get("ws://127.0.0.1:3773/api/guest/ws?share=revoked")!;
+        expect(localGuest.options?.protocols).toBeUndefined();
+        localGuest.open();
+        localGuest.close(4401, "share_revoked");
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                const found = mockUplinkWs.sent
+                  .filter((x): x is Uint8Array => x instanceof Uint8Array)
+                  .map(decodeEdgeMuxFrame)
+                  .some((f) => f.channelId === 22 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+                if (found) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+        const ch22Close = mockUplinkWs.sent
+          .filter((x): x is Uint8Array => x instanceof Uint8Array)
+          .map(decodeEdgeMuxFrame)
+          .find((f) => f.channelId === 22 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+        expect(decodeJsonPayload<{ code?: number; reason?: string }>(ch22Close!.payload)).toEqual({
+          code: 4401,
+          reason: "share_revoked",
+        });
+      }),
   );
 });

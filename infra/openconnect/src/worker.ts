@@ -274,9 +274,11 @@ export function createOpenConnectFetchHandler(options?: {
               readonly checkedAt: string;
               readonly descriptor: Record<string, unknown> | null;
               readonly lanHints: ReadonlyArray<string>;
+              readonly e2eeSupported?: boolean;
             };
             return {
               ...envRec,
+              e2eeSupported: Boolean(envRec.e2eeSupported) || presence.e2eeSupported === true,
               ...(presence.lanHints.length > 0 ? { lanHints: presence.lanHints } : {}),
               liveStatus: {
                 status: presence.status,
@@ -453,7 +455,7 @@ export function createOpenConnectFetchHandler(options?: {
           endpointHttpBaseUrl: endpoint.httpBaseUrl,
           endpointWsBaseUrl: endpoint.wsBaseUrl,
           endpointProviderKind: endpoint.providerKind,
-          e2eeSupported: false,
+          e2eeSupported: managedTunnelsEnabled,
           notificationsEnabled: body.notificationsEnabled,
           liveActivitiesEnabled: body.liveActivitiesEnabled,
           managedTunnelsEnabled,
@@ -559,7 +561,7 @@ export function createOpenConnectFetchHandler(options?: {
                   tunnelName: hostname,
                   connectorToken: environmentCredential,
                   uplinkUrl,
-                  e2eeSupported: false,
+                  e2eeSupported: managedTunnelsEnabled,
                 }
               : null,
             relayIssuer: auth.issuer,

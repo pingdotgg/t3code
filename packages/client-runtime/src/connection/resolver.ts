@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
 import {
@@ -19,6 +20,8 @@ import {
 } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -190,15 +193,52 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
 const makeRelayBroker = Effect.fn("clientRuntime.connection.broker.makeRelay")(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const discovery = yield* Effect.serviceOption(
+    RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+  );
+  const dpopSigner = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
 
   return Effect.fnUntraced(
     function* (target: RelayConnectionTarget) {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
       });
+      let discoveryState = Option.isSome(discovery)
+        ? yield* SubscriptionRef.get(discovery.value.state)
+        : undefined;
+      if (
+        Option.isSome(discovery) &&
+        discoveryState !== undefined &&
+        !discoveryState.listed &&
+        !discoveryState.environments.has(target.environmentId)
+      ) {
+        yield* discovery.value.refresh;
+        discoveryState = yield* SubscriptionRef.get(discovery.value.state);
+      }
+      const discovered = discoveryState?.environments.get(target.environmentId)?.environment;
+      const environmentPublicKey = discovered?.environmentPublicKey?.trim();
+      const thumbprint =
+        discovered?.e2eeSupported === true &&
+        discovered.endpoint.providerKind === "t3_relay" &&
+        environmentPublicKey !== undefined &&
+        environmentPublicKey.length > 0 &&
+        Option.isSome(dpopSigner)
+          ? yield* dpopSigner.value.thumbprint.pipe(Effect.option)
+          : Option.none<string>();
+      const e2ee =
+        discovered?.e2eeSupported === true &&
+        discovered.endpoint.providerKind === "t3_relay" &&
+        environmentPublicKey !== undefined &&
+        environmentPublicKey.length > 0
+          ? {
+              environmentPublicKey,
+              ...(Option.isSome(thumbprint) ? { clientDpopThumbprint: thumbprint.value } : {}),
+            }
+          : undefined;
       return {
         ...authorized,
         target,
+        ...(e2ee === undefined ? {} : { e2ee }),
       } satisfies PreparedConnection;
     },
     Effect.withSpan("clientRuntime.connection.broker.relay"),

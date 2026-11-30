@@ -8,11 +8,18 @@ import {
   EdgeMuxFrameType,
   encodeEdgeMuxFrame,
   encodeJsonPayload,
+  maybeCompressPayload,
 } from "@t3tools/shared/edgeMux";
 import * as NodeSqlite from "node:sqlite";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+
+import { createOpenConnectE2eeWebSocketConstructor } from "../../../packages/client-runtime/src/rpc/e2eeSocket.ts";
+import {
+  EdgeTunnelUplink,
+  type EdgeUplinkWebSocketLike,
+} from "../../../apps/server/src/cloud/EdgeTunnelUplink.ts";
 
 const TEST_NOW_ISO = "2026-11-29T12:00:00.000Z";
 const TEST_NOW_MS = Date.parse(TEST_NOW_ISO);
@@ -857,7 +864,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
 
     const link1 = await linkEnv("env-1", "MacBook", env1Keys);
     const link2 = await linkEnv("env-2", "LinuxBox", env2Keys);
-    expect(link1.endpointRuntime.e2eeSupported).toBe(false);
+    expect(link1.endpointRuntime.e2eeSupported).toBe(true);
     expect(link1.endpoint.httpBaseUrl).not.toBe(link2.endpoint.httpBaseUrl);
     expect(new URL(link1.endpoint.httpBaseUrl).hostname).toMatch(
       /^[0-9a-f]{16}\.env\.example\.com$/,
@@ -1679,19 +1686,30 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     const uplink1 = new FakeWebSocket();
     const uplink2 = new FakeWebSocket();
     edge.core.attachUplink(uplink1 as unknown as WebSocket);
-    const clientWs = new FakeWebSocket();
+    const staleClientWs = new FakeWebSocket();
     edge.core.attachClientSocket({
-      serverWs: clientWs as unknown as WebSocket,
+      serverWs: staleClientWs as unknown as WebSocket,
+      role: "client_guest",
+      protocolVersion: "v1",
+      initialPathWithSearch: "/api/guest/ws?share=s1",
+      headers: {},
+    });
+    edge.core.attachUplink(uplink2 as unknown as WebSocket);
+    // Prior-generation clients are closed with 1012 so they reconnect to the new uplink immediately.
+    expect(staleClientWs.closed).toBe(true);
+    expect(staleClientWs.closeCode).toBe(1012);
+    const activeClientWs = new FakeWebSocket();
+    edge.core.attachClientSocket({
+      serverWs: activeClientWs as unknown as WebSocket,
       role: "client_rpc",
       protocolVersion: "v2",
       initialPathWithSearch: "/ws",
       headers: {},
     });
-    edge.core.attachUplink(uplink2 as unknown as WebSocket);
-    // Simulate late close event on stale uplink1 after uplink2 took over
+    // Simulate late close event on stale uplink1 after uplink2 took over — must NOT drop activeClientWs.
     edge.core.handleWebSocketClose(uplink1 as unknown as WebSocket);
     expect(edge.core.getPresence().status).toBe("online");
-    expect(clientWs.closed).toBe(false);
+    expect(activeClientWs.closed).toBe(false);
 
     uplink2.onPeerMessage = (raw) => {
       if (typeof raw === "string") return;
@@ -2210,5 +2228,408 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
       env,
     );
     expect(requestedPath).toBe("/api/t3-connect/mint-credential");
+  });
+
+  it("negotiates full client E2EE <-> EnvironmentEdgeCore (v2) <-> EdgeTunnelUplink roundtrip without exposing plaintext, keeps v1 fallback, and routes /api/guest/ws with cookies", async () => {
+    vi.useRealTimers();
+    const { env, edges } = await createTestHarness();
+    const envKeys = await makeEd25519Pair();
+    const edgeStub = env.ENV_EDGE.get(env.ENV_EDGE.idFromName("env-e2ee-e2e"));
+    await edgeStub.fetch("https://edge.internal/internal/presence", {
+      headers: { "x-openconnect-internal": "1" },
+    });
+    const edge = edges.get("env-e2ee-e2e")!;
+
+    type SocketEventType = "open" | "message" | "error" | "close";
+    type Listener = (event: {
+      readonly data?: unknown;
+      readonly code?: number;
+      readonly reason?: string;
+    }) => void;
+
+    class LocalBridgeWebSocket implements EdgeUplinkWebSocketLike {
+      readyState = 0;
+      private readonly listeners = new Map<SocketEventType, Set<Listener>>();
+      peer: LocalBridgeWebSocket | null = null;
+      attachment: unknown = null;
+      readonly sent: Array<string | Uint8Array> = [];
+      closeCode: number | null = null;
+      closed = false;
+
+      serializeAttachment(v: unknown) {
+        this.attachment = v;
+      }
+      deserializeAttachment() {
+        return this.attachment;
+      }
+      addEventListener(type: string, listener: Listener) {
+        const key = type as SocketEventType;
+        const set = this.listeners.get(key) ?? new Set<Listener>();
+        set.add(listener);
+        this.listeners.set(key, set);
+      }
+      removeEventListener(type: string, listener: Listener) {
+        this.listeners.get(type as SocketEventType)?.delete(listener);
+      }
+      emit(
+        type: SocketEventType,
+        event: { readonly data?: unknown; readonly code?: number; readonly reason?: string } = {},
+      ) {
+        for (const l of Array.from(this.listeners.get(type) ?? [])) {
+          l(event);
+        }
+      }
+      open() {
+        this.readyState = 1;
+        this.emit("open");
+      }
+      send(data: string | Uint8Array | ArrayBuffer) {
+        const copy =
+          typeof data === "string"
+            ? data
+            : new Uint8Array(data instanceof Uint8Array ? data : new Uint8Array(data));
+        this.sent.push(copy);
+        if (this.peer) {
+          this.peer.emit("message", {
+            data:
+              typeof copy === "string"
+                ? copy
+                : (copy.buffer.slice(
+                    copy.byteOffset,
+                    copy.byteOffset + copy.byteLength,
+                  ) as ArrayBuffer),
+          });
+        }
+      }
+      close(code?: number, reason?: string) {
+        if (this.closed) return;
+        this.closed = true;
+        this.readyState = 3;
+        this.closeCode = code ?? 1000;
+        this.emit("close", {
+          ...(code !== undefined ? { code } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        });
+      }
+    }
+
+    const doObservedFrames: Array<string | Uint8Array> = [];
+    const uplinkSide = new LocalBridgeWebSocket();
+    const doUplinkSide = new LocalBridgeWebSocket();
+    uplinkSide.send = (data) => {
+      const copy =
+        typeof data === "string"
+          ? data
+          : new Uint8Array(data instanceof Uint8Array ? data : new Uint8Array(data));
+      doObservedFrames.push(copy);
+      edge.core.handleWebSocketMessage(
+        doUplinkSide as unknown as WebSocket,
+        typeof copy === "string"
+          ? copy
+          : (copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength) as ArrayBuffer),
+      );
+    };
+    doUplinkSide.send = (data) => {
+      const copy =
+        typeof data === "string"
+          ? data
+          : new Uint8Array(data instanceof Uint8Array ? data : new Uint8Array(data));
+      doObservedFrames.push(copy);
+      uplinkSide.emit("message", {
+        data:
+          typeof copy === "string"
+            ? copy
+            : (copy.buffer.slice(
+                copy.byteOffset,
+                copy.byteOffset + copy.byteLength,
+              ) as ArrayBuffer),
+      });
+    };
+
+    const localSockets: Array<{
+      readonly url: string;
+      readonly opts:
+        | {
+            readonly headers?: Record<string, string>;
+            readonly protocols?: string | ReadonlyArray<string>;
+          }
+        | undefined;
+      readonly ws: LocalBridgeWebSocket;
+    }> = [];
+
+    const uplink = new EdgeTunnelUplink({
+      uplinkUrl: "wss://relay.example.com/v2/uplink/env-e2ee-e2e",
+      connectorToken: "oc_env_tok",
+      localOrigin: "http://127.0.0.1:3773",
+      environmentId: "env-e2ee-e2e",
+      environmentPublicKeyPem: envKeys.publicKeyPem,
+      environmentPrivateKeyPem: envKeys.privateKeyPem,
+      getDescriptor: async () => ({
+        environmentId: "env-e2ee-e2e" as never,
+        label: "DO E2EE Host",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.1.0-test",
+        capabilities: { repositoryIdentity: true },
+      }),
+      coalesceMs: 4,
+      createWebSocket: (url, opts) => {
+        if (url.startsWith("wss://relay.example.com")) {
+          return uplinkSide;
+        }
+        const serverPeer = new LocalBridgeWebSocket();
+        const clientPeer = new LocalBridgeWebSocket();
+        serverPeer.peer = clientPeer;
+        clientPeer.peer = serverPeer;
+        localSockets.push({ url, opts, ws: serverPeer });
+        queueMicrotask(() => {
+          serverPeer.open();
+          clientPeer.open();
+        });
+        return clientPeer;
+      },
+    });
+
+    await uplink.start();
+    edge.core.attachUplink(doUplinkSide as unknown as WebSocket);
+    doUplinkSide.readyState = 1;
+    uplinkSide.open();
+
+    // 1. Full v2 E2EE roundtrip through DO + EdgeTunnelUplink
+    const upgradeV2 = edge.core.resolveClientUpgrade(
+      new Request("https://abc123.env.example.com/ws?orchestrationProtocol=2", {
+        headers: {
+          upgrade: "websocket",
+          "sec-websocket-protocol": "t3-rpc-v2",
+        },
+      }),
+    );
+    expect(upgradeV2.role).toBe("client_rpc");
+    expect(upgradeV2.protocolVersion).toBe("v2");
+    expect(upgradeV2.responseHeaders).toEqual({ "sec-websocket-protocol": "t3-rpc-v2" });
+    expect(upgradeV2.headers["sec-websocket-protocol"]).toBe("t3-rpc-v2");
+
+    const doClientV2 = new LocalBridgeWebSocket();
+    const clientV2Inner = new LocalBridgeWebSocket();
+    doClientV2.send = (data) => {
+      const copy =
+        typeof data === "string"
+          ? data
+          : new Uint8Array(data instanceof Uint8Array ? data : new Uint8Array(data));
+      clientV2Inner.emit("message", {
+        data:
+          typeof copy === "string"
+            ? copy
+            : (copy.buffer.slice(
+                copy.byteOffset,
+                copy.byteOffset + copy.byteLength,
+              ) as ArrayBuffer),
+      });
+    };
+    clientV2Inner.send = (data) => {
+      edge.core.handleWebSocketMessage(
+        doClientV2 as unknown as WebSocket,
+        typeof data === "string"
+          ? data
+          : data instanceof Uint8Array
+            ? (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+            : data,
+      );
+    };
+    edge.core.attachClientSocket({
+      serverWs: doClientV2 as unknown as WebSocket,
+      role: upgradeV2.role,
+      protocolVersion: upgradeV2.protocolVersion,
+      initialPathWithSearch: upgradeV2.initialPathWithSearch,
+      headers: upgradeV2.headers,
+    });
+    doClientV2.readyState = 1;
+
+    const e2eeCtor = createOpenConnectE2eeWebSocketConstructor(() => clientV2Inner, {
+      environmentId: "env-e2ee-e2e",
+      environmentPublicKey: envKeys.publicKeyPem,
+    });
+    const rpcClient = e2eeCtor(
+      "wss://abc123.env.example.com/ws?orchestrationProtocol=2&wsTicket=v2-ticket&dpop=v2-dpop",
+    );
+
+    const v2OpenPromise = new Promise<void>((resolve) => {
+      rpcClient.addEventListener("open", () => resolve());
+    });
+    const v2ReplyPromise = new Promise<string>((resolve) => {
+      rpcClient.addEventListener("message", (ev) => {
+        if (typeof ev.data === "string") resolve(ev.data);
+      });
+    });
+
+    clientV2Inner.open();
+    await v2OpenPromise;
+
+    const localV2Entry = localSockets.find((s) => s.url.includes("/ws"))!;
+    expect(localV2Entry.opts?.protocols).toEqual(["t3-rpc-v2"]);
+    localV2Entry.ws.addEventListener("message", (ev) => {
+      if (typeof ev.data === "string" && ev.data.includes("PROMPT_SECRET_999")) {
+        localV2Entry.ws.send(JSON.stringify({ hostReply: `ECHO:${ev.data}` }));
+      }
+    });
+
+    rpcClient.send('{"prompt":"PROMPT_SECRET_999"}');
+    const reply = await v2ReplyPromise;
+    expect(JSON.parse(reply)).toEqual({
+      hostReply: 'ECHO:{"prompt":"PROMPT_SECRET_999"}',
+    });
+
+    // Verify DO NEVER saw the prompt, host reply, wsTicket, or dpop in plaintext
+    for (const observed of doObservedFrames) {
+      const text = typeof observed === "string" ? observed : new TextDecoder().decode(observed);
+      expect(text).not.toContain("PROMPT_SECRET_999");
+      expect(text).not.toContain("hostReply");
+      expect(text).not.toContain("v2-ticket");
+      expect(text).not.toContain("v2-dpop");
+    }
+
+    // Verify ANY plaintext text frame (other than ping/pong) on v2 is immediately rejected with 1008
+    const secondTextWs = new LocalBridgeWebSocket();
+    edge.core.attachClientSocket({
+      serverWs: secondTextWs as unknown as WebSocket,
+      role: "client_rpc",
+      protocolVersion: "v2",
+      initialPathWithSearch: "/ws",
+      headers: { "sec-websocket-protocol": "t3-rpc-v2" },
+    });
+    edge.core.handleWebSocketMessage(
+      secondTextWs as unknown as WebSocket,
+      JSON.stringify({ type: "t3_ws_auth_v2", wsTicket: "t1" }),
+    );
+    expect(secondTextWs.closed).toBe(true);
+    expect(secondTextWs.closeCode).toBe(1008);
+
+    // 2. Legacy v1 client works against the exact same EnvironmentEdgeCore and strips untrusted subprotocols
+    const upgradeV1 = edge.core.resolveClientUpgrade(
+      new Request("https://abc123.env.example.com/ws?wsTicket=legacy-tkt", {
+        headers: { upgrade: "websocket", "sec-websocket-protocol": "bad, bad" },
+      }),
+    );
+    expect(upgradeV1.protocolVersion).toBe("v1");
+    expect(upgradeV1.responseHeaders).toEqual({});
+    expect(upgradeV1.headers["sec-websocket-protocol"]).toBeUndefined();
+
+    // 3. /api/guest/ws?share=share-42 forwards cookie + origin, forces v1, strips subprotocol, answers ping->pong, preserves compressed+raw ordering, and propagates close codes
+    const upgradeGuest = edge.core.resolveClientUpgrade(
+      new Request("https://abc123.env.example.com/api/guest/ws?share=share-42", {
+        headers: {
+          upgrade: "websocket",
+          cookie: "t3_guest_share_42=guest-sess",
+          origin: "https://abc123.env.example.com",
+          "sec-websocket-protocol": "t3-rpc-v2, bad",
+        },
+      }),
+    );
+    expect(upgradeGuest.role).toBe("client_guest");
+    expect(upgradeGuest.protocolVersion).toBe("v1");
+    expect(upgradeGuest.responseHeaders).toEqual({});
+    expect(upgradeGuest.headers["sec-websocket-protocol"]).toBeUndefined();
+    expect(upgradeGuest.headers.cookie).toBe("t3_guest_share_42=guest-sess");
+    expect(upgradeGuest.headers.origin).toBe("https://abc123.env.example.com");
+
+    const doGuestWs = new LocalBridgeWebSocket();
+    const guestChannelId = edge.core.attachClientSocket({
+      serverWs: doGuestWs as unknown as WebSocket,
+      role: upgradeGuest.role,
+      protocolVersion: upgradeGuest.protocolVersion,
+      initialPathWithSearch: upgradeGuest.initialPathWithSearch,
+      headers: upgradeGuest.headers,
+    });
+    doGuestWs.readyState = 1;
+
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (localSockets.some((s) => s.url.includes("/api/guest/ws?share=share-42"))) resolve();
+        else setTimeout(check, 5);
+      };
+      check();
+    });
+    const localGuestEntry = localSockets.find((s) =>
+      s.url.includes("/api/guest/ws?share=share-42"),
+    )!;
+    expect(localGuestEntry.opts?.protocols).toBeUndefined();
+    expect(localGuestEntry.opts?.headers?.cookie).toBe("t3_guest_share_42=guest-sess");
+    expect(localGuestEntry.opts?.headers?.origin).toBe("https://abc123.env.example.com");
+
+    edge.core.handleWebSocketMessage(doGuestWs as unknown as WebSocket, "ping");
+    expect(doGuestWs.sent).toContain("pong");
+
+    const guestPlaintextPromise = new Promise<string>((resolve) => {
+      const origGuestSend = doGuestWs.send.bind(doGuestWs);
+      doGuestWs.send = (data) => {
+        origGuestSend(data);
+        if (typeof data === "string" && data !== "pong") resolve(data);
+      };
+    });
+    localGuestEntry.ws.send('{"guestEvent":"ok"}');
+    expect(await guestPlaintextPromise).toBe('{"guestEvent":"ok"}');
+
+    // Verify compressed snapshot followed immediately by raw update + CHANNEL_CLOSE(4401) preserves exact order
+    const orderedEvents: string[] = [];
+    const guestClosedPromise = new Promise<number | undefined>((resolve) => {
+      const origSend = doGuestWs.send.bind(doGuestWs);
+      doGuestWs.send = (data) => {
+        origSend(data);
+        if (typeof data === "string") orderedEvents.push(data);
+      };
+      const origClose = doGuestWs.close.bind(doGuestWs);
+      doGuestWs.close = (code, reason) => {
+        origClose(code, reason);
+        orderedEvents.push(`close:${code}`);
+        resolve(code);
+      };
+    });
+    const compressedSnap = await maybeCompressPayload(
+      new TextEncoder().encode(JSON.stringify({ type: "snapshot", pad: "a".repeat(1500) })),
+      1,
+    );
+    expect(compressedSnap.compressed).toBe(true);
+    edge.core.handleWebSocketMessage(
+      doUplinkSide as unknown as WebSocket,
+      encodeEdgeMuxFrame({
+        version: EDGE_MUX_VERSION,
+        type: EdgeMuxFrameType.RPC_DATA,
+        flags: EdgeMuxFlags.COMPRESSED_DEFLATE_RAW,
+        channelId: guestChannelId,
+        seq: 10,
+        payload: compressedSnap.bytes,
+      }).buffer as ArrayBuffer,
+    );
+    edge.core.handleWebSocketMessage(
+      doUplinkSide as unknown as WebSocket,
+      encodeEdgeMuxFrame({
+        version: EDGE_MUX_VERSION,
+        type: EdgeMuxFrameType.RPC_DATA,
+        flags: EdgeMuxFlags.NONE,
+        channelId: guestChannelId,
+        seq: 11,
+        payload: new TextEncoder().encode(JSON.stringify({ type: "update" })),
+      }).buffer as ArrayBuffer,
+    );
+    edge.core.handleWebSocketMessage(
+      doUplinkSide as unknown as WebSocket,
+      encodeEdgeMuxFrame({
+        version: EDGE_MUX_VERSION,
+        type: EdgeMuxFrameType.CHANNEL_CLOSE,
+        flags: EdgeMuxFlags.NONE,
+        channelId: guestChannelId,
+        seq: 12,
+        payload: encodeJsonPayload({ code: 4401, reason: "revoked" }),
+      }).buffer as ArrayBuffer,
+    );
+    expect(await guestClosedPromise).toBe(4401);
+    expect(orderedEvents).toHaveLength(3);
+    expect(JSON.parse(orderedEvents[0]!).type).toBe("snapshot");
+    expect(JSON.parse(orderedEvents[1]!).type).toBe("update");
+    expect(orderedEvents[2]).toBe("close:4401");
+
+    // Verify uplink HELLO e2eeSupported is persisted on presence
+    expect(edge.core.getPresence().e2eeSupported).toBe(true);
+
+    await uplink.stop();
   });
 });

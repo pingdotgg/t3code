@@ -339,7 +339,9 @@ interface ActiveWsChannel {
   readonly channelId: number;
   readonly role: "client_rpc" | "client_guest";
   readonly protocolVersion: "v1" | "v2";
-  readonly localWs: EdgeUplinkWebSocketLike;
+  readonly localWsUrl: string;
+  readonly forwardHeaders: Record<string, string>;
+  localWs: EdgeUplinkWebSocketLike | null;
   readonly coalescer: EdgeFrameCoalescer;
   readonly pendingOutboundToLocal: Array<string | Uint8Array>;
   localOpen: boolean;
@@ -907,6 +909,78 @@ export class EdgeTunnelUplink {
     } catch {}
   }
 
+  private openLocalWsForChannel(channel: ActiveWsChannel): boolean {
+    if (channel.closed || channel.localWs !== null) {
+      return channel.localWs !== null;
+    }
+    // Only advertise t3-rpc-v2 on negotiated v2 RPC channels; never forward untrusted subprotocols to loopback.
+    const protocols =
+      channel.role === "client_rpc" && channel.protocolVersion === "v2" ? ["t3-rpc-v2"] : undefined;
+    let localWs: EdgeUplinkWebSocketLike;
+    try {
+      localWs = this.createWebSocket(channel.localWsUrl, {
+        ...(protocols !== undefined ? { protocols } : {}),
+        headers: channel.forwardHeaders,
+      });
+    } catch {
+      this.cleanupWsChannel(channel.channelId, channel, true, {
+        code: 1011,
+        reason: "local_ws_init_failed",
+      });
+      return false;
+    }
+    channel.localWs = localWs;
+
+    localWs.addEventListener("open", () => {
+      if (channel.closed) return;
+      channel.localOpen = true;
+      for (const item of channel.pendingOutboundToLocal.splice(0)) {
+        localWs.send(item);
+      }
+    });
+
+    localWs.addEventListener("message", (event) => {
+      if (channel.closed) return;
+      if (typeof event.data === "string") {
+        channel.coalescer.push(textEncoder.encode(event.data));
+        return;
+      }
+      if (event.data instanceof Uint8Array) {
+        channel.coalescer.push(event.data);
+        return;
+      }
+      if (event.data instanceof ArrayBuffer) {
+        channel.coalescer.push(new Uint8Array(event.data));
+        return;
+      }
+      void messageDataToBytes(event.data).then((bytes) => {
+        if (!channel.closed) {
+          channel.coalescer.push(bytes);
+        }
+      });
+    });
+
+    localWs.addEventListener("close", (event) => {
+      if (channel.closed) return;
+      const closeInfo = {
+        ...(event.code !== undefined ? { code: event.code } : {}),
+        ...(event.reason !== undefined ? { reason: event.reason } : {}),
+      };
+      channel.coalescer.flushNow();
+      void channel.sendChain.finally(() => {
+        this.cleanupWsChannel(channel.channelId, channel, true, closeInfo);
+      });
+    });
+
+    localWs.addEventListener("error", () => {
+      this.cleanupWsChannel(channel.channelId, channel, true, {
+        code: 1011,
+        reason: channel.localOpen ? "local_ws_error" : "local_ws_rejected",
+      });
+    });
+    return true;
+  }
+
   private handleClientWsHello(channelId: number, payload: Uint8Array): void {
     const meta = decodeJsonPayload<{
       readonly role: "client_rpc" | "client_guest";
@@ -917,7 +991,7 @@ export class EdgeTunnelUplink {
 
     const targetHttpUrl = resolveSafeLoopbackPathUrl(meta.pathWithSearch, this.localOriginUrl);
     if (!targetHttpUrl) {
-      this.sendChannelClose(channelId);
+      this.sendChannelClose(channelId, 1008, "invalid_path");
       return;
     }
     const localWsUrl = new URL(targetHttpUrl.toString());
@@ -929,16 +1003,13 @@ export class EdgeTunnelUplink {
       false,
     );
 
-    const localWs = this.createWebSocket(localWsUrl.toString(), {
-      ...(meta.protocolVersion === "v2" ? { protocols: ["t3-rpc-v2"] } : {}),
-      headers: forwardHeaders,
-    });
-
     const channel: ActiveWsChannel = {
       channelId,
       role: meta.role,
       protocolVersion: meta.protocolVersion,
-      localWs,
+      localWsUrl: localWsUrl.toString(),
+      forwardHeaders,
+      localWs: null,
       coalescer: new EdgeFrameCoalescer({
         flushWindowMs: this.coalesceMs,
         maxBatchBytes: EDGE_MUX_MAX_CHUNK_BYTES,
@@ -956,34 +1027,10 @@ export class EdgeTunnelUplink {
     };
     this.wsChannels.set(channelId, channel);
 
-    localWs.addEventListener("open", () => {
-      if (channel.closed) return;
-      channel.localOpen = true;
-      for (const item of channel.pendingOutboundToLocal.splice(0)) {
-        localWs.send(item);
-      }
-    });
-
-    localWs.addEventListener("message", (event) => {
-      if (channel.closed) return;
-      void messageDataToBytes(event.data).then((bytes) => {
-        if (!channel.closed) {
-          channel.coalescer.push(bytes);
-        }
-      });
-    });
-
-    localWs.addEventListener("close", () => {
-      if (channel.closed) return;
-      channel.coalescer.flushNow();
-      void channel.sendChain.finally(() => {
-        this.cleanupWsChannel(channelId, channel, true);
-      });
-    });
-
-    localWs.addEventListener("error", () => {
-      this.cleanupWsChannel(channelId, channel, true);
-    });
+    // v2 RPC channels open their loopback WS only after E2EE_INIT completes so auth travels exclusively inside E2EE.
+    if (meta.protocolVersion !== "v2" || meta.role !== "client_rpc") {
+      this.openLocalWsForChannel(channel);
+    }
   }
 
   private enqueueOutboundRpcBatch(
@@ -1039,6 +1086,9 @@ export class EdgeTunnelUplink {
           environmentPrivateKeyPem: this.options.environmentPrivateKeyPem,
         });
         channel.e2eeSession = session;
+        if (!this.openLocalWsForChannel(channel)) {
+          return;
+        }
         this.sendFrame(
           encodeEdgeMuxFrame({
             version: EDGE_MUX_VERSION,
@@ -1055,6 +1105,7 @@ export class EdgeTunnelUplink {
           channelId,
           "e2ee_handshake_failed",
           error instanceof Error ? error.message : "E2EE handshake failed",
+          4403,
         );
         this.cleanupWsChannel(channelId, channel, false);
       });
@@ -1076,7 +1127,7 @@ export class EdgeTunnelUplink {
             throw new Error("Received encrypted RPC_DATA before E2EE handshake.");
           }
           payload = await channel.e2eeSession.decryptFrame(frame);
-        } else if (channel.e2eeSession) {
+        } else if (channel.e2eeSession || channel.protocolVersion === "v2") {
           throw new Error("Rejected unencrypted RPC_DATA on E2EE session.");
         }
 
@@ -1091,7 +1142,7 @@ export class EdgeTunnelUplink {
 
         for (const item of items) {
           const decoded = textDecoder.decode(item);
-          if (channel.localOpen && channel.localWs.readyState === 1) {
+          if (channel.localOpen && channel.localWs !== null && channel.localWs.readyState === 1) {
             channel.localWs.send(decoded);
           } else {
             channel.pendingOutboundToLocal.push(decoded);
@@ -1103,6 +1154,7 @@ export class EdgeTunnelUplink {
           channelId,
           "rpc_decode_failed",
           error instanceof Error ? error.message : "RPC decode failed",
+          4403,
         );
         this.cleanupWsChannel(channelId, channel, false);
       });
@@ -1112,16 +1164,17 @@ export class EdgeTunnelUplink {
     channelId: number,
     channel: ActiveWsChannel,
     notifyRemote: boolean,
+    closeInfo?: { readonly code?: number; readonly reason?: string },
   ): void {
     if (channel.closed) return;
     channel.closed = true;
     this.wsChannels.delete(channelId);
     channel.coalescer.dispose();
     try {
-      channel.localWs.close(1000, "closed");
+      channel.localWs?.close(1000, "closed");
     } catch {}
     if (notifyRemote) {
-      this.sendChannelClose(channelId);
+      this.sendChannelClose(channelId, closeInfo?.code, closeInfo?.reason);
     }
   }
 
@@ -1320,7 +1373,14 @@ export class EdgeTunnelUplink {
     }
   }
 
-  private sendChannelClose(channelId: number): void {
+  private sendChannelClose(channelId: number, code?: number, reason?: string): void {
+    const payload =
+      code !== undefined || (reason !== undefined && reason.length > 0)
+        ? encodeJsonPayload({
+            ...(code !== undefined ? { code } : {}),
+            ...(reason !== undefined && reason.length > 0 ? { reason } : {}),
+          })
+        : new Uint8Array(0);
     this.sendFrame(
       encodeEdgeMuxFrame({
         version: EDGE_MUX_VERSION,
@@ -1328,12 +1388,17 @@ export class EdgeTunnelUplink {
         flags: EdgeMuxFlags.NONE,
         channelId,
         seq: 0,
-        payload: new Uint8Array(0),
+        payload,
       }),
     );
   }
 
-  private sendChannelErrorAndClose(channelId: number, code: string, message: string): void {
+  private sendChannelErrorAndClose(
+    channelId: number,
+    code: string,
+    message: string,
+    closeCode = 1008,
+  ): void {
     this.sendFrame(
       encodeEdgeMuxFrame({
         version: EDGE_MUX_VERSION,
@@ -1344,7 +1409,7 @@ export class EdgeTunnelUplink {
         payload: encodeJsonPayload({ code, message }),
       }),
     );
-    this.sendChannelClose(channelId);
+    this.sendChannelClose(channelId, closeCode, code);
   }
 
   private sendTcpErrorAndClose(channelId: number, code: string, message: string): void {

@@ -78,6 +78,7 @@ export class EnvironmentEdgeCore {
   private nextChannelId = 1;
   private aggregateBufferedBytes = 0;
   private readonly pendingHttp = new Map<number, PendingHttpStream>();
+  private readonly v1ChannelChains = new Map<number, Promise<void>>();
 
   constructor(state: EdgeStateLike) {
     this.state = state;
@@ -117,6 +118,7 @@ export class EnvironmentEdgeCore {
         status TEXT NOT NULL,
         descriptor_json TEXT,
         lan_hints_json TEXT NOT NULL DEFAULT '[]',
+        e2ee_supported INTEGER NOT NULL DEFAULT 0,
         uplink_generation INTEGER NOT NULL DEFAULT 0,
         checked_at TEXT NOT NULL
       );
@@ -137,6 +139,11 @@ export class EnvironmentEdgeCore {
     if (!presenceCols.some((c) => c.name === "uplink_generation")) {
       this.sql.exec(
         `ALTER TABLE presence_state ADD COLUMN uplink_generation INTEGER NOT NULL DEFAULT 0`,
+      );
+    }
+    if (!presenceCols.some((c) => c.name === "e2ee_supported")) {
+      this.sql.exec(
+        `ALTER TABLE presence_state ADD COLUMN e2ee_supported INTEGER NOT NULL DEFAULT 0`,
       );
     }
   }
@@ -323,9 +330,11 @@ export class EnvironmentEdgeCore {
     readonly checkedAt: string;
     readonly descriptor: Record<string, unknown> | null;
     readonly lanHints: ReadonlyArray<string>;
+    readonly e2eeSupported: boolean;
   } {
     const uplink = this.getUplinkSocket();
     const row = this.sql.exec(`SELECT * FROM presence_state WHERE id = 1`).toArray()[0];
+    const e2eeSupported = Number(row?.e2ee_supported ?? 0) === 1;
     if (!uplink) {
       return {
         status: "offline",
@@ -336,6 +345,7 @@ export class EnvironmentEdgeCore {
         lanHints: row?.lan_hints_json
           ? (JSON.parse(String(row.lan_hints_json)) as ReadonlyArray<string>)
           : [],
+        e2eeSupported,
       };
     }
     return {
@@ -347,6 +357,7 @@ export class EnvironmentEdgeCore {
       lanHints: row?.lan_hints_json
         ? (JSON.parse(String(row.lan_hints_json)) as ReadonlyArray<string>)
         : [],
+      e2eeSupported,
     };
   }
 
@@ -354,23 +365,29 @@ export class EnvironmentEdgeCore {
     readonly status: "online" | "offline";
     readonly descriptor: Record<string, unknown> | null;
     readonly lanHints: ReadonlyArray<string>;
+    readonly e2eeSupported?: boolean;
     readonly uplinkGeneration?: number;
     readonly nowIso: string;
   }): void {
+    const e2eeSupportedValue =
+      input.e2eeSupported === undefined ? null : input.e2eeSupported ? 1 : 0;
     this.sql.exec(
-      `INSERT INTO presence_state (id, status, descriptor_json, lan_hints_json, uplink_generation, checked_at)
-       VALUES (1, ?, ?, ?, COALESCE(?, 0), ?)
+      `INSERT INTO presence_state (id, status, descriptor_json, lan_hints_json, e2ee_supported, uplink_generation, checked_at)
+       VALUES (1, ?, ?, ?, COALESCE(?, 0), COALESCE(?, 0), ?)
        ON CONFLICT(id) DO UPDATE SET
          status = excluded.status,
          descriptor_json = COALESCE(excluded.descriptor_json, presence_state.descriptor_json),
          lan_hints_json = excluded.lan_hints_json,
+         e2ee_supported = COALESCE(?, presence_state.e2ee_supported),
          uplink_generation = COALESCE(?, presence_state.uplink_generation),
          checked_at = excluded.checked_at`,
       input.status,
       input.descriptor ? JSON.stringify(input.descriptor) : null,
       JSON.stringify(input.lanHints),
+      e2eeSupportedValue,
       input.uplinkGeneration ?? null,
       input.nowIso,
+      e2eeSupportedValue,
       input.uplinkGeneration ?? null,
     );
   }
@@ -385,6 +402,16 @@ export class EnvironmentEdgeCore {
       uplinkGeneration: nextGeneration,
       nowIso: new Date().toISOString(),
     });
+    // Close prior-generation clients and pending HTTP streams because the new uplink does not hold their channels.
+    for (const chId of Array.from(this.pendingHttp.keys())) {
+      this.cleanupHttpStream(chId, new Error("uplink_replaced"));
+    }
+    this.v1ChannelChains.clear();
+    for (const clientWs of this.state.getWebSockets("client")) {
+      try {
+        clientWs.close(1012, "uplink_replaced");
+      } catch {}
+    }
     for (const old of this.state.getWebSockets("uplink")) {
       try {
         old.close(1012, "superseded");
@@ -442,6 +469,41 @@ export class EnvironmentEdgeCore {
       }),
     );
     return channelId;
+  }
+
+  resolveClientUpgrade(request: Request): {
+    readonly role: "client_rpc" | "client_guest";
+    readonly protocolVersion: "v1" | "v2";
+    readonly initialPathWithSearch: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly responseHeaders: Readonly<Record<string, string>>;
+  } {
+    const url = new URL(request.url);
+    const role = url.pathname.startsWith("/api/guest") ? "client_guest" : "client_rpc";
+    const protocolHeader = request.headers.get("sec-websocket-protocol") ?? "";
+    const isV2 =
+      role === "client_rpc" &&
+      protocolHeader
+        .split(",")
+        .map((s) => s.trim())
+        .includes("t3-rpc-v2");
+    const protocolVersion = isV2 ? "v2" : "v1";
+    const headers: Record<string, string> = {};
+    request.headers.forEach((v, k) => {
+      const lower = k.toLowerCase();
+      if (lower === "sec-websocket-protocol") return;
+      headers[lower] = v;
+    });
+    if (isV2) {
+      headers["sec-websocket-protocol"] = "t3-rpc-v2";
+    }
+    return {
+      role,
+      protocolVersion,
+      initialPathWithSearch: `${url.pathname}${url.search}`,
+      headers,
+      responseHeaders: isV2 ? { "sec-websocket-protocol": "t3-rpc-v2" } : {},
+    };
   }
 
   /**
@@ -668,36 +730,90 @@ export class EnvironmentEdgeCore {
     }
   }
 
+  private decodeChannelCloseMeta(payload: Uint8Array): {
+    readonly code: number;
+    readonly reason: string;
+  } {
+    if (payload.byteLength === 0) {
+      return { code: 1000, reason: "closed_by_host" };
+    }
+    try {
+      const parsed = decodeJsonPayload<{ readonly code?: unknown; readonly reason?: unknown }>(
+        payload,
+      );
+      const rawCode = typeof parsed.code === "number" ? parsed.code : 1000;
+      const code =
+        rawCode === 1000 ||
+        rawCode === 1008 ||
+        rawCode === 1011 ||
+        rawCode === 1012 ||
+        (rawCode >= 3000 && rawCode <= 4999)
+          ? rawCode
+          : 1000;
+      const reason =
+        typeof parsed.reason === "string" && parsed.reason.trim().length > 0
+          ? parsed.reason.slice(0, 120)
+          : "closed_by_host";
+      return { code, reason };
+    } catch {
+      return { code: 1000, reason: "closed_by_host" };
+    }
+  }
+
+  private enqueueV1ChannelWork(channelId: number, work: () => Promise<void> | void): void {
+    const prev = this.v1ChannelChains.get(channelId) ?? Promise.resolve();
+    const next = prev.then(work).catch(() => {});
+    this.v1ChannelChains.set(channelId, next);
+    void next.finally(() => {
+      if (this.v1ChannelChains.get(channelId) === next) {
+        this.v1ChannelChains.delete(channelId);
+      }
+    });
+  }
+
   private forwardUplinkFrameToV1Client(clientWs: WebSocket, frame: EdgeMuxFrame): void {
     if (frame.type !== EdgeMuxFrameType.RPC_DATA && frame.type !== EdgeMuxFrameType.TCP_DATA) {
       return;
     }
     if ((frame.flags & EdgeMuxFlags.ENCRYPTED_E2EE_V1) !== 0) {
-      try {
-        clientWs.close(1008, "e2ee_unsupported_on_v1");
-      } catch {}
-      return;
-    }
-    const sendUnpacked = (payload: Uint8Array) => {
-      const items =
-        (frame.flags & EdgeMuxFlags.BATCHED_FRAMES) !== 0
-          ? unpackBatchPayloads(payload)
-          : [payload];
-      for (const item of items) {
-        this.sendV1PayloadItem(clientWs, frame.type, item);
-      }
-    };
-    if ((frame.flags & EdgeMuxFlags.COMPRESSED_DEFLATE_RAW) !== 0) {
-      void decompressPayload(frame.payload)
-        .then(sendUnpacked)
-        .catch(() => {
+      if (this.v1ChannelChains.has(frame.channelId)) {
+        this.enqueueV1ChannelWork(frame.channelId, () => {
           try {
-            clientWs.close(1008, "invalid_compressed_frame");
+            clientWs.close(1008, "e2ee_unsupported_on_v1");
           } catch {}
         });
+      } else {
+        try {
+          clientWs.close(1008, "e2ee_unsupported_on_v1");
+        } catch {}
+      }
       return;
     }
-    sendUnpacked(frame.payload);
+    const frameFlags = frame.flags;
+    const frameType = frame.type;
+    const deliverPayload = (payload: Uint8Array) => {
+      const items =
+        (frameFlags & EdgeMuxFlags.BATCHED_FRAMES) !== 0 ? unpackBatchPayloads(payload) : [payload];
+      for (const item of items) {
+        this.sendV1PayloadItem(clientWs, frameType, item);
+      }
+    };
+    const isCompressed = (frameFlags & EdgeMuxFlags.COMPRESSED_DEFLATE_RAW) !== 0;
+    if (!isCompressed && !this.v1ChannelChains.has(frame.channelId)) {
+      deliverPayload(frame.payload);
+      return;
+    }
+    const framePayload = new Uint8Array(frame.payload);
+    this.enqueueV1ChannelWork(frame.channelId, async () => {
+      try {
+        const payload = isCompressed ? await decompressPayload(framePayload) : framePayload;
+        deliverPayload(payload);
+      } catch {
+        try {
+          clientWs.close(1008, "invalid_compressed_frame");
+        } catch {}
+      }
+    });
   }
 
   /**
@@ -723,11 +839,20 @@ export class EnvironmentEdgeCore {
         const hello = decodeJsonPayload<{
           readonly descriptor?: Record<string, unknown>;
           readonly lanHints?: ReadonlyArray<string>;
+          readonly e2eeSupported?: boolean;
+          readonly e2eeSuites?: ReadonlyArray<string>;
         }>(frame.payload);
+        const advertisedE2ee =
+          typeof hello.e2eeSupported === "boolean"
+            ? hello.e2eeSupported
+            : Array.isArray(hello.e2eeSuites)
+              ? hello.e2eeSuites.includes("e2ee_v1:p256-hkdf-aes256gcm")
+              : undefined;
         this.updatePresence({
           status: "online",
           descriptor: hello.descriptor ?? null,
           lanHints: hello.lanHints ?? [],
+          ...(advertisedE2ee !== undefined ? { e2eeSupported: advertisedE2ee } : {}),
           nowIso: new Date().toISOString(),
         });
         return;
@@ -799,16 +924,25 @@ export class EnvironmentEdgeCore {
       // Forward blind E2EE / RPC / TCP / Guest frames straight to target client socket
       const clientWs = this.findClientSocketByChannel(frame.channelId);
       if (!clientWs) return;
+      const clientAtt = this.readAttachment(clientWs);
       if (
         frame.type === EdgeMuxFrameType.CHANNEL_CLOSE ||
         frame.type === EdgeMuxFrameType.TCP_CLOSE
       ) {
+        const closeMeta = this.decodeChannelCloseMeta(frame.payload);
+        if (clientAtt?.protocolVersion === "v1" && this.v1ChannelChains.has(frame.channelId)) {
+          this.enqueueV1ChannelWork(frame.channelId, () => {
+            try {
+              clientWs.close(closeMeta.code, closeMeta.reason);
+            } catch {}
+          });
+          return;
+        }
         try {
-          clientWs.close(1000, "closed_by_host");
+          clientWs.close(closeMeta.code, closeMeta.reason);
         } catch {}
         return;
       }
-      const clientAtt = this.readAttachment(clientWs);
       if (clientAtt?.protocolVersion === "v1") {
         this.forwardUplinkFrameToV1Client(clientWs, frame);
         return;
@@ -830,7 +964,17 @@ export class EnvironmentEdgeCore {
         ws.send("pong");
         return;
       }
-      // Text frames (e.g., legacy RPC v1 JSON or first-frame v2 auth JSON) are wrapped by channelId
+      if (message === "pong") {
+        return;
+      }
+      if (att.role === "client_rpc" && att.protocolVersion === "v2") {
+        // v2 blind-E2EE sockets never send plaintext auth or RPC frames; auth travels inside encrypted RPC_DATA after E2EE_ACK.
+        try {
+          ws.close(1008, "forbidden_frame_type");
+        } catch {}
+        return;
+      }
+      // Text frames (e.g., legacy RPC v1 JSON, guest WS JSON, or first-frame v2 auth JSON) are wrapped by channelId
       const wrapped = encodeEdgeMuxFrame({
         version: EDGE_MUX_VERSION,
         type: att.role === "client_preview" ? EdgeMuxFrameType.TCP_DATA : EdgeMuxFrameType.RPC_DATA,
@@ -890,6 +1034,7 @@ export class EnvironmentEdgeCore {
       for (const chId of Array.from(this.pendingHttp.keys())) {
         this.cleanupHttpStream(chId, new Error("uplink_disconnected"));
       }
+      this.v1ChannelChains.clear();
       for (const clientWs of this.state.getWebSockets("client")) {
         try {
           clientWs.close(1012, "uplink_disconnected");
@@ -897,6 +1042,7 @@ export class EnvironmentEdgeCore {
       }
       return;
     }
+    this.v1ChannelChains.delete(att.channelId);
     const uplink = this.getUplinkSocket();
     if (uplink) {
       uplink.send(
@@ -1113,25 +1259,16 @@ export class EnvironmentEdgeDO implements DurableObject {
 
     // Client WebSocket upgrade (`/ws`, `/api/preview/tunnel`, `/api/guest/ws`)
     if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
-      const protocolHeader = request.headers.get("sec-websocket-protocol") ?? "";
-      const isV2 = protocolHeader
-        .split(",")
-        .map((s) => s.trim())
-        .includes("t3-rpc-v2");
-      const role = url.pathname.startsWith("/api/guest") ? "client_guest" : "client_rpc";
-      const forwardedHeaders: Record<string, string> = {};
-      request.headers.forEach((v, k) => {
-        forwardedHeaders[k.toLowerCase()] = v;
-      });
+      const upgrade = this.core.resolveClientUpgrade(request);
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
       try {
         this.core.attachClientSocket({
           serverWs: server,
-          role,
-          protocolVersion: isV2 ? "v2" : "v1",
-          initialPathWithSearch: `${url.pathname}${url.search}`,
-          headers: forwardedHeaders,
+          role: upgrade.role,
+          protocolVersion: upgrade.protocolVersion,
+          initialPathWithSearch: upgrade.initialPathWithSearch,
+          headers: upgrade.headers,
         });
       } catch {
         return Response.json({ error: "environment_offline" }, { status: 530 });
@@ -1139,7 +1276,9 @@ export class EnvironmentEdgeDO implements DurableObject {
       return new Response(null, {
         status: 101,
         webSocket: client,
-        ...(isV2 ? { headers: { "sec-websocket-protocol": "t3-rpc-v2" } } : {}),
+        ...(Object.keys(upgrade.responseHeaders).length > 0
+          ? { headers: upgrade.responseHeaders }
+          : {}),
       });
     }
 
