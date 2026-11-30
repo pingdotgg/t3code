@@ -13161,7 +13161,7 @@
   "f38cfff76578bff1": "Hitta mina projekt",
   "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser.",
   "53e3445f40979e50": "Läser konversationshistoriken.",
-  "c28218a21b0c1bc4": "Asks Grok Build for your account's usage, using the API key you gave T3 Code.",
+  "c28218a21b0c1bc4": "Frågar Grok Build om kontots användning med API-nyckeln du gav T3 Code.",
   "dd05e52097323d6a": "Läser sessionshistoriken.",
   "1c90379ba4454864": "Visa även min användningsstatistik från dessa agenter, vilket kan läsa deras inloggning för att kontrollera gränser",
   "16d657e5243b12c1": [

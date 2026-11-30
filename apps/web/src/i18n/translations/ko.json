@@ -13087,7 +13087,7 @@
   "f38cfff76578bff1": "내 프로젝트 찾기",
   "693a46777fff9c2c": "사용량 데이터베이스와, OpenCode에 Go 한도를 조회하기 위한 Go 키를 읽습니다.",
   "53e3445f40979e50": "대화 기록을 읽습니다.",
-  "c28218a21b0c1bc4": "Asks Grok Build for your account's usage, using the API key you gave T3 Code.",
+  "c28218a21b0c1bc4": "T3 Code에 입력한 API 키로 Grok Build에 계정 사용량을 조회합니다.",
   "dd05e52097323d6a": "세션 기록을 읽습니다.",
   "1c90379ba4454864": "이 에이전트들의 사용량 통계도 표시 (한도 확인을 위해 로그인 정보를 읽을 수 있음)",
   "16d657e5243b12c1": [
