@@ -41,7 +41,7 @@ export function getFileMetadataQueryAtom(
           literal && !isWindowsAbsolutePath(cwd)
           ? isAbsolutePath(hostPath)
             ? hostPath
-            : joinPath(cwd, hostPath, "/")
+            : joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/")
           : resolvePathLinkTarget(hostPath, cwd),
   );
   const absolute = isAbsolutePath(targetPath) || targetPath.startsWith("~/");
