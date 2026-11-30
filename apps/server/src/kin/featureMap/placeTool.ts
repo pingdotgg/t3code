@@ -91,7 +91,7 @@ const PlaceResult = Schema.Struct({
 
 const NO_PLACE = {
   matches: [],
-  note: "Kin's map has no place for that. If the person asked where something is, say you don't know where it is in Kin. Otherwise don't mention this lookup.",
+  note: "Kin's map has no place for that. A Confirm card has its own Cancel; a card that asks someone has its own Dismiss. For anything else, say you don't know where it is in Kin; don't guess a path.",
 } as const;
 const CARD_BUTTON = {
   matches: [],
