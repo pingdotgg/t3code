@@ -116,6 +116,56 @@ on the conn-server library counted 3,177,966 lines of release IR. The largest
 specialization accounted for 5,627 lines (0.18%); it deserializes the thread
 shell. Neither number by itself establishes removable binary size.
 
+### Move owned event values in conn-engine
+
+Three hot constructors already own the value they insert. Moving it into
+the finished object avoids serializing it into a second JSON tree.
+With identical recorded fixtures, the two implementations emitted the same
+367,508 bytes of stored event JSON, 383,002 bytes of stream event JSON and
+418,160 bytes of shell updates (390, 390 and 208 records respectively).
+
+On the ten-thread workload, GNU DHAT reported 1,462,121 allocations and
+365,960,903 allocated bytes, versus 1,569,168 and 384,374,347 for the
+preceding packaging candidate. Peak heap was 8,476,663 versus 8,418,360
+bytes (+0.69%). Relative to the repeated selector control, which builds
+the same Rust logic for GNU, allocation count fell 4.09%. DHAT stacks that
+included the JSON value serializer and one of the three changed functions
+fell from 64,221 allocation calls to 10,427, counting each call once.
+The stripped musl executable remained 33,720,672 bytes. Clean builds took
+521.62 seconds before and 523.54 seconds after on shared Beast. The engine
+added five physical Rust lines.
+
+The full workload rejected this change. Median diff-preview p99 across three
+paired runs rose from 172.20 to 334.30 ms. Two concurrent comparisons on
+swapped core sets gave 85.5/177.5 and 131.9/222.1 ms (control/candidate).
+One control/control pair also had large tail variation. A separate run
+gave both servers the same Git repository and CPU affinity. It alternated
+the order of 20 pairs of 40 diff-preview calls after ten recorded turns.
+Across 800 successful calls per executable, p50 was 34.98/36.40 ms and
+p99 was 175.62/320.48 ms. Both servers exited successfully. The allocation
+gain was repeatable, but the latency gate failed. The three production
+constructor changes were reverted. The cause of the higher tail is unknown.
+
+### SQLite statement preparation
+
+The deeper selector DHAT run had 407,919 allocation calls with SQLite
+statement preparation on the stack. Of those, 182,583 had
+`conn_engine::shell::one` as the first engine or server frame. This is
+12.1% of the 1,506,617 allocations in that run. The helper calls
+`Connection::query_row`, which prepares its SQL on each call. The writer
+already has a 64-entry prepared statement cache. Test reusing it for this
+helper after the event ownership trial. The count is an upper bound. Measure
+retained statement memory, cache eviction and the full workload before
+acceptance. Keep the SQL, parameter binding and row decoding unchanged.
+
+An isolated probe ran the pending request and pending secret queries from
+`shell::one` on the repository's entities table and waiting-secrets index.
+Each run issued 10,000 queries across ten thread IDs, checked 5,000 returned
+bodies and observed 5,000 absent rows. In uncached/cached/cached/uncached
+order it took 363/195/206/602 ms. SQLite reported 7,744 retained statement
+bytes with the cache and zero without it. This probe covered two queries.
+It does not measure the server's full cache occupancy.
+
 ### Rejected experiment: TCP_NODELAY on the main listener
 
 A one-line listener change reduced command-to-both-streams p50 from 43.03–47.11 ms
@@ -174,7 +224,13 @@ conn-provider-claude/src/launch_args.rs and conn-provider-codex/src/launch.rs.
 Both T3 adapters use the same tokenizeCliArgs from @t3tools/shared. Both Rust
 crates already use conn-provider-support. Moving the tokenizer there would
 remove one complete copy while preserving quoting, escaping and empty arguments.
-Check both providers' recorded argv before accepting it.
+The two Rust tokenizers returned identical tokens for 7,405 generated inputs.
+All 7,381 ASCII cases matched the checked-in TypeScript tokenizer. Nine of
+24 targeted Unicode cases already differ between Rust and TypeScript,
+including an unquoted nonbreaking space and an escaped byte-order mark.
+Preserve the Rust results in the deduplication step. Changing how provider
+arguments split is a separate behavior decision. Check both providers'
+recorded argv before accepting the move.
 
 Other matches include the bearer extractor in three conn-server modules, and
 JSON-to-pull-request key conversion in conn-engine and conn-mcp. Some struct
