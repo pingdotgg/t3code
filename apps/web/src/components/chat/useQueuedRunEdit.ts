@@ -481,25 +481,24 @@ export function useQueuedRunEdit(input: {
     const move = queuedMoveEntry(editKey, runId);
     const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
     const removed = result._tag === "Success";
-    const current = finishSave(removed);
-    if (!removed && current) {
+    if (!finishSave(removed)) return removed;
+    if (!removed) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg("Message is still queued. Try moving it to the stash again.")),
         }),
       );
+      return false;
     }
-    if (current && removed) {
-      if (move) discardStashedEditDraft(draftTarget, move);
-      else discardQueuedEditDraft(draftTarget);
-      if (currentRouteThreadKeyRef.current === editKey) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
-        focusComposerSoon();
-      }
+    if (move) discardStashedEditDraft(draftTarget, move);
+    else discardQueuedEditDraft(draftTarget);
+    if (currentRouteThreadKeyRef.current === editKey) {
+      promptRef.current = "";
+      composerRef.current?.resetCursorState();
+      focusComposerSoon();
     }
-    return removed;
+    return true;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(
