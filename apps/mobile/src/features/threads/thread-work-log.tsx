@@ -1150,6 +1150,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : null;
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
+  const outputImagesPending =
+    row.fetchesDetail && !streamsOutput && !fetchedDetail.data && !fetchedDetail.error;
   const fetchedOutput =
     !expanded || streamsOutput
       ? null
@@ -1394,7 +1396,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               answer={row.workEntry.questionAnswer}
             />
           ) : null}
-          {viewedImagePath ? (
+          {/* The stored picture is what the agent read, so it replaces the file once the result is known. */}
+          {viewedImagePath && outputImages.length === 0 && !outputImagesPending ? (
             <View className="pb-1.5">
               {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
             </View>

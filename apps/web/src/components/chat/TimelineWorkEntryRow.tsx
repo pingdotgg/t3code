@@ -61,7 +61,7 @@ import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.l
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { FetchedToolOutput, V2ItemInspector } from "./V2ItemInspector";
+import { FetchedToolOutput, FetchedToolOutputImages, V2ItemInspector } from "./V2ItemInspector";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -569,6 +569,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     plainOutput !== undefined &&
     workEntry.projectedItem !== undefined &&
     turnItemNeedsDetailFetch(workEntry.projectedItem.item);
+  const hostImage =
+    viewedImage && threadRef ? (
+      <ChatMarkdownAssetImage
+        environmentId={threadRef.environmentId}
+        resource={viewedImage.resource}
+        alt={viewedImage.alt}
+        srcFragment={viewedImage.srcFragment}
+        workspaceRoot={workspaceRoot}
+        maxHeightRem={16}
+        onImageExpand={expandImage}
+      />
+    ) : null;
   const canExpandProjectedItem = labelOnly
     ? expanded || labelCutOff
     : plainOutput !== undefined
@@ -765,17 +777,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         </>
       }
     >
-      {expanded && viewedImage && threadRef ? (
+      {expanded && hostImage ? (
         <WorkLogDetails kind="media">
-          <ChatMarkdownAssetImage
-            environmentId={threadRef.environmentId}
-            resource={viewedImage.resource}
-            alt={viewedImage.alt}
-            srcFragment={viewedImage.srcFragment}
-            workspaceRoot={workspaceRoot}
-            maxHeightRem={16}
-            onImageExpand={expandImage}
-          />
+          {/* The stored picture is what the agent read; the file may have changed or be gone since. */}
+          {plainOutputFetches && workEntry.projectedItem ? (
+            <FetchedToolOutputImages
+              projectedItem={workEntry.projectedItem}
+              environmentId={ctx.activeThreadEnvironmentId}
+              onImageExpand={expandImage}
+              source={ctx.turnItemSource}
+              fallback={hostImage}
+            />
+          ) : (
+            hostImage
+          )}
         </WorkLogDetails>
       ) : null}
       {expanded && workEntry.questionAnswer ? (
@@ -812,6 +827,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   environmentId={ctx.activeThreadEnvironmentId}
                   onImageExpand={expandImage}
                   source={ctx.turnItemSource}
+                  textOnly={hostImage !== null}
                 />
               ) : null}
             </>

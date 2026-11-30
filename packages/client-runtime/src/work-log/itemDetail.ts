@@ -225,7 +225,13 @@ function formatToolValue(
   previewedImageBlocks = toolOutputImageBlocks(value),
 ): string | null {
   if (value === undefined || value === null) return null;
-  if (hasImagePreview && isRecord(value) && value.type === "image") return null;
+  if (hasImagePreview && isRecord(value)) {
+    if (value.type === "image") return null;
+    // An image Read's metadata is stored beside the image block it describes once that is kept.
+    if (isRecord(value.structuredContent) && value.structuredContent.type === "image") {
+      return formatToolValue(value.content, false, previewedImageBlocks);
+    }
+  }
   const text = textFromBlocks(value, 0, previewedImageBlocks);
   if (text !== null) return text.trim() ? prettyJsonText(text) : null;
   return formatJsonValue(value);

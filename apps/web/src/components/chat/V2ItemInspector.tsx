@@ -213,12 +213,32 @@ export function FetchedToolOutput(props: {
   readonly environmentId: EnvironmentId;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
+  /** The stored images are drawn elsewhere, by `FetchedToolOutputImages`. */
+  readonly textOnly?: boolean;
 }) {
   const { output } = useFetchedTurnItem(props.projectedItem, props.environmentId, props.source);
   return (
-    <div className={cn("mt-1.5 space-y-1.5", monoClassName)}>
-      <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
+    <div className={cn("mt-1.5 space-y-1.5", props.textOnly && "empty:hidden", monoClassName)}>
+      {props.textOnly ? null : <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />}
       <ToolOutput {...output} onImageExpand={props.onImageExpand} />
+    </div>
+  );
+}
+
+/** The stored images of a tool result, or `fallback` once the result is known to hold none. */
+export function FetchedToolOutputImages(props: {
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly environmentId: EnvironmentId;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+  readonly source?: TurnItemSource | undefined;
+  readonly fallback: ReactNode;
+}) {
+  const { output } = useFetchedTurnItem(props.projectedItem, props.environmentId, props.source);
+  if (output.pending) return null;
+  if (output.images.length === 0) return props.fallback;
+  return (
+    <div className="space-y-1.5">
+      <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
     </div>
   );
 }
