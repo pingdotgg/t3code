@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ComposerContextRecord,
@@ -106,6 +107,7 @@ export function useComposerStash(input: {
   readonly expandMobileComposer: () => void;
   /** Set while the composer edits a queued message: stashing moves that message to the stash. */
   readonly editingQueuedMessage?: {
+    readonly runId: string;
     /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
     /** Removes the queued message and closes the edit on success. */
@@ -165,7 +167,8 @@ export function useComposerStash(input: {
   const [stashPulseKey, setStashPulseKey] = useState(0);
   const stashInFlightRef = useRef<Set<string>>(new Set());
 
-  const stashQueue = usePromptStashStore((state) => state.entries);
+  const stashEntries = usePromptStashStore((state) => state.entries);
+  const stashQueue = stashEntries.filter((entry) => !entry.queuedMove?.pending);
   const stashEntryToQueue = usePromptStashStore((state) => state.stashEntry);
   const takeStashEntry = usePromptStashStore((state) => state.takeEntry);
   const finalizeStashEntryImages = usePromptStashStore((state) => state.finalizeEntryImages);
@@ -549,7 +552,9 @@ export function useComposerStash(input: {
       ),
     ];
     if (prompt.length === 0 && images.length === 0 && files.length === 0) {
-      const entries = usePromptStashStore.getState().entries;
+      const entries = usePromptStashStore
+        .getState()
+        .entries.filter((entry) => !entry.queuedMove?.pending);
       const entry = entries.length === 1 ? entries[0] : undefined;
       if (entry && !entry.pendingImageCount) {
         await restoreStashEntry(entry);
@@ -621,6 +626,15 @@ export function useComposerStash(input: {
         ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
         droppedImageNames: [],
         unreadableImageNames: [],
+        ...(movedQueuedMessage
+          ? {
+              queuedMove: {
+                pending: true,
+                threadKey: scopedThreadKey(routeThreadRef),
+                runId: movedQueuedMessage.runId,
+              },
+            }
+          : {}),
         pendingImageCount: images.length,
         ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
       });
@@ -666,12 +680,9 @@ export function useComposerStash(input: {
         });
       }
 
-      if (movedQueuedMessage) {
-        if (!(await movedQueuedMessage.removeQueuedMessage())) {
-          takeStashEntry(entryId);
-          return;
-        }
-      } else {
+      const removed = movedQueuedMessage ? await movedQueuedMessage.removeQueuedMessage() : false;
+      if (removed) usePromptStashStore.getState().settleQueuedMove(entryId);
+      if (!movedQueuedMessage) {
         promptRef.current = "";
         clearComposerDraftPromptAndImages(stashTarget);
         clearComposerDraftTerminalContexts(stashTarget);
@@ -692,7 +703,7 @@ export function useComposerStash(input: {
         setComposerCursor(0);
         setComposerTrigger(null);
       }
-      pulseStashBadge();
+      if (!movedQueuedMessage || removed) pulseStashBadge();
 
       // Images are re-encoded for the stash rather than stored verbatim: the
       // composer allows up to 10MB per image, but localStorage gives the whole

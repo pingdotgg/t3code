@@ -42,6 +42,7 @@ import type {
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
+  RunId,
   ScopedThreadRef,
   ServerProvider,
   ThreadId,
@@ -492,6 +493,7 @@ export interface ChatComposerProps {
   removedEditingQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
   onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
+  editingQueuedRunId?: RunId | null | undefined;
   canMoveEditingQueuedMessageToStash?: boolean | undefined;
   onMoveEditingQueuedMessageToStash?: (() => Promise<boolean>) | undefined;
 
@@ -639,6 +641,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     removedEditingQueuedAttachments,
     onRemoveEditingQueuedAttachment,
     onRestoreEditingQueuedAttachment,
+    editingQueuedRunId,
     canMoveEditingQueuedMessageToStash,
     onMoveEditingQueuedMessageToStash,
   } = props;
@@ -2721,8 +2724,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     importContextRecords,
     expandMobileComposer: expandMobileComposerStable,
     editingQueuedMessage:
-      activeEditingQueuedAttachments !== null && onMoveEditingQueuedMessageToStash
+      activeEditingQueuedAttachments !== null &&
+      editingQueuedRunId &&
+      onMoveEditingQueuedMessageToStash
         ? {
+            runId: editingQueuedRunId,
             canMoveToStash: canMoveEditingQueuedMessageToStash === true,
             removeQueuedMessage: onMoveEditingQueuedMessageToStash,
           }

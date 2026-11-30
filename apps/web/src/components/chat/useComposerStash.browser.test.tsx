@@ -211,7 +211,11 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
   const removeQueuedMessage = vi.fn().mockResolvedValue(true);
   await using _screen = await render(
     <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: true, removeQueuedMessage })}
+      input={queuedEditInput(target, promptRef, {
+        runId: "queued-run",
+        canMoveToStash: true,
+        removeQueuedMessage,
+      })}
     />,
   );
 
@@ -240,7 +244,11 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
   const removeQueuedMessage = vi.fn().mockResolvedValue(true);
   await using _screen = await render(
     <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: false, removeQueuedMessage })}
+      input={queuedEditInput(target, promptRef, {
+        runId: "queued-run",
+        canMoveToStash: false,
+        removeQueuedMessage,
+      })}
     />,
   );
 

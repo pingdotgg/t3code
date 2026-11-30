@@ -25,6 +25,9 @@ const StashEntrySchema = Schema.Struct({
   files: Schema.optionalKey(Schema.Array(PersistedComposerFileAttachment)),
   droppedImageNames: Schema.Array(Schema.String),
   unreadableImageNames: Schema.optionalKey(Schema.Array(Schema.String)),
+  queuedMove: Schema.optionalKey(
+    Schema.Struct({ threadKey: Schema.String, runId: Schema.String, pending: Schema.Boolean }),
+  ),
   pendingImageCount: Schema.optionalKey(Schema.Number),
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
 });
@@ -161,6 +164,10 @@ interface PromptStashStoreState {
     /** False for failed writes or in-memory fallback; the entry will not survive reload. */
     durable: boolean;
   };
+  settleQueuedMove: (
+    entryId: string,
+    outcome?: "publish" | "discard",
+  ) => { entry: PromptStashEntry | null; written: boolean };
   /** durable=false means removal was not persisted and reload would restore the entry. */
   takeEntry: (entryId: string) => { entry: PromptStashEntry | null; durable: boolean };
   /** attached=false means the entry disappeared while encoding, so images could not be saved. */
@@ -177,7 +184,13 @@ interface PromptStashStoreState {
 export const usePromptStashStore = create<PromptStashStoreState>()((set, get) => ({
   entries: [],
   stashEntry: (entry) => {
-    const currentEntries = latestEntries(get().entries);
+    const currentEntries = latestEntries(get().entries).filter(
+      (candidate) =>
+        !entry.queuedMove ||
+        !candidate.queuedMove?.pending ||
+        candidate.queuedMove.threadKey !== entry.queuedMove.threadKey ||
+        candidate.queuedMove.runId !== entry.queuedMove.runId,
+    );
     // Never discard a stashed prompt to make room; the user decides what to remove.
     if (currentEntries.length >= MAX_STASH_ENTRIES) {
       return { full: true, written: false, durable: false };
@@ -191,10 +204,28 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     set(() => ({ entries: nextEntries }));
     return { full: false, written: true, durable };
   },
+  settleQueuedMove: (entryId, outcome = "publish") => {
+    const entries = latestEntries(get().entries);
+    const entry = entries.find((candidate) => candidate.id === entryId) ?? null;
+    const move = entry?.queuedMove;
+    if (!move?.pending) return { entry, written: entry !== null };
+    const nextEntries =
+      outcome === "discard"
+        ? entries.filter((candidate) => candidate.id !== entryId)
+        : entries.map((candidate) =>
+            candidate.id === entryId
+              ? { ...entry, queuedMove: { ...move, pending: false } }
+              : candidate,
+          );
+
+    const { written } = persistEntries(nextEntries);
+    if (written) set({ entries: nextEntries });
+    return { entry, written };
+  },
   takeEntry: (entryId) => {
     const entries = latestEntries(get().entries);
     const entry = entries.find((candidate) => candidate.id === entryId) ?? null;
-    if (!entry) return { entry: null, durable: true };
+    if (!entry || entry.queuedMove?.pending) return { entry: null, durable: true };
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
     const { durable } = persistEntries(nextEntries);
     unpersistedFinalizedEntryIds.delete(entryId);

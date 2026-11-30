@@ -31,7 +31,8 @@ import {
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
-import type { RefObject } from "react";
+import { useEffect, type RefObject } from "react";
+import { usePromptStashStore, type PromptStashEntry } from "../../promptStashStore";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
   queuedRunEditDraftId,
@@ -106,6 +107,20 @@ interface QueuedRunEditContent {
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
+}
+
+function queuedMoveEntry(threadKey: string, runId: string) {
+  return usePromptStashStore
+    .getState()
+    .entries.find(
+      (entry) => entry.queuedMove?.threadKey === threadKey && entry.queuedMove.runId === runId,
+    );
+}
+
+function discardStashedEditDraft(target: ComposerThreadTarget, entry: PromptStashEntry) {
+  const store = useComposerDraftStore.getState();
+  for (const file of entry.files ?? []) store.removeFile(target, file.id);
+  discardQueuedEditDraft(target);
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
@@ -240,6 +255,20 @@ export function useQueuedRunEdit(input: {
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reconcile durable stash moves with the server queue after reopening a thread.
+  useEffect(() => {
+    if (serverProjection === null || serverProjection.thread.id !== activeThreadId) return;
+    const { entries, settleQueuedMove } = usePromptStashStore.getState();
+    for (const entry of entries) {
+      const move = entry.queuedMove;
+      if (!move?.pending || move.threadKey !== editKey || move.runId === storedEdit?.runId)
+        continue;
+      if (serverProjection.runs.some((run) => run.id === move.runId && run.status !== "queued")) {
+        settleQueuedMove(entry.id);
+      }
+    }
+  }, [activeThreadId, editKey, serverProjection, storedEdit?.runId]);
+
   const imageResources = (editing?.existingAttachments ?? [])
     .filter((attachment) => attachment.type === "image")
     .map((attachment) => ({ _tag: "attachment" as const, attachmentId: attachment.id }));
@@ -295,6 +324,24 @@ export function useQueuedRunEdit(input: {
   };
   const clearEditDraft = (runId: RunId) => {
     const target = queuedRunEditDraftId(routeThreadRef, runId);
+    const pendingMove = queuedMoveEntry(editKey, runId);
+    if (!isSaving && pendingMove?.queuedMove?.pending) {
+      const { written } = usePromptStashStore
+        .getState()
+        .settleQueuedMove(pendingMove.id, "discard");
+      if (!written) {
+        toastManager.add({
+          type: "warning",
+          title: m(msg("Stash entry may come back")),
+          description: m(
+            msg(
+              "Browser storage rejected the delete, so this prompt could reappear after a reload.",
+            ),
+          ),
+          data: { hideCopyButton: true },
+        });
+      }
+    }
     // A save in flight still sends these uploads.
     if (isSaving) {
       const store = useComposerDraftStore.getState();
@@ -317,25 +364,35 @@ export function useQueuedRunEdit(input: {
     const reply = records.find(isResponseContextRecord);
     const text = reply ? removeInlineContextReference(sentText, reply.contextId).prompt : sentText;
     const store = useComposerDraftStore.getState();
-    store.clearComposerContent(target);
-    store.clearDraftThread(target);
-    store.setPrompt(target, text);
+    const resumePendingMove =
+      queuedMoveEntry(editKey, request.runId)?.queuedMove?.pending &&
+      store.getComposerDraft(target) !== null;
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
       ? serverProjection?.thread.modelSelection
       : run?.modelSelection;
-    if (run && !followsThreadSelection)
-      store.setModelSelection(target, run.modelSelection, { explicit: true, replaceOptions: true });
-    store.setThreadContexts(
-      target,
-      records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
-    );
-    store.setEnvironmentContexts(
-      target,
-      records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
-    );
-    if (reply) store.setReplyTo(target, reply);
+    if (!resumePendingMove) {
+      store.clearComposerContent(target);
+      store.clearDraftThread(target);
+      store.setPrompt(target, text);
+      if (run && !followsThreadSelection)
+        store.setModelSelection(target, run.modelSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      store.setThreadContexts(
+        target,
+        records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
+      );
+      store.setEnvironmentContexts(
+        target,
+        records.filter(
+          (record): record is EnvironmentContextRecord => record.kind === "environment",
+        ),
+      );
+      if (reply) store.setReplyTo(target, reply);
+    }
     const threadRef = { environmentId, threadId: activeThreadId };
     queuedRunEdits.begin(
       editKey,
@@ -365,6 +422,12 @@ export function useQueuedRunEdit(input: {
         // otherwise it is dropped. Edits outlive navigation, so the toast is
         // unscoped and names the thread: the user may be anywhere by now.
         onRunLeftQueue: (_, edit) => {
+          const move = queuedMoveEntry(editKey, edit.runId);
+          if (move) {
+            usePromptStashStore.getState().settleQueuedMove(move.id);
+            discardStashedEditDraft(queuedRunEditDraftId(routeThreadRef, edit.runId), move);
+            return;
+          }
           const recovery = recoverQueuedMessageEdit({
             editTarget: queuedRunEditDraftId(routeThreadRef, edit.runId),
             threadTarget: threadDraftTarget,
@@ -415,10 +478,21 @@ export function useQueuedRunEdit(input: {
     const finishSave = queuedRunEdits.startSave(editKey);
     if (finishSave === null) return false;
     const { threadId, runId } = editing;
+    const move = queuedMoveEntry(editKey, runId);
     const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
     const removed = result._tag === "Success";
-    if (finishSave(removed) && removed) {
-      discardQueuedEditDraft(draftTarget);
+    const current = finishSave(removed);
+    if (!removed && current) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Message is still queued. Try moving it to the stash again.")),
+        }),
+      );
+    }
+    if (current && removed) {
+      if (move) discardStashedEditDraft(draftTarget, move);
+      else discardQueuedEditDraft(draftTarget);
       if (currentRouteThreadKeyRef.current === editKey) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();

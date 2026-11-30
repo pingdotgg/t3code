@@ -19,6 +19,7 @@ import {
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
+import { usePromptStashStore } from "../../promptStashStore";
 import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
@@ -48,7 +49,7 @@ const mocks = await vi.hoisted(async () => {
     editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     promoteCommand: {},
-    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -433,6 +434,66 @@ describe("useQueuedRunEdit", () => {
       input: { threadId: THREAD_A.threadId, runId: RUN },
     });
   });
+
+  it.each(["removed", "left-queue"] as const)(
+    "keeps stashed file uploads when the edited run is %s",
+    async (outcome) => {
+      const { hook } = setup();
+      const removal = Promise.withResolvers<{ readonly _tag: "Success" | "Failure" }>();
+      mocks.cancelQueuedRun.mockReturnValue(removal.promise);
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      await beginChangedEdit(hook);
+      const target = requireHook(hook).draftTarget;
+      const file = {
+        type: "file" as const,
+        id: "stash-file",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+      };
+      await act(() => useComposerDraftStore.getState().addFiles(target, [file]));
+      const upload = {
+        status: "ready" as const,
+        environmentId: ENV,
+        attachmentId: "stashed-upload",
+      };
+      useAttachmentUploadStore.setState({ uploadsByImageId: { [file.id]: upload } });
+      const stash = usePromptStashStore.getState();
+      const entryId = `stash-file-${outcome}`;
+      using _entry = {
+        [Symbol.dispose]: () => {
+          stash.settleQueuedMove(entryId);
+          stash.takeEntry(entryId);
+        },
+      };
+      stash.stashEntry({
+        id: entryId,
+        createdAt: "2026-07-24T12:00:00.000Z",
+        prompt: "changed",
+        attachments: [],
+        files: [{ ...file, ...upload }],
+        droppedImageNames: [],
+        queuedMove: { threadKey: scopedThreadKey(THREAD_A), runId: RUN, pending: true },
+      });
+      const moved = requireHook(hook).removeEditedRun();
+      if (outcome === "left-queue") {
+        await act(() => useComposerDraftStore.getState().setPrompt(THREAD_A, "Other draft"));
+        await act(() => setRuns(THREAD_A, "running"));
+      }
+      removal.resolve({ _tag: outcome === "removed" ? "Success" : "Failure" });
+      await act(async () => {
+        await moved;
+      });
+
+      expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
+      expect(readAttachmentUpload(file.id)).toEqual(upload);
+      if (outcome === "left-queue") {
+        expect(promptOf(THREAD_A)).toBe("Other draft");
+        expect(stash.takeEntry(entryId).entry?.prompt).toBe("changed");
+      }
+    },
+  );
 
   it("lets an edit move to the stash only when the stash can hold all of the message", async () => {
     const { hook } = setup();

@@ -4063,6 +4063,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onRestoreEditingQueuedAttachment={
                                   queuedRunEdit.restoreEditingAttachment
                                 }
+                                editingQueuedRunId={queuedRunEdit.editingRunId}
                                 canMoveEditingQueuedMessageToStash={
                                   queuedRunEdit.canMoveEditToStash
                                 }
