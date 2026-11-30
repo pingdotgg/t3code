@@ -603,7 +603,10 @@ jobs:
   mobile_native_static_analysis:
     name: Mobile Native Static Analysis
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
+    # Runs only in pingdotgg/t3code. In this repo it needs GitHub's hosted macOS
+    # runners, which are often too busy to take the job until GitHub cancels it.
+    # After changing Swift or Kotlin sources, run `vp run lint:mobile` locally.
+    if: ${{ github.repository == 'pingdotgg/t3code' && !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -687,9 +690,10 @@ jobs:
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           # A job may skip only when `changes` said every gate it represents was
           # not needed. Gates are keyed by job name, except merged Build and the
-          # macOS lint.
-          echo "$RESULTS" | jq -e '.changes.outputs as $gates
-            | {build: ["build", "typecheck", "desktop_launch"], mobile_native_static_analysis: ["mobile_native"]} as $renamed
+          # macOS lint, which may always skip outside pingdotgg/t3code.
+          echo "$RESULTS" | jq -e --arg repo "$GITHUB_REPOSITORY" '.changes.outputs as $gates
+            | {build: ["build", "typecheck", "desktop_launch"],
+               mobile_native_static_analysis: (if $repo == "pingdotgg/t3code" then ["mobile_native"] else [] end)} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"
