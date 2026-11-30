@@ -5262,7 +5262,7 @@
   "ea4beda46b22b8b0": "Tokens procesados",
   "212d974007cacf3f": "* si se facturara a la tarifa completa de la API",
   "45340a7dc1f89d51": "{count, plural, one {En {sessions} sesión} other {En {sessions} sesiones}}",
-  "2a57181a9d128463": "{share} del coste · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} del coste · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} de los tokens · {cost}",
   "19a3f4f2ba09e787": "Totales",
   "fcc03ac164ca00af": "{tokens} por hora activa",
@@ -5291,7 +5291,7 @@
   "acdde9c11660b3e7": "{cost} de recargo",
   "52eb4ae22e3de46b": "Por modelo",
   "0f806caee7d50d39": "{share} de los tokens · sin tarifas conocidas",
-  "fa8c94215417c702": "sin tarifas conocidas · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "sin tarifas conocidas · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Sin precio",
   "ab4208cfa3aa2c7c": [
     "Contado una sola vez entre los entornos que comparten un directorio de transcripciones:",

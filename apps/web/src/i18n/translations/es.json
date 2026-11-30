@@ -12413,7 +12413,7 @@
   "273c1532c1786aa0": "Coste por tipo",
   "30381966430dcfa2": "Tokens por tipo",
   "0391cf3cac1a9fdb": "Coste por velocidad",
-  "5ab44a24beb33aa7": "{tokens} tokens no tienen precio conocido",
+  "cffe50b67bd844b7": "{n, plural, one {{tokens} token no tiene precio conocido} other {{tokens} tokens no tienen precio conocido}}",
   "bdd13272e8285146": "Definir precio",
   "8b7b761c81db9e5c": [
     "Premium",
@@ -12443,7 +12443,7 @@
   "b01bf98dd90ee819": "Estimación de API",
   "bab34b28e9ee8e88": "Detalles del uso sin precio",
   "61571f4542da9903": "{count, plural, one {{formatted} sesión} other {{formatted} sesiones}}",
-  "2a57181a9d128463": "{share} del coste · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} del coste · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} de los tokens · {cost}",
   "ae86762909d453d2": "Tokens procesados por hora",
   "ef5c1428abcda046": "Coste por hora",
