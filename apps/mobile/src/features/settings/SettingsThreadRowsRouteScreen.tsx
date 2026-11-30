@@ -200,7 +200,7 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
   return (
     <View className="gap-1 rounded-xl bg-screen p-2">
       {SKETCH_ROWS.map(({ key, lines }) => (
-        <View key={key} className="gap-1 rounded-md bg-subtle px-2 py-[7px]">
+        <View key={key} className="gap-1 rounded bg-subtle px-2 py-[7px]">
           {SKETCH_LINES.map((name, line) =>
             lines[line] || props.sameHeight ? (
               <View
