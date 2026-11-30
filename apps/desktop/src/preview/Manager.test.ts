@@ -865,6 +865,7 @@ describe("PreviewManager", () => {
             canGoBack: () => true,
             canGoForward: () => true,
             getActiveIndex: () => 1,
+            getEntryAtIndex: (index: number) => ({ url: `http://localhost:5173/${index}` }),
             goBack: navigated,
             goForward: navigated,
           },
@@ -912,6 +913,7 @@ describe("PreviewManager", () => {
             canGoBack: () => canGoBack,
             canGoForward: () => true,
             getActiveIndex: () => 1,
+            getEntryAtIndex: (index: number) => ({ url: `http://localhost:5173/${index}` }),
             goBack,
             goForward,
           },
@@ -1513,32 +1515,56 @@ describe("PreviewManager", () => {
         isSameDocument,
       } as never);
 
-    effectIt.effect("keeps the guard when the page moved its history while asking", () =>
+    effectIt.effect.each([
+      {
+        change: "moved",
+        rewrite: (history: { activeIndex: number; back: string }) => {
+          history.activeIndex = 2;
+        },
+      },
+      {
+        change: "rewrote",
+        rewrite: (history: { activeIndex: number; back: string }) => {
+          history.back = "http://localhost:3200/replaced";
+        },
+      },
+    ])("keeps the guard when the page $change its history while asking", ({ rewrite }) =>
       withManager((manager) =>
         Effect.gen(function* () {
           const changes = makeChangeSignal();
           const preview = yield* openGuardedTab(manager, "tab_guarded_history");
-          let activeIndex = 1;
+          const history = { activeIndex: 1, back: "http://localhost:3200/previous" };
+          let answered = false;
+          let retryChecked = false;
           const goBack = vi.fn(() => void blockUnload(preview));
           Object.assign(preview.webContents, {
             navigationHistory: {
               canGoBack: () => true,
               canGoForward: () => false,
-              getActiveIndex: () => activeIndex,
+              getActiveIndex: () => {
+                // The retry runs synchronously after this check, so a microtask lands after it returns.
+                if (answered) {
+                  queueMicrotask(() => {
+                    retryChecked = true;
+                    changes.notify();
+                  });
+                }
+                return history.activeIndex;
+              },
+              getEntryAtIndex: (index: number) => ({
+                url: index === 0 ? history.back : "http://localhost:3200/",
+              }),
               goBack,
             },
           });
-          let answered = false;
           showMessageBox.mockImplementationOnce(async () => {
-            activeIndex = 2;
+            rewrite(history);
             answered = true;
-            changes.notify();
             return { response: 0, checkboxChecked: false };
           });
 
           yield* manager.goBack("tab_guarded_history");
-          yield* changes.until(() => answered);
-          yield* flushMicrotasks();
+          yield* changes.until(() => retryChecked);
 
           expect(goBack).toHaveBeenCalledTimes(1);
           const later = blockUnload(preview);
@@ -1547,25 +1573,35 @@ describe("PreviewManager", () => {
       ),
     );
 
-    effectIt.effect("ignores Leave once the page has navigated away on its own", () =>
+    effectIt.effect("closes the prompt once the page has navigated away on its own", () =>
       withManager((manager) =>
         Effect.gen(function* () {
-          const changes = makeChangeSignal();
           const preview = yield* openGuardedTab(manager, "tab_guarded_moved");
-          preview.reload.mockImplementation(() => void blockUnload(preview));
-          let answered = false;
-          showMessageBox.mockImplementationOnce(async () => {
-            startNavigation(preview, false);
-            answered = true;
-            changes.notify();
-            return { response: 0, checkboxChecked: false };
+          preview.loadURL.mockImplementation(async (url: string) => {
+            blockUnload(preview);
+            throw Object.assign(new Error(`ERR_ABORTED (-3) loading '${url}'`), {
+              errno: -3,
+              code: "ERR_ABORTED",
+              url,
+            });
           });
+          let dismissed = false;
+          showMessageBox.mockImplementationOnce(
+            (options) =>
+              new Promise((resolve) => {
+                options.signal?.addEventListener("abort", () => {
+                  dismissed = true;
+                  resolve({ response: 0, checkboxChecked: false });
+                });
+                startNavigation(preview, false);
+              }),
+          );
 
-          yield* manager.refresh("tab_guarded_moved");
-          yield* changes.until(() => answered);
-          yield* flushMicrotasks();
+          const opened = yield* manager.navigate("tab_guarded_moved", "https://example.com/next");
 
-          expect(preview.reload).toHaveBeenCalledTimes(1);
+          expect(opened).toBe(false);
+          expect(dismissed).toBe(true);
+          expect(preview.loadURL).toHaveBeenCalledTimes(1);
         }),
       ),
     );

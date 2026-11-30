@@ -650,9 +650,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (direction === "back" ? !history.canGoBack() : !history.canGoForward()) return;
     const go = () => (direction === "back" ? history.goBack() : history.goForward());
     const from = history.getActiveIndex();
-    // The page may move its history while the prompt is open; Leave must not land elsewhere.
+    const to = from + (direction === "back" ? -1 : 1);
+    const destination = history.getEntryAtIndex(to).url;
+    // The page may move or rewrite its history while the prompt is open; Leave must not land elsewhere.
     armLeave(wc, () => {
-      if (history.getActiveIndex() !== from) return false;
+      if (history.getActiveIndex() !== from || history.getEntryAtIndex(to)?.url !== destination) {
+        return false;
+      }
       go();
       return true;
     });
@@ -1263,8 +1267,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       readonly eventKey: string;
       readonly requestId: number;
     } | null = null;
+    let documentEnded = Deferred.makeUnsafe<void>();
     const cancelFaviconCapture = () => {
       documentId += 1;
+      Deferred.doneUnsafe(documentEnded, Effect.void);
+      documentEnded = Deferred.makeUnsafe<void>();
       activeCapture?.controller.abort();
       activeCapture = null;
     };
@@ -1365,21 +1372,25 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }).pipe(Effect.scoped);
     const confirmLeave = Effect.fn("PreviewManager.confirmLeave")(function* (
       retry: () => boolean,
-      askedDocumentId: number,
+      askedDocumentEnded: Deferred.Deferred<void>,
     ) {
-      const leave = yield* Effect.raceFirst(askToLeave, tabDestroyed.pipe(Effect.as(false))).pipe(
+      // Cross-document navigation and detach end the asking page; its prompt closes and Leave is dropped.
+      const leave = yield* Effect.raceFirst(
+        askToLeave,
+        Effect.raceFirst(tabDestroyed, Deferred.await(askedDocumentEnded)).pipe(Effect.as(false)),
+      ).pipe(
         Effect.orElseSucceed(() => false),
         Effect.ensuring(Effect.sync(() => void leavePromptsOpen.delete(wc.id))),
       );
-      // Navigation and detach both advance documentId; Leave answers only the page that asked.
-      if (!leave || wc.isDestroyed() || documentId !== askedDocumentId) return false;
-      confirmedLeaves.set(wc.id, (yield* Clock.currentTimeMillis) + LEAVE_ATTEMPT_TTL_MS);
-      const retried = yield* attempt(
-        { operation: "leavePage.retry", tabId, webContentsId: wc.id },
-        retry,
-      ).pipe(Effect.orElseSucceed(() => false));
-      if (!retried) confirmedLeaves.delete(wc.id);
-      return retried;
+      if (!leave || wc.isDestroyed() || Deferred.isDoneUnsafe(askedDocumentEnded)) return false;
+      const confirmedUntil = (yield* Clock.currentTimeMillis) + LEAVE_ATTEMPT_TTL_MS;
+      const forget = () => void confirmedLeaves.delete(wc.id);
+      return yield* attempt({ operation: "leavePage.retry", tabId, webContentsId: wc.id }, () => {
+        confirmedLeaves.set(wc.id, confirmedUntil);
+        if (retry()) return true;
+        forget();
+        return false;
+      }).pipe(Effect.orElseSucceed(() => (forget(), false)));
     });
     const unloadPrevented = (event: Electron.Event) => {
       const now = runSync(Clock.currentTimeMillis);
@@ -1404,7 +1415,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }
       leavePromptsOpen.add(wc.id);
       runFork(
-        confirmLeave(pending.retry, documentId).pipe(
+        confirmLeave(pending.retry, documentEnded).pipe(
           Effect.onExit((exit) => Effect.sync(() => settle(Exit.isSuccess(exit) && exit.value))),
           Effect.ignore,
         ),
