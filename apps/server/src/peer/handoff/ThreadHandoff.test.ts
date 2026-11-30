@@ -779,6 +779,27 @@ it.live(
         yield* askToMove;
         const declined = yield* openCard;
         yield* a.handoff.cancel({ threadId, turnItemId: declined });
+        const rejectedMove = yield* Effect.flip(
+          a.orchestrator.dispatch({
+            type: "thread.handoff.update",
+            commandId: CommandId.make("command:handoff:declined"),
+            threadId,
+            expected: null,
+            handoff: {
+              state: "pending",
+              handoffId: "declined-move",
+              environmentId: box.environmentId,
+              label: "Box",
+              projectId: ProjectId.make("project:box"),
+              acceptedAt: "2026-01-01T00:00:00.000Z",
+            },
+            acceptRequestId: declined,
+          }),
+        );
+        expect(rejectedMove).toMatchObject({
+          cause: "This request to move the thread was already answered.",
+        });
+        expect(yield* handoffState).toBe(null);
         expect(
           yield* Effect.flip(a.handoff.cancel({ threadId, turnItemId: declined })),
         ).toMatchObject({ reason: "refused" });

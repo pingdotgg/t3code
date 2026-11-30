@@ -158,6 +158,7 @@ const make = Effect.gen(function* () {
     step: string,
     /** The move a clear ends, so clearing a later one is its own command. */
     clearing?: string,
+    acceptRequestId?: TurnItemId,
   ) =>
     threads
       .dispatch({
@@ -168,6 +169,7 @@ const make = Effect.gen(function* () {
         threadId,
         expected,
         handoff,
+        ...(acceptRequestId === undefined ? {} : { acceptRequestId }),
       })
       .pipe(
         Effect.asVoid,
@@ -544,7 +546,6 @@ const make = Effect.gen(function* () {
       "id" | "threadId" | "runId" | "nodeId" | "environmentId" | "label" | "projectId"
     > & { readonly continuationPrompt?: string | undefined },
     handoffStatus: RequestCard["handoffStatus"],
-    accepted?: { readonly environmentId: EnvironmentId; readonly label: string },
   ) =>
     threads
       .dispatch({
@@ -561,9 +562,6 @@ const make = Effect.gen(function* () {
           ? {}
           : { continuationPrompt: card.continuationPrompt }),
         handoffStatus,
-        ...(accepted === undefined
-          ? {}
-          : { acceptedEnvironmentId: accepted.environmentId, acceptedLabel: accepted.label }),
       })
       .pipe(
         Effect.asVoid,
@@ -712,17 +710,6 @@ const make = Effect.gen(function* () {
         thread.projectId,
         projectHint,
       );
-      // Asking the other machine took a while; the card may have been declined meanwhile.
-      if (
-        request !== undefined &&
-        (yield* requestCards(input.threadId)).find((card) => card.id === request.id)
-          ?.handoffStatus !== "pending"
-      ) {
-        return yield* new ThreadHandoffError({
-          reason: "refused",
-          message: "This request to move the thread was already answered.",
-        });
-      }
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some(
         (run) =>
@@ -741,7 +728,6 @@ const make = Effect.gen(function* () {
           ? {}
           : { continuationPrompt: request.continuationPrompt }),
       };
-      const accepted = { environmentId: input.environmentId, label: link.label };
       if (busy) {
         // The agent that asked is still in its turn; anything else the user stops first.
         if (request === undefined) {
@@ -755,9 +741,7 @@ const make = Effect.gen(function* () {
           ...base,
           acceptedAt: DateTime.formatIso(yield* DateTime.now),
         };
-        yield* setHandoff(input.threadId, current, pending, "pending");
-        // The move is reserved: a card that cannot be written must not leave it unsettled.
-        yield* recordRequest(request, "accepted", accepted).pipe(Effect.ignoreCause({ log: true }));
+        yield* setHandoff(input.threadId, current, pending, "pending", undefined, request.id);
         // The turn may have ended while the other machine was asked about its projects.
         yield* settle(input.threadId);
         const settled = yield* threads
@@ -774,14 +758,17 @@ const make = Effect.gen(function* () {
       if (yield* subagentsStillWork(input.threadId)) {
         return yield* new ThreadHandoffError({ reason: "refused", message: SUBAGENTS_STILL_WORK });
       }
-      yield* setHandoff(input.threadId, current, { state: "departing", ...base }, "departing");
-      // A move by other means answers any request still open. The thread is already
-      // departing, so a card that cannot be written must not strand it there.
-      yield* (
-        request === undefined
-          ? closeOpenRequests(input.threadId)
-          : recordRequest(request, "accepted", accepted)
-      ).pipe(Effect.ignoreCause({ log: true }));
+      yield* setHandoff(
+        input.threadId,
+        current,
+        { state: "departing", ...base },
+        "departing",
+        undefined,
+        request?.id,
+      );
+      if (request === undefined) {
+        yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
+      }
       return (yield* depart(input.threadId)) ?? { state: "departing", ...base };
     },
   );
