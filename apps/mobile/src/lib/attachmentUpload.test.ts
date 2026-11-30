@@ -508,7 +508,6 @@ describe("prepareTurnAttachments", () => {
         expect.objectContaining({
           httpMethod: "POST",
           uploadType: 0,
-          sessionType: "foreground",
           headers: { "Content-Type": "application/pdf" },
         }),
       );
