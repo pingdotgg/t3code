@@ -1,9 +1,10 @@
 name: Kin
 
 # Kin's branch checks (merge survival, migration numbers, instructions version, shared copy,
-# branding, People-change, T3 footprint) and the TLA+ models a change touches. CI's own jobs
-# don't run them; check:changed does, on the author's machine. Nightly, Kin's wire budget at a
-# real company's size.
+# branding, People-change, T3 footprint) and the TLA+ models a change can break (its own folder or
+# the runner; TLC reads only the spec). CI's own jobs don't run them; check:changed does, on the
+# author's machine. Nightly, Kin's wire budget at a real company's size and every model's broken
+# variants.
 on:
   pull_request:
     branches:
@@ -56,18 +57,58 @@ jobs:
       - name: Kin branch checks
         run: node scripts/kin-branch-checks.ts "${{ steps.base.outputs.ref }}"
 
+      # A model whose covered code changed only gets a reminder to re-confirm it, which fails nothing.
       - name: Kin models
         env:
           BASE: ${{ steps.base.outputs.ref }}
         run: |
           for model in $(node --input-type=module -e '
             import * as ChildProcess from "node:child_process";
-            import { modelsFor } from "./scripts/kin-model.ts";
-            const files = ChildProcess.execFileSync("git", ["diff", "--name-only", "--no-renames", process.env.BASE], { encoding: "utf8" });
-            console.log(modelsFor(files.split("\n").filter(Boolean)).join(" "));
+            import { modelsFor, modelsToReconfirm } from "./scripts/kin-model.ts";
+            const files = ChildProcess.execFileSync("git", ["diff", "--name-only", "--no-renames", process.env.BASE], { encoding: "utf8" }).split("\n").filter(Boolean);
+            for (const name of modelsToReconfirm(files))
+              console.error(`::notice::kin model ${name}: covered code changed, the model did not; re-confirm it against the change (verification/kin/${name}/README.md)`);
+            console.log(modelsFor(files).join(" "));
           '); do
             node scripts/kin-model.ts "$model"
           done
+
+  models-nightly:
+    name: Kin models, every broken variant
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: kin
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Every model, even after one misses a variant, then fail if any did.
+      - name: Kin models --variants
+        run: |
+          failed=""
+          for model in $(node --input-type=module -e '
+            import { MODEL_COVERS } from "./scripts/kin-model.ts";
+            console.log(Object.keys(MODEL_COVERS).join(" "));
+          '); do
+            node scripts/kin-model.ts "$model" --variants || failed="$failed $model"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Kin models with a missed variant or an error:$failed"
+            exit 1
+          fi
 
   wire-scaled:
     name: Kin wire budget at 20,000 entries

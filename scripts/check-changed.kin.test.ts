@@ -5,21 +5,17 @@ import { assert, it } from "@effect/vitest";
 
 import { MODEL_COVERS, modelsFor, modelsToReconfirm } from "./kin-model.ts";
 
-it("checks a Kin model only when a file it stands for, its folder or its runner changed", () => {
-  assert.deepStrictEqual(modelsFor(["apps/server/src/kin/work/cardAnswers.ts"]), [
-    "send",
-    "money",
-    "questions",
-  ]);
-  assert.deepStrictEqual(modelsFor(["apps/server/src/kin/people/personNamed.ts"]), ["people"]);
-  // The queue stands in both the reply and the check-in.
-  assert.deepStrictEqual(modelsFor(["apps/server/src/kin/lead/KinEventQueue.ts"]), [
-    "reply",
-    "checkin",
-  ]);
+it("checks a Kin model only when its folder or its runner changed", () => {
   assert.deepStrictEqual(modelsFor(["verification/kin/checkin/CheckIn.tla"]), ["checkin"]);
+  assert.deepStrictEqual(modelsFor(["verification/kin/money/view.ts"]), ["money"]);
   assert.deepStrictEqual(modelsFor(["scripts/kin-model.ts"]), Object.keys(MODEL_COVERS));
   assert.deepStrictEqual(modelsFor(["apps/server/src/kin/work/money.ts", "docs/kin/RULES.md"]), []);
+});
+
+it("runs no model on a change to covered code, and still asks to re-confirm it", () => {
+  const cardAnswers = "apps/server/src/kin/work/cardAnswers.ts";
+  assert.deepStrictEqual(modelsFor([cardAnswers]), []);
+  assert.deepStrictEqual(modelsToReconfirm([cardAnswers]), ["send", "money", "questions"]);
 });
 
 it("asks to re-confirm a model whose covered code changed without it", () => {
