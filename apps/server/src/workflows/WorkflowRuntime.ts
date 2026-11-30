@@ -347,14 +347,16 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const directoryMissing = yield* Ref.make(false);
   /** Every name in the folder, or the one file. */
   const entries = Effect.gen(function* () {
-    if (single && (yield* fileSystem.exists(target))) return [path.basename(target)];
     // A folder that is not there yet is empty. One that cannot be read just now is not: it
     // fails, and what was loaded stays.
     if (!(yield* fileSystem.exists(directory))) {
       yield* Ref.set(directoryMissing, true);
       return [];
     }
-    return single ? [] : (yield* fileSystem.readDirectory(directory)).toSorted();
+    if (single) {
+      return (yield* fileSystem.exists(target)) ? [path.basename(target)] : [];
+    }
+    return (yield* fileSystem.readDirectory(directory)).toSorted();
   });
   const definitionNames = (all: ReadonlyArray<string>) =>
     all.filter((entry) => DEFINITION_FILE.test(entry));
