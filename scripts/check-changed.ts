@@ -110,10 +110,7 @@ const encodeCacheEntry = Schema.encodeEffect(CacheEntry);
 const decodeRootPackageJson = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
-      scripts: Schema.Struct({
-        "knip:check:files": Schema.String,
-        "knip:check:exports": Schema.String,
-      }),
+      scripts: Schema.Struct({ "knip:check": Schema.String }),
     }),
   ),
 );
@@ -403,25 +400,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // knip:check cannot be scoped to a package. Any code change can leave a file,
   // export, or dependency unused (removing the last import of a helper does), so
-  // it runs whenever code or a manifest changes.
+  // it runs whenever code or a manifest changes. Its --cache reparses only the
+  // files changed since the last run in this checkout.
   const runKnip = files.some(
     (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
   );
-  // CI runs knip:check as a task that depends on one script per pass. The passes
-  // do not depend on each other, so they run side by side here.
+  // Run knip directly rather than through `vp run`, which would add a task-runner startup.
   const rootPackage = yield* fs
     .readFileString(inRoot("package.json"))
     .pipe(Effect.flatMap(decodeRootPackageJson), Effect.orDie);
-  const knipPasses: Array<Array<string>> = [];
-  for (const command of [
-    rootPackage.scripts["knip:check:files"],
-    rootPackage.scripts["knip:check:exports"],
-  ]) {
-    const [bin, ...args] = command.trim().split(/\s+/);
-    if (bin !== "knip" || /["'$\\|;&<>]/.test(command)) {
-      return yield* Effect.fail(`check:changed cannot split knip:check: ${command}`);
-    }
-    knipPasses.push(["exec", "knip", ...args]);
+  const knipCommand = rootPackage.scripts["knip:check"];
+  const [knipBin, ...knipArgs] = knipCommand.trim().split(/\s+/);
+  if (knipBin !== "knip" || /["'$\\|;&<>]/.test(knipCommand)) {
+    return yield* Effect.fail(`check:changed cannot run knip:check: ${knipCommand}`);
   }
 
   // A version bump can leave a patch unused, causing pnpm to reject the install
@@ -515,9 +506,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(code.length > 0
       ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
       : []),
-    ...(runKnip
-      ? knipPasses.map((args, index) => command(`knip ${index + 1}/${knipPasses.length}`, args))
-      : []),
+    ...(runKnip ? [command("knip", ["exec", "knip", ...knipArgs])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),

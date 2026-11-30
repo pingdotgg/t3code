@@ -389,10 +389,7 @@ function launcherFixture() {
     "package.json",
     JSON.stringify({
       type: "module",
-      scripts: {
-        "knip:check:files": "knip --include files",
-        "knip:check:exports": "knip --exports",
-      },
+      scripts: { "knip:check": "knip --include files --exports --cache" },
     }),
   );
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
@@ -501,8 +498,7 @@ it("lints an Astro component and runs knip when only it changed", () => {
     page,
   ]);
   const commands = calls.map(({ args }) => args);
-  expect(commands).toContainEqual(["exec", "knip", "--include", "files"]);
-  expect(commands).toContainEqual(["exec", "knip", "--exports"]);
+  expect(commands).toContainEqual(["exec", "knip", "--include", "files", "--exports", "--cache"]);
 });
 
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {

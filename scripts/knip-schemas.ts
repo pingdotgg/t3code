@@ -1,4 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - Knip and the TypeScript compiler host use synchronous Node paths.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
@@ -108,6 +110,38 @@ if (!NodeWorkerThreads.isMainThread) {
 // workers cost more than they save.
 const WORKERS = Math.min(3, NodeOS.availableParallelism());
 
+// Verdicts are keyed by repo-relative path and file content, so a small diff
+// type-checks only the files it touched, and worktrees can share one cache
+// through T3_KNIP_SCHEMA_CACHE. A verdict can go stale only when another file
+// changes an export's type; CI starts without the cache.
+interface Verdicts {
+  salt: string;
+  files: Record<string, { hash: string; schema: Record<string, boolean> }>;
+}
+const sha1 = (data: string | Buffer) => NodeCrypto.createHash("sha1").update(data).digest("hex");
+const readOrEmpty = (file: string) => {
+  try {
+    return NodeFS.readFileSync(file);
+  } catch {
+    return "";
+  }
+};
+const readVerdicts = (cachePath: string, salt: string): Verdicts => {
+  try {
+    const verdicts: Verdicts = JSON.parse(NodeFS.readFileSync(cachePath, "utf8"));
+    if (verdicts.salt === salt) return verdicts;
+  } catch {}
+  return { salt, files: {} };
+};
+const writeVerdicts = (cachePath: string, verdicts: Verdicts) => {
+  try {
+    NodeFS.mkdirSync(NodePath.dirname(cachePath), { recursive: true });
+    const temp = `${cachePath}.${process.pid}`;
+    NodeFS.writeFileSync(temp, JSON.stringify(verdicts));
+    NodeFS.renameSync(temp, cachePath);
+  } catch {}
+};
+
 // Drops unused-export issues whose every symbol is an Effect schema.
 const preprocess = async (options: Parameters<Preprocessor>[0]) => {
   const categories = ["exports", "nsExports", "duplicates"] as const;
@@ -127,6 +161,34 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
       files.set(filePath, names);
       projects.set(configPath, files);
     }
+  }
+
+  const cachePath =
+    process.env.T3_KNIP_SCHEMA_CACHE ??
+    NodePath.join(options.cwd, "node_modules/.cache/knip/schemas.json");
+  const salt = sha1(
+    Buffer.concat([
+      Buffer.from(readOrEmpty(NodePath.join(options.cwd, "pnpm-lock.yaml"))),
+      NodeFS.readFileSync(new URL(import.meta.url)),
+    ]),
+  );
+  const verdicts = readVerdicts(cachePath, salt);
+  const cached: Array<readonly [string, ReadonlyArray<string>]> = [];
+  const checked: Array<readonly [string, string, Set<string>]> = [];
+  for (const [configPath, files] of projects) {
+    for (const [filePath, names] of files) {
+      const absolute = NodePath.resolve(options.cwd, filePath);
+      const key = NodePath.relative(options.cwd, absolute);
+      const hash = sha1(readOrEmpty(absolute));
+      const entry = verdicts.files[key];
+      if (entry?.hash === hash && [...names].every((name) => name in entry.schema)) {
+        cached.push([filePath, [...names].filter((name) => entry.schema[name])]);
+        files.delete(filePath);
+      } else {
+        checked.push([filePath, hash, names]);
+      }
+    }
+    if (files.size === 0) projects.delete(configPath);
   }
 
   // Deal the projects out largest first so the workers get similar shares.
@@ -161,7 +223,17 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
     throw error;
   });
 
-  for (const [filePath, names] of results.flat()) {
+  const found = new Map(results.flat());
+  for (const [filePath, hash, names] of checked) {
+    const schemas = found.get(filePath) ?? [];
+    verdicts.files[NodePath.relative(options.cwd, NodePath.resolve(options.cwd, filePath))] = {
+      hash,
+      schema: Object.fromEntries([...names].map((name) => [name, schemas.includes(name)])),
+    };
+  }
+  if (checked.length > 0) writeVerdicts(cachePath, verdicts);
+
+  for (const [filePath, names] of [...cached, ...results.flat()]) {
     for (const category of categories) {
       const issues = options.issues[category][filePath];
       if (!issues) continue;

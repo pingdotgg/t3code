@@ -315,6 +315,10 @@ patchedDependencies:
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
   "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
+  # knip --cache stored one result per config file, so the last plugin to read a shared
+  # vite.config.ts overwrote the others and warm runs reported their setup files unused.
+  # It also re-added each package import on every warm run, growing the cache without bound.
+  knip@6.34.0: patches/knip@6.34.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.

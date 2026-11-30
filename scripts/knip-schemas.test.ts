@@ -103,6 +103,12 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
     const allowed = run(true);
     expect(allowed.status, allowed.stderr + allowed.stdout).toBe(0);
     expect(JSON.parse(allowed.stdout).issues).toEqual([]);
+    // The second run reads its schema verdicts from the cache the first one wrote.
+    expect(NodeFS.existsSync(NodePath.join(cwd, "node_modules/.cache/knip/schemas.json"))).toBe(
+      true,
+    );
+    const cached = run(true);
+    expect(cached.status, cached.stderr + cached.stdout).toBe(0);
 
     NodeFS.appendFileSync(
       NodePath.join(cwd, "entry.ts"),
