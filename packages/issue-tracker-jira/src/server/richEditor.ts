@@ -83,8 +83,10 @@ function toHtml(node: AdfNode): string {
       return tag(headings[(Number(node.attrs?.["level"]) || 1) - 1] ?? "h1");
     case "bulletList":
       return tag("ul");
-    case "orderedList":
-      return tag("ol", ` start="${Number(node.attrs?.["order"]) || 1}"`);
+    case "orderedList": {
+      const order = node.attrs?.["order"];
+      return tag("ol", typeof order === "number" ? ` start="${order}"` : "");
+    }
     case "listItem":
       return tag("li");
     case "blockquote":
@@ -207,11 +209,16 @@ function readBlocks(
   metadata: ReadonlyMap<string, AdfNode>,
   recover?: (id: string) => AdfNode | undefined,
 ): AdfNode[] {
-  function keepAttributes(element: Element, node: AdfNode): AdfNode {
+  function keepAttributes(
+    element: Element,
+    node: AdfNode,
+    edited: ReadonlyArray<string> = [],
+  ): AdfNode {
     const original = metadata.get(htmlAttr(element, "data-jira-attrs") ?? "");
-    return original?.type === node.type
-      ? { ...node, attrs: { ...original.attrs, ...node.attrs } }
-      : node;
+    if (original?.type !== node.type) return node;
+    const retained = Object.entries(original.attrs ?? {}).filter(([key]) => !edited.includes(key));
+    const attrs = { ...Object.fromEntries(retained), ...node.attrs };
+    return Object.keys(attrs).length ? { ...node, attrs } : node;
   }
   const blocks: AdfNode[] = [];
   let pending: HtmlNode[] = [];
@@ -234,7 +241,8 @@ function readBlocks(
       continue;
     }
     const content = node.childNodes;
-    const push = (block: AdfNode) => blocks.push(keepAttributes(node, block));
+    const push = (block: AdfNode, edited?: ReadonlyArray<string>) =>
+      blocks.push(keepAttributes(node, block, edited));
     const level = headings.indexOf(node.tagName) + 1;
     if (level > 0) {
       const p = paragraph(content);
@@ -254,11 +262,14 @@ function readBlocks(
       case "pre": {
         const code = textOf(node);
         const language = htmlAttr(node, "data-language");
-        push({
-          type: "codeBlock",
-          ...(language ? { attrs: { language } } : {}),
-          content: code ? [{ type: "text", text: code }] : [],
-        });
+        push(
+          {
+            type: "codeBlock",
+            ...(language ? { attrs: { language } } : {}),
+            content: code ? [{ type: "text", text: code }] : [],
+          },
+          ["language"],
+        );
         break;
       }
       case "blockquote": {
@@ -280,13 +291,16 @@ function readBlocks(
             });
           });
         if (listItems.length > 0)
-          push({
-            type: node.tagName === "ol" ? "orderedList" : "bulletList",
-            ...(Number.isSafeInteger(order) && order > 0 && order !== 1
-              ? { attrs: { order } }
-              : {}),
-            content: listItems,
-          });
+          push(
+            {
+              type: node.tagName === "ol" ? "orderedList" : "bulletList",
+              ...(node.tagName === "ol" && Number.isSafeInteger(order) && order > 0
+                ? { attrs: { order } }
+                : {}),
+              content: listItems,
+            },
+            node.tagName === "ol" ? ["order"] : undefined,
+          );
         break;
       }
       case "table": {
@@ -306,16 +320,20 @@ function readBlocks(
                   const attrs = Object.fromEntries(
                     ["colspan", "rowspan"].flatMap((name) => {
                       const span = Number(htmlAttr(cell, name));
-                      return Number.isSafeInteger(span) && span > 1 && span <= 100
+                      return Number.isSafeInteger(span) && span > 0 && span <= 100
                         ? [[name, span]]
                         : [];
                     }),
                   );
-                  return keepAttributes(cell, {
-                    type: cell.tagName === "td" ? "tableCell" : "tableHeader",
-                    ...(Object.keys(attrs).length ? { attrs } : {}),
-                    content: withParagraph(readBlocks(cell.childNodes, "cell", metadata)),
-                  });
+                  return keepAttributes(
+                    cell,
+                    {
+                      type: cell.tagName === "td" ? "tableCell" : "tableHeader",
+                      ...(Object.keys(attrs).length ? { attrs } : {}),
+                      content: withParagraph(readBlocks(cell.childNodes, "cell", metadata)),
+                    },
+                    ["colspan", "rowspan"],
+                  );
                 }),
             }),
           )

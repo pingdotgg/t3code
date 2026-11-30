@@ -150,6 +150,12 @@ type IssueRichBlockShape =
       readonly blocks: ReadonlyArray<IssueRichBlockShape>;
     }
   | { readonly kind: "image"; readonly attachmentId: string; readonly alt: string }
+  | { readonly kind: "quote"; readonly blocks: ReadonlyArray<IssueRichBlockShape> }
+  | {
+      readonly kind: "list";
+      readonly start: number | null;
+      readonly items: ReadonlyArray<ReadonlyArray<IssueRichBlockShape>>;
+    }
   | {
       readonly kind: "table";
       readonly rows: ReadonlyArray<
@@ -170,6 +176,17 @@ export const IssueRichBlock = Schema.Union([
     blocks: Schema.Array(Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock)),
   }),
   Schema.Struct({ kind: Schema.Literal("image"), attachmentId: Schema.String, alt: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("quote"),
+    blocks: Schema.Array(Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("list"),
+    start: Schema.NullOr(Schema.Int),
+    items: Schema.Array(
+      Schema.Array(Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock)),
+    ),
+  }),
   Schema.Struct({
     kind: Schema.Literal("table"),
     rows: Schema.Array(

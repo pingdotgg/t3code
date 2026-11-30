@@ -175,8 +175,37 @@ describe("JiraIssueTracker", () => {
                 paragraph("First quoted paragraph"),
                 paragraph("Second quoted paragraph"),
                 {
-                  type: "mediaSingle",
-                  content: [{ type: "media", attrs: { id: "media-two", type: "file" } }],
+                  type: "orderedList",
+                  attrs: { order: 4 },
+                  content: [
+                    {
+                      type: "listItem",
+                      content: [
+                        paragraph("Check this first"),
+                        {
+                          type: "bulletList",
+                          content: [
+                            {
+                              type: "listItem",
+                              content: [
+                                {
+                                  type: "paragraph",
+                                  content: [
+                                    { type: "text", text: "Example" },
+                                    {
+                                      type: "mediaInline",
+                                      attrs: { id: "media-two", type: "file" },
+                                    },
+                                  ],
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                    { type: "listItem", content: [paragraph("Continue")] },
+                  ],
                 },
                 paragraph("Still quoting"),
               ],
@@ -230,9 +259,33 @@ describe("JiraIssueTracker", () => {
         internal: true,
         richBody: [
           { kind: "image", attachmentId: "11", alt: "First" },
-          { kind: "markdown", text: "> First quoted paragraph\n>\n> Second quoted paragraph" },
-          { kind: "image", attachmentId: "12", alt: "Second" },
-          { kind: "markdown", text: "> Still quoting" },
+          {
+            kind: "quote",
+            blocks: [
+              { kind: "markdown", text: "First quoted paragraph\n\nSecond quoted paragraph" },
+              {
+                kind: "list",
+                start: 4,
+                items: [
+                  [
+                    { kind: "markdown", text: "Check this first" },
+                    {
+                      kind: "list",
+                      start: null,
+                      items: [
+                        [
+                          { kind: "markdown", text: "Example" },
+                          { kind: "image", attachmentId: "12", alt: "Second" },
+                        ],
+                      ],
+                    },
+                  ],
+                  [{ kind: "markdown", text: "Continue" }],
+                ],
+              },
+              { kind: "markdown", text: "Still quoting" },
+            ],
+          },
         ],
       });
       expect(yield* api.getImage!({ ...ref, attachmentId: "11" })).toBeNull();
