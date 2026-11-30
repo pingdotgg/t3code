@@ -439,6 +439,16 @@ describe("V2 thread find", () => {
       const changed = yield* projection.searchThread({ threadId, query: "response" });
       assert.equal(changed.totalMatches, 1);
       assert.equal(changed.match?.entryId, "shown");
+
+      const french = { threadId, emptyResponseLabel: "(réponse vide)" };
+      const translated = yield* projection.searchThread({ ...french, query: "(réponse vide)" });
+      assert.equal(translated.totalMatches, 1);
+      assert.equal(translated.match?.entryId, "shown");
+      assert.equal((yield* projection.searchThread({ ...french, query: "empty" })).totalMatches, 0);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "(réponse vide)" })).totalMatches,
+        0,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
