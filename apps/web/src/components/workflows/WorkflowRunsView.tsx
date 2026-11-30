@@ -177,8 +177,11 @@ export function WorkflowRunsView({
   );
   const linked = linkedRun.data?.run;
   const runs = linked == null ? snapshot.runs : [...snapshot.runs, linked];
+  // A link to a run says it is not here, even where nothing has run at all.
+  if (runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
+    return withProblem(linkedRun.isPending ? loading : notHere);
+  }
   if (runs.length === 0 && snapshot.workflows.length === 0) {
-    if (selectedRunId !== null) return withProblem(linkedRun.isPending ? loading : notHere);
     return withProblem(
       <WorkflowsEmpty
         title={gt("No workflow runs yet")}
