@@ -29,6 +29,7 @@ import {
   KIN_MAIL_RULES_IDLE,
   kinMailRulesRead,
 } from "@t3tools/client-runtime/kin/kinMailRules";
+import { kinFold } from "@t3tools/client-runtime/kin/kinFold";
 import { formatKinTime } from "@t3tools/client-runtime/kin/kinScreenState";
 import { KIN_SETTINGS_COPY } from "@t3tools/client-runtime/kin/kinSettingsSpread";
 import type {
@@ -88,6 +89,7 @@ import {
   KinSettingsPage,
   KinSettingsRow,
   KinSettingsSection,
+  KinSettingsShowAll,
   KinSettingsStatus,
 } from "./settings/KinSettingsLayout";
 import { KinSettingsSubpage } from "./settings/KinSettingsSubpage";
@@ -200,6 +202,7 @@ function ConnectionsBody(
             : null,
   );
   const [adding, setAdding] = useState<Adding | null>(null);
+  const [allMail, setAllMail] = useState(false);
   const add = useAtomCommand(kinClient.connectionAdd, { reportFailure: false });
   const remove = useAtomCommand(kinClient.connectionRemove, { reportFailure: false });
   const signInStart = useAtomCommand(kinClient.connectionSignInStart, { reportFailure: false });
@@ -218,6 +221,11 @@ function ConnectionsBody(
   });
   const connections = view?.connections ?? [];
   const accounts = kinCompanyMail(connections);
+  // Accounts needing a sign-in sort first, so a fold never hides one.
+  const mailFold = kinFold(accounts, LIST.companyMailShown, allMail, {
+    more: LIST.moreMail,
+    fewer: LIST.fewerMail,
+  });
   const stopped = kinMailNeedingSignIn(accounts);
   const others = connections.filter((connection) => !kinIsMailConnection(connection));
   const services = view?.services ?? [];
@@ -415,7 +423,7 @@ function ConnectionsBody(
           ) : accounts.length === 0 ? (
             <KinSettingsEmpty>{MAIL.empty}</KinSettingsEmpty>
           ) : (
-            accounts.map((account) => {
+            mailFold.rows.map((account) => {
               const address = account.accountLabel ?? account.label;
               const label =
                 account.label === address || account.label === kinConnectionProvider(account)
@@ -434,6 +442,9 @@ function ConnectionsBody(
                 />
               );
             })
+          )}
+          {view === null || mailFold.toggle === null ? null : (
+            <KinSettingsShowAll label={mailFold.toggle} onShow={() => setAllMail(!allMail)} />
           )}
         </KinSettingsSection>
         <MailWorkSection

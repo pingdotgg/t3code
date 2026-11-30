@@ -240,3 +240,21 @@ describe("a settings search for mail rules", () => {
     await expect.element(page.getByText("Rules under every mailbox")).toBeVisible();
   });
 });
+
+describe("company mail", () => {
+  it("shows eight mailboxes with one that needs a sign-in among them, and the rest in place", async () => {
+    const boxes = Array.from({ length: 10 }, (_, index) =>
+      mailbox(`conn-${index}`, "google", `box${index}@ambermill.example`),
+    );
+    boxes[9] = { ...boxes[9]!, state: "needs_sign_in" } as KinConnection;
+    setup(null, { connections: boxes });
+    await using _view = await render(screen());
+    const company = page.getByRole("region", { name: "Company mail" });
+    await expect.element(company.getByText("box9@ambermill.example")).toBeVisible();
+    expect(company.getByText("box8@ambermill.example").query()).toBeNull();
+    await userEvent.click(company.getByRole("button", { name: "Show 2 more mailboxes" }));
+    await expect.element(company.getByText("box8@ambermill.example")).toBeVisible();
+    await userEvent.click(company.getByRole("button", { name: "Show fewer mailboxes" }));
+    expect(company.getByText("box8@ambermill.example").query()).toBeNull();
+  });
+});

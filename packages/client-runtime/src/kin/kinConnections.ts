@@ -1081,6 +1081,10 @@ export const KIN_CONNECTIONS_LIST = {
   companyMailDetail:
     "Every agent can use these. Sending and calendar changes always wait for you to confirm.",
   addCompanyMail: "Add company mail",
+  /** Company mailboxes shown before "Show N more": about a screen's worth. */
+  companyMailShown: 8,
+  moreMail: (count: number) => `Show ${count} more ${count === 1 ? "mailbox" : "mailboxes"}`,
+  fewerMail: "Show fewer mailboxes",
   needsSignIn: "needs sign-in",
   mailWork: "What agents do with company mail",
   mailRulesDetail: "What agents do when certain mail arrives",

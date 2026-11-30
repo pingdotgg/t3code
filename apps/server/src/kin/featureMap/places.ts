@@ -2144,7 +2144,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Set up on the computer. The phone's Settings says so; its Connections screens open only from an old link.",
+    "note": "Set up on the computer. The phone's Settings says so; its Connections screens open only from an old link. Company mail shows eight mailboxes, any needing a sign-in first, then \"Show N more mailboxes\" opens the rest in place.",
     "form": false
   },
   {
