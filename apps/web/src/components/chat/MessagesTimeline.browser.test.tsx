@@ -367,32 +367,36 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
-  it("opens a background command notice and shows the recovered command", async () => {
-    const prefix = `printf '${"x".repeat(71)}`;
-    const summary = `Command "${prefix}…" finished`;
-    const command = `${prefix} done'`;
-    const notice = v2Item("notification", {
-      source: { kind: "command" },
-      summary,
-      outcome: "completed",
-      updatedAt: DateTime.makeUnsafe(CREATED_AT),
-    });
-    const item = (notice as { item: object }).item;
-    setup();
-    environmentQuery.error = null;
-    environmentQuery.data = { item: { ...item, detail: command } };
-    await using screen = await renderTimeline([
-      work("command-notice", {
-        tone: "info",
-        itemType: "notification",
-        label: summary,
-        projectedItem: notice,
-        structuredPayload: item,
-      }),
-    ]);
-    await click(screen.button(summary));
-    expect(screen.text()).toContain(command);
-  });
+  it.each([{}, { detail: "printf …", detailTruncated: true }])(
+    "opens a background command notice and shows the recovered command (%j)",
+    async (wireDetail) => {
+      const prefix = `printf '${"x".repeat(71)}`;
+      const summary = `Command "${prefix}…" finished`;
+      const command = `${prefix} done'`;
+      const notice = v2Item("notification", {
+        source: { kind: "command" },
+        summary,
+        outcome: "completed",
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        ...wireDetail,
+      });
+      const item = (notice as { item: object }).item;
+      setup();
+      environmentQuery.error = null;
+      environmentQuery.data = { item: { ...item, detail: command } };
+      await using screen = await renderTimeline([
+        work("command-notice", {
+          tone: "info",
+          itemType: "notification",
+          label: summary,
+          projectedItem: notice,
+          structuredPayload: item,
+        }),
+      ]);
+      await click(screen.button(summary));
+      expect(screen.text()).toContain(command);
+    },
+  );
 
   it.each([13, 20])("only scrolls groups well above the height cap (%i tools)", async (count) => {
     await using screen = await renderTimeline(

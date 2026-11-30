@@ -157,10 +157,11 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
 
 export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
-    case "notification":
-      return item.source.kind === "command" && item.detail !== undefined
-        ? { ...item, detail: truncateDetail(item.detail) ?? "" }
-        : item;
+    case "notification": {
+      if (item.source.kind !== "command") return item;
+      const detail = truncateDetail(item.detail);
+      return detail === item.detail ? item : { ...item, detail, detailTruncated: true };
+    }
     case "checkpoint":
       return capCheckpointFiles(item);
     case "handoff": {

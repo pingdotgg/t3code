@@ -204,6 +204,30 @@ describe("orchestration V2 wire projection", () => {
     });
   });
 
+  it("marks truncated command notices while preserving their detail on demand", () => {
+    const detail = `printf '${"é".repeat(20_000)}'`;
+    const item = {
+      ...base,
+      type: "notification",
+      source: { kind: "command" },
+      outcome: "completed",
+      summary: "Command finished",
+      detail,
+    } satisfies OrchestrationV2TurnItem;
+    const projected = decodeTurnItem(
+      decodeTurnItemJson(encodeTurnItemJson(projectTurnItemForWire(item))),
+    );
+
+    expect(projected).toMatchObject({
+      detailTruncated: true,
+      detail: expect.stringContaining("… output truncated for transport"),
+    });
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+    expect(projectTurnItemForDetail(item)).toEqual(item);
+    const short = { ...item, detail: "printf ok" };
+    expect(projectTurnItemForWire(short)).toBe(short);
+  });
+
   it("truncates detail at a UTF-8 boundary without changing the source", () => {
     const marker = "\n… output truncated for transport";
     const prefixBytes = 32_768 - Buffer.byteLength(marker);

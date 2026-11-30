@@ -280,9 +280,10 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
       return item.outputOmitted === true || isSummarizedValue(item.input);
     case "notification":
       return (
-        !item.detail?.trim() &&
-        item.runId !== null &&
-        truncatedCommandNotificationPrefix(item) !== undefined
+        item.detailTruncated === true ||
+        (!item.detail?.trim() &&
+          item.runId !== null &&
+          truncatedCommandNotificationPrefix(item) !== undefined)
       );
     default:
       return false;
