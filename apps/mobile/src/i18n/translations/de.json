@@ -5866,5 +5866,8 @@
   "38785e57e9d383b9": "Projekt hinzufügen und verschieben",
   "ebf7cdb4da8f6c59": "Auf diesem Rechner ist kein Projekt verfügbar.",
   "a0e0e2640219f1b0": "Projekt auswählen",
-  "f8cfb0a4af931a49": "Favoriten"
+  "f8cfb0a4af931a49": "Favoriten",
+  "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
 }
