@@ -12,6 +12,11 @@
 //! a panel whose bridge grants any capability runs no agent scripts, and no answer carries the
 //! bridge credentials of the panel's address. One page serves every thread holding the panel,
 //! so only the agent of the thread it shows may use it (see [`while_serving`]).
+//!
+//! A panel remounts when its bridge grant changes, so a request is checked against the policy
+//! of the page it runs on once that page is ready, and reaches the page only while that policy
+//! holds: each change to what a policy allows starts a generation, and a run sees only a page
+//! that came under its own (see [`BrowserHandle::set_policy`]).
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -54,6 +59,8 @@ const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 15_000;
 const PAGE_POLL: Duration = Duration::from_millis(50);
 /// The answer to an agent whose thread the shared panel page is not showing.
 const PANEL_ON_ANOTHER_THREAD: &str = "This panel is showing another thread right now. Ask the user to open your thread, then try again.";
+/// The answer to a request whose page changed what agents may do on it while the request ran.
+const PAGE_POLICY_CHANGED: &str = "This panel reloaded with a different bridge grant while the request ran, so the request stopped. Check the page with preview_status before you try again.";
 /// How long the host waits before it retries opening a tab's record.
 const OPEN_RETRY: Duration = Duration::from_secs(1);
 
@@ -110,14 +117,70 @@ pub(crate) struct PageFacts {
 /// A tab's page as the host sees it: thread-safe facts and, while Chromium has a view for the
 /// tab, the channel to drive it. The same handle serves the tab across browsers the panel closes
 /// and makes again.
+/// The page a tab's handle drives: its Chromium view's, or a scripted one in tests.
+#[derive(Clone)]
+enum Page {
+    Cef(PageControl),
+    #[cfg(test)]
+    Scripted(Arc<dyn Cdp>),
+}
+
+impl Page {
+    fn cdp(&self) -> Arc<dyn Cdp> {
+        match self {
+            Self::Cef(control) => Arc::new(CefCdp(control.cdp())),
+            #[cfg(test)]
+            Self::Scripted(cdp) => cdp.clone(),
+        }
+    }
+
+    /// The Chromium view's controls: its dialogs and file pickers. A scripted page has none.
+    fn control(&self) -> Option<&PageControl> {
+        match self {
+            Self::Cef(control) => Some(control),
+            #[cfg(test)]
+            Self::Scripted(_) => None,
+        }
+    }
+}
+
+/// A tab's page and what agents may do on it, under one lock so that a check sees both at once.
+#[derive(Default)]
+struct Mount {
+    policy: PagePolicy,
+    /// Counts the changes to what `policy` allows. A request is cleared under one generation and
+    /// reaches the page only while it holds (see [`BrowserHandle::driven_page`]).
+    generation: u64,
+    page: Option<Page>,
+    /// The generation `page` came under. A page from an earlier one, such as a panel host that
+    /// still holds its page after its bridge grant changed, is not driven until it is replaced.
+    page_generation: u64,
+}
+
+/// A tab's page with the policy it came under, as a request sees it when it runs.
+struct Mounted {
+    page: Page,
+    policy: PagePolicy,
+    generation: u64,
+}
+
+tokio::task_local! {
+    /// The policy generation of the agent request that runs now.
+    static RUN_GENERATION: u64;
+}
+
+/// Whether `a` and `b` allow agents the same things. The name only words the refusals.
+fn same_limits(a: &PagePolicy, b: &PagePolicy) -> bool {
+    a.scripts == b.scripts && a.origin == b.origin && a.private_params == b.private_params
+}
+
 #[derive(Default)]
 pub(crate) struct BrowserHandle {
     facts: Mutex<PageFacts>,
-    control: Mutex<Option<PageControl>>,
+    mount: Mutex<Mount>,
     dialog_listener: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
     intercepting: AtomicBool,
     focus_emulated: AtomicBool,
-    policy: Mutex<PagePolicy>,
     /// For a web-panel tab: which panel tab the shared page shows now. One page serves every
     /// thread holding the panel, so only that tab's agent may use it.
     panel_gate: Mutex<Option<PanelGate>>,
@@ -153,7 +216,7 @@ impl BrowserHandle {
 
     /// The tab's address and title while it has no page, so a status read can answer.
     pub(crate) fn set_resting_facts(&self, url: &str, title: &str) {
-        if locked(&self.control).is_none() {
+        if self.page().is_none() {
             let mut facts = locked(&self.facts);
             if facts.url != url || facts.title != title {
                 facts.url = url.to_owned();
@@ -164,8 +227,18 @@ impl BrowserHandle {
 
     /// The Chromium page came or went.
     pub(crate) fn set_control(&self, control: Option<PageControl>) {
+        self.set_page(control.map(Page::Cef));
+    }
+
+    /// A scripted page came or went, as a Chromium page does in the app.
+    #[cfg(test)]
+    pub(crate) fn set_scripted_page(&self, cdp: Option<Arc<dyn Cdp>>) {
+        self.set_page(cdp.map(Page::Scripted));
+    }
+
+    fn set_page(&self, page: Option<Page>) {
         self.focus_emulated.store(false, Ordering::Release);
-        if let Some(control) = &control {
+        if let Some(control) = page.as_ref().and_then(Page::control) {
             let listener = self.dialog_listener.clone();
             control.on_dialog_change(move || {
                 let callback = locked(&listener).clone();
@@ -177,20 +250,59 @@ impl BrowserHandle {
             control.set_intercept_dialogs(intercept);
             control.set_intercept_file_dialogs(intercept);
         }
-        *locked(&self.control) = control;
+        let mut mount = locked(&self.mount);
+        mount.page_generation = mount.generation;
+        mount.page = page;
     }
 
-    pub(crate) fn control(&self) -> Option<PageControl> {
-        locked(&self.control).clone()
+    /// The tab's page, whatever policy it came under: for the host's own work on it.
+    fn page(&self) -> Option<Page> {
+        locked(&self.mount).page.clone()
     }
 
-    /// What agents may do on the page.
+    /// The tab's page, when it came under the policy the tab has now.
+    fn mounted(&self) -> Option<Mounted> {
+        let mount = locked(&self.mount);
+        let page = mount.page.clone()?;
+        (mount.page_generation == mount.generation).then(|| Mounted {
+            page,
+            policy: mount.policy.clone(),
+            generation: mount.generation,
+        })
+    }
+
+    /// The page an agent request's steps reach. Inside a run, only a page that came under the
+    /// generation the request was cleared under: after a change, the run finds no page.
+    fn driven_page(&self) -> Option<Page> {
+        match RUN_GENERATION.try_with(|generation| *generation) {
+            Ok(generation) => self
+                .mounted()
+                .filter(|mounted| mounted.generation == generation)
+                .map(|mounted| mounted.page),
+            Err(_) => self.page(),
+        }
+    }
+
+    /// The Chromium view's controls, while the tab has one.
+    fn control(&self) -> Option<PageControl> {
+        self.page()?.control().cloned()
+    }
+
+    /// What agents may do on the page. A change to what it allows starts a new generation:
+    /// requests cleared before it no longer reach the page, and the page held now is not driven
+    /// until a page comes under the new policy.
     pub(crate) fn set_policy(&self, policy: PagePolicy) {
-        *locked(&self.policy) = policy;
+        let mut mount = locked(&self.mount);
+        if !same_limits(&mount.policy, &policy) {
+            mount.generation += 1;
+        }
+        mount.policy = policy;
     }
 
-    fn policy(&self) -> PagePolicy {
-        locked(&self.policy).clone()
+    /// The policy and its generation.
+    fn policy(&self) -> (PagePolicy, u64) {
+        let mount = locked(&self.mount);
+        (mount.policy.clone(), mount.generation)
     }
 
     /// For a web-panel tab, the page's record of whose thread it shows. `None` until the panel
@@ -259,8 +371,7 @@ impl Cdp for CefCdp {
 
 impl PageTarget for BrowserHandle {
     fn cdp(&self) -> Option<Arc<dyn Cdp>> {
-        self.control()
-            .map(|control| -> Arc<dyn Cdp> { Arc::new(CefCdp(control.cdp())) })
+        self.driven_page().map(|page| page.cdp())
     }
 
     fn url(&self) -> String {
@@ -272,20 +383,26 @@ impl PageTarget for BrowserHandle {
     }
 
     fn pending_dialog(&self) -> Option<DialogInfo> {
-        self.control()?.pending_js_dialog().map(|d| DialogInfo {
-            dialog_type: d.dialog_type,
-            message: d.message,
-            default_value: d.default_value,
-        })
+        self.driven_page()?
+            .control()?
+            .pending_js_dialog()
+            .map(|d| DialogInfo {
+                dialog_type: d.dialog_type,
+                message: d.message,
+                default_value: d.default_value,
+            })
     }
 
     fn handle_dialog(&self, accept: bool, prompt_text: Option<&str>) -> bool {
-        self.control()
+        self.driven_page()
+            .as_ref()
+            .and_then(Page::control)
             .is_some_and(|control| control.handle_js_dialog(accept, prompt_text))
     }
 
     fn pending_file_chooser(&self) -> Option<FileChooserInfo> {
-        self.control()?
+        self.driven_page()?
+            .control()?
             .pending_file_chooser()
             .map(|c| FileChooserInfo {
                 multiple: c.multiple,
@@ -294,7 +411,9 @@ impl PageTarget for BrowserHandle {
     }
 
     fn resolve_file_chooser(&self, paths: &[String]) -> bool {
-        self.control()
+        self.driven_page()
+            .as_ref()
+            .and_then(Page::control)
             .is_some_and(|control| control.resolve_file_chooser(paths))
     }
 
@@ -867,23 +986,24 @@ struct HostExecutor {
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
 impl HostExecutor {
-    /// The tab's page, made if the panel has none yet.
+    /// The tab's page with the policy it came under, made if the panel has none yet. A page
+    /// that came under an earlier policy does not count: the wait goes on for its replacement.
     /// `wait` bounds how long it waits for a page the panel has to make.
     async fn page(
         handles: Arc<Handles>,
         ui: mpsc::UnboundedSender<UiRequest>,
         tab: BrowserTabId,
         wait: Duration,
-    ) -> Result<(Arc<BrowserHandle>, PageControl), String> {
+    ) -> Result<(Arc<BrowserHandle>, Mounted), String> {
         let handle = handles.get_or_create(tab);
-        if let Some(control) = handle.control() {
-            return Ok((handle, control));
+        if let Some(mounted) = handle.mounted() {
+            return Ok((handle, mounted));
         }
         let _ = ui.send(UiRequest::Materialize(tab));
         let deadline = tokio::time::Instant::now() + wait;
         loop {
-            if let Some(control) = handle.control() {
-                return Ok((handle, control));
+            if let Some(mounted) = handle.mounted() {
+                return Ok((handle, mounted));
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err("The tab has no page.".to_owned());
@@ -936,13 +1056,13 @@ impl DesktopTabExecutor for HostExecutor {
                 runner.close();
             }
             if let Some(handle) = handle
-                && let Some(control) = handle.control()
+                && let Some(page) = handle.page()
                 && handle.focus_emulated.swap(false, Ordering::AcqRel)
             {
                 // A hung page must not hold up the registration's release.
                 let _ = tokio::time::timeout(
                     DISCONNECT_CDP_WAIT,
-                    CefCdp(control.cdp()).send(
+                    page.cdp().send(
                         "Emulation.setFocusEmulationEnabled",
                         json!({"enabled": false}),
                     ),
@@ -976,9 +1096,11 @@ impl DesktopTabExecutor for HostExecutor {
         let tab = self.tab;
         let handle = self.handles.get_or_create(tab);
         let resting = (request.operation == PreviewAutomationOperation::Status
-            && handle.control().is_none())
+            && handle.mounted().is_none())
         .then(|| self.resting_status(&handle));
-        let policy = handle.policy();
+        // A first check, before a page is made for the request. The page may come under another
+        // policy; `answer` checks again against the one it runs on.
+        let (policy, _) = handle.policy();
         let refusal = policy.refusal(&request).or_else(|| {
             // A panel showing another thread refuses at once, before anything else is read.
             let gate = handle.panel_gate();
@@ -998,8 +1120,10 @@ impl DesktopTabExecutor for HostExecutor {
                 tab,
             )
             .await?;
-            // Every answer leaves through here, so a panel's bridge credentials never do.
+            // Every answer leaves through here, so a panel's bridge credentials never do: those
+            // of the policy the request came in under, and of the one the page has now.
             policy.scrub(&mut response);
+            handle.policy().0.scrub(&mut response);
             Ok(response)
         })
     }
@@ -1046,7 +1170,20 @@ impl HostExecutor {
         let started = tokio::time::Instant::now();
         let reserve = PAGE_WAIT_RESERVE.min(timeout / 4);
         let wait = PAGE_WAIT.min(timeout.saturating_sub(reserve));
-        let (handle, control) = Self::page(handles, ui.clone(), tab, wait).await?;
+        let (handle, mounted) = Self::page(handles, ui.clone(), tab, wait).await?;
+        // The panel may have remounted with another bridge grant during the wait. The request
+        // is checked again against the policy of the page it runs on, and runs only while that
+        // policy holds (`RUN_GENERATION`).
+        if let Some(error) = mounted.policy.refusal(&request) {
+            let mut refused = runner.refuse(&request, error);
+            mounted.policy.scrub(&mut refused);
+            return Ok(refused);
+        }
+        let Mounted {
+            page,
+            policy,
+            generation,
+        } = mounted;
         // Keeps the page focused for the agent while the app's window is not. A busy page
         // gets only what is left of the request's time for it.
         if !handle.focus_emulated.swap(true, Ordering::AcqRel) {
@@ -1055,7 +1192,7 @@ impl HostExecutor {
                 .saturating_sub(reserve);
             let _ = tokio::time::timeout(
                 left,
-                CefCdp(control.cdp()).send(
+                page.cdp().send(
                     "Emulation.setFocusEmulationEnabled",
                     json!({"enabled": true}),
                 ),
@@ -1083,16 +1220,24 @@ impl HostExecutor {
             .flatten();
         let type_submitted = op == PreviewAutomationOperation::Type
             && request.input.get("submit").and_then(Value::as_bool) == Some(true);
+        let changed = runner.refuse(&request, OperationError::execution(PAGE_POLICY_CHANGED));
+        let elsewhere = runner.refuse(&request, OperationError::execution(PANEL_ON_ANOTHER_THREAD));
+        let run = RUN_GENERATION.scope(generation, runner.respond(request));
         let response = if is_panel_tab(tab) {
             // The shared panel page must show this tab's thread for the whole run.
-            let refused =
-                runner.refuse(&request, OperationError::execution(PANEL_ON_ANOTHER_THREAD));
-            while_serving(handle.panel_gate(), tab, runner.respond(request))
+            while_serving(handle.panel_gate(), tab, run)
                 .await
-                .unwrap_or(refused)
+                .unwrap_or(elsewhere)
         } else {
-            runner.respond(request).await
+            run.await
         };
+        // A run that outlived its policy found no page after the change: say why.
+        let mut response = if handle.policy().1 == generation {
+            response
+        } else {
+            changed
+        };
+        policy.scrub(&mut response);
         if response.ok {
             if op == PreviewAutomationOperation::SetColorScheme {
                 if let Some(scheme) = requested_scheme {
