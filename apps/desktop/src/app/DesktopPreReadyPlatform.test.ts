@@ -226,6 +226,46 @@ describe("DesktopPreReadyPlatform", () => {
     },
   );
 
+  it.effect.each([
+    { appImage: "", userEntry: undefined, packagedHandler: true },
+    { appImage: "/portable/T3.AppImage", userEntry: undefined, packagedHandler: false },
+    { appImage: "", userEntry: "[Desktop Entry]\nHidden=true", packagedHandler: false },
+  ])("resolves the effective packaged URL handler with $appImage and $userEntry", (testCase) => {
+    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    const systemEntry = [
+      "[Desktop Entry]",
+      `Exec="${process.execPath}" %U`,
+      "Type=Application",
+      "MimeType=x-scheme-handler/t3code;x-scheme-handler/t3code-dev;",
+    ].join("\n");
+    readFileSyncMock.mockImplementation((path: string) => {
+      if (path === "/system/applications/t3code.desktop") return systemEntry;
+      if (path === "/xdg/applications/t3code.desktop" && testCase.userEntry !== undefined) {
+        return testCase.userEntry;
+      }
+      throw Object.assign(new Error("Missing fixture"), { code: "ENOENT" });
+    });
+    return Effect.gen(function* () {
+      const options = yield* DesktopPreReadyPlatform.make;
+      assert.equal(options.installedUrlHandler, testCase.packagedHandler ? "t3code.desktop" : null);
+      const identity = writeFileSyncMock.mock.calls.find(
+        ([path]) => path === "/xdg/applications/com.t3tools.T3Code.desktop",
+      )?.[1];
+      assert.isString(identity);
+      assert.equal(identity.includes("MimeType="), !testCase.packagedHandler);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(
+        DesktopConfig.layerTest({
+          XDG_DATA_HOME: "/xdg",
+          XDG_DATA_DIRS: "/system",
+          APPIMAGE: testCase.appImage,
+        }),
+      ),
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
+  });
+
   it.effect("points the early portal entry at a configured distribution launcher", () => {
     vi.stubEnv("VITE_DEV_SERVER_URL", "");
     getSwitchValueMock.mockReturnValue("");
@@ -293,6 +333,7 @@ describe("DesktopPreReadyPlatform", () => {
           clerk: { ready: true },
           preReady: {
             linux: null,
+            installedUrlHandler: null,
             linuxPasswordStoreCommandLine: null,
           },
         });
