@@ -313,7 +313,7 @@ const RawAzureDevOpsProjectSchema = Schema.Struct({
 });
 
 function normalizeDefaultBranch(value: string | null | undefined): string | null {
-  const trimmed = value?.trim().replace(/^refs\/heads\//, "") ?? "";
+  const trimmed = value?.replace(/^refs\/heads\//, "") ?? "";
   return trimmed.length > 0 ? trimmed : null;
 }
 

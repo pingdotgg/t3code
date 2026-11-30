@@ -525,7 +525,7 @@ function trimmed(value: string): string | null {
 function toPullRequestRecord(node: PullRequestNode): NormalizedGitHubPullRequestRecord | null {
   const title = trimmed(node.title);
   const url = trimmed(node.url);
-  const baseRefName = trimmed(node.baseRefName);
+  const baseRefName = node.baseRefName || null;
   const headRefName = trimmed(node.headRefName);
   const updatedAt = DateTime.make(node.updatedAt);
   if (node.number < 1 || !title || !url || !baseRefName || !headRefName) return null;
@@ -1289,7 +1289,7 @@ export const make = Effect.gen(function* () {
           context: input.context,
         });
         const repository = yield* readRepository(locator);
-        const branch = repository.default_branch?.trim() ?? "";
+        const branch = repository.default_branch ?? "";
         return branch.length > 0 ? branch : null;
       },
       (effect, input) => effect.pipe(Effect.mapError(providerError("getDefaultBranch", input.cwd))),

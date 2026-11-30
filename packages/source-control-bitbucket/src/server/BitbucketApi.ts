@@ -305,7 +305,7 @@ const RawBitbucketRepositorySchema = Schema.Struct({
   mainbranch: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
-        name: TrimmedNonEmptyString,
+        name: Schema.String,
       }),
     ),
   ),
@@ -317,7 +317,7 @@ const RawBitbucketBranchingModelSchema = Schema.Struct({
       branch: Schema.optional(
         Schema.NullOr(
           Schema.Struct({
-            name: Schema.optional(TrimmedNonEmptyString),
+            name: Schema.optional(Schema.String),
           }),
         ),
       ),
@@ -501,7 +501,7 @@ function defaultChangeRequestTargetBranch(input: {
     return repositoryMainBranch;
   }
 
-  const developmentBranch = development.branch?.name?.trim() ?? development.name?.trim() ?? "";
+  const developmentBranch = development.branch?.name ?? development.name ?? "";
   if (developmentBranch.length === 0 || developmentBranch === "null") {
     return repositoryMainBranch;
   }

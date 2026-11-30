@@ -33,7 +33,7 @@ export const BitbucketRepositoryRefSchema = Schema.Struct({
 export const BitbucketPullRequestBranchSchema = Schema.Struct({
   repository: Schema.optional(Schema.NullOr(BitbucketRepositoryRefSchema)),
   branch: Schema.Struct({
-    name: TrimmedNonEmptyString,
+    name: Schema.String,
   }),
   commit: Schema.optional(
     Schema.NullOr(Schema.Struct({ hash: Schema.optional(Schema.NullOr(Schema.String)) })),

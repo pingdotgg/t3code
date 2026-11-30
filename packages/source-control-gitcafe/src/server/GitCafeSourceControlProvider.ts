@@ -144,7 +144,7 @@ export const makeDiscovery = Effect.gen(function* () {
 
 const Repository = Schema.Struct({
   name: TrimmedNonEmptyString,
-  defaultBranch: Schema.NullOr(TrimmedNonEmptyString),
+  defaultBranch: Schema.NullOr(Schema.String),
 });
 const Pull = Schema.Struct({
   number: PositiveInt,
@@ -152,7 +152,7 @@ const Pull = Schema.Struct({
   state: Schema.Literals(["open", "closed", "merged"]),
   draft: Schema.Boolean,
   sourceBranch: TrimmedNonEmptyString,
-  targetBranch: TrimmedNonEmptyString,
+  targetBranch: Schema.String,
   headOid: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),
 });
