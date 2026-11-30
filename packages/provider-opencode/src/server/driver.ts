@@ -420,13 +420,13 @@ export const OpenCodeDriver: ProviderDriver<
     );
     let unsupportedUsageVersion: string | undefined;
     const checkUsageLimits = Effect.fn("OpenCodeDriver.checkUsageLimits")(
-      function* (directory?: string) {
+      function* (directory: string | undefined, options: { readonly goOnly: boolean }) {
         if (!effectiveConfig.enabled) return yield* legacyUsageLimits;
         const runtime = yield* runtimeProbe.get;
         if (runtime.generation === "v1" || runtime.version === unsupportedUsageVersion)
           return yield* legacyUsageLimits;
         const limits = yield* openCode2Server.withConnection((connection) =>
-          connection.usageLimits(directory ?? machineDirectory(connection)),
+          connection.usageLimits(directory ?? machineDirectory(connection), options),
         );
         if (limits === undefined) unsupportedUsageVersion = runtime.version;
         if (limits !== undefined && limits.unavailable?.reason !== "unsupported") return limits;
@@ -452,9 +452,10 @@ export const OpenCodeDriver: ProviderDriver<
       probe: runtimeProbe,
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
-      v2: yield* OpenCode2AdapterV2.make(instanceId, { readUsageLimits: checkUsageLimits }).pipe(
-        Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
-      ),
+      v2: yield* OpenCode2AdapterV2.make(instanceId, {
+        // Recovery needs only Go's reset times, not the Console budget metadata snapshots show.
+        readUsageLimits: (directory) => checkUsageLimits(directory, { goOnly: true }),
+      }).pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server)),
     });
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
     const followMachineCatalog = (connection: OpenCode2Server.OpenCode2Connection) =>
@@ -633,7 +634,7 @@ export const OpenCodeDriver: ProviderDriver<
           Effect.annotateLogs({ providerInstanceId: instanceId }),
           Effect.annotateSpans({ providerInstanceId: instanceId }),
         ),
-        usageLimits: checkUsageLimits(),
+        usageLimits: checkUsageLimits(undefined, { goOnly: false }),
       },
       { concurrency: "unbounded" },
     ).pipe(
@@ -764,7 +765,7 @@ export const OpenCodeDriver: ProviderDriver<
       initialSnapshot: (settings) =>
         makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
-      checkUsageLimits: checkUsageLimits(),
+      checkUsageLimits: checkUsageLimits(undefined, { goOnly: false }),
       recoverUsageOnInterval: true,
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) => {
         let enriched = snapshot;

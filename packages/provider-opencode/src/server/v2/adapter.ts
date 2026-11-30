@@ -5462,7 +5462,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             state === undefined ||
             turn === undefined ||
             turn.providerTurn.id !== steerInput.providerTurnId ||
-            turn.interrupted
+            turn.interrupted ||
+            // Its execution already failed; the usage read is only finding when it resets.
+            turn.limitRead !== undefined
           ) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: OPENCODE_PROVIDER,
@@ -5497,7 +5499,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               ),
             ),
           );
-          if (state.active !== turn || turn.interrupted) {
+          if (state.active !== turn || turn.interrupted || turn.limitRead !== undefined) {
             yield* lock.withPermit(
               Effect.gen(function* () {
                 turn.steers.delete(inboxID);
@@ -5567,6 +5569,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
             return;
           }
+          // The turn can finish during background shutdown; a session interrupt would then reach its replacement.
+          if (state.active !== turn) return;
           const reply = yield* client.session
             .interrupt({ sessionID: Session.ID.make(sessionId) })
             .pipe(

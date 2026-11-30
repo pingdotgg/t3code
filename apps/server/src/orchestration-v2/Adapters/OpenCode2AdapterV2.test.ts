@@ -1028,8 +1028,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           // Holds the interrupt reply until the usage read has finished.
           marker("interrupting"),
           reply("session.interrupt", { interrupted: true }),
-          out("session.interrupt", { sessionID: SESSION }),
-          reply("session.interrupt", { interrupted: false }),
+          // The turn ended during background shutdown, so no session-wide interrupt follows:
+          // OpenCode would apply it to whatever runs in the session next.
         ],
         {
           replayGate: gate,
@@ -1055,6 +1055,49 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       yield* Fiber.join(stop);
       assert.equal(ended?.status, "interrupted");
       assert.notExists(ended?.failure);
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: a steer sent while the failed Go turn read its reset was accepted, then stranded
+  it.effect("rejects a steer while a Go-limited turn reads its reset time", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const usage = yield* Deferred.make<ServerProviderUsageLimits>();
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          failWith({ type: "provider.go-limit", message: goLimitMessage, status: 429 }),
+        ],
+        {
+          readUsageLimits: Deferred.succeed(reading, undefined).pipe(
+            Effect.andThen(Deferred.await(usage)),
+          ),
+        },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread);
+      yield* runtime.startTurn(input);
+      yield* Deferred.await(reading);
+      const rejected = yield* runtime
+        .steerTurn({
+          threadId,
+          runId: input.runId,
+          providerThread: thread,
+          providerTurnId: yield* providerTurnId,
+          message: {
+            ...input.message,
+            messageId: MessageId.make("message:opencode2-adapter:steer"),
+            text: "Keep going.",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.equal(rejected._tag, "ProviderAdapterProtocolError");
+      assert.include(rejected.message, "is not active");
+      yield* Deferred.succeed(usage, goUsage(100));
+      const ended = yield* Fiber.join(terminal);
+      assert.equal(ended?.failure?.class, "usage_limit");
+      assert.equal(ended?.failure?.resetAt, "2026-11-06T04:12:00.000Z");
     }).pipe(Effect.scoped),
   );
 
