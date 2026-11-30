@@ -333,7 +333,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     const agents = linux ? yield* agentScope.controlGroups : undefined;
     const memoryPsi = linux ? yield* readFile("/proc/pressure/memory") : "";
     const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
-    // `/proc/pressure/io` is host-wide inside a container; the container's own root cgroup reports only it.
+    // `/proc/pressure/io` stays host-wide inside a container; the mounted root cgroup is the container's own.
     const ioPsi = linux
       ? (yield* readFile("/sys/fs/cgroup/io.pressure")) || (yield* readFile("/proc/pressure/io"))
       : "";
