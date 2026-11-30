@@ -794,7 +794,7 @@ function splitMarkdownBlocks(
             itemFenceIndent || (dedented ? 0 : (nestedListIndents.at(-1) ?? contentColumn));
           const fenceContent = itemFenceIndent
             ? itemContent
-            : indent >= fenceIndent && indent - fenceIndent <= 3
+            : indent >= fenceIndent
               ? continued.slice(fenceIndent)
               : "";
           const listCloser =
