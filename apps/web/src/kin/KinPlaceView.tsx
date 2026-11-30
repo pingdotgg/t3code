@@ -607,7 +607,7 @@ export function KinPlaceView({
               : record !== null && (!wide || moneyPage) && !taskPage && "subscriptions" in record
                 ? KIN_SUBSCRIPTIONS.title
                 : record !== null && (!wide || moneyPage) && !taskPage && "bills" in record
-                  ? KIN_BILLS.added
+                  ? KIN_BILLS.scanned
                   : moneyPage && record !== null && "list" in record
                     ? (kinListsOf(moneyLists).find((one) => one.list === record.list)?.name ??
                       title)

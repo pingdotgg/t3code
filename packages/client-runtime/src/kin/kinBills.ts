@@ -37,9 +37,9 @@ import { createKinPagedList, mapPage, type KinPagedListState } from "./kinWorkLi
  */
 
 export const KIN_BILLS = {
-  add: "Bills (photos or PDFs)",
-  addDetail: "Kin reads each one",
-  title: "Add bills",
+  add: "Scan bills",
+  addDetail: "Photos or PDFs; Kin reads each one",
+  title: "Scan bills",
   hint: "Each bill Kin reads becomes a suggested expense with its file. Nothing counts in Money until you keep it.",
   drop: "Drop photos or PDFs of bills here, or",
   choose: "choose them",
@@ -50,7 +50,7 @@ export const KIN_BILLS = {
   files: "Files",
   takePhoto: "Take photo",
   cameraRefused: "Kin can't use the camera. Allow it in Settings to take a photo of a bill.",
-  addN: (count: number) => (count === 1 ? "Add 1 bill" : `Add ${count} bills`),
+  addN: (count: number) => (count === 1 ? "Scan 1 bill" : `Scan ${count} bills`),
   remove: "Remove",
   uploading: (done: number, total: number) => `Uploading ${done} of ${total}`,
   adding: "Adding…",
@@ -70,6 +70,8 @@ export const KIN_BILLS = {
   review: "Review",
   /** On Expenses: where bills added in bulk are, once there are any. */
   added: "Bills added",
+  /** Money's own page of every scan: photos Kin reads, never money owed. */
+  scanned: "Scanned bills",
   /** Below the batches when older ones are still on the host. */
   earlier: "Earlier bills",
   batchTitle: (addedAt: string, now: Date) =>
@@ -132,8 +134,8 @@ export const KIN_BILLS = {
   keepAll: "Keep all that read cleanly",
   loadFailed: "Couldn't load these bills",
   none: {
-    title: "No bills added yet",
-    detail: "Add photos or PDFs of bills from Money's Add, and Kin reads each one.",
+    title: "No bills scanned yet",
+    detail: "Add photos or PDFs of bills. Kin reads each one and suggests an expense.",
   },
   allDismissed: {
     title: "Nothing left here",
@@ -622,7 +624,7 @@ export function kinBillsEntry(batches: ReadonlyArray<KinBillBatchSummary>, now: 
   const toKeep = batches.reduce((sum, batch) => sum + batch.states.read, 0);
   return {
     batchId: null,
-    label: KIN_BILLS.added,
+    label: KIN_BILLS.scanned,
     detail: [KIN_BILLS.newest(newest.addedAt, now), toKeep === 0 ? null : `${toKeep} to keep`]
       .filter((part) => part !== null)
       .join(" · "),

@@ -993,12 +993,13 @@ export const KIN_PLACES = [
     "id": "bills-add",
     "name": "Add many bills at once, as photos or PDFs",
     "synonyms": [
-      "Add bills"
+      "Add bills",
+      "Scan bills"
     ],
     "web": [
       "money",
       "menu:Add",
-      "button:Bills"
+      "button:Scan bills"
     ],
     "phone": [
       "tab:money",
@@ -1011,7 +1012,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Add › Bills opens the chat with the agent that reads bills (Finance, else the Chief of staff) with \"Bills to add\" in its box and the photo picker open; nothing goes until the person sends it. A photo or PDF shared into Kin from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Kin reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.",
+    "note": "Add › Scan bills (and Scan bills on an empty Scanned bills page) opens the chat with the agent that reads bills (Finance, else the Chief of staff) with \"Bills to add\" in its box and the photo picker open; nothing goes until the person sends it. A photo or PDF shared into Kin from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Kin reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.",
     "form": false
   },
   {
@@ -1019,7 +1020,8 @@ export const KIN_PLACES = [
     "name": "Review bills added at once, keeping each or every one read cleanly",
     "synonyms": [
       "See bills",
-      "Review bills"
+      "Review bills",
+      "Scanned bills"
     ],
     "web": [
       "money",
@@ -1036,7 +1038,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Reached from Expenses' Bills added and the batch's card in chat. Enter by hand opens New expense with the bill's file and everything read. Read the unread again asks for every bill reading again can change. A bill that came by mail says from which address and the day it arrived.",
+    "note": "Reached from Expenses' Scanned bills row and the batch's card in chat. Enter by hand opens New expense with the bill's file and everything read. Read the unread again asks for every bill reading again can change. A bill that came by mail says from which address and the day it arrived.",
     "form": false
   },
   {
