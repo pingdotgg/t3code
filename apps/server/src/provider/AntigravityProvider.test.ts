@@ -31,7 +31,6 @@ import type { ServerProvider } from "@t3tools/contracts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
-  type AntigravityRememberedMetadata,
 } from "./AntigravityProvider.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
@@ -141,11 +140,9 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
-    readonly rememberedMetadata?: AntigravityRememberedMetadata;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
-  const savedMetadata = yield* Ref.make<ReadonlyArray<AntigravityRememberedMetadata>>([]);
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
   const probeCalls = yield* Ref.make(0);
   const safetyCalls = yield* Ref.make(0);
@@ -162,8 +159,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
-      ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
-      rememberMetadata: (metadata) => Ref.update(savedMetadata, (saved) => [...saved, metadata]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -199,7 +194,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     initialize,
     nextPublish,
     savedRuntimeModes,
-    savedMetadata,
   };
 });
 
@@ -420,37 +414,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(yield* Ref.get(harness.probeCalls)).toBe(1);
       }
     }),
-  );
-
-  it.effect(
-    "keeps the last session's version and commands when a PATH agy restart check reports neither",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* harness.initialize;
-        yield* harness.provider.onSessionStarted(started);
-        yield* harness.provider.onAvailableCommands(commands);
-        const saved = { version: "1.5.12", slashCommands: expectedCommands };
-        expect((yield* Ref.get(harness.savedMetadata)).at(-1)).toEqual(saved);
-
-        const restarted = yield* makeHarness({ rememberedMetadata: saved });
-        yield* Deferred.succeed(restarted.initialProbe, {
-          ...initializeResult,
-          agentInfo: { ...initializeResult.agentInfo, version: "unknown" },
-        });
-        yield* restarted.initialUpdate;
-        expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
-          installed: true,
-          version: "1.5.12",
-          slashCommands: expectedCommands,
-        });
-
-        yield* harness.provider.onSignedOut;
-        expect((yield* Ref.get(harness.savedMetadata)).at(-1)).toEqual({
-          version: "1.5.12",
-          slashCommands: [],
-        });
-      }),
   );
 
   it.effect("offers Auto only while the signed-in session advertises agy's own Auto", () =>

@@ -4,9 +4,7 @@ import {
   ProviderDriverKind,
   ProviderSetupError,
   RuntimeMode,
-  ServerProviderSlashCommand,
   settingsSecretLiteral,
-  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -87,6 +85,7 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
+import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
@@ -100,15 +99,6 @@ const RememberedRuntimeModes = Schema.fromJsonString(
 );
 const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntimeModes);
 const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
-const RememberedMetadata = Schema.fromJsonString(
-  Schema.Struct({
-    authMethod: Schema.String,
-    version: Schema.NullOr(TrimmedNonEmptyString),
-    slashCommands: Schema.Array(ServerProviderSlashCommand),
-  }),
-);
-const decodeRememberedMetadata = Schema.decodeUnknownOption(RememberedMetadata);
-const encodeRememberedMetadata = Schema.encodeSync(RememberedMetadata);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
@@ -211,18 +201,21 @@ export const AntigravityDriver: ProviderDriver<
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    // The health check does not run a PATH agy, so keep what the last session reported.
-    const metadataPath = path.join(profileDirectory, "t3-session-metadata.json");
-    const rememberedMetadata = yield* fileSystem.readFileString(metadataPath).pipe(
-      Effect.map((contents) =>
-        decodeRememberedMetadata(contents).pipe(
-          Option.filter((saved) => saved.authMethod === auth.authMethod),
-          Option.map(({ version, slashCommands }) => ({ version, slashCommands })),
-          Option.getOrUndefined,
-        ),
-      ),
-      Effect.orElseSucceed(() => undefined),
+    // The health check does not run a PATH agy, so start from the version and commands last saved.
+    const cachedStatus = yield* resolveProviderStatusCachePath({
+      cacheDir: host.paths.providerStatusCacheDir,
+      instanceId,
+    }).pipe(
+      Effect.flatMap(readProviderStatusCache),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
+    const rememberedMetadata =
+      cachedStatus?.instanceId === instanceId &&
+      cachedStatus.driver === DRIVER &&
+      cachedStatus.auth.type === auth.authMethod
+        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+        : undefined;
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -663,15 +656,6 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      rememberMetadata: (metadata) =>
-        writeFileStringAtomically({
-          filePath: metadataPath,
-          contents: encodeRememberedMetadata({ authMethod: auth.authMethod, ...metadata }),
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-          Effect.catch(() => Effect.logWarning("Could not save Antigravity version and commands.")),
-        ),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),

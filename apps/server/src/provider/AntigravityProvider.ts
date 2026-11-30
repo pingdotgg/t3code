@@ -209,14 +209,8 @@ interface AntigravityProviderOptions {
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
-  /** Saved because the health check does not run a PATH agy, so it observes neither. */
-  readonly rememberedMetadata?: AntigravityRememberedMetadata;
-  readonly rememberMetadata?: (metadata: AntigravityRememberedMetadata) => Effect.Effect<void>;
-}
-
-export interface AntigravityRememberedMetadata {
-  readonly version: string | null;
-  readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
+  /** Last saved values, because the health check does not run a PATH agy and observes neither. */
+  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -311,18 +305,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* options.rememberRuntimeModes(next);
     }
   });
-  let rememberedMetadata: AntigravityRememberedMetadata = {
-    version: initialDraft.version,
-    slashCommands: initialDraft.slashCommands,
-  };
-  const rememberMetadata = Effect.fn("AntigravityProvider.rememberMetadata")(function* () {
-    if (!options.rememberMetadata) return;
-    const { draft } = yield* SubscriptionRef.get(metadata);
-    const next = { version: draft.version, slashCommands: draft.slashCommands };
-    if (Equal.equals(next, rememberedMetadata)) return;
-    rememberedMetadata = next;
-    yield* options.rememberMetadata(next);
-  });
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
@@ -404,7 +386,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    yield* rememberMetadata();
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -495,7 +476,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [draft.supportedRuntimeModes, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    yield* rememberMetadata();
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
@@ -552,7 +532,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         },
       };
     });
-    yield* rememberMetadata();
   });
 
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
@@ -581,7 +560,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       } satisfies AntigravityProviderState,
     ]);
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
-    yield* rememberMetadata();
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();
