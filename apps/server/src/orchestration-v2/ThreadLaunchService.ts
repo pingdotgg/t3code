@@ -1805,6 +1805,7 @@ const make = Effect.gen(function* () {
   const retryPreparation: ThreadLaunchService["Service"]["retryPreparation"] = Effect.fn(
     "ThreadLaunchService.retryPreparation",
   )(function* (input) {
+    const retry = yield* setupTracker.trackWorkspaceRetry(input.threadId);
     const { runs } = yield* threads
       .getThreadRecords(input.threadId, ["runs"], { runIds: [input.runId] })
       .pipe(
@@ -1815,18 +1816,20 @@ const make = Effect.gen(function* () {
       );
     // The interrupted preparation can still be removing its checkout.
     if (runs[0]?.status === "interrupted")
-      yield* setupTracker.awaitWorkspaceRelease(input.threadId);
+      yield* Effect.raceFirst(setupTracker.awaitWorkspaceRelease(input.threadId), retry.awaitStop);
     return yield* Effect.gen(function* () {
-      const dispatched = yield* threads.dispatch({
-        type: "prepared-run.retry",
-        commandId: input.commandId,
-        threadId: input.threadId,
-        runId: input.runId,
-      });
+      const dispatched = yield* threads
+        .dispatch({
+          type: "prepared-run.retry",
+          commandId: input.commandId,
+          threadId: input.threadId,
+          runId: input.runId,
+        })
+        .pipe(Effect.provideService(WorktreeSetupTracker.WorkspaceRetryStopped, retry.isStopped));
       yield* prepareRun(input);
       return dispatched;
     }).pipe(Effect.uninterruptible);
-  });
+  }, Effect.scoped);
 
   const scheduleRunPreparation = Effect.fn("ThreadLaunchService.scheduleRunPreparation")(function* (
     input: ThreadLaunchPreparationInput,

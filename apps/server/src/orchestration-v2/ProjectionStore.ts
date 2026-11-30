@@ -6213,10 +6213,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const rows = yield* sql<{ pending: number }>`
         SELECT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND turn_item_id = ${requestId}
+          WHERE thread_id = ${threadId} AND turn_item_id = ${requestId} AND status <> 'cancelled'
         ) AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND turn_item_id = ${resultId}
+          WHERE thread_id = ${threadId} AND turn_item_id = ${resultId} AND status <> 'cancelled'
         ) AS pending
       `;
           return rows[0]?.pending === 1;

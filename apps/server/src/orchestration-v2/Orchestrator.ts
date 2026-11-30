@@ -13451,6 +13451,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.retry" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
+    const retryStopped = yield* WorktreeSetupTracker.WorkspaceRetryStopped;
+    if (yield* retryStopped) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Workspace preparation retry was stopped.",
+      });
+    }
     const projection = yield* loadProjectionForCommand(
       command,
       ["runs", "attempts", "nodes", "providerThreads", "turnItems"],
@@ -17353,9 +17361,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* awaitLaunchWorktree(command.threadId);
     }
+    const dispatchCommand = dispatchWithReceiptEffect(command);
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command),
+      command.type === "thread.stop"
+        ? dispatchCommand.pipe(
+            Effect.tap((result) =>
+              result.replayed
+                ? Effect.void
+                : worktreeSetupTracker.stopWorkspaceRetries(command.threadId),
+            ),
+            // An accepted Stop must invalidate waiting retries before releasing the thread lock.
+            Effect.uninterruptible,
+          )
+        : dispatchCommand,
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.

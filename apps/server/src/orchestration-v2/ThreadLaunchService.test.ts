@@ -1952,7 +1952,7 @@ it.effect("does not release a prepared run after the project disables its provid
   });
 });
 
-it.effect.each(["fails", "is interrupted"] as const)(
+it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as const)(
   "holds the queue until retry when workspace preparation %s",
   (ending) =>
     Effect.gen(function* () {
@@ -2025,6 +2025,28 @@ it.effect.each(["fails", "is interrupted"] as const)(
         assert.equal(projection.thread.worktreePath, null);
 
         const firstRunId = launched.projection.runs[0]!.id;
+        if (ending === "is stopped again during retry") {
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const releaseCleanup = yield* tracker.holdWorkspace(launched.threadId);
+          const retry = yield* launches
+            .retryPreparation({
+              commandId: CommandId.make("command:launch:queued-setup-stopped-retry"),
+              threadId: launched.threadId,
+              runId: firstRunId,
+            })
+            .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+          yield* threads.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("command:launch:queued-setup-second-stop"),
+            threadId: launched.threadId,
+          });
+          const rejected = yield* Fiber.join(retry);
+          yield* releaseCleanup;
+          assert.include(String(rejected.cause), "Workspace preparation retry was stopped");
+          const stopped = yield* threads.getThreadProjection(launched.threadId);
+          assert.equal(stopped.runs[0]?.status, "interrupted");
+          assert.isTrue(stopped.runs.at(-1)?.queueHeld);
+        }
         yield* launches.retryPreparation({
           commandId: CommandId.make("command:launch:queued-setup-retry"),
           threadId: launched.threadId,
