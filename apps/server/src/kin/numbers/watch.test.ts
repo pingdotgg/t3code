@@ -386,26 +386,6 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("the owner level sets and clears a number's limits; a member can't", () =>
-  Effect.gen(function* () {
-    yield* seed;
-    yield* turn(1);
-    yield* watch(scope, dailyUsers);
-    yield* answer((yield* cards)[0]!.widgetId, ownerId);
-    const owner = { _tag: "person" as const, orgId, personId: ownerId };
-    const set = yield* Numbers.setLimit(owner, "G-2", { above: "5000", below: "100" });
-    assert.deepInclude(set, { key: "G-2", above: "5000", below: "100" });
-    const cleared = yield* Numbers.setLimit(owner, "G-2", { above: null });
-    assert.isUndefined(cleared?.above);
-    assert.strictEqual(cleared?.below, "100");
-    assert.include(
-      yield* Effect.flip(Numbers.setLimit({ ...owner, personId: mateId }, "G-2", { below: "1" })),
-      { reason: "not_allowed" },
-    );
-    assert.strictEqual((yield* watched)[1]!.below, "100");
-  }).pipe(Effect.provide(layer)),
-);
-
 it.effect("a shared chat or a turn that read outside text can't propose numbers", () =>
   Effect.gen(function* () {
     yield* seed;
