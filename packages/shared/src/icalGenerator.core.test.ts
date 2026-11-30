@@ -51,7 +51,7 @@ describe("icalGenerator.core", () => {
     },
   );
 
-  it("generates a valid RFC 5545 VCALENDAR with VEVENT summary, categories, description, and CRLF endings", () => {
+  it("generates a valid RFC 5545 VCALENDAR with timezone, per-event status, summary, categories, description, and CRLF endings", () => {
     const ics = generateWorklogIcalFeed(
       [
         {
@@ -77,6 +77,22 @@ describe("icalGenerator.core", () => {
           },
           threadUrl: "https://app.t3.codes/threads/thread-101",
         },
+        {
+          id: "wl-102",
+          provider: "codex",
+          title: "Running turn",
+          startedAt: "2026-11-22T09:50:00.000Z",
+          endedAt: "2026-11-22T09:55:00.000Z",
+          status: "running",
+        },
+        {
+          id: "wl-103",
+          provider: "codex",
+          title: "Cancelled turn",
+          startedAt: "2026-11-22T09:56:00.000Z",
+          endedAt: "2026-11-22T09:57:00.000Z",
+          status: "cancelled",
+        },
       ],
       {
         calendarName: "T3 Worklog",
@@ -93,7 +109,21 @@ describe("icalGenerator.core", () => {
 
     const unfolded = ics.replace(/\r\n /g, "");
     expect(unfolded).toContain("BEGIN:VCALENDAR\r\n");
+    expect(unfolded).toContain("X-WR-TIMEZONE:Asia/Tokyo\r\n");
     expect(unfolded).toContain("BEGIN:VEVENT\r\n");
+    expect(
+      unfolded
+        .split("BEGIN:VEVENT\r\n")
+        .slice(1)
+        .map((vevent) => [
+          vevent.match(/^UID:(.*)\r\n/m)?.[1],
+          vevent.match(/^STATUS:(.*)\r\n/m)?.[1],
+        ]),
+    ).toEqual([
+      ["wl-101@t3.codes", "CONFIRMED"],
+      ["wl-102@t3.codes", "TENTATIVE"],
+      ["wl-103@t3.codes", "CANCELLED"],
+    ]);
     expect(unfolded).toContain("DTSTART:20261122T090000Z\r\n");
     expect(unfolded).toContain("DTEND:20261122T094500Z\r\n");
     expect(unfolded).toContain(
