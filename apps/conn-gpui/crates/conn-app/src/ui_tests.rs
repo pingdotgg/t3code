@@ -512,6 +512,43 @@ fn spawn_scratch_server(
                                     ))
                                     .await
                                     .expect("send missing file");
+                                } else if req.tag == "filesystem.getMetadata"
+                                    || req.tag == "projects.searchEntries"
+                                {
+                                    // Only `present.md` is at a path the link names; a search
+                                    // finds `routing.md` deeper in the folder.
+                                    let result = if req.tag == "filesystem.getMetadata" {
+                                        let entries: Vec<serde_json::Value> = req.payload["paths"]
+                                            .as_array()
+                                            .into_iter()
+                                            .flatten()
+                                            .map(|path| {
+                                                let found = path
+                                                    .as_str()
+                                                    .is_some_and(|p| p.ends_with("/present.md"));
+                                                if found {
+                                                    json!({"kind": "file"})
+                                                } else {
+                                                    json!(null)
+                                                }
+                                            })
+                                            .collect();
+                                        json!({"entries": entries})
+                                    } else {
+                                        json!({"entries": [
+                                            {"path": "vendor/docs/routing.md", "kind": "file"},
+                                            {"path": "docs/routing.md", "kind": "file"},
+                                        ], "truncated": false})
+                                    };
+                                    let reply = conn_wire::FromServer::Exit {
+                                        request_id: req.id,
+                                        exit: conn_wire::Exit::success(result),
+                                    };
+                                    ws.send(Message::Text(
+                                        conn_wire::encode_server_frame(&reply).into(),
+                                    ))
+                                    .await
+                                    .expect("send file lookup");
                                 } else if req.tag == "orchestration.launchThread" {
                                     let _ = launch_tx.send(req.payload);
                                     let reply = conn_wire::FromServer::Exit {

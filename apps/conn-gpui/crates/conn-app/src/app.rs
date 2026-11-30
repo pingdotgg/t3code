@@ -662,9 +662,7 @@ impl ConnApp {
                 crate::chat::ChatEvent::OpenImageViewer { images, index } => {
                     app.open_image_viewer(images.clone(), *index, window, cx);
                 }
-                crate::chat::ChatEvent::OpenFile(location) => {
-                    app.open_chat_file(location.clone(), cx)
-                }
+                crate::chat::ChatEvent::OpenFile(link) => app.open_chat_file(link.clone(), cx),
                 crate::chat::ChatEvent::OpenInBrowser(url) => {
                     app.open_browser_tab(url.clone(), false, cx);
                 }

@@ -823,6 +823,131 @@ async fn a_file_link_in_a_linked_thread_reads_on_its_own_environment(cx: &mut Te
     );
 }
 
+/// A chat file link opens where its thread's own server finds the file: at the path as written,
+/// else by a search of the thread's folder for its file name. A name found nowhere leaves the
+/// Files panel as it was and says so in the composer's banner.
+#[gpui_kit::test]
+async fn a_chat_file_link_opens_where_its_server_finds_the_file(cx: &mut TestAppContext) {
+    use conn_contract::source::{SourceLines, SourceLocation};
+    use conn_state::PanelSurface;
+    cx.executor().allow_parking();
+    let (primary_url, primary_tags, _primary_launch) = spawn_scratch_server("nick-scratch");
+    let (agent_url, agent_tags, _agent_launch) = spawn_scratch_server("agent-scratch");
+    let (window, app) = mount_with_agent_node(cx, primary_url, &primary_tags, agent_url);
+    wait_for_tag(&agent_tags, "subscribeServerConfig");
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if cx.read(|cx| app.read(cx).linked_connected_for_test("agent")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.add_linked_shell_for_test(
+                "agent",
+                "agent",
+                linked_mini_shell("/work/mini", "Mini diagnostics"),
+                cx,
+            );
+        })
+    });
+    render_frames(cx, window);
+    let linked_thread = cx.update(|cx| {
+        app.read(cx)
+            .shell()
+            .threads
+            .iter()
+            .find(|t| t.title == "Mini diagnostics")
+            .map(|t| t.id.clone())
+            .expect("the linked thread is listed")
+    });
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread(&linked_thread, cx)));
+    render_frames(cx, window);
+    while primary_tags.try_recv().is_ok() {}
+
+    let chat = cx.read(|cx| app.read(cx).chat_for_test());
+    let line = Some(SourceLines {
+        start_line: 7,
+        end_line: 7,
+    });
+    let mut click = |path: &str, relative: bool, until: &dyn Fn(&mut TestAppContext) -> bool| {
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.open_chat_file(
+                    crate::chat::markdown::FileLink {
+                        location: SourceLocation {
+                            path: path.to_owned(),
+                            lines: line,
+                        },
+                        relative,
+                    },
+                    cx,
+                );
+            })
+        });
+        for _ in 0..300 {
+            cx.run_until_parked();
+            let _ = cx.update_window(window, |_, w, cx| w.render_frame(cx));
+            if until(cx) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    let shows = |path: &'static str| {
+        let app = app.clone();
+        move |cx: &mut TestAppContext| {
+            cx.read(|cx| {
+                app.read(cx).right_panel_tabs().active()
+                    == Some(&PanelSurface::File(path.to_owned()))
+            })
+        }
+    };
+    assert!(
+        click("present.md", true, &shows("present.md")),
+        "a file at the written path opens as written"
+    );
+    assert!(
+        click("routing.md", true, &shows("docs/routing.md")),
+        "a name found only by a search opens the shortest match"
+    );
+    let noted = |name: &'static str| {
+        let chat = chat.clone();
+        move |cx: &mut TestAppContext| {
+            cx.read(|cx| chat.read(cx).error_for_test()) == Some(format!("File not found: {name}"))
+        }
+    };
+    assert!(
+        click("missing.md", true, &noted("missing.md")),
+        "a missing name gets a note"
+    );
+    // An absolute link names one file: the search would find `docs/routing.md`, but the link
+    // `/work/mini/routing.md` is shown as `routing.md` and is only checked.
+    while agent_tags.try_recv().is_ok() {}
+    assert!(
+        click("routing.md", false, &noted("routing.md")),
+        "a missing absolute link gets a note"
+    );
+    assert!(
+        agent_tags
+            .try_iter()
+            .all(|tag| tag != "projects.searchEntries"),
+        "an absolute link is never searched for"
+    );
+    assert!(
+        shows("docs/routing.md")(cx),
+        "the Files panel stays on the last file"
+    );
+    assert!(
+        primary_tags
+            .try_iter()
+            .all(|tag| tag != "filesystem.getMetadata" && tag != "projects.searchEntries"),
+        "this Mac's server is never asked"
+    );
+}
+
 #[gpui_kit::test]
 fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut TestAppContext) {
     use conn_state::RightPanelTab;

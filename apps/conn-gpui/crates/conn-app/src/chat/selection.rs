@@ -691,8 +691,8 @@ mod tests {
                     let options = MarkdownOptions {
                         selection: Some(scope),
                         workspace_root: Some("/ws"),
-                        on_open_file: Some(Rc::new(move |location, _, _| {
-                            opened.borrow_mut().push(location.path);
+                        on_open_file: Some(Rc::new(move |link, _, _| {
+                            opened.borrow_mut().push(link.location.path);
                         })),
                         ..MarkdownOptions::default()
                     };

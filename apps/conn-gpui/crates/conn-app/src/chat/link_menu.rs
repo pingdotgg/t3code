@@ -507,9 +507,12 @@ impl ChatView {
                 self.update_thread_pull_request_link(&href, false, cx);
             }
             LinkMenuAction::PreviewMedia => {
-                cx.emit(ChatEvent::OpenFile(conn_contract::source::SourceLocation {
-                    path: file_path::split_line_suffix(&href).0.to_owned(),
-                    lines: None,
+                cx.emit(ChatEvent::OpenFile(super::markdown::FileLink {
+                    location: conn_contract::source::SourceLocation {
+                        path: file_path::split_line_suffix(&href).0.to_owned(),
+                        lines: None,
+                    },
+                    relative: false,
                 }))
             }
             LinkMenuAction::OpenInEditor(editor) => {

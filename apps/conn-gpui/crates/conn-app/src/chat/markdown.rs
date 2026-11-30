@@ -141,8 +141,7 @@ pub(crate) struct MarkdownOptions<'a> {
     /// Active workspace root for resolving clicked `file://` links or inline-code file paths.
     pub(crate) workspace_root: Option<&'a str>,
     /// Optional callback invoked when a user clicks a workspace file link or inline file path.
-    pub(crate) on_open_file:
-        Option<Rc<dyn Fn(conn_contract::source::SourceLocation, &mut Window, &mut App)>>,
+    pub(crate) on_open_file: Option<Rc<dyn Fn(FileLink, &mut Window, &mut App)>>,
     /// Optional callback invoked with the link and the window position when a user right-clicks a
     /// web link or a workspace file link (Conn's link and file context menus).
     pub(crate) on_link_menu: Option<LinkMenuCallback>,
@@ -1392,10 +1391,31 @@ fn render_table(
     table.into_any_element()
 }
 
+/// A clicked file link: where it points, and whether it was written relative to the thread's
+/// folder. Only a relative link may be looked for elsewhere (`ConnApp::open_chat_file`); an
+/// absolute one names one file, even after it is shown workspace-relative.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileLink {
+    pub(crate) location: conn_contract::source::SourceLocation,
+    pub(crate) relative: bool,
+}
+
+/// Whether a link's destination or inline-code text was written as a relative path: not `/…`,
+/// `~/…` or a `file:` URL.
+fn written_relative(raw: &str) -> bool {
+    let raw = percent_decode(raw.trim());
+    let raw = raw.strip_prefix('<').unwrap_or(&raw);
+    !(raw.starts_with('/')
+        || raw.starts_with('~')
+        || raw
+            .get(..5)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:")))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ClickTarget {
     Url(String),
-    WorkspaceFile(conn_contract::source::SourceLocation),
+    WorkspaceFile(FileLink),
     /// A thread link chip: clicking opens the thread.
     Thread(ThreadLink),
 }
@@ -1695,7 +1715,7 @@ fn render_inline_spans_with_look(
 /// What a paragraph tells the chat about its links.
 #[derive(Clone)]
 struct LinkCallbacks {
-    on_open_file: Option<Rc<dyn Fn(conn_contract::source::SourceLocation, &mut Window, &mut App)>>,
+    on_open_file: Option<Rc<dyn Fn(FileLink, &mut Window, &mut App)>>,
     on_link_menu: Option<LinkMenuCallback>,
     on_link_hover: Option<LinkHoverCallback>,
     on_open_thread: Option<OpenThreadCallback>,
@@ -1760,9 +1780,9 @@ fn interactive_inline_text(
                 // does nothing rather than reach the system's URL handler.
                 ClickTarget::Url(url) if opens_externally(url) => cx.open_url(url),
                 ClickTarget::Url(_) => {}
-                ClickTarget::WorkspaceFile(path) => {
+                ClickTarget::WorkspaceFile(link) => {
                     if let Some(cb) = &on_open_file {
-                        cb(path.clone(), window, cx);
+                        cb(link.clone(), window, cx);
                     }
                 }
                 ClickTarget::Thread(link) => {
@@ -1985,7 +2005,7 @@ fn menu_targets(
                         },
                     ))
                 }
-                ClickTarget::WorkspaceFile(location) => {
+                ClickTarget::WorkspaceFile(FileLink { location, .. }) => {
                     LinkMenuTarget::File(match location.lines {
                         Some(lines) => format!("{}:{}", location.path, lines.start_line),
                         None => location.path.clone(),
@@ -2155,12 +2175,20 @@ fn build_styled_text_with_targets(
             if file_links_enabled
                 && let Some(location) = resolve_markdown_file_link(url, workspace_root)
             {
-                Some(ClickTarget::WorkspaceFile(location))
+                Some(ClickTarget::WorkspaceFile(FileLink {
+                    location,
+                    relative: written_relative(url),
+                }))
             } else {
                 Some(ClickTarget::Url(url.clone()))
             }
         } else if span.style.code && file_links_enabled {
-            resolve_clickable_file_path(&span.text, workspace_root).map(ClickTarget::WorkspaceFile)
+            resolve_clickable_file_path(&span.text, workspace_root).map(|location| {
+                ClickTarget::WorkspaceFile(FileLink {
+                    location,
+                    relative: written_relative(&span.text),
+                })
+            })
         } else {
             None
         };
@@ -2188,7 +2216,7 @@ fn build_styled_text_with_targets(
         // Custom descriptive link text (`[see the spacing rules](file:///.../timeline_spacing.rs#L32-L36)`):
         // keep the prose first and follow it with the file chip, matching `ChatMarkdown.tsx:1513-1519`.
         let file_chip_location = if !look.files
-            && let Some(ClickTarget::WorkspaceFile(location)) = &target
+            && let Some(ClickTarget::WorkspaceFile(FileLink { location, .. })) = &target
         {
             Some(location.clone())
         } else {
@@ -2943,9 +2971,11 @@ mod tests {
         let ranges = vec![0..3, 5..9];
         let targets = vec![
             ClickTarget::Url("https://a.test".to_owned()),
-            ClickTarget::WorkspaceFile(
-                resolve_clickable_file_path("/repo/src/foo.rs:42", Some("/repo")).unwrap(),
-            ),
+            ClickTarget::WorkspaceFile(FileLink {
+                location: resolve_clickable_file_path("/repo/src/foo.rs:42", Some("/repo"))
+                    .unwrap(),
+                relative: false,
+            }),
         ];
         assert_eq!(
             menu_targets(&ranges, &targets),
@@ -3519,7 +3549,8 @@ mod tests {
         let tokens = Tokens::derive(&conn_theme::theme_by_id("dark-ocean").unwrap());
         let spans = paragraph_spans(
             "[a](/Users/me/scratch/review-astra.md) [b](/srv/notes/plan.md:42) \
-             [c](docs/a.md) [d](file:///Users/me/scratch/x.rs) [web](https://a.test/x.md)",
+             [c](docs/a.md) [d](file:///Users/me/scratch/x.rs) [web](https://a.test/x.md) \
+             [e](%2FUsers%2Fme%2Fscratch%2Fe.md)",
         );
         let StyledFlow { targets, .. } = build_styled_text_with_targets(
             &spans,
@@ -3531,23 +3562,28 @@ mod tests {
             None,
             InlineLook::default(),
         );
-        let file = |path: &str, line: Option<usize>| {
-            ClickTarget::WorkspaceFile(SourceLocation {
-                path: path.to_owned(),
-                lines: line.map(|line| SourceLines {
-                    start_line: line,
-                    end_line: line,
-                }),
+        // Only `docs/a.md` was written relative, so only it may be looked for elsewhere.
+        let file = |path: &str, line: Option<usize>, relative: bool| {
+            ClickTarget::WorkspaceFile(FileLink {
+                location: SourceLocation {
+                    path: path.to_owned(),
+                    lines: line.map(|line| SourceLines {
+                        start_line: line,
+                        end_line: line,
+                    }),
+                },
+                relative,
             })
         };
         assert_eq!(
             targets,
             vec![
-                file("review-astra.md", None),
-                file("/srv/notes/plan.md", Some(42)),
-                file("docs/a.md", None),
-                file("x.rs", None),
+                file("review-astra.md", None, false),
+                file("/srv/notes/plan.md", Some(42), false),
+                file("docs/a.md", None, true),
+                file("x.rs", None, false),
                 ClickTarget::Url("https://a.test/x.md".to_owned()),
+                file("e.md", None, false),
             ]
         );
     }

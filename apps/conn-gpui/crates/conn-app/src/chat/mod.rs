@@ -264,8 +264,8 @@ pub(crate) enum ChatEvent {
     ForkFromRun {
         run_id: String,
     },
-    /// Open a workspace-relative file in the right panel's File preview tab.
-    OpenFile(conn_contract::source::SourceLocation),
+    /// Open a file in the right panel's File preview tab.
+    OpenFile(markdown::FileLink),
     /// Open the full-image viewer on `images[index]` (a sent message's thumbnail was clicked).
     OpenImageViewer {
         images: Vec<image_viewer::ViewerItem>,
@@ -611,7 +611,10 @@ impl ChatView {
                     cx.emit(ChatEvent::OpenThreadLink(link.clone()));
                 }
                 ComposerEvent::OpenFile(location) => {
-                    cx.emit(ChatEvent::OpenFile(location.clone()));
+                    cx.emit(ChatEvent::OpenFile(markdown::FileLink {
+                        location: location.clone(),
+                        relative: false,
+                    }));
                 }
             },
         );
