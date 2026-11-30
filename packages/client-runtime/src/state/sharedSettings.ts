@@ -12,7 +12,7 @@ export function supportsSharedSettingsSync(environment: {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: object | null;
 }): boolean {
-  return environment.connection.phase === "connected" && environment.serverConfig !== null;
+  return environment.connection.phase !== "unsupported" && environment.serverConfig !== null;
 }
 
 export const T3_TOOLS_TITLE = msg("T3 Code tools");

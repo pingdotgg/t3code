@@ -52,6 +52,7 @@ import { useTheme } from "./useTheme";
 import { type M, useMessages, msg } from "gt-react";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
 
@@ -622,8 +623,19 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
 
     const canWriteServerPatch =
       environmentId === null ||
-      requiredScopesForServerSettingsPatch(serverPatch).every((scope) =>
-        readEnvironmentScope(environmentId, scope),
+      requiredScopesForServerSettingsPatch(serverPatch).every(
+        (scope) =>
+          readEnvironmentScope(environmentId, scope) ||
+          (environments.some(
+            (target) =>
+              target.environmentId === environmentId &&
+              target.connection.phase !== "connected" &&
+              target.serverConfig !== null,
+          ) &&
+            !sessionDeniesScope(
+              appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
+              scope,
+            )),
       );
     if (Object.keys(serverPatch).length > 0 && !canWriteServerPatch) {
       options?.onFailed?.();
