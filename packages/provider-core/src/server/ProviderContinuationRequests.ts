@@ -18,6 +18,8 @@ export interface ProviderContinuationRequest {
   readonly driver: ProviderDriverKind;
   readonly detail: string | null;
   readonly notification?: OrchestrationV2Notification;
+  /** Initiating run per completion in the wake. Null means its owner is unknown. */
+  readonly backgroundCompletionRunIds?: ReadonlyArray<RunId | null>;
   readonly delegatedCompletion?: {
     readonly parentRunId: RunId;
     readonly generation: number;

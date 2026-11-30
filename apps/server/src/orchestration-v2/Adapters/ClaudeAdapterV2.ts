@@ -6820,11 +6820,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
         // Wake results lack task ids and can follow queued prompts; retain reports for one user turn.
         // Keep report stamps atomic with turn changes.
+        type WakeReport = BackgroundWorkReport & { readonly completionRunId?: RunId };
         const wakeReportsByNativeThread = yield* Ref.make<{
           readonly userTurns: ReadonlyMap<string, number>;
           readonly reports: ReadonlyMap<
             string,
-            ReadonlyMap<string, { readonly report: BackgroundWorkReport; readonly turn: number }>
+            ReadonlyMap<string, { readonly report: WakeReport; readonly turn: number }>
           >;
         }>({ userTurns: new Map(), reports: new Map() });
         const backgroundedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -6832,11 +6833,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const nestedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const isNestedSubagentTask = (taskId: string) =>
           Ref.get(nestedSubagentTaskIds).pipe(Effect.map((ids) => ids.has(taskId)));
-        const recordWakeReport = (
-          nativeThreadId: string,
-          taskId: string,
-          report: BackgroundWorkReport,
-        ) =>
+        const recordWakeReport = (nativeThreadId: string, taskId: string, report: WakeReport) =>
           Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => ({
             userTurns,
             reports: new Map(reports).set(
@@ -7030,16 +7027,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const opaqueTaskWakeReport = Effect.fnUntraced(function* (
           nativeThreadId: string,
           message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
-        ): Effect.fn.Return<BackgroundWorkReport> {
+        ): Effect.fn.Return<WakeReport> {
+          const key = JSON.stringify([nativeThreadId, message.task_id]);
           const task =
             rosterForNativeThread(
               yield* Ref.get(pendingBackgroundTasksByNativeThread),
               nativeThreadId,
-            ).get(message.task_id) ?? (yield* Ref.get(lastKnownOpaqueTasks)).get(message.task_id);
+            ).get(message.task_id) ?? (yield* Ref.get(lastKnownOpaqueTasks)).get(key);
           yield* Ref.update(lastKnownOpaqueTasks, (current) => {
-            if (!current.has(message.task_id)) return current;
+            if (!current.has(key)) return current;
             const updated = new Map(current);
-            updated.delete(message.task_id);
+            updated.delete(key);
             return updated;
           });
           const outcome = claudeTaskOutcome(message.status);
@@ -7052,7 +7050,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return { kind: task.kind, label, outcome };
             case "command":
             case undefined:
-              return { kind: "command", label, outcome };
+              return {
+                kind: "command",
+                label,
+                outcome,
+                ...(task?.runId === undefined ? {} : { completionRunId: task.runId }),
+              };
           }
         });
         // `end` is the offered wake's last frame once known: its result, or the last frame a user turn absorbed.
@@ -7638,12 +7641,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
         });
 
-        const rememberOpaqueTasks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
+        const rememberOpaqueTasks = (
+          nativeThreadId: string,
+          tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+        ) =>
           tasks.length === 0
             ? Effect.void
             : Ref.update(lastKnownOpaqueTasks, (current) => {
                 const updated = new Map(current);
-                for (const task of tasks) updated.set(task.taskId, task);
+                for (const task of tasks) {
+                  updated.set(JSON.stringify([nativeThreadId, task.taskId]), task);
+                }
                 for (const oldest of updated.keys()) {
                   if (updated.size <= 64) break;
                   updated.delete(oldest);
@@ -7657,24 +7665,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeThreadId: string,
             tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
           ) {
-            yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
-              const updated = new Map(current);
-              if (tasks.length === 0) {
-                updated.delete(nativeThreadId);
-              } else {
-                updated.set(
-                  nativeThreadId,
-                  new Map(
-                    tasks.map((task) => {
-                      const previous = current.get(nativeThreadId)?.get(task.taskId);
-                      return [task.taskId, { ...previous, ...task }] as const;
-                    }),
-                  ),
-                );
-              }
-              return updated;
-            });
-            yield* rememberOpaqueTasks(tasks);
+            const next = yield* Ref.updateAndGet(
+              pendingBackgroundTasksByNativeThread,
+              (current) => {
+                const updated = new Map(current);
+                if (tasks.length === 0) {
+                  updated.delete(nativeThreadId);
+                } else {
+                  updated.set(
+                    nativeThreadId,
+                    new Map(
+                      tasks.map((task) => {
+                        const previous = current.get(nativeThreadId)?.get(task.taskId);
+                        return [
+                          task.taskId,
+                          {
+                            ...previous,
+                            ...task,
+                            ...(previous?.runId === undefined ? {} : { runId: previous.runId }),
+                          },
+                        ] as const;
+                      }),
+                    ),
+                  );
+                }
+                return updated;
+              },
+            );
+            yield* rememberOpaqueTasks(nativeThreadId, [
+              ...(next.get(nativeThreadId)?.values() ?? []),
+            ]);
             if (tasks.length > 0) {
               yield* markWakeEligibleOpaqueBackgroundTasks(
                 nativeThreadId,
@@ -7700,7 +7720,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeThreadId: string,
             task: OrchestrationV2PendingBackgroundTask,
           ) {
-            const startedWait = yield* Ref.modify(
+            const { startedWait, attributedTask } = yield* Ref.modify(
               pendingBackgroundTasksByNativeThread,
               (current) => {
                 const roster = new Map(rosterForNativeThread(current, nativeThreadId));
@@ -7711,8 +7731,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     : task.kind === "command" &&
                       previous?.command === undefined &&
                       isClaudeSleepTimer(task.command);
-                roster.set(task.taskId, task);
-                return [startedWait, new Map(current).set(nativeThreadId, roster)] as const;
+                const attributedTask =
+                  previous?.runId === undefined ? task : { ...task, runId: previous.runId };
+                roster.set(task.taskId, attributedTask);
+                return [
+                  { startedWait, attributedTask },
+                  new Map(current).set(nativeThreadId, roster),
+                ] as const;
               },
             );
             if (startedWait) {
@@ -7722,7 +7747,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 [task.taskId],
               );
             }
-            yield* rememberOpaqueTasks([task]);
+            yield* rememberOpaqueTasks(nativeThreadId, [attributedTask]);
             yield* markWakeEligibleOpaqueBackgroundTasks(nativeThreadId, [task.taskId]);
           });
 
@@ -11238,11 +11263,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!shouldOffer) {
             return;
           }
-          const reports = yield* takeWakeReports(nativeThreadId);
+          const reports = [...((yield* takeWakeReports(nativeThreadId))?.values() ?? [])].map(
+            (entry) => entry.report,
+          );
           const notification = backgroundWorkNotification(
-            monitorEvent
-              ? [{ kind: "monitor", outcome: "updated" }]
-              : [...(reports?.values() ?? [])].map((entry) => entry.report),
+            monitorEvent ? [{ kind: "monitor", outcome: "updated" }] : reports,
           );
           yield* Effect.logInfo("orchestration-v2.claude-wake-turn-detected", {
             providerSessionId: input.providerSessionId,
@@ -11258,6 +11283,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             driver: CLAUDE_PROVIDER,
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),
+            ...(reports.some((report) => report.kind === "command")
+              ? {
+                  backgroundCompletionRunIds: reports.map(
+                    (report) => report.completionRunId ?? null,
+                  ),
+                }
+              : {}),
             clearIfCurrent: retire,
             onRunEndedWithoutStarting: retire,
           });
@@ -11455,19 +11487,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const backgroundTaskLaunch = (
           activeContext: ActiveClaudeTurnContext | null,
           toolUseId: string | undefined,
-        ): Pick<OrchestrationV2PendingBackgroundTask, "command" | "itemId" | "sourceThreadId"> => {
+        ): Pick<
+          OrchestrationV2PendingBackgroundTask,
+          "command" | "itemId" | "sourceThreadId" | "runId"
+        > => {
           // A background subagent keeps launching shells after the root turn settles.
           const launch =
             toolUseId === undefined
               ? undefined
               : (activeContext?.toolCalls.get(toolUseId) ?? subagentToolCalls.get(toolUseId));
+          const runId = launch?.runId ?? activeContext?.input.runId;
+          const owner = runId == null ? {} : { runId };
           const command =
             launch?.classification.itemType === "command_execution" ||
             launch?.toolName === "Monitor"
               ? firstStringInputField(launch.input, ["command"])
               : undefined;
-          if (launch === undefined || command === undefined) return {};
+          if (launch === undefined || command === undefined) return owner;
           return {
+            ...owner,
             command,
             itemId: idAllocator.derive.turnItemFromProviderItem({
               driver: CLAUDE_PROVIDER,

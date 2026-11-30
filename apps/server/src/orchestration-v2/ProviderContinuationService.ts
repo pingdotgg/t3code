@@ -256,6 +256,9 @@ export const layer = Layer.effectDiscard(
               outcome: "updated",
               summary: "Background activity updated",
             },
+            ...(request.backgroundCompletionRunIds === undefined
+              ? {}
+              : { backgroundCompletionRunIds: request.backgroundCompletionRunIds }),
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",

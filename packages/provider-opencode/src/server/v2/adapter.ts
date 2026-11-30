@@ -321,6 +321,7 @@ interface Wake {
   readonly events: Array<OpenCode2Client.OpenCode2StreamEvent>;
   running: boolean;
   readonly reports: Array<BackgroundWorkReport>;
+  readonly backgroundCompletionRunIds?: ReadonlyArray<RunId | null>;
   readonly detail: string | null;
   dropped: boolean;
   readonly after: string | undefined;
@@ -392,6 +393,7 @@ interface ThreadState {
       readonly inboxId: string;
       readonly childId: string;
       readonly report: BackgroundWorkReport;
+      readonly completionRunId?: RunId;
       readonly text: string;
     }
   >;
@@ -1071,6 +1073,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         recoveredRunId?: RunId | null;
         published?: boolean;
       }
+    >();
+
+    const completedShellOwners = new Map<
+      string,
+      { readonly sessionId: string; readonly runId: RunId }
     >();
 
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
@@ -2438,6 +2445,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         detail: wake.detail,
         messageId: wake.messageId,
         ...(notification === null ? {} : { notification }),
+        ...(wake.backgroundCompletionRunIds === undefined
+          ? {}
+          : { backgroundCompletionRunIds: wake.backgroundCompletionRunIds }),
         dispatchIfCurrent: (dispatch) =>
           wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
       });
@@ -3172,6 +3182,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         events: [],
         running: true,
         reports: delivered.map((entry) => entry.report),
+        ...(delivered.some((entry) => entry.report.kind === "command")
+          ? { backgroundCompletionRunIds: delivered.map((entry) => entry.completionRunId ?? null) }
+          : {}),
         detail: delivered.length === 0 ? null : delivered.map((entry) => entry.text).join("\n\n"),
         dropped: false,
         after: delivered.at(-1)?.inboxId,
@@ -3279,7 +3292,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = stringField(payload.metadata, "shellID");
         const shell = id === undefined ? undefined : shells.get(id);
         if (shell !== undefined && shell.state !== state) return;
+        const completed = id === undefined ? undefined : completedShellOwners.get(id);
+        const runId =
+          shell?.turn?.input.runId ??
+          (completed?.sessionId === state.sessionId ? completed.runId : undefined);
+        if (id !== undefined && completed?.sessionId === state.sessionId)
+          completedShellOwners.delete(id);
         state.reports.set(inboxId, {
+          ...(runId == null ? {} : { completionRunId: runId }),
           inboxId,
           childId: id ?? inboxId,
           text: payload.text,
@@ -3470,6 +3490,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : "failed",
           "exit" in event.data ? event.data.exit : undefined,
         );
+        const runId = shell.turn?.input.runId;
+        if (runId != null) {
+          completedShellOwners.set(event.data.id, { sessionId: shell.state.sessionId, runId });
+          for (const oldest of completedShellOwners.keys()) {
+            if (completedShellOwners.size <= 128) break;
+            completedShellOwners.delete(oldest);
+          }
+        }
         shells.delete(event.data.id);
         shellInfo.delete(event.data.id);
         yield* syncRosterAncestors(shell.state);

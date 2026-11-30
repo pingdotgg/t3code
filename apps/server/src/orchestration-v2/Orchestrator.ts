@@ -151,10 +151,7 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
-import {
-  backgroundWorkNotification,
-  notificationTurnItem,
-} from "@t3tools/provider-core/server/notification";
+import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
@@ -10554,7 +10551,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const recordSubagentFollowup = Effect.fnUntraced(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     if (!mayStartSubagentFollowup(command)) return;
@@ -10603,10 +10600,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A wake continues the follow-up whose run started the held work, else the latest, while it
     // is open, as it continues the original task.
     const notification = command.notification;
-    const latestFollowupId =
+    const completionRunIds = command.backgroundCompletionRunIds;
+    const wakeFollowupId =
       notification === undefined
         ? undefined
         : yield* Effect.gen(function* () {
+            if (completionRunIds !== undefined) {
+              const runIds = [...new Set(completionRunIds)];
+              if (runIds.length === 0 || !runIds.every((id) => id !== null)) return undefined;
+              const { runs } = yield* projectionStore
+                .getThreadRecords(command.threadId, ["runs"], { runIds })
+                .pipe(mapDispatchError(command));
+              const taskId = runs[0]?.delegatedTaskId;
+              if (
+                runs.length === runIds.length &&
+                runs.every(
+                  (owner) =>
+                    owner.providerInstanceId === run.providerInstanceId &&
+                    owner.delegatedTaskId === taskId,
+                )
+              )
+                return taskId;
+              return undefined;
+            }
             const records = yield* projectionStore
               .getThreadRecords(command.threadId, ["runs", "providerThreads"])
               .pipe(mapDispatchError(command));
@@ -10622,26 +10638,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const followups = records.runs
               .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
               .toSorted((a, b) => b.ordinal - a.ordinal);
-            if (notification.source.kind === "command" && notification.outcome !== "updated") {
-              const matches = records.providerThreads
-                .filter((thread) => thread.providerInstanceId === run.providerInstanceId)
-                .flatMap((thread) => thread.pendingBackgroundTasks ?? [])
-                .filter((task) => {
-                  if (task.kind !== "command" || task.description === undefined) return false;
-                  const report = backgroundWorkNotification([
-                    { kind: "command", label: task.description, outcome: notification.outcome },
-                  ]);
-                  return (
-                    report.summary === notification.summary &&
-                    (notification.detail === undefined || report.detail === notification.detail)
-                  );
-                });
-              const [match] = matches;
-              if (matches.length === 1 && match?.awaited === true) {
-                const owner = followups.find((row) => row.id === match.runId);
-                if (owner !== undefined) return owner.delegatedTaskId;
-              }
-            }
             return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
               ?.delegatedTaskId;
           });
@@ -10652,7 +10648,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         includeLatestExecutedRun: true,
         subagentIds: [
           ...(child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : []),
-          ...(latestFollowupId === undefined ? [] : [latestFollowupId]),
+          ...(wakeFollowupId === undefined ? [] : [wakeFollowupId]),
         ],
       })
       .pipe(mapDispatchError(command));
@@ -10663,25 +10659,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.id === (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined),
     );
     if (original === undefined || original.result === null) return;
-    const openFollowup = parent.subagents.find(
+    const owningFollowup = parent.subagents.find(
       (task) =>
-        task.id === latestFollowupId &&
+        task.id === wakeFollowupId &&
         task.origin === "app_owned" &&
         task.childThreadId === child.id &&
         task.cancelledRunId === undefined &&
-        task.result === null,
+        // An adapter may remove the command before its wake is dispatched.
+        (task.result === null ||
+          (completionRunIds !== undefined && task.completionDelivery?.state !== "disposed")),
     );
-    if (openFollowup !== undefined) {
-      yield* emit(
-        events,
-        command,
-      )({
+    if (owningFollowup !== undefined) {
+      const emitEvent = emit(events, command);
+      yield* emitEvent({
         type: "run.updated",
         threadId: child.id,
         runId: run.id,
         occurredAt: message.createdAt,
-        payload: { ...run, delegatedTaskId: openFollowup.id },
+        payload: { ...run, delegatedTaskId: owningFollowup.id },
       });
+      if (owningFollowup.result !== null) {
+        const { id, runId } = owningFollowup;
+        const { nodes, turnItems } = yield* projectionStore
+          .getThreadRecords(parentThreadId, ["nodes", "turnItems"], {
+            nodeIds: [id],
+            turnItemNodeIds: [id],
+            turnItemTypes: ["subagent"],
+          })
+          .pipe(mapDispatchError(command));
+        const status =
+          run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running";
+        const occurredAt = message.createdAt;
+        const scope = {
+          threadId: parentThreadId,
+          ...(runId === null ? {} : { runId }),
+          nodeId: id,
+          providerInstanceId: owningFollowup.providerInstanceId,
+          occurredAt,
+        };
+        yield* emitEvent({
+          ...scope,
+          type: "subagent.updated",
+          payload: {
+            ...owningFollowup,
+            status,
+            result: null,
+            completedAt: null,
+            updatedAt: occurredAt,
+          },
+        });
+        const node = nodes[0];
+        if (node !== undefined) {
+          yield* emitEvent({
+            ...scope,
+            type: "node.updated",
+            payload: { ...node, status, completedAt: null },
+          });
+        }
+        const item = turnItems.find((row) => row.type === "subagent" && row.subagentId === id);
+        if (item !== undefined) {
+          yield* emitEvent({
+            ...scope,
+            type: "turn-item.updated",
+            payload: { ...item, status, result: null, completedAt: null, updatedAt: occurredAt },
+          });
+        }
+      }
       return;
     }
     const owner = followUpOwnerRun(parent.runs);

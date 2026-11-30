@@ -19753,16 +19753,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           session_id: WAKE_NATIVE_SESSION,
         });
 
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId: RunAttemptId.make("attempt-claude-wake-roster-1"),
-            text: "Run the build in the background.",
-            attachments: [],
-          }),
-        );
+        const firstTurn = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-wake-roster-1"),
+          text: "Run the build in the background.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(firstTurn);
         yield* harness.offerAndWait(wakeTaskStarted);
         if (emptyLevel === "sibling")
           yield* harness.offerAndWait(
@@ -19790,6 +19789,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         // Query replacement reads the internal roster, which the exit already cleared.
         assert.isFalse(yield* harness.hasPendingBackgroundWork);
         yield* harness.offerAndWait(wakeTurnInit);
+        assert.deepEqual(harness.continuationRequests[0]?.backgroundCompletionRunIds, [
+          firstTurn.runId,
+        ]);
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
