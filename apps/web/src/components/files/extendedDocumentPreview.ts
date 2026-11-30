@@ -323,11 +323,9 @@ function odsColumnRunEnd(node: XmlNode, start: number): number {
   return end;
 }
 
-type OdsPreviewSheet = Extract<OfficeWorkerResult, { type: "ods" }>["sheets"][number];
-
 export type ParsedOdsWorkbook = {
   readonly type: "ods";
-  readonly sheets: (OdsPreviewSheet & {
+  readonly sheets: (Extract<OfficeWorkerResult, { type: "ods" }>["sheets"][number] & {
     /** Visible row and column offsets of signed numeric values. */
     readonly signedNumberColumns: Partial<Record<number, number[]>>;
   })[];
