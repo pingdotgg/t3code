@@ -56,7 +56,7 @@ const readableText = (row: string) =>
 // may hold balanced brackets, an address balanced or escaped parentheses, or spaces inside <...>
 // (as file citations and image embeds write it), and either address may carry a "title".
 export const MARKDOWN_LINK =
-  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\))/g;
+  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\))/g;
 
 /**
  * What search_text holds for a message: its text as it reads, a quote's
