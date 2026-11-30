@@ -632,11 +632,6 @@ export function createThreadEnvironmentAtoms<R, E>(
   };
   return {
     ...commands,
-    armTitleRegeneration: {
-      label: commands.armTitleRegeneration.label,
-      run: (...args: Parameters<typeof commands.armTitleRegeneration.run>) =>
-        Effect.map(commands.armTitleRegeneration.run(...args), ({ value }) => value),
-    },
     regenerateTitle,
     rowActionsAtom,
     mcpSignedInAtom,
