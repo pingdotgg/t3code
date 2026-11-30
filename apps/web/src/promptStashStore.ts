@@ -88,7 +88,7 @@ function resolveBaseStorage(): { storage: StateStorage; durable: boolean } {
 
 const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStorage();
 
-const unpersistedEntryIds = new Set<string>();
+const unpersistedFinalizedEntryIds = new Set<string>();
 const unpersistedDiscardedMoveIds = new Set<string>();
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
@@ -104,7 +104,7 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
         state: { entries },
       }),
     );
-    unpersistedEntryIds.clear();
+    unpersistedFinalizedEntryIds.clear();
     unpersistedDiscardedMoveIds.clear();
     return { written: true, durable: storageIsDurable };
   } catch (error) {
@@ -138,8 +138,8 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
   const stored = readStoredEntries();
   if (!stored) return memory;
   const storedIds = new Set(stored.map((entry) => entry.id));
-  for (const id of unpersistedEntryIds) {
-    if (!storedIds.has(id)) unpersistedEntryIds.delete(id);
+  for (const id of unpersistedFinalizedEntryIds) {
+    if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
   }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
   return stored
@@ -148,7 +148,9 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
       const local = memoryById.get(entry.id);
       if (
         local &&
-        (local.pendingImageCount || entry.pendingImageCount || unpersistedEntryIds.has(entry.id))
+        (local.pendingImageCount ||
+          entry.pendingImageCount ||
+          unpersistedFinalizedEntryIds.has(entry.id))
       ) {
         return local;
       }
@@ -217,7 +219,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     const { written } = persistEntries(nextEntries);
     if (!written) {
       if (outcome === "discard") unpersistedDiscardedMoveIds.add(entryId);
-      else unpersistedEntryIds.add(entryId);
+      else unpersistedFinalizedEntryIds.add(entryId);
     }
     set({ entries: nextEntries });
     return { written };
@@ -228,7 +230,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     if (!entry || entry.queuedMove?.pending) return { entry: null, durable: true };
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
     const { durable } = persistEntries(nextEntries);
-    unpersistedEntryIds.delete(entryId);
+    unpersistedFinalizedEntryIds.delete(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
   },
@@ -246,7 +248,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       pendingImageCount: 0,
     };
     const { written, durable } = persistEntries(nextEntries);
-    if (!written) unpersistedEntryIds.add(entryId);
+    if (!written) unpersistedFinalizedEntryIds.add(entryId);
     set(() => ({ entries: nextEntries }));
     return { attached: true, durable };
   },
