@@ -114,7 +114,7 @@ export function sidebarRowLayoutProblem(layout: StoredSidebarRowLayout): string 
 
 /** What an agent needs to arrange sidebar thread rows. `t3_theme_read` returns it. */
 export const SIDEBAR_ROW_LAYOUT_GUIDE = [
-  "Sidebar rows: `sidebarRowLayout` arranges each thread row in the web and desktop sidebar. Mobile does not use it. `t3_theme_read` returns the layout last set here, or the stock layout; a device's own edits may differ.",
+  "Sidebar rows: `sidebarRowLayout` arranges each thread row in the sidebar and the mobile thread list. `t3_theme_read` returns the layout last set here, or the stock layout; a device's own edits may differ.",
   `Lines: top, middle, bottom, and hidden. List each line's items left to right. Items: ${SIDEBAR_ROW_ITEM_IDS.join(", ")}.`,
   "Place every item once, except spacer, which may repeat and fills free space. The title cannot be hidden.",
   'Forms: write "id:form". environment and branch take wide (icon and name) or compact (icon only). title takes truncate (one line) or wrap.',
