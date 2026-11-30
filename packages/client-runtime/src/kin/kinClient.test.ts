@@ -253,6 +253,30 @@ describe("makeKinClient", () => {
     ),
   );
 
+  it.effect("reads a private ask once for its line; one the host won't give stays a line", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ask = { askId: "ask-14", chatId: "zoya-finance", widget: { widgetId: "w-14" } };
+        const { kinClient, registry, count } = yield* setup({
+          "kin.asks.get": (input: { readonly askId: string }) =>
+            input.askId === "ask-14"
+              ? Effect.succeed(ask)
+              : Effect.fail(new KinChatError({ reason: "not_found", message: "Not found." })),
+        } as Answers);
+        // Any signed-in person may ask; the host decides whose ask it gives.
+        yield* AtomRegistry.mount(registry, kinClient.asksGet.permissionAtom(env));
+        expect(registry.get(kinClient.asksGet.permissionAtom(env))).toBe(true);
+        const line = (askId: string) => kinClient.askCard({ environmentId: env, input: { askId } });
+        expect(yield* settled(registry, line("ask-14"))).toEqual(
+          Exit.succeed({ kind: "card", ask }),
+        );
+        yield* settled(registry, line("ask-14"));
+        expect(count("kin.asks.get")).toBe(1);
+        expect(yield* settled(registry, line("ask-15"))).toEqual(Exit.succeed({ kind: "line" }));
+      }),
+    ),
+  );
+
   it.effect("hides an owner-level control until the host says who this is, and still asks", () =>
     Effect.scoped(
       Effect.gen(function* () {
