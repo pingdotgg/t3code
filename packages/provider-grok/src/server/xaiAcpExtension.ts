@@ -1157,6 +1157,8 @@ export function extractXAiAskUserQuestions(
         ? question.options.map((option) => ({
             label: option.label,
             description: option.description ?? option.label,
+            // The UI contract trims labels, so padded native labels must round-trip as values.
+            ...(option.label.trim() === option.label ? {} : { value: option.label }),
           }))
         : [{ label: "OK", description: "Continue" }],
   }));
@@ -1195,14 +1197,8 @@ interface NormalizedXAiAnswer {
 }
 
 function answerValues(answer: unknown): ReadonlyArray<string> {
-  if (Array.isArray(answer)) {
-    return answer.flatMap((entry) => {
-      const text = typeof entry === "string" ? trimmed(entry) : undefined;
-      return text ? [text] : [];
-    });
-  }
-  const text = typeof answer === "string" ? trimmed(answer) : undefined;
-  return text ? [text] : [];
+  const entries: ReadonlyArray<unknown> = Array.isArray(answer) ? answer : [answer];
+  return entries.flatMap((entry) => (typeof entry === "string" && trimmed(entry) ? [entry] : []));
 }
 
 function normalizeAnswerForXAi(
@@ -1218,8 +1214,8 @@ function normalizeAnswerForXAi(
 
   const optionByLabel = new Map(question.options.map((option) => [option.label, option]));
   const resolvedValues = values.map((value) => ({
-    value,
-    option: optionByLabel.get(value),
+    value: value.trim(),
+    option: optionByLabel.get(value) ?? optionByLabel.get(value.trim()),
   }));
   const selectedLabels = resolvedValues.flatMap(({ option }) => (option ? [option.label] : []));
   const notes = resolvedValues.flatMap(({ option, value }) => (option ? [] : [value]));

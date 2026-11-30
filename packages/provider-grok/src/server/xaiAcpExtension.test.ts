@@ -1275,6 +1275,84 @@ describe("XAiAcpExtension", () => {
     });
   });
 
+  it("sends a padded Grok option back as its native label", () => {
+    const request = decodeXAiAskUserQuestionRequest({
+      method: "x.ai/ask_user_question",
+      params: {
+        sessionId: "grok-replay-session-1",
+        toolCallId: "ask-user-question-tool-call-1",
+        mode: "plan",
+        questions: [
+          {
+            id: "schema_vs_ui_flexibility",
+            question: "For this fixture, should the plan prefer strict schemas or UI flexibility?",
+            multiSelect: null,
+            options: [
+              {
+                label: " Strict schemas (Recommended) ",
+                description: "Favor precise contracts and validation.",
+              },
+              { label: "UI flexibility", description: "Favor looser fixture shapes." },
+            ],
+          },
+        ],
+      },
+    });
+    const [question] = extractXAiAskUserQuestions(request);
+    const questionText =
+      "For this fixture, should the plan prefer strict schemas or UI flexibility?";
+
+    expect(question!.options[0]!.value).toBe(" Strict schemas (Recommended) ");
+    expect(
+      makeXAiAskUserQuestionResponse(request, { [question!.id]: question!.options[0]!.value }),
+    ).toEqual({
+      outcome: "accepted",
+      answers: { [questionText]: [" Strict schemas (Recommended) "] },
+    });
+    expect(
+      makeXAiAskUserQuestionResponse(request, { [question!.id]: "Strict schemas (Recommended)" }),
+    ).toEqual({
+      outcome: "accepted",
+      answers: { [questionText]: ["Other"] },
+      annotations: { [questionText]: { notes: "Strict schemas (Recommended)" } },
+    });
+  });
+
+  it("keeps padded and unpadded Grok options with the same text distinct", () => {
+    const request = decodeXAiAskUserQuestionRequest({
+      sessionId: "session-1",
+      toolCallId: "tool-call-1",
+      mode: "default",
+      questions: [
+        {
+          question: "Proceed?",
+          options: [
+            { label: "Yes", preview: "first" },
+            { label: " Yes ", preview: "padded" },
+            { label: "Yes", preview: "last" },
+          ],
+        },
+      ],
+    });
+    const [question] = extractXAiAskUserQuestions(request);
+
+    expect(question!.options.map((option) => option.value)).toEqual([
+      undefined,
+      " Yes ",
+      undefined,
+    ]);
+    expect(makeXAiAskUserQuestionResponse(request, { "Proceed?": " Yes " })).toEqual({
+      outcome: "accepted",
+      answers: { "Proceed?": [" Yes "] },
+      annotations: { "Proceed?": { preview: "padded" } },
+    });
+    expect(makeXAiAskUserQuestionResponse(request, { "Proceed?": "Yes" })).toEqual({
+      outcome: "accepted",
+      answers: { "Proceed?": ["Yes"] },
+      annotations: { "Proceed?": { preview: "last" } },
+    });
+  });
+
   it.effect("settles a hung prompt from a root-session prompt_complete notification", () =>
     Effect.gen(function* () {
       const handlers = new Map<string, (notification: unknown) => Effect.Effect<void>>();
