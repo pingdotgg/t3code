@@ -353,6 +353,27 @@ const viewerPermissions = Effect.gen(function* () {
     .ViewerPermissions({ owner: "acme", name: "web", number: 7 })
     .pipe(GitHubGraphQlClient.call(github));
 });
+const readsClient = GraphQLClient.make(
+  PullRequestReadsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+).pipe(Effect.provide(GitHubGraphQlClient.layer));
+const detailVariables = { owner: "acme", name: "web", number: 7, headRef: "refs/pull/7/head" };
+const pullRequestCore = Effect.gen(function* () {
+  const client = yield* readsClient;
+  return yield* client
+    .PullRequestCore({
+      ...detailVariables,
+      required: true,
+      requestedReviewers: 100,
+      mergeQueue: true,
+    })
+    .pipe(GitHubGraphQlClient.call(github));
+});
+const viewerStanding = Effect.gen(function* () {
+  const client = yield* readsClient;
+  return yield* client
+    .PullRequestViewerStanding({ owner: "acme", name: "web", number: 7 })
+    .pipe(GitHubGraphQlClient.call(github));
+});
 const addReaction = Effect.gen(function* () {
   const client = yield* GraphQLClient.make(
     PullRequestMutationsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
@@ -413,6 +434,7 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
 
   it.effect.each([
     { name: "a read of the viewer's own standing", call: viewerPermissions },
+    { name: "a pull request's viewer standing", call: viewerStanding },
     { name: "a write", call: addReaction },
     { name: "a search, which leaves out what the reader cannot see", call: searchPullRequests },
     { name: "reviews, which hold a pending review only for its author", call: pullRequestReviews },
@@ -490,6 +512,14 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("answers a pull request's detail, which leaves the viewer out, with the token", () => {
+    const { layer, requests } = harness(answered, { readTokens: ["installation-token"] });
+    return Effect.gen(function* () {
+      yield* Effect.ignore(pullRequestCore);
+      expect(authorizations(requests)).toEqual([INSTALLATION]);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("answers a REST read of a repository with the token", () => {
     const { layer, requests } = harness(answered, { readTokens: ["installation-token"] });
@@ -675,6 +705,36 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
         expect(exit._tag).toBe("Failure");
         expect(authorizations(requests)).toEqual(["Bearer pinned"]);
         expect(commandRuns).toHaveLength(0);
+      }).pipe(
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          host: "github.com",
+          token: Redacted.make("pinned"),
+          credentialFingerprint: "github.com:pinned",
+        }),
+        Effect.provide(layer),
+      );
+    },
+  );
+
+  it.effect.each([
+    { name: "answers it", installation: "answers", expected: [INSTALLATION] },
+    { name: "cannot see it", installation: "missing", expected: [INSTALLATION, "Bearer pinned"] },
+  ])(
+    "sends a read whose reader is checked apart to the installation despite a pin, which $name",
+    ({ installation, expected }) => {
+      const found = () => json({ data: { repository: { pullRequest: stats } } });
+      const { layer, requests } = harness(
+        (request) =>
+          request.headers["authorization"] === INSTALLATION && installation === "missing"
+            ? NOT_FOUND()
+            : found(),
+        { readTokens: ["installation-token"] },
+      );
+      return Effect.gen(function* () {
+        expect(yield* callStats({ readerChecked: true })).toEqual({
+          repository: { pullRequest: stats },
+        });
+        expect(authorizations(requests)).toEqual(expected);
       }).pipe(
         Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
           host: "github.com",

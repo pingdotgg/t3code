@@ -68,6 +68,7 @@ import type {
   PullRequestHeads,
   PullRequestPreview as PullRequestPreviewQuery,
   PullRequestSubject,
+  PullRequestViewerStanding,
   RepositoryAuthors,
   RepositoryLabels,
   RepositoryReferences,
@@ -1088,10 +1089,19 @@ type CoreRequestedReviewer = NonNullable<
   >["nodes"]
 >[number];
 
-export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullRequestCore | null {
+/** The reader's own standing on a pull request, read apart from its shared detail. */
+export type PullRequestViewerStandingFields = NonNullable<
+  PullRequestViewerStanding.Result["repository"]
+>;
+
+export function toPullRequestCore(
+  result: PullRequestCore.Result,
+  standing: PullRequestViewerStandingFields,
+): GitHubPullRequestCore | null {
   const repository = result.repository;
   const pr = repository?.pullRequest;
-  if (repository == null || pr == null) return null;
+  const viewer = standing.pullRequest;
+  if (repository == null || pr == null || viewer == null) return null;
   const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
   return {
@@ -1135,17 +1145,17 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
     canEditMaintainerEdits:
       pr.state === "OPEN" &&
       pr.isCrossRepository &&
-      pr.viewerDidAuthor &&
+      viewer.viewerDidAuthor &&
       pr.headRepositoryOwner?.__typename === "User" &&
       pr.headRepository !== null &&
       pr.headRef !== null,
     mergeCommitSha: trimmed(pr.mergeCommit?.oid),
     mergedBy: toActor(pr.mergedBy),
     viewerAccess: {
-      canWrite: toCanWrite(repository.viewerPermission),
-      canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
-      canTriage: toCanTriage(repository.viewerPermission),
-      ...toPullRequestViewerFields(pr),
+      canWrite: toCanWrite(standing.viewerPermission),
+      canDeleteBranch: toCanWrite(viewer.headRepository?.viewerPermission) && pr.headRef !== null,
+      canTriage: toCanTriage(standing.viewerPermission),
+      ...toPullRequestViewerFields(viewer),
       canMergeNow: IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus),
       mergeCapabilities: {
         merge: repository.mergeCommitAllowed,
@@ -1159,7 +1169,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
         ? null
         : {
             behindBy: pr.baseRef.compare.behindBy,
-            viewerCanUpdate: pr.viewerCanUpdateBranch,
+            viewerCanUpdate: viewer.viewerCanUpdateBranch,
           },
     checksTruncated: contexts?.pageInfo.hasNextPage === true,
   };

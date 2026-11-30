@@ -93,6 +93,7 @@ import {
   toPullRequestCommitStats,
   toPullRequestCheckContextsPage,
   toPullRequestCore,
+  type PullRequestViewerStandingFields,
   toPullRequestFilesViewedPage,
   toPullRequestFileStatsPage,
   toPullRequestHeads,
@@ -388,6 +389,14 @@ const toleratingMissingPullRef =
       ),
     );
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
+const STANDING_TTL_MS = 10 * 60_000;
+/** What `viewerCanUpdateBranch` follows besides permission: an open, behind, unconflicted branch. */
+const branchStateOf = (result: PullRequestCore.Result) => {
+  const pr = result.repository?.pullRequest;
+  return pr == null
+    ? ""
+    : `${pr.state} ${pr.mergeable} ${(pr.baseRef?.compare?.behindBy ?? 0) > 0}`;
+};
 const decodePullRequestActionState = Schema.decodeUnknownEffect(PullRequestActionState.result);
 
 /** A large pull request can produce a multi-megabyte patch; past this it is truncated. */
@@ -1202,6 +1211,7 @@ export const make = Effect.gen(function* () {
       readonly host: string;
       readonly operation: string;
       readonly allowReserve?: boolean | undefined;
+      readonly readerChecked?: boolean | undefined;
     }) =>
     <A, E, R>(
       effect: Effect.Effect<A, E, R>,
@@ -1218,6 +1228,7 @@ export const make = Effect.gen(function* () {
           host: input.host,
           operation: input.operation,
           ...(input.allowReserve === true ? { allowReserve: true } : {}),
+          ...(input.readerChecked === true ? { readerChecked: true } : {}),
         }),
         Effect.mapError((error) =>
           isGraphQlClientError(error)
@@ -1580,7 +1591,12 @@ export const make = Effect.gen(function* () {
     first: NonNullable<ReturnType<typeof toPullRequestCheckContextsPage>>,
   ) {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const target = { ...input, operation: "getPullRequestDetail", allowReserve };
+    const target = {
+      ...input,
+      operation: "getPullRequestDetail",
+      allowReserve,
+      readerChecked: true,
+    };
     const contexts = [...first.contexts];
     let after = first.nextCursor;
     for (let page = 1; after !== null && page < CHECK_CONTEXT_PAGES; page++) {
@@ -1633,6 +1649,31 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // The detail is the same for every reader, so a read App answers it; what this reader may do with
+  // it is read on their own credential, and kept until it ages out or the branch state it was read
+  // beside changes.
+  const standings = new Map<
+    string,
+    {
+      readonly at: number;
+      readonly branch: string;
+      readonly value: PullRequestViewerStandingFields;
+    }
+  >();
+  const readStanding = Effect.fn("GitHubPullRequestApi.readViewerStanding")(function* (
+    input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestDetail"]>[0],
+    key: string,
+    allowReserve: boolean,
+  ) {
+    // Dropped first, so a read that fails or finds nothing leaves no standing to fall back on.
+    standings.delete(key);
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const { repository } = yield* client
+      .PullRequestViewerStanding({ owner, name, number: input.number })
+      .pipe(graphql({ ...input, operation: "getPullRequestDetail", allowReserve }));
+    return repository?.pullRequest == null ? null : repository;
+  });
+
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = (input) => {
     const { owner, name } = parseRepositorySelector(input.repository);
     const operation = "getPullRequestDetail";
@@ -1648,12 +1689,41 @@ export const make = Effect.gen(function* () {
           mergeQueue: input.host.toLowerCase() === "github.com",
         })
         .pipe(toleratingMissingPullRef(decodePullRequestCore));
+    const readShared = Effect.fnUntraced(function* (allowReserve: boolean) {
+      const host = normalizeHost(input.host);
+      const { fingerprint } = yield* api.credential(host);
+      const key = `${fingerprint}\0${host}\0${input.repository.toLowerCase()}\0${input.number}`;
+      const now = yield* Clock.currentTimeMillis;
+      const kept = standings.get(key);
+      const cached = kept !== undefined && now - kept.at < STANDING_TTL_MS ? kept : undefined;
+      // The App's answer is kept only when the reader's own read finds the pull request.
+      const [result, standing] = yield* Effect.all(
+        [
+          readRequestedReviewers(input, 100, read).pipe(
+            graphql({ ...input, operation, allowReserve, readerChecked: true }),
+          ),
+          cached === undefined
+            ? readStanding(input, key, allowReserve)
+            : Effect.succeed(cached.value),
+        ],
+        { concurrency: 2 },
+      );
+      const branch = branchStateOf(result);
+      const current =
+        cached !== undefined && cached.branch !== branch
+          ? yield* readStanding(input, key, allowReserve)
+          : standing;
+      if (current !== null && current !== cached?.value) {
+        if (standings.size >= 512) standings.delete(standings.keys().next().value!);
+        standings.set(key, { at: yield* Clock.currentTimeMillis, branch, value: current });
+      }
+      return { result, core: current === null ? null : toPullRequestCore(result, current) };
+    });
     return SourceControlRateLimit.Interactive.pipe(
       Effect.flatMap((allowReserve) =>
-        readRequestedReviewers(input, 100, read).pipe(
-          graphql({ ...input, operation, allowReserve }),
-          Effect.flatMap((result) =>
-            found({ ...input, operation })(toPullRequestCore(result)).pipe(
+        readShared(allowReserve).pipe(
+          Effect.flatMap(({ result, core }) =>
+            found({ ...input, operation })(core).pipe(
               Effect.filterOrElse(
                 (core) => !core.checksTruncated,
                 (core) =>

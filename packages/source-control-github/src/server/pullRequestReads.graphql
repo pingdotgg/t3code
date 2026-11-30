@@ -53,7 +53,24 @@ fragment CheckContext on StatusCheckRollupContext {
   }
 }
 
-# The detail of a pull request with the viewer's standing on it. Pull refs let the comparison
+# The reader's own standing on a pull request: what `PullRequestCore` leaves out so a read App may
+# answer it. A repository missing here is one the reader cannot see, whatever the App answered.
+query PullRequestViewerStanding($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    viewerPermission
+    pullRequest(number: $number) {
+      viewerCanUpdate
+      viewerDidAuthor
+      viewerCanUpdateBranch
+      headRepository {
+        viewerPermission
+      }
+    }
+  }
+}
+
+# The detail of a pull request, the same for every reader, so a read App may answer it; the
+# viewer's own standing comes from `PullRequestViewerStanding`. Pull refs let the comparison
 # (`$headRef` is `refs/pull/<number>/head`) share this read without first resolving a fork branch.
 query PullRequestCore(
   $owner: String!
@@ -69,7 +86,6 @@ query PullRequestCore(
     squashMergeAllowed
     rebaseMergeAllowed
     autoMergeAllowed
-    viewerPermission
     pullRequest(number: $number) {
       number
       title
@@ -109,7 +125,6 @@ query PullRequestCore(
       # there, and a branch still to delete.
       headRepository {
         nameWithOwner
-        viewerPermission
       }
       headRef {
         id
@@ -137,9 +152,6 @@ query PullRequestCore(
           }
         }
       }
-      viewerCanUpdate
-      viewerDidAuthor
-      viewerCanUpdateBranch
       baseRef {
         compare(headRef: $headRef) {
           behindBy

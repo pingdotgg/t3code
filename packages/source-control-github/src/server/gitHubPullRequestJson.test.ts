@@ -29,6 +29,7 @@ import {
   LabelCandidates,
   PullRequestActivity,
   PullRequestCore,
+  PullRequestViewerStanding,
   PullRequestFilesViewed,
   ReviewerCandidates,
   ViewerPermissions,
@@ -88,7 +89,16 @@ const decodePullRequestActivityJson = through(
   PullRequestActivity.result,
   toPullRequestActivityPage,
 );
-const decodePullRequestCoreJson = through(PullRequestCore.result, toPullRequestCore);
+// Fixtures carry the reader's standing beside the detail, as the two reads together do.
+const decodeViewerStanding = Schema.decodeUnknownSync(PullRequestViewerStanding.result);
+const decodePullRequestCoreJson = (raw: string) => {
+  const { repository: standing } = decodeViewerStanding(
+    (JSON.parse(raw) as { readonly data: unknown }).data,
+  );
+  return through(PullRequestCore.result, (result) =>
+    standing == null ? null : toPullRequestCore(result, standing),
+  )(raw);
+};
 type Json = Record<string, any>;
 const LAST_PAGE = { hasNextPage: false, endCursor: null };
 const nodesIn = (connection: Json | null | undefined): ReadonlyArray<Json> =>

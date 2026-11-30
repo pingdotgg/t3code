@@ -36,6 +36,8 @@ export class GitHubGraphQlTarget extends Context.Service<
     readonly operation: string;
     /** Overrides `SourceControlRateLimit.Interactive` for this one call. */
     readonly allowReserve?: boolean | undefined;
+    /** See `GitHubRequest.readerChecked`. */
+    readonly readerChecked?: boolean | undefined;
     /** A longer answer fails as a `GitHubApiResponseError`. Defaults to 8 MB. */
     readonly maxResponseBytes?: number | undefined;
   }
@@ -123,6 +125,7 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               resource: "graphql",
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
               shareable: isShareable(operation, request),
+              readerChecked: target.readerChecked === true,
             },
             (headers, source) =>
               next({ ...request, headers: Headers.setAll(request.headers, headers) }).pipe(

@@ -121,14 +121,23 @@ type ApiCall =
 type ApiAnswer = Effect.Effect<GitHubRest.GitHubRestResponse, GitHubRequestPolicy.GitHubApiError>;
 
 const mockedExecute = vi.fn<(call: ApiCall) => ApiAnswer>();
+// The layer outlives each test; a fresh fingerprint per test keeps per-credential caches apart.
+let credentialEpoch = 0;
 const defaultCredential = (host: string) =>
-  Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` });
+  Effect.succeed({
+    token: Redacted.make("token"),
+    fingerprint: `${host}:token:${credentialEpoch}`,
+  });
 const mockedCredential =
   vi.fn<
     (
       host: string,
     ) => Effect.Effect<GitHubRequestPolicy.GitHubHeldCredential, GitHubRequestPolicy.GitHubApiError>
   >(defaultCredential);
+// The reader's standing is its own request beside the detail; by default it is `coreResponse`'s.
+const mockedStanding = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
+  Effect.succeed(output(encodeJson(coreResponse()))),
+);
 const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
   Effect.succeed(output('{"data":{}}')),
 );
@@ -168,7 +177,9 @@ const mockHttp = Layer.succeed(
       const answer = yield* (
         sent.query.startsWith("query PullRequestStackMembership(")
           ? mockedStackMemberships
-          : mockedExecute
+          : sent.query.startsWith("query PullRequestViewerStanding(")
+            ? mockedStanding
+            : mockedExecute
       )(call).pipe(
         Effect.catchTags({
           GitHubApiResponseError: (error) =>
@@ -650,8 +661,10 @@ const nodeIdAnswer = (id: string) => ({ data: { repository: { pullRequest: { id 
 afterEach(() => {
   mockedExecute.mockReset();
   mockedStackMemberships.mockReset();
+  mockedStanding.mockReset();
   mockedCredential.mockReset();
   mockedAppToken.mockReset();
+  credentialEpoch++;
   mockedCredential.mockImplementation(defaultCredential);
 });
 
@@ -2599,6 +2612,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         });
         answer.data.repository.viewerPermission = basePermission;
         mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+        mockedStanding.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
         expect((yield* cli.getViewerAccess(input)).canDeleteBranch).toBe(actionAllowed);
@@ -2619,6 +2633,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         headRef: { id: "REF" },
       });
       mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      mockedStanding.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
       const provider = yield* GitHubPullRequestProvider.make;
       const detail = yield* provider.getChangeRequest({
         cwd: "/w",
@@ -2628,8 +2643,100 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
       expect(detail.headRepositoryNameWithOwner).toBe("contributor/web-fork");
       expect(detail.viewerPermissions.actions).toContain("delete-branch");
-      expect(queryAt(0)).toContain("headRepository{nameWithOwner viewerPermission}");
+      expect(queryAt(0)).toContain("headRepository{nameWithOwner}");
     }),
+  );
+
+  it.effect(
+    "keeps the reader's standing across detail reads until it ages out or the branch falls behind",
+    () =>
+      Effect.gen(function* () {
+        const behindBy = (count: number) =>
+          Effect.succeed(
+            output(encodeJson(coreResponse({ baseRef: { compare: { behindBy: count } } }))),
+          );
+        mockedExecute.mockReturnValue(behindBy(2));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        yield* cli.getPullRequestDetail(pullRequestInput);
+        yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(mockedStanding).toHaveBeenCalledTimes(1);
+
+        mockedExecute.mockReturnValue(behindBy(0));
+        mockedStanding.mockReturnValue(
+          Effect.succeed(
+            output(
+              encodeJson(
+                coreResponse({
+                  viewerCanUpdateBranch: false,
+                  baseRef: { compare: { behindBy: 0 } },
+                }),
+              ),
+            ),
+          ),
+        );
+        expect((yield* cli.getPullRequestDetail(pullRequestInput)).comparison).toEqual({
+          behindBy: 0,
+          viewerCanUpdate: false,
+        });
+        expect(mockedStanding).toHaveBeenCalledTimes(2);
+
+        yield* TestClock.adjust("11 minutes");
+        yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(mockedStanding).toHaveBeenCalledTimes(3);
+      }),
+  );
+
+  it.effect("reads the standing again when the branch gets a conflict", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(coreResponse()))));
+      yield* cli.getPullRequestDetail(pullRequestInput);
+      mockedExecute.mockReturnValue(
+        Effect.succeed(output(encodeJson(coreResponse({ mergeable: "CONFLICTING" })))),
+      );
+      yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(mockedStanding).toHaveBeenCalledTimes(2);
+    }),
+  );
+
+  it.effect("keeps no standing once a reread finds the reader can no longer see it", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const behind = Effect.succeed(output(encodeJson(coreResponse())));
+      const current = Effect.succeed(
+        output(encodeJson(coreResponse({ baseRef: { compare: { behindBy: 0 } } }))),
+      );
+      mockedExecute.mockReturnValue(behind);
+      yield* cli.getPullRequestDetail(pullRequestInput);
+      mockedExecute.mockReturnValue(current);
+      mockedStanding.mockReturnValue(
+        Effect.succeed(output(encodeJson({ data: { repository: null } }))),
+      );
+      expect((yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput)))._tag).toBe(
+        "GitHubApiNotFoundError",
+      );
+      mockedExecute.mockReturnValue(behind);
+      expect((yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput)))._tag).toBe(
+        "GitHubApiNotFoundError",
+      );
+      expect(mockedStanding).toHaveBeenCalledTimes(3);
+    }),
+  );
+
+  it.effect(
+    "reads a pull request the reader cannot see as missing, whatever the App answered",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(coreResponse()))));
+        mockedStanding.mockReturnValue(
+          Effect.succeed(output(encodeJson({ data: { repository: null } }))),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const error = yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput));
+        expect(error._tag).toBe("GitHubApiNotFoundError");
+        yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput));
+        expect(mockedStanding).toHaveBeenCalledTimes(2);
+      }),
   );
 
   const branchToDelete = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({

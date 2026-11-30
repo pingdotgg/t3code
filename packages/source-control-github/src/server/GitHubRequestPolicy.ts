@@ -214,6 +214,11 @@ export interface GitHubRequest {
    * read token may give it in place of the user's own credential, unless one is pinned.
    */
   readonly shareable?: boolean | undefined;
+  /**
+   * The caller keeps the answer only once the pinned reader's own read shows it can see the
+   * repository, so a shareable request may go to the installation despite the pin.
+   */
+  readonly readerChecked?: boolean | undefined;
 }
 
 /** REST/GraphQL share credentials, slots, quota reserves and host-wide pauses. */
@@ -483,7 +488,8 @@ export const make = Effect.gen(function* () {
       );
     // A pinned credential holds a read to one account's view, which the installation may exceed.
     const installation =
-      input.shareable === true && (yield* PinnedGitHubCredential) === null
+      input.shareable === true &&
+      (input.readerChecked === true || (yield* PinnedGitHubCredential) === null)
         ? yield* readToken.get(host)
         : Option.none();
 
