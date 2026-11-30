@@ -508,68 +508,75 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
     const key = { userId: input.userId, environmentId: input.environmentId };
-    const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision(key);
-    const link = yield* links.getForUser(key);
-    if (input.cleanupOnly && link !== null) {
-      return yield* new HttpApiError.Conflict({});
-    }
-    const unlinked =
-      link === null
-        ? false
-        : yield* revokeEnvironmentLinkRecord({
-            userId: input.userId,
-            environmentId: link.environmentId,
-            environmentPublicKey: link.environmentPublicKey,
-          });
-    // Cleared before teardown, which can fail: a later link under another key shares this inbox.
-    const endpointKey =
-      !input.cleanupOnly && deprovisionTarget && input.managedEndpointNamespace
-        ? HeldHooks.endpointKeyForTunnelName(
-            input.managedEndpointNamespace,
-            deprovisionTarget.tunnelName,
-          )
-        : null;
-    if (endpointKey !== null) {
-      const inbox = yield* HookInbox.HookInbox;
-      yield* inbox.clear({ endpointKey }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not clear held webhook requests", {
-            environmentId: input.environmentId,
-            errorTag: error._tag,
-          }),
-        ),
-      );
-    }
-    // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
-    // Cleanup retries force it: a revoked host keeps its connector up, and Cloudflare refuses to
-    // delete a connected tunnel.
-    const forceDisconnect = input.forceDisconnect === true || input.cleanupOnly === true;
-    const deprovisioned = yield* managedEndpointProvider.deprovision({
-      ...key,
-      target: deprovisionTarget,
-      forceDisconnect,
-    });
-    if (!deprovisioned) {
-      const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
-      if ((yield* links.getForUser(key)) !== null) {
+    const unlink = Effect.gen(function* () {
+      const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision(key);
+      const link = yield* links.getForUser(key);
+      if (input.cleanupOnly && link !== null) {
         return yield* new HttpApiError.Conflict({});
       }
-      if (
-        retryTarget !== null &&
-        !(yield* managedEndpointProvider.deprovision({
-          ...key,
-          target: retryTarget,
-          forceDisconnect,
-        }))
-      ) {
-        return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
-          ...key,
-          stage: "claim-deprovision",
-          cause: "Cleanup claim was superseded",
-        });
+      const unlinked =
+        link === null
+          ? false
+          : yield* revokeEnvironmentLinkRecord({
+              userId: input.userId,
+              environmentId: link.environmentId,
+              environmentPublicKey: link.environmentPublicKey,
+            });
+      // Cleared before teardown, which can fail: a later link under another key shares this inbox.
+      const endpointKey =
+        !input.cleanupOnly && deprovisionTarget && input.managedEndpointNamespace
+          ? HeldHooks.endpointKeyForTunnelName(
+              input.managedEndpointNamespace,
+              deprovisionTarget.tunnelName,
+            )
+          : null;
+      if (endpointKey !== null) {
+        const inbox = yield* HookInbox.HookInbox;
+        yield* inbox.clear({ endpointKey }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not clear held webhook requests", {
+              environmentId: input.environmentId,
+              errorTag: error._tag,
+            }),
+          ),
+        );
       }
+      // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
+      // Cleanup retries force it: a revoked host keeps its connector up, and Cloudflare refuses to
+      // delete a connected tunnel.
+      const forceDisconnect = input.forceDisconnect === true || input.cleanupOnly === true;
+      const deprovisioned = yield* managedEndpointProvider.deprovision({
+        ...key,
+        target: deprovisionTarget,
+        forceDisconnect,
+      });
+      if (!deprovisioned) {
+        const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
+        if ((yield* links.getForUser(key)) !== null) {
+          return yield* new HttpApiError.Conflict({});
+        }
+        if (
+          retryTarget !== null &&
+          !(yield* managedEndpointProvider.deprovision({
+            ...key,
+            target: retryTarget,
+            forceDisconnect,
+          }))
+        ) {
+          return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+            ...key,
+            stage: "claim-deprovision",
+            cause: "Cleanup claim was superseded",
+          });
+        }
+      }
+      return unlinked;
+    });
+    if (input.cleanupOnly) {
+      const transactions = yield* RelayDb.RelayTransactions;
+      return yield* transactions.withEnvironmentLinkLock(key, unlink);
     }
-    return unlinked;
+    return yield* unlink;
   },
 );
 

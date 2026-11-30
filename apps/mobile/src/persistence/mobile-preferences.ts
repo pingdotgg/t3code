@@ -71,6 +71,15 @@ export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 
+const PendingRelayCleanup = Schema.Struct({
+  accountId: Schema.String,
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  linkedAt: Schema.String,
+});
+type PendingRelayCleanup = typeof PendingRelayCleanup.Type;
+const isPendingRelayCleanup = Schema.is(PendingRelayCleanup);
+
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   projectKey: Schema.NullOr(Schema.String),
@@ -173,6 +182,7 @@ export interface Preferences {
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
+  readonly pendingRelayCleanups?: ReadonlyArray<PendingRelayCleanup>;
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
   readonly followUpBehavior?: FollowUpBehavior;
@@ -275,6 +285,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     dismissedDatabaseStorageNotices?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
     hostPressureDismissals?: HostPressureDismissals;
+    pendingRelayCleanups?: ReadonlyArray<PendingRelayCleanup>;
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
     language?: string;
@@ -412,6 +423,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.hostPressureDismissals)) {
     preferences.hostPressureDismissals =
       parsed.hostPressureDismissals.filter(isHostPressureDismissal);
+  }
+  if (Array.isArray(parsed.pendingRelayCleanups)) {
+    preferences.pendingRelayCleanups = parsed.pendingRelayCleanups.filter(isPendingRelayCleanup);
   }
   if (parsed.composerEnterBehavior === "send" || parsed.composerEnterBehavior === "newline") {
     preferences.composerEnterBehavior = parsed.composerEnterBehavior;

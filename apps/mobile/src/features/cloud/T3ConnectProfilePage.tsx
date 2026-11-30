@@ -1,6 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -8,6 +10,8 @@ import {
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import { AsyncResult } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -19,12 +23,15 @@ import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
 } from "./managedRelayState";
+
+const isManagedRelayRequestFailed = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 
 function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);
@@ -68,6 +75,13 @@ export function T3ConnectProfilePage() {
   const m = useMessages();
   const locale = useFormattingLocale();
   const environmentsState = useManagedRelayEnvironments();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const pendingCleanup = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.pendingRelayCleanups ?? []).filter(
+        (entry) => entry.accountId === environmentsState.accountId,
+      )
+    : [];
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
@@ -84,7 +98,7 @@ export function T3ConnectProfilePage() {
   }>({ accountId: null, linkedAtById: new Map() });
 
   const handleDeregister = async (
-    environment: RelayClientEnvironmentRecord,
+    environment: Pick<RelayClientEnvironmentRecord, "environmentId" | "label" | "linkedAt">,
     retryCleanup = false,
   ) => {
     const accountId = environmentsState.accountId;
@@ -100,6 +114,29 @@ export function T3ConnectProfilePage() {
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
 
+    const savePendingCleanup = (pending: boolean) =>
+      savePreferences({
+        transform: (current) => {
+          const remaining = (current.pendingRelayCleanups ?? []).filter(
+            (entry) =>
+              entry.accountId !== accountId || entry.environmentId !== environment.environmentId,
+          );
+          return {
+            pendingRelayCleanups: pending
+              ? [
+                  ...remaining,
+                  {
+                    accountId,
+                    environmentId: environment.environmentId,
+                    label: environment.label,
+                    linkedAt: environment.linkedAt,
+                  },
+                ]
+              : remaining,
+          };
+        },
+      });
+
     if (result._tag === "Success") {
       setRemovedEnvironments((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
@@ -109,6 +146,7 @@ export function T3ConnectProfilePage() {
       environmentsState.refresh();
       void refreshRelayEnvironments();
       if (result.value.cleanup === "unconfirmed") {
+        void savePendingCleanup(true);
         const cause = result.value.cause;
         const traceId = findErrorTraceId(cause);
         console.warn("[t3-connect] Server removed but deregistration cleanup is unconfirmed", {
@@ -137,12 +175,19 @@ export function T3ConnectProfilePage() {
             { text: gt("OK"), style: "cancel" },
           ],
         );
+      } else if (
+        retryCleanup ||
+        pendingCleanup.some((entry) => entry.environmentId === environment.environmentId)
+      ) {
+        void savePendingCleanup(false);
       }
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
 
-    if (retryCleanup) {
+    const cause = squashAtomCommandFailure(result);
+    if (retryCleanup && isManagedRelayRequestFailed(cause) && cause.status === 409) {
+      void savePendingCleanup(false);
       setRemovedEnvironments((current) => {
         if (current.accountId !== accountId) return current;
         const linkedAtById = new Map(current.linkedAtById);
@@ -151,7 +196,6 @@ export function T3ConnectProfilePage() {
       });
     }
     environmentsState.refresh();
-    const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error
         ? (errorDisplayMessage(cause, m) ?? cause.message)
@@ -167,9 +211,6 @@ export function T3ConnectProfilePage() {
       retryCleanup ? gt("Could not finish tunnel cleanup") : gt("Could not deregister server"),
       traceId ? gt("{message}\n\nTrace ID: {traceId}", { message, traceId }) : message,
       [
-        ...(retryCleanup
-          ? [{ text: gt("Retry cleanup"), onPress: () => void handleDeregister(environment, true) }]
-          : []),
         ...(traceId
           ? [
               {
@@ -189,7 +230,16 @@ export function T3ConnectProfilePage() {
       : new Map<EnvironmentId, string>();
   const environments = (environmentsState.data ?? []).filter(
     (environment) =>
-      removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
+      removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt &&
+      !pendingCleanup.some(
+        (entry) =>
+          entry.environmentId === environment.environmentId &&
+          entry.linkedAt === environment.linkedAt,
+      ),
+  );
+  const cleanupRows = pendingCleanup.filter(
+    (entry) =>
+      !environments.some((environment) => environment.environmentId === entry.environmentId),
   );
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
@@ -292,6 +342,35 @@ export function T3ConnectProfilePage() {
         />
       )}
 
+      {cleanupRows.length > 0 ? (
+        <>
+          <ClerkSectionHeader>{gt("Server removed; cleanup unconfirmed")}</ClerkSectionHeader>
+          {cleanupRows.map((environment) => (
+            <View key={environment.environmentId}>
+              <ClerkRow
+                title={environment.label}
+                subtitle={gt(
+                  "The server was removed from your account, but tunnel cleanup could not be confirmed. Retry to finish cleanup.",
+                )}
+                accessory={
+                  deregisteringEnvironmentId === environment.environmentId ? (
+                    <AppActivityIndicator
+                      colorClassName="accent-clerk-foreground-muted"
+                      size="small"
+                    />
+                  ) : undefined
+                }
+              />
+              <ClerkButtonRow
+                label={gt("Retry cleanup")}
+                disabled={deregisteringEnvironmentId !== null}
+                onPress={() => void handleDeregister(environment, true)}
+              />
+            </View>
+          ))}
+        </>
+      ) : null}
+
       <Text className="px-6 pt-6 text-xs leading-normal text-clerk-foreground-muted">
         <T>Connections on this device are managed in Settings.</T>
       </Text>
@@ -330,12 +409,17 @@ function ClerkRow(props: {
   );
 }
 
-function ClerkButtonRow(props: { readonly label: string; readonly onPress: () => void }) {
+function ClerkButtonRow(props: {
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly disabled?: boolean;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
       onPress={props.onPress}
-      className="border-b border-clerk-border px-6 py-4 active:opacity-60"
+      disabled={props.disabled}
+      className="border-b border-clerk-border px-6 py-4 active:opacity-60 disabled:opacity-50"
     >
       <Text className="text-base font-semibold text-clerk-foreground">{props.label}</Text>
     </Pressable>

@@ -95,7 +95,7 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(RelayDb.RelayDb, fakeDb),
-        Layer.succeed(RelayDb.RelayTransactions, { withTransaction: (effect) => effect }),
+        Layer.mock(RelayDb.RelayTransactions, { withTransaction: (effect) => effect }),
         Layer.succeed(RelayConfiguration.RelayConfiguration, config),
         Layer.mock(T3ChatAccounts.T3ChatAccounts, {
           available: true,

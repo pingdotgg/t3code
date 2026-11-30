@@ -510,6 +510,7 @@ describe("relay environment authentication", () => {
 
 function layerRelayUnlinkTest(input?: {
   readonly withTransaction?: RelayDb.RelayTransactions["Service"]["withTransaction"];
+  readonly withEnvironmentLinkLock?: RelayDb.RelayTransactions["Service"]["withEnvironmentLinkLock"];
   readonly getForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["getForUser"];
   readonly revokeForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["revokeForUser"];
   readonly revokeCredential?: EnvironmentCredentials.EnvironmentCredentials["Service"]["revokeForEnvironmentPublicKey"];
@@ -528,6 +529,7 @@ function layerRelayUnlinkTest(input?: {
       RelayDb.RelayTransactions,
       RelayDb.RelayTransactions.of({
         withTransaction: input?.withTransaction ?? ((effect) => effect),
+        withEnvironmentLinkLock: input?.withEnvironmentLinkLock ?? ((_key, effect) => effect),
       }),
     ),
     Layer.succeed(
@@ -1081,6 +1083,32 @@ describe("relay managed tunnel recovery", () => {
 });
 
 describe("relay environment unlink", () => {
+  it.effect("checks for a replacement link only after acquiring the relink lock", () =>
+    Effect.gen(function* () {
+      let replacementCommitted = false;
+      const result = yield* unlinkEnvironmentRecord({
+        userId: "user-1",
+        environmentId: "environment-1",
+        cleanupOnly: true,
+      }).pipe(
+        Effect.provide(
+          layerRelayUnlinkTest({
+            withEnvironmentLinkLock: (key, effect) =>
+              Effect.sync(() => {
+                expect(key).toEqual({ userId: "user-1", environmentId: "environment-1" });
+                replacementCommitted = true;
+              }).pipe(Effect.andThen(effect)),
+            getForUser: () =>
+              Effect.sync(() => (replacementCommitted ? linkedEnvironmentRecord : null)),
+            deprovision: () => Effect.die("must not delete the replacement tunnel"),
+          }),
+        ),
+        Effect.flip,
+      );
+      expect(result._tag).toBe("Conflict");
+    }),
+  );
+
   it.effect("cleanup retries finish deprovisioning but never revoke a re-link", () =>
     Effect.gen(function* () {
       for (const state of ["relinked", "revoked"] as const) {

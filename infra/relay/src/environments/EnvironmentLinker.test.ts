@@ -111,6 +111,7 @@ const makeRequest = Effect.gen(function* () {
 });
 
 function layerTest(input?: {
+  readonly withEnvironmentLinkLock?: RelayDb.RelayTransactions["Service"]["withEnvironmentLinkLock"];
   readonly upsert?: EnvironmentLinks.EnvironmentLinks["Service"]["upsert"];
   readonly getForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["getForUser"];
   readonly prepareDeprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["prepareDeprovision"];
@@ -122,7 +123,10 @@ function layerTest(input?: {
     Layer.provide(
       Layer.mergeAll(
         RelayConfiguration.layer(config),
-        Layer.succeed(RelayDb.RelayTransactions, { withTransaction: (effect) => effect }),
+        Layer.succeed(RelayDb.RelayTransactions, {
+          withTransaction: (effect) => effect,
+          withEnvironmentLinkLock: input?.withEnvironmentLinkLock ?? ((_key, effect) => effect),
+        }),
         Layer.succeed(DpopProofs.DpopProofReplay, {
           verifyAndConsume: () => Effect.die("unexpected DPoP proof verification"),
           consume: input?.consume ?? (() => Effect.succeed(true)),
@@ -339,6 +343,7 @@ describe("EnvironmentLinker", () => {
     ({ managedTunnelsEnabled }) => {
       const touched: Array<string> = [];
       let tornDown = false;
+      let holdingLinkLock = false;
       return Effect.gen(function* () {
         const linker = yield* EnvironmentLinker.EnvironmentLinker;
         const link = Effect.gen(function* () {
@@ -357,6 +362,14 @@ describe("EnvironmentLinker", () => {
       }).pipe(
         Effect.provide(
           layerTest({
+            withEnvironmentLinkLock: (key, effect) =>
+              Effect.sync(() => {
+                expect(key).toEqual({ userId: "user_123", environmentId: "env-link-test" });
+                holdingLinkLock = true;
+              }).pipe(
+                Effect.andThen(effect),
+                Effect.ensuring(Effect.sync(() => void (holdingLinkLock = false))),
+              ),
             prepareDeprovision: () =>
               Effect.succeed({
                 userId: "user_123",
@@ -372,12 +385,16 @@ describe("EnvironmentLinker", () => {
                 tunnelReleasedAt: null,
               }),
             deprovision: (input) =>
-              Effect.sync(
-                () =>
-                  touched.push(input.forceDisconnect ? "force-deprovision" : "deprovision") > 0 &&
-                  tornDown,
-              ),
-            upsert: () => Effect.sync(() => void touched.push("upsert")),
+              Effect.sync(() => {
+                expect(holdingLinkLock).toBe(true);
+                touched.push(input.forceDisconnect ? "force-deprovision" : "deprovision");
+                return tornDown;
+              }),
+            upsert: () =>
+              Effect.sync(() => {
+                expect(holdingLinkLock).toBe(true);
+                touched.push("upsert");
+              }),
           }),
         ),
       );
