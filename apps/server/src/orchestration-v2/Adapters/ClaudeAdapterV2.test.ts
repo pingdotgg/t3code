@@ -9051,6 +9051,47 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  // regression: #45823 a model change made between turns waited for the next turn.
+  it.effect("applies a model change to a process left running background work between turns", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const opus = {
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      } satisfies ModelSelection;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-idle-model-change"),
+          text: "Start two background sleeps.",
+          attachments: [],
+          modelSelection: opus,
+        }),
+      );
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+      yield* harness.runtime.applyModelSelection!({
+        providerThread: harness.providerThread,
+        modelSelection: { ...opus, model: "claude-sonnet-4-6" },
+      });
+      assert.deepEqual(harness.liveSelectionChanges[0], { model: "claude-sonnet-4-6" });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #34549 a model change sent with a steer was shown but never applied to the turn.
   it.effect("applies a model change sent with a steer to the running turn", () =>
     Effect.gen(function* () {
