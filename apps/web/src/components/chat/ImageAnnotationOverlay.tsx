@@ -320,7 +320,9 @@ export function ImageAnnotationOverlay({
         onPointerMove={onPointerMove}
         onPointerUp={finishStroke}
         onPointerCancel={finishStroke}
-        onLostPointerCapture={finishStroke}
+        onLostPointerCapture={(event) => {
+          if (event.target === event.currentTarget) finishStroke(event);
+        }}
       >
         {strokes.map((stroke) => (
           <path key={stroke.id} d={stroke.path} stroke={stroke.color} strokeWidth={stroke.width} />
