@@ -25,6 +25,7 @@ mod appearance;
 #[cfg(feature = "automation")]
 mod automation_hooks;
 mod branches;
+mod chat_file_links;
 mod child_approvals;
 mod connection;
 mod details;
@@ -662,7 +663,7 @@ impl ConnApp {
                     app.open_image_viewer(images.clone(), *index, window, cx);
                 }
                 crate::chat::ChatEvent::OpenFile(location) => {
-                    app.show_source_location(location, cx)
+                    app.open_chat_file(location.clone(), cx)
                 }
                 crate::chat::ChatEvent::OpenInBrowser(url) => {
                     app.open_browser_tab(url.clone(), false, cx);

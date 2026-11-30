@@ -2435,6 +2435,9 @@ struct StyledFlow {
 
 /// Resolves a `file://` URL or inline-code token (e.g. `src/main.rs:42`, `Cargo.toml`, or
 /// `/abs/workspace/src/lib.rs#L10-L20`) to a workspace-relative path when it looks like a file.
+/// An absolute path outside the workspace and an abbreviated path (`apps/.../lib.rs`) stay plain
+/// code. A relative path may name a file that is not there; the click checks that before the
+/// Files panel opens (`ConnApp::open_chat_file`), so nothing is checked while text lays out.
 pub(super) fn resolve_clickable_file_path(
     raw: &str,
     workspace_root: Option<&str>,
@@ -2480,7 +2483,14 @@ pub(super) fn resolve_clickable_file_path(
             }
         })
     };
+    if is_abbreviated_path(candidate) {
+        return None;
+    }
     if candidate.starts_with('/') {
+        let candidate = percent_decode(candidate);
+        if is_abbreviated_path(&candidate) {
+            return None;
+        }
         let root = workspace_root?.trim_end_matches('/');
         if root.is_empty() {
             return None;
@@ -2494,6 +2504,12 @@ pub(super) fn resolve_clickable_file_path(
 
     let rel = candidate.strip_prefix("./").unwrap_or(candidate);
     location(rel)
+}
+
+/// `apps/.../lib.rs` or `apps/…/lib.rs` is an abbreviation, not a path.
+fn is_abbreviated_path(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part == "…" || (part.len() >= 3 && part.bytes().all(|b| b == b'.')))
 }
 
 /// File names without an extension that still name a file (`EXTENSIONLESS_FILE_NAMES`).
@@ -2691,10 +2707,7 @@ pub(super) fn resolve_markdown_file_link(
     if path.is_empty() || windows_drive || has_external_scheme(&path) {
         return None;
     }
-    if path
-        .split('/')
-        .any(|part| part == "…" || (part.len() >= 3 && part.bytes().all(|b| b == b'.')))
-    {
+    if is_abbreviated_path(&path) {
         return None;
     }
 
@@ -2930,7 +2943,9 @@ mod tests {
         let ranges = vec![0..3, 5..9];
         let targets = vec![
             ClickTarget::Url("https://a.test".to_owned()),
-            ClickTarget::WorkspaceFile(resolve_clickable_file_path("src/foo.rs:42", None).unwrap()),
+            ClickTarget::WorkspaceFile(
+                resolve_clickable_file_path("/repo/src/foo.rs:42", Some("/repo")).unwrap(),
+            ),
         ];
         assert_eq!(
             menu_targets(&ranges, &targets),
@@ -2970,22 +2985,25 @@ mod tests {
     #[test]
     fn clickable_file_links_keep_their_line() {
         let link = |raw| resolve_clickable_file_link(raw, Some("/repo"));
-        assert_eq!(link("src/a.rs:42:10").as_deref(), Some("src/a.rs:42"));
-        assert_eq!(link("src/a.rs:7").as_deref(), Some("src/a.rs:7"));
+        assert_eq!(link("/repo/src/a.rs:42:10").as_deref(), Some("src/a.rs:42"));
+        assert_eq!(link("/repo/src/a.rs:7").as_deref(), Some("src/a.rs:7"));
         assert_eq!(
             link("file:///repo/Cargo.toml#L10-L20").as_deref(),
             Some("Cargo.toml:10")
         );
+        assert_eq!(link("/repo/src/a.rs").as_deref(), Some("src/a.rs"));
         assert_eq!(link("src/a.rs").as_deref(), Some("src/a.rs"));
+        assert_eq!(link("src/a.rs:42").as_deref(), Some("src/a.rs:42"));
         assert_eq!(link("src/a.rs:0").as_deref(), Some("src/a.rs"));
         assert_eq!(link("src/a.ts:121-125").as_deref(), Some("src/a.ts:121"));
+        assert_eq!(link("apps/x/y.rs#L10").as_deref(), Some("apps/x/y.rs:10"));
         assert_eq!(link("https://example.com/a.rs"), None);
     }
 
     #[test]
     fn resolves_clickable_workspace_file_paths_and_rejects_non_files() {
         assert_eq!(
-            resolve_clickable_file_path("crates/conn-app/src/app.rs:42:10", Some("/repo")),
+            resolve_clickable_file_path("/repo/crates/conn-app/src/app.rs:42:10", Some("/repo")),
             Some(conn_contract::source::SourceLocation {
                 path: "crates/conn-app/src/app.rs".into(),
                 lines: Some(conn_contract::source::SourceLines {
@@ -3024,13 +3042,33 @@ mod tests {
         assert_eq!(range("src/a.ts:125-121"), Some(("src/a.ts".into(), None)));
         assert_eq!(range("src/a.ts:0-4"), Some(("src/a.ts".into(), None)));
         assert_eq!(range("src/a.ts:12-"), None);
+        // Paths relative to the workspace still link; a click checks that the file exists.
+        assert_eq!(range("./src/main.rs"), Some(("src/main.rs".into(), None)));
+        assert_eq!(range("Cargo.toml"), Some(("Cargo.toml".into(), None)));
         assert_eq!(
-            resolve_clickable_file_path("./src/main.rs", None),
-            Some(conn_contract::source::SourceLocation {
-                path: "src/main.rs".into(),
-                lines: None
-            })
+            range("apps/x/y.rs#L10"),
+            Some(("apps/x/y.rs".into(), Some((10, 10))))
         );
+        assert_eq!(
+            resolve_clickable_file_path("file:///repo/docs/Release%20Notes.md", Some("/repo"))
+                .map(|location| location.path),
+            Some("docs/Release Notes.md".to_owned())
+        );
+        // An abbreviated path names no file, and an absolute path outside the workspace is not
+        // a link in inline code.
+        for plain in [
+            "/repo/apps/.../src/lib.rs",
+            "/repo/apps/…/src/lib.rs",
+            "apps/.../src/lib.rs",
+            "/other/src/lib.rs",
+            "file:///other/src/lib.rs",
+        ] {
+            assert_eq!(
+                resolve_clickable_file_path(plain, Some("/repo")),
+                None,
+                "{plain}"
+            );
+        }
         assert_eq!(
             resolve_clickable_file_path("https://example.com/a.rs", Some("/repo")),
             None

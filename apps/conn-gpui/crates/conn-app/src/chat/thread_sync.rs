@@ -341,6 +341,11 @@ impl ChatView {
         }
     }
 
+    /// The thread's folder on its server, if it has one.
+    pub(crate) fn workspace_root(&self) -> Option<&str> {
+        self.workspace_root.as_deref()
+    }
+
     /// The editor the `Open in` card picked; `None` lets the file menu use the first installed.
     pub(crate) fn set_preferred_editor(
         &mut self,
