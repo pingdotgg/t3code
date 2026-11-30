@@ -749,7 +749,7 @@ export const make = Effect.gen(function* () {
       Stream.map((items) => visibleRecords(items).map((item) => item.activity)),
     ),
     refresh: sweep(true),
-    sweep: sweep(false),
+    sweep: sweep(false).pipe(Effect.provideService(Process.BackgroundWork, true)),
     start: Effect.fn("CiMonitor.start")(function* (onFailure, discover) {
       if (started) return;
       started = true;
@@ -759,6 +759,7 @@ export const make = Effect.gen(function* () {
           Effect.andThen(sweep(false)),
           Effect.ignore({ log: true }),
           Effect.repeat(Schedule.spaced("20 seconds")),
+          Effect.provideService(Process.BackgroundWork, true),
         ),
       );
     }),

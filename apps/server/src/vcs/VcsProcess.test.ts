@@ -432,13 +432,17 @@ describe("VcsProcess.run", () => {
   );
 
   it.effect.each([
-    { command: "glab", keyed: false },
-    { command: "glab", keyed: true },
-    { command: "git", keyed: false },
-    { command: "git", keyed: true },
+    { command: "glab", keyed: false, interactive: true },
+    { command: "glab", keyed: true, interactive: true },
+    { command: "git", keyed: false, interactive: true },
+    { command: "git", keyed: true, interactive: true },
+    { command: "gh", keyed: false, interactive: false },
+    { command: "gh", keyed: true, interactive: false },
+    { command: "git", keyed: false, interactive: false },
+    { command: "git", keyed: true, interactive: false },
   ] as const)(
-    "leaves interactive $command capacity during background polling (keyed: $keyed)",
-    ({ command, keyed }) =>
+    "leaves foreground $command capacity during background polling (keyed: $keyed, interactive: $interactive)",
+    ({ command, keyed, interactive }) =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
         const completed = yield* Deferred.make<void>();
@@ -483,20 +487,20 @@ describe("VcsProcess.run", () => {
             .run({ ...input, args: ["background"] })
             .pipe(
               Effect.provideService(SourceControlRateLimit.Interactive, false),
+              Effect.provideService(VcsProcess.BackgroundWork, true),
               Effect.forkChild({ startImmediately: true }),
             ),
         );
         yield* Queue.take(starts);
         yield* Queue.take(starts);
-        yield* Effect.yieldNow;
-        const interactive = yield* service.run({ ...input, args: ["interactive"] }).pipe(
-          Effect.provideService(SourceControlRateLimit.Interactive, true),
+        const foreground = yield* service.run({ ...input, args: ["interactive"] }).pipe(
+          Effect.provideService(SourceControlRateLimit.Interactive, interactive),
           Effect.tap(() => Deferred.succeed(completed, undefined)),
           Effect.forkChild({ startImmediately: true }),
         );
         const finishedBeforePolling = yield* Deferred.isDone(completed);
         yield* Deferred.succeed(gate, undefined);
-        yield* Fiber.joinAll([...background, interactive]);
+        yield* Fiber.joinAll([...background, foreground]);
         expect(finishedBeforePolling).toBe(true);
         expect(yield* Ref.get(peak)).toBe(command === "git" ? 4 : 2);
       }),
