@@ -28,7 +28,7 @@ import { SlackRowList } from "../SlackRowList";
 import { SlackPageSearchStatus } from "./SlackPageSearchStatus";
 import {
   groupSlackActivityRows,
-  slackHeldFreshKeys,
+  slackHoldFreshRows,
   slackRateLimit,
   slackSearchQuery,
   slackUnreadRowCount,
@@ -247,16 +247,15 @@ export function SlackPageListColumn({
     setDraft(query ?? "");
   }
 
-  const [held, setHeld] = useState(() => ({
-    conversationKey: selectedConversationKey,
-    rowKeys: slackHeldFreshKeys(activityRows, selectedConversationKey),
-  }));
-  if (held.conversationKey !== selectedConversationKey) {
-    setHeld({
-      conversationKey: selectedConversationKey,
-      rowKeys: slackHeldFreshKeys(activityRows, selectedConversationKey),
-    });
-  }
+  const [held, setHeld] = useState(() =>
+    slackHoldFreshRows(
+      { conversationKey: selectedConversationKey, rowKeys: new Set() },
+      activityRows,
+      selectedConversationKey,
+    ),
+  );
+  const nextHeld = slackHoldFreshRows(held, activityRows, selectedConversationKey);
+  if (nextHeld !== held) setHeld(nextHeld);
 
   const dms = useEnvironmentQuery(conversationsQuery(environmentId, "dms"));
   const threads = useEnvironmentQuery(conversationsQuery(environmentId, "threads"));

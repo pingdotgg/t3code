@@ -89,7 +89,9 @@ interface Markers {
 const unreadFields = (
   { slackCount, ...markers }: Markers,
   seenTs: SlackTs | undefined,
+  readable: boolean,
 ): Pick<SlackRow, "unread" | "unreadCount"> => {
+  if (!readable) return { unread: false, unreadCount: null };
   const unread = isSlackUnread({ ...markers, seenTs });
   return { unread, unreadCount: slackCount === undefined ? null : unread ? slackCount : 0 };
 };
@@ -130,7 +132,11 @@ function alignUnreadCounts(
   for (const [key, entry] of group) {
     if (entry.markers.slackCount === slackCount) continue;
     const markers = { ...entry.markers, slackCount };
-    const updated = { ...entry, markers, row: { ...entry.row, ...unreadFields(markers, seenTs) } };
+    const updated = {
+      ...entry,
+      markers,
+      row: { ...entry.row, ...unreadFields(markers, seenTs, entry.row.readable) },
+    };
     rows.set(key, updated);
     if (!updated.dismissed) shown.push(updated.row);
   }
@@ -308,7 +314,7 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
 
   const withUnread = Effect.fnUntraced(function* (row: SlackRow, markers: Markers) {
     const seenTs = yield* store.seenTs(slackConversationKey(row.ref));
-    return { row: { ...row, ...unreadFields(markers, seenTs) }, markers };
+    return { row: { ...row, ...unreadFields(markers, seenTs, row.readable) }, markers };
   });
 
   /**
@@ -540,7 +546,7 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     return yield* withUnread(row, {
       latestTs: row.ts,
       slackLastReadTs: info?.slackLastReadTs,
-      slackCount: dmCount(info),
+      slackCount: row.ref.threadTs === undefined ? dmCount(info) : undefined,
     });
   });
 
@@ -855,7 +861,7 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       const shown: Array<SlackRow> = [];
       for (const [key, entry] of current) {
         if (slackConversationKey(entry.row.ref) !== conversationKey) continue;
-        const fields = unreadFields(entry.markers, seenTs);
+        const fields = unreadFields(entry.markers, seenTs, entry.row.readable);
         if (fields.unread === entry.row.unread && fields.unreadCount === entry.row.unreadCount) {
           continue;
         }

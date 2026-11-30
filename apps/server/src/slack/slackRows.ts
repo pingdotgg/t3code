@@ -86,11 +86,13 @@ function buildRow(input: RowFields): SlackRow {
     name: input.name ?? null,
   };
   const readable = input.readable ?? info?.readable ?? true;
-  const unread = isSlackUnread({
-    latestTs: maxSlackTs(ts, info?.latestTs),
-    slackLastReadTs: info?.slackLastReadTs,
-    seenTs: input.seenTs,
-  });
+  const unread =
+    readable &&
+    isSlackUnread({
+      latestTs: maxSlackTs(ts, info?.latestTs),
+      slackLastReadTs: info?.slackLastReadTs,
+      seenTs: input.seenTs,
+    });
   const slackCount = input.withUnreadCount && readable ? knownSlackCount(info) : undefined;
   return {
     key: slackMessageKey(channelId, ts),

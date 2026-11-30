@@ -69,6 +69,23 @@ export function slackHeldFreshKeys(
   );
 }
 
+export interface SlackHeldRows {
+  readonly conversationKey: string | null;
+  readonly rowKeys: ReadonlySet<string>;
+}
+
+/** Adds the selected conversation's newly arrived unread rows, and starts over when the selection changes. */
+export function slackHoldFreshRows(
+  held: SlackHeldRows,
+  rows: ReadonlyArray<SlackRow>,
+  conversationKey: string | null,
+): SlackHeldRows {
+  const fresh = slackHeldFreshKeys(rows, conversationKey);
+  if (held.conversationKey !== conversationKey) return { conversationKey, rowKeys: fresh };
+  if ([...fresh].every((key) => held.rowKeys.has(key))) return held;
+  return { conversationKey, rowKeys: new Set([...held.rowKeys, ...fresh]) };
+}
+
 export function groupSlackActivityRows(
   rows: ReadonlyArray<SlackRow>,
   heldFreshKeys: ReadonlySet<string>,

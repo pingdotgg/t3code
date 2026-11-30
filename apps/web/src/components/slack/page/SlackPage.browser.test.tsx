@@ -645,6 +645,26 @@ it("keeps the open Activity row under New until another row is opened", async ()
   );
 });
 
+it("keeps a row that arrives in the open conversation under New once it is seen", async () => {
+  const { registry, setActivity } = setup();
+  await using screen = await renderPage(registry);
+  await userEvent.click(listItem(screen, "Marcus Lindqvist").querySelector("button")!);
+  const followUp = row("Marcus Lindqvist", dm("D0000000002"), 60, {
+    reason: "dm",
+    preview: "Marcus follow-up",
+  });
+  await setActivity(activity([dana, marcus, followUp, priya]));
+  await setActivity(
+    activity([dana, { ...marcus, unread: false }, { ...followUp, unread: false }, priya]),
+  );
+  expect(screen.getByRole("region", { name: "New" }).element().textContent).toContain(
+    "Marcus follow-up",
+  );
+  expect(screen.getByRole("region", { name: "Earlier" }).element().textContent).not.toContain(
+    "Marcus follow-up",
+  );
+});
+
 it("dismisses an Activity row with Undo, and offers no Dismiss on list rows", async () => {
   const { registry } = setup();
   await using screen = await renderPage(registry);
@@ -679,6 +699,17 @@ it("shows the list or the reader on a narrow page, and Back returns to the list"
   await expect.element(page.elementLocator(danaButton)).toHaveFocus();
   expect(screen.router.state.location.search).not.toHaveProperty("channel");
   await expect.element(screen.getByTestId("slack-reader")).not.toBeInTheDocument();
+});
+
+it("moves focus to the search box when Back closes a conversation that is not in Activity", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, {
+    path: "/slack?channel=C0000000042",
+    width: 600,
+  });
+  await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Back" }));
+  await expect.element(searchBox(screen)).toHaveFocus();
 });
 
 it("shows both columns on a wide page with no Back", async () => {

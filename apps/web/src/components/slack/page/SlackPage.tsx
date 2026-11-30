@@ -39,7 +39,7 @@ export function SlackPage() {
   const backRef = useRef<HTMLButtonElement>(null);
   const pendingFocus = useRef<{
     readonly whenSelected: string | null;
-    readonly rowKey?: string;
+    readonly focus: "back" | { readonly rowKey: string | undefined };
   } | null>(null);
 
   const conversation = slackPageConversation(search);
@@ -63,13 +63,11 @@ export function SlackPage() {
     void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const openRow = (row: SlackRow) => {
     setOpenedRow(row);
-    pendingFocus.current = { whenSelected: slackConversationKey(row.ref) };
+    pendingFocus.current = { whenSelected: slackConversationKey(row.ref), focus: "back" };
     updateSearch({ channel: row.ref.channelId, thread: row.ref.threadTs });
   };
   const closeConversation = () => {
-    if (readerRow !== undefined) {
-      pendingFocus.current = { whenSelected: null, rowKey: readerRow.key };
-    }
+    pendingFocus.current = { whenSelected: null, focus: { rowKey: readerRow?.key } };
     updateSearch({ channel: undefined, thread: undefined });
   };
 
@@ -78,13 +76,18 @@ export function SlackPage() {
     const target = pendingFocus.current;
     if (target === null || target.whenSelected !== selectedKey) return;
     pendingFocus.current = null;
-    if (target.rowKey === undefined) {
+    if (target.focus === "back") {
       backRef.current?.focus();
-    } else {
-      listRef.current
-        ?.querySelector<HTMLElement>(`[data-slack-row-key="${CSS.escape(target.rowKey)}"] button`)
-        ?.focus();
+      return;
     }
+    const { rowKey } = target.focus;
+    const rowButton =
+      rowKey === undefined
+        ? null
+        : listRef.current?.querySelector<HTMLElement>(
+            `[data-slack-row-key="${CSS.escape(rowKey)}"] button`,
+          );
+    (rowButton ?? listRef.current?.querySelector<HTMLElement>("input[type=search]"))?.focus();
   }, [selectedKey]);
 
   let centred: ReactNode = null;

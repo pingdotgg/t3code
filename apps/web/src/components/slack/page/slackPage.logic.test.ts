@@ -13,6 +13,7 @@ import {
   groupSlackActivityRows,
   groupSlackSearchRows,
   slackHeldFreshKeys,
+  slackHoldFreshRows,
   slackPageConversation,
   slackPageSearchFromUrl,
   slackRateLimit,
@@ -214,6 +215,7 @@ describe("slackHeldFreshKeys and groupSlackActivityRows", () => {
   const openRead = row("open read", threadTs, false);
   const elsewhere = inOther("elsewhere", true);
   const readElsewhere = inOther("read elsewhere", false);
+  const otherKey = "C0000000002";
   const rows = [open, elsewhere, openThread, openRead, readElsewhere];
 
   it("holds only the unread rows of the selected conversation, none without a selection", () => {
@@ -222,6 +224,22 @@ describe("slackHeldFreshKeys and groupSlackActivityRows", () => {
       new Set(["open thread"]),
     );
     expect(slackHeldFreshKeys(rows, null)).toStrictEqual(new Set());
+  });
+
+  it("adds unread rows that arrive in the selected conversation, and starts over on a new selection", () => {
+    const held = { conversationKey: "C0000000001", rowKeys: new Set(["open"]) };
+    expect(slackHoldFreshRows(held, [open, elsewhere], "C0000000001")).toBe(held);
+
+    const arrived = { ...row("arrived", threadTs, true), ref: open.ref };
+    const grown = slackHoldFreshRows(held, [open, arrived], "C0000000001");
+    expect(grown.rowKeys).toStrictEqual(new Set(["open", "arrived"]));
+    expect(slackHoldFreshRows(grown, [{ ...open, unread: false }, arrived], "C0000000001")).toBe(
+      grown,
+    );
+    expect(slackHoldFreshRows(grown, [open, elsewhere], otherKey)).toStrictEqual({
+      conversationKey: otherKey,
+      rowKeys: new Set(["elsewhere"]),
+    });
   });
 
   it("groups by unread alone when nothing is held", () => {

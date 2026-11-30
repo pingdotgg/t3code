@@ -1072,30 +1072,75 @@ describe("SlackActivity catch-up", () => {
     }),
   );
 
-  it.effect("files a catch-up reply under its thread", () =>
+  it.effect("files a catch-up reply under its thread, and a DM reply carries no DM count", () =>
     Effect.gen(function* () {
+      const reply = (channel: SlackChannelId, ts: string) => ({
+        ...searchMessage(channel, ts),
+        permalink: `https://example.slack.com/archives/${channel}/p1799999100000200?thread_ts=${TS_A}&cid=${channel}`,
+      });
       const slack = yield* start({
         cursor: undefined,
         handlers: {
+          slack_get_channel_info: ({ channel_id }) =>
+            Effect.succeed({
+              channel: {
+                id: channel_id,
+                ...(channel_id === DM_ADA ? { is_im: true, user: ADA } : {}),
+                last_read: "1799998000.000000",
+                latest: { ts: TS_C },
+                unread_count_display: 3,
+              },
+            }),
           slack_search: () =>
             Effect.succeed({
               results: {
-                messages: [
-                  {
-                    ...searchMessage(DEPLOYS, TS_B),
-                    permalink: `https://example.slack.com/archives/${DEPLOYS}/p1799999100000200?thread_ts=${TS_A}&cid=${DEPLOYS}`,
-                  },
-                ],
+                messages: [reply(DEPLOYS, TS_B), reply(DM_ADA, TS_B), searchMessage(DM_ADA, TS_C)],
               },
             }),
         },
       });
       const subscription = yield* slack.subscribe();
       yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
-      const state = yield* subscription.until((current) => current.rows.length === 1);
+      const state = yield* subscription.until((current) => current.rows.length === 3);
+      const row = (channelId: SlackChannelId, threaded: boolean) =>
+        state.rows.find(
+          (candidate) =>
+            candidate.ref.channelId === channelId &&
+            (candidate.ref.threadTs !== undefined) === threaded,
+        );
 
-      expect(state.rows[0]?.ref).toEqual({ channelId: DEPLOYS, threadTs: TS_A });
+      expect(row(DEPLOYS, true)?.ref).toEqual({ channelId: DEPLOYS, threadTs: TS_A });
+      expect(row(DM_ADA, true)).toMatchObject({ unreadCount: null });
+      expect(row(DM_ADA, false)).toMatchObject({ unreadCount: 3 });
     }),
+  );
+
+  it.effect(
+    "keeps a catch-up hit in a conversation Slack will not read out of the unread count",
+    () =>
+      Effect.gen(function* () {
+        const slack = yield* start({
+          cursor: undefined,
+          handlers: {
+            slack_get_channel_info: () =>
+              Effect.fail(new SlackError({ reason: "not-found", message: "channel_not_found" })),
+            slack_search: () =>
+              Effect.succeed({ results: { messages: [searchMessage(DM_SLACKBOT, TS_B)] } }),
+          },
+        });
+        const subscription = yield* slack.subscribe();
+        yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+        const state = yield* subscription.until((current) => current.rows.length === 1);
+
+        expect(state.rows[0]).toMatchObject({ readable: false, unread: false, unreadCount: null });
+        expect(slackUnseenCount(state)).toBe(0);
+
+        yield* slack.activity.markUnseen({ channelId: DM_SLACKBOT });
+        const fresh = yield* (yield* slack.subscribe()).next;
+        expect(fresh._tag === "snapshot" ? fresh.activity[0] : undefined).toMatchObject({
+          unread: false,
+        });
+      }),
   );
 
   it.effect("retries the search once without group DMs when Slack lacks that scope", () =>
