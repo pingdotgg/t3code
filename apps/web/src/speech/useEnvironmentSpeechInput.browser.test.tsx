@@ -275,6 +275,7 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly onStart?: () => void;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -282,6 +283,7 @@ function Probe(props: {
     projectName: props.projectName,
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
+    onStart: props.onStart,
     persistentDraft: props.persistent
       ? {
           readStoredText: () => mocks.storedDraft,
@@ -420,6 +422,23 @@ it.each([true, false])(
     expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
   },
 );
+
+it("announces a dictation as it starts, before its words arrive", async () => {
+  setup({ destination: "env-a" });
+  const onStart = vi.fn();
+  await using _screen = await render(<Probe onStart={onStart} />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  expect(onStart).toHaveBeenCalledOnce();
+});
+
+it("does not announce a dictation that only opens destination setup", async () => {
+  setup();
+  const onStart = vi.fn();
+  await using _screen = await render(<Probe onStart={onStart} />);
+  await act(() => mocks.voice.start());
+  expect(onStart).not.toHaveBeenCalled();
+});
 
 it("retries a failed transcription on the same chosen environment", async () => {
   setup({ destination: "env-a" });

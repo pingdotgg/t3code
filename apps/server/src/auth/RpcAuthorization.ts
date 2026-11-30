@@ -203,6 +203,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.attachmentsDelete]: AuthOrchestrationOperateScope,
   // Dictations it carries are sent into threads.
   [WS_METHODS.voiceAccess]: AuthOrchestrationOperateScope,
+  // Starts an agent process for the thread.
+  [WS_METHODS.threadWarmSession]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerUploadFeedback]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsCallTool]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsToolInfo]: AuthOrchestrationReadScope,

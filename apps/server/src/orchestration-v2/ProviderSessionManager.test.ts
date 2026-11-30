@@ -63,6 +63,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -653,6 +654,7 @@ function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
+  readonly hostResourcesLayer?: Layer.Layer<HostResources.HostResources>;
   readonly failEventStream?: boolean;
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -788,6 +790,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
+          ...(input.hostResourcesLayer === undefined ? [] : [input.hostResourcesLayer]),
         ),
       ),
     ),
@@ -2234,6 +2237,61 @@ it.effect.each([
 ] as const)(
   "ProviderSessionManagerV2 keeps a session through a $run that outlasts the idle timeout",
   ({ start }) => idleReleaseAroundRun(start),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps an idle session warm while the host has memory to spare",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const availableShare = yield* Ref.make(0.6);
+      const hostResourcesLayer = Layer.succeed(
+        HostResources.HostResources,
+        HostResources.HostResources.of({
+          read: Ref.get(availableShare).pipe(
+            Effect.map((share) => ({
+              sampledAt: 0,
+              cpuUtilization: null,
+              cpuCount: 1,
+              availableMemoryBytes: share * 16e9,
+              totalMemoryBytes: 16e9,
+            })),
+          ),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const open = Effect.fnUntraced(function* (name: string) {
+          const threadId = ThreadId.make(name);
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [
+              yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+            ],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return providerSessionId;
+        });
+
+        const warm = yield* open("thread-warm-until-limit");
+        yield* TestClock.adjust("29 minutes");
+        assert.isTrue(yield* manager.isLive(warm));
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(warm));
+
+        const pressured = yield* open("thread-warm-until-pressure");
+        yield* TestClock.adjust("5 minutes");
+        assert.isTrue(yield* manager.isLive(pressured));
+        yield* Ref.set(availableShare, 0.4);
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(pressured));
+      }).pipe(Effect.provide(layerTest({ state, hostResourcesLayer })));
+    }),
 );
 
 it.effect.each(["session metadata", "session status changes", "provider work"] as const)(

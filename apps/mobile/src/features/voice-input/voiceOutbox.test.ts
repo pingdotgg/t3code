@@ -50,6 +50,7 @@ function harness(
   const startThread = vi.fn<VoiceOutboxDependencies["startThread"]>();
   const submitDraft = vi.fn<(ownerKey: string) => void>();
   const renewAccess = vi.fn<VoiceOutboxDependencies["renewAccess"]>(async () => {});
+  const warmThread = vi.fn<NonNullable<VoiceOutboxDependencies["warmThread"]>>();
   const outbox = new VoiceOutbox({
     store,
     getClient: () => client,
@@ -59,6 +60,7 @@ function harness(
     startThread,
     heldMessages,
     live,
+    warmThread,
     newId: () => `voice-${(sequence += 1)}`,
     language: () => "de",
     speaker: () => options.speaker,
@@ -103,6 +105,7 @@ function harness(
     jobs,
     client,
     renewAccess,
+    warmThread,
     drafts,
     appendDraft,
     submitDraft,
@@ -135,6 +138,23 @@ const item = (overrides: Partial<VoiceOutboxItem>): VoiceOutboxItem => ({
 });
 
 describe("VoiceOutbox", () => {
+  it("starts the thread's agent session as soon as the recording starts", () => {
+    const h = harness();
+    h.handoff.recordingStarted("file:///cache/a.aac");
+    expect(h.warmThread).toHaveBeenCalledWith("env", "thread");
+
+    const newChat = h.outbox.createHandoff({
+      environmentId: "env",
+      ownerKey: "new-chat",
+      threadId: null,
+      sendsThroughDraft: () => false,
+      readDraftText: () => "",
+      clearDraftText: () => {},
+    });
+    newChat.recordingStarted("file:///cache/b.aac");
+    expect(h.warmThread).toHaveBeenCalledTimes(1);
+  });
+
   it("stores typed text with a sent recording before clearing the draft", async () => {
     const h = harness();
     await h.finish("send");

@@ -282,6 +282,7 @@ import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
+import { warmThreadSession } from "../../state/threadSessionWarmup";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import {
@@ -1988,6 +1989,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
     disabled: dictationDisabled,
     label: activeThread?.title ?? null,
+    // The words usually go into a message, so the agent can start while they are spoken.
+    onStart:
+      activeThreadId && activeThread && !questionAttachmentTarget
+        ? () => warmThreadSession(environmentId, activeThreadId)
+        : undefined,
     presented: !hiddenThread,
     // A question's answer lives only in this composer, so only the thread draft outlives it.
     persistentDraft: questionAttachmentTarget

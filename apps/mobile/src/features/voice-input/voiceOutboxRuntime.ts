@@ -1,6 +1,6 @@
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { File, FileMode } from "expo-file-system";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
@@ -155,6 +155,7 @@ export const voiceOutbox = new VoiceOutbox({
     },
   },
   live: voiceLivePreview,
+  warmThread: (environmentId, threadId) => void warmThreadSession(environmentId, threadId),
   newId: () => `voice-${uuidv4()}`,
   language: deviceLanguage,
   speaker: currentMessageAuthorName,
@@ -305,6 +306,24 @@ const voiceAccessCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-command:voice:access",
   tag: WS_METHODS.voiceAccess,
 });
+
+const warmThreadSessionCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-command:thread:warm-session",
+  tag: WS_METHODS.threadWarmSession,
+});
+
+/** Only saves the message time; a server without it or out of reach starts the session on send. */
+async function warmThreadSession(environmentId: string, threadId: string): Promise<void> {
+  await runAtomCommand(
+    appAtomRegistry,
+    warmThreadSessionCommand,
+    {
+      environmentId: EnvironmentId.make(environmentId),
+      input: { threadId: ThreadId.make(threadId) },
+    },
+    { reportFailure: false, reportDefect: false },
+  );
+}
 
 async function askForVoiceAccess(environmentId: EnvironmentId): Promise<VoiceAccessAnswer> {
   const result = await runAtomCommand(
