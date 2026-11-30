@@ -655,7 +655,7 @@ it.effect.each([true, false])(
         const ownerRoster = yield* bodyOf(toolList);
         const toolNames = decodeToolList(ownerRoster).result.tools.map((tool) => tool.name);
         // The owner's own thread: Kin's tools and T3's, GitHub connected or not.
-        assert.includeMembers(toolNames, ["kin_chat_read", "delegate_task"]);
+        assert.includeMembers(toolNames, ["kin_chat_read", "delegate_task", "kin_place"]);
         // Asked to watch a number, an agent searching its tools finds the one that proposes it.
         assert.includeMembers(toolNames, ["numbers_read", "number_record", "numbers_watch"]);
         for (const name of ["schedule_task", "t3_thread_launch", "create_threads"])
@@ -858,6 +858,11 @@ it.effect.each([true, false])(
           ).pipe(Effect.flatMap(bodyOf));
         yield* sql`UPDATE kin_leads SET thread_id = ${threadId}
           WHERE org_id = ${person.orgId} AND agent_id = ${agentId}`;
+        const place = yield* leadCall("kin_place", { about: "set the country" });
+        assert.include(place, '"say":"Settings › Company details"');
+        assert.include(place, '"reach":"yes"');
+        const overlongPlace = yield* leadCall("kin_place", { about: "x".repeat(81) });
+        assert.property(JSON.parse(overlongPlace), "error");
         const client = yield* OwnerClients.createParty([person], {
           orgId: person.orgId,
           name: "Invented Shell Client",
@@ -1376,6 +1381,8 @@ it.effect.each([true, false])(
         const engineering = yield* seatList("engineering");
         // Listed by name only, as the provider defers it, beside the other number tools.
         assert.notInclude(engineering.upFront, "numbers_watch");
+        assert.notInclude(engineering.upFront, "kin_place");
+        assert.strictEqual(engineering.upFrontBytes, contextBudget.kinLeadAlwaysLoadedToolBytes);
         const seats = {
           finance: yield* seatList("finance"),
           social: yield* seatList("social"),
@@ -1464,8 +1471,8 @@ it.effect.each([true, false])(
         yield* sql`UPDATE kin_agents SET retired_at = '1970-01-02T00:00:00.000Z'
           WHERE agent_id IN ('finance-lead', 'sales-lead')`;
         assert.includeMembers((yield* seatList("social")).names, homed);
-        assert.deepStrictEqual(
-          {
+        expect
+          .soft({
             engineering: engineering.bytes,
             finance: seats.finance.bytes,
             social: seats.social.bytes,
@@ -1473,10 +1480,8 @@ it.effect.each([true, false])(
             shared: engineering.sharedBytes,
             engineeringBesideFinanceAndSales: beside.engineering.bytes,
             socialBesideFinanceAndSales: beside.social.bytes,
-          },
-          contextBudget.kinLeadToolListJsonBytes,
-        );
-        assert.strictEqual(engineering.upFrontBytes, contextBudget.kinLeadAlwaysLoadedToolBytes);
+          })
+          .toStrictEqual(contextBudget.kinLeadToolListJsonBytes);
         yield* sql`UPDATE kin_leads SET domain = 'engineering' WHERE agent_id = ${agentId}`;
         // A provider caches its request from the tool list on: one agent's wake-ups, and agents
         // of one seat kind beside the same seats, are served the same bytes whatever happened between.

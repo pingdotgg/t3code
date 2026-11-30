@@ -52,6 +52,7 @@ import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import { KinLeadToolkit } from "./mcp/tools.ts";
 import { handlers } from "./mcp/handlers.ts";
 import { KinWorkToolkit } from "../work/mcp/tools.ts";
+import { handlers as placeHandlers, KinPlaceToolkit } from "../featureMap/placeTool.ts";
 import { handlers as workHandlers } from "../work/mcp/handlers.ts";
 import { KinDocsToolkit } from "../work/mcp/docTools.ts";
 import { handlers as documentHandlers, KinDocumentToolkit } from "../gendocs/mcp.ts";
@@ -366,6 +367,9 @@ const registration = Layer.mergeAll(
   SalesMcp.registration,
   McpHttpServer.toolkitRegistration(withAlwaysLoaded(KinLeadToolkit), handlers, { kin: true }),
   McpHttpServer.toolkitRegistration(withAlwaysLoaded(KinWorkToolkit), workHandlers, { kin: true }),
+  McpHttpServer.toolkitRegistration(withAlwaysLoaded(KinPlaceToolkit), placeHandlers, {
+    kin: true,
+  }),
   McpHttpServer.toolkitRegistration(withAlwaysLoaded(KinDocsToolkit), docHandlers, { kin: true }),
   McpHttpServer.toolkitRegistration(KinStatementToolkit, statementHandlers, { kin: true }),
   McpHttpServer.toolkitRegistration(KinBillToolkit, billHandlers, { kin: true }).pipe(

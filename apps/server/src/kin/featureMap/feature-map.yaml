@@ -1560,6 +1560,7 @@ features:
     phone: [KinConnections, KinConnectionAdd]
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
+    note: Connect a company mailbox or another service.
     proof: [packages/client-runtime/src/kin/kinConnections.test.ts]
 
   - id: connection-edit
@@ -1926,6 +1927,7 @@ features:
       - apps/server/src/kin/numbers/KinNumbers.test.ts
 
 unlisted:
+  "tool:kin_place": Reads paths across this whole map, not one feature in it.
   "phone:KinBillsAdd": Where a photo or PDF shared into Kin lands; it opens the chat bills are added in at once.
   "web:team": Old address; opens the Settings modal on Team.
   "web:memory": Old address; opens the Settings modal on Memory.
