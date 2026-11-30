@@ -270,7 +270,7 @@ describe("normalizeReviewGuide", () => {
   });
 
   it("keeps a path's edge whitespace through the saved guide codec", () => {
-    const names = ["note.txt", "note.txt "];
+    const names = ["note.txt ", "other.txt "];
     const spaced = parseReviewGuideChange(
       names.map((name) => `${name}\0`).join(""),
       names
@@ -291,7 +291,7 @@ describe("normalizeReviewGuide", () => {
         stops: [
           stop({
             excerpts: [excerpt("note.txt ", 1, 1)],
-            files: [{ path: "note.txt" }],
+            files: [{ path: "other.txt " }],
             notes: [{ path: "note.txt ", line: 1, title: "Why", body: "" }],
           }),
         ],
@@ -311,6 +311,6 @@ describe("normalizeReviewGuide", () => {
     const [savedStop] = saved.stops;
     expect(savedStop?.excerpts.map((item) => item.path)).toEqual(["note.txt "]);
     expect(savedStop?.notes.map((item) => item.path)).toEqual(["note.txt "]);
-    expect(savedStop?.files.map((item) => item.path)).toEqual(["note.txt"]);
+    expect(savedStop?.files.map((item) => item.path)).toEqual(["other.txt "]);
   });
 });
