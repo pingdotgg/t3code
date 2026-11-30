@@ -223,7 +223,12 @@ export const make = Effect.gen(function* () {
             message: "No such command.",
           });
         }
-        yield* observe(item);
+        if (isOrchestrationV2WorkActive(item.status)) {
+          // A streamed snapshot can arrive while the initial projection read is in flight.
+          snapshotOutput ??= item.output;
+        } else {
+          yield* observe(item);
+        }
         yield* Queue.offer(wake, undefined);
 
         let lastFrameAt: number | undefined;
