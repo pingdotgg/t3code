@@ -1386,6 +1386,25 @@ describe("evaluatePullRequestWatch with wakeOn failures", () => {
     ]);
   });
 
+  it("does not replay cancelled checks after switching to every change", () => {
+    const checks = detail({ checks: [check("lint", "cancelled"), check("test", "pending")] });
+    const cancelled = evaluatePullRequestWatch(failuresOnly(), checks, noRemarks);
+    assert.deepEqual(cancelled.changes, []);
+    assert.deepEqual(cancelled.next.cancelledChecks, ["lint"]);
+
+    const { wakeOn: _mode, ...everyChange } = cancelled.next;
+    const switched = evaluatePullRequestWatch(everyChange, checks, noRemarks);
+    assert.deepEqual(switched.changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        switched.next,
+        detail({ checks: [check("lint", "cancelled"), check("test", "cancelled")] }),
+        noRemarks,
+      ).changes,
+      [{ kind: "checks-failed", failed: [check("test", "cancelled")] }],
+    );
+  });
+
   it("records passing CI without waking", () => {
     const running = evaluatePullRequestWatch(failuresOnly(), detail(), noRemarks);
     assert.deepEqual(running.changes, []);

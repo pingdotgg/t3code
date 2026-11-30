@@ -95,10 +95,10 @@ export function evaluatePullRequestWatch(
   const checks = detail.checks.filter((check) => check.placeholder !== true);
   const failed = checks.filter(isFailed);
   const awaiting = checks.filter((check) => check.status === "action-required");
-  // Every change also records cancels as failed, which failures-only never reported.
+  // Compare prior checks under the current mode, even when it changed since the last read.
   const failedBefore = failuresOnly
     ? failedChecks.filter((name) => !cancelledChecks.includes(name))
-    : failedChecks;
+    : [...failedChecks, ...cancelledChecks];
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
