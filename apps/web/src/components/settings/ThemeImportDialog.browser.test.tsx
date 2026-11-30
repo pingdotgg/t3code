@@ -28,6 +28,7 @@ import { AppRouteModal } from "../AppRouteModal";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 import { ThemeLibrary } from "./ThemeSettings";
+import { useThemeEditorStore } from "./themeEditorStore";
 
 const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
@@ -174,6 +175,24 @@ describe("ThemeImportDialog", () => {
     await userEvent.keyboard("{Escape}");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it("clears a stale import error when Theme JSON is edited", async () => {
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const editor = page.getByRole("textbox", { name: "Theme JSON" });
+    await userEvent.fill(editor, "{");
+    await page.getByRole("button", { name: "Add theme", exact: true }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+
+    await userEvent.fill(editor, "{}");
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 const theme = (name: string, accent = "#3b82f6", css?: string) => ({
@@ -295,8 +314,22 @@ it.each([
     `${"a".repeat(46)} 🌙.json`,
     `${"a".repeat(44)} (1)`,
   ],
+  [
+    "a flag emoji crossing the limit",
+    theme("Dusk"),
+    theme("Dusk", "#f97316"),
+    `${"b".repeat(46)}🇺🇸.json`,
+    "b".repeat(46),
+  ],
+  [
+    "an oversized first grapheme cluster",
+    theme("Dusk"),
+    theme("Dusk", "#f97316"),
+    `e${"\u0301".repeat(50)}.json`,
+    "Dusk (1)",
+  ],
 ])(
-  "does not split a surrogate pair when naming a kept copy after its file (%s)",
+  "does not split a grapheme cluster when naming a kept copy after its file (%s)",
   async (_caseName, installed, imported, fileName, expectedLabel) => {
     using _themes = isolateThemes();
     const original = installCustomTheme(parseThemeFile(installed));
@@ -376,6 +409,40 @@ it("names an oversized file in a batch import in the UI language", async () => {
     .toHaveTextContent(
       "huge.json: Diese Datei ist 1.00 MB groß. Design-Dateien haben nur wenige KB, daher wurde sie nicht gelesen (Limit 256 KB).",
     );
+});
+
+it("names a duplicated theme in the UI language", async () => {
+  const translations = await getTranslationsSnapshot("de");
+  using _locale = {
+    [Symbol.dispose]() {
+      useThemeEditorStore.getState().closeThemeEditor();
+      // GTProvider leaves its locale in a cookie; this sets it back to English.
+      initializeI18n(() => {});
+    },
+  };
+  await using _screen = await render(
+    <GTProvider locale="de" translations={translations}>
+      <SharedTooltipProvider>
+        <ThemeLibrary
+          appearanceMode="dark"
+          customThemes={[]}
+          initialAppearance="dark"
+          isImportOpen={false}
+          onImportOpenChange={() => {}}
+          refreshTheme={() => {}}
+          setAppearanceMode={() => true}
+          setTheme={() => true}
+          setThemeHalf={() => true}
+          theme="dark"
+          themeHalves={null}
+        />
+      </SharedTooltipProvider>
+    </GTProvider>,
+  );
+
+  await page.getByRole("button", { name: "T3 Code duplizieren" }).click();
+
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("T3 Code Kopie");
 });
 
 it.each(["failed read", "batch install"])(
