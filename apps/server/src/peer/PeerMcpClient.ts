@@ -73,28 +73,64 @@ const decodeFailure = Schema.decodeUnknownOption(
   ),
 );
 
+const NOTHING_SENT =
+  "Nothing was sent. Retry once in a moment; if it fails again, tell the user instead of retrying.";
+const OUTCOME_UNKNOWN =
+  "The call may still have run there. Retry a read once. Before repeating a send or launch, read the thread there to see whether it arrived.";
+
+/** Never stored as the link's last error: listing checks again whether the peer answers. */
+const lostTransports = new WeakSet<object>();
+const transient = (message: string) => {
+  const failure = new OrchestratorMcpFailure({ code: "orchestration_error", message });
+  lostTransports.add(failure);
+  return failure;
+};
+
+/**
+ * A lost transport, as the agent that asked hears it: what kind of failure it
+ * was, whether the call can have run there, and whether to retry. All stay
+ * `orchestration_error`, which `RemoteDelegation` already follows again.
+ */
+export const transportFailure = {
+  /** No address answered as this peer, so the token never left. */
+  unreachable: (didNotAnswer: string) =>
+    transient(
+      `${didNotAnswer} It is probably offline or asleep, and nothing was sent. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
+    ),
+  /** The peer answered the reachability check, then no session started. */
+  sessionNotStarted: transient(
+    `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
+  ),
+  /** The tool request left and no reply came back. */
+  replyLost: transient(
+    `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
+  ),
+  /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
+  gateway: (status: number, advice: typeof NOTHING_SENT | typeof OUTCOME_UNKNOWN) =>
+    transient(
+      `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${advice}`,
+    ),
+};
+
 /** A peer link problem, as the agent that asked hears it. */
 const fromLinkError = (error: PeerLinkError) =>
-  new OrchestratorMcpFailure({
-    code:
-      error.reason === "unknown_link"
-        ? "invalid_request"
-        : error.reason === "expired" || error.reason === "incompatible"
-          ? "capability_denied"
-          : "orchestration_error",
-    message: error.message,
-  });
+  error.reason === "unreachable"
+    ? transportFailure.unreachable(error.message)
+    : new OrchestratorMcpFailure({
+        code:
+          error.reason === "unknown_link"
+            ? "invalid_request"
+            : error.reason === "expired" || error.reason === "incompatible"
+              ? "capability_denied"
+              : "orchestration_error",
+        message: error.message,
+      });
 
 /** Not final, so a task already running there resumes once the beta is on there again. */
 const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message:
     "The linked environment has Linked environments turned off. Turn it on in its Settings → Labs.",
-});
-
-const stoppedAnswering = new OrchestratorMcpFailure({
-  code: "orchestration_error",
-  message: "The linked environment stopped answering.",
 });
 
 /** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
@@ -167,6 +203,9 @@ const make = Effect.gen(function* () {
       );
       const sessionId = initialized.headers["mcp-session-id"];
       if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
+      if (initialized.status >= 500) {
+        return yield* transportFailure.gateway(initialized.status, NOTHING_SENT);
+      }
       if (initialized.status !== 200 || sessionId === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
@@ -186,7 +225,14 @@ const make = Effect.gen(function* () {
       return sessionId;
     },
     // Only the handshake is bounded: a forwarded tool call may wait for minutes.
-    (effect, { url }) => Effect.timeout(effect, PeerLinks.probeTimeout(url)),
+    (effect, { url }) =>
+      effect.pipe(
+        Effect.timeout(PeerLinks.probeTimeout(url)),
+        Effect.catchTags({
+          HttpClientError: () => Effect.fail(transportFailure.sessionNotStarted),
+          TimeoutError: () => Effect.fail(transportFailure.sessionNotStarted),
+        }),
+      ),
   );
 
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
@@ -247,6 +293,9 @@ const make = Effect.gen(function* () {
         });
       }
       if (response.status === 403) return yield* linkedEnvironmentsOffThere;
+      if (response.status >= 500) {
+        return yield* transportFailure.gateway(response.status, OUTCOME_UNKNOWN);
+      }
       if (response.status !== 200) {
         return yield* new OrchestratorMcpFailure({
           code: "orchestration_error",
@@ -310,19 +359,18 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           // Listing checks again whether the peer answers, so a stored
           // "did not answer" would only outlast the peer waking up.
+          lostTransports.has(error) ||
           error._tag === "HttpClientError" ||
-          error._tag === "TimeoutError" ||
           (error._tag === "PeerLinkError" && error.reason === "unreachable")
             ? Effect.void
             : links.recordOutcome(input.environmentId, { error: error.message }),
         ),
         // A refusal is still an answer: the link works, so only this call fails.
         Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
-        // The agent hears a lost transport plainly.
         Effect.catchTags({
           PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
-          HttpClientError: () => Effect.fail(stoppedAnswering),
-          TimeoutError: () => Effect.fail(stoppedAnswering),
+          // Past the handshake, so the tool request left before the transport dropped.
+          HttpClientError: () => Effect.fail(transportFailure.replyLost),
         }),
         Effect.flatMap(Effect.fromResult),
       ),
