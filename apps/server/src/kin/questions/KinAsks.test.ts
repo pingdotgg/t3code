@@ -831,6 +831,39 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+const taskTurn = Effect.fn("test.taskTurn")(function* (id: string) {
+  const { chat, sql, direct, records } = yield* seed();
+  const lead = yield* askTurn(id, direct.chatId, rhea);
+  const { row: task } = yield* records.create(orgId, writer, {
+    title: id,
+    originKey: id,
+    owner: { _tag: "agent", agentId: KinAgentId.make(agentId) },
+  });
+  yield* sql`INSERT INTO kin_events (event_id, org_id, agent_id, tag, priority, json,
+      received_at, queued_at, state, wakeup_id)
+    VALUES (${id + "-changed"}, ${orgId}, ${agentId}, 'record.changed', 'P2',
+      ${JSON.stringify({ recordId: task.recordId, reason: "updated" })},
+      ${started}, ${started}, 'claimed', ${lead.wakeupId})`;
+  const call = (input: Parameters<typeof askQuestion>[2]) =>
+    inAskTurn(lead, "kin_ask", input, (turn, chatId) => askQuestion(turn, chatId, input));
+  return { chat, sql, lead, task, call };
+});
+
+it.effect("a confined task turn can still ask its own person", () =>
+  Effect.gen(function* () {
+    const answers = [{ label: "Yes" }, { label: "No" }];
+    const { lead, task, call } = yield* taskTurn("probe-a");
+    yield* call({ to: "Meera", question: "Is the van ready?", answers, about: [task.key] });
+    yield* markOutside(lead, "connection:mail");
+    const result = yield* call({ question: "Can we load today?", answers }).pipe(Effect.result);
+    assert.strictEqual(
+      result._tag,
+      "Success",
+      result._tag === "Failure" ? result.failure.message : "",
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("dismissing is an answer, without reasking about the same thing immediately", () =>
   Effect.gen(function* () {
     const { open, asks, chat, events } = yield* seed();
