@@ -89,6 +89,7 @@ function mergeAccountAndTeamRecords(
       record.totals,
       record.reportedCostUsd,
     );
+  // Unfiltered account history repeats team events; without a conversation ID a match is too weak to drop.
   const remainingTeamCopies = new Map<string, number>();
   for (const record of teamRecords) {
     if (record.sessionId === "") continue;
