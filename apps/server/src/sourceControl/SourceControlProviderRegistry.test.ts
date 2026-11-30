@@ -337,6 +337,7 @@ const notFound = (command: string, cwd: string) =>
 const resolveUnknown = (
   registry: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"],
   repository: string,
+  transport: "ssh" | "https" = "ssh",
 ) =>
   registry.resolveHandle({
     cwd: `/${repository}`,
@@ -347,7 +348,10 @@ const resolveUnknown = (
         baseUrl: "https://git.example.internal",
       },
       remoteName: "origin",
-      remoteUrl: `git@Git.Example.Internal:team/${repository}.git`,
+      remoteUrl:
+        transport === "ssh"
+          ? `git@Git.Example.Internal:team/${repository}.git`
+          : `https://Git.Example.Internal/team/${repository}.git`,
     },
   });
 
@@ -393,12 +397,21 @@ it.effect("asks once for every checkout of a server no integration claims", () =
       "gitlab-cli auth status --hostname git.example.internal",
     ]);
 
-    yield* TestClock.adjust("59 minutes");
+    // An SSH host names no forge, so a sign-in may claim it at any time.
+    yield* TestClock.adjust("59 seconds");
     yield* resolveUnknown(registry, "a");
     assert.deepStrictEqual(asked, once);
-
-    yield* TestClock.adjust("1 minute");
+    yield* TestClock.adjust("1 second");
     yield* resolveUnknown(registry, "a");
+    assert.deepStrictEqual(asked, [...once, ...once]);
+
+    asked.length = 0;
+    yield* resolveUnknown(registry, "a", "https");
+    yield* TestClock.adjust("59 minutes");
+    yield* resolveUnknown(registry, "b", "https");
+    assert.deepStrictEqual(asked, once);
+    yield* TestClock.adjust("1 minute");
+    yield* resolveUnknown(registry, "a", "https");
     assert.deepStrictEqual(asked, [...once, ...once]);
   }),
 );
