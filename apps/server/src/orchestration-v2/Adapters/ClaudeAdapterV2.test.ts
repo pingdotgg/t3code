@@ -4075,6 +4075,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly settings?: ClaudeSettings;
     readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
     readonly freshQueueOnReopen?: boolean;
+    readonly beforeSdkFrame?: (message: SDKMessage) => Effect.Effect<void>;
     readonly forkSession?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["forkSession"];
     readonly allocateSessionId?: Effect.Effect<string>;
     readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
@@ -4168,7 +4169,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   : sdkMessages;
               const messages = Stream.fromQueue(processMessages).pipe(
                 Stream.flatMap((message) =>
-                  Stream.make(message).pipe(
+                  Stream.fromEffect(
+                    (options?.beforeSdkFrame?.(message) ?? Effect.void).pipe(Effect.as(message)),
+                  ).pipe(
                     Stream.concat(
                       Stream.fromEffect(
                         Effect.suspend(() => {
@@ -23595,6 +23598,148 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([false, true])(
+    "keeps a replacement Claude query's forked-skill completion when an old frame drains",
+    (oldForkHeld) =>
+      Effect.gen(function* () {
+        const closeRequested = yield* Deferred.make<void>();
+        const oldFrameReceived = yield* Deferred.make<void>();
+        const releaseOldFrame = yield* Deferred.make<void>();
+        const oldResult = makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000c02",
+          result: "",
+          numTurns: 0,
+          origin: { kind: "task-notification" },
+          terminalReason: null,
+        });
+        const harness = yield* makeWakeHarnessWithOptions({
+          freshQueueOnReopen: true,
+          close: () => Deferred.succeed(closeRequested, undefined).pipe(Effect.asVoid),
+          beforeSdkFrame: (message) =>
+            message === oldResult
+              ? Deferred.succeed(oldFrameReceived, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseOldFrame)),
+                )
+              : Effect.void,
+        });
+        const now = yield* DateTime.now;
+        const base = {
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attachments: [],
+        };
+        const taskId = "task-forked-replacement";
+        const [forkStart, forkEnd] = [
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: taskId,
+            description: "/fork-probe",
+            prompt: "go",
+            subagent_type: "general-purpose",
+            task_type: "local_agent",
+            uuid: "00000000-0000-4000-8000-000000000c03",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_notification",
+            task_id: taskId,
+            status: "completed",
+            summary: "/fork-probe",
+            output_file: "",
+            uuid: "00000000-0000-4000-8000-000000000c04",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        ];
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            ...base,
+            attemptId: RunAttemptId.make("attempt-before-forked-skill-replacement"),
+            text: "Have a background agent review the latest commit.",
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeSubagentTaskStartedFrame({
+            taskId: "background-review",
+            toolUseId: "toolu-background-review",
+            uuid: "00000000-0000-4000-8000-000000000c00",
+          }),
+        );
+        if (oldForkHeld)
+          yield* harness.offerAndWait(claudeSdkFrame({ ...forkStart, task_id: "old-fork" }));
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000c01",
+            result: "The reviewer is working in the background.",
+          }),
+        );
+        const firstTurn = yield* Queue.take(harness.terminalReceipts);
+        if (oldForkHeld)
+          yield* harness.offerAndWait(claudeSdkFrame({ ...forkEnd, task_id: "old-fork" }));
+        const oldFrame = yield* harness.offerAndWait(oldResult).pipe(Effect.forkScoped);
+        yield* Deferred.await(oldFrameReceived);
+        const stop = yield* harness.runtime
+          .interruptTurn({
+            providerThread: harness.providerThread,
+            providerTurnId: firstTurn.providerTurnId,
+            requestRuntimeRestart: true,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(closeRequested);
+        yield* TestClock.adjust("10 seconds");
+        yield* Fiber.join(stop);
+
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            ...base,
+            attemptId: RunAttemptId.make("attempt-forked-skill-on-replacement"),
+            providerTurnOrdinal: 2,
+            text: "/fork-probe go",
+          }),
+        );
+        yield* harness.offerAndWait(forkStart);
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.nativeTaskRef?.nativeId === taskId &&
+              event.subagent.status === "running",
+          ),
+        );
+        yield* harness.offerAndWait(forkEnd);
+        yield* Deferred.succeed(releaseOldFrame, undefined);
+        yield* Fiber.join(oldFrame);
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000c05",
+            result: "The fork finished.",
+          }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+        const latest = harness.events.findLast(
+          (event) =>
+            event.type === "subagent.updated" && event.subagent.nativeTaskRef?.nativeId === taskId,
+        );
+        assert.equal(latest?.type === "subagent.updated" && latest.subagent.status, "completed");
+        const updates = harness.events.filter((event) => event.type === "subagent.updated");
+        const oldStatuses = updates.flatMap(({ subagent }) =>
+          subagent.nativeTaskRef?.nativeId === "old-fork" ? [subagent.status] : [],
+        );
+        if (oldForkHeld) assert.deepEqual([...new Set(oldStatuses)], ["running", "completed"]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("shows a forked skill's work from its transcript while it runs, once", () =>
