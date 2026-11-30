@@ -338,6 +338,8 @@ export function KinFilter(props: {
   readonly onClear: () => void;
   /** A grouping other than the default, as its own chip that puts the default back. */
   readonly grouped?: { readonly label: string; readonly onClear: () => void } | null;
+  /** Under the choices: how many it shows, and Reset. */
+  readonly footer?: React.ReactNode;
 }) {
   const groups = props.groups.filter((group) => group.options.length > 1);
   if (groups.length === 0) return null;
@@ -392,6 +394,12 @@ export function KinFilter(props: {
               )}
             </MenuGroup>
           ))}
+          {props.footer == null ? null : (
+            <>
+              <MenuSeparator />
+              {props.footer}
+            </>
+          )}
         </MenuPopup>
       </Menu>
       {props.grouped == null ? null : (

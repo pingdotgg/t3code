@@ -641,7 +641,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A member sees what they hold, made, gave or kept to themselves, their projects' tasks and what is shared with the whole team. Every role reads the same groups: Waiting on you (due within the week, late, or asking them), No date, Waiting on others, Coming up, then the rest; a row leads with who has it, agents by name, except on the reader's own Tasks for their own, and leaves out what its heading or every row already says. On the web the open task's row leaves its question to the task beside it.",
+    "note": "A member sees what they hold, made, gave or kept to themselves, their projects' tasks and what is shared with the whole team. Mine | Team sits at the top: Mine reads Waiting on you (due within the week, late, or asking them), No date, Waiting on others and Coming up; Team is everyone's they see, by person or another grouping. One Filter holds Open or Done, Only show, whose tasks, client and project, with \"Showing N of M\" and Reset, and the applied filter reads as one chip such as \"Late · 3 of 12\"; a row leads with who has it, agents by name, except on the reader's own Tasks for their own, and leaves out what its heading or every row already says. On the web the open task's row leaves its question to the task beside it.",
     "form": false
   },
   {
