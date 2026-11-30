@@ -59,6 +59,70 @@ it("places every legacy wake-up block exactly once, splitting the server's tagge
   assert.deepEqual(failures, []);
 });
 
+it("sends each real carry seed as one session request that carries its earlier turn", () => {
+  const ids = ["kin-carry-follow-up-question", "kin-carry-nothing-changed-no-reread"];
+  const seeds = readCases("kin-carry.ndjson").filter(({ id }) => ids.includes(id));
+  assert.lengthOf(seeds, 2);
+  const requests = NodeChildProcess.execFileSync(
+    process.execPath,
+    [
+      "mcp-tool-use/run.ts",
+      "--dry-run",
+      "--no-step-limit",
+      "--kin-layout",
+      "session",
+      "--cases",
+      "mcp-tool-use/cases/kin-carry.ndjson",
+      "--case",
+      ids.join(","),
+    ],
+    { cwd: new URL("..", import.meta.url), maxBuffer: 8 * 1024 * 1024 },
+  )
+    .toString()
+    .trimEnd()
+    .split("\n")
+    .map((line) => {
+      type Block = { type: string; text?: string; name?: string; input?: unknown };
+      const { messages } = JSON.parse(line) as {
+        messages: ReadonlyArray<{ role: string; content: string | ReadonlyArray<Block> }>;
+      };
+      return messages.flatMap(({ role, content }) =>
+        (typeof content === "string" ? [{ type: "text", text: content }] : content).map(
+          (block): Block & { role: string } => ({ role, ...block }),
+        ),
+      );
+    });
+  assert.lengthOf(requests, seeds.length);
+  for (const seed of seeds) {
+    const events = seed.prompt.slice(seed.prompt.indexOf("# Events"));
+    const mine = requests.filter((blocks) => blocks.some(({ text }) => text === events));
+    assert.lengthOf(mine, 1, seed.id);
+    const blocks = mine[0]!;
+    const earlier = seed.setup.carry?.earlier ?? [];
+    assert.isNotEmpty(earlier, seed.id);
+    assert.deepEqual(
+      blocks.filter(({ type }) => type === "tool_use").map(({ name, input }) => ({ name, input })),
+      earlier.flatMap(({ toolCalls = [] }) =>
+        toolCalls.map(({ tool, input }) => ({ name: `mcp__t3-code__${tool}`, input })),
+      ),
+      `${seed.id}: earlier tool calls`,
+    );
+    for (const turn of earlier) {
+      assert.isTrue(
+        blocks.some(({ role, text }) => role === "user" && text === turn.prompt),
+        `${seed.id}: earlier wake`,
+      );
+      assert.isTrue(
+        blocks.some(({ role, text }) => role === "assistant" && text === turn.reply),
+        `${seed.id}: earlier reply`,
+      );
+    }
+    const current = blocks.findIndex(({ text }) => text === events);
+    const previousReply = blocks.findLastIndex(({ role }) => role === "assistant");
+    assert.isAbove(current, previousReply, `${seed.id}: the current wake comes last`);
+  }
+});
+
 it("keeps the Codex app-server dry request identical under both placement flags", () => {
   const requests = (placement: "first_block" | "system") =>
     NodeChildProcess.execFileSync(
