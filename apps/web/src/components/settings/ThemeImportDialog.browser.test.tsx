@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import {
   __resetClientSettingsPersistenceForTests,
   updateClientSettings,
@@ -323,6 +323,72 @@ it("keeps pasted theme JSON when a pending single-file read finishes", async () 
   await expect.element(editor).toHaveValue(pasted);
   expect(submitWasEnabled).toBe(true);
 });
+
+it.each(["paste", "select a newer file"])(
+  "ignores an earlier desktop picker reply after users %s",
+  async (action) => {
+    const pending =
+      Promise.withResolvers<
+        Awaited<ReturnType<NonNullable<Window["desktopBridge"]>["pickThemeFiles"]>>
+      >();
+    using _bridge = stubGlobal("desktopBridge", { pickThemeFiles: () => pending.promise });
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    await page.getByRole("button", { name: "Choose files" }).click();
+    const editor = page.getByRole("textbox", { name: "Theme JSON" });
+    const json = JSON.stringify(theme("Nyx"));
+    if (action === "paste") {
+      await userEvent.fill(editor, json);
+    } else {
+      const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+      await userEvent.upload(input, themeFile("Nyx"));
+      await expect.element(editor).toHaveValue(json);
+    }
+    await act(async () => {
+      const text = JSON.stringify(theme("Unrelated Draft"));
+      pending.resolve([{ name: "Unrelated Draft.json", size: text.length, text }]);
+      await pending.promise;
+    });
+
+    await expect.element(editor).toHaveValue(json);
+    await expect
+      .element(page.getByRole("button", { name: "Add theme", exact: true }))
+      .toBeEnabled();
+  },
+);
+
+it.each(["cancellation", "failure"])(
+  "allows choosing files again after desktop picker %s",
+  async (outcome) => {
+    const pending = Promise.withResolvers<null>();
+    using _bridge = stubGlobal("desktopBridge", { pickThemeFiles: () => pending.promise });
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const chooseFiles = page.getByRole("button", { name: "Choose files" });
+    await chooseFiles.click();
+    const wasReading = page.getByRole("button", { name: "Reading…" }).query() !== null;
+    await act(async () => {
+      if (outcome === "failure") pending.reject(new Error("Could not choose file"));
+      else pending.resolve(null);
+      await pending.promise.catch(() => {});
+    });
+
+    await expect.element(chooseFiles).toBeEnabled();
+    expect(wasReading).toBe(true);
+  },
+);
 
 it("keeps a numbered copy when the theme name expands in its ID", async () => {
   using _themes = isolateThemes();
