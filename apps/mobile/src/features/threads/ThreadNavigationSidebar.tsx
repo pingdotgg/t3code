@@ -40,6 +40,8 @@ import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
+import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
 import {
   useLaunchingThreads,
   usePendingNewTasks,
@@ -279,6 +281,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
+  const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const {
     providersByEnvironmentId,
     machineByEnvironmentId,
@@ -406,6 +409,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     autoSettleOptOutEnvironmentIds,
     titleRegenerationEnvironmentIds,
     snoozePresetsByEnvironmentId,
+    rowPermissionsByEnvironmentId,
     threadSearchMatchByKey,
     activeOrderManual,
   };
@@ -462,6 +466,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           ? threadSearchMatchByKey.get(searchMatchKey)
           : undefined;
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
+        const rowPermissions =
+          rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
           <ThreadListV2Row
             onNewThreadOnBranch={props.onNewThreadOnBranch}
@@ -495,6 +501,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onRenameThread={renameThread}
             onRegenerateThreadTitle={regenerateThreadTitle}
             titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
+            canOperateThread={rowPermissions.canOperateThread}
+            triageOnly={rowPermissions.triageOnly}
+            canShareWithGuest={rowPermissions.canShareWithGuest}
             settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
             onSettleThread={settleThread}
             snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
