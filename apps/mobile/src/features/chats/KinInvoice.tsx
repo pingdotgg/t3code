@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   KIN_CREDIT_NOTES_LIST,
+  KIN_INVOICE_PAGE,
   KIN_INVOICES,
   KIN_RECEIPTS,
   kinReceiptModeLabel,
@@ -13,6 +14,7 @@ import {
   kinDocFileLine,
   kinInvoiceActions,
   kinInvoiceMissingClient,
+  kinInvoicePaymentsFold,
   kinReceiptView,
   kinTemplatesFor,
   type KinAdvanceDraft,
@@ -172,46 +174,33 @@ export function KinInvoiceActions(
     });
   };
   const offersCreditNote = can.creditNote && props.onCreditNote !== undefined;
-  if (!can.make && !can.issue && !can.void && !can.unvoid && !offersCreditNote) return null;
+  // Issue is this page's one filled button on a draft; the rest wait under More, Void last.
+  const more = [
+    ...(can.make ? [{ id: MORE.pdf, title: KIN_INVOICES.makePdf, image: "doc.text" }] : []),
+    ...(offersCreditNote ? [{ id: MORE.creditNote, title: KIN_INVOICES.creditNoteButton }] : []),
+    ...(can.void
+      ? [
+          {
+            id: MORE.void,
+            title: KIN_INVOICES.voidAction,
+            image: "nosign",
+            attributes: { destructive: true },
+          },
+        ]
+      : []),
+  ];
+  if (!can.issue && !can.unvoid && more.length === 0) return null;
   return (
     <View className="gap-2">
-      {can.make ? (
-        <Button
-          tone="secondary"
-          fullWidth
-          icon="doc.text"
-          label={KIN_INVOICES.makePdf}
-          disabled={busy}
-          onPress={() =>
-            props.onMake({
-              list: INVOICES,
-              currency: props.currency ?? KIN_DEFAULT_HOME_CURRENCY,
-              party: props.party,
-            })
-          }
-        />
-      ) : null}
       {can.issue ? (
         <Button
-          tone="secondary"
+          tone="primary"
           fullWidth
           icon="checkmark.circle"
-          label={KIN_INVOICES.issue}
+          label={KIN_INVOICE_PAGE.issue}
           loading={actions.busy || reading}
           disabled={busy}
           onPress={() => void askIssue()}
-        />
-      ) : null}
-      {offersCreditNote ? (
-        <Button
-          tone="secondary"
-          fullWidth
-          label={KIN_INVOICES.creditNoteButton}
-          disabled={busy}
-          onPress={() => {
-            actions.dismiss();
-            props.onCreditNote?.();
-          }}
         />
       ) : null}
       {can.unvoid ? (
@@ -224,26 +213,50 @@ export function KinInvoiceActions(
           onPress={() => void actions.unvoid(itemKey)}
         />
       ) : null}
-      {can.void ? (
-        <Button
-          tone="text"
-          fullWidth
-          label={KIN_INVOICES.voidAction}
-          disabled={busy}
-          onPress={() =>
-            Dialog.confirm({
-              title: KIN_INVOICES.voidTitle,
-              message: KIN_INVOICES.voidDetail,
-              confirmText: KIN_INVOICES.voidAction,
-              destructive: true,
-              onConfirm: () => void actions.void(itemKey),
-            })
-          }
-        />
-      ) : null}
+      {more.length === 0 ? null : (
+        <Menu
+          title={KIN_INVOICE_PAGE.more}
+          accessibilityRole="button"
+          accessibilityLabel={KIN_INVOICE_PAGE.more}
+          actions={more}
+          onPressAction={({ nativeEvent: { event } }) => {
+            if (busy) return;
+            if (event === MORE.pdf)
+              props.onMake({
+                list: INVOICES,
+                currency: props.currency ?? KIN_DEFAULT_HOME_CURRENCY,
+                party: props.party,
+              });
+            else if (event === MORE.creditNote) {
+              actions.dismiss();
+              props.onCreditNote?.();
+            } else if (event === MORE.void)
+              Dialog.confirm({
+                title: KIN_INVOICES.voidTitle,
+                message: KIN_INVOICES.voidDetail,
+                confirmText: KIN_INVOICES.voidAction,
+                destructive: true,
+                onConfirm: () => void actions.void(itemKey),
+              });
+          }}
+        >
+          <View pointerEvents="none">
+            <Button
+              tone="secondary"
+              fullWidth
+              icon="ellipsis"
+              label={KIN_INVOICE_PAGE.more}
+              disabled={busy}
+              onPress={() => {}}
+            />
+          </View>
+        </Menu>
+      )}
     </View>
   );
 }
+
+const MORE = { pdf: "pdf", creditNote: "credit-note", void: "void" } as const;
 
 /** Balance due and what came in; a void invoice says so instead of owing. */
 /** Where the invoice was sent from Kin, newest first. */
@@ -372,6 +385,8 @@ export function KinInvoicePayments(
   const canUnapply = useAtomValue(kinClient.unapplyCredit.permissionAtom(environmentId));
   const canUndoSplit = useAtomValue(kinClient.undoCreditPayment.permissionAtom(environmentId));
   const busy = props.busy || actions.busy;
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  const fold = kinInvoicePaymentsFold(invoice.payments, earlierOpen);
   return (
     <ListSection title={KIN_INVOICES.payments}>
       {invoice.payments.length === 0 ? (
@@ -379,7 +394,7 @@ export function KinInvoicePayments(
           {KIN_INVOICES.noPayments}
         </Text>
       ) : (
-        invoice.payments.map((payment) => {
+        fold.shown.map((payment) => {
           const { receipt, creditNote, splitCredit, appliedCredit } = payment;
           const number = receipt === null || receipt._tag === "none" ? null : receipt.number;
           const detail = [
@@ -488,6 +503,12 @@ export function KinInvoicePayments(
             </View>
           );
         })
+      )}
+      {fold.earlier === null && fold.hide === null ? null : (
+        <ListActionRow
+          label={fold.earlier ?? fold.hide ?? ""}
+          onPress={() => setEarlierOpen(!earlierOpen)}
+        />
       )}
     </ListSection>
   );

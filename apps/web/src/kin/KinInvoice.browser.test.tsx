@@ -128,7 +128,7 @@ describe("issuing an invoice", () => {
     setup(null);
     await using _screen = await render(screen());
 
-    await userEvent.click(page.getByRole("button", { name: "Issue" }));
+    await userEvent.click(page.getByRole("button", { name: "Issue invoice" }));
     const ask = page.getByRole("alertdialog");
     await expect.element(ask.getByText(/It will be AM-0042\./)).toBeVisible();
     await expect.element(ask.getByText("Total €1,250 to Lumen Grove.")).toBeVisible();
@@ -145,9 +145,9 @@ describe("issuing an invoice", () => {
     setup("Only the owner can issue invoices here.");
     await using _screen = await render(screen());
 
-    await userEvent.click(page.getByRole("button", { name: "Issue" }));
+    await userEvent.click(page.getByRole("button", { name: "Issue invoice" }));
     await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Issue" }));
     await expect.element(page.getByText("Only the owner can issue invoices here.")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Issue" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Issue invoice" })).toBeEnabled();
   });
 });

@@ -894,7 +894,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "A draft invoice takes no payment until it is issued, and says so.",
+    "note": "Record payment is an invoice's one main button and the only way to mark it paid; it starts at what is still owed. A draft invoice takes no payment until it is issued, and says what Issue does.",
     "form": true
   },
   {
@@ -904,12 +904,14 @@ export const KIN_PLACES = [
       "money",
       "?list",
       "?task",
+      "menu:More",
       "button:Make its PDF"
     ],
     "phone": [
       "tab:money",
       "KinList",
       "KinWorkItem",
+      "menu:More",
       "button:Make its PDF"
     ],
     "roles": {

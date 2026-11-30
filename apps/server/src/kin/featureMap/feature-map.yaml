@@ -650,7 +650,9 @@ features:
     phone: [tab:money, KinList, KinWorkItem, KinPayment]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
-    note: A draft invoice takes no payment until it is issued, and says so.
+    note: >-
+      Record payment is an invoice's one main button and the only way to mark it paid; it starts at
+      what is still owed. A draft invoice takes no payment until it is issued, and says what Issue does.
     tools: [payment_record]
     proof:
       - apps/server/src/kin/work/money.test.ts
@@ -660,8 +662,8 @@ features:
     name: Make an invoice, quote or receipt PDF
     tab: money
     # A step of the entry's sheet: the sheet turns into the form, with Back to the entry.
-    web: [money, "?list", "?task", button:Make its PDF]
-    phone: [tab:money, KinList, KinWorkItem, button:Make its PDF]
+    web: [money, "?list", "?task", menu:More, button:Make its PDF]
+    phone: [tab:money, KinList, KinWorkItem, menu:More, button:Make its PDF]
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     depth_reason: >-
