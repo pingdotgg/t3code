@@ -753,7 +753,7 @@ export function presentRunStop(
     | Extract<ThreadStructure["turnItems"][number], { type: "run_interrupt_request" }>
     | undefined;
   for (const item of projection.turnItems) {
-    if (item.runId !== run.id) continue;
+    if (item.runId !== run.id || item.status === "cancelled") continue;
     if (item.type === "run_interrupt_result") return null;
     if (item.type === "run_interrupt_request") request = item;
   }
