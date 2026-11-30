@@ -367,20 +367,17 @@ export function WorkflowRunFeed({
   );
   const resultLines = workflowResultLines(run.result);
   const pausedApart = run.status === "paused" && pausedAt === null;
-  const keys = new Set([
-    ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
-    ...beats.map((beat) => `step:${beat.name}`),
-    ...loose.map((question) => `question:${question.name}`),
-    ...(pausedApart ? ["pause"] : []),
-    ...(ended ? ["end"] : []),
-  ]);
   // A run that finished opens on what it came to: its result when that says more than the last
   // answer, else the last agent's reply. The header already says it is done.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
   const resultSaysMore =
     resultLines.length > 0 &&
-    !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
+    !(
+      resultLines.length === 1 &&
+      resultLines[0]?.label === null &&
+      resultLines[0].value === answered?.choice
+    );
   const latest = (found: ReadonlyArray<WorkflowBeat>) =>
     found.reduce<WorkflowBeat | undefined>(
       (best, beat) => (best === undefined || beat.endMs >= best.endMs ? beat : best),
@@ -393,6 +390,14 @@ export function WorkflowRunFeed({
     run.status !== "completed" || resultSaysMore || lastAgent === undefined
       ? "end"
       : `step:${lastAgent.name}`;
+  const showEnd = ended && finishedFocus === "end";
+  const keys = new Set([
+    ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
+    ...beats.map((beat) => `step:${beat.name}`),
+    ...loose.map((question) => `question:${question.name}`),
+    ...(pausedApart ? ["pause"] : []),
+    ...(showEnd ? ["end"] : []),
+  ]);
   const focus =
     picked !== null && keys.has(picked)
       ? picked
@@ -579,7 +584,7 @@ export function WorkflowRunFeed({
               onPick={pick}
               loose={loose}
               paused={pausedApart}
-              end={ended && (run.status !== "completed" || resultSaysMore) ? endWord : null}
+              end={showEnd ? endWord : null}
               question={questionOf}
               onOpenThread={onOpenThread}
               openedAtMs={openedAtMs}
@@ -1004,7 +1009,7 @@ function WorkflowTimeline({
       const itemKey = row.steps[0]?.name ?? key;
       const names = row.steps.map((step) => step.name);
       items.push({
-        key: itemKey,
+        key: `step:${itemKey}`,
         body: (
           <TimelineRow
             tone="done"
@@ -1046,7 +1051,7 @@ function WorkflowTimeline({
       const endMs = Math.max(...row.beats.map((beat) => beat.endMs));
       const first = row.beats[0];
       items.push({
-        key: first?.name ?? "together",
+        key: `step:${first?.name ?? "together"}`,
         branch: true,
         body: (
           <>
@@ -1115,7 +1120,7 @@ function WorkflowTimeline({
     }
     const asked = question(row);
     items.push({
-      key: row.name,
+      key: `step:${row.name}`,
       body: (
         <>
           {beatRow(row)}
@@ -1127,7 +1132,7 @@ function WorkflowTimeline({
   for (const asked of loose) {
     // Keyed like its step's row, which replaces it once the step arrives, so it does not arrive twice.
     items.push({
-      key: asked.name,
+      key: `step:${asked.name}`,
       body: (
         <>
           <TimelineRow
