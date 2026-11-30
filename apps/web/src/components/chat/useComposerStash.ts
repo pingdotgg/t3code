@@ -167,8 +167,9 @@ export function useComposerStash(input: {
   const [stashPulseKey, setStashPulseKey] = useState(0);
   const stashInFlightRef = useRef<Set<string>>(new Set());
 
-  const stashEntries = usePromptStashStore((state) => state.entries);
-  const stashQueue = stashEntries.filter((entry) => !entry.queuedMove?.pending);
+  const stashQueue = usePromptStashStore((state) => state.entries).filter(
+    (entry) => !entry.queuedMove?.pending,
+  );
   const stashEntryToQueue = usePromptStashStore((state) => state.stashEntry);
   const takeStashEntry = usePromptStashStore((state) => state.takeEntry);
   const finalizeStashEntryImages = usePromptStashStore((state) => state.finalizeEntryImages);
