@@ -232,7 +232,9 @@ export function useQueuedRunEdit(input: {
   } = input;
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
-  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -409,11 +411,22 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  const removeEditedRun = useStableCallback(() => {
+  const removeEditedRun = useStableCallback(async () => {
     if (editing === null) return;
     const { threadId, runId } = editing;
     cancelEdit();
-    void cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Could not cancel the original queued message")),
+        description: m(
+          msg(
+            "Your edit is in the stash. The original message may still be sent or may have already started.",
+          ),
+        ),
+      });
+    }
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(

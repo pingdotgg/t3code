@@ -5053,6 +5053,8 @@
   "c8ad5e67b4bde195": "Für diesen Pull Request ist kein aktives Projekt verfügbar.",
   "db734b855a585745": "Der Entwurf hat sich während der Vorbereitung dieser Nachricht geändert. Prüfe ihn und speichere erneut.",
   "00a7e3f78b320685": "Die bearbeitete Nachricht in der Warteschlange konnte nicht gespeichert werden.",
+  "5d36972aadebb593": "Die ursprüngliche Nachricht in der Warteschlange konnte nicht abgebrochen werden",
+  "168a1ef0be007522": "Deine bearbeitete Nachricht liegt in der Ablage. Die ursprüngliche Nachricht wird möglicherweise noch gesendet oder wurde bereits gesendet.",
   "a9fe7c9b17592a69": "Die Nachricht ist nicht mehr in der Warteschlange",
   "8dc508a3fcddf027": "Deine nicht gespeicherte Änderung wurde im Eingabefeld behalten.",
   "3e1a5abfc061f263": "Deine nicht gespeicherte Änderung wurde verworfen.",

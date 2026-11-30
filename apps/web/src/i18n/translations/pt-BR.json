@@ -5050,6 +5050,8 @@
   "c8ad5e67b4bde195": "Nenhum projeto ativo disponível para este pull request.",
   "db734b855a585745": "O rascunho mudou enquanto esta mensagem era preparada. Revise e salve novamente.",
   "00a7e3f78b320685": "Não foi possível salvar a mensagem editada na fila.",
+  "5d36972aadebb593": "Não foi possível cancelar a mensagem original na fila",
+  "168a1ef0be007522": "Sua edição está guardada. A mensagem original ainda pode ser enviada ou já ter sido enviada.",
   "a9fe7c9b17592a69": "A mensagem não está mais na fila",
   "8dc508a3fcddf027": "Sua edição não salva foi mantida no editor de mensagens.",
   "3e1a5abfc061f263": "Sua edição não salva foi descartada.",

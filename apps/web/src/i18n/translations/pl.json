@@ -5015,6 +5015,8 @@
   "c8ad5e67b4bde195": "Brak aktywnego projektu dla tego pull requestu.",
   "db734b855a585745": "Wersja robocza zmieniła się podczas przygotowywania tej wiadomości. Przejrzyj ją i zapisz ponownie.",
   "00a7e3f78b320685": "Nie udało się zapisać zredagowanej wiadomości w kolejce.",
+  "5d36972aadebb593": "Nie udało się anulować oryginalnej wiadomości w kolejce",
+  "168a1ef0be007522": "Zmieniona wiadomość jest w schowku. Oryginalna wiadomość może jeszcze zostać wysłana albo już została wysłana.",
   "a9fe7c9b17592a69": "Wiadomość w kolejce nie jest już w kolejce",
   "8dc508a3fcddf027": "Twoja niezapisana edycja została zachowana w kompozytorze.",
   "3e1a5abfc061f263": "Twoja niezapisana edycja została odrzucona.",

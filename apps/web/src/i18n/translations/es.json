@@ -5050,6 +5050,8 @@
   "c8ad5e67b4bde195": "No hay ningún proyecto activo disponible para esta pull request.",
   "db734b855a585745": "El borrador cambió mientras se preparaba este mensaje. Revísalo y vuelve a guardarlo.",
   "00a7e3f78b320685": "No se pudo guardar el mensaje en cola editado.",
+  "5d36972aadebb593": "No se pudo cancelar el mensaje original en cola",
+  "168a1ef0be007522": "Tu edición está guardada. Es posible que el mensaje original aún se envíe o que ya se haya enviado.",
   "a9fe7c9b17592a69": "El mensaje ya no está en cola",
   "8dc508a3fcddf027": "Tu edición sin guardar se conservó en el cuadro de mensaje.",
   "3e1a5abfc061f263": "Tu edición sin guardar se descartó.",

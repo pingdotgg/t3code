@@ -5052,6 +5052,8 @@
   "c8ad5e67b4bde195": "No active project is available for this pull request.",
   "db734b855a585745": "Draft changed while preparing this message. Review it and save again.",
   "00a7e3f78b320685": "Could not save the edited queued message.",
+  "5d36972aadebb593": "Could not cancel the original queued message",
+  "168a1ef0be007522": "Your edit is in the stash. The original message may still be sent or may have already started.",
   "a9fe7c9b17592a69": "Queued message is no longer queued",
   "8dc508a3fcddf027": "Your unsaved edit was kept in the composer.",
   "3e1a5abfc061f263": "Your unsaved edit was discarded.",
