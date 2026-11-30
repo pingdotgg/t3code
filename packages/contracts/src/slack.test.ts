@@ -15,6 +15,7 @@ import {
   slackConversationKey,
   slackMessageKey,
   slackPreviewText,
+  slackUnlabelledMentionIds,
   slackUnseenCount,
   slackWebUrl,
 } from "./slack.ts";
@@ -113,6 +114,22 @@ describe("slackPreviewText", () => {
     ["an empty-label link", "<https://example.slack.com|>", "https://example.slack.com"],
   ])("falls back to the identifier or url for %s", (_name, markup, expected) => {
     expect(slackPreviewText(`ping ${markup} now`)).toBe(`ping ${expected} now`);
+  });
+
+  it("names unlabelled mentions from the supplied names and truncates after substituting", () => {
+    const names = new Map([["U0000000002", "Ada Park"]]);
+    expect(slackPreviewText("<@U0000000002|Ben> <@U0000000002> <@U0000000003>", names)).toBe(
+      "@Ben @Ada Park @U0000000003",
+    );
+    expect(slackPreviewText(`<@U0000000002>${"a".repeat(152)}`, names)).toBe(
+      `@Ada Park${"a".repeat(150)}…`,
+    );
+  });
+
+  it("lists each unlabelled mention once, in order", () => {
+    expect(
+      slackUnlabelledMentionIds("<@U0000000002> <@U0000000003|Ben> <@U0000000004|> <@U0000000002>"),
+    ).toEqual(["U0000000002", "U0000000004"]);
   });
 
   it("preserves escaped literal markup and decodes entities once", () => {

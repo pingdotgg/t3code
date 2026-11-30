@@ -73,6 +73,8 @@ describe("SlackToolResponses", () => {
           last_read: "9.000001",
           latest: { ts: "10.000001", user: "U0000000001", text: "Deploy complete" },
           unread_count_display: 1,
+          topic: { value: "" },
+          purpose: { value: "Release coordination" },
         },
       },
     ],
@@ -141,6 +143,19 @@ describe("SlackToolResponses", () => {
       { future_field: 1, channel: { id: "C0000000001", future_field: 2 } },
     ],
     [
+      "slack_get_channel_info",
+      { channel: { id: "C0000000001", topic: {}, purpose: {} } },
+      {
+        future_field: 1,
+        channel: {
+          id: "C0000000001",
+          topic: { creator: "U0000000001" },
+          purpose: { last_set: 10 },
+          future_field: 2,
+        },
+      },
+    ],
+    [
       "slack_list_channels",
       { channels: [{ id: "C0000000001" }] },
       { future_field: 1, channels: [{ id: "C0000000001", future_field: 2 }] },
@@ -195,6 +210,16 @@ describe("SlackToolResponses", () => {
       { results: { messages: [{ channel_id: "C0000000001" }] } },
     ],
     ["a channel without id", "slack_get_channel_info", { channel: { name: "deploys" } }],
+    [
+      "a channel with a non-string topic value",
+      "slack_get_channel_info",
+      { channel: { id: "C0000000001", topic: { value: 123 } } },
+    ],
+    [
+      "a channel with a non-object purpose",
+      "slack_get_channel_info",
+      { channel: { id: "C0000000001", purpose: "Release coordination" } },
+    ],
     ["a listed channel without id", "slack_list_channels", { channels: [{ name: "deploys" }] }],
     ["a member without id", "slack_get_users", { members: [{ name: "ada" }] }],
     [

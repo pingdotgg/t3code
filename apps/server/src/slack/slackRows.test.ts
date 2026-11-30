@@ -404,11 +404,24 @@ describe("Slack row fields", () => {
       ts: "10.000001",
       preview: "",
       reason: "mention",
-      unread: true,
+      unread: false,
       unreadCount: null,
       readable: false,
       permalink: "https://app.slack.com/client/TTEAM/CDEPLOYS/thread/CDEPLOYS-9.999999",
     });
+    const gone = { ...info, readable: false, unreadCountDisplay: 3 };
+    expect(
+      rowFromSearchMessage({ ...rowInput, info: gone, message, withUnreadCount: true }),
+    ).toMatchObject({ readable: false, unread: false, unreadCount: null });
+    expect(
+      rowFromHistoryMessage({
+        ...rowInput,
+        info: gone,
+        channelId,
+        message: { ts: "10.000001", text: "x" },
+        withUnreadCount: true,
+      }),
+    ).toMatchObject({ readable: false, unread: false, unreadCount: null });
   });
 
   it.each(["", "-1.000000", "10.1", "1000000000000.000000"])(

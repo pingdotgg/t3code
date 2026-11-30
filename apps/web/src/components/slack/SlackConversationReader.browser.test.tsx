@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
@@ -113,9 +115,14 @@ const row = (overrides: Partial<SlackRow> = {}): SlackRow => ({
   ...overrides,
 });
 
-const activity = (rows: ReadonlyArray<SlackRow> = []): Result<SlackActivityState> =>
+const userId = SlackUserId.make("U0000000002");
+
+const activity = (
+  rows: ReadonlyArray<SlackRow> = [],
+  status: SlackActivityState["status"] = { _tag: "connected", userId, teamId },
+): Result<SlackActivityState> =>
   AsyncResult.success({
-    status: { _tag: "connected", userId: SlackUserId.make("U0000000002"), teamId },
+    status,
     rows,
     listsVersion: { dms: 0, threads: 0, channels: 0 },
   });
@@ -188,6 +195,125 @@ it("shows skeleton rows while loading, then the messages oldest first", async ()
   await expect.element(screen.getByText("Message 3")).toBeVisible();
   expect(screen.container.querySelectorAll("[data-slot=skeleton]")).toHaveLength(0);
   expect(messageTexts(screen.container)).toEqual(["Message 1", "Message 2", "Message 3"]);
+});
+
+it.each([
+  [1, "panel"],
+  [0, "page"],
+] as const)(
+  "renders %i reconnecting banners in the %s placement, where the page list column owns the page one",
+  async (banners, placement) => {
+    const { registry } = setup();
+    state.activity = activity([], { _tag: "reconnecting", userId, teamId });
+    await using screen = await render(reader(registry, { placement }));
+    await expect.element(screen.getByText("Message 4")).toBeVisible();
+    expect(screen.getByText("Live updates paused. Reconnecting…").elements()).toHaveLength(banners);
+  },
+);
+
+const headerRow = (heading: Element) => heading.parentElement!.parentElement!.parentElement!;
+
+const channelTopic = "<b>Deploy status</b> " + "updates ".repeat(17) + "end";
+const topicSummary = { id: channelId, kind: "channel", name: "deploys", teamId } as const;
+
+it("shows the full channel topic as one muted, truncated plain-text line below the page title", async () => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ conversation: { ...topicSummary, topic: channelTopic } })),
+  );
+  const container = document.createElement("div");
+  container.className = "w-96";
+  await using screen = await render(reader(registry, { placement: "page" }), { container });
+  const heading = screen.getByRole("heading", { name: "#deploys" });
+  const topic = screen.getByText(channelTopic, { exact: true });
+  const topicElement = topic.element();
+  const titleLine = heading.element().parentElement!;
+  expect(titleLine.nextElementSibling).toBe(topicElement);
+  expect(topicElement.childElementCount).toBe(0);
+  const style = getComputedStyle(topicElement);
+  expect(style.fontSize).toBe("12px");
+  expect(style.color).toBe(getComputedStyle(titleLine.querySelector("span")!).color);
+  expect(style.whiteSpace).toBe("nowrap");
+  expect(style.textOverflow).toBe("ellipsis");
+  expect(style.overflowX).toBe("hidden");
+  expect(topicElement.scrollWidth).toBeGreaterThan(topicElement.clientWidth);
+  expect(topicElement.hasAttribute("title")).toBe(false);
+  await userEvent.hover(topicElement);
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(channelTopic),
+  );
+});
+
+it("shows a one-character private channel topic in page placement", async () => {
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({ conversation: { ...topicSummary, kind: "private-channel", topic: "?" } }),
+    ),
+  );
+  await using screen = await render(reader(registry, { placement: "page" }));
+  await userEvent.hover(screen.getByText("?", { exact: true }));
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe("?"),
+  );
+});
+
+it.each([
+  ["a page thread", "page", threadRef, { ...topicSummary, topic: channelTopic }],
+  ["a panel channel", "panel", channelRef, { ...topicSummary, topic: channelTopic }],
+  ["a page channel with no topic", "page", channelRef, topicSummary],
+  ["a page channel with an empty topic", "page", channelRef, { ...topicSummary, topic: "" }],
+] as const)("leaves no topic line for %s", async (_name, placement, ref, summary) => {
+  const { registry } = setup(AsyncResult.success(conversation({ ref, conversation: summary })));
+  await using screen = await render(reader(registry, { placement, conversation: ref }));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  const header = headerRow(screen.getByRole("heading", { name: "#deploys" }).element());
+  expect(header.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
+});
+
+it("takes the page topic from each loaded summary, ignoring the row topic while loading", async () => {
+  const { registry, setConversation } = setup(AsyncResult.initial(true));
+  await using screen = await render(
+    reader(registry, {
+      placement: "page",
+      row: row({ conversation: { ...topicSummary, topic: "Row topic" } }),
+    }),
+  );
+  const header = headerRow(screen.getByRole("heading", { name: "#deploys" }).element());
+  expect(header.nextElementSibling?.querySelectorAll("[data-slot=skeleton]")).toHaveLength(9);
+  await setConversation(
+    AsyncResult.success(conversation({ conversation: { ...topicSummary, topic: channelTopic } })),
+  );
+  await expect.element(screen.getByText(channelTopic, { exact: true })).toBeVisible();
+  const updated = AsyncResult.success(
+    conversation({ conversation: { ...topicSummary, topic: "New topic" } }),
+  );
+  await setConversation(AsyncResult.waiting(updated));
+  expect(header.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
+  await setConversation(updated);
+  await expect.element(screen.getByText(channelTopic, { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("New topic", { exact: true })).toBeVisible();
+  await setConversation(AsyncResult.success(conversation()));
+  expect(header.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
+});
+
+it.each([
+  ["a Slack error", slackFailure("not-found"), "Can't show this here"],
+  [
+    "an unclassified failure",
+    AsyncResult.failure<SlackConversation, unknown>(Cause.fail(new Error("offline"))),
+    "Couldn't load this conversation",
+  ],
+] as const)("keeps the existing error state without a topic for %s", async (_name, error, text) => {
+  const { registry } = setup(error);
+  await using screen = await render(
+    reader(registry, {
+      placement: "page",
+      row: row({ conversation: { ...topicSummary, topic: channelTopic } }),
+    }),
+  );
+  const errorMessage = screen.getByText(text, { exact: true });
+  await expect.element(errorMessage).toBeVisible();
+  const header = headerRow(screen.getByRole("heading", { name: "#deploys" }).element());
+  expect(header.nextElementSibling?.contains(errorMessage.element())).toBe(true);
 });
 
 it("renders Slack links as new-tab links and an unsafe URL as plain text", async () => {

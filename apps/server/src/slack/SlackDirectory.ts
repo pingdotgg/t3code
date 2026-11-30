@@ -3,6 +3,8 @@ import {
   type SlackConversationSummary,
   type SlackError,
   type SlackPerson,
+  slackPreviewText,
+  slackUnlabelledMentionIds,
   SlackTs,
   SlackUserId,
 } from "@t3tools/contracts";
@@ -19,6 +21,7 @@ import { conversationKindFromId } from "./slackRows.ts";
 
 export interface SlackConversationInfo {
   readonly summary: SlackConversationSummary;
+  readonly topic?: string;
   readonly slackLastReadTs: SlackTs | undefined;
   readonly latestTs: SlackTs | undefined;
   readonly unreadCountDisplay: number | undefined;
@@ -78,9 +81,15 @@ export const make = Effect.gen(function* () {
   ) {
     const { channel } = yield* gateway.call("slack_get_channel_info", { channel_id: channelId });
     if (channel === undefined) return undefined;
+    const kind = conversationKind(channelId, channel);
+    const description =
+      kind === "channel" || kind === "private-channel"
+        ? channel.topic?.value?.trim() || channel.purpose?.value?.trim()
+        : undefined;
     return {
-      kind: conversationKind(channelId, channel),
+      kind,
       name: channel.name || null,
+      topic: description ? slackPreviewText(description) : undefined,
       userId: Option.getOrUndefined(decodeUserId(channel.user)),
       slackLastReadTs: Option.getOrUndefined(decodeTs(channel.last_read)),
       latestTs: Option.getOrUndefined(decodeTs(channel.latest?.ts)),
@@ -118,8 +127,10 @@ export const make = Effect.gen(function* () {
       const channel = yield* Effect.flatten(Cache.get(markers, channelId));
       const name =
         channel === undefined ? null : yield* Effect.flatten(Cache.get(names, channelId));
+      const topic = channel?.topic;
       return {
         summary: { id: channelId, kind: channel?.kind ?? conversationKindFromId(channelId), name },
+        ...(topic === undefined ? {} : { topic }),
         slackLastReadTs: channel?.slackLastReadTs,
         latestTs: channel?.latestTs,
         unreadCountDisplay: channel?.unreadCountDisplay,
@@ -154,4 +165,30 @@ export const make = Effect.gen(function* () {
   });
 
   return SlackDirectory.of({ person, conversation, invalidateConversation });
+});
+
+/** A long message must not fan out into hundreds of profile lookups before its preview is cut. */
+const MAX_MENTION_LOOKUPS = 8;
+
+/** Names for the first few unlabelled mentions in `mrkdwn`; an id Slack cannot name is left out. */
+export const mentionNames = Effect.fn("SlackDirectory.mentionNames")(function* (
+  directory: SlackDirectory["Service"],
+  mrkdwn: string,
+) {
+  const names = new Map<string, string>();
+  yield* Effect.forEach(
+    slackUnlabelledMentionIds(mrkdwn).slice(0, MAX_MENTION_LOOKUPS),
+    (id) =>
+      Option.match(decodeUserId(id), {
+        onNone: () => Effect.void,
+        onSome: (userId) =>
+          directory.person(userId).pipe(
+            Effect.map(({ name }) => {
+              if (name !== null) names.set(id, name);
+            }),
+          ),
+      }),
+    { concurrency: 4, discard: true },
+  );
+  return names;
 });

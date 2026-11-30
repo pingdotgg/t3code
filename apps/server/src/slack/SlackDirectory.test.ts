@@ -176,6 +176,101 @@ describe("SlackDirectory.person", () => {
 });
 
 describe("SlackDirectory.conversation", () => {
+  it.effect.each([
+    {
+      label: "a topic takes precedence and reduces mentions and newlines to one line",
+      fields: {
+        topic: { value: "  Release train\n\tPing <@UADA|Ada Park> for rollbacks  " },
+        purpose: { value: "Fallback" },
+      },
+      expected: { topic: "Release train Ping @Ada Park for rollbacks" },
+    },
+    {
+      label: "an empty topic falls back to purpose",
+      fields: { topic: { value: "" }, purpose: { value: "Release coordination" } },
+      expected: { topic: "Release coordination" },
+    },
+    {
+      label: "a whitespace-only topic falls back to a normalized purpose",
+      fields: { topic: { value: " \n\t " }, purpose: { value: "  Ping\n<@UADA|Ada Park>  " } },
+      expected: { topic: "Ping @Ada Park" },
+    },
+    {
+      label: "a missing topic object falls back to purpose",
+      fields: { purpose: { value: "Release coordination" } },
+      expected: { topic: "Release coordination" },
+    },
+    {
+      label: "a missing topic value falls back to purpose",
+      fields: { topic: {}, purpose: { value: "Release coordination" } },
+      expected: { topic: "Release coordination" },
+    },
+    {
+      label: "a topic alone is sufficient",
+      fields: { topic: { value: "Release train" } },
+      expected: { topic: "Release train" },
+    },
+    { label: "both fields are absent", fields: {}, expected: {} },
+    { label: "both values are absent", fields: { topic: {}, purpose: {} }, expected: {} },
+    {
+      label: "both values are blank",
+      fields: { topic: { value: "" }, purpose: { value: " \n " } },
+      expected: {},
+    },
+    {
+      label: "the topic is exactly 160 characters",
+      fields: { topic: { value: "a".repeat(160) } },
+      expected: { topic: "a".repeat(160) },
+    },
+    {
+      label: "the topic exceeds 160 characters by one",
+      fields: { topic: { value: "a".repeat(161) } },
+      expected: { topic: `${"a".repeat(159)}…` },
+    },
+  ])("retains reader metadata beside the summary when $label", ({ fields, expected }) =>
+    Effect.gen(function* () {
+      const directory = yield* makeDirectory({
+        slack_get_channel_info: () =>
+          Effect.succeed({ channel: { id: channelId, name: "deploys", ...fields } }),
+      });
+      expect(yield* directory.conversation(channelId)).toStrictEqual({
+        summary: { id: channelId, kind: "channel", name: "deploys" },
+        slackLastReadTs: undefined,
+        latestTs: undefined,
+        unreadCountDisplay: undefined,
+        readable: true,
+        degraded: false,
+        ...expected,
+      });
+    }),
+  );
+
+  it.effect("keeps cached channel topics off Activity row summaries", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeDirectory({
+        slack_get_channel_info: () =>
+          Effect.succeed({
+            channel: { id: channelId, name: "deploys", topic: { value: "Release train" } },
+          }),
+      });
+      const info = yield* directory.conversation(channelId);
+      const context = { info, teamId: undefined, author: null, seenTs: undefined };
+      const mention = rowFromSearchMessage({
+        ...context,
+        message: { channel_id: channelId, message_ts: "10.000001", content: "Deploying" },
+      });
+      const reply = rowFromHistoryMessage({
+        ...context,
+        channelId,
+        message: { ts: "10.000002", thread_ts: "10.000001", text: "Deployed" },
+      });
+      expect([mention.conversation, reply.conversation]).toStrictEqual([
+        { id: channelId, kind: "channel", name: "deploys" },
+        { id: channelId, kind: "channel", name: "deploys" },
+      ]);
+    }),
+  );
+
   it.effect("degrades missing_scope group DMs and builds rows without a count", () =>
     Effect.gen(function* () {
       const directory = yield* makeDirectory({
@@ -320,14 +415,24 @@ describe("SlackDirectory.conversation", () => {
       const directory = yield* makeDirectory({
         slack_get_channel_info: () =>
           Effect.succeed({
-            channel: { id: dmId, is_im: true, is_private: true, name: "channel name", user: ada },
+            channel: {
+              id: dmId,
+              is_im: true,
+              is_private: true,
+              name: "channel name",
+              user: ada,
+              topic: { value: "DM metadata" },
+              purpose: { value: "DM purpose" },
+            },
           }),
         slack_get_user_profile: ({ user_id }) => {
           expect(user_id).toBe("UADA");
           return Effect.succeed({ profile: { display_name: "Ada Park" } });
         },
       });
-      expect((yield* directory.conversation(dmId)).summary).toStrictEqual({
+      const info = yield* directory.conversation(dmId);
+      expect(info).not.toHaveProperty("topic");
+      expect(info.summary).toStrictEqual({
         id: dmId,
         kind: "dm",
         name: "Ada Park",
@@ -359,20 +464,36 @@ describe("SlackDirectory.conversation", () => {
   );
 
   it.effect.each([
-    { id: "CMPIM", flags: { is_mpim: true, is_private: true }, kind: "group-dm" },
-    { id: "GPRIVATE", flags: { is_private: true, is_mpim: false }, kind: "private-channel" },
-    { id: "CPUBLIC", flags: { is_private: false }, kind: "channel" },
-    { id: "GPREFIX", flags: {}, kind: "group-dm" },
-  ])("resolves $id as $kind from Slack flags and the id prefix", ({ id, flags, kind }) =>
+    { id: "CMPIM", flags: { is_mpim: true, is_private: true }, kind: "group-dm", metadata: {} },
+    {
+      id: "GPRIVATE",
+      flags: { is_private: true, is_mpim: false },
+      kind: "private-channel",
+      metadata: { topic: "Release train" },
+    },
+    {
+      id: "CPUBLIC",
+      flags: { is_private: false },
+      kind: "channel",
+      metadata: { topic: "Release train" },
+    },
+    { id: "GPREFIX", flags: {}, kind: "group-dm", metadata: {} },
+  ])("resolves $id as $kind from Slack flags and the id prefix", ({ id, flags, kind, metadata }) =>
     Effect.gen(function* () {
       const directory = yield* makeDirectory({
         slack_get_channel_info: () =>
-          Effect.succeed({ channel: { id, name: "planning", ...flags } }),
+          Effect.succeed({
+            channel: { id, name: "planning", topic: { value: "Release train" }, ...flags },
+          }),
       });
-      expect((yield* directory.conversation(SlackChannelId.make(id))).summary).toStrictEqual({
-        id,
-        kind,
-        name: "planning",
+      expect(yield* directory.conversation(SlackChannelId.make(id))).toStrictEqual({
+        summary: { id, kind, name: "planning" },
+        slackLastReadTs: undefined,
+        latestTs: undefined,
+        unreadCountDisplay: undefined,
+        readable: true,
+        degraded: false,
+        ...metadata,
       });
     }),
   );
@@ -504,11 +625,23 @@ describe("SlackDirectory.conversation", () => {
             if (calls === 1) {
               return Deferred.succeed(firstStarted, undefined).pipe(
                 Effect.andThen(Deferred.await(releaseFirst)),
-                Effect.as({ channel: { id: channelId, name: "old", last_read: "1.000000" } }),
+                Effect.as({
+                  channel: {
+                    id: channelId,
+                    name: "old",
+                    last_read: "1.000000",
+                    topic: { value: "Old topic" },
+                  },
+                }),
               );
             }
             return Effect.succeed({
-              channel: { id: channelId, name: "new", last_read: "2.000000" },
+              channel: {
+                id: channelId,
+                name: "new",
+                last_read: "2.000000",
+                topic: { value: "New topic" },
+              },
             });
           }),
       });
@@ -521,8 +654,31 @@ describe("SlackDirectory.conversation", () => {
       expect(yield* directory.conversation(channelId)).toMatchObject({
         summary: { name: "new" },
         slackLastReadTs: "2.000000",
+        topic: "New topic",
       });
       expect(calls).toBe(2);
+    }),
+  );
+});
+
+describe("SlackDirectory.mentionNames", () => {
+  it.effect("looks up at most eight distinct mentions, in order, and leaves the rest unnamed", () =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const directory = yield* makeDirectory({
+        slack_get_user_profile: ({ user_id }) =>
+          Effect.sync(() => {
+            requests.push(user_id);
+            return { profile: { display_name: `Name ${user_id}` } };
+          }),
+      });
+      const ids = Array.from({ length: 50 }, (_, index) => `U${String(index).padStart(10, "0")}`);
+      const names = yield* SlackDirectory.mentionNames(
+        directory,
+        ids.map((id) => `<@${id}>`).join(" "),
+      );
+      expect(requests.toSorted()).toStrictEqual(ids.slice(0, 8));
+      expect([...names.keys()]).toStrictEqual(ids.slice(0, 8));
     }),
   );
 });

@@ -1,0 +1,251 @@
+import { slackConversationKey, slackUnseenCount, type SlackRow } from "@t3tools/contracts";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import {
+  ArrowLeftIcon,
+  ExternalLinkIcon,
+  MessagesSquareIcon,
+  MoreHorizontalIcon,
+  SettingsIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
+import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
+import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
+
+import { Button } from "../../ui/button";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../../ui/empty";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
+import { SidebarInset } from "../../ui/sidebar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
+import { SlackNotConnectedState, SlackUnavailableState } from "../SlackConnectionStates";
+import { SlackConversationReader } from "../SlackConversationReader";
+import { useSlackActivity } from "../useSlackActivity";
+import { SlackPageListColumn, SlackPageRowsSkeleton } from "./SlackPageListColumn";
+import { SlackPageSearchResults } from "./SlackPageSearchResults";
+import { slackPageConversation, type SlackPageSearch } from "./slackPage.logic";
+import { useSlackPageEnvironmentId } from "./useSlackPageEnvironmentId";
+
+export function SlackPage() {
+  const gt = useGT();
+  const navigate = useNavigate({ from: "/slack" });
+  const search = useSearch({ from: "/_chat/slack" });
+  const environmentId = useSlackPageEnvironmentId();
+  const { state, failed, retry } = useSlackActivity(environmentId);
+  const [openedRow, setOpenedRow] = useState<SlackRow | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<{
+    readonly whenSelected: string | null;
+    readonly focus: "back" | { readonly rowKey: string | undefined };
+  } | null>(null);
+
+  const conversation = slackPageConversation(search);
+  const selectedKey = conversation === null ? null : slackConversationKey(conversation);
+  const status = state?.status;
+  const live =
+    environmentId !== null &&
+    !failed &&
+    (status?._tag === "connected" ||
+      (status?._tag === "reconnecting" && status.userId !== undefined));
+  const teamId = live ? status.teamId : undefined;
+  const rows = state?.rows ?? [];
+  const readerRow =
+    selectedKey === null
+      ? undefined
+      : openedRow !== null && slackConversationKey(openedRow.ref) === selectedKey
+        ? openedRow
+        : rows.find((row) => slackConversationKey(row.ref) === selectedKey);
+
+  const updateSearch = (patch: SlackPageSearch) =>
+    void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const openRow = (row: SlackRow) => {
+    setOpenedRow(row);
+    pendingFocus.current = { whenSelected: slackConversationKey(row.ref), focus: "back" };
+    updateSearch({ channel: row.ref.channelId, thread: row.ref.threadTs });
+  };
+  const closeConversation = () => {
+    pendingFocus.current = { whenSelected: null, focus: { rowKey: readerRow?.key } };
+    updateSearch({ channel: undefined, thread: undefined });
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus once the URL change has swapped the narrow panes
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (target === null || target.whenSelected !== selectedKey) return;
+    pendingFocus.current = null;
+    if (target.focus === "back") {
+      backRef.current?.focus();
+      return;
+    }
+    const { rowKey } = target.focus;
+    const rowButton =
+      rowKey === undefined
+        ? null
+        : listRef.current?.querySelector<HTMLElement>(
+            `[data-slack-row-key="${CSS.escape(rowKey)}"] button`,
+          );
+    (rowButton ?? listRef.current?.querySelector<HTMLElement>("input[type=search]"))?.focus();
+  }, [selectedKey]);
+
+  let centred: ReactNode = null;
+  if (environmentId === null || failed) {
+    centred = <SlackUnavailableState onRetry={retry} />;
+  } else if (status?._tag === "not-connected") {
+    centred = <SlackNotConnectedState status={status} environmentId={environmentId} />;
+  }
+
+  const header = (
+    <WorkspacePageHeader
+      electron={isElectron}
+      reserveNativeControls={centred !== null}
+      className={cn(
+        "bg-background",
+        centred === null && "wco:@max-3xl/slack-page:pr-(--workspace-native-controls-inset)",
+      )}
+    >
+      <WorkspaceBreadcrumb ariaLabel={gt("Slack breadcrumb")}>
+        <WorkspaceBreadcrumbItem current>
+          <h1 className="truncate">Slack</h1>
+        </WorkspaceBreadcrumbItem>
+      </WorkspaceBreadcrumb>
+      <div className="min-w-0 flex-1" />
+      {live ? (
+        <Menu>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <Button size="icon-sm" variant="ghost-muted" aria-label={gt("Slack options")} />
+                  }
+                >
+                  <MoreHorizontalIcon aria-hidden />
+                </MenuTrigger>
+              }
+            />
+            <TooltipPopup>{gt("Slack options")}</TooltipPopup>
+          </Tooltip>
+          <MenuPopup align="end" side="bottom">
+            {teamId === undefined ? null : (
+              <MenuItem
+                onClick={() =>
+                  window.open(
+                    `https://app.slack.com/client/${teamId}`,
+                    "_blank",
+                    "noopener,noreferrer",
+                  )
+                }
+              >
+                <ExternalLinkIcon aria-hidden />
+                {gt("Open Slack")}
+              </MenuItem>
+            )}
+            <MenuItem
+              onClick={() => void navigate({ to: "/settings/source-control", hash: "slack" })}
+            >
+              <SettingsIcon aria-hidden />
+              {gt("Slack settings")}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      ) : null}
+    </WorkspacePageHeader>
+  );
+
+  if (centred !== null) {
+    return (
+      <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+        <div className="flex min-h-0 flex-1 flex-col bg-background">
+          {header}
+          <div className="flex min-h-0 flex-1 flex-col">{centred}</div>
+        </div>
+      </SidebarInset>
+    );
+  }
+
+  const reader =
+    conversation !== null && environmentId !== null ? (
+      <SlackConversationReader
+        key={slackConversationKey(conversation)}
+        environmentId={environmentId}
+        placement="page"
+        conversation={conversation}
+        row={readerRow}
+      />
+    ) : live ? (
+      <Empty size="compact">
+        <EmptyHeader>
+          <EmptyMedia>
+            <MessagesSquareIcon aria-hidden className="size-6 text-muted-foreground" />
+          </EmptyMedia>
+          <EmptyTitle>{gt("Pick a conversation to read it here")}</EmptyTitle>
+        </EmptyHeader>
+      </Empty>
+    ) : null;
+
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <div className="@container/slack-page flex min-h-0 flex-1 bg-background">
+        <div
+          ref={listRef}
+          className={cn(
+            "flex min-h-0 w-full min-w-0 flex-col border-r border-border @3xl/slack-page:w-116 @3xl/slack-page:shrink-0",
+            conversation !== null && "@max-3xl/slack-page:hidden",
+          )}
+        >
+          {header}
+          {live && environmentId !== null ? (
+            <SlackPageListColumn
+              environmentId={environmentId}
+              search={search}
+              activityRows={rows}
+              activityCount={slackUnseenCount(state ?? undefined)}
+              reconnecting={status?._tag === "reconnecting"}
+              selectedConversationKey={selectedKey}
+              onOpenRow={openRow}
+              onNavigate={updateSearch}
+              searchResults={
+                search.q === undefined ? null : (
+                  <SlackPageSearchResults
+                    environmentId={environmentId}
+                    query={search.q}
+                    selectedConversationKey={selectedKey}
+                    onOpenRow={openRow}
+                  />
+                )
+              }
+            />
+          ) : (
+            <div className="px-1.5">
+              <SlackPageRowsSkeleton />
+            </div>
+          )}
+        </div>
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col @3xl/slack-page:pt-1",
+            conversation === null && "@max-3xl/slack-page:hidden",
+          )}
+        >
+          {/* The window's own controls overlay this strip on Windows and Linux. */}
+          <div
+            aria-hidden
+            className="hidden h-(--workspace-topbar-height) shrink-0 drag-region wco:@3xl/slack-page:block"
+          />
+          {conversation === null ? null : (
+            <WorkspacePageHeader electron={isElectron} className="@3xl/slack-page:hidden">
+              <Button ref={backRef} size="sm" variant="ghost" onClick={closeConversation}>
+                <ArrowLeftIcon aria-hidden />
+                {gt("Back")}
+              </Button>
+            </WorkspacePageHeader>
+          )}
+          {reader}
+        </div>
+      </div>
+    </SidebarInset>
+  );
+}

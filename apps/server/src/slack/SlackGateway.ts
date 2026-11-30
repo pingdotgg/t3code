@@ -135,6 +135,7 @@ const Channel = Schema.Struct({
   is_private: Schema.optional(Schema.Boolean),
   user: Schema.optional(Schema.String),
 });
+const ChannelDescription = Schema.Struct({ value: Schema.optional(Schema.String) });
 
 export const SlackToolResponses = {
   slack_search: Schema.Struct({
@@ -150,6 +151,8 @@ export const SlackToolResponses = {
       Schema.Struct({
         ...Channel.fields,
         is_channel: Schema.optional(Schema.Boolean),
+        topic: Schema.optional(ChannelDescription),
+        purpose: Schema.optional(ChannelDescription),
         last_read: Schema.optional(Schema.String),
         latest: Schema.optional(
           Schema.Struct({
