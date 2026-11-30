@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { expect } from "vite-plus/test";
 
 import { checkTriggers, daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
@@ -39,13 +40,8 @@ import {
   workflow,
 } from "./workflow.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
-import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
-import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
-import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
-import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
-import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1007,20 +1003,16 @@ const stampedBetween = (stamp: string, from: DateTime.Utc, to: DateTime.Utc) => 
   return DateTime.toEpochMillis(from) <= at && at <= DateTime.toEpochMillis(to);
 };
 
-const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer) {
+type Agents = ReturnType<typeof fakeAgents>;
+const harness = Effect.fnUntraced(function* (
+  store?: typeof WorkflowStore.layer,
+  agentService = (agents: ReturnType<typeof fakeAgents>) => agents.service,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflows-" });
   const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
-  yield* Effect.provide(
-    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
-      Effect.andThen(WorkflowRunTagsMigration),
-      Effect.andThen(WorkflowMailSenderMigration),
-      Effect.andThen(WorkflowPoolsMigration),
-      Effect.andThen(WorkflowRunSubjectMigration),
-    ),
-    database,
-  );
+  yield* Effect.provide(runMigrations(), database);
   const counts = yield* Ref.make<Record<string, number>>({});
   const failures = yield* Ref.make(0);
   const latch: Latch = {
@@ -1047,7 +1039,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
   ];
   const engineOf = (registered: typeof all) =>
     WorkflowEngine.layer(registered, store).pipe(
-      Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
+      Layer.provide(Layer.succeed(WorkflowAgents, agentService(agents))),
       Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
       Layer.provide(database),
       Layer.provide(NodeCrypto.layer),
@@ -2046,6 +2038,66 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
           (yield* workflows.waitFor(byName.runId, status("paused"))).detail ?? "",
           "invoke takes the workflow definition, not its name",
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("cancelling while an agent thread opens stops the turn that opens", () =>
+  Effect.gen(function* () {
+    const opening = yield* Deferred.make<void>();
+    const opened = yield* Deferred.make<void>();
+    const ending = yield* Deferred.make<void>();
+    const end = yield* Deferred.make<void>();
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) => ({
+        ...real,
+        runEnded: (runId, status, ...rest) =>
+          Effect.andThen(
+            status === "cancelled"
+              ? Effect.andThen(Deferred.succeed(ending, undefined), Deferred.await(end))
+              : Effect.void,
+            real.runEnded(runId, status, ...rest),
+          ),
+      })),
+    );
+    let activeTurn: string | undefined;
+    const { boot } = yield* harness(store, ({ service }: Agents): WorkflowAgents["Service"] => ({
+      ...service,
+      start: (input) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(opening, undefined);
+          yield* Deferred.await(opened);
+          const turn = yield* service.start(input);
+          activeTurn = turn.turnId;
+          return turn;
+        }),
+      interrupt: (turn) =>
+        Effect.sync(() => {
+          if (turn.turnId !== activeTurn) return "ended" as const;
+          activeTurn = undefined;
+          return "stopped" as const;
+        }),
+    }));
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "p1" },
+          { idempotencyKey: "opening-cancel" },
+        );
+        yield* Deferred.await(opening);
+        const cancel = yield* Effect.forkChild(workflows.cancel(runId));
+        yield* Deferred.await(ending);
+        yield* Deferred.succeed(opened, undefined);
+        yield* workflows.waitFor(runId, (run) => run.detail === "agent write");
+        yield* Deferred.succeed(end, undefined);
+        yield* Fiber.join(cancel);
+        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+        yield* workflows.sweep;
+        expect(activeTurn === undefined ? "stopped" : "working").toBe("stopped");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
