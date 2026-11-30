@@ -4259,7 +4259,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }),
     );
 
-    it.effect("gives a wake to the follow-up whose run started the work, not a later one", () =>
+    it.effect("gives a wake to the follow-up whose work finished while later work is pending", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -4308,6 +4308,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             pendingBackgroundTasks: tasks.map((taskId) => ({
               taskId,
               kind: "command" as const,
+              description: taskId,
               awaited: true as const,
             })),
           },
@@ -4371,34 +4372,48 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         });
         yield* orchestrator.recoverDelegatedTasks;
 
-        // Follow-up B answers while A's build still runs.
-        const runB = yield* send("b", "Reply with exactly NOTED.");
+        // Follow-up B starts awaited tests while A's build still runs.
+        const runB = yield* send("b", "Start tests in the background and report when done.");
         yield* eventSink.write({
           commandId: reconcileCommandId("followup-wake-owner-b-ended"),
-          events: [roster("b", runB.id, ["build"]), ...answerAndEnd("b", runB, "NOTED")],
+          events: [roster("b", runB.id, ["build", "tests"]), ...answerAndEnd("b", runB, "NOTED")],
         });
         yield* orchestrator.recoverDelegatedTasks;
         const beforeWake = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
-        assert.equal(beforeWake.find((task) => task.id === runB.delegatedTaskId)?.result, "NOTED");
+        assert.equal(beforeWake.find((task) => task.id === runB.delegatedTaskId)?.result, null);
         assert.equal(
           beforeWake.find((task) => task.id === runA.delegatedTaskId)?.status,
           "running",
         );
 
-        // The build finishes and wakes the child, which writes A's final report.
+        yield* eventSink.write({
+          commandId: reconcileCommandId("followup-wake-owner-commands-finished"),
+          events: [roster("commands-finished", runB.id, ["tests"])],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        const ackProgress = {
+          type: "delegated_task.completion-delivery.acknowledge" as const,
+          commandId: CommandId.make("command:followup-wake-owner-ack-progress"),
+          parentThreadId,
+          taskId: runA.delegatedTaskId!,
+          observedByRunId: parentRunId,
+          expectedResultRunId: runA.id,
+        };
+        yield* orchestrator.dispatch(ackProgress);
         const wakeMessageId = MessageId.make("message:followup-wake-owner-wake");
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "agent",
-          creationSource: "server",
+          creationSource: "provider",
           commandId: CommandId.make("command:followup-wake-owner-wake"),
           threadId: child.childThreadId,
           messageId: wakeMessageId,
           text: "Background activity updated",
+          backgroundCompletionRunIds: [runA.id, null],
           notification: {
             source: { kind: "command" },
             outcome: "completed",
-            summary: 'Command "sleep 120" finished',
+            summary: 'Command "build" finished',
           },
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
@@ -4406,16 +4421,16 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const wakeRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
           (run) => run.userMessageId === wakeMessageId,
         )!;
-        assert.equal(wakeRun.delegatedTaskId, runA.delegatedTaskId);
         yield* eventSink.write({
           commandId: reconcileCommandId("followup-wake-owner-wake-ended"),
           events: [
-            roster("settled", wakeRun.id, []),
+            roster("settled", wakeRun.id, ["tests"]),
             ...answerAndEnd("wake", wakeRun, "FINAL REPORT: BUILD-DONE"),
           ],
         });
         yield* orchestrator.recoverDelegatedTasks;
 
+        yield* orchestrator.dispatch({ ...ackProgress, commandId: CommandId.make("stale-ack") });
         const childTasks = (yield* orchestrator.getThreadProjection(
           parentThreadId,
         )).subagents.filter((task) => task.childThreadId === child.childThreadId);
@@ -4425,6 +4440,10 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         const followupA = childTasks.find((task) => task.id === runA.delegatedTaskId);
         assert.equal(followupA?.result, "FINAL REPORT: BUILD-DONE");
+        const { runs } = yield* orchestrator.getThreadProjection(parentThreadId);
+        const delivery = runs.find((run) => run.delegatedCompletion?.delivery)?.delegatedCompletion;
+        assert.isTrue(delivery?.delivery?.taskIds.includes(runA.delegatedTaskId!));
+        assert.equal(childTasks.find((task) => task.id === runB.delegatedTaskId)?.result, null);
       }),
     );
 
