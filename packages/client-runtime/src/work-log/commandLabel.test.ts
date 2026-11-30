@@ -32,6 +32,13 @@ describe("commandProgramName", () => {
   });
 
   it.each([
+    'VAR="' + "$((".repeat(5000) + "echo hi" + ") )".repeat(5000) + '" && pnpm test',
+    'VAR="' + "$((a<<b ".repeat(5000) + ") )".repeat(5000) + '" && pnpm test',
+  ])("settles many non-arithmetic $(( openings without rescanning: %#", (command) => {
+    expect(commandProgramName(command)).toBe("pnpm");
+  });
+
+  it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
     ["zsh -onoclobber run.sh", "zsh"],
