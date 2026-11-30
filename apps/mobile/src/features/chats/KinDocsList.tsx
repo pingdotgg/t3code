@@ -1,6 +1,5 @@
 import type { KinViewerScope } from "@t3tools/client-runtime/kin/kinViewerScope";
 import { kinNothingShown } from "@t3tools/client-runtime/kin/kinViewerScope";
-import { kinDocsViewAction } from "./KinDocsMap";
 import { useKinViewerScope } from "./state/kinChatOnly";
 import { KIN_MORE_FAILED, KIN_RETRY, kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { LegendList } from "@legendapp/list/react-native";
@@ -509,8 +508,6 @@ export function KinDocsList(
     readonly live: KinWorkLive;
     readonly directory: KinWorkDirectory;
     readonly stale: boolean;
-    /** Shows Docs as the map instead; absent where the list stands alone. */
-    readonly onMap?: () => void;
   },
 ) {
   const navigation = useNavigation();
@@ -667,9 +664,8 @@ export function KinDocsList(
       <AppBar
         title={KIN_WORK_HOME.places.docs}
         refresh={{ accessibilityLabel: "Refresh", onPress: refresh }}
-        actions={[
-          ...(props.onMap === undefined ? [] : [kinDocsViewAction("list", props.onMap)]),
-          ...(agent === null
+        actions={
+          agent === null
             ? []
             : [
                 {
@@ -682,8 +678,8 @@ export function KinDocsList(
                   icon: "plus" as const,
                   onPress: () => agent.ask(KIN_LISTS.askMessage),
                 },
-              ]),
-        ]}
+              ]
+        }
         {...(refused
           ? {}
           : {

@@ -211,7 +211,7 @@ export const KIN_PLACES = [
     "phone": [
       "tab:chats",
       "KinChat",
-      "section:Needs you"
+      "menu:Message actions"
     ],
     "roles": {
       "owner": "both",
@@ -219,7 +219,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "",
+    "note": "Web draws buttons under a reply for what it names; on the phone they are the reply's long-press menu, and its names stay links in the text.",
     "form": false
   },
   {
@@ -1765,17 +1765,14 @@ export const KIN_PLACES = [
       "docs",
       "?view"
     ],
-    "phone": [
-      "tab:docs",
-      "button:Map"
-    ],
+    "phone": [],
     "roles": {
-      "owner": "both",
-      "co_owner": "both",
-      "lead": "both",
-      "member": "both"
+      "owner": "web",
+      "co_owner": "web",
+      "lead": "web",
+      "member": "web"
     },
-    "note": "Read only, from the viewer's own Work and Docs reads: tasks in progress (or all open) and docs, up to 300 tasks and 400 docs, saying where it stops.",
+    "note": "Read only, from the viewer's own Work and Docs reads: tasks in progress (or all open) and docs, up to 300 tasks and 400 docs, saying where it stops. Not on the phone, whose Docs is the list.",
     "form": false
   },
   {

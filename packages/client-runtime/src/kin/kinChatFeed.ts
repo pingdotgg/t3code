@@ -704,7 +704,9 @@ function cardFooterAnchors(rows: ReadonlyArray<KinFeedRow>) {
 }
 
 // Do this after folding: neither a collapsed discussion nor an intervening row lends out footers.
-function placeReplyFooters(rows: ReadonlyArray<KinFeedRow>) {
+function placeReplyFooters(rows: ReadonlyArray<KinFeedRow>, buttonsInMenu: boolean) {
+  const replyButtons = (message: Parameters<typeof kinReplyButtons>[0]) =>
+    buttonsInMenu ? [] : kinReplyButtons(message);
   const anchors = cardFooterAnchors(rows);
   const footers = new Map<number, ReplyFooterRow[]>();
   const out: KinFeedRow[] = [];
@@ -723,7 +725,7 @@ function placeReplyFooters(rows: ReadonlyArray<KinFeedRow>) {
       const anchor = anchors.get(index);
       if (group !== undefined) {
         for (const row of group) out.push(deferredFooter(row).body);
-        const buttons = kinReplyButtons({
+        const buttons = replyButtons({
           ...last.message,
           links: group.flatMap((row) => row.message.links ?? []),
         });
@@ -737,7 +739,7 @@ function placeReplyFooters(rows: ReadonlyArray<KinFeedRow>) {
         }
       } else if (
         anchor !== undefined &&
-        ((first.message.turnChanges?.count ?? 0) > 0 || kinReplyButtons(first.message).length > 0)
+        ((first.message.turnChanges?.count ?? 0) > 0 || replyButtons(first.message).length > 0)
       ) {
         const held = deferredFooter(first);
         out.push(held.body);
@@ -783,6 +785,8 @@ export function buildKinFeedRows(
   openRuns = false,
   /** The host's `clearUpdates`: a turn's progress updates go once its reply is posted. */
   clearUpdates = false,
+  /** A reply's buttons live in its message menu, so a footer row holds only its receipt. */
+  buttonsInMenu = false,
 ): ReadonlyArray<KinFeedRow> {
   const replied = clearUpdates ? repliedTurns(messages) : null;
   const visible = messages
@@ -1012,6 +1016,7 @@ export function buildKinFeedRows(
   }
   return placeReplyFooters(
     superseded.size === 0 ? rows : rows.filter((_, index) => !superseded.has(index)),
+    buttonsInMenu,
   );
 }
 

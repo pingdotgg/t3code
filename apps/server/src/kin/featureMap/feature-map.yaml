@@ -150,11 +150,15 @@ features:
     name: Long replies as pages, briefs, and names that open what they name
     tab: chats
     web: [chat, section:Needs you]
-    phone: [tab:chats, KinChat, section:Needs you]
+    phone: [tab:chats, KinChat, menu:Message actions]
     roles: { owner: both, co_owner: both, lead: both, member: both }
+    note: >-
+      Web draws buttons under a reply for what it names; on the phone they are the reply's
+      long-press menu, and its names stay links in the text.
     proof:
       - apps/server/src/kin/chat/messageLinks.test.ts
       - packages/client-runtime/src/kin/kinMessagePage.test.ts
+      - packages/client-runtime/src/kin/kinChatFeed.test.ts
 
   - id: waiting-on-you
     name: Waiting on you
@@ -1165,11 +1169,11 @@ features:
     name: See what is being worked on as a map, grouped by project, and read a card in place
     tab: docs
     web: [docs, "?view"]
-    phone: [tab:docs, button:Map]
-    roles: { owner: both, co_owner: both, lead: both, member: both }
+    roles: { owner: web, co_owner: web, lead: web, member: web }
     note: >-
       Read only, from the viewer's own Work and Docs reads: tasks in progress (or all open) and
-      docs, up to 300 tasks and 400 docs, saying where it stops.
+      docs, up to 300 tasks and 400 docs, saying where it stops. Not on the phone, whose Docs is
+      the list.
     proof: [packages/client-runtime/src/kin/kinCanvas.test.ts]
 
   - id: doc

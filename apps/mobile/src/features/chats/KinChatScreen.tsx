@@ -1,3 +1,4 @@
+import { kinReplyButtons } from "@t3tools/client-runtime/kin/kinReplyButtons";
 import type { KinCardGroupRow } from "@t3tools/client-runtime/kin/kinCardGroups";
 import {
   KIN_LAND_MARK_MS,
@@ -100,6 +101,7 @@ import { askForKinNotifications } from "./notifications/installKinNotifications"
 import { kinStackWithoutChat } from "./state/kinChatStack";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { KinMessageSheet } from "./components/KinMessageSheet";
+import { useKinOpenTarget } from "./components/KinMessagePage";
 import { KinTurnReceiptSheet } from "./components/KinTurnReceiptSheet";
 import { KinChatTitle } from "./components/KinChatTitle";
 import {
@@ -1119,6 +1121,7 @@ function KinChatFeed(props: {
     retired: props.retired !== null,
     readOnly: props.readOnly !== null,
     newLine,
+    buttonsInMenu: true,
   });
   const { streamed, messages, widgets, pending, feedRows, rows, landIndex, openRow, earlierPage } =
     feed;
@@ -1565,8 +1568,6 @@ function KinChatFeed(props: {
           <KinReplyFooter
             standalone
             message={item.message}
-            buttons={item.buttons}
-            environmentId={props.environmentId}
             onOpenReceipt={() => setReceiptFor(item.message.messageId)}
           />
         );
@@ -2033,6 +2034,7 @@ function KinFeedMessageActions(props: {
 }) {
   const react = useAtomCommand(kinClient.react, "react");
   const { message, widget } = props;
+  const openTarget = useKinOpenTarget(props.environmentId, message.orgId);
   const chips = kinReactionChips(
     props.reactions,
     message.messageId,
@@ -2058,6 +2060,8 @@ function KinFeedMessageActions(props: {
               })
           : null
       }
+      opens={kinReplyButtons(message)}
+      onOpen={openTarget}
       onClose={props.onClose}
     />
   );

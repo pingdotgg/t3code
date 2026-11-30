@@ -1,4 +1,5 @@
-import type { KinReactionEmoji } from "@t3tools/contracts";
+import type { KinReplyButton } from "@t3tools/client-runtime/kin/kinReplyButtons";
+import type { KinMessageLinkTarget, KinReactionEmoji } from "@t3tools/contracts";
 import { useState } from "react";
 import { Pressable, ScrollView, Text as SystemText, useWindowDimensions, View } from "react-native";
 
@@ -23,9 +24,9 @@ const PER_ROW = 6;
 const ALL_ROWS = [KIN_PICKER_REACTIONS.slice(0, PER_ROW), KIN_PICKER_REACTIONS.slice(PER_ROW)];
 
 /**
- * A message's long-press sheet: five reactions and More on top, then Copy and Select text. Reply and mark as
- * unread are left out until Kin can do them: the lead never reads `replyTo`, and read state only
- * moves forward.
+ * A message's long-press sheet: five reactions and More on top, then what the reply names to open,
+ * then Copy and Select text. Reply and mark as unread are left out until Kin can do them: the lead
+ * never reads `replyTo`, and read state only moves forward.
  */
 export function KinMessageSheet(props: {
   readonly body: string;
@@ -34,6 +35,9 @@ export function KinMessageSheet(props: {
   readonly mine: ReadonlySet<KinReactionEmoji>;
   /** Null where the viewer can't react here, such as a guest or a privileged card. */
   readonly onReact: ((emoji: KinReactionEmoji) => void) | null;
+  /** What the reply names, each a row that opens it (`kinReplyButtons`). */
+  readonly opens: ReadonlyArray<KinReplyButton>;
+  readonly onOpen: (to: KinMessageLinkTarget) => void;
   readonly onClose: () => void;
 }) {
   const [selecting, setSelecting] = useState(false);
@@ -110,6 +114,23 @@ export function KinMessageSheet(props: {
                 </View>
               ))}
             </View>
+          )}
+          {props.opens.length === 0 ? null : (
+            <ListSection>
+              {props.opens.map((open, index) => (
+                <View key={open.id} className={cn(index > 0 && "border-t border-border-subtle")}>
+                  <ListActionRow
+                    icon="arrow.up.right"
+                    label={open.label}
+                    {...(open.note === null ? {} : { description: open.note })}
+                    onPress={() => {
+                      onClose();
+                      props.onOpen(open.to);
+                    }}
+                  />
+                </View>
+              ))}
+            </ListSection>
           )}
           {hasBody ? (
             <ListSection>

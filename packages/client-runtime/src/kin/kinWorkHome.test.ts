@@ -159,6 +159,8 @@ describe("the places", () => {
     expect(kinWorkPlaceParam("projects")).toEqual({ place: "clients", projects: true });
     expect(kinWorkPlaceParam("money")).toEqual({ place: "money", projects: false });
     expect(kinWorkPlaceParam("lists")).toEqual({ place: "docs", projects: false });
+    // The phone has no docs map: Docs opens on its list, whatever view a link asked for.
+    expect(kinWorkPlaceParam("docs")).toEqual({ place: "docs", projects: false });
     expect(kinWorkPlaceParam(undefined)).toEqual({ place: "tasks", projects: false });
   });
   it("puts beside the docs only the lists Money doesn't already show", () => {
