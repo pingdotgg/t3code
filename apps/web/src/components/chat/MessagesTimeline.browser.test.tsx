@@ -3086,7 +3086,7 @@ it("renders the Stop button inline on the right for thinking rows and drops belo
   const resumeButton = screen.getByRole("button", { name: "Resume thread" });
   await expect.element(resumeButton).toBeVisible();
   await expect.element(resumeButton).toHaveTextContent("Resume");
-  expect(resumeButton.element().className).toContain("bg-message-action");
+  expect(resumeButton.element().className).toContain("bg-info");
   const resumeRect = resumeButton.element().getBoundingClientRect();
   const containerRect = screen.container.getBoundingClientRect();
   expect(resumeRect.right).toBeGreaterThan(containerRect.left + containerRect.width / 2);

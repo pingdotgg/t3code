@@ -480,7 +480,7 @@ export function TimelineResumeThreadButton({
   return (
     <button
       type="button"
-      className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-message-action px-3 font-medium text-sm text-message-action-foreground shadow-xs shadow-message-action/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-message-action-hover active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none [&_svg]:pointer-events-none"
+      className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-info/90 px-3 font-medium text-sm text-white shadow-xs shadow-info/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-info active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none [&_svg]:pointer-events-none"
       disabled={disabled}
       onClick={() => {
         if (!disabled) onResume();
