@@ -117,16 +117,8 @@ const fakeGithub = (states: Map<string, Omit<GithubLinkState, "link">>) => ({
       ),
     ),
 });
-// Stands in for LEAD-11 and #44's GitHub client.
-const openGates =
-  (states: Map<string, Omit<GithubLinkState, "link">>, stopped = false) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.provideService(Deferrals.KinDeferralStopSwitch, {
-        isStopped: () => Effect.succeed(stopped),
-      }),
-      Effect.provideService(KinDeferralGithubReader, fakeGithub(states)),
-    );
+const withGithub = (states: Map<string, Omit<GithubLinkState, "link">>) =>
+  Effect.provideService(KinDeferralGithubReader, fakeGithub(states));
 
 const setup = Effect.fn("test.deferralFlowSetup")(function* (level = "L2") {
   yield* seed();
@@ -246,7 +238,7 @@ it.effect("the confirm card offers Undo alone, and says Kin will ask before it s
   }).pipe(Effect.provide(layerFor([deferral]))),
 );
 
-it.effect("unchanged recheck, heads-up, silence, then starts once at due", () => {
+it.effect("the heads-up asks once, even after replay, without touching another company", () => {
   const github = new Map([
     ["acme/api#12", { state: "open" as const, assignees: ["bob"], linkedPrs: [] }],
   ]);
@@ -268,39 +260,31 @@ it.effect("unchanged recheck, heads-up, silence, then starts once at due", () =>
     const foreignBefore = yield* foreignState();
 
     yield* tick(headsUpAt);
-    assert.equal((yield* runOf("def-1"))?.state, "heads_up");
-    const headsUp = yield* cardOf("def-1");
-    assert.equal(headsUp.phase, "heads_up");
-    assert.equal(headsUp.text, "Starting def-1 at 9:00 am.");
-
-    yield* tick(headsUpAt + 15 * 60_000);
-    assert.equal((yield* runOf("def-1"))?.state, "heads_up");
-    assert.lengthOf(yield* starts(), 0);
-
+    assert.equal((yield* runOf("def-1"))?.state, "asked");
+    const asked = yield* cardOf("def-1");
+    assert.equal(asked.phase, "asked");
+    assert.include(asked.text, "Kin asks before every start for now");
+    assert.notInclude(asked.text, "changed:");
     yield* tick(dueAt);
-    assert.equal((yield* runOf("def-1"))?.state, "started");
-    assert.equal((yield* cardOf("def-1")).phase, "started");
-    const [started] = yield* starts();
-    assert.equal(started?.dedupeKey, `deferral:def-1:due:${dueAt}`);
-    assert.lengthOf(yield* pendingFires(), 0);
+    assert.deepStrictEqual(yield* cardOf("def-1"), asked);
+    assert.isEmpty(yield* starts());
+    assert.isEmpty(yield* pendingFires());
 
-    // A later replay of the due fire after a crash enqueues the same event, not a second worker.
     yield* sql`UPDATE kin_trigger_inbox SET consumed_at = NULL WHERE org_id = ${orgId}`;
-    yield* sql`UPDATE kin_deferral_runs SET state = 'heads_up' WHERE org_id = ${orgId}`;
     yield* tick(dueAt + 5 * 60_000);
-    assert.lengthOf(yield* starts(), 1);
-    assert.equal((yield* runOf("def-1"))?.state, "started");
-    assert.lengthOf(yield* pendingFires(), 0);
+    assert.deepStrictEqual(yield* cardOf("def-1"), asked);
+    assert.isEmpty(yield* starts());
+    assert.isEmpty(yield* pendingFires());
 
     // Org a's ticks never touch org b's run, card or fires.
     assert.deepStrictEqual(yield* foreignState(), foreignBefore);
     const foreignFires = yield* sql`SELECT fire_id FROM kin_trigger_inbox
       WHERE org_id = ${otherOrg} AND consumed_at IS NULL ORDER BY fire_id`;
     assert.lengthOf(foreignFires, 2);
-  }).pipe(openGates(github), Effect.provide(layerFor([linked, foreign])));
+  }).pipe(withGithub(github), Effect.provide(layerFor([linked, foreign])));
 });
 
-it.effect("asks instead of starting when a linked issue closes before due", () => {
+it.effect("the due ask names changed links when the heads-up was missed", () => {
   const github = new Map<string, Omit<GithubLinkState, "link">>([
     ["acme/api#12", { state: "open", assignees: [], linkedPrs: [] }],
   ]);
@@ -308,9 +292,6 @@ it.effect("asks instead of starting when a linked issue closes before due", () =
   return Effect.gen(function* () {
     yield* setup();
     yield* (yield* TriggerService.KinTriggerService).syncItem(linked);
-    yield* tick(headsUpAt);
-    assert.equal((yield* runOf("def-1"))?.state, "heads_up");
-
     github.set("acme/api#12", { state: "closed", assignees: [], linkedPrs: [41] });
     yield* tick(dueAt);
     assert.equal((yield* runOf("def-1"))?.state, "asked");
@@ -319,10 +300,10 @@ it.effect("asks instead of starting when a linked issue closes before due", () =
     assert.include(asked.text, "acme/api#12 is closed");
     assert.include(asked.text, "PR #41 was linked to acme/api#12");
     assert.lengthOf(yield* starts(), 0);
-  }).pipe(openGates(github), Effect.provide(layerFor([linked])));
+  }).pipe(withGithub(github), Effect.provide(layerFor([linked])));
 });
 
-it.effect("asks when the stop switch is on, and production defaults never start", () => {
+it.effect("asks exactly at heads-up by default and never starts on its own", () => {
   const stopped = makeDeferral("def-1");
   const linked = makeDeferral("def-2", {
     links: [issue],
@@ -332,10 +313,16 @@ it.effect("asks when the stop switch is on, and production defaults never start"
     yield* setup("L0");
     const service = yield* TriggerService.KinTriggerService;
     yield* service.syncItem(stopped);
+    yield* tick(headsUpAt - 1);
+    assert.equal((yield* runOf("def-1"))?.state, "armed");
     yield* tick(headsUpAt);
-    yield* tick(dueAt);
     assert.equal((yield* runOf("def-1"))?.state, "asked");
-    assert.include((yield* cardOf("def-1")).text, "Kin asks before every start for now");
+    const atHeadsUp = yield* cardOf("def-1");
+    assert.include(atHeadsUp.text, "Kin asks before every start for now");
+    assert.deepStrictEqual(atHeadsUp.actions, ["start_now", "monday", "cancel"]);
+    assert.isEmpty(yield* starts());
+    yield* tick(dueAt);
+    assert.deepStrictEqual(yield* cardOf("def-1"), atHeadsUp);
 
     // No stop switch, GitHub reader or L2 yet: every gate asks.
     yield* service
@@ -352,12 +339,7 @@ it.effect("asks when the stop switch is on, and production defaults never start"
     ])
       assert.include(text, reason);
     assert.lengthOf(yield* starts(), 0);
-  }).pipe(
-    Effect.provideService(Deferrals.KinDeferralStopSwitch, {
-      isStopped: () => Effect.succeed(true),
-    }),
-    Effect.provide(layerFor([stopped, linked])),
-  );
+  }).pipe(Effect.provide(layerFor([stopped, linked])));
 });
 
 it.effect(
@@ -398,7 +380,7 @@ it.effect(
       assert.lengthOf(more, 0);
       // The turn that set it up: what the lead does now answers whoever asked there.
       assert.deepStrictEqual(JSON.parse(started!.json).askedIn, ["set-turn"]);
-    }).pipe(openGates(new Map()), Effect.provide(layerFor([asked])));
+    }).pipe(Effect.provide(layerFor([asked])));
   },
 );
 
@@ -1094,13 +1076,14 @@ it.effect("taps that aren't this card's are refused and change nothing", () => {
   }).pipe(Effect.provide(layerFor([deferral, foreign])));
 });
 
-it.effect("once only: the due fire starts first, and the card drawn before it refuses", () =>
+it.effect("once only: the owner starts it, and a due fire or stale tap cannot start it again", () =>
   Effect.gen(function* () {
     yield* setup();
     yield* (yield* TriggerService.KinTriggerService).syncItem(deferral);
     yield* tick(headsUpAt);
-    const headsUp = yield* cardOf("def-1");
-    assert.equal(headsUp.phase, "heads_up");
+    const asked = yield* cardOf("def-1");
+    assert.equal(asked.phase, "asked");
+    assert.equal(outcome(yield* tap("start_now")), "ok");
     yield* tick(dueAt);
     assert.equal((yield* runOf("def-1"))?.state, "started");
     const chat = yield* Chat.KinChatService;
@@ -1109,7 +1092,7 @@ it.effect("once only: the due fire starts first, and the card drawn before it re
         { _tag: "person", orgId, personId: KinPersonId.make(`owner-${orgId}`) },
         {
           widgetId,
-          revision: headsUp.revision,
+          revision: asked.revision,
           actionId: "start_now",
           value: "def-1",
           clientActionId: "late",
@@ -1118,7 +1101,7 @@ it.effect("once only: the due fire starts first, and the card drawn before it re
       .pipe(Effect.result);
     assert.equal(outcome(stale), "widget_changed");
     assert.lengthOf(yield* starts(), 1);
-  }).pipe(openGates(new Map()), Effect.provide(layerFor([deferral]))),
+  }).pipe(Effect.provide(layerFor([deferral]))),
 );
 
 it.effect("the owner check leaves out a deferral a tap cancelled", () => {
@@ -1243,7 +1226,7 @@ it.effect("the owner's Start now starts at L1", () =>
     assert.equal((yield* runOf("def-1"))?.state, "started");
     const [started] = yield* starts();
     assert.include(started!.json, '"_tag":"human"');
-  }).pipe(openGates(new Map()), Effect.provide(layerFor([deferral]))),
+  }).pipe(Effect.provide(layerFor([deferral]))),
 );
 
 // The agent's owner in its chat, but a teammate in the company: owning the chat grants nothing.
@@ -1261,7 +1244,7 @@ it.effect("a teammate who owns the chat can't Start now, Monday or Cancel", () =
     assert.deepStrictEqual({ run: yield* runOf("def-1"), triggers: yield* triggersOf() }, before);
     assert.equal(before.run?.state, "asked");
     assert.lengthOf(yield* starts(), 0);
-  }).pipe(openGates(new Map()), Effect.provide(layerFor([deferral]))),
+  }).pipe(Effect.provide(layerFor([deferral]))),
 );
 
 it.effect("a co-owner demoted to member can't Undo the card they set", () =>
@@ -1277,45 +1260,43 @@ it.effect("a co-owner demoted to member can't Undo the card they set", () =>
   }).pipe(Effect.provide(layerFor([deferral]))),
 );
 
-it.effect(
-  "late due fires: two hours late asks; within the grace, starts after a grace from now",
-  () => {
-    const late = makeDeferral("def-1");
-    const graced = makeDeferral("def-2", { due: "2026-11-13T10:00+05:30" });
-    const gracedDue = Date.parse("2026-11-13T04:30:00.000Z");
-    return Effect.gen(function* () {
-      yield* setup();
-      const service = yield* TriggerService.KinTriggerService;
-      yield* service.syncItem(late);
-      yield* service.syncItem(graced);
+it.effect("late due fires ask immediately with the right reason on each side of 30 minutes", () => {
+  const late = makeDeferral("def-1");
+  const lessLate = makeDeferral("def-2", { due: "2026-11-13T10:00+05:30" });
+  const lessLateDue = Date.parse("2026-11-13T04:30:00.000Z");
+  return Effect.gen(function* () {
+    yield* setup();
+    const service = yield* TriggerService.KinTriggerService;
+    yield* service.syncItem(late);
+    yield* service.syncItem(lessLate);
 
-      const wake = gracedDue + 15 * 60_000;
-      yield* tick(wake);
-      assert.equal((yield* runOf("def-1"))?.state, "asked");
-      const asked = (yield* cardOf("def-1")).text;
-      assert.include(asked, "it's more than 30 minutes late");
-      assert.include(asked, "This was due at 9:00 am.");
-      assert.deepInclude(yield* cardOf("def-1"), {
-        lateSince: DateTime.formatIso(DateTime.makeUnsafe(dueAt)),
-        note: asked.replace(/^Due at .*?\. /, "").replace(/ This was due at .*\.$/, ""),
-      });
+    const wake = lessLateDue + 15 * 60_000;
+    yield* tick(wake);
+    assert.equal((yield* runOf("def-1"))?.state, "asked");
+    const asked = (yield* cardOf("def-1")).text;
+    assert.include(asked, "it's more than 30 minutes late");
+    assert.include(asked, "This was due at 9:00 am.");
+    assert.deepInclude(yield* cardOf("def-1"), {
+      lateSince: DateTime.formatIso(DateTime.makeUnsafe(dueAt)),
+      note: asked.replace(/^Due at .*?\. /, "").replace(/ This was due at .*\.$/, ""),
+    });
 
-      assert.equal((yield* runOf("def-2"))?.state, "grace");
-      const grace = yield* cardOf("def-2");
-      assert.equal(grace.phase, "heads_up");
-      assert.equal(grace.text, "Starting def-2 at 10:45 am. This was due at 10:00 am.");
-      assert.equal(grace.graceEndsAt, DateTime.formatIso(DateTime.makeUnsafe(wake + 30 * 60_000)));
-      assert.lengthOf(yield* starts(), 0);
-      assert.lengthOf(yield* pendingFires(), 0);
+    assert.equal((yield* runOf("def-2"))?.state, "asked");
+    const second = yield* cardOf("def-2");
+    assert.equal(second.phase, "asked");
+    assert.include(second.text, "Kin asks before every start for now");
+    assert.include(second.text, "This was due at 10:00 am.");
+    assert.notInclude(second.text, "it's more than 30 minutes late");
+    assert.equal(second.lateSince, DateTime.formatIso(DateTime.makeUnsafe(lessLateDue)));
+    assert.isEmpty(yield* starts());
+    assert.isEmpty(yield* pendingFires());
 
-      yield* tick(wake + 30 * 60_000);
-      assert.equal((yield* runOf("def-2"))?.state, "started");
-      const [started] = yield* starts();
-      assert.equal(started?.dedupeKey, `deferral:def-2:due:${gracedDue}`);
-      assert.equal((yield* runOf("def-1"))?.state, "asked");
-    }).pipe(openGates(new Map()), Effect.provide(layerFor([late, graced])));
-  },
-);
+    yield* tick(wake + 30 * 60_000);
+    assert.deepStrictEqual(yield* cardOf("def-2"), second);
+    assert.isEmpty(yield* starts());
+    assert.equal((yield* runOf("def-1"))?.state, "asked");
+  }).pipe(Effect.provide(layerFor([late, lessLate])));
+});
 
 it.effect("drops queued fires for disarmed or moved deferrals", () => {
   const items = [
@@ -1348,12 +1329,13 @@ it.effect("drops queued fires for disarmed or moved deferrals", () => {
     assert.lengthOf(yield* pendingFires(), 0);
     assert.equal((yield* runOf("def-1"))?.state, "disarmed");
     assert.equal((yield* runOf("def-2"))?.state, "armed");
-    // 8:50 is handled and goes to grace; the old 9:00 fire isn't taken for the grace fire.
-    assert.equal((yield* runOf("def-3"))?.state, "grace");
-    assert.lengthOf(yield* starts(), 0);
+    assert.equal((yield* runOf("def-3"))?.state, "asked");
+    const movedAsk = yield* cardOf("def-3");
+    assert.include(movedAsk.text, "Due at 8:50 am.");
+    assert.isEmpty(yield* starts());
     yield* tick(dueAt + 30 * 60_000);
-    assert.equal((yield* runOf("def-3"))?.state, "started");
-    assert.lengthOf(yield* starts(), 1);
+    assert.deepStrictEqual(yield* cardOf("def-3"), movedAsk);
+    assert.isEmpty(yield* starts());
     assert.lengthOf(yield* handedReminders(), 0);
 
     yield* tick(Date.parse("2026-11-14T03:30:00.000Z"));
@@ -1361,7 +1343,7 @@ it.effect("drops queued fires for disarmed or moved deferrals", () => {
       (yield* handedReminders()).map((row) => row.itemId),
       ["def-2"],
     );
-  }).pipe(openGates(new Map()), Effect.provide(layerFor(items)));
+  }).pipe(Effect.provide(layerFor(items)));
 });
 
 it.effect(
@@ -1643,7 +1625,7 @@ it.effect("a record a person set aside skips an agent's own start at heads-up", 
     assert.isEmpty(yield* pendingFires());
     yield* tick(dueAt);
     assert.isEmpty(yield* starts());
-  }).pipe(openGates(new Map()), Effect.provide(layerFor([start, closed])));
+  }).pipe(Effect.provide(layerFor([start, closed])));
 });
 
 it.effect("an agent's own follow-up naming a held record in its title is skipped", () => {

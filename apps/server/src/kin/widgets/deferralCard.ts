@@ -58,7 +58,6 @@ const changed = new KinChatError({
   reason: "widget_changed",
   message: "This card changed or was answered. Look at it again.",
 });
-const PENDING = ["heads_up", "asked", "grace"];
 
 const isDeferralAction = (actionId: string): actionId is KinDeferralCardAction =>
   KIN_DEFERRAL_CARD_ACTIONS.some((action) => action === actionId);
@@ -120,8 +119,7 @@ export const applyDeferralTap = Effect.fn("KinDeferralCard.apply")(function* (
   const [run] = yield* sql<{ state: string; dueAt: number | null; snapshot: string }>`SELECT
       state, due_at AS "dueAt", snapshot_json AS snapshot FROM kin_deferral_runs
     WHERE org_id = ${orgId} AND item_id = ${itemId} ORDER BY item_id`;
-  if (run === undefined || run.dueAt !== dueAt || !PENDING.includes(run.state))
-    return yield* changed;
+  if (run === undefined || run.dueAt !== dueAt || run.state !== "asked") return yield* changed;
   const snapshot = yield* decodeSnapshot(run.snapshot).pipe(Effect.mapError(() => changed));
   if (committed === undefined)
     return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
