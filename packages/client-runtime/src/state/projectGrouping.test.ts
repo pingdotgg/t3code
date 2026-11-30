@@ -562,13 +562,22 @@ describe("buildProjectGroups", () => {
     const nestedClone = makeProject("nested", "/repo/copy", {
       repositoryIdentity: { ...repositoryIdentity, rootPath: "/repo/copy" },
     });
-    const roots = projectPathOwnershipRoots({
-      project: outer,
-      projects: [outer, nestedClone],
-      settings: settings("repository"),
-      worktreePath: null,
+    const freshWithoutIdentity = makeProject("nested-new", "/repo/copy", {
+      repositoryIdentity: null,
+      updatedAt: "2026-08-01T00:00:00.000Z",
     });
-    expect(roots.find((entry) => entry.root === "/repo/copy")?.isCheckout).toBe(true);
+    for (const projects of [
+      [outer, nestedClone],
+      [outer, { ...nestedClone, updatedAt: "2026-06-01T00:00:00.000Z" }, freshWithoutIdentity],
+    ]) {
+      const roots = projectPathOwnershipRoots({
+        project: outer,
+        projects,
+        settings: settings("repository"),
+        worktreePath: null,
+      });
+      expect(roots.find((entry) => entry.root === "/repo/copy")?.isCheckout).toBe(true);
+    }
   });
 
   it("maps a repository subfolder's paths through the outer checkout", () => {

@@ -345,8 +345,15 @@ export function projectPathOwnershipRoots(input: {
   // A member nested in another on its machine (a repository's subfolder project) is part of that
   // copy, so paths map through the outer folder and keep the subfolder in the relative path.
   // A nested folder that is its own repository's root is an independent checkout.
+  const isOwnRepositoryRoot = (member: EnvironmentProject) => {
+    const key = derivePhysicalProjectKey(member);
+    // Grouping can take an older registration's repository, so its root counts too.
+    return input.projects.some(
+      (project) => derivePhysicalProjectKey(project) === key && isRepositoryRootProject(project),
+    );
+  };
   const isNested = (member: EnvironmentProject) =>
-    !isRepositoryRootProject(member) &&
+    !isOwnRepositoryRoot(member) &&
     members.some((outer) => {
       if (outer === member || outer.environmentId !== member.environmentId) return false;
       const relative = workspaceRelativeFilePath(member.workspaceRoot, outer.workspaceRoot);
