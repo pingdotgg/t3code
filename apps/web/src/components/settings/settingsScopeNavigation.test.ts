@@ -297,10 +297,20 @@ describe("scheduled task scope navigation", () => {
     expect(router.state.matches.at(-1)?.search).toEqual({});
   });
 
+  it("keeps the scope when leaving scheduled tasks with its search", async () => {
+    const router = createSettingsRouter("/settings/general?machine=remote-server");
+    await router.navigate({ to: "/settings/scheduled-tasks" });
+    await router.navigate({
+      from: "/settings",
+      to: "/settings/source-control",
+      search: (prev) => prev,
+    });
+    expect(router.state.location.search).toEqual({ machine: "remote-server" });
+  });
+
   it("drops numeric, boolean, and blank taskId and environmentId params instead of leaking raw search values", async () => {
     for (const [url, expectedMatched, expectedNavigated] of [
       ["/settings/scheduled-tasks?taskId=123", {}, {}],
-      ["/settings/scheduled-tasks?taskId=true", {}, {}],
       ["/settings/scheduled-tasks?taskId=%20", {}, {}],
       ["/settings/scheduled-tasks?environmentId=123&taskId=true", {}, {}],
       [

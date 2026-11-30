@@ -109,15 +109,15 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
   environmentId?: EnvironmentId | undefined;
   taskId?: ScheduledTaskId | undefined;
 } {
-  const environmentId = Option.getOrUndefined(decodeEnvironmentId(raw.environmentId));
-  const taskId = Option.getOrUndefined(decodeScheduledTaskId(raw.taskId));
+  // A present but invalid key decodes to explicit undefined so the router's search merge cannot
+  // keep the raw value; an absent key stays absent so retainSettingsScope still carries the scope.
   return {
-    // Keep invalid present keys as explicit undefined so they override raw parent search values
-    // without forging keys on clean navigations or scope resets.
-    ...(environmentId !== undefined || Object.hasOwn(raw, "environmentId")
-      ? { environmentId }
+    ...(Object.hasOwn(raw, "environmentId")
+      ? { environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)) }
       : {}),
-    ...(taskId !== undefined || Object.hasOwn(raw, "taskId") ? { taskId } : {}),
+    ...(Object.hasOwn(raw, "taskId")
+      ? { taskId: Option.getOrUndefined(decodeScheduledTaskId(raw.taskId)) }
+      : {}),
   };
 }
 
