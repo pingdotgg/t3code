@@ -5251,7 +5251,7 @@
   "ea4beda46b22b8b0": "处理的 token",
   "212d974007cacf3f": "* 按完整 API 费率计费时",
   "45340a7dc1f89d51": "{count, plural, other {共 {sessions} 个会话}}",
-  "2a57181a9d128463": "占费用的 {share} · {tokens} token",
+  "1f72a25fddc7ab59": "占费用的 {share} · {tokens} token",
   "d8a6a99fbdda0d3e": "占 token 的 {share} · {cost}",
   "19a3f4f2ba09e787": "总计",
   "fcc03ac164ca00af": "每活跃小时 {tokens}",
@@ -5280,7 +5280,7 @@
   "acdde9c11660b3e7": "{cost} 溢价",
   "52eb4ae22e3de46b": "按模型",
   "0f806caee7d50d39": "占 token 的 {share} · 无已知费率",
-  "fa8c94215417c702": "无已知费率 · {tokens} token",
+  "dcd7939cdfa2b1d1": "无已知费率 · {tokens} token",
   "77798cfa0f392e89": "未定价",
   "ab4208cfa3aa2c7c": [
     "在共享同一转写目录的环境间只计一次：",

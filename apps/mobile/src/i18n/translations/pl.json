@@ -5237,7 +5237,7 @@
   "ea4beda46b22b8b0": "Przetworzone tokeny",
   "212d974007cacf3f": "* przy rozliczaniu w pełnej stawce API",
   "45340a7dc1f89d51": "{count, plural, one {W {sessions} sesji} few {W {sessions} sesjach} many {W {sessions} sesjach} other {W {sessions} sesjach}}",
-  "2a57181a9d128463": "{share} kosztu · {tokens} tokenów",
+  "1f72a25fddc7ab59": "{share} kosztu · {tokens} {n, plural, one {token} few {tokeny} many {tokenów} other {tokena}}",
   "d8a6a99fbdda0d3e": "{share} tokenów · {cost}",
   "19a3f4f2ba09e787": "Sumy",
   "fcc03ac164ca00af": "{tokens} na aktywną godzinę",
@@ -5266,7 +5266,7 @@
   "acdde9c11660b3e7": "{cost} dopłaty",
   "52eb4ae22e3de46b": "Wg modelu",
   "0f806caee7d50d39": "{share} tokenów · brak znanych stawek",
-  "fa8c94215417c702": "brak znanych stawek · {tokens} tokenów",
+  "dcd7939cdfa2b1d1": "brak znanych stawek · {tokens} {n, plural, one {token} few {tokeny} many {tokenów} other {tokena}}",
   "77798cfa0f392e89": "Niewycenione",
   "ab4208cfa3aa2c7c": [
     "Liczone raz w środowiskach współdzielących katalog transkrypcji:",

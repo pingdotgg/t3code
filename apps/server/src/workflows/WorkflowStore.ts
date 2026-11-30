@@ -1543,7 +1543,8 @@ export const make = Effect.gen(function* () {
     }),
     steps: Effect.fn("WorkflowStore.steps")(function* (runId) {
       // A resumed run waiting to take back a held place is queued at that step again, but the
-      // places it takes back together do not queue behind each other.
+      // places it takes back together do not queue behind each other. Resumed runs go back in the
+      // order of their first returning place in any pool, as `give` lets them in.
       return yield* sql<StepRow>`
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
@@ -1554,7 +1555,11 @@ export const make = Effect.gen(function* () {
                  JOIN workflow_pool_places other
                    ON other.pool = me.pool
                    AND ((other.state = 'returning' AND (me.state = 'queued'
-                     OR (me.state = 'returning' AND other.run_id != me.run_id AND other.seq < me.seq)))
+                     OR (me.state = 'returning' AND other.run_id != me.run_id
+                       AND (SELECT MIN(seq) FROM workflow_pool_places
+                            WHERE run_id = other.run_id AND state = 'returning')
+                         < (SELECT MIN(seq) FROM workflow_pool_places
+                            WHERE run_id = me.run_id AND state = 'returning'))))
                      OR (other.state = 'queued' AND me.state = 'queued' AND other.seq < me.seq))
                  JOIN workflow_runs r ON r.run_id = other.run_id AND r.status != 'paused'
                  WHERE me.run_id = s.run_id AND me.name = s.name
