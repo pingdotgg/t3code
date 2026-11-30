@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AccessibilityInfo, View } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -24,10 +24,10 @@ import type { KinPresence } from "@t3tools/contracts";
 
 import {
   KIN_PRESENCE_TICK_MS,
-  createKinLabelHold,
   kinPresenceNeedsClock,
   kinPresenceTimerStart,
   kinWorkingLines,
+  type KinLabelHoldSnapshot,
   type KinStopState,
   type KinWorkingLine,
 } from "@t3tools/client-runtime/kin/kinLive";
@@ -62,6 +62,8 @@ export function useKinPresenceNow(active: boolean): number {
  */
 export function KinPresenceLines(props: {
   readonly presence: ReadonlyArray<KinPresence>;
+  /** The chat's label hold, shared with the bar's face. */
+  readonly held: KinLabelHoldSnapshot;
   readonly direct: boolean;
   /** The chat's last turn ended without its reply: no happy moment for it. */
   readonly failed: boolean;
@@ -73,16 +75,8 @@ export function KinPresenceLines(props: {
   readonly stops: ReadonlyMap<string, KinStopState>;
 }) {
   const now = useKinPresenceNow(props.presence.some(kinPresenceNeedsClock));
-  const [hold] = useState(createKinLabelHold);
-  const held = useSyncExternalStore(hold.subscribe, hold.snapshot, hold.snapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms or cancels a single expiry timer per working line so brief tool labels stay readable
-  useEffect(() => {
-    hold.sync(props.presence);
-  }, [hold, props.presence]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending label-hold timers on unmount
-  useEffect(() => () => hold.dispose(), [hold]);
   const done = useKinDoneFaces(props.presence, (wakeupId) => props.stops.has(wakeupId));
-  const rows = kinWorkingLines(props.presence, now, noStop, held);
+  const rows = kinWorkingLines(props.presence, now, noStop, props.held);
   const finished = props.failed
     ? []
     : done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
@@ -165,7 +159,7 @@ function KinPresenceLine(props: {
         <KinAvatar
           avatar={kinAgentAvatar(presence.agentId)}
           size="small"
-          face={{ state: kinAgentFaceState(presence, false), live: props.live }}
+          face={{ state: kinAgentFaceState(props.row, false), live: props.live }}
         />
       )}
       <View className="min-w-0 shrink flex-row items-center gap-1.5">

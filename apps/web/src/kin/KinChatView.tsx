@@ -59,7 +59,6 @@ import {
   kinChatReadOnlyLine,
 } from "@t3tools/client-runtime/kin/kinLeadPresentation";
 import {
-  createKinLabelHold,
   kinComposerAction,
   kinMayStopAgent,
   kinPresenceNeedsClock,
@@ -67,6 +66,7 @@ import {
   kinWorkingLines,
   kinLatestReadableSeq,
   type KinStopState,
+  type KinLabelHoldSnapshot,
   type KinWorkingLine,
 } from "@t3tools/client-runtime/kin/kinLive";
 import {
@@ -74,7 +74,7 @@ import {
   kinLastTurnFailed,
   kinLiveFaces,
 } from "@t3tools/client-runtime/kin/kinFaces";
-import { useKinDoneFaces } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
+import { useKinDoneFaces, useKinLabelHold } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { KIN_WORKING_COPY } from "@t3tools/client-runtime/kin/kinChatWorking";
 import { useKinSendHoldNow } from "@t3tools/client-runtime/kin/react/kinSendHold";
 import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
@@ -123,7 +123,6 @@ import {
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
@@ -328,13 +327,16 @@ export function KinChatView(props: {
       : NO_PRESENCE;
   const tasks = state._tag === "ready" ? kinChatStatusLine(state.chat.value.widgets) : null;
   const messages = state._tag === "ready" ? state.chat.value.messages : null;
+  const held = useKinLabelHold(presence);
   // A direct chat's agent: alive in the header, showing what its turn does.
   const headerFace: KinFace | undefined =
     avatar?.kind !== "agent" || isGroup || messages === null
       ? undefined
       : {
           state: kinAgentFaceState(
-            presence.find((line) => kinAgentAvatar(line.agentId).seed === avatar.seed),
+            kinWorkingLines(presence, nowMs, noStop, held).find(
+              (row) => kinAgentAvatar(row.presence.agentId).seed === avatar.seed,
+            ),
             kinLastTurnFailed(messages),
           ),
           live: kinLiveFaces({ direct: true, lines: [] }).header,
@@ -463,6 +465,7 @@ export function KinChatView(props: {
           mentionable={screen.mentionable}
           unread={kinUnreadToMark(summary)}
           presence={presence}
+          held={held}
           mayStop={kinMayStopAgent({
             canInterrupt,
             direct: summary?.kind === "direct",
@@ -660,6 +663,8 @@ function KinChatFeed(props: {
   readonly viewer: KinFeedViewer;
   readonly unread: number | null;
   readonly presence: ReadonlyArray<KinPresence>;
+  /** The chat's label hold, shared with the header face. */
+  readonly held: KinLabelHoldSnapshot;
   /** Whether the viewer may stop this agent's run here; the host still decides. */
   readonly mayStop: (agentId: string) => boolean;
   readonly stopLead: ((wakeupId: string) => Promise<boolean>) | null;
@@ -1276,6 +1281,7 @@ function KinChatFeed(props: {
           <KinPresenceLines
             environmentId={props.environmentId}
             presence={props.presence}
+            held={props.held}
             direct={props.direct}
             failed={kinLastTurnFailed(props.chat.value.messages)}
             showName={!props.direct}
@@ -1365,6 +1371,7 @@ function KinChatFeed(props: {
 function KinPresenceLines(props: {
   readonly environmentId: EnvironmentId;
   readonly presence: ReadonlyArray<KinPresence>;
+  readonly held: KinLabelHoldSnapshot;
   readonly direct: boolean;
   /** The chat's last turn ended without its reply: no happy moment for it. */
   readonly failed: boolean;
@@ -1373,16 +1380,8 @@ function KinPresenceLines(props: {
   readonly agentNames: ReadonlyMap<string, string>;
 }) {
   const now = useKinPresenceNow(props.presence.some(kinPresenceNeedsClock));
-  const [hold] = useState(createKinLabelHold);
-  const held = useSyncExternalStore(hold.subscribe, hold.snapshot, hold.snapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms or cancels a single expiry timer per working line so brief tool labels stay readable
-  useEffect(() => {
-    hold.sync(props.presence);
-  }, [hold, props.presence]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending label-hold timers on unmount
-  useEffect(() => () => hold.dispose(), [hold]);
   const done = useKinDoneFaces(props.presence, (wakeupId) => props.stops.has(wakeupId));
-  const rows = kinWorkingLines(props.presence, now, noStop, held);
+  const rows = kinWorkingLines(props.presence, now, noStop, props.held);
   const finished = props.failed
     ? []
     : done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
@@ -1446,7 +1445,7 @@ function KinPresenceLine(props: {
         <KinAvatar
           avatar={kinAgentAvatar(presence.agentId)}
           size="sm"
-          face={{ state: kinAgentFaceState(presence, false), live: props.live }}
+          face={{ state: kinAgentFaceState(props.row, false), live: props.live }}
         />
       </div>
       <p role="status" aria-live="polite" className="flex min-w-0 items-center gap-1.5">

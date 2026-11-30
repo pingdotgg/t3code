@@ -1,5 +1,7 @@
 import type { KinAgentId, KinMessageId, KinPresence, KinWakeupId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { createKinLabelHold, kinWorkingLines } from "./kinLive.ts";
 
 import {
   KIN_FACE_DOZE_AFTER_MS,
@@ -56,29 +58,69 @@ describe("kinInitialsTone", () => {
   });
 });
 
-const line = (state: KinPresence["state"], label: string | null = null) => ({ state, label });
+// A working line as the person sees it: the presence's state and the line's shown words.
+const row = (state: KinPresence["state"], text: string) => ({
+  presence: { state },
+  line: { text },
+});
 
 describe("kinAgentFaceState", () => {
   it.each([
     [undefined, false, "idle"],
     [undefined, true, "failed"],
-    [line("seen"), false, "idle"],
-    [line("starting"), false, "thinking"],
-    [line("thinking", "Thinking"), false, "thinking"],
-    [line("writing", "Writing a reply"), false, "writing"],
-    [line("working", "Checking my notes"), false, "reading"],
-    [line("working", "Reading a pull request"), false, "reading"],
-    [line("working", "Looking at what you sent"), false, "reading"],
-    [line("working", "Making a doc"), false, "writing"],
-    [line("working", "Setting a reminder"), false, "writing"],
-    [line("working", "Working"), false, "thinking"],
-    [line("working"), false, "thinking"],
-    [line("working", "Couldn't post: limit"), false, "failed"],
-    [line("paused", "Paused"), false, "waiting"],
-    [line("deferred"), false, "waiting"],
-    [line("stalled"), false, "waiting"],
-  ] as const)("%j (failed %j) shows %j", (presence, failed, expected) => {
-    expect(kinAgentFaceState(presence, failed)).toBe(expected);
+    [row("starting", "Starting…"), false, "thinking"],
+    [row("starting", "Starting · 0:21"), false, "thinking"],
+    [row("thinking", "Thinking…"), false, "thinking"],
+    [row("writing", "Writing a reply…"), false, "writing"],
+    [row("working", "Checking my notes"), false, "reading"],
+    [row("working", "Reading a pull request"), false, "reading"],
+    [row("working", "Looking at what you sent"), false, "reading"],
+    [row("working", "Making a doc"), false, "writing"],
+    [row("working", "Setting a reminder"), false, "writing"],
+    [row("working", "Working…"), false, "thinking"],
+    [row("working", ""), false, "thinking"],
+    [row("working", "Couldn't post: limit"), false, "failed"],
+    [row("paused", "Paused"), false, "waiting"],
+    [row("deferred", "Waiting for budget"), false, "waiting"],
+    [row("stalled", "No output for 3 min"), false, "waiting"],
+  ] as const)("%j (failed %j) shows %j", (shown, failed, expected) => {
+    expect(kinAgentFaceState(shown, failed)).toBe(expected);
+  });
+
+  it("reads the label the line shows, so churn under a held label changes nothing", () => {
+    const start = Date.parse("2026-11-30T09:00:00.000Z");
+    let elapsed = 0;
+    vi.useFakeTimers({ now: start });
+    const hold = createKinLabelHold();
+    const advance = (ms: number) => {
+      elapsed += ms;
+      vi.advanceTimersByTime(ms);
+    };
+    const turn = (state: KinPresence["state"], label: string): KinPresence => ({
+      agentId: "agent-finn" as KinAgentId,
+      wakeupId: "w-finn" as KinWakeupId,
+      state,
+      label,
+      startedAt: "2026-11-30T09:00:00.000Z",
+      since: "2026-11-30T09:00:00.000Z",
+    });
+    const faces = (entries: ReadonlyArray<KinPresence>) => {
+      hold.sync(entries);
+      return kinWorkingLines(entries, start + elapsed, () => false, hold.snapshot()).map((one) =>
+        kinAgentFaceState(one, false),
+      );
+    };
+    expect(faces([turn("working", "Checking my notes")])).toEqual(["reading"]);
+    for (const state of ["thinking", "working", "thinking"] as const) {
+      advance(250);
+      expect(faces([turn(state, state === "thinking" ? "Thinking" : "Checking my notes")])).toEqual(
+        ["reading"],
+      );
+    }
+    advance(2_000);
+    expect(faces([turn("thinking", "Thinking")])).toEqual(["thinking"]);
+    hold.dispose();
+    vi.useRealTimers();
   });
 });
 

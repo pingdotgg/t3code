@@ -167,8 +167,11 @@ import {
   kinPresenceLine,
   kinPresenceNeedsClock,
   kinLatestReadableSeq,
+  kinWorkingLines,
+  type KinLabelHoldSnapshot,
   type KinStopState,
 } from "@t3tools/client-runtime/kin/kinLive";
+import { useKinLabelHold } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
 import {
   kinAgentAvatar,
@@ -804,14 +807,18 @@ function KinChatPage(props: {
   const tasks = state._tag === "ready" ? kinChatStatusLine(state.chat.value.widgets) : null;
   const avatar = props.avatar ?? { kind: "agent", seed: `chat:${props.chatId}` };
   const messages = state._tag === "ready" ? state.chat.value.messages : null;
+  const presenceAll = livePresenceAll(state);
+  const held = useKinLabelHold(presenceAll);
+  // The face reads only the line's words, which no clock changes.
+  const faceNow = useKinPresenceNow(false);
   // A direct chat's agent: alive in the bar while the chat is on screen.
   const headerFace: KinFace | undefined =
     avatar.kind !== "agent" || props.direct !== true || messages === null
       ? undefined
       : {
           state: kinAgentFaceState(
-            livePresenceAll(state).find(
-              (line) => kinAgentAvatar(line.agentId).seed === avatar.seed,
+            kinWorkingLines(presenceAll, faceNow, noStop, held).find(
+              (row) => kinAgentAvatar(row.presence.agentId).seed === avatar.seed,
             ),
             kinLastTurnFailed(messages),
           ),
@@ -851,7 +858,8 @@ function KinChatPage(props: {
             unread={props.unread}
             teamRoomId={props.teamRoomId ?? null}
             markRead={props.markRead}
-            presence={livePresenceAll(state)}
+            presence={presenceAll}
+            held={held}
             mayStop={props.mayStop ?? noStop}
             stopLead={props.stopLead ?? null}
             members={props.members ?? []}
@@ -1029,6 +1037,8 @@ function KinChatFeed(props: {
   readonly teamRoomId: KinChatId | null;
   readonly markRead: MarkRead | null;
   readonly presence: ReadonlyArray<KinPresence>;
+  /** The chat's label hold, shared with the bar's face. */
+  readonly held: KinLabelHoldSnapshot;
   readonly mayStop: (agentId: string) => boolean;
   readonly stopLead: StopLead | null;
   readonly members: ReadonlyArray<KinChatMember>;
@@ -1993,6 +2003,7 @@ function KinChatFeed(props: {
           >
             <KinPresenceLines
               presence={props.presence}
+              held={props.held}
               direct={props.direct}
               failed={kinLastTurnFailed(props.chat.value.messages)}
               visible={focused && followsEnd}

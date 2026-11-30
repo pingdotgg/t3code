@@ -1,7 +1,8 @@
 // @effect-diagnostics globalDate:off globalTimers:off - A face's one-shot timers run in React, outside an Effect runtime.
 import type { KinPresence } from "@t3tools/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { createKinLabelHold, type KinLabelHoldSnapshot } from "../kinLive.ts";
 import {
   KIN_FACE_DONE_MS,
   KIN_FACE_DOZE_AFTER_MS,
@@ -69,4 +70,20 @@ export function useKinDoneFaces(
     return () => clearTimeout(timer);
   }, [done]);
   return done;
+}
+
+/**
+ * A chat's label hold: brief tool labels stay readable before "Thinking" replaces them. One per
+ * chat, so its header face and its working lines read the same words.
+ */
+export function useKinLabelHold(presence: ReadonlyArray<KinPresence>): KinLabelHoldSnapshot {
+  const [hold] = useState(createKinLabelHold);
+  const held = useSyncExternalStore(hold.subscribe, hold.snapshot, hold.snapshot);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms or cancels a single expiry timer per working line so brief tool labels stay readable
+  useEffect(() => {
+    hold.sync(presence);
+  }, [hold, presence]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending label-hold timers on unmount
+  useEffect(() => () => hold.dispose(), [hold]);
+  return held;
 }

@@ -78,38 +78,41 @@ export const KIN_FACE_DOZE_AFTER_MS = 3 * 60_000;
 
 const BUSY: ReadonlySet<KinFaceState> = new Set(["thinking", "reading", "writing"]);
 const kinFaceBusy = (state: KinFaceState) => BUSY.has(state);
+const BUSY_PRESENCE: ReadonlySet<KinPresence["state"]> = new Set([
+  "starting",
+  "thinking",
+  "working",
+  "writing",
+]);
 
-// The presence label comes from the host's fixed table ("Checking my notes", "Making a doc").
+// The line's words come from the host's fixed table ("Checking my notes", "Making a doc").
 const READS = /^(?:checking|reading|looking|searching|catching up|reviewing)\b/iu;
+const GENERIC = /^(?:thinking|working|starting)\b/iu;
 const REFUSED = /^couldn['’]t\b/iu;
 
+/** A working line as the person sees it: its turn's state and the words the line shows. */
+export interface KinShownLine {
+  readonly presence: Pick<KinPresence, "state">;
+  readonly line: { readonly text: string };
+}
+
 /**
- * The face for one agent's presence line, the one the chat already shows. `failed` is whether the
- * chat's newest message is the host's notice that a turn ended without its reply.
+ * The face for one agent's working line. A busy face follows only the words the line shows, so
+ * churn under a held label changes nothing; empty or generic words read as thinking. `failed` is
+ * whether the chat's newest message is the host's notice that a turn ended without its reply.
  */
-export function kinAgentFaceState(
-  presence: Pick<KinPresence, "state" | "label"> | undefined,
-  failed: boolean,
-): KinFaceState {
-  const label = presence?.label?.trim() ?? "";
-  if (REFUSED.test(label)) return "failed";
-  switch (presence?.state) {
-    case undefined:
-    case "seen":
-      return failed ? "failed" : "idle";
-    case "starting":
-    case "thinking":
-      return "thinking";
-    case "writing":
-      return "writing";
-    case "working":
-      if (READS.test(label)) return "reading";
-      return label === "" || /^working\b/iu.test(label) ? "thinking" : "writing";
+export function kinAgentFaceState(shown: KinShownLine | undefined, failed: boolean): KinFaceState {
+  if (shown === undefined || shown.presence.state === "seen") return failed ? "failed" : "idle";
+  const text = shown.line.text.trim();
+  if (REFUSED.test(text)) return "failed";
+  switch (shown.presence.state) {
     case "paused":
     case "deferred":
     case "stalled":
       return "waiting";
   }
+  if (text === "" || GENERIC.test(text)) return "thinking";
+  return READS.test(text) ? "reading" : "writing";
 }
 
 /** Whether a chat's newest message says its last turn failed. Progress updates don't count. */
@@ -131,7 +134,7 @@ export const kinFaceAfter = (previous: KinFaceState, next: KinFaceState): KinFac
  * A turn someone stopped, or one only held, ends without it.
  */
 export function kinEndedTurns(
-  previous: ReadonlyArray<Pick<KinPresence, "agentId" | "wakeupId" | "state" | "label">>,
+  previous: ReadonlyArray<Pick<KinPresence, "agentId" | "wakeupId" | "state">>,
   next: ReadonlyArray<Pick<KinPresence, "agentId" | "state">>,
   stopped: (wakeupId: string) => boolean,
 ): ReadonlyArray<string> {
@@ -140,7 +143,7 @@ export function kinEndedTurns(
     .filter(
       (one) =>
         !still.has(one.agentId) &&
-        kinFaceBusy(kinAgentFaceState(one, false)) &&
+        BUSY_PRESENCE.has(one.state) &&
         (one.wakeupId === null || !stopped(one.wakeupId)),
     )
     .map((one) => one.agentId);
