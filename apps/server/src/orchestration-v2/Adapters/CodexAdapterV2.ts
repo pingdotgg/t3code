@@ -8406,7 +8406,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // A wake turn that never started leaves the goal waiting for the next wake.
               Effect.onError(() =>
                 Effect.sync(() => {
-                  if (pausedForWake && !activation.stopped) goalsPausedForWake.add(threadId);
+                  if (
+                    pausedForWake &&
+                    !activation.stopped &&
+                    goalsByNativeThread.get(threadId)?.status === "paused"
+                  ) {
+                    goalsPausedForWake.add(threadId);
+                  }
                 }),
               ),
             );
@@ -8935,9 +8941,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 projectedGoal.resumeOnWake === true &&
                 !goalsByNativeThread.has(nativeThreadId)
               ) {
-                const { goal } = yield* client.request("thread/goal/get", {
-                  threadId: nativeThreadId,
-                });
+                const { goal } = yield* client
+                  .request("thread/goal/get", { threadId: nativeThreadId })
+                  .pipe(withAppServerDeadline("thread/goal/get"));
                 recordNativeGoal(
                   nativeThreadId,
                   goal == null ? null : providerGoalFromCodex(goal),
