@@ -3617,6 +3617,43 @@ it.effect(
         yield* suggest("add tests");
         assert.deepEqual(yield* Queue.take(received), { runId, text: "add tests" });
 
+        // Tab sends text only, so a repeat of a prompt that carried a screenshot is never offered.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+                threadId,
+                runId: null,
+                nodeId: null,
+                role: "user",
+                text: "explain this",
+                attachments: [
+                  {
+                    type: "image",
+                    id: "screenshot-1",
+                    name: "screenshot.png",
+                    mimeType: "image/png",
+                    sizeBytes: 1024,
+                  },
+                ],
+                streaming: false,
+                createdBy: "user",
+                creationSource: "web",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        yield* suggest("Explain  this");
+        yield* suggest("explain this error");
+        assert.deepEqual(yield* Queue.take(received), { runId, text: "explain this error" });
+
         yield* eventSink.write({
           events: [
             {
