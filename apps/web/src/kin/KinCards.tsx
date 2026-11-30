@@ -888,6 +888,8 @@ function KinChoiceCard(props: {
   };
   const dismissible = canAct && kinChoiceDismissible(choice, phase, props.viewerPersonId);
   const dismissed = kinChoiceDismissedLine(choice, props.viewerPersonId);
+  // An open ask's status sits under its buttons; a settled one's after what became of it.
+  const openAsk = blocks !== null && answered === null && phase !== "expired" && canAct;
   const undoOffer = kinChoiceUndoOffer(
     choice,
     { ownerLevel: props.ownerLevel, canAct },
@@ -1067,6 +1069,9 @@ function KinChoiceCard(props: {
               />
             </>
           )}
+          {blocks.status === null ? null : (
+            <p className="text-xs text-muted-foreground">{blocks.status}</p>
+          )}
           {dismissible ? (
             <div className="flex">
               <Button
@@ -1135,7 +1140,7 @@ function KinChoiceCard(props: {
         </>
       )}
       {decided === null ? null : <p className="text-xs text-muted-foreground">{decided}</p>}
-      {blocks?.status == null ? null : (
+      {blocks?.status == null || openAsk ? null : (
         <p className="text-xs text-muted-foreground">{blocks.status}</p>
       )}
       {undoOffer === null ? null : (
