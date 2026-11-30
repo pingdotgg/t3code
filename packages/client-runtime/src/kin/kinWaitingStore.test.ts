@@ -42,6 +42,15 @@ const browser = () => {
   let payload: string | null = null;
   let lock: Promise<unknown> = Promise.resolve();
   const tabs = new Set<() => void>();
+  /** Holds the lock, as another tab mid-write would; returns how to let go. */
+  const hold = () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    lock = lock.then(() => held);
+    return release;
+  };
   const tab = () => {
     let heard: (() => void) | null = null;
     return {
@@ -63,7 +72,7 @@ const browser = () => {
       raw: () => payload,
     };
   };
-  return { tab };
+  return { tab, hold };
 };
 
 const one = (id: string): KinWaitingState => ({
@@ -298,5 +307,51 @@ describe("one sender", () => {
     expect(one_.store.read(ada).items.map((item) => [item.id, item.held])).toEqual([
       ["a", "notSaved"],
     ]);
+  });
+
+  it("two tabs: an Edit that loses to a Send now does nothing", async () => {
+    const shared = browser();
+    const left = tab(shared.tab(), "s-1");
+    const right = tab(shared.tab(), "s-2");
+    await Promise.all([left.store.load(), right.store.load()]);
+    const stopped = { ...one("a").items[0]!, held: "stopped" as const };
+    left.store.write(ada, { ...KIN_WAITING_EMPTY, items: [stopped] });
+    await left.store.flushWrites();
+    await right.store.flushWrites();
+    expect(right.store.read(ada).items.map((item) => item.id)).toEqual(["a"]);
+
+    // Send now in one tab takes the claim first; the other's Edit and Remove come after.
+    const release = shared.hold();
+    const sending = left.watcher.sendNow(ada, "a");
+    const edited = right.watcher.take(ada, "a");
+    const removed = right.watcher.remove(ada, "a");
+    // Until the claim settles, nothing changes on the losing tab's screen.
+    expect(right.store.read(ada).items.map((item) => item.id)).toEqual(["a"]);
+    release();
+
+    expect(await sending).toBe(true);
+    expect(await edited).toBeNull();
+    expect(await removed).toBe(false);
+    for (const one_ of [left, right, left, right]) await one_.store.flushWrites();
+    expect([...left.sent, ...right.sent]).toEqual(["body a"]);
+    expect(right.store.read(ada).items).toEqual([]);
+    expect(JSON.parse(shared.tab().raw()!).records).toEqual([]);
+  });
+
+  it("Edit and Remove that win take the message out, from every tab", async () => {
+    const shared = browser();
+    const left = tab(shared.tab(), "s-1");
+    const right = tab(shared.tab(), "s-2");
+    await Promise.all([left.store.load(), right.store.load()]);
+    const stopped = (id: string) => ({ ...one(id).items[0]!, held: "stopped" as const });
+    left.store.write(ada, { ...KIN_WAITING_EMPTY, items: [stopped("a"), stopped("b")] });
+    await left.store.flushWrites();
+    await right.store.flushWrites();
+    expect(await right.watcher.take(ada, "a")).toBe("body a");
+    expect(await right.watcher.remove(ada, "b")).toBe(true);
+    for (const one_ of [left, right, left]) await one_.store.flushWrites();
+    expect(left.store.read(ada).items).toEqual([]);
+    expect(JSON.parse(shared.tab().raw()!).records).toEqual([]);
+    expect([...left.sent, ...right.sent]).toEqual([]);
   });
 });

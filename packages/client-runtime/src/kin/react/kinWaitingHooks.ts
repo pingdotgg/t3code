@@ -39,9 +39,9 @@ export interface KinWaitingControls {
   readonly stopped: (wakeupId: string) => void;
   readonly sendNow: (id: string) => Promise<void>;
   readonly sendAll: () => Promise<void>;
-  readonly remove: (id: string) => void;
-  /** Takes the message out for the composer to edit; null if it is gone. */
-  readonly take: (id: string) => string | null;
+  readonly remove: (id: string) => Promise<void>;
+  /** Takes the message out for the composer to edit; null if another window has it or it is gone. */
+  readonly take: (id: string) => Promise<string | null>;
 }
 
 /**
@@ -101,15 +101,6 @@ export function useKinWaiting(
     view !== null &&
     (kinWaitingRunGoing(view) || (live && waitingNow && state.watch?.kind === "next"));
 
-  const without = (id: string) => {
-    if (key === null) return null;
-    const current = store.read(key);
-    const item = current.items.find((one) => one.id === id);
-    if (item === undefined) return null;
-    store.write(key, { ...current, items: current.items.filter((one) => one.id !== id) });
-    return item;
-  };
-
   return {
     offered,
     rows,
@@ -129,10 +120,10 @@ export function useKinWaiting(
       if (key === null) return;
       for (const item of store.read(key).items) if (!(await watcher.sendNow(key, item.id))) return;
     },
-    remove: (id) => {
-      without(id);
+    remove: async (id) => {
+      if (key !== null) await watcher.remove(key, id);
     },
-    take: (id) => without(id)?.body ?? null,
+    take: async (id) => (key === null ? null : watcher.take(key, id)),
   };
 }
 

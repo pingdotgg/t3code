@@ -208,6 +208,19 @@ export function createKinWaitingWatcher(options: {
     }
   };
 
+  /**
+   * Takes a message out for Edit or Remove: the same claim a send takes comes first, so nothing on
+   * screen changes until it is won. Lost, or not recorded: nothing happens here.
+   */
+  const takeOut = async (key: KinWaitingChatKey, id: string) => {
+    const item = store.read(key).items.find((one) => one.id === id);
+    if (item === undefined || (await store.claim(key, id)) !== "won") return null;
+    const now = store.read(key);
+    store.write(key, { ...now, items: now.items.filter((one) => one.id !== id) });
+    await store.settle(key, item, true);
+    return item;
+  };
+
   const stopTimers = () => {
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
@@ -282,6 +295,10 @@ export function createKinWaitingWatcher(options: {
       await store.settle(key, failed, false);
       return false;
     },
+    /** Edit: the message's text for the composer once it is this window's, else null. */
+    take: async (key: KinWaitingChatKey, id: string) => (await takeOut(key, id))?.body ?? null,
+    /** Remove: true once this window had it and it is gone. */
+    remove: async (key: KinWaitingChatKey, id: string) => (await takeOut(key, id)) !== null,
     /** Empties a chat that is no longer one to wait in. */
     clear: (key: KinWaitingChatKey) => store.write(key, KIN_WAITING_EMPTY),
   };

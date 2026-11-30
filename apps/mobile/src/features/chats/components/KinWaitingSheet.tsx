@@ -57,14 +57,16 @@ export function KinWaitingSheet(props: {
               icon="pencil"
               accessibilityLabel={`${KIN_WAITING_COPY.edit}: ${row.line}`}
               onPress={() => {
-                const body = waiting.take(row.id);
-                if (body !== null) props.onEdit(body);
+                // Comes back only once its claim is won here.
+                void waiting.take(row.id).then((body) => {
+                  if (body !== null) props.onEdit(body);
+                });
               }}
             />
             <IconButton
               icon="xmark"
               accessibilityLabel={`${KIN_WAITING_COPY.remove}: ${row.line}`}
-              onPress={() => waiting.remove(row.id)}
+              onPress={() => void waiting.remove(row.id)}
             />
           </View>
         ))}

@@ -71,8 +71,10 @@ export function KinWaitingRows(props: {
               variant="ghost-muted"
               aria-label={`${KIN_WAITING_COPY.edit}: ${row.line}`}
               onClick={() => {
-                const body = waiting.take(row.id);
-                if (body !== null) props.onEdit(body);
+                // Another window may be sending it: then nothing comes back.
+                void waiting.take(row.id).then((body) => {
+                  if (body !== null) props.onEdit(body);
+                });
               }}
             >
               <PencilIcon />
@@ -81,7 +83,7 @@ export function KinWaitingRows(props: {
               size="icon-xs"
               variant="ghost-muted"
               aria-label={`${KIN_WAITING_COPY.remove}: ${row.line}`}
-              onClick={() => waiting.remove(row.id)}
+              onClick={() => void waiting.remove(row.id)}
             >
               <XIcon />
             </Button>
