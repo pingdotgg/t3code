@@ -10846,16 +10846,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               forkId === undefined
                 ? undefined
                 : input.closedQuery.heldForkedSkillNotifications.get(forkId);
+            const heldCompletion = held?.task_id === taskId ? held : undefined;
             const completion =
-              held?.task_id === taskId
-                ? held
-                : latestLifecycle?.subtype === "task_notification"
-                  ? latestLifecycle
-                  : undefined;
-            const result =
-              held !== undefined && completion === held
-                ? subagent.lastAssistantText
-                : completion?.summary;
+              heldCompletion ??
+              (latestLifecycle?.subtype === "task_notification" ? latestLifecycle : undefined);
+            const result = heldCompletion ? subagent.lastAssistantText : completion?.summary;
             yield* updateClaudeSubagentNode({
               context: input.context,
               taskId,
