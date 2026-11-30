@@ -1,4 +1,4 @@
-import type { KinPresence } from "@t3tools/contracts";
+import type { KinAgentId, KinMessageId, KinPresence, KinWakeupId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -84,7 +84,7 @@ describe("kinAgentFaceState", () => {
 
 describe("kinLastTurnFailed", () => {
   const posted = (messageId: string, progress?: true) => ({
-    messageId,
+    messageId: messageId as KinMessageId,
     status: "posted" as const,
     ...(progress === undefined ? {} : { progress }),
   });
@@ -112,8 +112,8 @@ describe("kinFaceAfter", () => {
 
 describe("kinEndedTurns", () => {
   const turn = (agentId: string, state: KinPresence["state"], label: string | null = null) => ({
-    agentId,
-    wakeupId: `w-${agentId}`,
+    agentId: agentId as KinAgentId,
+    wakeupId: `w-${agentId}` as KinWakeupId,
     state,
     label,
   });

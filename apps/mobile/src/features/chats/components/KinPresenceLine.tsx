@@ -15,6 +15,8 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { cn } from "../../../lib/cn";
 import { useReduceMotionEnabled } from "../../../lib/appState";
 import { KinAvatar } from "./KinAvatar";
+import { kinAgentFaceState, kinLiveFaces } from "@t3tools/client-runtime/kin/kinFaces";
+import { useKinDoneFaces } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { kinAgentAvatar } from "@t3tools/client-runtime/kin/kinScreenState";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
@@ -60,6 +62,9 @@ export function useKinPresenceNow(active: boolean): number {
  */
 export function KinPresenceLines(props: {
   readonly presence: ReadonlyArray<KinPresence>;
+  readonly direct: boolean;
+  /** The chat's last turn ended without its reply: no happy moment for it. */
+  readonly failed: boolean;
   /** The row is on screen: the chat is focused and its end shows. Motion stops otherwise. */
   readonly visible: boolean;
   readonly showName?: boolean;
@@ -76,9 +81,17 @@ export function KinPresenceLines(props: {
   }, [hold, props.presence]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending label-hold timers on unmount
   useEffect(() => () => hold.dispose(), [hold]);
+  const done = useKinDoneFaces(props.presence, (wakeupId) => props.stops.has(wakeupId));
   const rows = kinWorkingLines(props.presence, now, noStop, held);
+  const finished = props.failed
+    ? []
+    : done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
+  const live = kinLiveFaces({
+    direct: props.direct,
+    lines: [...rows.map((row) => row.presence.agentId), ...finished],
+  }).lines;
   // Empty placeholder matches a single working row's height so the composer and feed never jump.
-  if (rows.length === 0) {
+  if (rows.length === 0 && finished.length === 0) {
     return (
       <View className="pt-1.5">
         <View className="h-12 android:h-[52px]" />
@@ -94,12 +107,28 @@ export function KinPresenceLines(props: {
           name={props.agentNames.get(row.presence.agentId) ?? null}
           showName={props.showName === true}
           visible={props.visible}
+          live={props.visible && live.has(row.presence.agentId)}
           stop={
             row.presence.wakeupId === null
               ? "idle"
               : (props.stops.get(row.presence.wakeupId) ?? "idle")
           }
         />
+      ))}
+      {finished.map((agentId) => (
+        // Where the line stood, its face alone takes the reply in, then the row goes.
+        <View
+          key={agentId}
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          className="min-h-12 flex-row items-center px-5 py-0.5 android:min-h-[52px]"
+        >
+          <KinAvatar
+            avatar={kinAgentAvatar(agentId)}
+            size="small"
+            face={{ state: "done", live: props.visible && live.has(agentId) }}
+          />
+        </View>
       ))}
     </View>
   );
@@ -112,6 +141,7 @@ function KinPresenceLine(props: {
   readonly name: string | null;
   readonly showName: boolean;
   readonly visible: boolean;
+  readonly live: boolean;
   readonly stop: KinStopState;
 }) {
   const { presence, line } = props.row;
@@ -132,7 +162,11 @@ function KinPresenceLine(props: {
       {line.motion === "dots" ? (
         <KinPulsingDots animate={animate} />
       ) : (
-        <KinAvatar avatar={kinAgentAvatar(presence.agentId)} size="small" />
+        <KinAvatar
+          avatar={kinAgentAvatar(presence.agentId)}
+          size="small"
+          face={{ state: kinAgentFaceState(presence, false), live: props.live }}
+        />
       )}
       <View className="min-w-0 shrink flex-row items-center gap-1.5">
         {showName ? (

@@ -1,15 +1,13 @@
 import { Blobatar } from "@blobatar/react";
 import {
-  KIN_FACE_DONE_MS,
-  KIN_FACE_DOZE_AFTER_MS,
-  kinFaceAfter,
   kinFaceBeat,
   type KinFaceBeat,
   type KinFaceState,
 } from "@t3tools/client-runtime/kin/kinFaces";
+import { useKinFaceDozing, useKinShownFace } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import type { Expression } from "blobatar";
 import { happy, idle, sad, sleepy, smug, thinking, unsure } from "blobatar/expression";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { observeVisibleAnimation } from "../lib/visibleAnimation";
 import "./kinFace.css";
@@ -48,7 +46,7 @@ export function KinAgentFace(props: {
   readonly size: number;
   readonly face: KinFace;
 }) {
-  const shown = useShownFace(props.face.state);
+  const shown = useKinShownFace(props.face.state);
   if (!props.face.live)
     return <Blobatar name={props.seed} size={props.size} expression={POSE[shown]} alt="" />;
   return (
@@ -61,26 +59,6 @@ export function KinAgentFace(props: {
   );
 }
 
-/** The state shown: the face's own, with a short happy moment when a turn ends well. */
-function useShownFace(state: KinFaceState): KinFaceState {
-  const [last, setLast] = useState(state);
-  const [shown, setShown] = useState(state);
-  if (last !== state) {
-    setLast(state);
-    setShown(kinFaceAfter(shown, state));
-  }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the done moment on a timer
-  useEffect(() => {
-    if (shown !== "done") return;
-    const timer = setTimeout(
-      () => setShown((now) => (now === "done" ? "idle" : now)),
-      KIN_FACE_DONE_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [shown]);
-  return shown;
-}
-
 function LiveFace(props: {
   readonly seed: string;
   readonly size: number;
@@ -90,7 +68,7 @@ function LiveFace(props: {
   const root = useRef<HTMLSpanElement>(null);
   const body = useRef<HTMLSpanElement>(null);
   const resting = props.shown === "idle";
-  const dozing = useDozing(resting, props.quietSince);
+  const dozing = useKinFaceDozing(resting, props.quietSince);
   const pose: Pose = resting && dozing ? "dozing" : props.shown;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- joins the shared observer that pauses this face off screen, in a hidden tab and under reduced motion
@@ -135,21 +113,6 @@ function LiveFace(props: {
       </span>
     </span>
   );
-}
-
-/** True once a resting face has been quiet for `KIN_FACE_DOZE_AFTER_MS`; one timer, no polling. */
-function useDozing(resting: boolean, quietSince: string | null): boolean {
-  const [dozingFrom, setDozingFrom] = useState<string | null>(null);
-  const key = `${resting}:${quietSince}`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one timer to the moment the quiet turns into dozing
-  useEffect(() => {
-    if (!resting) return;
-    const since = quietSince === null ? Date.now() : Date.parse(quietSince);
-    const left = since + KIN_FACE_DOZE_AFTER_MS - Date.now();
-    const timer = setTimeout(() => setDozingFrom(key), Math.max(0, left));
-    return () => clearTimeout(timer);
-  }, [key, resting, quietSince]);
-  return resting && dozingFrom === key;
 }
 
 const EASE = "cubic-bezier(0.45, 0, 0.55, 1)";

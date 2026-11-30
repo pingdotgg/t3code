@@ -41,8 +41,8 @@ export const KIN_INITIALS_TONES = [
   "#be123c",
   "#0e7490",
   "#6d28d9",
-  "#c2410c",
-  "#0f766e",
+  "#a21caf",
+  "#475569",
 ] as const;
 
 /** A person's fill, from their stable id (an avatar seed), so a rename keeps the colour. */

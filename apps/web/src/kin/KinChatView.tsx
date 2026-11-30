@@ -70,12 +70,11 @@ import {
   type KinWorkingLine,
 } from "@t3tools/client-runtime/kin/kinLive";
 import {
-  KIN_FACE_DONE_MS,
   kinAgentFaceState,
-  kinEndedTurns,
   kinLastTurnFailed,
   kinLiveFaces,
 } from "@t3tools/client-runtime/kin/kinFaces";
+import { useKinDoneFaces } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { KIN_WORKING_COPY } from "@t3tools/client-runtime/kin/kinChatWorking";
 import { useKinSendHoldNow } from "@t3tools/client-runtime/kin/react/kinSendHold";
 import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
@@ -1382,7 +1381,7 @@ function KinPresenceLines(props: {
   }, [hold, props.presence]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending label-hold timers on unmount
   useEffect(() => () => hold.dispose(), [hold]);
-  const done = useKinDoneFaces(props.presence, props.stops);
+  const done = useKinDoneFaces(props.presence, (wakeupId) => props.stops.has(wakeupId));
   const rows = kinWorkingLines(props.presence, now, noStop, held);
   const finished = props.failed
     ? []
@@ -1425,27 +1424,6 @@ function KinPresenceLines(props: {
       ))}
     </>
   );
-}
-
-/** Agents whose turn just ended, each held for the done moment. */
-function useKinDoneFaces(
-  presence: ReadonlyArray<KinPresence>,
-  stops: ReadonlyMap<string, KinStopState>,
-): ReadonlyArray<string> {
-  const [last, setLast] = useState(presence);
-  const [done, setDone] = useState<ReadonlyArray<string>>([]);
-  if (last !== presence) {
-    setLast(presence);
-    const ended = kinEndedTurns(last, presence, (wakeupId) => stops.has(wakeupId));
-    if (ended.length > 0) setDone([...done.filter((id) => !ended.includes(id)), ...ended]);
-  }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the done moment on a timer
-  useEffect(() => {
-    if (done.length === 0) return;
-    const timer = setTimeout(() => setDone([]), KIN_FACE_DONE_MS);
-    return () => clearTimeout(timer);
-  }, [done]);
-  return done;
 }
 
 const noStop = () => false;

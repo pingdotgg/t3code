@@ -103,6 +103,7 @@ import { resetRootStack } from "../../lib/root-stack-reset";
 import { KinMessageSheet } from "./components/KinMessageSheet";
 import { useKinOpenTarget } from "./components/KinMessagePage";
 import { KinTurnReceiptSheet } from "./components/KinTurnReceiptSheet";
+import type { KinFace } from "./components/KinAgentFace";
 import { KinChatTitle } from "./components/KinChatTitle";
 import {
   KinOfflineState,
@@ -174,6 +175,11 @@ import {
   type KinAvatarView,
   kinStaleNotice,
 } from "@t3tools/client-runtime/kin/kinScreenState";
+import {
+  kinAgentFaceState,
+  kinLastTurnFailed,
+  kinLiveFaces,
+} from "@t3tools/client-runtime/kin/kinFaces";
 import {
   kinHeldCardAgent,
   kinRetiredChatLine,
@@ -626,6 +632,7 @@ const KIN_BAR_MAX_FONT_SCALE = 1.5;
 function KinChatAppBar(props: {
   readonly title: string;
   readonly avatar: KinAvatarView;
+  readonly face: KinFace | undefined;
   readonly presence: KinPresence | undefined;
   readonly tasks: string | null;
   readonly onBack: () => void;
@@ -636,9 +643,15 @@ function KinChatAppBar(props: {
   const subtitle = ios ? null : (kinPresenceLine(props.presence, now)?.subtitle ?? props.tasks);
   // The native bar sets fixed font sizes, so it follows Dynamic Type only through these.
   const scale = useNativeFontScale(KIN_BAR_MAX_FONT_SCALE);
-  const { title, avatar, tasks, details } = props;
+  const { title, avatar, face, tasks, details } = props;
   const renderTitle = () => (
-    <KinChatHeaderTitle title={title} avatar={avatar} detail={tasks} details={details} />
+    <KinChatHeaderTitle
+      title={title}
+      avatar={avatar}
+      face={face}
+      detail={tasks}
+      details={details}
+    />
   );
   return (
     <>
@@ -650,6 +663,7 @@ function KinChatAppBar(props: {
           <KinChatTitle
             title={title}
             avatar={avatar}
+            face={face}
             detail={null}
             onPress={details?.open}
             accessibilityHint={details?.hint}
@@ -658,7 +672,16 @@ function KinChatAppBar(props: {
       />
       {/* Always set, so going back to the default size resets the bar. */}
       <NativeStackScreenOptions
-        optionsVersion={[title, avatar.seed, avatar.kind, tasks, details?.hint]}
+        optionsVersion={[
+          title,
+          avatar.seed,
+          avatar.kind,
+          tasks,
+          details?.hint,
+          face?.state,
+          face?.live,
+          face?.quietSince,
+        ]}
         options={{
           headerTitleStyle: { fontSize: KIN_BAR_TITLE_SIZE * scale, fontWeight: "800" },
           headerSubtitleStyle: { fontSize: KIN_BAR_SUBTITLE_SIZE * scale },
@@ -675,6 +698,7 @@ type KinChatDetails = { readonly open: () => void; readonly hint: string };
 function KinChatHeaderTitle(props: {
   readonly title: string;
   readonly avatar: KinAvatarView;
+  readonly face: KinFace | undefined;
   readonly detail: string | null;
   readonly details: KinChatDetails | null;
 }) {
@@ -684,6 +708,7 @@ function KinChatHeaderTitle(props: {
     <KinChatTitle
       title={props.title}
       avatar={props.avatar}
+      face={props.face}
       detail={props.detail}
       maxWidth={maxWidth}
       onPress={props.details?.open}
@@ -774,13 +799,31 @@ function KinChatPage(props: {
                   }),
               };
   const topInset = useContentTopInset();
+  const pageFocused = useIsFocused();
   const { state } = props;
   const tasks = state._tag === "ready" ? kinChatStatusLine(state.chat.value.widgets) : null;
+  const avatar = props.avatar ?? { kind: "agent", seed: `chat:${props.chatId}` };
+  const messages = state._tag === "ready" ? state.chat.value.messages : null;
+  // A direct chat's agent: alive in the bar while the chat is on screen.
+  const headerFace: KinFace | undefined =
+    avatar.kind !== "agent" || props.direct !== true || messages === null
+      ? undefined
+      : {
+          state: kinAgentFaceState(
+            livePresenceAll(state).find(
+              (line) => kinAgentAvatar(line.agentId).seed === avatar.seed,
+            ),
+            kinLastTurnFailed(messages),
+          ),
+          live: pageFocused && kinLiveFaces({ direct: true, lines: [] }).header,
+          quietSince: messages.at(-1)?.createdAt ?? null,
+        };
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <KinChatAppBar
         title={props.title}
-        avatar={props.avatar ?? { kind: "agent", seed: `chat:${props.chatId}` }}
+        avatar={avatar}
+        face={headerFace}
         presence={livePresence(state)}
         tasks={tasks ?? props.pair?.privacy ?? null}
         onBack={() => navigation.goBack()}
@@ -1950,6 +1993,8 @@ function KinChatFeed(props: {
           >
             <KinPresenceLines
               presence={props.presence}
+              direct={props.direct}
+              failed={kinLastTurnFailed(props.chat.value.messages)}
               visible={focused && followsEnd}
               showName={!props.direct}
               agentNames={props.viewer.agentNames}
