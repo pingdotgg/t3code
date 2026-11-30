@@ -524,7 +524,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
-    readonly beforeUnload?: Effect.Effect<void>;
+    readonly beforeUnload?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly unloads?: Queue.Queue<string>;
     readonly archive?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly spawnBeforeOpen?: boolean;
@@ -726,7 +726,7 @@ function layerTest(input: {
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
-  readonly beforeUnload?: Effect.Effect<void>;
+  readonly beforeUnload?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly unloads?: Queue.Queue<string>;
   readonly archive?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly spawnBeforeOpen?: boolean;
@@ -6400,15 +6400,31 @@ it.effect(
       );
     }),
 );
-it.effect(
-  "ProviderSessionManagerV2 re-attaching a thread waits for its in-flight unload, then reloads it",
-  () =>
+it.effect.each(["reattach", "two rejections"] as const)(
+  "ProviderSessionManagerV2 shared runtime supports %s",
+  (operation) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const unloadStarted = yield* Deferred.make<void>();
       const releaseUnload = yield* Deferred.make<void>();
+      const failures = yield* Ref.make(operation === "reattach" ? 0 : 2);
+      const backgroundFinished = yield* Deferred.make<void>();
+      const background = yield* Effect.sleep("30 seconds").pipe(
+        Effect.andThen(Deferred.succeed(backgroundFinished, undefined)),
+        Effect.forkScoped,
+      );
       let resumesBeforeUnload: number | undefined;
       const beforeUnload = Effect.gen(function* () {
+        if ((yield* Ref.getAndUpdate(failures, (count) => count - 1)) > 0) {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: CODEX_DRIVER,
+            detail: "Codex could not unsubscribe the thread.",
+          });
+        }
+        if (operation !== "reattach") {
+          yield* Fiber.interrupt(background);
+          return;
+        }
         yield* Deferred.succeed(unloadStarted, undefined);
         yield* Deferred.await(releaseUnload);
         resumesBeforeUnload = (yield* Ref.get(state)).resumeCount;
@@ -6472,6 +6488,18 @@ it.effect(
         });
         yield* resume;
 
+        if (operation !== "reattach") {
+          const detach = manager.detach({ providerSessionId, threadId });
+          const first = yield* detach.pipe(Effect.forkScoped);
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(first);
+          yield* TestClock.adjust("30 seconds");
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+          assert.isFalse(yield* Deferred.isDone(backgroundFinished));
+          assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
+          return;
+        }
+
         const detach = yield* manager
           .detach({ providerSessionId, threadId })
           .pipe(Effect.forkScoped);
@@ -6490,7 +6518,14 @@ it.effect(
       });
 
       yield* effect.pipe(
-        Effect.provide(layerTest({ state, idleTimeoutMs: 1000, beforeUnload })),
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            beforeUnload,
+            hasPendingBackgroundWork: Effect.succeed(operation !== "reattach"),
+          }),
+        ),
         Effect.scoped,
       );
     }),
