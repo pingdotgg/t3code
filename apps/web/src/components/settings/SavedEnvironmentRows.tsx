@@ -706,10 +706,16 @@ function ConfiguredCloudLinkRow({
     </Button>
   );
   const refreshLinkState = useEffectEvent(cloudLinkState.refresh);
+  // The onboarding dialog keeps this atom mounted from app start, so its revalidate-on-mount never
+  // fires for this row. Refresh on open, but leave a read that is still running to answer.
+  const refreshOnOpen = useEffectEvent(() => {
+    if (!cloudLinkState.isPending) cloudLinkState.refresh();
+  });
   // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
   // Poll while mounted, so a failed read does not stop later ones.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the cloud link state on open and every 30 s while mounted
   useEffect(() => {
+    refreshOnOpen();
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
     return () => window.clearInterval(interval);
   }, []);

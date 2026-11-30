@@ -11,8 +11,12 @@ export const ConfiguredLocalServerUrls = Schema.Array(Url).check(
   Schema.isMaxLength(CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS),
 );
 export const PREVIEW_TITLE_MAX_LENGTH = 512;
-export const truncatePreviewTitle = (title: string) =>
-  title.slice(0, PREVIEW_TITLE_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/u, "");
+export const truncatePreviewTitle = (title: string) => {
+  const cut = title.slice(0, PREVIEW_TITLE_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/u, "");
+  // Regional indicators pair from the start of a run, so an odd run before the cut splits a flag.
+  const indicators = /\p{RI}+$/u.exec(cut)?.[0].length ?? 0;
+  return indicators % 4 === 2 && /^\p{RI}/u.test(title.slice(cut.length)) ? cut.slice(0, -2) : cut;
+};
 
 const Title = Schema.String.check(Schema.isMaxLength(PREVIEW_TITLE_MAX_LENGTH));
 

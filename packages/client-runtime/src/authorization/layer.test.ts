@@ -128,6 +128,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
   readonly beforePut?: Effect.Effect<void>;
   readonly clerkToken?: ClientCapabilities.CloudSession["Service"]["clerkToken"];
   readonly credentials?: ReadonlyArray<readonly [string, ConnectionCredential]>;
+  readonly directWebSocketHeaders?: boolean;
 }) {
   const tokens = yield* Ref.make(
     new Map(
@@ -209,7 +210,11 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
     getAgentActivitySnapshot: unexpected,
     resetTokenCache: Effect.void,
   });
-  const layer = RemoteEnvironmentAuthorization.layer.pipe(
+  const authLayer =
+    input.directWebSocketHeaders === true
+      ? RemoteEnvironmentAuthorization.layerWithOptions({ directWebSocketHeaders: true })
+      : RemoteEnvironmentAuthorization.layer;
+  const layer = authLayer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         RpcHttp.layerRemoteHttpClient(fetch.fetchFn),
@@ -308,7 +313,13 @@ const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBear
 });
 
 describe("RemoteEnvironmentAuthorization", () => {
-  it.effect("prepares a cold direct bearer connection with one descriptor request", () =>
+  it.effect.each([
+    { label: "mints a WebSocket ticket by default", directWebSocketHeaders: false },
+    {
+      label: "sends Bearer headers when directWebSocketHeaders is enabled",
+      directWebSocketHeaders: true,
+    },
+  ])("prepares a cold direct bearer connection ($label)", ({ directWebSocketHeaders }) =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         responses: [
@@ -316,20 +327,30 @@ describe("RemoteEnvironmentAuthorization", () => {
             ...DESCRIPTOR,
             orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
           }),
-          websocketTicket("cold-ticket"),
+          ...(directWebSocketHeaders ? [] : [websocketTicket("cold-ticket")]),
         ],
+        ...(directWebSocketHeaders ? { directWebSocketHeaders: true } : {}),
       });
 
       const [prepared] = yield* prepareDirectBearer(harness, 1);
 
       expect(prepared).toMatchObject({
         _tag: "Success",
-        success: { socketUrl: expect.stringContaining("wsTicket=cold-ticket") },
+        success: directWebSocketHeaders
+          ? {
+              socketUrl: expect.stringContaining(`${ENDPOINT.wsBaseUrl}/ws?`),
+              socketHeaders: { authorization: "Bearer bearer-token" },
+            }
+          : { socketUrl: expect.stringContaining("wsTicket=cold-ticket") },
       });
-      expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
-        "/.well-known/t3/environment",
-        "/api/auth/websocket-ticket/rpc",
-      ]);
+      if (directWebSocketHeaders && prepared?._tag === "Success") {
+        expect(prepared.success.socketUrl).not.toContain("wsTicket=");
+      }
+      expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(
+        directWebSocketHeaders
+          ? ["/.well-known/t3/environment"]
+          : ["/.well-known/t3/environment", "/api/auth/websocket-ticket/rpc"],
+      );
     }),
   );
 
@@ -675,11 +696,42 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       expect(authorized.httpBaseUrl).toBe("http://192.168.1.10:3773/");
       expect(authorized.socketUrl).toMatch(/^ws:\/\/192\.168\.1\.10:3773\/ws\?/);
+      expect(new URL(authorized.socketUrl).searchParams.get("connectionMethod")).toBe("direct");
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(0);
       expect(harness.fetch.calls.map(([url]) => String(url))).toEqual([
         "http://192.168.1.10:3773/.well-known/t3/environment",
         "http://192.168.1.10:3773/api/auth/websocket-ticket/rpc",
       ]);
+    }),
+  );
+
+  it.effect("reports a failed ticket request on a learned direct address as a direct failure", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        initialToken: persistedToken({ accessToken: "cached-access-token" }),
+        responses: [
+          Response.json(DESCRIPTOR),
+          async () => {
+            throw new TypeError("fetch failed");
+          },
+        ],
+      });
+
+      const error = yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        return yield* remote
+          .authorizeDpop({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            directEndpoint: {
+              httpBaseUrl: "http://192.168.1.10:3773/",
+              wsBaseUrl: "ws://192.168.1.10:3773/",
+            },
+          })
+          .pipe(Effect.flip);
+      }).pipe(Effect.provide(harness.layer));
+
+      expect(error).toMatchObject({ hop: "server", via: "direct" });
+      expect(error.detail).not.toContain("T3 Connect");
     }),
   );
 

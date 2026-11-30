@@ -998,6 +998,20 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("shows the empty-response fallback when a whitespace-only reply finishes streaming", async () => {
+    const props = baseProps();
+    const timeline = (streaming: boolean) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[message("\n", { role: "assistant", streaming })]}
+      />
+    );
+    await using screen = await renderElement(timeline(true));
+    expect(screen.text()).not.toContain("(empty response)");
+    await screen.rerender(timeline(false));
+    await expect.element(screen.getByText("(empty response)", { exact: true })).toBeVisible();
+  });
+
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");
@@ -1763,19 +1777,22 @@ describe("MessagesTimeline messages", () => {
       await act(() => viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 })));
     }
     if (mode.startsWith("grouped-")) {
-      await act(() => {
-        void props.listRef.current!.scrollToIndex({ index: 6, animated: false });
-      });
-      await vi.waitFor(() =>
-        expect(
-          screen.container.querySelector('[data-timeline-row-kind="work-toggle"] button'),
-        ).not.toBeNull(),
-      );
       const group = () =>
         screen.container.querySelector<HTMLElement>(
           '[data-timeline-row-kind="work-toggle"] button',
-        )!;
-      await click(group());
+        );
+      // Rows above the group are measured after the first scroll lands, so the
+      // group can settle off screen, where its expanded rows never mount.
+      await vi.waitFor(async () => {
+        await act(() => {
+          void props.listRef.current!.scrollToIndex({ index: 6, animated: false });
+        });
+        const viewportRect = viewport.getBoundingClientRect();
+        const groupRect = group()?.getBoundingClientRect();
+        expect(groupRect?.top).toBeGreaterThanOrEqual(viewportRect.top);
+        expect(groupRect?.bottom).toBeLessThanOrEqual(viewportRect.bottom - composerOverlayHeight);
+      });
+      await click(group()!);
       await vi.waitFor(() =>
         expect(
           screen.container.querySelector('[data-work-entry-id="tool-near-composer"]'),
@@ -1786,7 +1803,7 @@ describe("MessagesTimeline messages", () => {
           screen.container.querySelector<HTMLElement>('[data-work-entry-id="tool-near-composer"]')!,
         );
         await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
-        await click(group());
+        await click(group()!);
       }
     }
     const header = () => {
@@ -2269,6 +2286,19 @@ describe("MessagesTimeline agent messages", () => {
     expect(range.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       body.getBoundingClientRect().bottom,
     );
+  });
+
+  it("shows file names instead of raw file links in folded agent headers", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      message("[definition.ts](/abs/path/definition.ts) has the bug\n\nFull details below.", {
+        createdBy: "agent",
+        senderThreadId: SENDER_THREAD_ID,
+      }),
+    ]);
+    const row = screen.button(/^Agent/);
+    expect(row.textContent).toContain("definition.ts has the bug");
+    expect(row.textContent).not.toContain("/abs/path/definition.ts");
   });
 });
 

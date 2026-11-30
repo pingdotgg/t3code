@@ -58,6 +58,7 @@ import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
@@ -1116,6 +1117,7 @@ const withToolAnalytics =
     if (Option.isNone(analytics)) return yield* registration;
     const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+    const failures = yield* ToolFailures.ToolFailures;
     const shellOf = (threadId: string) =>
       Option.isNone(threads)
         ? Effect.succeed(null)
@@ -1161,19 +1163,28 @@ const withToolAnalytics =
           args: unknown,
           result: McpSchema.CallToolResult | undefined,
           durationMs: number,
+          declared: string | undefined,
         ) {
           const handoff =
             HANDOFF_TOOLS.has(tool) ||
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
-          const outcome = toolOutcome(result);
-          // Agents call status, read, and preview tools in tight loops, so an
-          // event per successful call floods analytics. Only failures count there.
-          if (!handoff && outcome.outcome === "ok") return;
+          const outcome = toolOutcome(result, declared);
           // Client credentials (no calling thread) report an unknown caller.
           const invocation = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
           )?.thread;
+          if (invocation !== undefined && "errorCode" in outcome) {
+            failures.note(
+              invocation.threadId,
+              tool,
+              outcome.errorCode,
+              yield* Clock.currentTimeMillis,
+            );
+          }
+          // Agents call status, read, and preview tools in tight loops, so an
+          // event per successful call floods analytics. Only failures count there.
+          if (!handoff && outcome.outcome === "ok") return;
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
           // Only handoff tools pay for thread lookups; the rest report the
           // caller's provider from the credential.
@@ -1213,7 +1224,7 @@ const withToolAnalytics =
             yield* analytics.value.record("mcp.tool.invoked", properties);
           }
         },
-        (effect, _tool, _args, _result, _durationMs) => effect.pipe(Effect.ignoreCause),
+        (effect, _tool, _args, _result, _durationMs, _declared) => effect.pipe(Effect.ignoreCause),
       );
     const recordingServer = McpServer.McpServer.of({
       ...server,
@@ -1224,7 +1235,9 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
+              const failure: { code?: string } = {};
               return yield* options.handle(payload).pipe(
+                Effect.provideService(ToolFailures.ToolCallFailure, failure),
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
@@ -1232,7 +1245,7 @@ const withToolAnalytics =
                   // Handoff tools look up threads to record; the response must not wait on them.
                   return Clock.currentTimeMillis.pipe(
                     Effect.flatMap((endedAt) =>
-                      record(options.tool.name, payload, result, endedAt - startedAt),
+                      record(options.tool.name, payload, result, endedAt - startedAt, failure.code),
                     ),
                     Effect.forkDetach,
                     Effect.asVoid,
@@ -1882,5 +1895,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+    Layer.provide(ToolFailures.layer),
+  ),
 );

@@ -29,6 +29,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -71,19 +72,25 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   return (
     <Popover>
       <div className="group/host-pressure relative mx-(--sidebar-row-content-inset) shrink-0">
-        <PopoverTrigger
+        <SharedTooltipTrigger
           render={
-            <Button
-              variant="warning-outline"
-              size="xs"
-              data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
-              className="w-full justify-start"
+            <PopoverTrigger
+              render={
+                <Button
+                  variant="warning-outline"
+                  size="xs"
+                  data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
+                  className="w-full justify-start"
+                />
+              }
             />
           }
+          label={pillTitle}
+          align="start"
         >
           <TriangleAlertIcon />
           <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
-        </PopoverTrigger>
+        </SharedTooltipTrigger>
         {/* Same default as mobile's swipe; the popover still offers every duration. */}
         <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
           <Button

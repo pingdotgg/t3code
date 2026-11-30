@@ -1258,6 +1258,29 @@ it.effect("reads a repository once when several worktrees share it", () =>
   }),
 );
 
+it.effect("asks the host with one Unicode form of the query", () =>
+  Effect.gen(function* () {
+    const queries: Array<string | undefined> = [];
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: (input) => {
+            queries.push(input.query);
+            return Effect.succeed({ items: [], truncated: false, continues: false });
+          },
+        }),
+      ],
+    });
+
+    yield* service.list({ state: "all", query: "cafe\u0301" });
+
+    assert.deepStrictEqual(queries, ["caf\u00e9"]);
+  }),
+);
+
 it.effect("keeps healthy repositories when one of them cannot be read", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
@@ -1383,6 +1406,32 @@ it.effect("puts the author a query names exactly ahead of those it only begins",
       ["octocat", "t3dotgg", "theo-browne"],
     );
     assert.strictEqual(result.truncated, true);
+  }),
+);
+
+it.effect("matches a typed capital sigma against a final sigma", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          searchRepositoryAuthors: () =>
+            Effect.succeed({
+              items: [{ login: "alex", name: "Νίκος", avatarUrl: null }],
+              truncated: false,
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.filterOptions({ kind: "authors", query: "Σ" });
+
+    assert.deepStrictEqual(
+      result.authors.map((author) => author.login),
+      ["alex"],
+    );
   }),
 );
 

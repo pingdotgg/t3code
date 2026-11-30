@@ -1269,6 +1269,50 @@ it.layer(
     }),
   );
 
+  it.effect.each([true, false])(
+    "attaching with stopOnSettle %s overrides the open value",
+    (stopOnSettle) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          processTable: Effect.succeed([
+            { pid: 9000, ppid: 1, name: "zsh" },
+            { pid: 100, ppid: 9000, name: "node" },
+          ]),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(openInput({ stopOnSettle: !stopOnSettle }));
+        const stop = yield* manager.attachStream(openInput({ stopOnSettle }), () => Effect.void);
+        yield* Effect.addFinalizer(() => Effect.sync(stop));
+
+        expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(!stopOnSettle);
+        yield* manager.closeOnSettle({ threadId: "thread-1" });
+        expect(ptyAdapter.processes[0]?.killed).toBe(stopOnSettle);
+      }),
+  );
+
+  it.effect("resuming an attachment preserves a later stop-on-settle opt-out", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 100, ppid: 9000, name: "node" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const input = openInput({ stopOnSettle: true });
+      const stop = yield* manager.attachStream(input, () => Effect.void);
+      stop();
+
+      yield* manager.open({ ...input, stopOnSettle: false });
+      const stopResumed = yield* manager.attachStream(
+        { ...input, resume: true },
+        () => Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stopResumed));
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+      expect(ptyAdapter.processes[0]?.killed).toBe(false);
+    }),
+  );
+
   it.effect.each([
     ["linux", ["SIGHUP", "SIGTERM"]],
     ["win32", ["SIGTERM"]],

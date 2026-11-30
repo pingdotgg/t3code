@@ -99,7 +99,7 @@ function stepLabel(work: WorkLogEntry, workspaceRoot: string | undefined): strin
   if (label === "") return null;
   const spoken = withVerb(work, label);
   const cut = cutText(spoken, ACTIVITY_MAX_LENGTH);
-  return cut === null ? spoken : `${cut}…`;
+  return cut === null ? spoken : `${cut.trimEnd()}…`;
 }
 
 /**
