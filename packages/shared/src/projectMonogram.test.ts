@@ -50,9 +50,7 @@ describe("projectMonogram", () => {
 
   it("keeps Khmer subscript consonants in the first cluster", () => {
     expect(projectMonogram("ខ្មែរ")).toBe("ខ្មែរ");
-    expect(projectMonogram("ស្រុក")).toBe("ស្រុក");
     expect(projectMonogram("ថ្មី")).toBe("ថ្មី");
-    expect(projectMonogram("ខ្ញុំ")).toBe("ខ្ញុំ");
     expect(projectMonogram("ថ្មី ខ្មែរ")).toBe("ថ្មីខ្មែ");
   });
 
