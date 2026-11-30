@@ -654,7 +654,7 @@ function parseGitRemoteVerboseOutput(
   for (const line of output.split(/\r?\n/)) {
     // Git uses a tab before the URL and one space before the direction; both can occur in URLs.
     // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
-    const match = /^(\S+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
+    const match = /^([^\t]+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
     if (!match) {
       continue;
     }
@@ -2850,6 +2850,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }),
           { discard: true },
         );
+        // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
+        const hasGitlinks = yield* execute({
+          operation: "GitVcsDriver.checkpoints.hasGitlinks",
+          cwd: input.cwd,
+          args: ["ls-files", "--format=%(objectmode)", "-z"],
+          outputMode: "truncate",
+        }).pipe(
+          Effect.match({
+            onFailure: () => true,
+            onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
+          }),
+        );
+        if (!hasGitlinks) return;
         const submodules = yield* listSubmodules(input.cwd).pipe(Effect.orElseSucceed(() => []));
         for (const cwd of submodules) {
           yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: input.checkpointRefs });

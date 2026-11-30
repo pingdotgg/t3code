@@ -333,6 +333,51 @@ describe("splitMarkdown", () => {
     expect(result.chunks.map((chunk) => chunk.text)).toEqual([intro, appendix]);
   });
 
+  it("collects definitions immediately after equals-sign Setext headings", () => {
+    const text = `Read [guide]. ${"filler ".repeat(600)}\n\nNotes\n===\n[guide]: https://example.com/guide\n`;
+    const result = splitMarkdown(text);
+
+    expect(result.chunks.length).toBeGreaterThan(1);
+    expect(result.definitions).toBe("[guide]: https://example.com/guide");
+  });
+
+  it("resumes Markdown after a standalone HTML block following a long Setext heading", () => {
+    const intro = ["x".repeat(9000), "===", "<span>", "```", ""].join("\n");
+    const appendix = "# Appendix\n[guide]: /guide";
+    const result = splitMarkdown(`${intro}\n${appendix}`);
+
+    expect(result.chunks.map((chunk) => chunk.text)).toEqual([intro, appendix]);
+    expect(result.definitions).toBe("[guide]: /guide");
+  });
+
+  it("collects definitions after Setext underlines only when they end a paragraph", () => {
+    const cases = [
+      "Notes\n=\n[s1]: /single-eq",
+      "Line 1\nLine 2\n   ===   \n[s2]: /multiline-eq",
+      "Subheading\n--\n[s3]: /double-dash",
+      "Heading\n--- | ---\n===\n[s4]: /mismatched-table-header",
+      "- item\n\n Notes\n===\n[s5]: /after-list-blank",
+      "Notes\n===\n===\n[n1]: /second-eq-is-paragraph",
+      "Notes\n    ===\n[n2]: /indented-underline",
+      "> quote\nlazy\n===\n[n3]: /in-blockquote",
+      "- item\n===\n[n4]: /in-list",
+      "- item\n\n  sub\n===\n[n5]: /in-loose-list",
+      "    code\n===\n[n6]: /after-indented-code",
+      "a | b\n--- | ---\n===\n[n7]: /in-table",
+      "<!-- comment -->\n===\n[n8]: /after-html-comment",
+    ].join("\n\n");
+
+    expect(splitMarkdown(cases).definitions).toBe(
+      [
+        "[s1]: /single-eq",
+        "[s2]: /multiline-eq",
+        "[s3]: /double-dash",
+        "[s4]: /mismatched-table-header",
+        "[s5]: /after-list-blank",
+      ].join("\n"),
+    );
+  });
+
   it.each([
     ["an ordered item whose content starts farther right", "10. Item\n\n", ""],
     ["an item padded to the next tab stop", "-\tItem\n\n", ""],
@@ -422,6 +467,14 @@ describe("splitMarkdown", () => {
         "[code]: /inside-a-fence-after-a-comment",
         "```",
         "",
+        "<!-- Links",
+        "[hidden]: /inside-a-comment",
+        "-->",
+        "[html]: /after-an-html-block",
+        "",
+        "<pre></pre>",
+        "[pre]: /after-a-one-line-html-block",
+        "",
         "- ```md",
         "  ~~~",
         "  ~~~",
@@ -429,7 +482,7 @@ describe("splitMarkdown", () => {
         "  ```",
       ].join("\n");
       expect(splitMarkdown(text).definitions).toBe(
-        "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment",
+        "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[pre]: /after-a-one-line-html-block",
       );
       const frontmatter = ["---", "title: x", "...", "[fm]: /after-frontmatter", "", "# A"];
       expect(splitMarkdown(frontmatter.join("\n")).definitions).toBe("[fm]: /after-frontmatter");
