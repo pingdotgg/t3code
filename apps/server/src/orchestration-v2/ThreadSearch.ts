@@ -1,7 +1,8 @@
 import {
+  ForkThreadSearchAuthor,
+  ForkThreadSearchMessageSource,
   IsoDateTime,
   MessageId,
-  OrchestrationThreadSearchSource,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadOpens,
   ThreadLinkedPullRequest,
@@ -43,6 +44,7 @@ import {
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import { messageAuthor, pickerAnswerHitsQuery, userAuthoredFirst } from "./ForkFleetSearch.ts"; // fork: fleet-search
 
 // When the user last wrote in the thread aliased `threads`, as the clients
 // rank recency; agent notices in the user role do not count.
@@ -84,13 +86,16 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  /** fork: fleet-search. An agent's search: archived threads, sent-in messages, and answers too. */
+  fleet: Schema.optionalKey(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
   messageRowid: Schema.Number,
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
-  source: OrchestrationThreadSearchSource,
+  source: ForkThreadSearchMessageSource, // fork: fleet-search
+  author: ForkThreadSearchAuthor, // fork: fleet-search
   text: Schema.String,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
 });
@@ -244,6 +249,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    fleet = false,
   }: typeof SearchRequest.Encoded,
 ) => sql`
     WITH eligible AS MATERIALIZED (
@@ -252,7 +258,7 @@ export const messageHitsQuery = (
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
       WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
+        ${fleet ? sql`` : sql`AND threads.archived_at IS NULL`} -- fork: fleet-search
         AND projects.deleted_at IS NULL
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
@@ -270,6 +276,7 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
+            ${messageAuthor(sql)} AS author, -- fork: fleet-search
             ${messageSearchText(sql)} AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
@@ -287,6 +294,7 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
+            ${messageAuthor(sql)} AS author, -- fork: fleet-search
             ${messageSearchText(sql)} AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_message_search
@@ -305,7 +313,13 @@ export const messageHitsQuery = (
     }
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
-      AND messages.message_id NOT LIKE 'async-answer:%'
+      -- fork: fleet-search. An agent's search reads them and messages agents sent in.
+      ${
+        fleet
+          ? sql``
+          : sql`AND messages.message_id NOT LIKE 'async-answer:%'
+            AND ${messageAuthor(sql)} <> 'bot-sent'`
+      }
       -- Nor can they reach a rolled-back turn, or a message of a stopped turn
       -- that no shown item carries, such as a queued prompt that never ran.
       AND NOT EXISTS (
@@ -365,7 +379,8 @@ export interface ThreadSearchHit {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
-  readonly source: "title" | OrchestrationThreadSearchSource;
+  readonly source: "title" | ForkThreadSearchMessageSource; // fork: fleet-search
+  readonly author?: ForkThreadSearchAuthor; // fork: fleet-search
   readonly snippet?: string;
   readonly messageCreatedAt?: string | null;
 }
@@ -428,6 +443,12 @@ export const make = Effect.gen(function* () {
     Result: SearchRow,
     execute: (request) => messageHitsQuery(sql, request),
   });
+  // fork: fleet-search
+  const pickerRows = SqlSchema.findAll({
+    Request: SearchRequest,
+    Result: SearchRow,
+    execute: (request) => pickerAnswerHitsQuery(sql, request),
+  });
 
   const threadOpens = SqlSchema.findAll({
     Request: Schema.Struct({ threadIds: TokenList }),
@@ -453,8 +474,8 @@ export const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
+      -- fork: fleet-search. Only an agent's search reads these, archived threads included.
       WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
         AND projects.deleted_at IS NULL
         AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
           IS NOT 'subagent'
@@ -543,6 +564,7 @@ export const make = Effect.gen(function* () {
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
       /** Off for an agent's search, which has no use for the user's picks. */
       readonly picks?: boolean;
+      readonly fleet?: boolean; // fork: fleet-search
     },
   ) {
     // One message per thread: the best word match, then what the user wrote,
@@ -560,7 +582,7 @@ export const make = Effect.gen(function* () {
       (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "");
     const compareHits = (left: Hit, right: Hit) =>
       right.quality - left.quality ||
-      Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
+      Number(left.row.author !== "user") - Number(right.row.author !== "user") || // fork: fleet-search
       newer(left, right);
     const rows = yield* read(
       Effect.gen(function* () {
@@ -568,13 +590,18 @@ export const make = Effect.gen(function* () {
           SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
         `;
         const messageSearch = buildMessageSearch(input.query, index.length > 0);
-        return messageSearch === null
-          ? []
-          : yield* searchRows({
-              ...messageSearch,
-              projectIds: input.projectIds,
-              excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-            });
+        if (messageSearch === null) return [];
+        const request = {
+          ...messageSearch,
+          projectIds: input.projectIds,
+          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+          fleet: input.fleet ?? false,
+        };
+        const messages = yield* searchRows(request);
+        // fork: fleet-search. Picker answers have no index, so every token narrows them.
+        if (input.fleet !== true) return messages;
+        const { substrings } = buildMessageSearch(input.query, false) ?? messageSearch;
+        return [...messages, ...(yield* pickerRows({ ...request, substrings }))];
       }),
     );
     const best = new Map<ThreadId, Hit>();
@@ -614,7 +641,7 @@ export const make = Effect.gen(function* () {
       ]),
     );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const ranked = rankMessageMatches(
+    const rankedByRelevance = rankMessageMatches(
       [...best.values()].map((hit) => ({
         ...hit,
         hits: hitCount(hit.row.threadId),
@@ -625,6 +652,8 @@ export const make = Effect.gen(function* () {
       now,
       { picks: input.picks ?? true },
     );
+    // fork: fleet-search
+    const ranked = input.fleet ? userAuthoredFirst(rankedByRelevance) : rankedByRelevance;
     return {
       matches: ranked.slice(0, input.limit ?? 50).map(({ row, text, quality, offset }) => ({
         hits: hitCount(row.threadId),
@@ -632,6 +661,7 @@ export const make = Effect.gen(function* () {
         messageId: row.messageId,
         projectId: row.projectId,
         source: row.source,
+        author: row.author, // fork: fleet-search
         snippet: buildSearchSnippet(text, offset),
         messageCreatedAt: row.messageCreatedAt,
         quality,
@@ -640,7 +670,14 @@ export const make = Effect.gen(function* () {
   });
 
   const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectIds: input.projectIds ?? null });
+    searchMessages({ ...input, projectIds: input.projectIds ?? null }).pipe(
+      // fork: fleet-search. Client search reads neither picker answers nor authors.
+      Effect.map(({ matches }) => ({
+        matches: matches.flatMap(({ author: _author, source, ...match }) =>
+          source === "picker" ? [] : [{ ...match, source }],
+        ),
+      })),
+    );
 
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
@@ -690,6 +727,7 @@ export const make = Effect.gen(function* () {
       projectIds: input.projectId === undefined ? null : [input.projectId],
       excludedThreadIds: shown,
       picks: false,
+      fleet: true, // fork: fleet-search
     });
     const messageHits = matches
       .filter((match) => subjectById.has(match.threadId))

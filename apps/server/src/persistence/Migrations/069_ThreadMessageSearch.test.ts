@@ -48,10 +48,11 @@ layer("069_ThreadMessageSearch", (it) => {
           WHERE orchestration_v2_message_search MATCH '"needle"'
           ORDER BY messages.message_id
         `.pipe(Effect.map((rows) => rows.map((row) => row.messageId)));
-      assert.deepEqual(yield* indexed(), ["assistant", "legacy", "user"]);
+      // fork: fleet-search indexes messages agents sent in.
+      assert.deepEqual(yield* indexed(), ["assistant", "legacy", "notice", "user"]);
 
       yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'user'`;
-      assert.deepEqual(yield* indexed(), ["assistant", "legacy"]);
+      assert.deepEqual(yield* indexed(), ["assistant", "legacy", "notice"]);
     }),
   );
 });

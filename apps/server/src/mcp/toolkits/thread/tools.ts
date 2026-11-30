@@ -21,6 +21,8 @@ import {
   ProjectId,
   clampedPositiveInt,
   ForkBotId, // fork: bots
+  ForkThreadSearchAuthor, // fork: fleet-search
+  ForkThreadSearchSource, // fork: fleet-search
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -207,7 +209,8 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
+    // fork: fleet-search
+    "Search threads, archived too, by title, branch, PR, project, then messages: the user's turns and picker answers, agent replies, and messages other agents sent in. Message hits carry `author` (user, agent, bot-sent) and `messageCreatedAt`; the user's own words rank first. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
@@ -221,7 +224,8 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
         projectId: OrchestrationThreadSearchMatch.fields.projectId,
         title: Schema.String,
         link: Schema.optional(Schema.String),
-        source: Schema.Literals(["title", "user", "assistant"]),
+        source: ForkThreadSearchSource, // fork: fleet-search
+        author: Schema.optional(ForkThreadSearchAuthor), // fork: fleet-search
         snippet: Schema.optional(OrchestrationThreadSearchMatch.fields.snippet),
         messageCreatedAt: Schema.optional(OrchestrationThreadSearchMatch.fields.messageCreatedAt),
       }),

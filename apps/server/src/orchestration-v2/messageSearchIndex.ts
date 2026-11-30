@@ -18,7 +18,7 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
 `);
 
 /**
- * Exclude attachment placeholders, generated notices and subagent threads. ACP subagents
+ * Exclude attachment placeholders and subagent threads. ACP subagents
  * rewrite their finished answer while it streams.
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
  */
@@ -27,13 +27,8 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
   ${sql.literal(`
   ${row}.streaming = 0
   AND json_valid(${row}.payload_json)
-  AND (
-    ${row}.role = 'assistant'
-    OR (
-      ${row}.role = 'user'
-      AND COALESCE(json_extract(${row}.payload_json, '$.createdBy'), 'user') = 'user'
-    )
-  )
+  /* fork: fleet-search indexes messages agents send in; client search filters them out. */
+  AND ${row}.role IN ('assistant', 'user')
   AND NOT EXISTS (
     SELECT 1 FROM orchestration_v2_projection_threads AS subagent_threads
     WHERE subagent_threads.thread_id = ${row}.thread_id
