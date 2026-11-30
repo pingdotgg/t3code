@@ -1427,7 +1427,13 @@ export const make = Effect.gen(function* () {
     relatedRuns: Effect.fn("WorkflowStore.relatedRuns")(function* (runId, parentRunId) {
       return yield* sql<RunSummaryRow>`
         SELECT ${summaryColumns} FROM workflow_runs
-        WHERE run_id = ${parentRunId} OR parent_run_id = ${runId}
+        WHERE run_id = ${parentRunId}
+        UNION ALL
+        SELECT ${summaryColumns} FROM (
+          SELECT ${summaryColumns} FROM workflow_runs
+          WHERE parent_run_id = ${runId}
+          ORDER BY started_at DESC, rowid DESC LIMIT 500
+        )
       `.pipe(Effect.orDie);
     }),
     runByKey: Effect.fn("WorkflowStore.runByKey")(function* (workflow, key) {

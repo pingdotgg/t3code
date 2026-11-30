@@ -8,6 +8,7 @@ import {
   WorkflowReferenceKind,
   type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowRunDetail,
   type WorkflowRunReference,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
@@ -149,6 +150,17 @@ export function listedWorkflowRuns(
   const hidden = (run: WorkflowRun) => run.status === "skipped" && run.parentRunId === null;
   const skipped = runs.filter(hidden).length;
   return { runs: showSkipped ? runs : runs.filter((run) => !hidden(run)), skipped };
+}
+
+/** Live summaries take precedence over the detail's copies of the same runs. */
+export function workflowRunsWithDetail(
+  runs: ReadonlyArray<WorkflowRun>,
+  detail: WorkflowRunDetail | null,
+): ReadonlyArray<WorkflowRun> {
+  if (detail === null) return runs;
+  const known = new Set(runs.map((run) => run.runId));
+  const added = [detail.run, ...(detail.relatedRuns ?? [])].filter((run) => !known.has(run.runId));
+  return added.length === 0 ? runs : [...runs, ...added];
 }
 
 export function groupWorkflowRuns(

@@ -37,6 +37,7 @@ import {
   workflowRunAskingKind,
   workflowRunAsksKind,
   workflowRunLists,
+  workflowRunsWithDetail,
   workflowRunNow,
   workflowTriggerLine,
   type WorkflowListTab,
@@ -118,10 +119,11 @@ export function WorkflowRunsView({
   const [showSkipped, setShowSkipped] = useState(false);
   const snapshot = live.data;
   const linkedRun = useEnvironmentQuery(
-    snapshot !== null &&
-      selectedRunId !== null &&
-      !snapshot.runs.some((run) => run.runId === selectedRunId)
-      ? serverEnvironment.workflowRun({ environmentId, input: { runId: selectedRunId } })
+    snapshot !== null && selectedRunId !== null
+      ? serverEnvironment.workflowRun({
+          environmentId,
+          input: { runId: selectedRunId, includeRelatedRuns: true },
+        })
       : null,
   );
   const loading = (
@@ -204,17 +206,7 @@ export function WorkflowRunsView({
         }
       />
     );
-  const linked = linkedRun.data;
-  const runs =
-    linked === null
-      ? snapshot.runs
-      : [
-          ...snapshot.runs,
-          linked.run,
-          ...(linked.relatedRuns ?? []).filter(
-            (related) => !snapshot.runs.some((run) => run.runId === related.runId),
-          ),
-        ];
+  const runs = workflowRunsWithDetail(snapshot.runs, linkedRun.data);
   if (runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
     return withProblem(linkedUnavailable);
   }
@@ -487,6 +479,7 @@ export function WorkflowRunsView({
               key={shown.run.runId}
               environmentId={environmentId}
               node={shown}
+              includeRelatedRuns={selectedRunId !== null}
               parent={all.find((node) => node.run.runId === shown.run.parentRunId)?.run ?? null}
               shownTab={shownTab}
               onSelect={onSelect}

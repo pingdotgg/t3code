@@ -216,6 +216,7 @@ export function WorkflowRunFeed({
   environmentId,
   node,
   parent,
+  includeRelatedRuns,
   shownTab,
   onSelect,
   onOpenThread,
@@ -224,6 +225,7 @@ export function WorkflowRunFeed({
   readonly environmentId: EnvironmentId;
   readonly node: WorkflowRunNode;
   readonly parent: WorkflowRun | null;
+  readonly includeRelatedRuns: boolean;
   /** What shows beside the run, so the card or chip that opened it can say so. */
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
@@ -241,7 +243,10 @@ export function WorkflowRunFeed({
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
   const [openedAtMs] = useState(() => Date.now());
   const detail = useEnvironmentQuery(
-    serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
+    serverEnvironment.workflowRun({
+      environmentId,
+      input: { runId: run.runId, ...(includeRelatedRuns ? { includeRelatedRuns: true } : {}) },
+    }),
   );
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));

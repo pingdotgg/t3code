@@ -2011,14 +2011,16 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
         yield* workflows.waitFor(held.runId, (run) => run.detail === "kid");
         const child = yield* heldKid;
         yield* workflows.cancel(held.runId, "not needed");
-        assert.equal((yield* workflows.get(child.runId)).run.status, "cancelled");
+        const childDetail = yield* workflows.get(child.runId);
+        assert.equal(childDetail.run.status, "cancelled");
+        assert.notProperty(childDetail, "relatedRuns");
 
         assert.deepStrictEqual(
-          (yield* workflows.get(held.runId)).relatedRuns?.map((run) => run.runId),
+          (yield* workflows.getWithRelatedRuns(held.runId)).relatedRuns?.map((run) => run.runId),
           [child.runId],
         );
         assert.deepStrictEqual(
-          (yield* workflows.get(child.runId)).relatedRuns?.map((run) => run.runId),
+          (yield* workflows.getWithRelatedRuns(child.runId)).relatedRuns?.map((run) => run.runId),
           [held.runId],
         );
 

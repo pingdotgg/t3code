@@ -3112,6 +3112,13 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
         runId === workflowRun.runId
           ? Effect.succeed({ run: workflowRun, steps: [workflowStep], references: [] })
           : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
+      getWithRelatedRuns: () =>
+        Effect.succeed({
+          run: workflowRun,
+          steps: [workflowStep],
+          references: [],
+          relatedRuns: [{ ...workflowRun, runId: "child", parentRunId: workflowRun.runId }],
+        }),
       answer: (runId, name, value, answeredBy) =>
         Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
       resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
@@ -3275,6 +3282,14 @@ it.effect("workflow RPCs read a run and pass an answer, a resume and a cancel to
       steps: [workflowStep],
       references: [],
     });
+    const withRelated = yield* client[WS_METHODS.workflowsGet]({
+      runId: "run-1",
+      includeRelatedRuns: true,
+    });
+    assert.deepEqual(
+      withRelated.relatedRuns?.map((run) => run.runId),
+      ["child"],
+    );
     const missing = yield* client[WS_METHODS.workflowsGet]({ runId: "gone" }).pipe(Effect.flip);
     assert.deepEqual(
       [missing._tag, missing.message, missing._tag === "WorkflowRequestError" && missing.notFound],

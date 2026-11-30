@@ -1,7 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  allWorkflowRunNodes,
-  groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
   workflowPausedBeat,
@@ -11,7 +9,12 @@ import {
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, WorkflowRequestError, type WorkflowQuestion } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  WorkflowRequestError,
+  type WorkflowQuestion,
+  type WorkflowRunDetail,
+} from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Schema from "effect/Schema";
 import { T, Var, useGT, useMessages } from "gt-react-native";
@@ -28,7 +31,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useEnvironmentQuery } from "../../state/query";
+import type { EnvironmentQueryView } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -40,6 +43,7 @@ import {
   useWorkflowThreadOpener,
   workflowRunFeedOf,
 } from "./WorkflowStepCard";
+import { useWorkflowRun } from "./useWorkflowRun";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 import { WorkflowTimeline } from "./WorkflowTimeline";
@@ -172,8 +176,15 @@ function QuestionCard(props: {
   );
 }
 
-function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: WorkflowRunNode }) {
-  const { environmentId, node } = props;
+function RunBody({
+  environmentId,
+  node,
+  detail,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly node: WorkflowRunNode;
+  readonly detail: EnvironmentQueryView<WorkflowRunDetail>;
+}) {
   const { run } = node;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -181,9 +192,6 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const m = useMessages();
   const sessionId = useEnvironmentSessionId(environmentId);
   const subjectOpener = useWorkflowSubjectOpener(environmentId);
-  const detail = useEnvironmentQuery(
-    serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
-  );
   const canOperate = useAtomValue(
     serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId),
   );
@@ -405,28 +413,9 @@ const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 /** One run, read from top to bottom: what each agent said, the question it asks, how it ended. */
 export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunParams>) {
   const environmentId = EnvironmentId.make(route.params.environmentId);
-  const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-  const snapshot = live.data;
-  const runId = route.params.runId;
-  const linked = useEnvironmentQuery(
-    snapshot !== null && !snapshot.runs.some((run) => run.runId === runId)
-      ? serverEnvironment.workflowRun({ environmentId, input: { runId } })
-      : null,
-  );
+  const { live, detail, node } = useWorkflowRun(environmentId, route.params.runId);
   const gt = useGT();
   const navigation = useNavigation();
-  const groups =
-    snapshot === null
-      ? null
-      : groupWorkflowRuns(
-          snapshot.workflows,
-          linked.data === null ? snapshot.runs : [...snapshot.runs, linked.data.run],
-          snapshot.questions,
-        );
-  const node =
-    groups === null
-      ? undefined
-      : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === runId);
   return (
     <View className="flex-1 bg-screen">
       <AppBar
@@ -437,7 +426,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
           if (navigation.canGoBack()) navigation.goBack();
         }}
       />
-      {snapshot === null ? (
+      {live.data === null ? (
         <EmptyState
           variant="plain"
           title={live.error === null ? gt("Loading the run…") : gt("Could not load the run")}
@@ -447,16 +436,16 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
         <EmptyState
           variant="plain"
           title={
-            linked.isPending || linked.error === null
+            detail.isPending || detail.error === null
               ? gt("Loading the run…")
-              : isWorkflowRequestError(linked.failure) && linked.failure.notFound
+              : isWorkflowRequestError(detail.failure) && detail.failure.notFound
                 ? gt("This run is not in the list")
                 : gt("Could not load the run")
           }
-          detail={linked.isPending ? gt("One moment.") : (linked.error ?? gt("One moment."))}
+          detail={detail.isPending ? gt("One moment.") : (detail.error ?? gt("One moment."))}
         />
       ) : (
-        <RunBody key={node.run.runId} environmentId={environmentId} node={node} />
+        <RunBody key={node.run.runId} environmentId={environmentId} node={node} detail={detail} />
       )}
     </View>
   );

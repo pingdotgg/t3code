@@ -1,8 +1,4 @@
-import {
-  allWorkflowRunNodes,
-  groupWorkflowRuns,
-  workflowResultLines,
-} from "@t3tools/client-runtime/workflows";
+import { workflowResultLines } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -12,9 +8,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
+import { useWorkflowRun } from "./useWorkflowRun";
 import {
   BeatCard,
   Card,
@@ -36,16 +31,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
   const gt = useGT();
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const sessionId = useEnvironmentSessionId(environmentId);
-  const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-  const detail = useEnvironmentQuery(
-    serverEnvironment.workflowRun({ environmentId, input: { runId: route.params.runId } }),
-  );
-  const node =
-    live.data === null
-      ? undefined
-      : allWorkflowRunNodes(
-          groupWorkflowRuns(live.data.workflows, live.data.runs, live.data.questions),
-        ).find((candidate) => candidate.run.runId === route.params.runId);
+  const { live, detail, node } = useWorkflowRun(environmentId, route.params.runId);
   const steps = detail.data?.steps;
   const feed = node === undefined || steps === undefined ? [] : workflowRunFeedOf(node, steps);
   const beat = feed

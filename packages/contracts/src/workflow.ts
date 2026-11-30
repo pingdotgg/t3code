@@ -259,7 +259,10 @@ export const WorkflowRunsSubscribeInput = Schema.Struct({
   changes: Schema.optionalKey(Schema.Boolean),
 });
 
-export const WorkflowRunGetInput = Schema.Struct({ runId: Schema.String });
+export const WorkflowRunGetInput = Schema.Struct({
+  runId: Schema.String,
+  includeRelatedRuns: Schema.optional(Schema.Literal(true)),
+});
 
 /**
  * Runs whose subject is at the web address `subject`, or is the `issue` or `pullRequest` given:

@@ -133,6 +133,12 @@ export class Workflows extends Context.Service<
     ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
     readonly get: (
       runId: string,
+    ) => Effect.Effect<
+      Omit<WorkflowRunDetail, "relatedRuns">,
+      WorkflowRunNotFoundError | WorkflowInputError
+    >;
+    readonly getWithRelatedRuns: (
+      runId: string,
     ) => Effect.Effect<WorkflowRunDetail, WorkflowRunNotFoundError | WorkflowInputError>;
     readonly list: (filter?: {
       readonly status?: WorkflowStore.WorkflowRunStatus;
@@ -206,6 +212,10 @@ const refuse = Effect.fn("Workflows.disabled")(function* () {
   });
 });
 
+const missingRun = Effect.fn("Workflows.get")(function* (runId: string) {
+  return yield* new WorkflowRunNotFoundError({ runId });
+});
+
 /** The service with nothing registered and no engine behind it. */
 export const disabled = Workflows.of({
   start: refuse,
@@ -214,9 +224,8 @@ export const disabled = Workflows.of({
   resume: refuse,
   cancel: refuse,
   withdraw: refuse,
-  get: Effect.fn("Workflows.get")(function* (runId) {
-    return yield* new WorkflowRunNotFoundError({ runId });
-  }),
+  get: missingRun,
+  getWithRelatedRuns: missingRun,
   list: Effect.fn("Workflows.list")(function* () {
     return yield* Effect.succeed<ReadonlyArray<WorkflowStore.WorkflowRun>>([]);
   }),
@@ -275,6 +284,7 @@ export const off = Workflows.of({
   cancel: refuseOff,
   withdraw: refuseOff,
   get: refuseOff,
+  getWithRelatedRuns: refuseOff,
   list: refuseOff,
   about: refuseOff,
   questions: refuseOff(),

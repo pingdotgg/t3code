@@ -1289,6 +1289,29 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }),
   };
 
+  const get = Effect.fn("Workflows.get")(function* (runId: string) {
+    const row = yield* requireRun(runId);
+    const steps = yield* store.steps(runId);
+    return {
+      run: toRun(row),
+      references: yield* store.references(runId),
+      steps: steps.map((step) => ({
+        name: step.name,
+        kind: step.kind,
+        status: step.status,
+        attempts: Number(step.attempts),
+        detail: step.detail,
+        threadId: step.thread_id,
+        environmentId: step.environment_id,
+        result: step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
+        said: step.said,
+        ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
+        startedAt: step.started_at,
+        endedAt: step.ended_at,
+      })),
+    };
+  });
+
   return Workflows.of({
     start,
     hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
@@ -1308,29 +1331,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     resume,
     cancel,
     withdraw,
-    get: Effect.fn("Workflows.get")(function* (runId) {
-      const row = yield* requireRun(runId);
-      const steps = yield* store.steps(runId);
-      const relatedRuns = yield* store.relatedRuns(runId, row.parent_run_id);
-      return {
-        run: toRun(row),
-        ...(relatedRuns.length === 0 ? {} : { relatedRuns: relatedRuns.map(toRun) }),
-        references: yield* store.references(runId),
-        steps: steps.map((step) => ({
-          name: step.name,
-          kind: step.kind,
-          status: step.status,
-          attempts: Number(step.attempts),
-          detail: step.detail,
-          threadId: step.thread_id,
-          environmentId: step.environment_id,
-          result: step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
-          said: step.said,
-          ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
-          startedAt: step.started_at,
-          endedAt: step.ended_at,
-        })),
-      };
+    get,
+    getWithRelatedRuns: Effect.fn("Workflows.getWithRelatedRuns")(function* (runId) {
+      const detail = yield* get(runId);
+      const related = yield* store.relatedRuns(runId, detail.run.parentRunId);
+      return related.length === 0 ? detail : { ...detail, relatedRuns: related.map(toRun) };
     }),
     list: Effect.fn("Workflows.list")(function* (filter) {
       if (filter?.tag === undefined && filter?.subject === undefined)
