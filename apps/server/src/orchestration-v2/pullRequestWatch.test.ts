@@ -291,7 +291,10 @@ describe("evaluatePullRequestWatch", () => {
         detail({ checks: [check("lint", "success"), check("gated", "failure")] }),
         noRemarks,
       ).changes,
-      [{ kind: "checks-failed", failed: [check("gated", "failure")] }],
+      [
+        { kind: "checks-failed", failed: [check("gated", "failure")] },
+        { kind: "checks-finished", passed: 1, failing: [check("gated", "failure")] },
+      ],
     );
   });
 
@@ -878,6 +881,7 @@ describe("evaluatePullRequestWatch", () => {
     const pushed = detail({ ...recovered, headSha: "bbbbbbbbbb" });
     assert.deepEqual(evaluatePullRequestWatch(rerun.next, pushed, noRemarks).changes, [
       { kind: "checks-failed", failed: [labels] },
+      { kind: "checks-finished", passed: 1, failing: [labels] },
     ]);
   });
 
