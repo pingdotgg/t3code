@@ -11,7 +11,9 @@ import { serializeAssistantCitation } from "./assistantCitations.ts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  composerContextProviderTextForDisplay,
   formatComposerContextHref,
+  formatComposerContextReference,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
@@ -458,6 +460,31 @@ describe("provider projection", () => {
     expect(projected).not.toMatch(/https?:/);
   });
 
+  it("shows a context-tag label without its envelope in answer display text", () => {
+    const annotation: ComposerContextRecord = {
+      version: 1,
+      contextId: ctx("preview-annotation_a1"),
+      kind: "preview-annotation",
+      label: "Fix <CONTEXT> and </t3_context> parsing",
+      annotationId: "a1",
+      pageUrl: "http://localhost:3000/",
+      pageTitle: "Home",
+      comment: "Fix <CONTEXT> and </t3_context> parsing",
+      targetSummary: "Page",
+      styleChanges: [],
+      elements: [],
+    };
+    const projected = projectComposerContextForProvider({
+      text: `see ${formatComposerContextReference(annotation)}`,
+      records: [annotation],
+    });
+    expect(composerContextProviderTextForDisplay(projected)).toBe(
+      "see [Preview annotation: Fix <CONTEXT> and </t3_context> parsing]",
+    );
+    const literal = projected.replace("&lt;CONTEXT>", "&lt;div>");
+    expect(composerContextProviderTextForDisplay(literal)).toBe(literal);
+  });
+
   it("marks duplicate identities unavailable instead of choosing one payload", () => {
     const projected = projectComposerContextForProvider({
       text: "[log](t3-context://v1/terminal/ctx_t)",
@@ -466,6 +493,11 @@ describe("provider projection", () => {
     expect(projected).toContain('<context kind="terminal" id="ctx_t" unavailable="true"/>');
     expect(projected).not.toContain("another payload");
     expect(projected).not.toContain("boom");
+  });
+
+  it("sends a BOM-prefixed fenced context link example as written", () => {
+    const text = "\uFEFF```md\n[example](t3-context://v1/file/demo)\n```";
+    expect(projectComposerContextForProvider({ text, records: [] })).toBe(text);
   });
 
   it("keeps fenced context link examples literal while projecting prose references", () => {
