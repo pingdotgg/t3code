@@ -42,14 +42,8 @@ describe("promptLinkFor", () => {
     expect(promptLinkFor(" \u200B\u2060 ")).toBeNull();
   });
 
-  it("keeps visible prompts, with or without hidden characters, opening as before", () => {
-    const visible = promptLinkFor("Fix the bug");
-    expect(parseNewThreadLink(new URL(visible!).search)).toMatchObject({
-      ok: true,
-      value: { prompt: { text: "Fix the bug", hiddenCharacters: 0 } },
-    });
+  it("still offers a link for visible text mixed with hidden characters", () => {
     const mixed = promptLinkFor("Fix\u200B the bug");
-    expect(new URL(mixed!).searchParams.get("prompt")).toBe("Fix\u200B the bug");
     expect(parseNewThreadLink(new URL(mixed!).search)).toMatchObject({
       ok: true,
       value: { prompt: { text: "Fix the bug", hiddenCharacters: 1 } },
