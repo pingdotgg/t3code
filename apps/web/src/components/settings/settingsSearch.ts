@@ -1121,6 +1121,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "codex-usage",
+    title: msg("ChatGPT usage"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg("codex chatgpt openai subscription limits quota remaining reset weekly five hour"),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "usage-providers",
     title: msg("Usage providers"),
     to: "/settings/providers",
