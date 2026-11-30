@@ -140,7 +140,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     // An incompatible server is the same server on every route.
     if (result.failure.reason === "unsupported") return yield* result.failure;
   }
-  const stillSilent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
+  const stillSilent: typeof silent = [];
   while (silent.length > 0) {
     const { candidate, position, check } = yield* Effect.raceAllFirst(
       silent.map((candidate, position) =>
