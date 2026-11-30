@@ -166,7 +166,7 @@ function ExtendedOfficeViewer(props: {
         setCount(result.sheets.length);
         worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current });
       } else if (result.type === "sheet-copy") {
-        if (result.sheet === selectedSheet.current) setSheetCopy(result);
+        setSheetCopy(result);
       } else if (result.type === "sheet-page") {
         const key = `${result.sheet}:${result.index}`;
         pendingPages.current.delete(key);
@@ -199,7 +199,6 @@ function ExtendedOfficeViewer(props: {
   const selectPage = (index: number) => {
     if (workbook && index !== selectedSheet.current) {
       selectedSheet.current = index;
-      setSheetCopy(null);
       workerRef.current?.postMessage({ type: "sheet-copy", sheet: index });
     }
     setPage(index);
