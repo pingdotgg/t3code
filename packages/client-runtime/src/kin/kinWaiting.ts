@@ -375,7 +375,10 @@ export function kinWaitingSendFailed(
 /** Rows as a person sees them: the first line, and why it isn't waiting. */
 export interface KinWaitingRow {
   readonly id: string;
+  /** Its first line, for names such as "Send now: …". */
   readonly line: string;
+  /** All of it: a row shows two lines, and the whole on a press. */
+  readonly body: string;
   readonly waiting: boolean;
   /** Waiting in another open window: no Send now, Edit or Remove here. */
   readonly elsewhere: boolean;
@@ -397,6 +400,7 @@ export function kinWaitingRows(
     return {
       id: item.id,
       line: firstLine(item.body),
+      body: item.body.trim(),
       waiting,
       elsewhere,
       status: elsewhere

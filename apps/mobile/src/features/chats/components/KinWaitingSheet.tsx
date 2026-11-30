@@ -2,7 +2,7 @@ import { kinFold } from "@t3tools/client-runtime/kin/kinFold";
 import { KIN_WAITING_COPY, KIN_WAITING_ROWS } from "@t3tools/client-runtime/kin/kinWaiting";
 import type { KinWaitingControls } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
@@ -11,8 +11,8 @@ import { Sheet } from "../../../components/ui/Sheet";
 import { cn } from "../../../lib/cn";
 
 /**
- * The messages waiting for the agent's reply, opened from the pill's count: the first line of
- * each, whether it waits or why it is held, and Send now, Edit and Remove.
+ * The messages waiting for the agent's reply, opened from the pill's count: two lines of each
+ * (a press shows it whole), whether it waits or why it is held, and Send now, Edit and Remove.
  */
 export function KinWaitingSheet(props: {
   readonly waiting: KinWaitingControls;
@@ -21,6 +21,14 @@ export function KinWaitingSheet(props: {
 }) {
   const { waiting } = props;
   const [open, setOpen] = useState(false);
+  // Rows shown whole: two that begin alike can be told apart before one is sent.
+  const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) =>
+    setWhole((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const folded = kinFold(waiting.rows, KIN_WAITING_ROWS, open, KIN_WAITING_COPY);
   return (
     <Sheet title={KIN_WAITING_COPY.listLabel} onClose={props.onClose}>
@@ -28,9 +36,15 @@ export function KinWaitingSheet(props: {
         {folded.rows.map((row) => (
           <View key={row.id} className="flex-row items-center gap-1 border-b border-border py-2">
             <View className="min-w-0 flex-1 gap-0.5">
-              <Text numberOfLines={1} className="text-sm">
-                {row.line}
-              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: whole.has(row.id) }}
+                onPress={() => toggle(row.id)}
+              >
+                <Text numberOfLines={whole.has(row.id) ? undefined : 2} className="text-sm">
+                  {row.body}
+                </Text>
+              </Pressable>
               <Text
                 numberOfLines={1}
                 className={cn(

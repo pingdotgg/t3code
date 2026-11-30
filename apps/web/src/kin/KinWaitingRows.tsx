@@ -21,8 +21,8 @@ import {
 import { cn } from "../lib/utils";
 
 /**
- * Messages waiting for the agent's reply, between the working lines and the composer: the first
- * line of each, whether it waits or why it is held, and the person's three actions.
+ * Messages waiting for the agent's reply, between the working lines and the composer: two lines
+ * of each (a press shows it whole), whether it waits or why it is held, and the three actions.
  */
 export function KinWaitingRows(props: {
   readonly waiting: KinWaitingControls;
@@ -30,6 +30,14 @@ export function KinWaitingRows(props: {
 }) {
   const { waiting } = props;
   const [open, setOpen] = useState(false);
+  // Rows shown whole: two that begin alike can be told apart before one is sent.
+  const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) =>
+    setWhole((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const folded = kinFold(waiting.rows, KIN_WAITING_ROWS, open, KIN_WAITING_COPY);
   const ours = waiting.rows.filter((row) => !row.elsewhere).length;
   if (waiting.rows.length === 0) return null;
@@ -42,7 +50,17 @@ export function KinWaitingRows(props: {
             className="flex min-w-0 items-center gap-2 rounded-lg bg-muted/50 py-0.5 ps-3 pe-1"
           >
             <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm text-foreground">{row.line}</span>
+              <button
+                type="button"
+                aria-expanded={whole.has(row.id)}
+                onClick={() => toggle(row.id)}
+                className={cn(
+                  "rounded-sm text-start text-sm wrap-break-word whitespace-pre-wrap text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  !whole.has(row.id) && "line-clamp-2",
+                )}
+              >
+                {row.body}
+              </button>
               {row.error === null ? null : (
                 <span role="alert" className="text-xs text-destructive-foreground">
                   {row.error}
