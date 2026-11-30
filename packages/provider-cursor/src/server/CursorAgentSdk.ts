@@ -53,7 +53,7 @@ export function cursorSdkFailureMessage(error: CursorAgentSdkRunnerError): strin
 
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.
 const CURSOR_USAGE_LIMIT_CODE =
-  /^(?:resource_exhausted|rate_limited(?:_changeable)?|usage_pricing_required(?:_changeable)?|\w*_usage_limit(?:_exceeded)?|\w*_rate_limit(?:_exceeded)?)$/i;
+  /^(?:resource_exhausted|rate_limited(?:_changeable)?|usage_pricing_required(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$/i;
 
 // Local SDK runs wrap ConnectError in an internal error whose code toRunError drops,
 // leaving only the backend message (for example "Weekly usage limit reached...").
@@ -67,7 +67,6 @@ const GENERIC_CURSOR_USAGE_ERROR_CODES = new Set([
   "unspecified",
   "custom",
   "custom_message",
-  "provider_error",
 ]);
 
 function hasGenericOrNoErrorCode(code: unknown): boolean {
