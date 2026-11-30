@@ -1148,7 +1148,7 @@ function searchableBranch(branch: string | null | undefined): string | null {
  * The field that explains a match whose title shows none: the first that holds
  * the whole query, else, past the words the project or environment holds, the
  * first that holds the rest ("lakebed perf" in project "lakebed" with the PR
- * title "perf: …").
+ * title "perf: …"), or the project when those two cover the non-filler words.
  */
 function matchHint(
   normalizedQuery: string,
@@ -1180,14 +1180,25 @@ function matchHint(
   };
   const whole = hintFor(normalizedQuery);
   if (whole) return whole;
-  const contexts = [thread.projectTitle, thread.environmentLabel].filter(
-    (text): text is string => !!text,
-  );
-  const rest = normalizedQuery
-    .split(" ")
-    .filter((token) => !contexts.some((text) => holds(text, token)))
-    .join(" ");
-  return rest && rest !== normalizedQuery ? hintFor(rest) : undefined;
+  const { tokens, fillerOptional } = queryTokens(normalizedQuery);
+  const projectRanges: SearchRange[] = [];
+  const restTokens: string[] = [];
+  for (const token of tokens) {
+    const inProject = thread.projectTitle ? holds(thread.projectTitle, token) : undefined;
+    if (inProject) projectRanges.push(...inProject);
+    else if (!thread.environmentLabel || !holds(thread.environmentLabel, token)) {
+      restTokens.push(token);
+    }
+  }
+  if (restTokens.length === tokens.length) return undefined;
+  if (restTokens.length > 0) {
+    const restHint = hintFor(restTokens.join(" "));
+    if (restHint) return restHint;
+    if (!fillerOptional || restTokens.some((token) => !FILLER_WORDS.has(token))) return undefined;
+  }
+  if (!thread.projectTitle || projectRanges.length === 0) return undefined;
+  const ranges = mergeRanges(projectRanges);
+  return { field: "project", label: "Project", text: thread.projectTitle, ranges };
 }
 
 // A keystroke scores each thread's fields again, so they are listed once per subject.
