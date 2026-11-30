@@ -106,13 +106,9 @@ export function KinWaitingScreen() {
         const plain = rows.filter(({ row, ask }) => row.asking === null && ask === null);
         return (
           <>
-            {approvals.map(({ item, actionId }) => (
+            {approvals.map(({ item }) => (
               <View key={item.waitingId} className="gap-1">
-                <KinApprovalCard
-                  environmentId={ready.environmentId}
-                  actionId={actionId}
-                  revision={0}
-                />
+                <KinApprovalCard />
                 <View className="flex-row">
                   <Button
                     tone="text"

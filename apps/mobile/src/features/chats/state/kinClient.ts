@@ -1,19 +1,14 @@
-import { kinGuardedRead, makeKinClient } from "@t3tools/client-runtime/kin/kinClient";
+import { makeKinClient } from "@t3tools/client-runtime/kin/kinClient";
 import type { KinDestination } from "@t3tools/client-runtime/kin/kinNavigation";
 import { makeKinScreenReads } from "@t3tools/client-runtime/kin/kinScreenReads";
 import { createKinRpcCommand } from "@t3tools/client-runtime/kin/kinAccess";
 import { watchKinChatForPush } from "@t3tools/client-runtime/kin-push";
 import { persistQuery } from "@t3tools/client-runtime/state/query-persistence";
+import { createEnvironmentSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import {
-  createEnvironmentQueryAtomFamily,
-  createEnvironmentSubscriptionAtomFamily,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  KIN_APPROVAL_WS_METHODS,
   KIN_PUSH_WS_METHODS,
   KinOrgsListResult,
   type EnvironmentId,
-  type KinApprovalsActionInput,
   type KinPushWatchInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -120,52 +115,9 @@ export const refreshKinBriefs = kin.refreshKinBriefs;
 export const refreshKinHost = kin.refreshKinHost;
 export const refreshKinCacheDays = kin.refreshKinCacheDays;
 
-const approvalRead = createKinRpcCommand(connectionAtomRuntime, {
-  label: "kin:approval:read",
-  tag: KIN_APPROVAL_WS_METHODS.get,
-});
-const readApproval = kinGuardedRead(approvalRead);
-
-/** Approving with Face ID and push are the phone's own; the rest is the shared client. */
+/** Push uses the phone's runtime; the rest is the shared client. */
 export const kinClient = {
   ...kin.kinClient,
-  /**
-   * One pending action as this viewer may see it. `revision` is the card's own, only a cache key:
-   * a redrawn card reads the action again.
-   */
-  approval: createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
-    label: "kin:approval",
-    execute: Effect.fn("KinClient.approval")(function* (
-      input: KinApprovalsActionInput & { readonly revision: number },
-    ) {
-      return yield* readApproval({ actionId: input.actionId });
-    }),
-    staleTimeMs: 5_000,
-  }),
-  approvalRead,
-  approvalChallenge: createKinRpcCommand(connectionAtomRuntime, {
-    label: "kin:approval:challenge",
-    tag: KIN_APPROVAL_WS_METHODS.challenge,
-    concurrency: { mode: "singleFlight", key: ({ input }) => input.actionId },
-  }),
-  submitGrant: createKinRpcCommand(connectionAtomRuntime, {
-    label: "kin:approval:submit",
-    tag: KIN_APPROVAL_WS_METHODS.submitGrant,
-    concurrency: { mode: "singleFlight", key: ({ input }) => input.compact },
-  }),
-  declineAction: createKinRpcCommand(connectionAtomRuntime, {
-    label: "kin:approval:decline",
-    tag: KIN_APPROVAL_WS_METHODS.reject,
-    concurrency: { mode: "singleFlight", key: ({ input }) => input.actionId },
-  }),
-  keyChallenge: createKinRpcCommand(connectionAtomRuntime, {
-    label: "kin:approver-key:challenge",
-    tag: KIN_APPROVAL_WS_METHODS.keyChallenge,
-  }),
-  registerKey: createKinRpcCommand(connectionAtomRuntime, {
-    label: "kin:approver-key:register",
-    tag: KIN_APPROVAL_WS_METHODS.registerKey,
-  }),
   registerPush: createKinRpcCommand(connectionAtomRuntime, {
     label: "kin:register-push",
     tag: KIN_PUSH_WS_METHODS.registerDevice,

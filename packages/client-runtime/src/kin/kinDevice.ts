@@ -33,9 +33,6 @@ export const KIN_THIS_PHONE_COPY = {
   yourKin: "Your Kin",
   yourKinFooter: "The computer your Kin runs on. This phone talks to it directly.",
   otherTeams: "Other teams on this phone",
-  approve: "Approve from this phone",
-  approveFooter:
-    "Your agents ask before anything that needs your say. You approve on this phone with Face ID.",
   about: "About",
   signOut: (team: string) => `Sign out of ${team}`,
   signOutTitle: (team: string) => `Sign out of ${team}?`,

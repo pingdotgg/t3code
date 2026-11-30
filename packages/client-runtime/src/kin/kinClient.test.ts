@@ -1,7 +1,6 @@
 import {
   AuthKinChatScope,
   EnvironmentId,
-  KIN_APPROVAL_WS_METHODS,
   KinChatError,
   KinOrgId,
   KinRecordKey,
@@ -34,7 +33,6 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { environmentSessionGenerationAtom } from "../state/runtime.ts";
 import { makeKinClient, type KinClientPlatform } from "./kinClient.ts";
 import { createKinOwnerTimeZoneSync } from "./kinTimeZone.ts";
 
@@ -180,33 +178,6 @@ describe("makeKinClient", () => {
         yield* Fiber.join(all);
         expect(reached.toSorted()).toEqual([org, otherOrg].toSorted());
         expect(calls.filter((call) => call.tag === "kin.lead.create")).toHaveLength(2);
-      }),
-    ),
-  );
-
-  it.effect("reads the phones that can approve again once after a reconnect", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { kinClient, registry, runtime, count, reconnect } = yield* setup({
-          [KIN_APPROVAL_WS_METHODS.listKeys]: () => Effect.succeed({ keys: [], events: [] }),
-        });
-        // Kin's refresh triggers already follow the session by the time Settings opens.
-        const generation = environmentSessionGenerationAtom(runtime, env);
-        yield* AtomRegistry.mount(registry, generation);
-        yield* AtomRegistry.toStream(registry, generation).pipe(
-          Stream.filter((value) => value === 1),
-          Stream.runHead,
-        );
-        const keys = kinClient.approverKeys({ environmentId: env, input: { orgId: org } });
-        yield* settled(registry, keys);
-        expect(count(KIN_APPROVAL_WS_METHODS.listKeys)).toBe(1);
-        yield* reconnect;
-        yield* AtomRegistry.toStream(registry, generation).pipe(
-          Stream.filter((value) => value === 2),
-          Stream.runHead,
-        );
-        yield* settled(registry, keys);
-        expect(count(KIN_APPROVAL_WS_METHODS.listKeys)).toBe(2);
       }),
     ),
   );

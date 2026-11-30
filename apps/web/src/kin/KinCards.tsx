@@ -1739,15 +1739,14 @@ function KinMemoryChangesCard(props: {
   );
 }
 
-/** Only the phone's approval key signs, so here the card says where it stands and where to go. */
 function KinApprovalCard(props: { readonly approval: KinApprovalWidgetView }) {
   const { approval } = props;
   const open = !approval.closed;
   const status = approval.state === null ? null : KIN_APPROVAL_STATE_TEXT[approval.state];
   return (
     <CardFrame
-      eyebrow={open ? "Approval needed" : "Approval"}
-      label={open ? "Approval needed. Approve on your phone." : `Approval. ${status ?? ""}`}
+      eyebrow="Approval"
+      label={open ? "Approval. Approvals were removed from Kin." : `Approval. ${status ?? ""}`}
     >
       {open ? <ApproveOnPhone /> : <p className="text-xs text-muted-foreground">{status}</p>}
     </CardFrame>

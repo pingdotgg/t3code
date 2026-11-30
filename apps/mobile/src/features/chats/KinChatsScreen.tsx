@@ -4,7 +4,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { kinAgentAvatar } from "@t3tools/client-runtime/kin/kinScreenState";
 import type { KinNewChatAgent } from "@t3tools/client-runtime/kin/kinPeopleChat";
-import { useIsFocused, useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   EnvironmentId,
   KIN_CHATS_SETTLE_AFTER_DEFAULT_HOURS,
@@ -79,7 +79,9 @@ import { kinChatsSettledOpenAtom, setKinChatsSettledOpenAtom } from "./state/kin
 import { kinJoinedNameAtom } from "./state/kinJoin";
 import { useKinOpenAgentChat } from "./state/useKinOpenChat";
 import { useKinInboxShown } from "./state/useKinAttention";
-import { useKinInbox } from "./state/useKinInbox";
+import { useKinInboxAt } from "./state/useKinInbox";
+import { useKinHost, useKinHostAt } from "./state/useKinHost";
+import type { KinHost } from "@t3tools/client-runtime/kin/kinHost";
 import { useKinProfiles } from "./state/useKinProfiles";
 import { kinTabFoot, useKinTab } from "./components/KinTab";
 
@@ -94,31 +96,67 @@ export function KinChatsScreen() {
   return <KinChatsList onBack={() => navigation.goBack()} />;
 }
 
+export function KinCompanyChatsScreen({
+  route,
+}: StaticScreenProps<{ readonly environmentId: EnvironmentId; readonly orgId: KinOrgId }>) {
+  const navigation = useNavigation();
+  const host = useKinHostAt(route.params.environmentId);
+  return (
+    <KinChatsForHost
+      host={host._tag === "unpaired" ? { _tag: "none" } : host}
+      company={route.params.orgId}
+      onBack={() => navigation.goBack()}
+    />
+  );
+}
+
+type KinChatsListProps = Pick<AppBarProps, "onBack" | "actions"> & {
+  readonly empty?: { readonly title: string; readonly detail: string };
+  readonly bottomClearance?: number;
+};
+
 /** The chat list under its own bar: a page over coding threads, or the first tab of the Kin home. */
-export function KinChatsList({
+export function KinChatsList(props: KinChatsListProps) {
+  return <KinChatsForHost {...props} host={useKinHost()} />;
+}
+
+function KinChatsForHost({
+  host,
+  company,
   empty,
   bottomClearance = 0,
   ...bar
-}: Pick<AppBarProps, "onBack" | "actions"> & {
-  /** What an empty list says, for a viewer who can't start chats with agents. */
-  readonly empty?: { readonly title: string; readonly detail: string };
-  readonly bottomClearance?: number;
-}) {
+}: KinChatsListProps & { readonly host: KinHost; readonly company?: KinOrgId }) {
   const navigation = useNavigation();
-  const inbox = useKinInbox();
-  const { host, retry } = inbox;
-  const orgId =
-    host._tag === "host" && host.probe._tag === "ready"
-      ? (host.probe.orgs.me[0]?.orgId ?? null)
-      : null;
+  const probe = host._tag === "host" ? host.probe : null;
+  const identity =
+    probe?._tag !== "ready"
+      ? undefined
+      : company === undefined
+        ? probe.orgs.me[0]
+        : probe.orgs.me.find((one) => one.orgId === company);
+  const orgId = identity?.orgId ?? null;
+  const myPersonId = identity?.personId ?? null;
+  const { state: inbox, retry } = useKinInboxAt(host);
+  const visible: KinInboxScreenState =
+    company === undefined || inbox._tag !== "ready"
+      ? inbox
+      : orgId === null
+        ? { _tag: "noIdentity" }
+        : {
+            ...inbox,
+            inbox: {
+              ...inbox.inbox,
+              value: {
+                chats: inbox.inbox.value.chats.filter((chat) => chat.orgId === company),
+                waiting: inbox.inbox.value.waiting.filter((item) => item.orgId === company),
+              },
+            },
+          };
   const state = useKinInboxShown(
-    inbox.state,
+    visible,
     host._tag === "host" && orgId !== null ? { environmentId: host.environmentId, orgId } : null,
   );
-  const myPersonId =
-    host._tag === "host" && host.probe._tag === "ready"
-      ? (host.probe.orgs.me[0]?.personId ?? null)
-      : null;
   const { held: profiles } = useKinProfiles(
     host._tag === "host" ? host.environmentId : null,
     orgId,

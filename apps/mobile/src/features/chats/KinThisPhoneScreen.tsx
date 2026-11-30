@@ -75,8 +75,6 @@ export function KinThisPhoneScreen() {
     hostId === null ? noSessionAtom : environmentSession.sessionStateValueAtom(hostId),
   );
   const ownerLevel = useKinOwnerLevel(hostId, session);
-  const company =
-    hostId !== null && orgId !== null && ownerLevel ? { environmentId: hostId, orgId } : null;
 
   const shown = environments.filter((one) => !gone(one.environmentId));
   // Your Kin: the computer Kin opens on, and in the Kin app any other computer this phone runs.
@@ -223,16 +221,6 @@ export function KinThisPhoneScreen() {
               footer={KIN_THIS_PHONE_COPY.yourKinFooter}
             >
               {yourKin.map(row)}
-            </SettingsSection>
-          )}
-          {company === null ? null : (
-            <SettingsSection footer={KIN_THIS_PHONE_COPY.approveFooter}>
-              <SettingsRow
-                labelWholeWords
-                icon="person.fill.checkmark"
-                label={KIN_THIS_PHONE_COPY.approve}
-                onPress={() => navigation.navigate("KinApprovals", company)}
-              />
             </SettingsSection>
           )}
           {otherTeams.length === 0 ? null : (

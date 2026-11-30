@@ -114,7 +114,6 @@ export type KinSettingsPage =
   | "memory"
   | "rules"
   | "company"
-  | "approvals"
   | "host"
   | "recommendations";
 
@@ -132,7 +131,6 @@ const KIN_SETTINGS_PAGES: ReadonlyArray<KinSettingsPage> = [
   "memory",
   "rules",
   "company",
-  "approvals",
   "host",
   "recommendations",
 ];
@@ -151,7 +149,6 @@ export const KIN_SETTINGS_PAGE_TITLES: Readonly<Record<KinSettingsPage, string>>
   memory: "Memory",
   rules: KIN_RULES_COPY.title,
   company: "Company details",
-  approvals: "Approvals",
   host: "Kin's computer",
   recommendations: "Recommendations",
 };
@@ -219,7 +216,6 @@ export function kinSettingsGroups(input: {
         "memory",
         ...(input.rules === true ? (["rules"] as const) : []),
         "company",
-        "approvals",
         "host",
         ...(input.recommendations ? (["recommendations"] as const) : []),
       ],
@@ -316,7 +312,7 @@ export const KIN_SETTINGS_MOVED: Readonly<Record<string, KinSettingsPage>> = {
   company: "company",
   "check-ins": "check-ins",
   "kin-connections": "connections",
-  approvals: "approvals",
+  approvals: "profile",
   deals: "deals",
   sections: "sections",
 };
