@@ -480,7 +480,7 @@ it("calls back on Esc", async () => {
 it("shows an empty conversation with Open in Slack", async () => {
   const { registry, setConversation } = setup(AsyncResult.initial(false));
   await using screen = await render(reader(registry));
-  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  using _timers = fakeTimers();
   await setConversation(AsyncResult.initial(true));
   await act(() => vi.advanceTimersByTime(29_999));
   await setConversation(AsyncResult.success(conversation({ messages: [] })));
@@ -520,7 +520,7 @@ it("links Not found to Slack from the status's team when no row is known", async
 it("shows the wait for a rate limit, and Try again settles on the messages", async () => {
   const { registry, setConversation } = setup(AsyncResult.initial(false));
   await using screen = await render(reader(registry));
-  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  using _timers = fakeTimers();
   await setConversation(AsyncResult.initial(true));
   await act(() => vi.advanceTimersByTime(29_999));
   await setConversation(slackFailure("rate-limited", 12));
@@ -535,7 +535,7 @@ it("shows the wait for a rate limit, and Try again settles on the messages", asy
 it("shows an enabled Try again at the deadline and gives each retry 30 seconds", async () => {
   const { registry, setConversation } = setup(AsyncResult.initial(false));
   await using screen = await render(reader(registry));
-  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  using _timers = fakeTimers();
   using refresh = vi.spyOn(registry, "refresh");
   const busy = screen.getByText("Slack is busy. Try again in a moment.", { exact: true });
   const retry = screen.getByRole("button", { name: "Try again" });
@@ -583,7 +583,7 @@ it("shows an enabled Try again at the deadline and gives each retry 30 seconds",
 it("keeps an unanswered read in the busy state until late messages arrive", async () => {
   const { registry, setConversation } = setup(AsyncResult.initial(true));
   await using screen = await render(null);
-  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  using _timers = fakeTimers();
   using refresh = vi.spyOn(registry, "refresh");
   const busy = screen.getByText("Slack is busy. Try again in a moment.", { exact: true });
   const retry = screen.getByRole("button", { name: "Try again" });
@@ -606,7 +606,7 @@ it("keeps an unanswered read in the busy state until late messages arrive", asyn
 it.each(["settlement", "unmount"] as const)("clears the pending deadline on %s", async (end) => {
   const { registry, setConversation } = setup(AsyncResult.initial(false));
   await using screen = await render(reader(registry, { conversation: threadRef }));
-  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  using _timers = fakeTimers();
   await setConversation(AsyncResult.initial(true));
   expect(vi.getTimerCount()).toBe(1);
 
