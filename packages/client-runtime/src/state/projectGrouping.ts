@@ -7,6 +7,7 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import type { PathOwnershipRoot } from "@t3tools/shared/pathOwnership";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -266,9 +267,10 @@ export function resolveScratchProjectScopeKey(
 // Only the folder's own name: a synced drive's root differs by machine ("My Drive", "Google Drive").
 function pathTail(path: string): string | null {
   const segments = path.split(/[/\\]+/).filter((segment) => segment.length > 0);
+  const name = segments.at(-1);
   // A drive root such as `C:` names no folder.
-  if (segments.length < 2) return null;
-  return segments.at(-1)!.toLowerCase();
+  if (name === undefined || (segments.length === 1 && /^[a-z]:$/i.test(name))) return null;
+  return name.toLowerCase();
 }
 
 /**
@@ -319,7 +321,17 @@ export function projectPathOwnershipRoots(input: {
     seen.add(key);
     roots.push({ environmentId, root, isCheckout });
   };
-  for (const member of members) add(member.environmentId, member.workspaceRoot, true);
+  // A member nested in another on its machine (a repository's subfolder project) is part of that
+  // copy, so paths map through the outer folder and keep the subfolder in the relative path.
+  const isNested = (member: EnvironmentProject) =>
+    members.some((outer) => {
+      if (outer === member || outer.environmentId !== member.environmentId) return false;
+      const relative = workspaceRelativeFilePath(member.workspaceRoot, outer.workspaceRoot);
+      return relative !== null && relative !== ".";
+    });
+  for (const member of members) {
+    add(member.environmentId, member.workspaceRoot, !isNested(member));
+  }
   for (const member of members) {
     for (const folder of member.trackedFolders ?? []) add(member.environmentId, folder.path, false);
   }

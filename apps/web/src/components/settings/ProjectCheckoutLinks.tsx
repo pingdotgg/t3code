@@ -29,7 +29,26 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 
-function saveCheckoutLink(checkoutKey: string, groupKey: string | null, failureTitle: string) {
+function reportLinkFailure(failureTitle: string, error: unknown) {
+  console.error("Failed to link checkout", error);
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title: failureTitle,
+      description:
+        error instanceof Error
+          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          : resolveMessage(msg("An error occurred.")),
+    }),
+  );
+}
+
+/** Resolves false, after reporting it, when the setting could not be saved. */
+function saveCheckoutLink(
+  checkoutKey: string,
+  groupKey: string | null,
+  failureTitle: string,
+): Promise<boolean> {
   return persistClientSettingsUpdate((current) => ({
     ...current,
     sidebarProjectCheckoutLinks: withCheckoutLink(
@@ -37,19 +56,13 @@ function saveCheckoutLink(checkoutKey: string, groupKey: string | null, failureT
       checkoutKey,
       groupKey,
     ),
-  })).catch((error: unknown) => {
-    console.error("Failed to save checkout link", error);
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: failureTitle,
-        description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-            : resolveMessage(msg("An error occurred.")),
-      }),
-    );
-  });
+  })).then(
+    () => true,
+    (error: unknown) => {
+      reportLinkFailure(failureTitle, error);
+      return false;
+    },
+  );
 }
 
 /** Parts a checkout that was linked to this project from another machine. */
@@ -123,10 +136,7 @@ export function ProjectCheckoutLinks({
       readProjects().filter((project) => project.environmentId === environmentId),
       workspaceRoot,
     );
-    if (existing) {
-      await link(existing);
-      return true;
-    }
+    if (existing) return link(existing);
     const projectId = newProjectId();
     const result = await createProject({
       environmentId,
@@ -139,21 +149,15 @@ export function ProjectCheckoutLinks({
       },
     });
     if (result._tag === "Failure") {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: failureTitle,
-          description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-              : gt("An error occurred."),
-        }),
-      );
+      reportLinkFailure(failureTitle, squashAtomCommandFailure(result));
       return false;
     }
-    await link(await waitForProject(scopeProjectRef(environmentId, projectId)));
-    return true;
+    try {
+      return await link(await waitForProject(scopeProjectRef(environmentId, projectId)));
+    } catch (error) {
+      reportLinkFailure(failureTitle, error);
+      return false;
+    }
   };
 
   return (
@@ -199,10 +203,11 @@ export function ProjectCheckoutLinks({
               const workspaceRoot = path.trim();
               if (selectedMachine === undefined || workspaceRoot.length === 0) return;
               setIsLinking(true);
-              void linkFolder(selectedMachine.environmentId, workspaceRoot).then((linked) => {
-                setIsLinking(false);
-                if (linked) setPath("");
-              });
+              void linkFolder(selectedMachine.environmentId, workspaceRoot)
+                .then((linked) => {
+                  if (linked) setPath("");
+                })
+                .finally(() => setIsLinking(false));
             }}
           >
             <Select

@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import { resolvePathOwnership } from "@t3tools/shared/pathOwnership";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -537,6 +538,37 @@ describe("buildProjectGroups", () => {
     ).toHaveLength(2);
   });
 
+  it("maps a repository subfolder's paths through the outer checkout", () => {
+    const linux = EnvironmentId.make("linux");
+    const root = makeProject("root", "/repo", {
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/repo" },
+    });
+    const subfolder = makeProject("web", "/repo/apps/web", {
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/repo" },
+    });
+    const local = makeProject("local", "/local/repo", {
+      environmentId: linux,
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/local/repo" },
+    });
+    const roots = projectPathOwnershipRoots({
+      project: subfolder,
+      projects: [root, subfolder, local],
+      settings: settings("repository"),
+      worktreePath: null,
+    });
+    expect(roots.find((entry) => entry.root === "/repo/apps/web")?.isCheckout).toBe(false);
+    expect(
+      resolvePathOwnership({
+        path: "/repo/apps/web/src/a.ts",
+        threadEnvironmentId: environmentId,
+        threadOs: "linux",
+        viewingEnvironmentId: linux,
+        viewingOs: "linux",
+        roots,
+      }),
+    ).toEqual({ kind: "env", environmentId: linux, path: "/local/repo/apps/web/src/a.ts" });
+  });
+
   it("lists every machine's folders of a linked project for path ownership", () => {
     const windows = makeProject("synced-win", String.raw`G:\My Drive\Team\Folder`, {
       repositoryIdentity: null,
@@ -717,6 +749,7 @@ describe("suggestCheckoutLinks", () => {
     ["the same folder on another machine", "/home/user/Google Drive/team/folder", {}, true],
     ["the same folder under another drive root", "/home/user/Drive/Folder", {}, true],
     ["a different folder", "/home/user/Drive/Team/Other", {}, false],
+    ["a folder at the root of a POSIX disk", "/Folder", {}, true],
     ["a bare root", "/", {}, false],
     ["a scratch project", "/home/user/Drive/Team/Folder", { isScratch: true as const }, false],
     [

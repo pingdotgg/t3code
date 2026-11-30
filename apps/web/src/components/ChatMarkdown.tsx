@@ -1117,7 +1117,11 @@ function useChatMarkdownState(
         />
       );
     }
-    if (ownership !== null && ownership.environmentId !== environmentId) {
+    // A mapped path always targets the viewing machine, which can also be the thread's.
+    if (
+      ownership !== null &&
+      (ownership.environmentId !== environmentId || ownership.path !== fileLinkMeta.filePath)
+    ) {
       return viewingMachineFileLinkChip(fileLinkMeta, copyMarkdown, ownership.path);
     }
     const resolveHostPath = () =>
