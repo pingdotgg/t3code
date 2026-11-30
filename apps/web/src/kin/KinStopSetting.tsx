@@ -25,7 +25,7 @@ import { useKinHost } from "./useKinHost";
 import { useKinStop } from "./useKinStop";
 import type { KinWorkTarget } from "./useKinWork";
 
-/** The company stop switch, last on the page, for an owner or co-owner; nothing where there is no Kin. */
+/** The company stop switch, first on Agents, for an owner or co-owner; nothing where there is no Kin. */
 export function KinStopSetting() {
   const target = kinNewLeadTarget(useKinHost());
   return target === null ? null : <StopSection {...target} />;

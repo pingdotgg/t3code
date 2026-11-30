@@ -623,7 +623,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "The owner and co-owners can open Standing rules from their own paired device. Co-owners with an older link need to link their device again. Also in the web command palette. A save checks the revision opened: if the rules changed, the draft stays and the current rules show above it until the next Save. Emptying them asks first. Agents use saved rules from their next turn.",
+    "note": "The owner and co-owners can open Standing rules from their own paired device. Co-owners with an older link need to link their device again. Also in the web command palette. The rules show one per row: a pencil writes one in place, Add rule adds one, and a company with none sees examples to add from. Past twenty rules the list has a search. A save checks the revision opened: if the rules changed, the draft stays and the current rules show above it until the next Save. Emptying them asks first. Agents use saved rules from their next reply.",
     "form": false
   },
   {
@@ -1938,7 +1938,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Lists every bank alert address Kin counts, is waiting on the owner for in chat, or declined, with its bank, approved account endings, recorded and held counts, and who decided and when. The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are answered only on the owner's card in chat. Teammates do not see the section.",
+    "note": "Lists, with the count in the heading, every bank alert address Kin counts, is waiting on the owner for in chat, or declined, with its bank, approved account endings, recorded and held counts, and who decided and when. The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are answered only on the owner's card in chat. Teammates do not see the section.",
     "form": true
   },
   {
@@ -1961,7 +1961,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Every address whose mailed bills Kin may read, in three groups: Waiting for you (Approve, Decline), Reading bills (Remove) and Not reading (Add back, folded at the end), each with mails seen and who decided when; a search once the list is long, and how many there are at the end. Connections says how many wait on its Billing senders row. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
+    "note": "Every address whose mailed bills Kin may read, its count in the heading, in three groups: Waiting for you (Approve, Decline), Reading bills (Remove) and Not reading (Add back, folded at the end), newest mail first, each with mails seen and who decided when. Past eight senders on the web (five on the phone) the rest open in place behind \"Show N more senders\"; a search once the list is long, and how many there are at the end. Connections says how many wait on its Billing senders row. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
     "form": true
   },
   {
@@ -2024,7 +2024,7 @@ export const KIN_PLACES = [
     "name": "Stop all agents, and resume them",
     "web": [
       "settings",
-      "section:Company details",
+      "section:Agents",
       "section:All agents"
     ],
     "phone": [
@@ -2037,7 +2037,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "While agents are stopped, every chat with an agent says so above the box, for every member (a member cannot stop or resume them), and it follows the switch without a reload. On the phone it is a Settings row, and still on Company details too.",
+    "note": "While agents are stopped, every chat with an agent says so above the box, for every member (a member cannot stop or resume them), and it follows the switch without a reload. On the web it is the first card on Agents. On the phone it is a Settings row, and still on Company details too.",
     "form": false
   },
   {
@@ -2082,7 +2082,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Settings is a modal, so on web the form opens as a dialog over it; on the phone, a sheet. On the phone the weekly brief sits in Briefs after the person's own briefs; its sheet is time, days, on or off and Run now. Adding one, its words and Remove are on the computer. This includes the afternoon check-in. A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning check-in is the brief; one in quiet hours (22:00 to 07:00 unless set) waits for their end.",
+    "note": "Settings is a modal, so on web the form opens as a dialog over it; on the phone, a sheet. On the web a row's ⋯ menu (or a right-click) holds Run now, Edit… and Remove…, so Run now always runs the saved check-in. On the phone the weekly brief sits in Briefs after the person's own briefs; its sheet is time, days and on or off, and a long press on its row offers Run now, Change time and Pause. Adding one, its words and Remove are on the computer. This includes the afternoon check-in. A check-in tells only what the owner hasn't been told; on the weekly brief's day the morning check-in is the brief; one in quiet hours (22:00 to 07:00 unless set) waits for their end.",
     "form": true
   },
   {
@@ -2124,7 +2124,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "The line sits under a watched record's header (invoices and other entries, tasks, clients, deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate sees only watches on their own things, never money; their log says when there are none.",
+    "note": "The line sits under a watched record's header (invoices and other entries, tasks, clients, deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate sees only watches on their own things, never money; their log says when there are none. The log shows today in full; Earlier adds each day before as one counted row that opens in place. When Kin's computer doesn't answer, the last list this device had stays, with when it is from and Try again.",
     "form": false
   },
   {
@@ -2439,7 +2439,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Each row says who someone is one way (\"Co-owner · Design\"). Invites nobody has opened fold into \"Invited, not joined yet\" after the people, each opening its page with Make a new link and Cancel invite. A new company's Team is one Add teammate button and two lines.",
+    "note": "Each row says who someone is one way (\"Co-owner · Design\"). People's heading carries the count. Past twenty people a search filters the list already held (beside the heading on the web, in the phone's bar), and the end says it is everyone. Invites nobody has opened fold into \"Invited, not joined yet\" after the people, each opening its page with Make a new link and Cancel invite. A new company's Team is one Add teammate button and two lines. On the phone the bar's add-person button adds a teammate.",
     "form": false
   },
   {

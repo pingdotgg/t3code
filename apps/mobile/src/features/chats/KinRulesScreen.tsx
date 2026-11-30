@@ -9,6 +9,14 @@ import {
   kinRulesProblem,
   kinRulesRead,
   kinRulesView,
+  kinRuleAdd,
+  kinRuleRemove,
+  kinRuleRows,
+  kinRuleSearch,
+  kinRuleSet,
+  kinRuleText,
+  type KinRuleRow,
+  type KinRulesEditor,
   type KinRulesView,
 } from "@t3tools/client-runtime/kin/kinRules";
 import { KIN_FORM_DISCARD } from "@t3tools/client-runtime/kin/kinWorkForms";
@@ -19,15 +27,19 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, Platform, View } from "react-native";
+import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { Notice } from "../../components/ui/Notice";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -99,6 +111,7 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
   const result = useAtomValue(gate === null ? rulesAtom : noRulesAtom);
   const saveRules = useAtomCommand(kinClient.memorySaveRules, { reportFailure: false });
   const [edits, setEdits] = useState(KIN_RULES_NO_EDITS);
+  const [query, setQuery] = useState("");
   const [editor] = useState(() =>
     createKinRulesEditor({
       orgId,
@@ -148,6 +161,17 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
         (view?.changed === null ? null : KIN_RULES_COPY.stale.title)
       }
       onBack={() => navigation.goBack()}
+      {...(view?.searchable === true
+        ? {
+            search: {
+              value: query,
+              onChangeText: setQuery,
+              placeholder: KIN_RULES_COPY.search,
+              closeAccessibilityLabel: "Close search",
+              clearAccessibilityLabel: "Clear search",
+            },
+          }
+        : {})}
       {...(view === null || !(view.canSave || view.saving)
         ? {}
         : {
@@ -206,16 +230,7 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
               onTakeCurrent={() => editor.takeCurrent(read)}
             />
           )}
-          <ListSection>
-            <KinWorkTextField
-              label={view.editorLabel}
-              value={view.text}
-              placeholder={KIN_RULES_COPY.placeholder}
-              multiline
-              disabled={view.saving}
-              onChangeText={(text) => editor.type(view.held, text)}
-            />
-          </ListSection>
+          <KinRulesList view={view} editor={editor} query={query} />
           {view.tooLarge !== null ? (
             <KinRulesSaid key="too-large" message={view.tooLarge} danger />
           ) : view.status === null ? null : (
@@ -229,6 +244,195 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
         </>
       )}
     </KinWorkFrame>
+  );
+}
+
+/** A rule being written: an existing one by its line, or a new one, over the text it started from. */
+type KinRuleEditing = {
+  readonly line: number | "new";
+  readonly value: string;
+  readonly before: string;
+};
+
+/**
+ * The rules, one per row: a tap writes one in place, its × puts back what was there. Add rule
+ * comes first once the list is long enough to search; examples show while nothing is saved.
+ */
+function KinRulesList(props: {
+  readonly view: KinRulesView;
+  readonly editor: KinRulesEditor;
+  readonly query: string;
+}) {
+  const { view, editor } = props;
+  const held = view.held;
+  const [editing, setEditing] = useState<KinRuleEditing | null>(null);
+  // Rules added on this visit: until saved, each has a × to take it out again.
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
+  // While a rule is written, the list stands as it was, so emptying the field never drops its row.
+  const rows = editing === null ? view.rows : kinRuleRows(editing.before, held.text);
+  const shown = view.searchable ? kinRuleSearch(rows, props.query) : rows;
+  const write = (next: KinRuleEditing) => {
+    const was = kinRuleText(editing?.value ?? "");
+    if (next.line === "new" || added.has(was)) {
+      const now = new Set(added);
+      now.delete(was);
+      now.add(kinRuleText(next.value));
+      setAdded(now);
+    }
+    setEditing(next);
+    editor.type(
+      held,
+      next.line === "new"
+        ? kinRuleAdd(next.before, next.value)
+        : kinRuleSet(next.before, next.line, next.value),
+    );
+  };
+  const discard = () => {
+    if (editing === null) return;
+    editor.type(held, editing.before);
+    setEditing(null);
+  };
+  const field = (line: number | "new") =>
+    editing === null || editing.line !== line ? null : (
+      <KinWorkTextField
+        key={`field-${line}`}
+        label={KIN_RULES_COPY.field}
+        value={editing.value}
+        placeholder={KIN_RULES_COPY.placeholder}
+        wraps
+        autoFocus
+        disabled={view.saving}
+        remove={{ label: KIN_RULES_COPY.discardEdit, onPress: discard }}
+        onChangeText={(value) => write({ ...editing, value })}
+      />
+    );
+  const addRow =
+    editing?.line === "new" ? (
+      field("new")
+    ) : (
+      <ListActionRow
+        key="add"
+        icon="plus"
+        tone="accent"
+        label={KIN_RULES_COPY.add}
+        disabled={view.saving}
+        onPress={() => setEditing({ line: "new", value: "", before: view.text })}
+      />
+    );
+  const addFirst = view.searchable;
+  return (
+    <>
+      <ListSection
+        {...(view.editorLabel === KIN_RULES_COPY.title ? {} : { title: view.editorLabel })}
+        {...(view.searchable
+          ? {
+              footer:
+                props.query.trim() === ""
+                  ? KIN_RULES_COPY.all(rows.length)
+                  : shown.length === 0
+                    ? KIN_RULES_COPY.noMatch
+                    : KIN_RULES_COPY.matching(shown.length, rows.length),
+            }
+          : {})}
+      >
+        {addFirst ? addRow : null}
+        {shown.map((row) =>
+          editing !== null && editing.line === row.line ? (
+            <View key={row.line}>
+              {field(row.line)}
+              <ListActionRow
+                icon="trash"
+                tone="danger"
+                label={KIN_RULES_COPY.remove}
+                disabled={view.saving}
+                onPress={() => {
+                  editor.type(held, kinRuleRemove(editing.before, row.line));
+                  setEditing(null);
+                }}
+              />
+            </View>
+          ) : (
+            <KinRuleRowView
+              key={row.line}
+              row={row}
+              disabled={view.saving}
+              onEdit={() => setEditing({ line: row.line, value: row.text, before: view.text })}
+              {...(row.fresh && added.has(row.text)
+                ? {
+                    onDrop: () => {
+                      setEditing(null);
+                      editor.type(held, kinRuleRemove(view.text, row.line));
+                    },
+                  }
+                : {})}
+            />
+          ),
+        )}
+        {addFirst ? null : addRow}
+      </ListSection>
+      {view.examples.length === 0 ? null : (
+        <ListSection title={KIN_RULES_COPY.examples}>
+          {view.examples.map((example) => (
+            <ListActionRow
+              key={example}
+              icon="plus"
+              label={example}
+              labelWholeWords
+              accessibilityLabel={KIN_RULES_COPY.addExample(example)}
+              disabled={view.saving}
+              onPress={() => {
+                setAdded(new Set(added).add(example));
+                editor.type(held, kinRuleAdd(view.text, example));
+              }}
+            />
+          ))}
+        </ListSection>
+      )}
+    </>
+  );
+}
+
+/** A rule at rest: a tap writes it; one added since the last save has a × to take it out. */
+function KinRuleRowView(props: {
+  readonly row: KinRuleRow;
+  readonly disabled: boolean;
+  readonly onEdit: () => void;
+  readonly onDrop?: () => void;
+}) {
+  const { onDrop } = props;
+  return (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={KIN_RULES_COPY.edit(props.row.text)}
+      disabled={props.disabled}
+      onPress={props.onEdit}
+      className="bg-grouped-card"
+    >
+      <ListRowLayout
+        label={props.row.text}
+        labelWholeWords
+        disabled={props.disabled}
+        accessory={
+          onDrop === undefined ? (
+            <SymbolView name="pencil" size={16} tintColorClassName="accent-icon-muted" />
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={KIN_RULES_COPY.drop(props.row.text)}
+              hitSlop={12}
+              onPress={onDrop}
+            >
+              <SymbolView
+                name="xmark.circle.fill"
+                size={18}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            </Pressable>
+          )
+        }
+      />
+    </RowPressable>
   );
 }
 

@@ -156,7 +156,7 @@ export function KinBankSendersSection(props: KinWorkTarget) {
   return (
     <>
       <KinSettingsSection
-        title={KIN_BANK_SENDERS.title}
+        title={rows.length > 0 ? KIN_BANK_SENDERS.titleCount(rows.length) : KIN_BANK_SENDERS.title}
         description={KIN_BANK_SENDERS.description}
         searchId={searchId}
         problem={problem}

@@ -7,13 +7,20 @@ import {
   kinWatchLimitFrom,
   kinWatchLimitLine,
   kinWatchLogDay,
+  kinWatchLogDaySummary,
+  kinWatchLogHeld,
   kinWatchLogLines,
   type KinWatchLogLine,
   kinWatchEmptyLine,
   kinFollowUpView,
 } from "@t3tools/client-runtime/kin/kinWatches";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { KinRecordKey, type KinWatchLogLook } from "@t3tools/contracts";
+import {
+  formatKinWhen,
+  KinRecordKey,
+  type KinWatchesLogResult,
+  type KinWatchLogLook,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -44,25 +51,34 @@ const isRecordKey = Schema.is(KinRecordKey);
 const zone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /**
- * Settings → What Kin checked: one day at a time, newest first; Earlier adds the day before. The
- * host decides whose looks a reader sees, so a teammate's page holds only their own things.
+ * Settings → What Kin checked: today in full; Earlier adds the day before as one counted row that
+ * opens in place. The host decides whose looks a reader sees, so a teammate's page holds only their
+ * own things.
  */
 export function KinWatchLogPage(props: KinSettingsTarget) {
-  // Days added by Earlier, oldest last; today is always first and is the only one that grows.
+  // Days added by Earlier, newest first.
   const [earlier, setEarlier] = useState<ReadonlyArray<string>>([]);
-  const days: ReadonlyArray<string | undefined> = [undefined, ...earlier];
   return (
     <KinSettingsPage purpose={KIN_WATCH_LOG_INTRO}>
       <KinFollowUps {...props} />
-      {days.map((day, index) => (
-        <KinWatchLogDay
-          key={day ?? "today"}
-          {...props}
-          day={day}
-          last={index === days.length - 1}
-          onEarlier={(next) => setEarlier([...earlier, next])}
-        />
-      ))}
+      <KinWatchLogDay
+        {...props}
+        {...(earlier.length === 0 ? { onEarlier: (next: string) => setEarlier([next]) } : {})}
+      />
+      {earlier.length === 0 ? null : (
+        <KinSettingsSection title={KIN_WATCH_COPY.earlier}>
+          {earlier.map((day, index) => (
+            <KinWatchLogEarlierDay
+              key={day}
+              {...props}
+              day={day}
+              {...(index === earlier.length - 1
+                ? { onEarlier: (next: string) => setEarlier([...earlier, next]) }
+                : {})}
+            />
+          ))}
+        </KinSettingsSection>
+      )}
     </KinSettingsPage>
   );
 }
@@ -136,14 +152,8 @@ function KinFollowUps(props: KinSettingsTarget) {
   );
 }
 
-// Each day reads its own page, so a look landing today redraws today's card alone.
-function KinWatchLogDay(
-  props: KinSettingsTarget & {
-    readonly day: string | undefined;
-    readonly last: boolean;
-    readonly onEarlier: (day: string) => void;
-  },
-) {
+/** One day's read of the log, kept on this device, and how to open what a look was about. */
+function useKinWatchLogRead(props: KinSettingsTarget & { readonly day?: string }) {
   const { environmentId, orgId } = props;
   const [timeZone] = useState(zone);
   const atom = kinClient.watchLog({
@@ -151,13 +161,7 @@ function KinWatchLogDay(
     input: { orgId, timeZone, ...(props.day === undefined ? {} : { day: props.day }) },
   });
   const result = useAtomValue(atom);
-  const value = Option.getOrNull(AsyncResult.value(result));
-  const now = useNowMinuteMs();
-  const ownerLevel = useKinOwnerLevel(environmentId);
-  const followUps =
-    Option.getOrNull(
-      AsyncResult.value(useAtomValue(kinClient.followUps({ environmentId, input: { orgId } }))),
-    )?.followUps.length ?? 0;
+  const held = kinWatchLogHeld(`${environmentId}/${orgId}/${props.day ?? "today"}`, result);
   const navigate = useNavigate();
   const open = (look: KinWatchLogLook) => {
     const key = look.recordKey;
@@ -168,32 +172,35 @@ function KinWatchLogDay(
         void navigate({ ...kinRecordPlace({ key, kind }), params: { environmentId, orgId } }),
     };
   };
-  const title =
-    value !== null
-      ? kinWatchLogDay(value.day, now)
-      : props.day === undefined
-        ? "Today"
-        : kinWatchLogDay(props.day, now);
+  return {
+    held,
+    failed: AsyncResult.isFailure(result),
+    retry: () => appAtomRegistry.refresh(atom),
+    open,
+  };
+}
 
-  if (value === null)
-    return (
-      <KinSettingsSection title={title}>
-        {AsyncResult.isFailure(result) ? (
-          <KinSettingsLoadFailed onRetry={() => appAtomRegistry.refresh(atom)}>
-            {KIN_WATCH_COPY.unreadable}
-          </KinSettingsLoadFailed>
-        ) : (
-          <KinSettingsLoading rows={4} />
-        )}
-      </KinSettingsSection>
-    );
-
-  const lines = kinWatchLogLines(value.rows);
-  const limitFrom = kinWatchLimitFrom(value.rows);
+/** Kin's computer didn't answer: the list stays, with when it is from and Try again. */
+function KinWatchLogNoAnswer(props: { readonly since: number; readonly onRetry: () => void }) {
   return (
-    <KinSettingsSection title={title}>
-      {value.rows.length === 0 ? (
-        <KinSettingsEmpty>{kinWatchEmptyLine(value, { ownerLevel, followUps })}</KinSettingsEmpty>
+    <KinSettingsLoadFailed onRetry={props.onRetry}>
+      {KIN_WATCH_COPY.noAnswer(formatKinWhen(props.since, "time"))}
+    </KinSettingsLoadFailed>
+  );
+}
+
+/** A day's rows: what it says when empty or held by the daily limit, then each look or fold. */
+function KinWatchLogDayRows(props: {
+  readonly log: KinWatchesLogResult;
+  readonly open: (look: KinWatchLogLook) => { readonly onOpen?: () => void };
+  readonly empty: string | null;
+}) {
+  const lines = kinWatchLogLines(props.log.rows);
+  const limitFrom = kinWatchLimitFrom(props.log.rows);
+  return (
+    <>
+      {props.log.rows.length === 0 && props.empty !== null ? (
+        <KinSettingsEmpty>{props.empty}</KinSettingsEmpty>
       ) : null}
       {limitFrom === null ? null : (
         <KinSettingsEmpty>{kinWatchLimitLine(limitFrom)}</KinSettingsEmpty>
@@ -202,16 +209,97 @@ function KinWatchLogDay(
         <KinWatchLogRowView
           key={line.row._tag === "look" ? line.row.look.lookId : `fold:${line.row.folded.at}`}
           line={line}
-          open={open}
+          open={props.open}
         />
       ))}
-      {props.last && value.earlier !== null ? (
-        <KinSettingsShowAll
-          label={KIN_WATCH_COPY.earlier}
-          onShow={() => props.onEarlier(value.earlier!)}
-        />
+    </>
+  );
+}
+
+// Each day reads its own page, so a look landing today redraws today's card alone.
+function KinWatchLogDay(props: KinSettingsTarget & { readonly onEarlier?: (day: string) => void }) {
+  const { environmentId, orgId } = props;
+  const read = useKinWatchLogRead(props);
+  const now = useNowMinuteMs();
+  const ownerLevel = useKinOwnerLevel(environmentId);
+  const followUps =
+    Option.getOrNull(
+      AsyncResult.value(useAtomValue(kinClient.followUps({ environmentId, input: { orgId } }))),
+    )?.followUps.length ?? 0;
+  const held = read.held;
+  const title = held === null ? "Today" : kinWatchLogDay(held.log.day, now);
+
+  if (held === null)
+    return (
+      <KinSettingsSection title={title}>
+        {read.failed ? (
+          <KinSettingsLoadFailed onRetry={read.retry}>
+            {KIN_WATCH_COPY.unreadable}
+          </KinSettingsLoadFailed>
+        ) : (
+          <KinSettingsLoading rows={4} />
+        )}
+      </KinSettingsSection>
+    );
+
+  const { log } = held;
+  const { onEarlier } = props;
+  return (
+    <KinSettingsSection title={title}>
+      {held.since === null ? null : <KinWatchLogNoAnswer since={held.since} onRetry={read.retry} />}
+      <KinWatchLogDayRows
+        log={log}
+        open={read.open}
+        empty={kinWatchEmptyLine(log, { ownerLevel, followUps })}
+      />
+      {onEarlier !== undefined && log.earlier !== null ? (
+        <KinSettingsShowAll label={KIN_WATCH_COPY.earlier} onShow={() => onEarlier(log.earlier!)} />
       ) : null}
     </KinSettingsSection>
+  );
+}
+
+/** An earlier day as one counted row, grey when Kin did nothing; it opens in place. */
+function KinWatchLogEarlierDay(
+  props: KinSettingsTarget & { readonly day: string; readonly onEarlier?: (day: string) => void },
+) {
+  const read = useKinWatchLogRead(props);
+  const now = useNowMinuteMs();
+  const [opened, setOpened] = useState(false);
+  const held = read.held;
+  const title = kinWatchLogDay(held?.log.day ?? props.day, now);
+  if (held === null)
+    return read.failed ? (
+      <KinSettingsLoadFailed onRetry={read.retry}>
+        {KIN_WATCH_COPY.unreadable}
+      </KinSettingsLoadFailed>
+    ) : (
+      <KinSettingsLoading rows={1} />
+    );
+  const { log } = held;
+  const summary = kinWatchLogDaySummary(log.rows);
+  const { onEarlier } = props;
+  return (
+    <>
+      <KinSettingsRow
+        wrap
+        title={summary.quiet ? <span className="text-muted-foreground">{title}</span> : title}
+        detail={summary.line}
+        openLabel={`${title}: ${summary.line}`}
+        onOpen={() => setOpened(!opened)}
+      />
+      {held.since === null ? null : <KinWatchLogNoAnswer since={held.since} onRetry={read.retry} />}
+      {opened ? (
+        <div className="divide-y divide-border/50 ps-6">
+          <KinWatchLogDayRows log={log} open={read.open} empty={null} />
+        </div>
+      ) : null}
+      {onEarlier === undefined ? null : log.earlier === null ? (
+        <KinSettingsEmpty>{KIN_WATCH_COPY.noEarlier}</KinSettingsEmpty>
+      ) : (
+        <KinSettingsShowAll label={KIN_WATCH_COPY.earlier} onShow={() => onEarlier(log.earlier!)} />
+      )}
+    </>
   );
 }
 

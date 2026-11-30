@@ -4,7 +4,9 @@ import {
   KIN_BILL_SENDERS,
   KIN_BILL_SENDER_LIST as LIST,
   kinBillSenderAddInput,
+  KIN_BILL_SENDERS_SHOWN,
   kinBillSenderConfirm,
+  kinBillSenderFold,
   kinBillSenderGroups,
   kinBillSenderPermissions,
   kinBillSenderReadResult,
@@ -12,6 +14,7 @@ import {
   kinBillSenderToday,
   type KinBillSenderAction,
   type KinBillSenderRowView,
+  type KinBillSenderState,
 } from "@t3tools/client-runtime/kin/kinBillSenders";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
 import { kinNow } from "@t3tools/client-runtime/kin/kinNow";
@@ -38,6 +41,7 @@ import {
   KinSettingsLoading,
   KinSettingsRow,
   KinSettingsSection,
+  KinSettingsShowAll,
 } from "./KinSettingsLayout";
 
 type Ask = { readonly action: KinBillSenderAction | "add"; readonly address: string };
@@ -99,14 +103,15 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const [readLines, setReadLines] = useState<Readonly<Record<string, ReadLine>>>({});
   const [query, setQuery] = useState("");
   const [notReadingOpen, setNotReadingOpen] = useState(false);
+  const [allShown, setAllShown] = useState(false);
   const moneyOn = useKinSectionOn(environmentId, "money");
   const moneyOffId = useId();
 
   if (!permissions.visible || state._tag === "refused") return null;
 
-  const section = (children: ReactNode) => (
+  const section = (children: ReactNode, count?: number) => (
     <KinSettingsSection
-      title={KIN_BILL_SENDERS.title}
+      title={count ? KIN_BILL_SENDERS.titleCount(count) : KIN_BILL_SENDERS.title}
       description={KIN_BILL_SENDERS.description}
       searchId={searchId}
       problem={problem}
@@ -133,6 +138,15 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const searching = query.trim() !== "";
   const groups = kinBillSenderGroups(state.value.rows, { now, query });
   const shown = groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const notReading = groups.find((group) => group.state === "declined");
+  // Waiting and Reading fold at eight; Not reading has its own fold, and a search shows every match.
+  const fold = kinBillSenderFold(
+    groups.filter((group) => group.state !== "declined"),
+    KIN_BILL_SENDERS_SHOWN.web,
+    allShown || searching,
+  );
+  const countOf = (state: KinBillSenderState) =>
+    groups.find((group) => group.state === state)?.rows.length ?? 0;
 
   const act = async ({ action, address }: Ask) => {
     setBusy(address);
@@ -256,24 +270,34 @@ export function KinBillSendersSection(props: KinWorkTarget) {
                 </div>
               )}
             </>,
+            total,
           )}
-          {groups.map((group) =>
-            group.state === "declined" ? (
-              <KinSettingsFold
-                key={group.state}
-                title={group.title}
-                count={group.rows.length}
-                open={notReadingOpen || (searching && groups.length === 1)}
-                onOpenChange={setNotReadingOpen}
-                hideLabel={LIST.hide}
-              >
-                {group.rows.map(senderRow)}
-              </KinSettingsFold>
-            ) : (
-              <KinSettingsSection key={group.state} title={`${group.title} · ${group.rows.length}`}>
-                {group.rows.map(senderRow)}
-              </KinSettingsSection>
-            ),
+          {fold.groups.map((group) => (
+            <KinSettingsSection
+              key={group.state}
+              title={`${group.title} · ${countOf(group.state)}`}
+            >
+              {group.rows.map(senderRow)}
+            </KinSettingsSection>
+          ))}
+          {fold.hidden > 0 ? (
+            <KinSettingsShowAll
+              label={KIN_BILL_SENDERS.more(fold.hidden)}
+              onShow={() => setAllShown(true)}
+            />
+          ) : allShown && !searching && fold.total > KIN_BILL_SENDERS_SHOWN.web ? (
+            <KinSettingsShowAll label={KIN_BILL_SENDERS.fewer} onShow={() => setAllShown(false)} />
+          ) : null}
+          {notReading === undefined ? null : (
+            <KinSettingsFold
+              title={notReading.title}
+              count={notReading.rows.length}
+              open={notReadingOpen || (searching && groups.length === 1)}
+              onOpenChange={setNotReadingOpen}
+              hideLabel={LIST.hide}
+            >
+              {notReading.rows.map(senderRow)}
+            </KinSettingsFold>
           )}
           <KinSettingsEnd>
             {searching

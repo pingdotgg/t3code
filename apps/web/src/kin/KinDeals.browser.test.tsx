@@ -852,7 +852,7 @@ describe("The Deals switch", () => {
     await expect
       .element(
         page.getByText(
-          "Off hides Deals for everyone: the Deals tab, deals on client pages and deal nudges. Nothing is deleted, and you can turn it back on at any time.",
+          "Shows the Deals tab, deals on client and project pages and in search, and Kin's deal nudges. Nothing is deleted, and you can turn it back on at any time.",
         ),
       )
       .toBeVisible();

@@ -193,6 +193,21 @@ describe("kinHostPageView", () => {
     });
     expect(healthy).toMatchObject({ canFreeSpace: true, canRetry: false, failing: [] });
     expect(healthy.backup?.canBackUp).toBe(true);
+    // Standalone times say the day in any zone: the same instant is today, a day before yesterday.
+    const day = kinHostPageView(
+      status({
+        backup: {
+          configured: true,
+          lastGoodAt: "2026-11-22T10:00:00.000Z",
+          lastTriedAt: null,
+          failed: null,
+        },
+        startedAt: "2026-11-21T10:00:00.000Z",
+      }),
+      NOW,
+    );
+    expect(day.backup?.title).toMatch(/^Last good backup: Today, /);
+    expect(day.restarted).toMatch(/^Yesterday, /);
 
     const out = status({
       space: { freeBytes: 0, totalBytes: 200 * GB, level: "out", usage: null },

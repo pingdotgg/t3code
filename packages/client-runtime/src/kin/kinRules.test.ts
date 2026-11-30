@@ -18,9 +18,16 @@ import { describe, expect, it } from "vite-plus/test";
 import { KIN_CHECK_CONNECTION } from "./kinAnswers.ts";
 import {
   KIN_RULES_COPY,
+  KIN_RULES_EXAMPLES,
   KIN_RULES_MAX_BYTES,
   KIN_RULES_NO_EDITS,
+  KIN_RULES_SEARCH_FROM,
   createKinRulesEditor,
+  kinRuleAdd,
+  kinRuleRemove,
+  kinRuleRows,
+  kinRuleSearch,
+  kinRuleSet,
   kinRulesProblem,
   kinRulesView,
   type KinRulesRead,
@@ -116,6 +123,69 @@ describe("kinRulesView", () => {
   });
 });
 
+describe("the rules as a list", () => {
+  const BOOK = "# Rules\n\n- Invented rule one.\n- Invented rule two.\n\nInvented rule three.\n";
+
+  it("shows one rule per line, leaving headings, blank lines and list marks in the text", () => {
+    expect(kinRuleRows(BOOK, BOOK)).toEqual([
+      { line: 2, text: "Invented rule one.", fresh: false },
+      { line: 3, text: "Invented rule two.", fresh: false },
+      { line: 5, text: "Invented rule three.", fresh: false },
+    ]);
+  });
+
+  it("changes, removes and adds rules in the text, keeping every line it doesn't touch", () => {
+    expect(kinRuleSet(BOOK, 3, "  Invented rule\ntwo, changed. ")).toBe(
+      "# Rules\n\n- Invented rule one.\n- Invented rule two, changed.\n\nInvented rule three.\n",
+    );
+    // An emptied rule goes, as Remove does.
+    expect(kinRuleSet(BOOK, 2, " ")).toBe(kinRuleRemove(BOOK, 2));
+    expect(kinRuleRemove(BOOK, 2)).toBe(
+      "# Rules\n\n- Invented rule two.\n\nInvented rule three.\n",
+    );
+    // A new rule goes last, marked as the last rule is; an empty one adds nothing.
+    expect(kinRuleAdd("- Invented rule one.\n\n", "Invented rule four.")).toBe(
+      "- Invented rule one.\n- Invented rule four.\n",
+    );
+    expect(kinRuleAdd("", "Invented rule four.")).toBe("Invented rule four.\n");
+    expect(kinRuleAdd(BOOK, "  ")).toBe(BOOK);
+  });
+
+  it("marks a rule added since the last save, so it can be taken out again", () => {
+    const view = kinRulesView(rules(BOOK, "a".repeat(40)), {
+      ...KIN_RULES_NO_EDITS,
+      draft: { text: kinRuleAdd(BOOK, "Invented rule four."), from: rules(BOOK, "a".repeat(40)) },
+    });
+    expect(view.rows.map((row) => row.fresh)).toEqual([false, false, false, true]);
+    expect(view.dirty).toBe(true);
+  });
+
+  it("offers examples only while nothing is saved, leaving out the ones added", () => {
+    const empty = rules("", null);
+    expect(kinRulesView(empty, KIN_RULES_NO_EDITS).examples).toEqual(KIN_RULES_EXAMPLES);
+    const first = KIN_RULES_EXAMPLES[0]!;
+    const added = kinRulesView(empty, {
+      ...KIN_RULES_NO_EDITS,
+      draft: { text: kinRuleAdd("", first), from: empty },
+    });
+    expect(added.examples).toEqual(KIN_RULES_EXAMPLES.slice(1));
+    expect(added.rows).toEqual([{ line: 0, text: first, fresh: true }]);
+    expect(kinRulesView(OPENED, KIN_RULES_NO_EDITS).examples).toEqual([]);
+  });
+
+  it("is searchable past twenty rules, matching every typed word", () => {
+    const many = Array.from(
+      { length: KIN_RULES_SEARCH_FROM + 1 },
+      (_, n) => `Invented rule ${n}.`,
+    ).join("\n");
+    expect(kinRulesView(rules(many, "a".repeat(40)), KIN_RULES_NO_EDITS).searchable).toBe(true);
+    expect(kinRulesView(OPENED, KIN_RULES_NO_EDITS).searchable).toBe(false);
+    const rows = kinRuleRows(BOOK, BOOK);
+    expect(kinRuleSearch(rows, "RULE two").map((row) => row.line)).toEqual([3]);
+    expect(kinRuleSearch(rows, "  ")).toBe(rows);
+  });
+});
+
 describe("createKinRulesEditor", () => {
   it("keeps the draft and its start through a read of newer rules", () => {
     const h = harness(OPENED);
@@ -130,7 +200,7 @@ describe("createKinRulesEditor", () => {
     expect(h.edits().draft?.from.revision).toBe(OPENED.revision);
   });
 
-  it("saves over the opened revision, then says the agents have them from their next turn", async () => {
+  it("saves over the opened revision, then says the agents have them from their next reply", async () => {
     const h = harness(OPENED);
     h.type("Invented rule: quote in dollars.\n");
     const saved = rules("Invented rule: quote in dollars.\n", "d".repeat(40));

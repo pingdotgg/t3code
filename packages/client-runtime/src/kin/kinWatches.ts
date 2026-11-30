@@ -15,7 +15,8 @@ import {
   type KinWatchWhy,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { createKinQueryAtomFamily, createKinRpcCommand } from "./kinAccess.ts";
@@ -148,7 +149,11 @@ export const KIN_WATCH_COPY = {
     again: "Couldn't start watching again.",
   },
   earlier: "Earlier",
+  /** Under the last earlier day the host has. */
+  noEarlier: "Nothing earlier.",
   unreadable: "Couldn't load what Kin checked.",
+  /** Over a list kept from an earlier answer, while Kin's computer doesn't answer. */
+  noAnswer: (time: string) => `Kin's computer didn't answer. This list is from ${time}.`,
 } as const;
 
 /** Whether a log row was a look that waited on the Daily limit, and from when. */
@@ -188,6 +193,54 @@ export function kinWatchLogDay(day: string, now: number, words: KinWatchWords = 
     zone: "UTC",
     locale: words.locale,
   });
+}
+
+/**
+ * An earlier day folded to one counted row: "2 things Kin did · 30 checks, nothing new". `quiet`
+ * when Kin did nothing that day, so the row reads grey.
+ */
+export function kinWatchLogDaySummary(rows: ReadonlyArray<KinWatchLogRow>): {
+  readonly line: string;
+  readonly quiet: boolean;
+} {
+  let did = 0;
+  let nothing = 0;
+  for (const row of rows)
+    if (row._tag === "folded") nothing += row.folded.count;
+    else if (row.look.did === "nothing_new") nothing += 1;
+    else did += 1;
+  const parts = [
+    did === 0 ? null : did === 1 ? "1 thing Kin did" : `${did} things Kin did`,
+    nothing === 0
+      ? null
+      : nothing === 1
+        ? "1 check, nothing new"
+        : `${nothing} checks, nothing new`,
+  ].filter((part) => part !== null);
+  return { line: parts.length === 0 ? "Nothing checked" : parts.join(" · "), quiet: did === 0 };
+}
+
+const keptLogs = new Map<string, { readonly log: KinWatchesLogResult; readonly at: number }>();
+
+/**
+ * A day's log as this device last had it: the host's answer, else the last one kept, so a computer
+ * that stops answering leaves the list up. `since` is when a kept list is from, once a read
+ * failed; null while the list is live or a read is still going.
+ */
+export function kinWatchLogHeld(
+  key: string,
+  result: AsyncResult.AsyncResult<KinWatchesLogResult, unknown>,
+): { readonly log: KinWatchesLogResult; readonly since: number | null } | null {
+  if (AsyncResult.isSuccess(result)) {
+    if (keptLogs.get(key)?.log !== result.value)
+      keptLogs.set(key, { log: result.value, at: result.timestamp });
+    return { log: result.value, since: null };
+  }
+  const earlier = AsyncResult.isFailure(result) ? Option.getOrNull(result.previousSuccess) : null;
+  const kept =
+    earlier === null ? (keptLogs.get(key) ?? null) : { log: earlier.value, at: earlier.timestamp };
+  if (kept === null) return null;
+  return { log: kept.log, since: AsyncResult.isFailure(result) ? kept.at : null };
 }
 
 /** One row of the log as it reads: what was checked, then when, what Kin did and what it found. */

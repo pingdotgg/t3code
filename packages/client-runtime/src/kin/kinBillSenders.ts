@@ -42,6 +42,10 @@ const READS =
 
 export const KIN_BILL_SENDERS = {
   title: "Billing senders",
+  /** The heading once there are any, with how many. */
+  titleCount: (count: number) => `Billing senders · ${count}`,
+  more: (count: number) => `Show ${count} more ${count === 1 ? "sender" : "senders"}`,
+  fewer: "Show fewer senders",
   description:
     "Addresses whose mailed bills Kin reads into suggested expenses. Nothing counts in Money until it is kept.",
   /** Under the heading while Money is off; approving, declining and adding still save. */
@@ -298,7 +302,7 @@ const kinBillSenderMatches = (address: string, query: string) => {
 
 /**
  * Waiting for you, then Reading bills, then Not reading (folded where it's drawn); empty groups
- * left out; by address within; only senders matching `query` when one is typed.
+ * left out; newest mail first within; only senders matching `query` when one is typed.
  */
 export function kinBillSenderGroups(
   rows: ReadonlyArray<KinBillSenderRow>,
@@ -316,12 +320,39 @@ export function kinBillSenderGroups(
   return GROUP_ORDER.flatMap((state) => {
     const inGroup = rows
       .filter((row) => row.state === state && kinBillSenderMatches(row.address, query))
-      .sort((a, b) => a.address.localeCompare(b.address))
+      .sort(
+        (a, b) =>
+          (b.lastSeenAt ?? b.firstSeenAt ?? -1) - (a.lastSeenAt ?? a.firstSeenAt ?? -1) ||
+          a.address.localeCompare(b.address),
+      )
       .map((row) => kinBillSenderRowView(row, options));
     return inGroup.length === 0
       ? []
       : [{ state, title: KIN_BILL_SENDERS.groups[state], rows: inGroup }];
   });
+}
+
+/** How many senders Company details shows before "Show N more": about a screen's worth. */
+export const KIN_BILL_SENDERS_SHOWN = { web: 8, phone: 5 } as const;
+
+/**
+ * The groups as shown: the first `limit` senders in order, the rest behind one "Show N more"
+ * that opens in place. A group left with no rows is left out; an open list shows every row.
+ */
+export function kinBillSenderFold<G extends { readonly rows: ReadonlyArray<unknown> }>(
+  groups: ReadonlyArray<G>,
+  limit: number,
+  open: boolean,
+): { readonly groups: ReadonlyArray<G>; readonly hidden: number; readonly total: number } {
+  const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
+  if (open || total <= limit) return { groups, hidden: 0, total };
+  let left = limit;
+  const shown = groups.flatMap((group) => {
+    const rows = group.rows.slice(0, left);
+    left -= rows.length;
+    return rows.length === 0 ? [] : [{ ...group, rows }];
+  });
+  return { groups: shown, hidden: total - limit, total };
 }
 
 /** Whether the section shows at all, and which taps it offers, from the commands' permissions. */

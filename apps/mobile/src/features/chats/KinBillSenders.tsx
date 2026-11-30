@@ -6,6 +6,8 @@ import {
   KIN_BILL_SENDER_LIST as LIST,
   kinBillSenderAddInput,
   kinBillSenderConfirm,
+  KIN_BILL_SENDERS_SHOWN,
+  kinBillSenderFold,
   kinBillSenderGroups,
   kinBillSenderPermissions,
   kinBillSenderReadResult,
@@ -14,6 +16,7 @@ import {
   kinBillSenderToday,
   type KinBillSenderAction,
   type KinBillSenderRowView,
+  type KinBillSenderState,
 } from "@t3tools/client-runtime/kin/kinBillSenders";
 import { KIN_COMPANY } from "@t3tools/client-runtime/kin/kinCompanyProfile";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
@@ -95,6 +98,7 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const [now] = useState(() => kinNow().getTime());
+  const [allShown, setAllShown] = useState(false);
   const moneyOn = useKinSectionOn(environmentId, "money");
   const [query, setQuery] = useState("");
   const [notReadingOpen, setNotReadingOpen] = useState(false);
@@ -102,8 +106,11 @@ export function KinBillSendersSection(props: KinWorkTarget) {
 
   if (!permissions.visible || state._tag === "refused") return null;
 
-  const frame = (children: ReactNode) => (
-    <ListSection title={KIN_BILL_SENDERS.title} footer={KIN_BILL_SENDERS.description}>
+  const frame = (children: ReactNode, count?: number) => (
+    <ListSection
+      title={count ? KIN_BILL_SENDERS.titleCount(count) : KIN_BILL_SENDERS.title}
+      footer={KIN_BILL_SENDERS.description}
+    >
       {children}
     </ListSection>
   );
@@ -132,6 +139,16 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const searching = query.trim() !== "";
   const groups = kinBillSenderGroups(state.value.rows, { now, query });
   const shown = groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const notReading = groups.find((group) => group.state === "declined");
+  // Waiting and Reading fold at five; Not reading has its own fold, and a search shows every match.
+  const fold = kinBillSenderFold(
+    groups.filter((group) => group.state !== "declined"),
+    KIN_BILL_SENDERS_SHOWN.phone,
+    allShown || searching,
+  );
+  const countOf = (state: KinBillSenderState) =>
+    groups.find((group) => group.state === state)?.rows.length ?? 0;
+  const notReadingShown = notReadingOpen || (searching && groups.length === 1);
 
   const act = async (action: KinBillSenderAction, address: string) => {
     setBusy(address);
@@ -160,6 +177,18 @@ export function KinBillSendersSection(props: KinWorkTarget) {
       },
     });
   };
+
+  const senderRow = (row: KinBillSenderRowView) => (
+    <BillSenderMobileRow
+      key={row.address}
+      row={row}
+      can={permissions.can}
+      busy={busy !== null}
+      onAct={(action) => ask(action, row.address)}
+      target={props}
+      moneyOn={moneyOn}
+    />
+  );
 
   return frame(
     <>
@@ -193,53 +222,49 @@ export function KinBillSendersSection(props: KinWorkTarget) {
           </Text>
         </View>
       ) : (
-        groups.map((group) => {
-          // Senders Kin doesn't read fold at the end, opened from their own row.
-          const folds = group.state === "declined";
-          const open = !folds || notReadingOpen || (searching && groups.length === 1);
-          return (
+        <>
+          {fold.groups.map((group) => (
             <Fragment key={group.state}>
-              {folds ? (
-                <RowPressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: open }}
-                  onPress={() => setNotReadingOpen(!open)}
-                >
-                  <ListRowLayout
-                    label={`${group.title} · ${group.rows.length}`}
-                    accessory={
-                      <SymbolView
-                        name={open ? "chevron.up" : "chevron.down"}
-                        size={13}
-                        tintColorClassName="accent-icon-muted"
-                        type="monochrome"
-                      />
-                    }
-                  />
-                </RowPressable>
-              ) : (
-                <View className="px-4 pt-3">
-                  <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                    {`${group.title} · ${group.rows.length}`}
-                  </Text>
-                </View>
-              )}
-              {!open
-                ? null
-                : group.rows.map((row) => (
-                    <BillSenderMobileRow
-                      key={row.address}
-                      row={row}
-                      can={permissions.can}
-                      busy={busy !== null}
-                      onAct={(action) => ask(action, row.address)}
-                      target={props}
-                      moneyOn={moneyOn}
-                    />
-                  ))}
+              <View className="px-4 pt-3">
+                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                  {`${group.title} · ${countOf(group.state)}`}
+                </Text>
+              </View>
+              {group.rows.map(senderRow)}
             </Fragment>
-          );
-        })
+          ))}
+          {fold.hidden > 0 ? (
+            <ListActionRow
+              label={KIN_BILL_SENDERS.more(fold.hidden)}
+              onPress={() => setAllShown(true)}
+            />
+          ) : allShown && !searching && fold.total > KIN_BILL_SENDERS_SHOWN.phone ? (
+            <ListActionRow label={KIN_BILL_SENDERS.fewer} onPress={() => setAllShown(false)} />
+          ) : null}
+          {notReading === undefined ? null : (
+            <>
+              {/* Senders Kin doesn't read fold at the end, opened from their own row. */}
+              <RowPressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: notReadingShown }}
+                onPress={() => setNotReadingOpen(!notReadingShown)}
+              >
+                <ListRowLayout
+                  label={`${notReading.title} · ${notReading.rows.length}`}
+                  accessory={
+                    <SymbolView
+                      name={notReadingShown ? "chevron.up" : "chevron.down"}
+                      size={13}
+                      tintColorClassName="accent-icon-muted"
+                      type="monochrome"
+                    />
+                  }
+                />
+              </RowPressable>
+              {notReadingShown ? notReading.rows.map(senderRow) : null}
+            </>
+          )}
+        </>
       )}
       {total === 0 ? null : (
         <View className="px-4 py-3">
@@ -261,6 +286,7 @@ export function KinBillSendersSection(props: KinWorkTarget) {
         />
       ) : null}
     </>,
+    fold.total,
   );
 }
 

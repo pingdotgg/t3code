@@ -24,7 +24,7 @@ import { kinSentences } from "./kinScreenState.ts";
 /** Settings › Kin's computer, and the trouble card in the owner's chat: one set of words. */
 export const KIN_HOST_COPY = {
   title: "Kin's computer",
-  purpose: "How Kin's computer is doing, and what you can fix from here.",
+  purpose: "How Kin's computer is doing.",
   space: "Space",
   backups: "Backups",
   agents: "Agents",
@@ -47,8 +47,8 @@ export const KIN_HOST_COPY = {
   noSpaceReading: "Kin couldn't read how much space is left.",
   low: "Low",
   out: "Full",
-  /** Under a low or full disk: what running out means. */
-  lowDetail: "Agents pause when the space runs out, until some is freed.",
+  /** Under a low or full disk's bar: what to do, and what running out means. */
+  lowDetail: "Free up space on Kin's computer. When it runs out, agents pause until some is freed.",
   failing: "Failing",
   notSetUp:
     "Nightly backups aren't set up on this computer. Whoever set up Kin's computer can turn them on.",
@@ -94,6 +94,19 @@ export const kinHostWhen =
       at,
       formatKinWhen(at, "date") === formatKinWhen(now, "date") ? "time" : "dateTime",
     );
+  };
+
+/** A time standing on its own, as a value: Today or Yesterday say so, so a time alone is never read as the wrong day. */
+const kinHostWhenAlone =
+  (now: number) =>
+  (iso: string): string => {
+    const at = Date.parse(iso);
+    if (!Number.isFinite(at)) return iso;
+    const day = formatKinWhen(at, "date");
+    if (day === formatKinWhen(now, "date")) return `Today, ${formatKinWhen(at, "time")}`;
+    if (day === formatKinWhen(now - 86_400_000, "date"))
+      return `Yesterday, ${formatKinWhen(at, "time")}`;
+    return formatKinWhen(at, "dateTime");
   };
 
 export interface KinTroubleActionView {
@@ -210,7 +223,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
 /** Settings › Kin's computer, from the host's status. */
 export function kinHostPageView(status: KinHostStatus, now: number): KinHostPageView {
-  const at = kinHostWhen(now);
+  const at = kinHostWhenAlone(now);
   const { space, backup, agents } = status;
   const usage = space?.usage ?? null;
   // Kin's own (its data, builds and update backups), its temporary files, and the rest of the
@@ -259,7 +272,7 @@ export function kinHostPageView(status: KinHostStatus, now: number): KinHostPage
               title:
                 backup.lastGoodAt === null
                   ? KIN_HOST_COPY.noBackupYet
-                  : `Last good backup ${at(backup.lastGoodAt)}`,
+                  : `Last good backup: ${at(backup.lastGoodAt)}`,
               detail: backup.failed,
               problem: backup.failed === null ? null : KIN_HOST_COPY.lastFailed,
               canBackUp: true,

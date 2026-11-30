@@ -35,12 +35,18 @@ describe("a brief", () => {
     on: true,
   } as const;
   it("reads its time and days, and says when it is off", () => {
-    expect(kinBriefLine(morning)).toBe("Around 09:30 · Every day");
+    // On the reader's clock, as chats write times.
+    expect(kinBriefLine(morning, "en-IN")).toBe("Around 9:30 am · Every day");
+    expect(kinBriefLine(morning, "en-US")).toBe("Around 9:30 AM · Every day");
+    expect(kinBriefLine(morning, "en-GB")).toBe("Around 09:30 · Every day");
     expect(
-      kinBriefLine({ ...morning, kind: "evening", at: "18:30", days: [1, 2, 3, 4, 5], on: false }),
-    ).toBe("Off · Around 18:30 · Weekdays");
+      kinBriefLine(
+        { ...morning, kind: "evening", at: "18:30", days: [1, 2, 3, 4, 5], on: false },
+        "en-US",
+      ),
+    ).toBe("Off · Around 6:30 PM · Weekdays");
     const page = { ...morning, at: "08:00", days: [1, 2, 3, 4, 5], around: false, page: true };
-    expect(kinBriefLine({ ...page, on: false })).toBe("Off · 08:00 · Weekdays");
+    expect(kinBriefLine({ ...page, on: false }, "en-GB")).toBe("Off · 08:00 · Weekdays");
     expect([kinBriefTitle(morning), kinBriefTitle(page)]).toEqual([
       "Morning brief",
       "Morning page",
@@ -92,14 +98,8 @@ describe("the phone's brief sheet", () => {
       "time",
       "days",
       "pipeline",
-      "runNow",
     ]);
-    expect(kinBriefSheetFields({ checkIn: checkIn("sched-1") })).toEqual([
-      "on",
-      "time",
-      "days",
-      "runNow",
-    ]);
+    expect(kinBriefSheetFields({ checkIn: checkIn("sched-1") })).toEqual(["on", "time", "days"]);
   });
   it("offers each half hour, keeping a time set between them", () => {
     const grid = kinClockChoices("09:30");

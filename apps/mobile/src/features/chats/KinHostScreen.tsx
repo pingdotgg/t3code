@@ -241,6 +241,9 @@ function Host(props: {
                 style={{ width: `${Math.round(space.used * 100)}%` }}
               />
             </View>
+            {space.level === "ok" ? null : (
+              <Text className="text-sm text-foreground-muted">{KIN_HOST_COPY.lowDetail}</Text>
+            )}
             {space.parts.map((part) => (
               <View key={part.name} className="flex-row justify-between gap-4">
                 <Text className="text-sm text-foreground-muted">{part.name}</Text>
@@ -249,9 +252,6 @@ function Host(props: {
             ))}
             {space.partsNote === null ? null : (
               <Text className="text-sm text-foreground-muted">{space.partsNote}</Text>
-            )}
-            {space.level === "ok" ? null : (
-              <Text className="text-sm text-foreground-muted">{KIN_HOST_COPY.lowDetail}</Text>
             )}
             <TapLine tap={free.tap} />
             {view.canFreeSpace ? (

@@ -11,6 +11,7 @@ import {
   kinProfileChanges,
   kinProfileDraft,
   kinProfileShowsTasks,
+  kinQuietLine,
   kinQuietSource,
   kinTimeZoneChoices,
 } from "./kinProfiles.ts";
@@ -38,9 +39,9 @@ describe("kinProfiles", () => {
   });
 
   it("reads hours as a run of days or a list", () => {
-    expect(kinHoursLine(profile.workHours)).toBe("Mon–Fri 10:00–19:00");
-    expect(kinHoursLine({ days: [1, 3], start: "09:00", end: "13:00" })).toBe(
-      "Mon, Wed 09:00–13:00",
+    expect(kinHoursLine(profile.workHours, "en-US")).toBe("Mon–Fri 10:00 AM – 7:00 PM");
+    expect(kinHoursLine({ days: [1, 3], start: "09:00", end: "13:00" }, "en-GB")).toBe(
+      "Mon, Wed 09:00 – 13:00",
     );
     expect(kinHoursLine(null)).toBeNull();
   });
@@ -63,10 +64,14 @@ describe("kinProfiles", () => {
     const own = kinProfileDraft(profile, company);
     expect([own.quietFrom, own.quietTo, own.holdOutside]).toEqual(["21:00", "08:00", true]);
     // Settings › Notifications says whose quiet hours apply, and the answers switch is on unset.
-    expect(kinQuietSource(profile, company)).toBe("21:00–08:00 · Set by the company");
-    expect(
-      kinQuietSource({ ...profile, quietHours: { from: "23:00", to: "06:30" } }, company),
-    ).toBe("23:00–06:30 · Your own");
+    expect(kinQuietSource(profile, company, "en-US")).toBe(
+      "The company's quiet hours, 9:00 PM to 8:00 AM",
+    );
+    const set = { ...profile, quietHours: { from: "23:00", to: "06:30" } };
+    expect(kinQuietSource(set, company, "en-US")).toBe("Your quiet hours, 11:00 PM to 6:30 AM");
+    // A profile's row says whose the hours are only when they are the company's.
+    expect(kinQuietLine(profile, company, "en-GB")).toMatch(/^The company's, 21:00 – 08:00/);
+    expect(kinQuietLine(set, company, "en-GB")).toMatch(/^23:00 – 06:30/);
     expect([kinAnswersRing(profile), kinAnswersRing({ ...profile, answersRing: false })]).toEqual([
       true,
       false,

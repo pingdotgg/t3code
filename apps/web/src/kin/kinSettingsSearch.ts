@@ -226,6 +226,7 @@ export const KIN_SETTINGS_SEARCH_ITEMS = [
 const KIN_SETTING_ELSEWHERE: Readonly<Record<string, KinSettingsPage>> = {
   "kin-agents": "agents",
   "kin-clear-updates": "agents",
+  "kin-stop": "agents",
   "kin-who-can-message": "team",
   "thread-notifications": "notifications",
   "kin-settle-read-chats": "notifications",

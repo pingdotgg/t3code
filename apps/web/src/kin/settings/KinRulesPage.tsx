@@ -6,6 +6,12 @@ import {
   kinRulesProblem,
   kinRulesRead,
   kinRulesView,
+  kinRuleAdd,
+  kinRuleRemove,
+  kinRuleRows,
+  kinRuleSearch,
+  kinRuleSet,
+  kinRuleText,
   type KinRulesEditor,
   type KinRulesView,
 } from "@t3tools/client-runtime/kin/kinRules";
@@ -13,9 +19,11 @@ import { KIN_FORM_DISCARD } from "@t3tools/client-runtime/kin/kinWorkForms";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { KinMemoryRules } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useId, useState, type KeyboardEvent } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { isMacPlatform } from "../../lib/utils";
@@ -32,14 +40,10 @@ import {
   KinSettingsLoadFailed,
   KinSettingsLoading,
   KinSettingsPage,
+  KinSettingsRow,
   KinSettingsSection,
 } from "./KinSettingsLayout";
 import type { KinSettingsTarget } from "./kinSettingsTarget";
-
-/** Lines the editor shows before it scrolls: a long rulebook scrolls inside, the page stays put. */
-const EDITOR_ROWS = 18;
-/** An empty rulebook's editor: room for the examples, not a page of blank box. */
-const EMPTY_EDITOR_ROWS = 6;
 
 /** The standing rules every agent follows: the owner and co-owners read and change them. */
 export function KinRulesPage(props: KinSettingsTarget) {
@@ -146,69 +150,259 @@ function KinRulesBody({ environmentId, orgId }: KinSettingsTarget) {
   );
 }
 
-/** The owner's text, what is known about the rules, and Save. */
+/** A rule being written: an existing one by its line, or a new one, over the text it started from. */
+type KinRuleEditing = {
+  readonly line: number | "new";
+  readonly value: string;
+  readonly before: string;
+};
+
+/** The rules, one per row, what is known about them, and Save pinned at the foot. */
 function KinRulesEditorSection(props: {
   readonly view: KinRulesView;
   readonly editor: KinRulesEditor;
   readonly held: KinMemoryRules;
   readonly onSave: () => void;
 }) {
-  const { view } = props;
+  const { view, editor, held } = props;
   const statusId = useId();
-  const factsId = useId();
+  const [editing, setEditing] = useState<KinRuleEditing | null>(null);
+  const [query, setQuery] = useState("");
+  // Rules added on this visit: until saved, each has a × to take it out again.
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const named = view.editorLabel !== KIN_RULES_COPY.title;
-  return (
-    <KinSettingsSection
-      plain
-      {...(view.replacing !== null
-        ? { title: view.replacing.title }
-        : named
-          ? { title: view.editorLabel }
-          : {})}
-      description={
-        view.replacing !== null ? (
-          <span id={factsId} role="alert">
-            {view.replacing.detail}
-          </span>
-        ) : view.empty ? (
-          KIN_RULES_COPY.empty
-        ) : view.facts.length === 0 ? undefined : (
-          <span id={factsId} className="flex flex-col">
-            {view.facts.map((line) => (
-              <span key={line}>{line}</span>
-            ))}
-          </span>
-        )
-      }
-      problem={view.tooLarge ?? view.problem?.text ?? null}
-    >
-      <Textarea
-        aria-label={view.editorLabel}
-        aria-describedby={
-          view.empty || (view.replacing === null && view.facts.length === 0)
-            ? statusId
-            : `${factsId} ${statusId}`
-        }
-        aria-invalid={view.tooLarge !== null || undefined}
-        placeholder={KIN_RULES_COPY.placeholder}
-        rows={view.empty ? EMPTY_EDITOR_ROWS : EDITOR_ROWS}
-        spellCheck
-        value={view.text}
-        onChange={(event) => props.editor.type(props.held, event.currentTarget.value)}
+  // While a rule is written, the list stands as it was, so emptying the field never drops its row.
+  const rows = editing === null ? view.rows : kinRuleRows(editing.before, held.text);
+  const shown = view.searchable ? kinRuleSearch(rows, query) : rows;
+  const write = (next: KinRuleEditing) => {
+    const was = kinRuleText(editing?.value ?? "");
+    if (next.line === "new" || added.has(was)) {
+      const now = new Set(added);
+      now.delete(was);
+      now.add(kinRuleText(next.value));
+      setAdded(now);
+    }
+    setEditing(next);
+    editor.type(
+      held,
+      next.line === "new"
+        ? kinRuleAdd(next.before, next.value)
+        : kinRuleSet(next.before, next.line, next.value),
+    );
+  };
+  const discard = () => {
+    if (editing === null) return;
+    editor.type(held, editing.before);
+    setEditing(null);
+  };
+  const adding =
+    editing?.line === "new" ? (
+      <KinRuleField
+        editing={editing}
+        onWrite={write}
+        onDone={() => setEditing(null)}
+        onDiscard={discard}
       />
-      {/* Held at the foot of Settings' scroller, so Save stays in reach however tall the page. */}
-      <div className="sticky bottom-0 z-10 flex min-h-8 items-center justify-end gap-3 bg-background py-2">
+    ) : null;
+  const addRow =
+    editing?.line === "new" || view.saving ? null : (
+      <div className="flex min-h-10 items-center px-2 py-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => setEditing({ line: "new", value: "", before: view.text })}
+        >
+          <PlusIcon />
+          {KIN_RULES_COPY.add}
+        </Button>
+      </div>
+    );
+  // A long list puts Add rule first, so adding never means scrolling to the end.
+  const addFirst = view.searchable;
+  return (
+    <>
+      {view.searchable ? (
+        <Input
+          type="search"
+          aria-label={KIN_RULES_COPY.search}
+          placeholder={KIN_RULES_COPY.search}
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+      ) : null}
+      <KinSettingsSection
+        {...(view.replacing !== null
+          ? { title: view.replacing.title }
+          : named
+            ? { title: view.editorLabel }
+            : {})}
+        description={
+          view.replacing !== null ? (
+            <span role="alert">{view.replacing.detail}</span>
+          ) : view.empty && editing === null ? (
+            KIN_RULES_COPY.empty
+          ) : undefined
+        }
+        problem={view.tooLarge ?? view.problem?.text ?? null}
+      >
+        {addFirst ? (adding ?? addRow) : null}
+        {shown.length === 0 && rows.length > 0 ? (
+          <KinSettingsEmpty>{KIN_RULES_COPY.noMatch}</KinSettingsEmpty>
+        ) : null}
+        {shown.map((row) =>
+          editing !== null && editing.line === row.line ? (
+            <KinRuleField
+              key={row.line}
+              editing={editing}
+              onWrite={write}
+              onDone={() => setEditing(null)}
+              onDiscard={discard}
+              onRemove={() => {
+                editor.type(held, kinRuleRemove(editing.before, row.line));
+                setEditing(null);
+              }}
+            />
+          ) : (
+            <KinSettingsRow
+              key={row.line}
+              title={row.text}
+              wrap
+              control={
+                view.saving ? null : (
+                  <>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={KIN_RULES_COPY.edit(row.text)}
+                      onClick={() =>
+                        setEditing({ line: row.line, value: row.text, before: view.text })
+                      }
+                    >
+                      <PencilIcon />
+                    </Button>
+                    {row.fresh && added.has(row.text) ? (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={KIN_RULES_COPY.drop(row.text)}
+                        onClick={() => editor.type(held, kinRuleRemove(view.text, row.line))}
+                      >
+                        <XIcon />
+                      </Button>
+                    ) : null}
+                  </>
+                )
+              }
+            />
+          ),
+        )}
+        {addFirst ? null : (adding ?? addRow)}
+      </KinSettingsSection>
+      {view.searchable ? (
+        <p className="px-1 text-xs text-muted-foreground">
+          {query.trim() === ""
+            ? KIN_RULES_COPY.all(rows.length)
+            : KIN_RULES_COPY.matching(shown.length, rows.length)}
+        </p>
+      ) : null}
+      {view.examples.length === 0 || view.saving ? null : (
+        <KinSettingsSection title={KIN_RULES_COPY.examples}>
+          {view.examples.map((example) => (
+            <KinSettingsRow
+              key={example}
+              title={example}
+              wrap
+              control={
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={KIN_RULES_COPY.addExample(example)}
+                  onClick={() => {
+                    setAdded(new Set(added).add(example));
+                    editor.type(held, kinRuleAdd(view.text, example));
+                  }}
+                >
+                  <PlusIcon />
+                </Button>
+              }
+            />
+          ))}
+        </KinSettingsSection>
+      )}
+      {/* Held at the foot of Settings' scroller, so Save stays in reach however long the list. */}
+      <div className="sticky bottom-0 z-10 -mt-6 flex min-h-8 items-center justify-end gap-3 border-t bg-background py-2">
         <p id={statusId} role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
-          {view.status}
+          {view.status ?? view.facts[0] ?? null}
         </p>
         {/* Shown only with something to save, so an untouched page offers no dead button. */}
         {view.canSave || view.saving ? (
-          <Button size="sm" disabled={view.saving} onClick={props.onSave}>
+          <Button
+            size="sm"
+            disabled={view.saving}
+            aria-describedby={statusId}
+            onClick={() => {
+              setEditing(null);
+              props.onSave();
+            }}
+          >
             {view.saving ? KIN_RULES_COPY.saving : view.saveLabel}
           </Button>
         ) : null}
       </div>
-    </KinSettingsSection>
+    </>
+  );
+}
+
+/** One rule's field, in its row: Enter keeps it, Esc or × puts back what was there. */
+function KinRuleField(props: {
+  readonly editing: KinRuleEditing;
+  readonly onWrite: (next: KinRuleEditing) => void;
+  readonly onDone: () => void;
+  readonly onDiscard: () => void;
+  readonly onRemove?: () => void;
+}) {
+  const { editing } = props;
+  return (
+    <div className="flex min-h-12 items-center gap-2 px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <Input
+          autoFocus
+          aria-label={KIN_RULES_COPY.field}
+          placeholder={KIN_RULES_COPY.placeholder}
+          value={editing.value}
+          onChange={(event) => props.onWrite({ ...editing, value: event.currentTarget.value })}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              props.onDone();
+            } else if (event.key === "Escape") {
+              // The field's own Esc: Settings stays open.
+              event.preventDefault();
+              event.stopPropagation();
+              props.onDiscard();
+            }
+          }}
+        />
+      </div>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={KIN_RULES_COPY.discardEdit}
+        onClick={props.onDiscard}
+      >
+        <XIcon />
+      </Button>
+      {props.onRemove === undefined ? null : (
+        <Button
+          size="icon-sm"
+          variant="ghost-destructive"
+          aria-label={KIN_RULES_COPY.remove}
+          onClick={props.onRemove}
+        >
+          <Trash2Icon />
+        </Button>
+      )}
+    </div>
   );
 }
 

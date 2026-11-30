@@ -33,7 +33,7 @@ const HOLDS: Readonly<Record<string, KinSettingsPage>> = {
   "kin-bill-senders": "connections",
   "kin-time-zone": "company",
   "kin-daily-limit": "company",
-  "kin-stop": "company",
+  "kin-stop": "agents",
   "kin-agents": "agents",
   "kin-clear-updates": "agents",
   "kin-who-can-message": "team",

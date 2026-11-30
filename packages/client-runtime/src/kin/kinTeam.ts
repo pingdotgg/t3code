@@ -157,13 +157,12 @@ export interface KinTeammate {
 /** What the Team list says beside someone who isn't simply here: quiet words, never a badge. */
 export type KinTeammateStatus = "Away" | "Invited" | "No access";
 
-/** "3 open, 1 late", "2 open" or "Nothing open". */
-const kinLoadLine = (load: { readonly open: number; readonly late: number }) =>
-  load.open === 0
-    ? "Nothing open"
-    : load.late === 0
-      ? `${load.open} open`
-      : `${load.open} open, ${load.late} late`;
+/** "3 open tasks, 1 late", "1 open task" or "Nothing open". */
+const kinLoadLine = (load: { readonly open: number; readonly late: number }) => {
+  if (load.open === 0) return "Nothing open";
+  const open = load.open === 1 ? "1 open task" : `${load.open} open tasks`;
+  return load.late === 0 ? open : `${open}, ${load.late} late`;
+};
 
 /**
  * Open-task counts come with the profiles, which avatars keep alive and only people changes move.
@@ -837,6 +836,35 @@ export const KIN_TEAM_COPY = {
   sharedAlwaysLine: "They always see Tasks shared with the team.",
   profileRow: "Their skills, how to talk to them, and their hours",
 } as const;
+
+/** Past this many people Team has a search; fewer read at a glance. */
+export const KIN_TEAM_SEARCH_FROM = 20;
+
+/** Team's list once it is long: its search, its count and its honest end, web and phone. */
+export const KIN_TEAM_LIST = {
+  heading: (count: number) => `People · ${count}`,
+  search: "Search people",
+  everyone: (count: number) =>
+    count === 1 ? "That's everyone: 1 person" : `That's everyone: ${count} people`,
+  matching: (shown: number, count: number) => `${shown} of ${count} people match`,
+  noMatch: "No one on the team matches.",
+} as const;
+
+/** The people a Team search shows: every typed word in their name, roles or line, in any case. */
+export function kinTeamSearch<R extends Pick<KinTeammate, "name" | "roles" | "line" | "detail">>(
+  rows: ReadonlyArray<R>,
+  query: string,
+): ReadonlyArray<R> {
+  const words = query
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  if (words.length === 0) return rows;
+  return rows.filter((row) => {
+    const text = `${row.name} ${row.roles} ${row.line} ${row.detail}`.toLocaleLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
 
 /** Settings → Team, the page and its list, in the owner's words. */
 export const KIN_TEAM_PAGE = {

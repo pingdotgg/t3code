@@ -453,8 +453,8 @@ export const KIN_LIST_SECTIONS = {
   title: "Your lists as sections",
   detail:
     "A list shown as a section has a place of its own in the sidebar, for everyone who can see the list.",
-  dock: "Show in the phone's bottom bar",
-  dockFull: "The phone's bottom bar holds five places. Take one out first.",
+  dock: "Show in the phone's tab bar",
+  dockFull: "The phone's tab bar holds five places. Take one out first.",
   remove: "Remove from sidebar",
   /** The phone has no sidebar: the same move, said as the place it adds. */
   removeOnPhone: "Stop showing as a section",
@@ -466,13 +466,16 @@ export const KIN_LIST_SECTIONS = {
 
 /** The dock switch on Money, Clients and Docs in Settings › Sections, for the web and the phone. */
 export const KIN_PLACE_DOCK = {
-  label: "Show in the phone's bottom bar",
   full: KIN_LIST_SECTIONS.dockFull,
 } as const;
 
+/** The dock switch's name, in the company's name for the place: "Show Clients in the phone's tab bar". */
+export const kinPlaceDockLabel = (shell: KinShell | null | undefined, id: KinDockPlace) =>
+  `Show ${kinSectionName(shell, id)} in the phone's tab bar`;
+
 /** What the dock switch says: where the place is found while it is out, in the company's name. */
 export const kinPlaceDockDetail = (shell: KinShell | null | undefined, id: KinDockPlace) =>
-  `Otherwise ${kinSectionName(shell, id)} opens from Chats.`;
+  `Off: open ${kinSectionName(shell, id)} from Chats.`;
 
 /** What `kin.shell.set` takes to switch one section: every section as held, that one changed. */
 export const kinShellSwitched = (shell: KinShell, id: KinSectionId, on: boolean) =>
@@ -482,7 +485,7 @@ export const kinShellSwitched = (shell: KinShell, id: KinSectionId, on: boolean)
 export interface KinSectionSwitchWords {
   /** The switch's own title where it sits alone on the section's page. */
   readonly title: string;
-  /** What turning it off hides, in one short line. */
+  /** What the section shows while it is on, in one short line. */
   readonly detail: string;
   readonly kept: string;
   /** Above the section's other settings while it is off. */
@@ -512,11 +515,12 @@ const sectionWords = (
 export const KIN_SECTION_SWITCHES: Readonly<Record<KinSwitchableSection, KinSectionSwitchWords>> = {
   clients: sectionWords(
     "clients",
-    "Off hides Clients and Projects for everyone, with their pickers and nudges. Deals go too.",
+    "Shows Clients and Projects to everyone, with their pickers and Kin's nudges. Deals need it.",
   ),
   deals: {
     title: "Deals",
-    detail: "Off hides Deals for everyone: the Deals tab, deals on client pages and deal nudges.",
+    detail:
+      "Shows the Deals tab, deals on client and project pages and in search, and Kin's deal nudges.",
     kept: KEPT,
     inactive: "Deals is off, so these settings aren't used until you turn it back on.",
     off: "Deals is turned off for this company.",
@@ -525,11 +529,11 @@ export const KIN_SECTION_SWITCHES: Readonly<Record<KinSwitchableSection, KinSect
   },
   money: sectionWords(
     "money",
-    "Off hides Money for everyone, with invoices and quotes. Bank alerts are still recorded quietly; no bills are read from mail.",
+    "Shows Money to everyone, with invoices and quotes. While off, bank alerts are still recorded and no bills are read from mail.",
   ),
   invoices: sectionWords(
     "invoices",
-    "Off hides invoices and quotes for everyone, with overdue-invoice nudges.",
+    "Shows invoices and quotes to everyone, with Kin's overdue-invoice nudges.",
   ),
 };
 
@@ -553,6 +557,9 @@ export const KIN_SECTIONS_PAGE = {
     save: "Save name",
     backToKins: "Use Kin's name",
     rename: "Rename",
+    /** The phone's one row for the name, which opens the form. */
+    nameRow: "Name",
+    cancel: "Cancel",
     needsNoun: "Add the singular too, such as patient.",
     tooLong: "A name can be at most 40 characters.",
     oneLine: "A name is one line of plain text.",

@@ -5,13 +5,12 @@ import { KinCompanyExportSection, KinCompanyProfileSettings } from "../KinCompan
 import { KinCompanyTimeZoneSetting, useKinCanSetTimeZone } from "../KinCompanyTimeZone";
 import { KinDailyLimitSetting } from "../KinDailyLimit";
 import { kinNewLeadTarget } from "../KinNewLeadButton";
-import { KinStopSetting } from "../KinStopSetting";
 import { kinClient } from "../kinClient";
 import { useKinHost } from "../useKinHost";
 import type { KinWorkTarget } from "../useKinWork";
 import { KinSettingsPage, KinSettingsSection } from "./KinSettingsLayout";
 
-/** Settings → Company details: the company on paper, how the agents' day runs, your data, Stop last. */
+/** Settings → Company details: the company on paper, how the agents' day runs, and your data. */
 export function KinCompanyPage() {
   const target = kinNewLeadTarget(useKinHost());
   return (
@@ -19,7 +18,6 @@ export function KinCompanyPage() {
       <KinCompanyProfileSettings />
       {target === null ? null : <TimeAndLimits {...target} />}
       {target === null ? null : <KinCompanyExportSection {...target} />}
-      <KinStopSetting />
     </KinSettingsPage>
   );
 }

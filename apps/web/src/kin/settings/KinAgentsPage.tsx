@@ -18,6 +18,7 @@ import { KinAvatar } from "../KinAvatar";
 import { kinClient } from "../kinClient";
 import { openKinLeadForm } from "../KinNewLeadButton";
 import { withKinAgentPage } from "../kinPlaces";
+import { KinStopSetting } from "../KinStopSetting";
 import { useKinWorkingAgents } from "../useKinHost";
 import {
   KinSettingsEmpty,
@@ -30,7 +31,10 @@ import {
 } from "./KinSettingsLayout";
 import type { KinSettingsTarget } from "./kinSettingsTarget";
 
-/** The agents, each opening its page, a way to add another, and what new ones start on. */
+/**
+ * Stop all agents first, where someone in a hurry looks; then the agents, each opening its page, a
+ * way to add another, and what new ones start on.
+ */
 export function KinAgentsPage(props: KinSettingsTarget) {
   const { environmentId, orgId } = props;
   const atom = kinClient.leads({ environmentId, input: { orgId } });
@@ -56,6 +60,7 @@ export function KinAgentsPage(props: KinSettingsTarget) {
         ) : undefined
       }
     >
+      <KinStopSetting />
       <KinSettingsSection>
         {agents === null ? (
           AsyncResult.isFailure(result) ? (

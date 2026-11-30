@@ -133,44 +133,64 @@ const rulesPage = () => (
   </AppAtomRegistryProvider>
 );
 
-const editor = () => page.getByRole("textbox", { name: KIN_RULES_COPY.title, exact: true });
+const rule = (text: string) => page.getByText(text, { exact: true });
+const ruleField = () => page.getByRole("textbox", { name: KIN_RULES_COPY.field, exact: true });
 const saveButton = () => page.getByRole("button", { name: KIN_RULES_COPY.save });
+/** Opens a rule's field from its pencil, writes `to`, and keeps it with Enter. */
+async function editRule(from: string, to: string) {
+  await userEvent.click(page.getByRole("button", { name: KIN_RULES_COPY.edit(from) }));
+  await userEvent.fill(ruleField().element(), to);
+  await userEvent.keyboard("{Enter}");
+}
+const EUROS = "Invented rule: quote in euros.";
 
 describe("Settings → Standing rules", () => {
-  it("saves the owner's rules over the revision opened and says when agents use them", async () => {
+  it("saves a rule changed in its row over the revision opened and says when agents use them", async () => {
     setup();
     await using _screen = await render(rulesPage());
-    await expect.element(editor()).toHaveValue(OPENED.text);
+    await expect.element(rule(EUROS)).toBeVisible();
     await expect.element(saveButton()).not.toBeInTheDocument();
-    await userEvent.fill(editor().element(), "Invented rule: quote in dollars.\n");
+    await editRule(EUROS, "Invented rule: quote in dollars.");
     await expect.element(page.getByText(KIN_RULES_COPY.unsaved)).toBeVisible();
     await userEvent.click(saveButton());
     await expect.element(page.getByText(KIN_RULES_COPY.saved)).toBeVisible();
     expect(host.saves).toEqual([
       { orgId: "org-1", text: "Invented rule: quote in dollars.\n", revision: OPENED.revision },
     ]);
-    await expect.element(editor()).toHaveValue("Invented rule: quote in dollars.\n");
+    await expect.element(rule("Invented rule: quote in dollars.")).toBeVisible();
+  });
+
+  it("puts a rule back when its field's Esc discards the edit, and Settings stays open", async () => {
+    setup();
+    const onClose = vi.fn();
+    await using _screen = await render(inSettings(onClose), { router: "/kin" });
+    await userEvent.click(page.getByRole("button", { name: KIN_RULES_COPY.edit(EUROS) }));
+    await userEvent.fill(ruleField().element(), "Invented rule: half typed");
+    await expect.element(page.getByText(KIN_RULES_COPY.unsaved)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(rule(EUROS)).toBeVisible();
+    await expect.element(saveButton()).not.toBeInTheDocument();
+    await expect.element(discardQuestion()).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("keeps the draft when the rules changed meanwhile, shows theirs, and saves again only when asked", async () => {
     setup();
     await using _screen = await render(rulesPage());
-    await expect.element(editor()).toHaveValue(OPENED.text);
-    await userEvent.fill(editor().element(), "Invented rule: mine.\n");
+    await editRule(EUROS, "Invented rule: mine.");
     host.changedTo = THEIRS;
     await userEvent.click(saveButton());
     await expect.element(page.getByText(KIN_RULES_COPY.stale.title)).toBeVisible();
     await expect
       .element(page.getByRole("textbox", { name: KIN_RULES_COPY.stale.current }))
       .toHaveValue(THEIRS.text);
-    // Beside the current rules, the editor is named as the owner's own text.
-    await expect
-      .element(page.getByRole("textbox", { name: KIN_RULES_COPY.stale.yours }))
-      .toHaveValue("Invented rule: mine.\n");
+    // Beside the current rules, the list is named as the owner's own text.
+    const yours = page.getByRole("region", { name: KIN_RULES_COPY.stale.yours });
+    await expect.element(yours.getByText("Invented rule: mine.", { exact: true })).toBeVisible();
     // Nothing went again on its own, not even a held Cmd/Ctrl+S repeating over the current rules.
     expect(host.saves).toHaveLength(1);
     page
-      .getByRole("textbox", { name: KIN_RULES_COPY.stale.yours })
+      .getByRole("button", { name: KIN_RULES_COPY.edit("Invented rule: mine.") })
       .element()
       .dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -187,9 +207,7 @@ describe("Settings → Standing rules", () => {
     await expect.element(page.getByText(KIN_RULES_COPY.stale.replace.title)).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Cancel" }));
     expect(host.saves).toHaveLength(1);
-    await expect
-      .element(page.getByRole("textbox", { name: KIN_RULES_COPY.stale.yours }))
-      .toHaveValue("Invented rule: mine.\n");
+    await expect.element(yours.getByText("Invented rule: mine.", { exact: true })).toBeVisible();
     await userEvent.click(saveButton());
     await userEvent.click(
       page
@@ -205,8 +223,8 @@ describe("Settings → Standing rules", () => {
     setup();
     const onClose = vi.fn();
     await using _screen = await render(inSettings(onClose), { router: "/kin" });
-    await expect.element(editor()).toHaveValue(OPENED.text);
-    await userEvent.fill(editor().element(), "Invented rule: mine.\n");
+    await editRule(EUROS, "Invented rule: mine.");
+    const mine = rule("Invented rule: mine.");
 
     await userEvent.click(page.getByRole("button", { name: "Close" }));
     await expect.element(discardQuestion()).toBeVisible();
@@ -215,16 +233,20 @@ describe("Settings → Standing rules", () => {
     await expect
       .element(page.getByRole("dialog", { name: "Settings" }))
       .toHaveAttribute("data-open");
-    await expect.element(editor()).toHaveValue("Invented rule: mine.\n");
+    await expect.element(mine).toBeVisible();
 
-    (editor().element() as HTMLElement).focus();
+    (
+      page
+        .getByRole("button", { name: KIN_RULES_COPY.edit("Invented rule: mine.") })
+        .element() as HTMLElement
+    ).focus();
     await userEvent.keyboard("{Escape}");
     await expect.element(discardQuestion()).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Keep editing" }));
     await expect
       .element(page.getByRole("dialog", { name: "Settings" }))
       .toHaveAttribute("data-open");
-    await expect.element(editor()).toHaveValue("Invented rule: mine.\n");
+    await expect.element(mine).toBeVisible();
     expect(onClose).not.toHaveBeenCalled();
 
     await userEvent.click(page.getByRole("button", { name: "Close" }));
@@ -235,13 +257,12 @@ describe("Settings → Standing rules", () => {
   it("asks Keep editing or Discard before another route takes a draft away", async () => {
     setup();
     await using screen = await render(rulesPage(), { router: "/kin" });
-    await expect.element(editor()).toHaveValue(OPENED.text);
-    await userEvent.fill(editor().element(), "Invented rule: mine.\n");
+    await editRule(EUROS, "Invented rule: mine.");
     void screen.router!.navigate({ to: "/settings/general" });
     await expect.element(discardQuestion()).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Keep editing" }));
     expect(screen.router!.state.location.pathname).toBe("/kin");
-    await expect.element(editor()).toHaveValue("Invented rule: mine.\n");
+    await expect.element(rule("Invented rule: mine.")).toBeVisible();
     void screen.router!.navigate({ to: "/settings/general" });
     await userEvent.click(page.getByRole("button", { name: "Discard" }));
     await vi.waitFor(() =>
@@ -249,13 +270,14 @@ describe("Settings → Standing rules", () => {
     );
   });
 
-  it("keeps Save in view at 1280×800 while the current rules show above the owner's text", async () => {
+  it("keeps Save in view at 1280×800 while the current rules show above the owner's list", async () => {
     setup();
     await page.viewport(1280, 800);
     await using _screen = await render(inSettings(vi.fn()), { router: "/kin" });
-    await expect.element(editor()).toHaveValue(OPENED.text);
-    const text = editor().element();
-    await userEvent.fill(text, "Invented rule: mine.\n");
+    await editRule(EUROS, "Invented rule: mine.");
+    const text = page
+      .getByRole("button", { name: KIN_RULES_COPY.edit("Invented rule: mine.") })
+      .element();
     host.changedTo = THEIRS;
     text.dispatchEvent(
       new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }),
