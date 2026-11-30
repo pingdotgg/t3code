@@ -19,6 +19,7 @@ import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 import * as ServerSelfUpdate from "./selfUpdate.ts";
@@ -87,9 +88,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
           order.push("extract");
           const stagingDir = input.args[input.args.indexOf("-C") + 1];
           if (stagingDir === undefined) return yield* Effect.die("missing tar target");
-          yield* fs
-            .writeFileString(path.join(stagingDir, "simplycode"), "#!/bin/sh\n")
-            .pipe(Effect.orDie);
+          yield* fs.writeFileString(path.join(stagingDir, "t3"), "#!/bin/sh\n").pipe(Effect.orDie);
           return {
             stdout: "",
             stderr: "",
@@ -465,12 +464,11 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     const versionsDir = path.join(baseDir, "runtime", "versions");
     yield* TestClock.setTime(24 * 60 * 60 * 1000);
     for (const version of [staleVersion, packageJson.version]) {
-      const directory = path.join(realHome, "runtime", "versions", version);
-      yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(path.join(directory, "simplycode"), "");
-      const sentinel = path.join(directory, ".install-complete");
-      yield* fs.writeFileString(sentinel, `${version}\n`);
-      yield* fs.utimes(sentinel, 0, 0);
+      const runtime = pinnedRuntimePaths(path, realHome, version, "darwin");
+      yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+      yield* fs.writeFileString(runtime.entryPath, "");
+      yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
+      yield* fs.utimes(runtime.sentinelPath, 0, 0);
     }
     if (input.symlinkedHome) yield* fs.symlink(realHome, baseDir);
     const userHome = path.join(tempDir, "user");
@@ -481,13 +479,12 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
         ? path.join(tempDir, "alias-home")
         : baseDir;
       if (input.servicePlistThroughLink) yield* fs.symlink(realHome, programHome);
-      const program = path.join(
+      const program = pinnedRuntimePaths(
+        path,
         programHome,
-        "runtime",
-        "versions",
         input.servicePlistStarts,
-        "simplycode",
-      );
+        "darwin",
+      ).entryPath;
       yield* fs.writeFileString(
         path.join(agentsDir, "io.github.kodji7202code.simplycode.service.plist"),
         `<plist><dict>\n<key>ProgramArguments</key>\n<array>\n<string>${program}</string>\n<string>__service-launcher</string>\n</array>\n</dict></plist>\n`,
@@ -496,7 +493,9 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     // Like `process.execPath`, the running runtime is reported by its real path.
     const executablePath =
       input.executable === "own runtime"
-        ? yield* fs.realPath(path.join(versionsDir, packageJson.version, "t3" /* rebrand-keep */))
+        ? yield* fs.realPath(
+            pinnedRuntimePaths(path, baseDir, packageJson.version, "darwin").entryPath,
+          )
         : "/usr/local/bin/node";
     const removed = yield* ServerSelfUpdate.pruneRuntimesOnStart({
       baseDir,

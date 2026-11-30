@@ -5200,7 +5200,7 @@ describe("AcpAdapterV2", () => {
         title: "Web search: simplycode code",
         patterns: ["simplycode code"],
         results: [
-          { url: "https://github.com/kodji7202-code/simplycode" },
+          { url: "https://example.com/simplycode" },
           { url: "https://github.com/kodji7202-code/simplycode" },
         ],
       });

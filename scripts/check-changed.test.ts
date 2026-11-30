@@ -49,6 +49,24 @@ describe("check:changed", () => {
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
   });
 
+  it("keeps web-only changes out of server tests", () => {
+    const { affected, outputs } = decide(["apps/web/src/legalLinks.ts"], readWorkspace(), false);
+    assert.notInclude(affected, "simplycode");
+    assert.isFalse(outputs.test_server);
+    assert.isTrue(outputs.test_web);
+    assert.include(outputs.test_packages.split(" "), "@t3tools/scripts");
+  });
+
+  it("runs server tests in the sharded job rather than the shared Test job", () => {
+    const { outputs } = decide(["apps/server/src/server.ts"], readWorkspace(), false);
+    assert.isTrue(outputs.build);
+    assert.isTrue(outputs.test_server);
+    const testPackages = outputs.test_packages.split(" ");
+    assert.notInclude(testPackages, "simplycode");
+    assert.include(testPackages, "@t3tools/evals");
+    assert.include(testPackages, "@t3tools/scripts");
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>

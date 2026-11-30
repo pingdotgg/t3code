@@ -233,14 +233,14 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped();
-      const executable = path.join(root, ".t3/runtime/versions/1.0.0/t3");
+      const executable = path.join(root, ".simplycode/runtime/versions/1.0.0/t3");
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "");
       for (const [relative, kind] of [
-        ["npm/_npx/hash/node_modules/t3/dist/bin.mjs", "npx"],
-        ["npm/_npx/hash/node_modules/t3/bin/simplycode.mjs", "npx"],
-        ["pnpm/dlx/hash/node_modules/t3/dist/bin.mjs", "pnpm-dlx"],
-        [".bun/install/cache/t3/dist/bin.mjs", "bunx"],
+        ["npm/_npx/hash/node_modules/simplycode/dist/bin.mjs", "npx"],
+        ["npm/_npx/hash/node_modules/simplycode/bin/simplycode.mjs", "npx"],
+        ["pnpm/dlx/hash/node_modules/simplycode/dist/bin.mjs", "pnpm-dlx"],
+        [".bun/install/cache/simplycode/dist/bin.mjs", "bunx"],
       ] as const) {
         const entry = path.join(root, relative);
         yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
@@ -249,7 +249,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
           path.join(path.dirname(entry), "../package.json"),
           `{"name":"simplycode","version":"${packageJson.version}","bin":{"simplycode":"./bin/simplycode.mjs"}}`,
         );
-        const launchedBy = entry.endsWith("t3.mjs");
+        const launchedBy = entry.endsWith("simplycode.mjs");
         const installation = yield* resolveServerInstallation.pipe(
           Effect.provideService(HostProcess.Arguments, [launchedBy ? executable : "node", entry]),
           Effect.provideService(HostProcess.ExecutablePath, executable),
@@ -303,7 +303,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       const prefix = path.join(root, "bunx-tools");
       const packageRoot = path.join(prefix, "lib/node_modules/simplycode");
       const launcher = path.join(packageRoot, "bin/simplycode.mjs");
-      const executable = path.join(root, ".t3/runtime/versions/1.0.0/t3");
+      const executable = path.join(root, ".simplycode/runtime/versions/1.0.0/t3");
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.makeDirectory(path.join(prefix, "bin"));
@@ -344,7 +344,8 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       yield* fs.writeFileString(executable, "", { mode: 0o755 });
       yield* fs.writeFileString(copy, "", { mode: 0o755 });
       yield* fs.symlink(path.join(root, "data/t3"), path.join(root, ".simplycode"));
-      yield* fs.symlink(path.join(root, ".t3/runtime/versions/1.0.0/t3"), launcher);
+      const homeExecutable = path.join(root, ".simplycode/runtime/versions/1.0.0/t3");
+      yield* fs.symlink(homeExecutable, launcher);
       // Earlier PATH entries hold a directory and a non-executable file named t3.
       yield* fs.makeDirectory(path.join(root, "shadow-dir/simplycode"), { recursive: true });
       yield* fs.makeDirectory(path.join(root, "shadow-file"));
@@ -368,11 +369,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
 
       // The script launcher execs the runtime by absolute path, so argv0 names the runtime.
       yield* fs.remove(launcher);
-      yield* fs.writeFileString(
-        launcher,
-        posixLauncherScript(path.join(root, ".t3/runtime/versions/1.0.0/t3")),
-        { mode: 0o755 },
-      );
+      yield* fs.writeFileString(launcher, posixLauncherScript(homeExecutable), { mode: 0o755 });
       expect(yield* resolve(executable, path.join(root, "bin"))).toEqual({
         kind: "t3-launcher",
         launcher,
@@ -387,9 +384,9 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped();
       for (const relative of [
-        "project/node_modules/t3/dist/bin.mjs",
+        "project/node_modules/simplycode/dist/bin.mjs",
         "project/apps/server/dist/bin.mjs",
-        ".t3/runtime/0.0.45/t3",
+        ".simplycode/runtime/0.0.45/t3",
         "missing/dist/bin.mjs",
       ]) {
         const entry = path.join(root, relative);

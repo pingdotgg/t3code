@@ -1386,7 +1386,7 @@ const program = Effect.gen(function* () {
                 type: "search",
                 query: "simplycode code",
                 sources: [
-                  { type: "url", url: "https://github.com/kodji7202-code/simplycode" },
+                  { type: "url", url: "https://example.com/simplycode" },
                   { type: "url", url: "https://github.com/kodji7202-code/simplycode" },
                   { type: "url", url: "https://github.com/kodji7202-code/simplycode" },
                 ],

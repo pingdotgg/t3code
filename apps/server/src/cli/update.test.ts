@@ -276,7 +276,7 @@ it.layer(NodeServices.layer)("simplycode update launcher", (it) => {
           });
         }
         const launcher = path.join(root, "bin/simplycode");
-        const alias = path.join(root, "alias/t3");
+        const alias = path.join(root, "alias/simplycode");
         yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
         yield* fs.makeDirectory(path.dirname(alias), { recursive: true });
         yield* fs.writeFileString(launcher, posixLauncherScript(entry("1.0.0")), { mode: 0o755 });
@@ -302,7 +302,7 @@ it.layer(NodeServices.layer)("simplycode update launcher", (it) => {
 
         // Like the shell, a relative PATH entry resolves from the working directory, and a
         // script nobody can execute is passed over.
-        const unrunnable = path.join(root, "unrunnable/t3");
+        const unrunnable = path.join(root, "unrunnable/simplycode");
         yield* fs.makeDirectory(path.dirname(unrunnable), { recursive: true });
         yield* fs.writeFileString(unrunnable, posixLauncherScript(entry("2.0.0")), { mode: 0o644 });
         yield* fs.writeFileString(launcher, posixLauncherScript(entry("2.0.0")), { mode: 0o755 });
@@ -343,16 +343,16 @@ it.layer(NodeServices.layer)("simplycode update launcher", (it) => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
       yield* TestClock.setTime(Duration.toMillis(Duration.days(1)));
       for (const version of ["1.0.0", "2.0.0"]) {
-        const directory = path.join(root, "runtime/versions", version);
-        yield* fs.makeDirectory(directory, { recursive: true });
-        yield* fs.writeFileString(path.join(directory, "simplycode"), "");
-        yield* fs.writeFileString(path.join(directory, ".install-complete"), `${version}\n`);
-        yield* fs.utimes(path.join(directory, ".install-complete"), 0, 0);
+        const runtime = pinnedRuntimePaths(path, root, version, "linux");
+        yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+        yield* fs.writeFileString(runtime.entryPath, "");
+        yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
+        yield* fs.utimes(runtime.sentinelPath, 0, 0);
       }
       if (recorded !== undefined) {
         yield* fs.writeFileString(path.join(root, "runtime/launchers"), recorded);
       }
-      // A launcher in the T3 home itself, which neither PATH nor the default bin dir reaches.
+      // A launcher in the SimplyCode home itself, outside PATH and the default bin dir.
       const launcher = path.join(root, "simplycode");
       yield* fs.symlink(path.join(root, "runtime/versions/1.0.0/t3"), launcher);
 
@@ -656,35 +656,34 @@ it.layer(NodeServices.layer)("simplycode update checks the database before switc
     stdoutInvalidUtf8: false,
     stderrInvalidUtf8: false,
   });
-  const blockedReason =
-    "This database has migrations that simplycode@0.1.8 does not know: 79_example.";
+  const olderVersion = "0.0.99";
+  const blockedReason = `This database has migrations that simplycode@${olderVersion} does not know: 79_example.`;
 
   it.effect.each([
     {
       name: "installs an older target that accepts this database",
-      targetVersion: "0.1.8",
+      targetVersion: olderVersion,
       launcherProtocol: 3,
       preflight: preflightOutput(
-        JSON.stringify({ status: "ready", version: "0.1.8", launcherProtocol: 3 }),
+        JSON.stringify({ status: "ready", version: olderVersion, launcherProtocol: 3 }),
       ),
       failure: undefined,
     },
     {
       name: "refuses an older target the database is too new for",
-      targetVersion: "0.1.8",
+      targetVersion: olderVersion,
       launcherProtocol: 3,
       preflight: preflightOutput(
-        JSON.stringify({ status: "blocked", version: "0.1.8", reason: blockedReason }),
+        JSON.stringify({ status: "blocked", version: olderVersion, reason: blockedReason }),
       ),
       failure: blockedReason,
     },
     {
       name: "refuses an older target too old to check the database",
-      targetVersion: "0.1.8",
+      targetVersion: olderVersion,
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
-      failure:
-        "simplycode@0.1.8 could not confirm it supports this database (its check exited with code 1), so simplycode did not switch to it.",
+      failure: `simplycode@${olderVersion} could not confirm it supports this database (its check exited with code 1), so simplycode did not switch to it.`,
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.

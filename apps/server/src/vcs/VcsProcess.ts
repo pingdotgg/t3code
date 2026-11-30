@@ -79,6 +79,7 @@ export const GIT_INDEX_LOCKED_DETAIL =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 
 export const CHECKPOINT_CAPTURE_OPERATION = "GitVcsDriver.checkpoints.captureCheckpoint";
+export const CHECKPOINT_RESTORE_OPERATION = "GitVcsDriver.checkpoints.restoreCheckpoint";
 
 // Caller operations are diagnostic strings; only known labels may become metric attributes.
 const gitMetricOperations = new Set([
@@ -90,7 +91,7 @@ const gitMetricOperations = new Set([
   "GitVcsDriver.checkpoints.resolveCheckpointCommit",
   "GitVcsDriver.checkpoints.resolveGitCommonDir",
   "GitVcsDriver.checkpoints.resolveHeadCommit",
-  "GitVcsDriver.checkpoints.restoreCheckpoint",
+  CHECKPOINT_RESTORE_OPERATION,
   "GitVcsDriver.detectRepository",
   "GitVcsDriver.filterIgnoredPaths",
   "GitVcsDriver.initRepository",
@@ -417,6 +418,17 @@ export const make = Effect.gen(function* () {
         Effect.retry({
           times: 2,
           while: (error) => error._tag === "VcsProcessExitError" && error.retryable === true,
+          schedule: Schedule.spaced(Duration.millis(75)),
+        }),
+      );
+    }
+    if (input.command === "git" && input.operation === CHECKPOINT_RESTORE_OPERATION) {
+      // A command that could not acquire the index lock has not made index changes.
+      return yield* bounded.pipe(
+        Effect.retry({
+          times: 2,
+          while: (error) =>
+            error._tag === "VcsProcessExitError" && error.detail === GIT_INDEX_LOCKED_DETAIL,
           schedule: Schedule.spaced(Duration.millis(75)),
         }),
       );

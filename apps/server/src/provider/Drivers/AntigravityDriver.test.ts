@@ -162,6 +162,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
           ProviderDriverKind.make("antigravity"),
           version,
+          "0.1.10",
         ),
       ),
     resolve: () =>

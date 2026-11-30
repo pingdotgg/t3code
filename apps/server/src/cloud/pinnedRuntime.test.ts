@@ -60,9 +60,7 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
         if (input.command !== "tar" || stagingDir === undefined) {
           return yield* Effect.die(`unexpected command ${input.command}`);
         }
-        yield* fs
-          .writeFileString(path.join(stagingDir, "simplycode"), "#!/bin/sh\n")
-          .pipe(Effect.orDie);
+        yield* fs.writeFileString(path.join(stagingDir, "t3"), "#!/bin/sh\n").pipe(Effect.orDie);
         return {
           stdout: "",
           stderr: "",
@@ -100,7 +98,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
             Effect.orDie,
           ),
       });
-      assert.equal(paths.entryPath, path.join(paths.versionDir, "simplycode"));
+      assert.equal(paths.entryPath, path.join(paths.versionDir, "t3"));
       assert.deepEqual(pinnedRuntimeCommand(paths), { command: paths.entryPath, args: [] });
       assert.deepEqual(requests, [
         `https://releases.example/download/v${version}/SHA256SUMS`,
@@ -653,14 +651,13 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       version: string,
       completed: "long ago" | "just now" | "never" = "long ago",
     ) {
-      const directory = path.join(versionsDir, version);
-      yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(path.join(directory, "simplycode"), "");
+      const runtime = pinnedRuntimePaths(path, baseDir, version, "darwin");
+      yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+      yield* fs.writeFileString(runtime.entryPath, "");
       if (completed === "never") return;
-      const sentinel = path.join(directory, ".install-complete");
-      yield* fs.writeFileString(sentinel, `${version}\n`);
+      yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
       const at = completed === "just now" ? now : 0;
-      yield* fs.utimes(sentinel, at, at);
+      yield* fs.utimes(runtime.sentinelPath, at, at);
     });
     for (const version of versions) yield* install(version);
     return { baseDir, versionsDir, install };
@@ -826,7 +823,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       if (recorded) {
         yield* fs.writeFileString(
           path.join(baseDir, "runtime", "launchers"),
-          `${path.join(ownDir, "simplycode")}\n`,
+          `${pinnedRuntimePaths(path, baseDir, "1.0.0", "darwin").entryPath}\n`,
         );
       }
 
@@ -878,7 +875,9 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
         );
       } else {
         const linkedDir = path.join(via === "linked dir" ? baseDir : versionsDir, "current");
-        yield* fs.symlink(path.join(versionsDir, "1.0.0"), linkedDir);
+        const runtime = pinnedRuntimePaths(path, baseDir, "1.0.0", "darwin");
+        yield* fs.symlink(runtime.entryPath, path.join(runtime.versionDir, "simplycode"));
+        yield* fs.symlink(runtime.versionDir, linkedDir);
         pathDirs = `${linkedDir}:${pathDirs}`;
       }
 

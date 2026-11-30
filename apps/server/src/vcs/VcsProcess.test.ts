@@ -199,6 +199,46 @@ describe("VcsProcess.run", () => {
   );
 
   it.effect.each([
+    { failure: "fatal: Unable to create '/repo/.git/index.lock': File exists.", attempts: 2 },
+    { failure: "error: open('/repo/file'): No such file or directory", attempts: 1 },
+  ])("only retries checkpoint restore when it cannot acquire the index lock: $failure", (test) =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: () =>
+              Effect.sync(() => {
+                attempts += 1;
+                return {
+                  stdout: "",
+                  stderr: attempts === 1 ? test.failure : "",
+                  code: ChildProcessSpawner.ExitCode(attempts === 1 ? 128 : 0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+      );
+      const restoring = yield* service
+        .run({
+          ...baseInput,
+          operation: VcsProcess.CHECKPOINT_RESTORE_OPERATION,
+          args: ["restore", "--source=HEAD", "--worktree", "--staged", "."],
+        })
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      expect(Exit.isSuccess(yield* Fiber.join(restoring))).toBe(test.attempts === 2);
+      expect(attempts).toBe(test.attempts);
+    }),
+  );
+
+  it.effect.each([
     {
       stderr: "fatal: fsync error on '.git/objects/a5/tmp_obj_Pseg66': Operation not supported",
       fsyncMethods: ["fsync", "writeout-only"],

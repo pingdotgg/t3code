@@ -156,7 +156,7 @@ const writeFakeRuntime = (
   childSource: string,
 ) =>
   Effect.gen(function* () {
-    const entryPath = path.join(versionDir, "simplycode");
+    const entryPath = path.join(versionDir, "t3" /* rebrand-keep */);
     yield* fs.makeDirectory(versionDir, { recursive: true });
     yield* fs.writeFileString(entryPath, `#!${process.execPath}\n${childSource}`);
     yield* fs.chmod(entryPath, 0o755);
@@ -1566,9 +1566,9 @@ if (context.update?.status === "pending") {
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = " + paths.journalMode + ";");
   const insert = db.prepare("INSERT INTO events (payload) VALUES (?)");
-  const writer = setInterval(() => insert.run("written while serving"), 1);
-  process.once("SIGTERM", () => {
-    clearInterval(writer);
+  insert.run("written while serving");
+  process.on("message", (message) => {
+    if (message.type !== "stop") return;
     insert.run("last write before stopping");
     const backupRoot = paths.root + "/runtime/db-backup";
     writeFileSync(paths.observationsPath, JSON.stringify({
@@ -1603,6 +1603,7 @@ if (context.update?.status === "pending") {
           yield* Effect.promise(() => readServiceState(statePath)),
           {
             backupSpaceProbe: { canClone: async () => false },
+            stopChildOverIpc: true,
           },
         );
         yield* Effect.promise(() =>

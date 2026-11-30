@@ -222,7 +222,8 @@ esac
 }
 ${script}`,
       encoding: "utf8",
-      timeout: 30_000,
+      // Archive mode starts the real Node helper on each simulated poll.
+      timeout: options.archive ? 55_000 : 30_000,
       env: {
         ...process.env,
         HOME: home,

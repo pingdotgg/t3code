@@ -2072,7 +2072,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ),
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
-      const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
+      const operation = VcsProcess.CHECKPOINT_RESTORE_OPERATION;
 
       let commitOid = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
 

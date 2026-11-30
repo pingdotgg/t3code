@@ -141,10 +141,10 @@ describe("provider compatibility", () => {
       "agy_acp_server_1.4.5",
       "1.4.5-beta",
     ]) {
-      const advisory = resolveProviderCompatibility(policies, antigravity, version);
+      const advisory = resolveProviderCompatibility(policies, antigravity, version, "0.1.10");
       assert.strictEqual(advisory?.status, "broken", version);
     }
-    const supported = resolveProviderCompatibility(policies, antigravity, "1.5.11");
+    const supported = resolveProviderCompatibility(policies, antigravity, "1.5.11", "0.1.10");
     assert.strictEqual(supported?.status, "supported");
     assert.strictEqual(supported?.recommendedRange, ">=1.5.12 <2");
     // Stable releases before 0.1.10 cannot install the CLI, so they keep the policy they shipped with.
