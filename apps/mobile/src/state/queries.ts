@@ -182,20 +182,18 @@ export function useComposerPullRequestSearch(input: {
         limit: 20,
       });
     }
-    const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
+    const words = foldPullRequestCompletionSearch(query ?? "")
+      .split(/\s+/)
+      .filter(Boolean);
     const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
-      (entry) => {
-        if (
-          entry.projectId !== input.projectId ||
-          entry.repository.toLowerCase() !== input.repository?.toLowerCase()
-        ) {
-          return false;
-        }
-        const text = foldPullRequestCompletionSearch(
-          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
-        );
-        return words.every((word) => text.includes(word));
-      },
+      (entry) =>
+        entry.projectId === input.projectId &&
+        entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
+        words.every((word) =>
+          foldPullRequestCompletionSearch(
+            `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+          ).includes(word),
+        ),
     );
     const unique = new Map<string, (typeof found)[number]>();
     for (const entry of found) {
