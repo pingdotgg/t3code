@@ -418,6 +418,7 @@ import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { resolveRemoteWorkStartedAt } from "@t3tools/client-runtime/state/models";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
 import {
@@ -1617,13 +1618,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderThread,
   );
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
-  const remoteWorkStartedAt = activeThreadShell?.remoteWorkStartedAt;
-  const remoteWorkStartedAtIso =
-    remoteWorkStartedAt === undefined ||
-    activeThreadShell?.remoteActivityStatus === "waiting" ||
-    activeThreadShell?.pendingSubagentRequest != null
-      ? null
-      : new Date(remoteWorkStartedAt).toISOString();
+  const remoteWorkStartedAtIso = resolveRemoteWorkStartedAt(activeThreadShell);
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
