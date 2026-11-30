@@ -106,11 +106,10 @@ it.effect(
         assert.include(refusal, { _tag: "KinApprovalError", ...retired });
 
       const level = { orgId, agentId: KinAgentId.make("lead"), level: "L1" } as const;
-      const changes = yield* Effect.all([
-        ownerClient["kin.levels.lower"](level).pipe(Effect.flip),
-        ownerClient["kin.levels.raise"](level).pipe(Effect.flip),
-      ]);
-      for (const refusal of changes) assert.include(refusal, { _tag: "KinChatError", ...retired });
+      assert.include(yield* ownerClient["kin.levels.raise"](level).pipe(Effect.flip), {
+        _tag: "KinChatError",
+        ...retired,
+      });
 
       const memberClient = yield* handlersFor(member);
       assert.include(yield* memberClient["kin.audit.list"]({ orgId, limit: 1 }).pipe(Effect.flip), {

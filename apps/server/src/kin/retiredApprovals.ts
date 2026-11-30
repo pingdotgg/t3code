@@ -14,8 +14,9 @@ import type * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import * as Audit from "./audit/Audit.ts";
-import { KinIdentity } from "./chat/KinIdentity.ts";
-import { makeKinLevelHandlers } from "./levels/rpcHandlers.ts";
+import { KinIdentity, type PersonIdentity } from "./chat/KinIdentity.ts";
+import { KinServer } from "./KinServer.ts";
+import { KinLevelControl } from "./levels/LevelControl.ts";
 import { ownerLevel } from "./people/KinAccess.ts";
 
 const group = RpcGroup.make(...KinApprovalRpcs, ...KinLevelRpcs);
@@ -26,6 +27,17 @@ const disabled = new KinApprovalError({
   reason: "disabled",
   message: "Kin is not running on this host.",
 });
+const levelDisabled = new KinChatError({
+  reason: "disabled",
+  message: "Kin is not running on this host.",
+});
+const levelDefect = (cause: unknown) =>
+  Effect.logWarning("Kin RPC defect.", cause).pipe(
+    Effect.andThen(
+      Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+    ),
+  );
+
 const failed = () =>
   new KinApprovalError({ reason: "unavailable", message: "Kin audit is unavailable." });
 
@@ -35,7 +47,19 @@ export const makeKinRetiredApprovalHandlers = Effect.fn("makeKinRetiredApprovalH
     kin: Option.Option<Context.Context<KinIdentity | SqlClient.SqlClient>>,
   ) {
     const audit = yield* Audit.make;
-    const { "kin.levels.get": levelView } = yield* makeKinLevelHandlers(session);
+    const server = yield* Effect.serviceOption(KinServer);
+    const call = Effect.fn("KinLevels.rpc")(function* <A>(
+      method: (
+        control: KinLevelControl["Service"],
+        people: ReadonlyArray<PersonIdentity>,
+      ) => Effect.Effect<A, KinChatError>,
+    ) {
+      if (Option.isNone(server) || Option.isNone(server.value.services))
+        return yield* levelDisabled;
+      const services = server.value.services.value;
+      const people = yield* Context.get(services, KinIdentity).resolve(session);
+      return yield* method(Context.get(services, KinLevelControl), people);
+    }, Effect.catchDefect(levelDefect));
     // Owner-level only (spec section 11): membership in the org is not enough.
     const asOwner = Effect.fn("KinApprovals.asOwner")(function* (orgId: KinOrgId) {
       if (Option.isNone(kin)) return yield* disabled;
@@ -62,8 +86,8 @@ export const makeKinRetiredApprovalHandlers = Effect.fn("makeKinRetiredApprovalH
       "kin.approvals.registerKey": () => unavailable,
       "kin.approvals.listKeys": () => Effect.succeed({ keys: [], activity: [] }),
       "kin.approvals.revokeKey": () => unavailable,
-      "kin.levels.get": levelView,
-      "kin.levels.lower": () => levelUnavailable,
+      "kin.levels.get": (input) => call((control, people) => control.view(people, input)),
+      "kin.levels.lower": (input) => call((control, people) => control.lower(people, input)),
       "kin.levels.raise": () => levelUnavailable,
       "kin.audit.list": (input) =>
         asOwner(input.orgId).pipe(

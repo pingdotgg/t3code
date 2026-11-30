@@ -120,34 +120,47 @@ const seed = Effect.gen(function* () {
   return {
     lead,
     direct,
+    sql,
     client: yield* clientFor(handlers),
     member: yield* clientFor(memberHandlers),
     readOnly: yield* clientFor(handlers, [AuthOrchestrationReadScope]),
   };
 });
 
-it.effect(
-  "only an authorized owner reads the stored level and the direct chat's effective level",
-  () =>
-    Effect.gen(function* () {
-      const { lead, client, member, readOnly, direct } = yield* seed;
-      assert.deepStrictEqual(yield* client["kin.levels.get"](lead), {
-        ...lead,
-        level: "L0",
-        levelSince: "1970-01-01T00:00:00.000Z",
-        chats: [{ chatId: direct.chatId, level: "L2", levelSince: "1970-01-01T00:00:00.000Z" }],
-        pendingRaises: [],
+it.effect("only an authorized owner reads and lowers the stored level and a direct chat cap", () =>
+  Effect.gen(function* () {
+    const { lead, client, member, readOnly, direct, sql } = yield* seed;
+    assert.deepStrictEqual(yield* client["kin.levels.get"](lead), {
+      ...lead,
+      level: "L0",
+      levelSince: "1970-01-01T00:00:00.000Z",
+      chats: [{ chatId: direct.chatId, level: "L2", levelSince: "1970-01-01T00:00:00.000Z" }],
+      pendingRaises: [],
+    });
+    yield* sql`UPDATE kin_leads SET level = 'L2' WHERE org_id = ${lead.orgId} AND agent_id = ${lead.agentId}`;
+    const chatCap = { ...lead, chatId: direct.chatId, level: "L1" } as const;
+    for (const denied of [member, readOnly]) {
+      assert.include(yield* denied["kin.levels.get"](lead).pipe(Effect.flip), {
+        _tag: "EnvironmentAuthorizationError",
       });
-      for (const denied of [member, readOnly]) {
-        assert.include(yield* denied["kin.levels.get"](lead).pipe(Effect.flip), {
-          _tag: "EnvironmentAuthorizationError",
-        });
-      }
-      assert.include(
-        yield* client["kin.levels.get"]({ orgId: KinOrgId.make("foreign"), agentId }).pipe(
-          Effect.flip,
-        ),
-        { reason: "not_found" },
-      );
-    }).pipe(Effect.scoped, Effect.provide(root)),
+      assert.include(yield* denied["kin.levels.lower"](chatCap).pipe(Effect.flip), {
+        _tag: "EnvironmentAuthorizationError",
+      });
+    }
+    const capped = yield* client["kin.levels.lower"](chatCap);
+    assert.strictEqual(capped.level, "L2");
+    assert.include(capped.chats[0], { chatId: direct.chatId, level: "L1" });
+    const lowered = yield* client["kin.levels.lower"]({ ...lead, level: "L1" });
+    assert.strictEqual(lowered.level, "L1");
+    assert.deepStrictEqual(yield* client["kin.levels.get"](lead), lowered);
+    assert.include(yield* client["kin.levels.lower"](chatCap).pipe(Effect.flip), {
+      reason: "invalid_state",
+    });
+    assert.include(
+      yield* client["kin.levels.get"]({ orgId: KinOrgId.make("foreign"), agentId }).pipe(
+        Effect.flip,
+      ),
+      { reason: "not_found" },
+    );
+  }).pipe(Effect.scoped, Effect.provide(root)),
 );
