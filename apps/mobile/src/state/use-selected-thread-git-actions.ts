@@ -16,10 +16,7 @@ import {
   EnvironmentAuthorizationError,
   type GitRunStackedActionResult,
 } from "@t3tools/contracts";
-import {
-  dedupeRemoteBranchesWithLocalMatches,
-  sanitizeFeatureBranchName,
-} from "@t3tools/shared/git";
+import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -245,34 +242,32 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   };
 
   const refreshSelectedThreadBranches = async (): Promise<ReadonlyArray<VcsRef> | null> => {
-    if (branchTarget.environmentId === null || branchTarget.cwd === null) return null;
-    const readLocalRefs = async (cursor = 0): ReturnType<typeof readRefs> => {
+    const { environmentId, cwd } = branchTarget;
+    if (environmentId === null || cwd === null) return null;
+    // Auto feature branch names must avoid every local ref, not just the first page.
+    const refs: VcsRef[] = [];
+    let cursor: number | null = 0;
+    while (cursor !== null) {
       const page = await readRefs({
-        environmentId: branchTarget.environmentId!,
-        input: { cwd: branchTarget.cwd!, refKind: "local", limit: 100, cursor, refresh: !cursor },
+        environmentId,
+        input: { cwd, refKind: "local", limit: 100, cursor, refresh: cursor === 0 },
       });
-      if (AsyncResult.isFailure(page) || page.value.nextCursor === null) return page;
-      const rest = await readLocalRefs(page.value.nextCursor);
-      return AsyncResult.isFailure(rest)
-        ? rest
-        : AsyncResult.success({ ...rest.value, refs: [...page.value.refs, ...rest.value.refs] });
-    };
-    const result = await readLocalRefs();
-    if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
-      const message = errorDisplayMessage(error, m) ?? m(msg("Failed to refresh branches."));
-      setPendingConnectionError(message);
-      reportGitActionResult({
-        type: "error",
-        title: m(msg("Git action failed")),
-        description: message,
-      });
-      return null;
+      if (AsyncResult.isFailure(page)) {
+        const error = Cause.squash(page.cause);
+        const message = errorDisplayMessage(error, m) ?? m(msg("Failed to refresh branches."));
+        setPendingConnectionError(message);
+        reportGitActionResult({
+          type: "error",
+          title: m(msg("Git action failed")),
+          description: message,
+        });
+        return null;
+      }
+      refs.push(...page.value.refs);
+      cursor = page.value.nextCursor;
     }
     setPendingConnectionError(null);
-    return dedupeRemoteBranchesWithLocalMatches(result.value.refs).filter(
-      (branch) => !branch.isRemote,
-    );
+    return refs;
   };
 
   const syncSelectedThreadBranchState = async (input: {

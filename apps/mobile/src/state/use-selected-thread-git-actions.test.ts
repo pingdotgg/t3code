@@ -311,11 +311,8 @@ describe("automatic feature branch refs", () => {
     };
     request.resolve({
       ...empty,
-      refs: [
-        local,
-        { ...local, name: "origin/feature/update", isRemote: true, remoteName: "origin" },
-      ],
-      totalCount: 2,
+      refs: [local],
+      totalCount: 1,
     });
     const refs = await refresh;
     expect(refs).toEqual([local]);
