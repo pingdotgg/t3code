@@ -5,6 +5,8 @@ import {
   KIN_BILL_SENDERS,
   kinBillSenderAddInput,
   kinBillSenderConfirm,
+  KIN_BILL_SENDERS_SHOWN,
+  kinBillSenderFold,
   kinBillSenderGroups,
   kinBillSenderPermissions,
   kinBillSenderReadResult,
@@ -91,12 +93,16 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const [now] = useState(() => kinNow().getTime());
+  const [allShown, setAllShown] = useState(false);
   const moneyOn = useKinSectionOn(environmentId, "money");
 
   if (!permissions.visible || state._tag === "refused") return null;
 
-  const frame = (children: ReactNode) => (
-    <ListSection title={KIN_BILL_SENDERS.title} footer={KIN_BILL_SENDERS.description}>
+  const frame = (children: ReactNode, count?: number) => (
+    <ListSection
+      title={count ? KIN_BILL_SENDERS.titleCount(count) : KIN_BILL_SENDERS.title}
+      footer={KIN_BILL_SENDERS.description}
+    >
       {children}
     </ListSection>
   );
@@ -122,6 +128,7 @@ export function KinBillSendersSection(props: KinWorkTarget) {
     );
 
   const groups = kinBillSenderGroups(state.value.rows, { now });
+  const fold = kinBillSenderFold(groups, KIN_BILL_SENDERS_SHOWN.phone, allShown);
 
   const act = async (action: KinBillSenderAction, address: string) => {
     setBusy(address);
@@ -171,7 +178,7 @@ export function KinBillSendersSection(props: KinWorkTarget) {
           </Text>
         </View>
       ) : (
-        groups.map((group) => (
+        fold.groups.map((group) => (
           <Fragment key={group.state}>
             <View className="px-4 pt-3">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -192,6 +199,14 @@ export function KinBillSendersSection(props: KinWorkTarget) {
           </Fragment>
         ))
       )}
+      {fold.hidden > 0 ? (
+        <ListActionRow
+          label={KIN_BILL_SENDERS.more(fold.hidden)}
+          onPress={() => setAllShown(true)}
+        />
+      ) : allShown && fold.total > KIN_BILL_SENDERS_SHOWN.phone ? (
+        <ListActionRow label={KIN_BILL_SENDERS.fewer} onPress={() => setAllShown(false)} />
+      ) : null}
       {permissions.can("add") ? (
         <ListActionRow
           icon="plus"
@@ -201,6 +216,7 @@ export function KinBillSendersSection(props: KinWorkTarget) {
         />
       ) : null}
     </>,
+    fold.total,
   );
 }
 

@@ -53,6 +53,8 @@ const endingsPhrase = (endings: ReadonlyArray<string>) =>
 
 export const KIN_BANK_SENDERS = {
   title: "Bank alert addresses",
+  /** The heading once there are any, with how many. */
+  titleCount: (count: number) => `Bank alert addresses · ${count}`,
   description: "Addresses whose bank alert emails Kin counts as Bank transactions.",
   loading: "Loading bank alert addresses",
   loadFailed: "Couldn't load bank alert addresses.",

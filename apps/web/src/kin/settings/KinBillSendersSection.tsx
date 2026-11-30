@@ -3,7 +3,9 @@ import { KIN_OFFLINE_PAGE, kinFailureText } from "@t3tools/client-runtime/kin/ki
 import {
   KIN_BILL_SENDERS,
   kinBillSenderAddInput,
+  KIN_BILL_SENDERS_SHOWN,
   kinBillSenderConfirm,
+  kinBillSenderFold,
   kinBillSenderGroups,
   kinBillSenderPermissions,
   kinBillSenderReadResult,
@@ -35,6 +37,7 @@ import {
   KinSettingsLoading,
   KinSettingsRow,
   KinSettingsSection,
+  KinSettingsShowAll,
 } from "./KinSettingsLayout";
 
 type Ask = { readonly action: KinBillSenderAction | "add"; readonly address: string };
@@ -94,14 +97,15 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const [picking, setPicking] = useState<{ address: string; since: string } | null>(null);
   const [reading, setReading] = useState<ReadonlySet<string>>(() => new Set());
   const [readLines, setReadLines] = useState<Readonly<Record<string, ReadLine>>>({});
+  const [allShown, setAllShown] = useState(false);
   const moneyOn = useKinSectionOn(environmentId, "money");
   const moneyOffId = useId();
 
   if (!permissions.visible || state._tag === "refused") return null;
 
-  const section = (children: ReactNode, action?: ReactNode) => (
+  const section = (children: ReactNode, action?: ReactNode, count?: number) => (
     <KinSettingsSection
-      title={KIN_BILL_SENDERS.title}
+      title={count ? KIN_BILL_SENDERS.titleCount(count) : KIN_BILL_SENDERS.title}
       description={KIN_BILL_SENDERS.description}
       searchId={searchId}
       problem={problem}
@@ -126,6 +130,7 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   }
 
   const groups = kinBillSenderGroups(state.value.rows, { now });
+  const fold = kinBillSenderFold(groups, KIN_BILL_SENDERS_SHOWN.web, allShown);
 
   const act = async ({ action, address }: Ask) => {
     setBusy(address);
@@ -207,7 +212,7 @@ export function KinBillSendersSection(props: KinWorkTarget) {
           {groups.length === 0 ? (
             <KinSettingsEmpty action={addButton}>{KIN_BILL_SENDERS.empty}</KinSettingsEmpty>
           ) : (
-            groups.map((group) => (
+            fold.groups.map((group) => (
               <Fragment key={group.state}>
                 <h4 className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">
                   {group.title}
@@ -233,8 +238,17 @@ export function KinBillSendersSection(props: KinWorkTarget) {
               </Fragment>
             ))
           )}
+          {fold.hidden > 0 ? (
+            <KinSettingsShowAll
+              label={KIN_BILL_SENDERS.more(fold.hidden)}
+              onShow={() => setAllShown(true)}
+            />
+          ) : allShown && fold.total > KIN_BILL_SENDERS_SHOWN.web ? (
+            <KinSettingsShowAll label={KIN_BILL_SENDERS.fewer} onShow={() => setAllShown(false)} />
+          ) : null}
         </>,
         groups.length === 0 ? undefined : addButton,
+        fold.total,
       )}
       <KinConfirm
         ask={question}
