@@ -1367,7 +1367,7 @@ function* notebook(source: string): Generator<TextPart, void> {
         if (typeof line === "string") yield line;
       }
   }
-  // Node's VT stripper leaves part of an OSC 8 URL that contains parentheses.
+  // Node 22's VT stripper leaves part of an OSC 8 URL that contains parentheses.
   const plainText = (text: string) =>
     NodeUtil.stripVTControlCharacters(terminalOutputStripHyperlinks(text));
   function outputText(value: unknown, stream = false): string {
