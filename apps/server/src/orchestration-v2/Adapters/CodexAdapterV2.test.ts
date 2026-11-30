@@ -8751,9 +8751,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    { name: "waits for an idle unsubscribe's native close", subscribed: true },
-    { name: "discards a close waiter when the thread was already unsubscribed", subscribed: false },
-  ])("$name", ({ subscribed }) =>
+    { name: "waits for an idle unsubscribe's native close", firstStatus: "unsubscribed" },
+    {
+      name: "discards a close waiter when the thread was already unsubscribed",
+      firstStatus: "notSubscribed",
+    },
+    { name: "discards the close waiter after a rejected unsubscribe", firstStatus: "rejected" },
+  ])("$name", ({ firstStatus }) =>
     Effect.gen(function* () {
       const beforeClose = yield* Deferred.make<void>();
       const releaseClose = yield* Deferred.make<void>();
@@ -8767,7 +8771,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         {
           type: "emit_inbound" as const,
           label: `unsubscribe-result-${id}`,
-          frame: { id, result: { status } },
+          frame:
+            status === "rejected"
+              ? { id, error: { code: -32603, message: "Unsubscribe rejected" } }
+              : { id, result: { status } },
         },
       ];
       const harness = yield* makeCodexReplayHarness(
@@ -8776,9 +8783,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           entries: [
             ...backgroundExecTranscript.entries.slice(0, -1),
             ...backgroundTerminalLive(4),
-            ...unsubscribe(5, subscribed ? "unsubscribed" : "notSubscribed"),
+            ...unsubscribe(5, firstStatus),
             ...unsubscribe(6, "notSubscribed"),
-            ...(subscribed
+            ...(firstStatus === "unsubscribed"
               ? [
                   {
                     type: "emit_inbound" as const,
@@ -8810,13 +8817,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       );
       yield* harness.firstTerminal;
       const unload = harness.runtime.unloadThread!;
-      yield* unload({ providerThread: harness.providerThread });
+      const initialUnload = unload({ providerThread: harness.providerThread });
+      if (firstStatus === "rejected") yield* Effect.flip(initialUnload);
+      else yield* initialUnload;
       const handoffUnload = unload({
         providerThread: harness.providerThread,
         awaitClosed: true,
       });
-      if (!subscribed) {
-        yield* handoffUnload;
+      if (firstStatus !== "unsubscribed") {
+        const handoff = yield* handoffUnload.pipe(
+          Effect.timeout("1 second"),
+          Effect.exit,
+          Effect.forkScoped,
+        );
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(handoff)));
         return;
       }
       const handoff = yield* handoffUnload.pipe(
