@@ -57,6 +57,7 @@ const tableNames = [
   "kin_approver_key_confirmations",
   "kin_approver_keys",
   "kin_arrivals",
+  "kin_asks",
   "kin_audit",
   "kin_auth_key_repairs",
   "kin_auth_paired_sessions",
@@ -470,6 +471,7 @@ const undoSentUpDrafts = Effect.gen(function* () {
 const undoLapsedTextQuestions = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ALTER TABLE kin_questions DROP COLUMN message_id`;
+  yield* sql`ALTER TABLE kin_messages DROP COLUMN ask_ref_json`;
   yield* sql`ALTER TABLE kin_messages DROP COLUMN lapsed_question_json`;
 });
 
@@ -3217,6 +3219,33 @@ describe("Kin migrations", () => {
       yield* upkeep;
       assert.deepStrictEqual(yield* runKinMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("K248 upgrades a K247-shaped database and preserves a promised default", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP TABLE kin_asks`;
+      yield* sql`ALTER TABLE kin_messages DROP COLUMN ask_ref_json`;
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 248`;
+      yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES ('tidewater', 'Tidewater Freight', 1)`;
+      yield* sql`INSERT INTO kin_questions
+        (org_id, question_id, agent_id, person_id, chat_id, kind, question, default_label, safe,
+         asked_at, due_at, act_at, state)
+        VALUES ('tidewater', 'Q-old', 'finance', 'rhea', 'direct', 'card', 'File it?',
+          'File it', 1, 1, 2, 2, 'open')`;
+      const legacy = sql`SELECT * FROM kin_questions`;
+      const before = yield* legacy;
+      assert.deepStrictEqual(yield* runKinMigrations(), [[248, "Asks"]]);
+      assert.deepStrictEqual(yield* legacy, before);
+      assert.isEmpty(yield* sql`SELECT 1 FROM kin_asks`);
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM pragma_table_info('kin_messages') WHERE name = 'ask_ref_json'`,
+        1,
+      );
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 248`;
+      assert.deepStrictEqual(yield* runKinMigrations(), [[248, "Asks"]]);
+      assert.deepStrictEqual(yield* legacy, before);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect(

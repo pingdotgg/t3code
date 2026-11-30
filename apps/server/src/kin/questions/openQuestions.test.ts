@@ -1,3 +1,6 @@
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as KinPersistence from "../persistence/KinPersistence.ts";
+import * as ChatLayers from "../chat/layer.ts";
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { kinSecretsTest } from "../lead/layer.testkit.ts";
 import { assert, it } from "@effect/vitest";
@@ -6,7 +9,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   KinAgentId,
-  type KinChatId,
+  KinChatId,
   KinEvent,
   type KinChatListEvent,
   KinMemoryItemId,
@@ -6266,4 +6269,40 @@ it.effect.each([
         assert.isEmpty(payments);
       }).pipe(Effect.provide(layer), Effect.scoped),
     ),
+);
+
+const isolatedQuestionLayer = ChatLayers.layer.pipe(
+  Layer.provideMerge(KinPersistence.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
+  Layer.provideMerge(environment),
+);
+
+it.effect("the legacy due pass and replies never settle a one-ask row", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const orgId = KinOrgId.make("tidewater");
+    const chatId = KinChatId.make("direct");
+    const personId = KinPersonId.make("rhea");
+    const repo = yield* KinChatRepository;
+    yield* repo.insertOrg({ orgId, name: "Tidewater Freight", createdAt: at });
+    yield* sql`INSERT INTO kin_asks
+      (org_id, ask_id, serial, agent_id, asker_chat_id, person_id, recipient, chat_id,
+       widget_id, request_key, about_json, question, due_at, expires_at, told_at, asked_at,
+       agent_name, person_name, chat_name, buttons_json, protected)
+      VALUES (${orgId}, 'ASK-1', 1, 'chief', ${chatId}, ${personId}, 'person', ${chatId},
+       'separate-card', 'one-request', '[]', 'Still waiting?', 1, 2, 0, 0,
+       'Chief of staff', 'Rhea', 'Chief of staff', '["Yes","No"]', 0)`;
+    const snapshot = Effect.all([
+      sql`SELECT * FROM kin_asks`,
+      sql`SELECT * FROM kin_widgets`,
+      sql`SELECT * FROM kin_waiting`,
+      sql`SELECT * FROM kin_events`,
+    ]);
+    const before = yield* snapshot;
+    yield* Questions.settleDue(orgId, IST_MON_1130, {
+      chat: yield* KinChatService,
+      queue: yield* KinEventQueue.KinEventQueue,
+    });
+    yield* Questions.answerByReply({ orgId, personId, chatId, now: IST_MON_1130 });
+    assert.deepStrictEqual(yield* snapshot, before);
+  }).pipe(Effect.provide(isolatedQuestionLayer)),
 );

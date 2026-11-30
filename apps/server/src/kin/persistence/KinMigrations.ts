@@ -167,6 +167,7 @@ import BillCorrections from "./migrations/K243_BillCorrections.ts";
 import CarryClocks from "./migrations/K244_CarryClocks.ts";
 import CacheParts from "./migrations/K245_CacheParts.ts";
 import SessionSeen from "./migrations/K246_SessionSeen.ts";
+import Asks from "./migrations/K248_Asks.ts";
 import ClientBuilds from "./migrations/K247_ClientBuilds.ts";
 
 import * as Effect from "effect/Effect";
@@ -417,6 +418,7 @@ const migrations = {
   "245_CacheParts": CacheParts,
   "246_SessionSeen": SessionSeen,
   "247_ClientBuilds": ClientBuilds,
+  "248_Asks": Asks,
 };
 const loader = Migrator.fromRecord(migrations);
 
