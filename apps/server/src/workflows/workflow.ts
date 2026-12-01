@@ -69,8 +69,11 @@ export class RunContext extends Context.Service<
     readonly runId: string;
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
-    /** Names used so far in this pass over the body: two steps with one name would share a result. */
-    readonly names: Set<string>;
+    /**
+     * Names used so far in this pass over the body, each with the stage it was taken in: two steps
+     * with one name would share a result.
+     */
+    readonly names: Map<string, string | null>;
     /** What the code of the step `name` may use. */
     readonly forStep: (name: string) => Context.Context<InStep>;
     /** The steps running now, which a cancelled run's cleanup waits for. */
@@ -92,9 +95,17 @@ export type InRun =
   | WorkflowEngine.WorkflowEngine
   | WorkflowEngine.WorkflowInstance;
 
-/** Takes `name` for one step of the run. Step results and the step list are both kept by name. */
+/** The stage the code running here is in: the innermost `stage` around it. */
+const CurrentStage = Context.Reference<string | null>("t3/workflows/workflow/CurrentStage", {
+  defaultValue: () => null,
+});
+
+/**
+ * Takes `name` for one step of the run, in the stage around the call. Step results and the step
+ * list are both kept by name.
+ */
 export const claim = (name: string, internal = false) =>
-  Effect.flatMap(RunContext, (run) => {
+  Effect.flatMap(Effect.all([RunContext, CurrentStage]), ([run, stage]) => {
     // The cleanup step's name is its own, or a body step would take it and cleanup never run.
     if (name === END_STEP && !internal) {
       return Effect.die(
@@ -118,9 +129,22 @@ export const claim = (name: string, internal = false) =>
         ),
       );
     }
-    run.names.add(name);
+    run.names.set(name, stage);
     return Effect.succeed(run);
   });
+
+/** Marks the step `name` running, in the stage it was claimed in. */
+export const stepStarted = (
+  run: RunContext["Service"],
+  name: string,
+  kind: Parameters<RunContext["Service"]["store"]["stepStarted"]>[2],
+) =>
+  run.store.stepStarted(
+    run.runId,
+    name,
+    kind,
+    name === END_STEP ? undefined : (run.names.get(name) ?? null),
+  );
 
 /** An error as one line for a person, with what caused it when the error only wraps something. */
 export const text = (error: unknown): string => {
@@ -330,7 +354,7 @@ const stepAs = <A, I, X, E>(
     const encodeResult = Schema.encodeEffect(resultCodec);
     // Made per try, so a retry numbers its signals from the start again and counts as an attempt.
     const execute = Effect.andThen(
-      run.store.stepStarted(run.runId, name, "step"),
+      stepStarted(run, name, "step"),
       Effect.suspend(() => Effect.provideContext(code, run.forStep(name))),
     );
     return journaled(
@@ -377,7 +401,7 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
     name: `sleep/${name}/open`,
     execute: Effect.gen(function* () {
       const wakes = DateTime.addDuration(yield* DateTime.now, length);
-      yield* run.store.stepStarted(run.runId, name, "sleep");
+      yield* stepStarted(run, name, "sleep");
       yield* run.store.stepDetail(run.runId, name, DateTime.formatIso(wakes));
       yield* run.store.runStatus(run.runId, "waiting", `sleep ${name}`);
     }),
@@ -599,7 +623,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
           : DateTime.formatIso(
               DateTime.addDuration(yield* DateTime.now, Duration.fromInputUnsafe(options.timeout)),
             );
-      yield* run.store.stepStarted(run.runId, name, kind);
+      yield* stepStarted(run, name, kind);
       yield* run.store.waitOpened({
         runId: run.runId,
         name,
@@ -763,6 +787,21 @@ export const within = <A, E, R>(
     while (current.names.has(named(n))) n++;
     return holding(named(n), pool, options.limit, body);
   });
+};
+
+/**
+ * Group what `body` does under the stage `name`: every step, agent, question, wait, sleep and pool
+ * place it starts records the stage, in parallel branches too. An inner stage's name wins. Names
+ * and the journal are untouched, so a workflow can wrap its steps without a new version.
+ */
+export const stage = <A, E, R>(
+  name: string,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => {
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new Error('stage takes the stage\'s name first, as in stage("Fix 1", …).');
+  }
+  return Effect.provideService(body, CurrentStage, name);
 };
 
 /** End the run by the workflow's own decision. It ends as `stopped`, which is not a failure. */
@@ -1163,7 +1202,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             runId,
             workflow: definition.name,
             store,
-            names: new Set(),
+            names: new Map(),
             forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
             inFlight: link.inFlight,
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {

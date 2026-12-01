@@ -57,6 +57,8 @@ export interface RunSummaryRow {
   readonly tags_json: string;
   /** What the run is about, as a `WorkflowRunSubject` in JSON; null when it declared nothing. */
   readonly subject_json: string | null;
+  /** The stage of the step that started last; null when that step was in none. */
+  readonly stage: string | null;
   readonly status: WorkflowRunStatus;
   readonly detail: string | null;
   readonly result_json: string | null;
@@ -93,6 +95,8 @@ export interface StepRow {
   readonly environment_id: string | null;
   readonly result_json: string | null;
   readonly said: string | null;
+  /** The `stage` it was started in; null for a step in none. */
+  readonly stage: string | null;
   readonly started_at: string;
   readonly ended_at: string | null;
   /** For a step queued for a place, how many asked for one in its pool before it. */
@@ -263,11 +267,16 @@ export class WorkflowStore extends Context.Service<
     readonly runTags: (runId: string, tags: ReadonlyArray<string>) => Effect.Effect<void>;
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
-    /** Marks the step running and returns how many times it has now been started. */
+    /**
+     * Marks the step running in `stage`, which becomes the run's stage, and returns how many
+     * times it has now been started. The cleanup step passes `undefined`: it is in no stage, and
+     * the run stays in the one it stopped or was cancelled in.
+     */
     readonly stepStarted: (
       runId: string,
       name: string,
       kind: WorkflowStep["kind"],
+      stage: string | null | undefined,
     ) => Effect.Effect<number>;
     readonly stepEnded: (
       runId: string,
@@ -513,7 +522,7 @@ export const make = Effect.gen(function* () {
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(PubSub.publish(changes, runId)), Effect.asVoid);
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
-  const summaryColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, result_json, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
+  const summaryColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, result_json, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, stage, started_at, updated_at, ended_at`;
 
   /**
    * A run's subject is also among what it touched: when a touch learns that thing's title or web
@@ -946,16 +955,26 @@ export const make = Effect.gen(function* () {
         `,
       );
     }),
-    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
+    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind, stage) {
       const at = yield* now;
-      const rows = yield* sql<{ attempts: number | bigint }>`
-        INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
-        VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
-        ON CONFLICT (run_id, name) DO UPDATE
-        SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at
-        RETURNING attempts
-      `.pipe(Effect.orDie);
+      const rows = yield* sql
+        .withTransaction(
+          Effect.tap(
+            sql<{ attempts: number | bigint }>`
+              INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at, stage)
+              VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at}, ${stage ?? null})
+              ON CONFLICT (run_id, name) DO UPDATE
+              SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
+                  started_at = excluded.started_at, stage = excluded.stage
+              RETURNING attempts
+            `,
+            () =>
+              stage === undefined
+                ? Effect.void
+                : sql`UPDATE workflow_runs SET stage = ${stage} WHERE run_id = ${runId}`,
+          ),
+        )
+        .pipe(Effect.orDie);
       yield* PubSub.publish(changes, runId);
       return Number(rows[0]?.attempts ?? 1);
     }),
@@ -1637,7 +1656,7 @@ export const make = Effect.gen(function* () {
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
                s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
-               s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
+               s.stage, s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me
                  JOIN workflow_pool_places other

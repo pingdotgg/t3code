@@ -20,6 +20,7 @@ import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowM
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowStagesMigration from "../persistence/Migrations/123_WorkflowStages.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { KeyValues, layerKeyValues } from "./stepServices.ts";
@@ -46,6 +47,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowPoolsMigration),
         Effect.andThen(WorkflowRunSubjectMigration),
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+        Effect.andThen(WorkflowStagesMigration),
       ),
     );
     return yield* Effect.provide(
@@ -85,9 +87,9 @@ it.effect("a run still waits while one of the things it started side by side is 
         }),
       );
       const now = Effect.map(store.run("r1"), (run) => [run?.status, run?.detail]);
-      yield* store.stepStarted("r1", "left", "agent");
-      yield* store.stepStarted("r1", "right", "agent");
-      yield* store.stepStarted("r1", "approve", "ask");
+      yield* store.stepStarted("r1", "left", "agent", null);
+      yield* store.stepStarted("r1", "right", "agent", null);
+      yield* store.stepStarted("r1", "approve", "ask", null);
       yield* store.runStatus("r1", "waiting", "agent left");
 
       yield* store.stepEnded("r1", "left", "completed", null);
@@ -103,9 +105,9 @@ it.effect("a run still waits while one of the things it started side by side is 
       assert.deepStrictEqual(yield* now, ["running", null]);
 
       // One of them failed and paused the run: the others ending do not take that back.
-      yield* store.stepStarted("r1", "again", "agent");
-      yield* store.stepStarted("r1", "beside", "agent");
-      yield* store.stepStarted("r1", "later", "wait");
+      yield* store.stepStarted("r1", "again", "agent", null);
+      yield* store.stepStarted("r1", "beside", "agent", null);
+      yield* store.stepStarted("r1", "later", "wait", null);
       yield* store.runPaused("r1", "again gave up", true);
       yield* store.stepEnded("r1", "beside", "completed", null);
       yield* store.runResumed("r1");
@@ -309,9 +311,9 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       assert.deepStrictEqual(yield* store.counts, { needsYou: 2, active: 2, total: 3 });
 
       assert.isNull(yield* store.latestThread("r2"));
-      yield* store.stepStarted("r2", "write", "agent");
+      yield* store.stepStarted("r2", "write", "agent", null);
       yield* store.stepThread("r2", "write", "thread-1", null, "turn-1");
-      yield* store.stepStarted("r2", "review", "agent");
+      yield* store.stepStarted("r2", "review", "agent", null);
       yield* store.stepThread("r2", "review", "thread-2", "env-b", "turn-2");
       assert.deepStrictEqual(yield* store.latestThread("r2"), {
         threadId: "thread-2",
@@ -325,7 +327,7 @@ it.effect("a long step result is cut without leaving half an emoji", () =>
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
-      yield* store.stepStarted("r1", "write", "step");
+      yield* store.stepStarted("r1", "write", "step", null);
       yield* store.stepResult("r1", "write", `${"a".repeat(7_998)}\u{1F680}tail`);
       const [step] = yield* store.steps("r1");
       // The cut is of the JSON text, which opens with a quote.
@@ -338,7 +340,7 @@ it.effect("what a long agent step said is cut without leaving half an emoji", ()
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
-      yield* store.stepStarted("r1", "write", "agent");
+      yield* store.stepStarted("r1", "write", "agent", null);
       yield* store.stepResult("r1", "write", null, `${"a".repeat(7_999)}\u{1F680}tail`);
       const [step] = yield* store.steps("r1");
       assert.equal(step?.said, `${"a".repeat(7_999)}…`);
@@ -358,7 +360,7 @@ it.effect("a long failure detail is cut without leaving half an emoji", () =>
         idempotencyKey: "k",
         input: {},
       });
-      yield* store.stepStarted("r1", "work", "step");
+      yield* store.stepStarted("r1", "work", "step", null);
       const detail = `${"a".repeat(1_999)}\u{1F680}tail`;
       yield* store.stepEnded("r1", "work", "failed", detail);
       yield* store.runPaused("r1", detail);
@@ -731,7 +733,7 @@ it.effect("keeps each workflow's latest skipped runs and deletes older ones with
       const store = yield* WorkflowStore.WorkflowStore;
       const skipped = Effect.fnUntraced(function* (runId: string, workflow = "intake") {
         yield* started(store, runId, workflow);
-        yield* store.stepStarted(runId, "look", "step");
+        yield* store.stepStarted(runId, "look", "step", null);
         yield* store.stepEnded(runId, "look", "completed", null);
         yield* store.runEnded(runId, "skipped", "only a ping", null);
         yield* store.enginePruned(runId);
@@ -1105,7 +1107,7 @@ it.effect("queue positions count older sibling steps but skip paused runs", () =
         ["queued", "right"],
         ["later", "slot"],
       ] as const) {
-        yield* store.stepStarted(runId, name, "queue");
+        yield* store.stepStarted(runId, name, "queue", null);
         assert.isFalse(yield* ask(runId, name, 1, "builders"));
       }
 
@@ -1150,7 +1152,7 @@ it.effect("resumed the other way round, the lock goes first and the other run af
       const store = yield* WorkflowStore.WorkflowStore;
       const { ask, pause, resume, leave, held } = yield* pools(["a", "b"]);
       for (const name of ["one", "two"]) {
-        yield* store.stepStarted("a", name, "queue");
+        yield* store.stepStarted("a", name, "queue", null);
         yield* ask("a", name, 2);
         yield* store.stepEnded("a", name, "completed", null);
       }
@@ -1180,7 +1182,7 @@ it.effect("resumed runs show queue positions in the order they get their places 
         ["b", "shared", 2, "shared"],
         ["a", "shared", 2, "shared"],
       ] as const) {
-        yield* store.stepStarted(runId, name, "queue");
+        yield* store.stepStarted(runId, name, "queue", null);
         assert.isTrue(yield* ask(runId, name, size, pool));
         yield* store.stepEnded(runId, name, "completed", null);
       }

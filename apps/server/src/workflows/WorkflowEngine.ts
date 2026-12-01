@@ -206,6 +206,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ? {}
       : { tags: WorkflowStore.jsonValue(row.tags_json) as ReadonlyArray<string> }),
     ...(row.subject_json === null ? {} : { subject: WorkflowStore.subjectOf(row.subject_json) }),
+    ...(row.stage === null ? {} : { stage: row.stage }),
     startedAt: row.started_at,
     updatedAt: row.updated_at,
     endedAt: row.ended_at,
@@ -773,7 +774,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return;
       }
-      yield* store.stepStarted(row.run_id, END_STEP, "step");
+      yield* store.stepStarted(row.run_id, END_STEP, "step", undefined);
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const decode = Schema.decodeEffect(payloadCodec);
       yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
@@ -1369,6 +1370,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           result: step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
           said: step.said,
           ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
+          ...(step.stage === null ? {} : { stage: step.stage }),
           startedAt: step.started_at,
           endedAt: step.ended_at,
         })),

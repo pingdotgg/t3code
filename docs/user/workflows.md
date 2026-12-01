@@ -68,6 +68,10 @@ t3 workflow store set <key> '<json>'
 - **Rich choices & links**: Pass `links: [{ label, url }]` and choice objects `{ value, description, requireReason }` to require an explanation before answering. Answers record `answeredAt` and `answeredBy`.
 - **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `t3 workflow list --subject <url>`.
 
+## Stages
+
+Wrap a part of a run in `stage("Fix 1", …)` to group its steps under that name. Every step started inside, parallel branches and `within` included, belongs to the stage, and a stage inside a stage uses the inner name. Stages do not change step names, so you can add them to a workflow without bumping its `version`; steps that already ran keep no stage.
+
 ## Concurrency limits
 
 - **Whole-workflow cap**: Set `concurrency: 4` in workflow options.

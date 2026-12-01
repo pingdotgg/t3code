@@ -16,6 +16,7 @@ import {
   journaled,
   jsonSchemaOf,
   type StepFailed,
+  stepStarted,
   text,
   waitAs,
   wakeOf,
@@ -369,7 +370,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       `agent/${name}/${round}/start`,
       AgentTurn,
       Effect.andThen(
-        run.store.stepStarted(run.runId, name, "agent"),
+        stepStarted(run, name, "agent"),
         start(`${round}`, options.brief, options.thread),
       ),
     );

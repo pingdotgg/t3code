@@ -60,7 +60,7 @@ property of `T3`: take what you use at the top of the file, as the quick start d
 (`const { workflow, step, daily } = T3;`), or write `T3.step(…)` in full. A bare `daily(…)` or
 `step(…)` without that line is a `ReferenceError`.
 
-- **Definitions & body**: `workflow`, `step`, `agent`, `ask`, `wait`, `sleep`, `title`, `stop`, `skip`, `invoke`, `within`
+- **Definitions & body**: `workflow`, `step`, `agent`, `ask`, `wait`, `sleep`, `title`, `stop`, `skip`, `invoke`, `within`, `stage`
 - **Inside `step` / `onEnd` only**: `store`, `signal`, `signalAll`, `start`, `runs`, `cancel`
 - **Trackers & hosts**: `issues`, `pullRequests` (triggers, step calls, and `pullRequests.wait` in the body)
 - **Triggers**: `every`, `daily`, `webhook`
@@ -252,6 +252,25 @@ workflow(
 (`deploy` is your own Effect helper.)
 
 A paused or cancelled run gives its place back at once, so anything of it still finishing, such as the other calls of an `Effect.all` inside the `within`, can overlap with the next holder.
+
+## Stages
+
+`stage(name, body)` groups what `body` does under a stage the run view shows, such as `stage("Fix 1", …)`, and returns what `body` returns. Every step, agent, question, wait, sleep, `invoke` and pool queue started inside it records the stage, in parallel branches (`Effect.all`) and inside `within` too. A stage inside a stage gives its steps the inner name. The run's own stage is that of the step that started last. A stage changes no names: step names are still unique across the whole run, and wrapping existing steps in `stage` needs no new `version`. The name must be non-empty text.
+
+```ts
+for (let round = 1; round <= 3; round++) {
+  yield *
+    stage(
+      `Fix ${round}`,
+      Effect.gen(function* () {
+        yield* agent(`fix-${round}`, { project: "/home/me/app", brief: `Fix round ${round}.` });
+        yield* step(`check-${round}`, { returns: Schema.Boolean }, runChecks);
+      }),
+    );
+}
+```
+
+(`runChecks` is your own Effect helper.)
 
 ## Store and signals
 
