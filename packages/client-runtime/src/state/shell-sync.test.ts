@@ -565,6 +565,79 @@ describe("environment shell synchronization", () => {
     }),
   );
 
+  it.effect("publishes only the connection stages that change the shell", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+      const client = {
+        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+      } as unknown as WsRpcProtocolClient;
+      const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: supervisorState,
+        session: yield* SubscriptionRef.make(Option.some(session(client))),
+        prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      });
+      const shellState = yield* makeEnvironmentShellState().pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(
+          Persistence.EnvironmentCacheStore,
+          Persistence.EnvironmentCacheStore.of({
+            loadShell: () => Effect.succeedNone,
+            saveShell: () => Effect.void,
+            loadThread: () => Effect.succeedNone,
+            saveThread: () => Effect.void,
+            removeThread: () => Effect.void,
+            loadServerConfig: () => Effect.succeedNone,
+            saveServerConfig: () => Effect.void,
+            loadVcsRefs: () => Effect.succeedNone,
+            saveVcsRefs: () => Effect.void,
+            removeVcsRefs: () => Effect.void,
+            clearVcsRefs: () => Effect.void,
+            clear: () => Effect.void,
+          }),
+        ),
+        Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, {
+          load: () => Effect.succeedNone,
+        }),
+      );
+      const report = (phase: Pick<SupervisorConnectionState, "phase" | "stage">) =>
+        SubscriptionRef.set(supervisorState, {
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          network: "online" as const,
+          ...phase,
+        });
+
+      yield* report({ phase: "connecting", stage: "synchronizing" });
+      yield* Queue.offer(events, { kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT });
+      yield* Queue.offer(events, { kind: "synchronized" });
+      yield* SubscriptionRef.changes(shellState).pipe(
+        Stream.filter((state) => state.status === "live"),
+        Stream.runHead,
+      );
+
+      let disconnects = 0;
+      const statuses = yield* SubscriptionRef.changes(shellState).pipe(
+        Stream.map((state) => state.status),
+        Stream.takeUntil((status) => status === "cached" && ++disconnects === 2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* report({ phase: "connected", stage: null });
+      yield* report({ phase: "backoff", stage: null });
+      yield* report({ phase: "connecting", stage: "preparing" });
+      yield* report({ phase: "connecting", stage: "opening" });
+      yield* report({ phase: "connecting", stage: "synchronizing" });
+      yield* report({ phase: "backoff", stage: null });
+
+      expect(yield* Fiber.join(statuses)).toEqual(["live", "cached", "synchronizing", "cached"]);
+    }),
+  );
+
   it.effect("re-persists same-sequence enrichment when an older in-flight save completes", () =>
     Effect.gen(function* () {
       const repositoryIdentity = {
