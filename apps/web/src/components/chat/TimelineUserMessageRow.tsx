@@ -562,13 +562,22 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
-  const annotationRecordIds = resolvedContext.records
-    .filter((record) => record.kind === "preview-annotation")
-    .map((record) => record.contextId);
-  // Only a message that carries an annotation owns its screenshots; elsewhere the name is the user's.
-  const isAnnotationScreenshot = (image: { readonly name: string }) =>
-    annotationRecordIds.length > 0 && image.name.startsWith("preview-annotation-");
-  const previewImages = userImages.filter(isAnnotationScreenshot);
+  const annotationScreenshotIds = new Set(
+    resolvedContext.records.flatMap((candidate) => {
+      const record = asKnownContextRecord(candidate);
+      const image =
+        record?.kind === "preview-annotation"
+          ? resolvePreviewAnnotationImage({
+              record,
+              recordsById: resolvedContext.recordsById,
+              userImages,
+            })
+          : null;
+      return image ? [image.id] : [];
+    }),
+  );
+  const isAnnotationScreenshot = (image: { readonly id: string }) =>
+    annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
     (occurrence) => {
@@ -751,8 +760,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             record,
             recordsById: resolvedContext.recordsById,
             userImages,
-            previewImages,
-            annotationRecordIds,
           })
         : null;
     const attachment =
