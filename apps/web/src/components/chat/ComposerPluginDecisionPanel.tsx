@@ -5,14 +5,17 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { DispatchDecisionCard, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useEffect, useEffectEvent, useState } from "react";
 
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { usePrimarySettings } from "~/hooks/useSettings";
+import type { MessageResolver } from "~/i18n/messages";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import {
+  DECISION_LABEL,
   decisionAnswerCommand,
   decisionAnswerView,
   decisionContextLabel,
@@ -36,7 +39,7 @@ const answerAttemptAtom = Atom.family((_key: string) =>
   Atom.make<DecisionAnswerAttempt | null>(null).pipe(Atom.keepAlive),
 );
 
-const UNCONFIRMED_ANSWER = "The connection dropped before the answer was confirmed.";
+const UNCONFIRMED_ANSWER = msg("The connection dropped before the answer was confirmed.");
 // Older servers can emit an identical failure after the 30-second recording window.
 const REUSED_RETRY_WAIT_MS = 31_000;
 
@@ -44,16 +47,29 @@ function courseHeadline(
   course: DecisionCourse,
   applyAfter: string | null,
   formatTime: (iso: string) => string,
+  resolve: MessageResolver,
 ): string | null {
   switch (course.type) {
     case "default":
       return course.protectedStop
-        ? `Holding off at ${formatTime(course.at)} unless you approve`
-        : `Going with ${course.optionLabel} at ${formatTime(course.at)}`;
+        ? resolve(msg("Holding off at {time} unless you approve", { time: formatTime(course.at) }))
+        : resolve(
+            msg("Going with {option} at {time}", {
+              option: course.optionLabel,
+              time: formatTime(course.at),
+            }),
+          );
     case "overdue":
       return applyAfter === null
-        ? `Default ${course.optionLabel} is overdue; nothing applied it`
-        : `Default ${course.optionLabel} was due at ${formatTime(applyAfter)}; nothing applied it`;
+        ? resolve(
+            msg("Default {option} is overdue; nothing applied it", { option: course.optionLabel }),
+          )
+        : resolve(
+            msg("Default {option} was due at {time}; nothing applied it", {
+              option: course.optionLabel,
+              time: formatTime(applyAfter),
+            }),
+          );
     case "recommended":
     case "choose":
       return null;
@@ -71,6 +87,8 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
   total: number;
   threadRef: ScopedThreadRef;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const data = decision.data;
   const [attempt, setAttempt] = useAtom(
     answerAttemptAtom(JSON.stringify([threadRef.environmentId, decision.id])),
@@ -88,7 +106,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
   const reusedRetryDeadlinePassed = useDeadlinePassed(
     attempt?.status === "sent" ? attempt.reusedRetryDeadline : null,
   );
-  const view = decisionAnswerView(decision, attempt, reusedRetryDeadlinePassed);
+  const view = decisionAnswerView(decision, attempt, reusedRetryDeadlinePassed, messages);
   const busy = view.status === "posting" || view.status === "recording";
   const selectedKey = busy
     ? view.optionKey
@@ -131,7 +149,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
       message:
         error instanceof Error && error.message.trim().length > 0
           ? error.message
-          : UNCONFIRMED_ANSWER,
+          : messages(UNCONFIRMED_ANSWER),
     });
   };
 
@@ -179,12 +197,12 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
     return () => document.removeEventListener("keydown", handler);
   }, [backgroundThread, busy, collapsed, showOptions]);
 
-  const context = decisionContextLabel(data);
-  const headline = courseHeadline(course, data.applyAfter, formatTime);
+  const context = decisionContextLabel(data, messages);
+  const headline = courseHeadline(course, data.applyAfter, formatTime, messages);
   const headerText = headline ?? (collapsed ? data.question : null);
   const terminalOnly = data.answerable === "terminal-only";
   const primaryLabel = (idle: string) =>
-    busy ? "Recording answer…" : view.status === "failed" ? "Try again" : idle;
+    busy ? gt("Recording answer…") : view.status === "failed" ? gt("Try again") : idle;
   const answerStatus = (
     <p
       role={view.status === "failed" ? "alert" : "status"}
@@ -193,7 +211,9 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
         view.status === "failed" ? "text-destructive-foreground" : "text-secondary-label",
       )}
     >
-      {view.status === "failed" ? view.message : "Your answer is posted as a message in this chat."}
+      {view.status === "failed"
+        ? view.message
+        : gt("Your answer is posted as a message in this chat.")}
     </p>
   );
   const optionDescription = (option: DispatchDecisionCard["data"]["options"][number]) => {
@@ -202,9 +222,11 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
       data.applyAfter !== null &&
       (course.type === "default" || course.type === "overdue")
     ) {
-      return `Default · ${formatTime(data.applyAfter)}`;
+      return gt("Default · {time}", { time: formatTime(data.applyAfter) });
     }
-    return option.recommended ? "Recommended" : undefined;
+    return option.recommended
+      ? gt("Recommended", { $context: "the option the agent suggests" })
+      : undefined;
   };
 
   return (
@@ -212,12 +234,14 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
       <CollapsibleTrigger
         render={<ComposerBanner.Row render={<button type="button" />} />}
         title={
-          collapsed ? "Show the decision and its options" : "Hide the decision and its options"
+          collapsed
+            ? gt("Show the decision and its options")
+            : gt("Hide the decision and its options")
         }
         className="px-4 py-1.5"
       >
         <ComposerBanner.Content>
-          <span className="flex-none text-warning-foreground">Decision</span>
+          <span className="flex-none text-warning-foreground">{messages(DECISION_LABEL)}</span>
           <span
             className={cn(
               "min-w-0 truncate text-muted-foreground",
@@ -264,14 +288,19 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
               </div>
             ) : (
               <p className="pt-1.5 text-sm text-secondary-label">
-                Recommended: <span className="text-foreground">{course.optionLabel}</span>
+                <T>
+                  Recommended:{" "}
+                  <span className="text-foreground">
+                    <Var>{course.optionLabel}</Var>
+                  </span>
+                </T>
               </p>
             )}
             {terminalOnly && selectedKey !== null ? (
               <CommandBlock command={decisionAnswerCommand(data, selectedKey)} className="my-1.5" />
             ) : terminalOnly && showOptions ? (
               <p className="py-1.5 text-xs text-secondary-label">
-                This chat cannot post the answer. Pick an option to get its terminal command.
+                <T>This chat cannot post the answer. Pick an option to get its terminal command.</T>
               </p>
             ) : (
               <div className="flex items-center gap-2 py-1.5">
@@ -286,7 +315,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
                       if (selectedKey !== null) void send(selectedKey);
                     }}
                   >
-                    {primaryLabel("Answer")}
+                    {primaryLabel(gt("Answer", { $context: "verb, sends the picked option" }))}
                   </Button>
                 ) : (
                   <>
@@ -296,7 +325,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
                       size="xs"
                       onClick={() => setShowOtherOptions(true)}
                     >
-                      Other options
+                      <T>Other options</T>
                     </Button>
                     <Button
                       type="button"
@@ -309,7 +338,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
                         else void send(recommendedKey);
                       }}
                     >
-                      {primaryLabel("Go with it")}
+                      {primaryLabel(gt("Go with it"))}
                     </Button>
                   </>
                 )}

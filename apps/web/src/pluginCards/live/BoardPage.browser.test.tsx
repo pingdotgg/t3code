@@ -15,8 +15,8 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { createContext, use } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -25,7 +25,7 @@ import { ToastProvider } from "~/components/ui/toast";
 import * as pluginCardsRpc from "~/rpc/pluginCards";
 import * as environments from "~/state/environments";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, clickWithFakeTimers, fakeTimers, render } from "../../../test/render";
 import { BoardPage } from "./BoardPage";
 import { InitiativeDetailsSection } from "./InitiativeDetailsSection";
 import { InitiativeBoard } from "./board/InitiativeBoard";
@@ -1025,7 +1025,7 @@ function anotherDecision(): InitiativeNeedsYouItem {
   });
 }
 
-type AnswerResult = Awaited<ReturnType<typeof pluginCardsRpc.answerPluginDecision.run>>;
+type AnswerResult = ReturnType<typeof pluginCardsRpc.answerPluginDecision.run>;
 
 function setup({ canAnswer = true }: { canAnswer?: boolean } = {}) {
   const stack = new DisposableStack();
@@ -1040,7 +1040,7 @@ function setup({ canAnswer = true }: { canAnswer?: boolean } = {}) {
     vi.spyOn(pluginCardsRpc.answerPluginDecision, "run").mockImplementation(() => {
       const call = Promise.withResolvers<AnswerResult>();
       calls.push(call);
-      return call.promise;
+      return Effect.flatten(Effect.promise(() => call.promise));
     }),
   );
 
@@ -1230,7 +1230,7 @@ it("sends only after the six-second window and keeps the decision hidden through
   using _timers = fakeTimers();
   const group = screen.getByRole("region", { name: "Needs you" });
 
-  await screen.getByRole("button", { name: "Skip checkout" }).click();
+  await clickWithFakeTimers(screen.getByRole("button", { name: "Skip checkout" }));
   await act(() => vi.advanceTimersByTime(5999));
   expect(env.answer).not.toHaveBeenCalled();
   await act(() => vi.advanceTimersByTime(1));
@@ -1246,7 +1246,7 @@ it("sends only after the six-second window and keeps the decision hidden through
 
   await screen.rerender(env.ui([{ ...item }]));
   await expect.element(group).not.toBeInTheDocument();
-  await act(() => env.calls[0]!.resolve(AsyncResult.success({ delivery: "started" })));
+  await act(() => env.calls[0]!.resolve(Effect.succeed({ delivery: "started" })));
   await expect.element(group).not.toBeInTheDocument();
   await screen.rerender(env.ui([]));
   await expect.element(group).not.toBeInTheDocument();
@@ -1269,19 +1269,19 @@ it("sends once when dismissed without Undo after leaving the board", async () =>
       optionKey: "keep",
     },
   });
-  await act(() => env.calls[0]!.resolve(AsyncResult.success({ delivery: "started" })));
+  await act(() => env.calls[0]!.resolve(Effect.succeed({ delivery: "started" })));
   await act(() => vi.advanceTimersByTime(6000));
   expect(env.answer).toHaveBeenCalledTimes(1);
 });
 
 it.each([
   {
-    result: AsyncResult.fail(new PluginCardError({ reason: "dp-failed" })),
+    result: Effect.fail(new PluginCardError({ reason: "dp-failed" })),
     description: "Couldn't record your answer.",
     latest: "still open",
   },
   {
-    result: AsyncResult.failure(Cause.interrupt()),
+    result: Effect.interrupt,
     description: "Check the decision in its chat.",
     latest: "answered",
   },
@@ -1334,10 +1334,10 @@ it("settles two answers independently when their results arrive in reverse order
     },
   });
 
-  await act(() => env.calls[1]!.resolve(AsyncResult.success({ delivery: "started" })));
+  await act(() => env.calls[1]!.resolve(Effect.succeed({ delivery: "started" })));
   await expect.element(group).not.toBeInTheDocument();
   await act(() =>
-    env.calls[0]!.resolve(AsyncResult.fail(new PluginCardError({ reason: "decision-closed" }))),
+    env.calls[0]!.resolve(Effect.fail(new PluginCardError({ reason: "decision-closed" }))),
   );
   await expect.element(group.getByText("Continue checkout?")).toBeVisible();
   await expect.element(group.getByText("Continue receipts?")).not.toBeInTheDocument();

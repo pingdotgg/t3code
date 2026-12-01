@@ -32,7 +32,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render, type Screen } from "../../../../test/render";
+import { act, clickWithFakeTimers, fakeTimers, render, type Screen } from "../../../../test/render";
 
 type Result<A> = AsyncResult.AsyncResult<A, unknown>;
 
@@ -544,7 +544,7 @@ it("offers Try again at the 30-second deadline and gives the retry a fresh deadl
   const busyView = screen.getByText("Slack is busy. Try again in a moment.");
   const retry = screen.getByRole("button", { name: "Try again" });
 
-  await userEvent.click(tab(screen, "DMs"));
+  await clickWithFakeTimers(tab(screen, "DMs"));
   expect(skeletons(screen)).toBe(12);
   await act(() => vi.advanceTimersByTime(29_999));
   expect(skeletons(screen)).toBe(12);
@@ -560,7 +560,7 @@ it("offers Try again at the 30-second deadline and gives the retry a fresh deadl
   await expect.element(busyView).toBeVisible();
   await expect.element(retry).toBeEnabled();
   expect(state.listReads).toEqual(["dms"]);
-  await userEvent.click(retry);
+  await clickWithFakeTimers(retry);
   expect(state.listReads).toEqual(["dms", "dms"]);
   expect(skeletons(screen)).toBe(12);
   await expect.element(retry).not.toBeInTheDocument();
@@ -584,9 +584,9 @@ it("gives another pending tab its own deadline and surfaces a Slack error after 
   using _timers = fakeTimers();
   const busyView = screen.getByText("Slack is busy. Try again in a moment.");
 
-  await userEvent.click(tab(screen, "DMs"));
+  await clickWithFakeTimers(tab(screen, "DMs"));
   await act(() => vi.advanceTimersByTime(29_999));
-  await userEvent.click(tab(screen, "Threads"));
+  await clickWithFakeTimers(tab(screen, "Threads"));
   await act(() => vi.advanceTimersByTime(29_999));
   expect(skeletons(screen)).toBe(12);
   await expect.element(busyView).not.toBeInTheDocument();
@@ -599,7 +599,7 @@ it("gives another pending tab its own deadline and surfaces a Slack error after 
   const retry = screen.getByRole("button", { name: "Try again" });
   await expect.element(retry).toBeEnabled();
   state.lists.threads = AsyncResult.waiting(busy(12));
-  await userEvent.click(retry);
+  await clickWithFakeTimers(retry);
   expect(state.listReads).toEqual(["dms", "threads", "threads", "threads"]);
   await expect.element(retry).toBeDisabled();
   await act(() => vi.advanceTimersByTime(29_999));

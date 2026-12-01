@@ -4,9 +4,14 @@ import {
   type DispatchDecisionCardData,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
   decisionAnswerView,
+  decisionContextLabel,
   decisionCourse,
+  decisionLine,
+  decisionOutcome,
   type DecisionAnswerAttempt,
 } from "./decisionPanel.logic";
 
@@ -207,5 +212,72 @@ describe("decisionCourse", () => {
     ],
   ] as const)("reads %s", (_label, data, nowMinute, course) => {
     expect(decisionCourse(data, nowMinute)).toEqual(course);
+  });
+});
+
+// The panel's and card's copy passes through the resolver; option labels and dp's chooser names do not.
+describe("decision copy", () => {
+  const marked = ((message, variables) => `⟦${m(message, variables)}⟧`) as MessageResolver;
+
+  it("takes the answer failures it words itself from the resolver", () => {
+    const unknownFailure: DispatchDecisionCard = {
+      ...card,
+      data: {
+        ...card.data,
+        answer: { status: "failed", optionKey: "keep", reason: null, detail: null },
+      },
+    };
+    expect(decisionAnswerView(unknownFailure, null, false, marked)).toEqual({
+      status: "failed",
+      optionKey: "keep",
+      message: "⟦Couldn't record your answer.⟧",
+    });
+    expect(
+      decisionAnswerView(card, { status: "reported", optionKey: "keep" }, false, marked),
+    ).toEqual({
+      status: "failed",
+      optionKey: "keep",
+      message: "⟦The server is no longer recording this answer.⟧",
+    });
+  });
+
+  it("takes the context and outcome wording from the resolver", () => {
+    expect(decisionContextLabel(card.data, marked)).toBe("⟦wave 3⟧");
+    expect(decisionContextLabel({ ...card.data, initiative: "nov18" }, marked)).toBe(
+      "⟦nov18 · wave 3⟧",
+    );
+    const resolved = { ...card.data, resolvedAt: at };
+    expect(
+      decisionOutcome(
+        { ...resolved, state: "answered", choice: "keep", chosenBy: "agent" },
+        marked,
+      ),
+    ).toEqual({ headline: "Keep it open", who: "⟦Agent⟧", at });
+    expect(decisionOutcome({ ...resolved, state: "answered" }, marked)?.headline).toBe(
+      "⟦Answered⟧",
+    );
+    expect(decisionOutcome({ ...resolved, state: "defaulted", choice: "keep" }, marked)).toEqual({
+      headline: "⟦Defaulted to Keep it open⟧",
+      who: "⟦Default⟧",
+      at,
+    });
+    expect(decisionOutcome({ ...resolved, state: "defaulted" }, marked)?.headline).toBe(
+      "⟦Defaulted⟧",
+    );
+    expect(
+      decisionOutcome({ ...resolved, state: "superseded", chosenBy: "planner" }, marked),
+    ).toEqual({ headline: "⟦Superseded by planner⟧", who: null, at });
+  });
+
+  it("words a protected default without a deadline as one sentence", () => {
+    const protectedStop = {
+      ...card.data,
+      needsPerson: false,
+      protection: "outward" as const,
+      defaultKey: "keep",
+    };
+    expect(decisionLine(protectedStop, (iso) => iso, marked)).toBe(
+      "⟦Decision⟧ · ⟦wave 3⟧ · ⟦Holding off unless you approve⟧",
+    );
   });
 });

@@ -1,3 +1,4 @@
+import { T, useGT, useMessages, Var } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -9,9 +10,10 @@ import { PluginCardShell } from "../core/PluginCardShell";
 import type { PluginCardRendererProps } from "../core/types";
 import { isOpenablePage, noteMeta, pageLabel, pageUrl } from "./iter8GittyCards.logic";
 import { PluginCardActionButton } from "./shared/PluginCardActionButton";
-import { countLabel } from "./shared/cardFormat.logic";
 
 export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"iter8.round">) {
+  const gt = useGT();
+  const messages = useMessages();
   const data = card.data;
   const openLink = useOpenLink(threadRef);
 
@@ -19,7 +21,7 @@ export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"ite
     openLink(pageUrl(data.page, data.pagePath)).catch((error: unknown) => {
       toastManager.add({
         type: "error",
-        title: "Could not open the page",
+        title: gt("Could not open the page"),
         description: error instanceof Error ? error.message : undefined,
       });
     });
@@ -28,18 +30,22 @@ export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"ite
   return (
     <div className="@container/iter8-round">
       <PluginCardShell
-        label="Review round"
+        label={gt("Review round")}
         title={
           <span className="inline-flex min-w-0 items-center gap-x-3">
-            <span className="shrink-0">Round {data.round}</span>
+            <span className="shrink-0">{gt("Round {round}", { round: data.round })}</span>
             <span className="shrink-0 font-normal text-muted-foreground">
               {data.notes.length === 0
-                ? "No notes yet"
-                : countLabel(data.notes.length, "note", "notes")}
+                ? gt("No notes yet")
+                : gt("{count, plural, one {{count} note} other {{count} notes}}", {
+                    count: data.notes.length,
+                  })}
             </span>
             {isOpenablePage(data.page) ? (
               <span className="min-w-0 truncate font-normal text-muted-foreground">
-                on {pageLabel(data.page, data.pagePath)}
+                <T>
+                  on <Var>{pageLabel(data.page, data.pagePath)}</Var>
+                </T>
               </span>
             ) : null}
           </span>
@@ -53,15 +59,17 @@ export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"ite
                     type="button"
                     size="xs"
                     variant="ghost-muted"
-                    aria-label="Open page beside chat"
+                    aria-label={gt("Open page beside chat")}
                     onClick={openPage}
                   />
                 }
               >
                 <PanelRightIcon className="size-3" />
-                <span className="hidden @[28rem]/iter8-round:inline">Open page beside chat</span>
+                <span className="hidden @[28rem]/iter8-round:inline">
+                  {gt("Open page beside chat")}
+                </span>
               </TooltipTrigger>
-              <TooltipPopup side="top">Open page beside chat</TooltipPopup>
+              <TooltipPopup side="top">{gt("Open page beside chat")}</TooltipPopup>
             </Tooltip>
           ) : null
         }
@@ -81,7 +89,9 @@ export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"ite
                     {note.text}
                   </p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                    <span className="text-secondary-label">{noteMeta(note).join(" · ")}</span>
+                    <span className="text-secondary-label">
+                      {noteMeta(note, messages).join(" · ")}
+                    </span>
                     {open ? (
                       <>
                         <PluginCardActionButton
@@ -96,7 +106,9 @@ export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"ite
                         />
                       </>
                     ) : (
-                      <span className="text-muted-foreground">Resolved</span>
+                      <span className="text-muted-foreground">
+                        {gt("Resolved", { $context: "a review note's state" })}
+                      </span>
                     )}
                   </div>
                 </li>

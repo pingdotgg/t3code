@@ -1,4 +1,5 @@
 // @effect-diagnostics globalDate:off -- Codex names session directories by the host's local date.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -52,7 +53,7 @@ const LATER = "2026-11-20T10:00:09.000Z";
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestration = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "codex-session-sync" },
     ProviderAdapterRegistry.layerFromAdapters([]),

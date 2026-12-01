@@ -1,6 +1,7 @@
 import type { PluginCheckState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
   attemptLabel,
   checkTone,
@@ -247,5 +248,25 @@ describe("runStepTrailing", () => {
 describe("toneClassName", () => {
   it("shows success in the same green as the livecheck verdict", () => {
     expect(toneClassName("success")).toBe("text-success-foreground");
+  });
+});
+
+// The cards' own words pass through the resolver; phase names and server statuses do not.
+describe("dispatch card copy", () => {
+  const marked = ((message, variables) => `⟦${m(message, variables)}⟧`) as MessageResolver;
+
+  it("takes status, summary and step wording from the resolver", () => {
+    expect(checkTone("skipped", marked).label).toBe("⟦Skipped⟧");
+    expect(phaseStatus("done", marked).label).toBe("⟦Done⟧");
+    expect(phaseStatus("pending", marked).label).toBe("⟦Pending⟧");
+    expect(phaseStatus("blocked-on-review", marked).label).toBe("blocked-on-review");
+    expect(outcomeLabel("aborted", marked)).toBe("⟦Aborted⟧");
+    expect(planSummary({ phases: [] }, marked)).toBe("⟦No phases yet⟧");
+    expect(runStepTrailing({ state: "stale", attempt: 2 }, marked)).toBe(
+      "⟦no heartbeat⟧ · ⟦attempt 2⟧",
+    );
+    expect(runSummary({ phases: [], phasesTotal: 1, costUsd: 0.5 }, marked)).toBe(
+      "⟦0 of 1 phase⟧ · $0.50",
+    );
   });
 });

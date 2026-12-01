@@ -108,6 +108,7 @@ export function SlackPage() {
     >
       <WorkspaceBreadcrumb ariaLabel={gt("Slack breadcrumb")}>
         <WorkspaceBreadcrumbItem current>
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
           <h1 className="truncate">Slack</h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>

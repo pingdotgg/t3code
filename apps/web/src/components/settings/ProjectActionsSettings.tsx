@@ -1,3 +1,5 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { m } from "~/i18n/messages";
 import {
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
@@ -9,8 +11,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { useGT } from "gt-react";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { useEnvironments } from "../../state/environments";
@@ -39,10 +41,11 @@ import { SettingsRow, SettingsSection, SettingResetButton } from "./settingsLayo
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettingsWriteAllowed, useUpdateScopedSettings } from "./useScopedSettings";
 
-export function ProjectActionsSettings({ suggestionsOnly = false }: { suggestionsOnly?: boolean }) {
+export function ProjectActionsSettings() {
+  const gt = useGT();
   return (
-    <SettingsSection id="project-actions" title="Actions">
-      {!suggestionsOnly && <ProjectActionsEditor />}
+    <SettingsSection id="project-actions" title={gt("Actions")}>
+      <ProjectActionsEditor />
       <SuggestProjectActionsSetting />
     </SettingsSection>
   );
@@ -71,7 +74,7 @@ function SuggestProjectActionsSetting() {
       resetAction={
         differsFromDefault ? (
           <SettingResetButton
-            label={title}
+            ariaLabel={gt("Reset Suggest actions to default")}
             onClick={() => updateSettings({ suggestProjectActions: defaultValue })}
           />
         ) : null
@@ -90,6 +93,7 @@ function SuggestProjectActionsSetting() {
 }
 
 function ProjectActionsEditor() {
+  const gt = useGT();
   const { scope, targets, target } = useSettingsScope();
   const { environments } = useEnvironments();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -152,13 +156,20 @@ function ProjectActionsEditor() {
       previewUrl: fileScript.previewUrl ?? null,
       autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
     };
-    const result = await submit(null, payload);
+    let createdScriptId: string | undefined;
+    const result = await submit(null, payload, (id) => {
+      createdScriptId = id;
+    });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       setRequest({
         scriptId: null,
         initial: payload,
-        error: error instanceof Error ? error.message : "Failed to import action.",
+        ...(createdScriptId ? { createdScriptId } : {}),
+        error:
+          error instanceof Error
+            ? (thrownErrorMessage(error, m) ?? error.message)
+            : gt("Failed to import action."),
       });
     }
   };
@@ -169,8 +180,10 @@ function ProjectActionsEditor() {
         serverScoped
         settingKeys={["defaultProjectScripts"]}
         mixed={mixed}
-        title="Actions"
-        description="Commands that run in this project's checkout or its worktree, with optional shortcuts."
+        title={gt("Actions")}
+        description={gt(
+          "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
+        )}
         onResetOverride={() => void persist(() => null)}
         control={
           <div className="flex flex-wrap items-center gap-1.5">
@@ -187,14 +200,16 @@ function ProjectActionsEditor() {
                     />
                   }
                 >
-                  Import scripts
+                  <T>Import scripts</T>
                   <ChevronDownIcon className="size-3.5" />
                 </MenuTrigger>
                 <MenuPopup align="end">
                   <MenuGroup>
-                    <MenuGroupLabel>Import from t3.json</MenuGroupLabel>
+                    <MenuGroupLabel>
+                      <T>Import from t3.json</T>
+                    </MenuGroupLabel>
                     <p className="px-2 pb-2 text-pretty text-sm text-muted-foreground">
-                      Add actions declared by this checkout without editing them first.
+                      <T>Add actions declared by this checkout without editing them first.</T>
                     </p>
                   </MenuGroup>
                   <MenuSeparator />
@@ -222,15 +237,17 @@ function ProjectActionsEditor() {
               onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
             >
               <PlusIcon className="size-3.5" />
-              Add action
+              <T>Add action</T>
             </Button>
           </div>
         }
       />
       {mixed ? (
         <SettingsRow
-          title="Different actions across checkouts"
-          description="Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout."
+          title={gt("Different actions across checkouts")}
+          description={gt(
+            "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
+          )}
         />
       ) : (
         <ProjectActionsList
@@ -242,8 +259,10 @@ function ProjectActionsEditor() {
       )}
       {t3File.status === "invalid" ? (
         <SettingsRow
-          title="t3.json is invalid"
-          description="A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values."
+          title={gt("t3.json is invalid")}
+          description={gt(
+            "A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
+          )}
           className="text-warning"
         />
       ) : null}

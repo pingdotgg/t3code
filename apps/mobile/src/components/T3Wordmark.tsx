@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import type { ColorValue } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
@@ -9,9 +10,10 @@ export function T3Wordmark(props: {
   readonly color?: ColorValue;
   readonly colorClassName?: string;
 }) {
+  const gt = useGT();
   return (
     <Svg
-      accessibilityLabel="Ru"
+      accessibilityLabel={gt("Ru")}
       height={props.height}
       width={props.height}
       viewBox="-57 3 760 760"

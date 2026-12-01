@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStatus } from "@t3tools/client-runtime/runs/presentation";
 import type { EnvironmentId, PluginRun, PluginRunRole, ThreadId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { cliSessionRefusal } from "~/components/cliSession.logic";
@@ -113,7 +113,11 @@ export function useRunActions(input: {
       environment === null
         ? { command: attachCommand, runsOnThisMachine: false }
         : commandForEnvironment(attachCommand, environment.entry);
-    const copied = await writeTextToClipboard(command, "command").then(
+    const copied = await writeTextToClipboard(command, {
+      target: "command",
+      unavailableMessage: msg("Clipboard API is unavailable while copying command."),
+      failureMessage: msg("Failed to copy command to the clipboard."),
+    }).then(
       () => true,
       () => false,
     );
@@ -172,7 +176,11 @@ export function useRunActions(input: {
       environment === null
         ? { command: closeCommand, runsOnThisMachine: false }
         : commandForEnvironment(closeCommand, environment.entry);
-    const copied = await writeTextToClipboard(command, "command").then(
+    const copied = await writeTextToClipboard(command, {
+      target: "command",
+      unavailableMessage: msg("Clipboard API is unavailable while copying command."),
+      failureMessage: msg("Failed to copy command to the clipboard."),
+    }).then(
       () => true,
       () => false,
     );

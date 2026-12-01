@@ -1,4 +1,7 @@
 import type { LivecheckResultCardData } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 
 type Verdict = LivecheckResultCardData["verdict"];
 
@@ -8,16 +11,35 @@ export interface VerdictPresentation {
   readonly tone: "success" | "destructive" | "warning";
 }
 
-export function verdictPresentation(verdict: Verdict): VerdictPresentation {
+export function verdictPresentation(
+  verdict: Verdict,
+  resolve: MessageResolver = m,
+): VerdictPresentation {
   switch (verdict) {
     case "pass":
-      return { label: "Passed", icon: "check", tone: "success" };
+      return {
+        label: resolve(msg("Passed", { $context: "status of a check, phase or run" })),
+        icon: "check",
+        tone: "success",
+      };
     case "fail":
-      return { label: "Failed", icon: "x", tone: "destructive" };
+      return {
+        label: resolve(msg("Failed", { $context: "status of a check, phase or run" })),
+        icon: "x",
+        tone: "destructive",
+      };
     case "blocked":
-      return { label: "Blocked", icon: "alert", tone: "warning" };
+      return {
+        label: resolve(msg("Blocked", { $context: "status of a check, phase or run" })),
+        icon: "alert",
+        tone: "warning",
+      };
     case "error":
-      return { label: "Error", icon: "alert", tone: "warning" };
+      return {
+        label: resolve(msg("Error", { $context: "status of a check, phase or run" })),
+        icon: "alert",
+        tone: "warning",
+      };
   }
 }
 
@@ -45,18 +67,26 @@ export function expandableImages(
   });
 }
 
-export function resultSummary(data: Pick<LivecheckResultCardData, "verdict" | "summary">): string {
+export function resultSummary(
+  data: Pick<LivecheckResultCardData, "verdict" | "summary">,
+  resolve: MessageResolver = m,
+): string {
   if (data.summary !== "") return data.summary;
-  return data.verdict === "error" ? "The run ended without a result" : "";
+  return data.verdict === "error" ? resolve(msg("The run ended without a result")) : "";
 }
 
 /** The "of N" only appears once the total is known to be ahead of the current step. */
-export function progressMeta(data: {
-  readonly currentStep: number | null;
-  readonly totalSteps: number;
-}): string | null {
+export function progressMeta(
+  data: {
+    readonly currentStep: number | null;
+    readonly totalSteps: number;
+  },
+  resolve: MessageResolver = m,
+): string | null {
   if (data.currentStep === null) return null;
   return data.totalSteps > data.currentStep
-    ? `step ${data.currentStep} of ${data.totalSteps}`
-    : `step ${data.currentStep}`;
+    ? resolve(
+        msg("step {current} of {total}", { current: data.currentStep, total: data.totalSteps }),
+      )
+    : resolve(msg("step {current}", { current: data.currentStep }));
 }

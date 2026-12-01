@@ -4,7 +4,9 @@ import {
   type PluginCard,
   type PluginCheckState,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
 
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
   hasPlanFooter,
   isDraftPlan,
@@ -18,7 +20,6 @@ import {
 } from "../cards/dispatchCards.logic";
 import { pipelineLabel, pushSummary } from "../cards/iter8GittyCards.logic";
 import { progressMeta, verdictPresentation } from "../cards/livecheckCards.logic";
-import { countLabel } from "../cards/shared/cardFormat.logic";
 import { decisionLine } from "../decision/decisionPanel.logic";
 
 export type CardPresence = "needs-you" | "failed" | "background";
@@ -89,30 +90,54 @@ interface CardSummary {
 
 function verifyOutcome(
   checks: ReadonlyArray<{ readonly state: PluginCheckState }>,
+  resolve: MessageResolver,
 ): CardOutcome | null {
   if (checks.length === 0) return null;
   const states = new Set(checks.map((check) => check.state));
-  if (states.has("fail")) return { label: "Failed", tone: "destructive" };
-  if (states.has("running") || states.has("pending")) return { label: "Running", tone: "muted" };
-  if (states.has("stale")) return { label: "Stale", tone: "warning" };
-  return { label: "Passed", tone: "success" };
+  if (states.has("fail"))
+    return {
+      label: resolve(msg("Failed", { $context: "status of a check, phase or run" })),
+      tone: "destructive",
+    };
+  if (states.has("running") || states.has("pending")) {
+    return {
+      label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
+      tone: "muted",
+    };
+  }
+  if (states.has("stale"))
+    return {
+      label: resolve(msg("Stale", { $context: "status of a check, phase or run" })),
+      tone: "warning",
+    };
+  return {
+    label: resolve(msg("Passed", { $context: "status of a check, phase or run" })),
+    tone: "success",
+  };
 }
 
 /** `formatTime` renders a clock time such as "11:52" for decision deadlines. */
-export function cardSummary(card: PluginCard, formatTime: (iso: string) => string): CardSummary {
+export function cardSummary(
+  card: PluginCard,
+  formatTime: (iso: string) => string,
+  resolve: MessageResolver = m,
+): CardSummary {
   switch (card.kind) {
     case "dispatch.decision":
       return {
-        label: decisionLine(card.data, formatTime),
+        label: decisionLine(card.data, formatTime, resolve),
         outcome:
           card.data.state === "open" && decisionWaitsOnPerson(card.data)
-            ? { label: "Waiting", tone: "warning" }
+            ? {
+                label: resolve(msg("Waiting", { $context: "status of a check, phase or run" })),
+                tone: "warning",
+              }
             : null,
       };
     case "dispatch.plan": {
-      const status = phaseStatus(card.data.status);
+      const status = phaseStatus(card.data.status, resolve);
       return {
-        label: `Plan · ${card.data.task} · ${planSummary(card.data)}`,
+        label: `${resolve(msg("Plan", { $context: "noun, an agent's work plan" }))} · ${card.data.task} · ${planSummary(card.data, resolve)}`,
         outcome: isDraftPlan(card.data)
           ? null
           : { label: tierLabel(status.label), tone: status.tone },
@@ -120,46 +145,73 @@ export function cardSummary(card: PluginCard, formatTime: (iso: string) => strin
     }
     case "dispatch.runProgress":
       return {
-        label: `Run · ${card.data.part} · wave ${card.data.wave} · ${runSummary(card.data)}`,
-        outcome: { label: outcomeLabel(card.data.outcome), tone: outcomeTone(card.data.outcome) },
+        label: [
+          resolve(msg("Run", { $context: "noun, one agent run of a plan part" })),
+          card.data.part,
+          resolve(msg("wave {wave}", { wave: card.data.wave })),
+          runSummary(card.data, resolve),
+        ].join(" · "),
+        outcome: {
+          label: outcomeLabel(card.data.outcome, resolve),
+          tone: outcomeTone(card.data.outcome),
+        },
       };
     case "dispatch.verify":
       return {
-        label: `Verify · ${card.data.task} · ${countLabel(card.data.checks.length, "check", "checks")}`,
-        outcome: verifyOutcome(card.data.checks),
+        label: [
+          resolve(msg("Verify", { $context: "noun, a verification run" })),
+          card.data.task,
+          resolve(
+            msg("{count, plural, one {{count} check} other {{count} checks}}", {
+              count: card.data.checks.length,
+            }),
+          ),
+        ].join(" · "),
+        outcome: verifyOutcome(card.data.checks, resolve),
       };
     case "livecheck.result": {
-      const verdict = verdictPresentation(card.data.verdict);
+      const verdict = verdictPresentation(card.data.verdict, resolve);
       return {
-        label: `Live check · ${card.data.target}`,
+        label: `${resolve(msg("Live check"))} · ${card.data.target}`,
         outcome: { label: verdict.label, tone: verdict.tone },
       };
     }
     case "livecheck.progress": {
-      const meta = progressMeta(card.data);
+      const meta = progressMeta(card.data, resolve);
+      const checking = resolve(msg("Checking {target}", { target: card.data.target }));
       return {
-        label: `Checking ${card.data.target}${meta === null ? "" : ` · ${meta}`}`,
-        outcome: { label: "Running", tone: "muted" },
+        label: meta === null ? checking : `${checking} · ${meta}`,
+        outcome: {
+          label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
+          tone: "muted",
+        },
       };
     }
     case "iter8.round":
       return {
-        label: `Round ${card.data.round} · ${
+        label: `${resolve(msg("Round {round}", { round: card.data.round }))} · ${
           card.data.notes.length === 0
-            ? "No notes yet"
-            : countLabel(card.data.notes.length, "note", "notes")
+            ? resolve(msg("No notes yet"))
+            : resolve(
+                msg("{count, plural, one {{count} note} other {{count} notes}}", {
+                  count: card.data.notes.length,
+                }),
+              )
         }`,
         outcome: null,
       };
     case "gitty.push": {
-      const summary = pushSummary(card.data);
+      const summary = pushSummary(card.data, resolve);
       const pipeline = card.data.mergeRequest?.pipeline ?? "none";
       const failedBatch = card.data.batches.some((batch) => batch.state === "failed");
-      const pipelineText = pipelineLabel(pipeline);
+      const pipelineText = pipelineLabel(pipeline, resolve);
       return {
         label: `${summary.verb} ${card.data.branch} · ${summary.label}`,
         outcome: failedBatch
-          ? { label: "Failed", tone: "destructive" }
+          ? {
+              label: resolve(msg("Failed", { $context: "status of a check, phase or run" })),
+              tone: "destructive",
+            }
           : pipelineText === null
             ? null
             : {
@@ -174,6 +226,6 @@ export function cardSummary(card: PluginCard, formatTime: (iso: string) => strin
       };
     }
     case "gitty.conflict":
-      return { label: `Merge conflict · ${card.data.file}`, outcome: null };
+      return { label: `${resolve(msg("Merge conflict"))} · ${card.data.file}`, outcome: null };
   }
 }

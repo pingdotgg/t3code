@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { m, type MessageResolver } from "~/i18n/messages";
 import { cardPresence, cardSummary } from "./cardPresence.logic";
 
 const at = "2026-11-21T09:00:00Z";
@@ -279,5 +280,94 @@ describe("cardSummary", () => {
     ],
   ] as const)("labels %s", (_label, card, label, outcome) => {
     expect(cardSummary(card, (iso) => iso.slice(11, 16))).toEqual({ label, outcome });
+  });
+
+  // The UI's copy passes through the resolver; card data (tasks, targets, branches, options) does not.
+  const marked = ((message, variables) => `⟦${m(message, variables)}⟧`) as MessageResolver;
+  const markedWaiting = { label: "⟦Waiting⟧", tone: "warning" } as const;
+  it.each([
+    [
+      "an open ordinary decision",
+      decision({}),
+      "⟦Decision⟧ · ⟦nov18 · wave 2⟧ · ⟦Continue at 09:05⟧",
+      null,
+    ],
+    [
+      "an open needs-person decision",
+      decision({ needsPerson: true, defaultKey: null }),
+      "⟦Decision⟧ · ⟦nov18 · wave 2⟧",
+      markedWaiting,
+    ],
+    [
+      "an open protected decision",
+      decision({ protection: "outward", defaultKey: "stop" }),
+      "⟦Decision⟧ · ⟦nov18 · wave 2⟧ · ⟦Holding off at 09:05 unless you approve⟧",
+      markedWaiting,
+    ],
+    [
+      "an answered decision",
+      decision({ state: "answered", choice: "go", chosenBy: "person" }),
+      "⟦Decision⟧ · ⟦nov18 · wave 2⟧ · Continue · ⟦You⟧",
+      null,
+    ],
+    [
+      "a defaulted decision",
+      decision({ state: "defaulted", choice: "stop" }),
+      "⟦Decision⟧ · ⟦nov18 · wave 2⟧ · Stop · ⟦Default⟧",
+      null,
+    ],
+    [
+      "a superseded decision",
+      decision({ state: "superseded" }),
+      "⟦Decision⟧ · ⟦nov18 · wave 2⟧ · ⟦Superseded⟧",
+      null,
+    ],
+    ["a draft plan", plan([]), "⟦Plan⟧ · sidebar · ⟦No phases yet⟧", null],
+    [
+      "a failed run",
+      run("r1", { outcome: "failed", phasesTotal: 3 }),
+      "⟦Run⟧ · api · ⟦wave 2⟧ · ⟦0 of 3 phases⟧",
+      { label: "⟦Failed⟧", tone: "destructive" },
+    ],
+    [
+      "a verify with a failed check",
+      verify(["pass", "fail"]),
+      "⟦Verify⟧ · api · ⟦2 checks⟧",
+      { label: "⟦Failed⟧", tone: "destructive" },
+    ],
+    [
+      "a verify with one passed check",
+      verify(["pass"]),
+      "⟦Verify⟧ · api · ⟦1 check⟧",
+      { label: "⟦Passed⟧", tone: "success" },
+    ],
+    [
+      "a blocked live check",
+      livecheck("blocked"),
+      "⟦Live check⟧ · login",
+      { label: "⟦Blocked⟧", tone: "warning" },
+    ],
+    [
+      "a live check in progress",
+      livecheckProgress,
+      "⟦Checking login⟧ · ⟦step 1 of 3⟧",
+      { label: "⟦Running⟧", tone: "muted" },
+    ],
+    ["a round without notes", round, "⟦Round 1⟧ · ⟦No notes yet⟧", null],
+    [
+      "a pushed branch with a passed pipeline",
+      push("done", "passed"),
+      "⟦Pushed⟧ feature · ⟦1 of 1 batch⟧",
+      { label: "⟦Pipeline passed⟧", tone: "success" },
+    ],
+    [
+      "a push with a failed batch",
+      push("failed", "none"),
+      "⟦Pushed⟧ feature · ⟦0 of 1 batch⟧",
+      { label: "⟦Failed⟧", tone: "destructive" },
+    ],
+    ["a merge conflict", conflict(1), "⟦Merge conflict⟧ · src/a.ts", null],
+  ] as const)("takes the copy of %s from the resolver", (_label, card, label, outcome) => {
+    expect(cardSummary(card, (iso) => iso.slice(11, 16), marked)).toEqual({ label, outcome });
   });
 });

@@ -1,3 +1,5 @@
+import { msg, useGT, useMessages } from "gt-react";
+import { m } from "~/i18n/messages";
 import type {
   EnvironmentId,
   ProviderInstanceId,
@@ -5,13 +7,9 @@ import type {
   ServerProvider,
   UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
-import {
-  collectProviderUsageLimits,
-  formatDuration,
-  hasProviderUsageLimits,
-} from "@t3tools/shared/usageLimits";
+import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -97,6 +95,7 @@ export function useUsageLimitsPanel(input: {
   readonly threadKey: string;
   readonly panelKey: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
   readonly providerDriver: ServerProvider["driver"] | null;
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
@@ -107,11 +106,13 @@ export function useUsageLimitsPanel(input: {
     threadKey,
     panelKey,
     providerInstanceId,
+    model,
     providerDriver,
     providers,
     sources,
   } = input;
   const gt = useGT();
+  const messages = useMessages();
   const environmentConnected =
     useEnvironment(threadRef.environmentId)?.connection.phase === "connected";
   const now = Date.parse(`${useNowMinute()}:00Z`);
@@ -130,29 +131,36 @@ export function useUsageLimitsPanel(input: {
   }
   const report =
     panel !== null && panelKey !== null && panel.key === panelKey && providerInstanceId !== null
-      ? collectProviderUsageLimits(providerInstanceId, providers, sources, panel.now)
+      ? collectProviderUsageLimits(providerInstanceId, providers, sources, panel.now, model)
       : null;
   const explicitBanner =
     report !== null && panel !== null
       ? // A fresh id per opening: the stack keeps the last dismissed id as "exiting".
-        usageLimitsBannerItem(`usage-limits:${panel.key}:${panel.now}`, report, environmentId, () =>
-          setPanel(null),
+        usageLimitsBannerItem(
+          `usage-limits:${panel.key}:${panel.now}`,
+          report,
+          environmentId,
+          () => setPanel(null),
+          messages,
         )
       : null;
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const explicitPanelVisible = explicitBanner !== null;
-  let model: ReturnType<typeof usageMeterModel> | null = null;
+  let meterModel: ReturnType<typeof usageMeterModel> | null = null;
   if (!explicitPanelVisible && provider !== undefined) {
-    const usage = collectProviderUsageLimits(provider.instanceId, providers, sources, now);
+    const usage = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
     const account = usage?.accounts.find((entry) => entry.instanceId === provider.instanceId);
-    model = usageMeterModel({
-      limits: account?.limits ?? provider.usageLimits,
-      environmentConnected,
-      now,
-    });
+    meterModel = usageMeterModel(
+      {
+        limits: account?.limits ?? provider.usageLimits,
+        environmentConnected,
+        now,
+      },
+      messages,
+    );
   }
   const nearLimit = composerUsageFallback({
-    model,
+    model: meterModel,
     providerInstanceId,
     meterOnScreen: false,
     dismissed: liveUsageMeterDismissals(storedDismissals, now),
@@ -182,7 +190,9 @@ export function useUsageLimitsPanel(input: {
       description:
         nearLimit.resetsAt === null
           ? gt("Reset time unavailable")
-          : gt("Resets in {duration}", { duration: formatDuration(nearLimit.resetsAt - now) }),
+          : gt("Resets in {duration}", {
+              duration: formatDuration(nearLimit.resetsAt - now, messages),
+            }),
       dismissLabel,
       onDismiss: () =>
         setDismissals((current) => [
@@ -198,14 +208,17 @@ export function useUsageLimitsPanel(input: {
     const now = Date.now();
     const nextReport =
       providerInstanceId !== null && panelKey !== null
-        ? collectProviderUsageLimits(providerInstanceId, providers, sources, now)
+        ? collectProviderUsageLimits(providerInstanceId, providers, sources, now, model)
         : null;
     if (nextReport && panelKey !== null) {
       setPanel({ key: panelKey, threadKey, now });
       return true;
     }
     setPanel(null);
-    toastManager.add({ type: "info", title: "Usage limits are unavailable for this provider" });
+    toastManager.add({
+      type: "info",
+      title: m(msg("Usage limits are unavailable for this provider")),
+    });
     return false;
   });
   // Async responses may clear only their originating thread's panel.

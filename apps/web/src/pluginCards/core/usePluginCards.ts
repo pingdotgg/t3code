@@ -14,9 +14,11 @@ import type {
 import type * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-react";
 import { useContext, useEffect, useState } from "react";
 
 import { toastManager } from "~/components/ui/toast";
+import { m } from "~/i18n/messages";
 import { newMessageId } from "~/lib/utils";
 import {
   pluginLiveStateAtomFamily,
@@ -76,7 +78,7 @@ export function useRunPluginCardAction(threadRef: ScopedThreadRef) {
     if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: "Could not run the action",
+        title: m(msg("Could not run the action")),
         description: failureMessage(result),
       });
     }
@@ -128,7 +130,7 @@ function readAssetBlob(
   }).then((result): AssetBlobResult => {
     assetReads.delete(key);
     if (result._tag === "Failure") {
-      return { message: failureMessage(result) ?? "The image could not be read." };
+      return { message: failureMessage(result) ?? m(msg("The image could not be read.")) };
     }
     // Decoded from base64, so the bytes never sit on a SharedArrayBuffer.
     const bytes = result.value.bytes as Uint8Array<ArrayBuffer>;
@@ -185,7 +187,7 @@ export function usePostPluginCardMessage(threadRef: ScopedThreadRef) {
   const shell = useThreadShell(threadRef);
   return async (text: string): Promise<boolean> => {
     if (shell === null) {
-      toastManager.add({ type: "error", title: "Could not send the message" });
+      toastManager.add({ type: "error", title: m(msg("Could not send the message")) });
       return false;
     }
     const result = await startTurn({
@@ -202,7 +204,7 @@ export function usePostPluginCardMessage(threadRef: ScopedThreadRef) {
     if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: "Could not send the message",
+        title: m(msg("Could not send the message")),
         description: failureMessage(result),
       });
     }

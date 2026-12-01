@@ -1,3 +1,5 @@
+import { useGT, useMessages } from "gt-react";
+
 import { cn } from "~/lib/utils";
 import { PluginCardShell } from "../core/PluginCardShell";
 import { PluginCardStep } from "../core/PluginCardStep";
@@ -12,23 +14,29 @@ import {
 } from "./dispatchCards.logic";
 
 export function DispatchRunProgressCard({ card }: PluginCardRendererProps<"dispatch.runProgress">) {
+  const gt = useGT();
+  const messages = useMessages();
   const data = card.data;
   const reason = settledReason(data);
   return (
     <PluginCardShell
-      label="Run"
+      label={gt("Run", { $context: "noun, one agent run of a plan part" })}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
-          <span className="shrink-0">Run</span>
-          <span className="min-w-0 truncate font-normal text-muted-foreground">
-            {data.part} · wave {data.wave}
+          <span className="shrink-0">
+            {gt("Run", { $context: "noun, one agent run of a plan part" })}
           </span>
-          <span className="shrink-0 font-normal text-muted-foreground">{runSummary(data)}</span>
+          <span className="min-w-0 truncate font-normal text-muted-foreground">
+            {data.part} · {gt("wave {wave}", { wave: data.wave })}
+          </span>
+          <span className="shrink-0 font-normal text-muted-foreground">
+            {runSummary(data, messages)}
+          </span>
         </span>
       }
       actions={
         <span className={cn("text-xs font-medium", toneClassName(outcomeTone(data.outcome)))}>
-          {outcomeLabel(data.outcome)}
+          {outcomeLabel(data.outcome, messages)}
         </span>
       }
     >
@@ -38,7 +46,7 @@ export function DispatchRunProgressCard({ card }: PluginCardRendererProps<"dispa
             key={phase.id}
             state={phase.state}
             label={phase.name}
-            trailing={runStepTrailing(phase)}
+            trailing={runStepTrailing(phase, messages)}
           />
         ))}
       </div>

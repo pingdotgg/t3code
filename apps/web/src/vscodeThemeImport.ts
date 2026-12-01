@@ -1,4 +1,7 @@
 import { parse, type ParseError } from "jsonc-parser";
+import { msg } from "gt-react";
+
+import { m } from "./i18n/messages";
 
 import {
   createVividThemeColors,
@@ -139,7 +142,7 @@ export function isVsCodeThemeFile(value: unknown): boolean {
 export function parseThemeImport(source: string): ThemeDefinition {
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
-  if (errors.length > 0) throw new Error("That theme file is not valid JSON.");
+  if (errors.length > 0) throw new Error(m(msg("That theme file is not valid JSON.")));
   return isVsCodeThemeFile(value)
     ? parseVsCodeThemeFile(value)
     : parseThemeFile(JSON.parse(source));
@@ -162,17 +165,27 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
+const themeNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+export function truncateThemeName(value: string): string {
+  let end = 0;
+  for (const { index, segment } of themeNameGraphemes.segment(value)) {
+    if (index + segment.length > 48) return value.slice(0, end);
+    end = index + segment.length;
+  }
+  return value;
+}
+
 function resolveName(value: Record<string, unknown>): string {
   for (const candidate of [value.displayName, value.name]) {
     if (typeof candidate !== "string") continue;
-    const humanized = humanizeThemeName(candidate);
-    if (humanized.length > 0) return humanized.slice(0, 48);
+    const truncated = truncateThemeName(humanizeThemeName(candidate));
+    if (truncated.length > 0) return truncated;
   }
-  return "VS Code theme";
+  return m(msg("VS Code theme"));
 }
 
 export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
-  if (!isRecord(value)) throw new Error("Theme files must contain a JSON object.");
+  if (!isRecord(value)) throw new Error(m(msg("Theme files must contain a JSON object.")));
   const colors = isRecord(value.colors) ? value.colors : {};
 
   const pick = (...keys: ReadonlyArray<string>): VsCodeRgba | null => {
@@ -190,7 +203,11 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
   const canvasColor = pick("editor.background", "editorPane.background");
   if (!canvasColor) {
     throw new Error(
-      'That VS Code theme has no "editor.background" color, so there is nothing to build a palette from.',
+      m(
+        msg(
+          'That VS Code theme has no "editor.background" color, so there is nothing to build a palette from.',
+        ),
+      ),
     );
   }
   const canvas = { r: canvasColor.r, g: canvasColor.g, b: canvasColor.b };
@@ -447,12 +464,27 @@ export function pairVsCodeThemes(
   return [...passthrough, ...paired].sort((a, b) => a.order - b.order).map((entry) => entry.theme);
 }
 
+export function numberedThemeName(label: string, suffix: string): string {
+  const suffixId = themeIdFromName(suffix);
+  const base = Array.from(themeNameGraphemes.segment(label), ({ segment }) => segment);
+  while (base.length > 0) {
+    const stem = base.join("").trimEnd();
+    const name = `${stem}${suffix}`;
+    const id = themeIdFromName(name);
+    if (name.length <= 48 && id.split("-").at(-1) === suffixId && id !== themeIdFromName(stem)) {
+      return name;
+    }
+    base.pop();
+  }
+  return suffix.trimStart();
+}
+
 export function resolveThemeLabelCollisions(
   entries: ReadonlyArray<{ theme: ThemeDefinition; sourceName?: string | undefined }>,
 ): ReadonlyArray<ThemeDefinition> {
   const rename = (theme: ThemeDefinition, name: string): ThemeDefinition | null => {
     try {
-      return renameTheme(theme, name.slice(0, 48));
+      return renameTheme(theme, truncateThemeName(name));
     } catch {
       return null;
     }
@@ -473,6 +505,7 @@ export function resolveThemeLabelCollisions(
     return renamed ?? theme;
   });
 
+  const inputIds = new Set(relabelled.map(({ id }) => id));
   const seen = new Set<string>();
   return relabelled.map((theme) => {
     if (!seen.has(theme.id)) {
@@ -480,8 +513,8 @@ export function resolveThemeLabelCollisions(
       return theme;
     }
     for (let suffix = 2; suffix < 100; suffix += 1) {
-      const candidate = rename(theme, `${theme.label} ${suffix}`);
-      if (candidate && !seen.has(candidate.id)) {
+      const candidate = rename(theme, numberedThemeName(theme.label, ` ${suffix}`));
+      if (candidate && !inputIds.has(candidate.id) && !seen.has(candidate.id)) {
         seen.add(candidate.id);
         return candidate;
       }

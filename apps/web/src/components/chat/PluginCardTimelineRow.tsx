@@ -1,4 +1,5 @@
 import type { PluginCardKind } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import {
   EyeIcon,
   GitBranchIcon,
@@ -39,6 +40,7 @@ export function PluginCardTimelineRow({
   row: Extract<TimelineRow, { kind: "plugin-card" }>;
 }) {
   const { activeThreadEnvironmentId, timestampFormat, onToggleWorkGroup } = use(TimelineRowCtx);
+  const messages = useMessages();
   const renderer = pluginCardRenderer(row.card.kind);
   if (renderer === null) return null;
   const card = createElement(renderer, {
@@ -49,7 +51,11 @@ export function PluginCardTimelineRow({
   if (!cardRendersAsLine(row.card, row.presence)) {
     return <div className="mt-4 min-w-0 px-1">{card}</div>;
   }
-  const summary = cardSummary(row.card, (iso) => formatShortTimestamp(iso, timestampFormat));
+  const summary = cardSummary(
+    row.card,
+    (iso) => formatShortTimestamp(iso, timestampFormat),
+    messages,
+  );
   const Icon = KIND_ICONS[row.card.kind];
   return (
     <div className="min-w-0">

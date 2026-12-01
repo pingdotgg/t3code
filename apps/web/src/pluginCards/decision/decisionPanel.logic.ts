@@ -7,6 +7,9 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 
 const NO_DECISIONS: ReadonlyArray<DispatchDecisionCard> = [];
 
@@ -48,6 +51,7 @@ export function decisionAnswerView(
   card: DispatchDecisionCard,
   attempt: DecisionAnswerAttempt | null,
   reusedRetryDeadlinePassed = false,
+  resolve: MessageResolver = m,
 ): DecisionAnswerView {
   if (card.data.state !== "open") return { status: "idle" };
   const progress = card.data.answer;
@@ -71,7 +75,7 @@ export function decisionAnswerView(
       optionKey: progress.optionKey,
       message:
         progress.reason === null
-          ? "Couldn't record your answer."
+          ? resolve(msg("Couldn't record your answer."))
           : new PluginCardError({ reason: progress.reason }).message,
     };
   }
@@ -79,7 +83,7 @@ export function decisionAnswerView(
     return {
       status: "failed",
       optionKey: attempt.optionKey,
-      message: "The server is no longer recording this answer.",
+      message: resolve(msg("The server is no longer recording this answer.")),
     };
   }
   return attempt?.status === "failed"
@@ -95,8 +99,13 @@ export function decisionAnswerCommand(data: DispatchDecisionCardData, optionKey:
   return `dp decision answer ${shellQuote(data.decisionId)} ${shellQuote(optionKey)} --dir ${shellQuote(data.dir)} --actor person`;
 }
 
-export function decisionContextLabel(data: DispatchDecisionCardData): string {
-  return data.initiative === null ? `wave ${data.wave}` : `${data.initiative} · wave ${data.wave}`;
+export function decisionContextLabel(
+  data: DispatchDecisionCardData,
+  resolve: MessageResolver = m,
+): string {
+  return data.initiative === null
+    ? resolve(msg("wave {wave}", { wave: data.wave }))
+    : resolve(msg("{initiative} · wave {wave}", { initiative: data.initiative, wave: data.wave }));
 }
 
 function optionLabel(data: DispatchDecisionCardData, key: string): string {
@@ -160,41 +169,58 @@ export function compareDrawerDecisions(a: DrawerDecisionFields, b: DrawerDecisio
   );
 }
 
+export const DECISION_LABEL = msg("Decision", { $context: "noun, a choice an agent asks for" });
+
 /** The decision's one timeline line; `formatTime` renders a clock time such as "11:52". */
 export function decisionLine(
   data: DispatchDecisionCardData,
   formatTime: (iso: string) => string,
+  resolve: MessageResolver = m,
 ): string {
-  const prefix = `Decision · ${decisionContextLabel(data)}`;
-  const at = data.applyAfter === null ? "" : ` at ${formatTime(data.applyAfter)}`;
+  const prefix = `${resolve(DECISION_LABEL)} · ${decisionContextLabel(data, resolve)}`;
+  const time = data.applyAfter === null ? null : formatTime(data.applyAfter);
   switch (data.state) {
-    case "open":
+    case "open": {
       if (data.protection !== null && !data.needsPerson) {
-        return `${prefix} · Holding off${at} unless you approve`;
+        const holding =
+          time === null
+            ? resolve(msg("Holding off unless you approve"))
+            : resolve(msg("Holding off at {time} unless you approve", { time }));
+        return `${prefix} · ${holding}`;
       }
       if (data.defaultKey === null || decisionWaitsOnPerson(data)) return prefix;
-      return `${prefix} · ${optionLabel(data, data.defaultKey)}${at}`;
+      const option = optionLabel(data, data.defaultKey);
+      const planned = time === null ? option : resolve(msg("{option} at {time}", { option, time }));
+      return `${prefix} · ${planned}`;
+    }
     case "answered":
     case "defaulted": {
-      const outcome = decisionOutcome(data);
+      const outcome = decisionOutcome(data, resolve);
       const who = outcome?.who ?? null;
       const chosen =
-        data.choice === null ? (outcome?.headline ?? "Answered") : optionLabel(data, data.choice);
+        data.choice === null
+          ? (outcome?.headline ?? resolve(msg("Answered", { $context: "a decision's outcome" })))
+          : optionLabel(data, data.choice);
       return who === null ? `${prefix} · ${chosen}` : `${prefix} · ${chosen} · ${who}`;
     }
     case "superseded":
-      return `${prefix} · Superseded`;
+      return `${prefix} · ${resolve(msg("Superseded", { $context: "a decision's outcome" }))}`;
   }
 }
 
+const DEFAULT_CHOOSER = msg("Default", { $context: "who chose: the decision's default option" });
+
 const CHOOSER_LABELS: Record<string, string> = {
-  person: "You",
-  agent: "Agent",
+  person: msg("You", { $context: "who chose: the person using the app" }),
+  agent: msg("Agent", { $context: "who chose: the coding agent" }),
   jarvis: "Jarvis",
-  default: "Default",
+  default: DEFAULT_CHOOSER,
 };
 
-export function decisionOutcome(data: DispatchDecisionCardData): {
+export function decisionOutcome(
+  data: DispatchDecisionCardData,
+  resolve: MessageResolver = m,
+): {
   readonly headline: string;
   readonly who: string | null;
   readonly at: string | null;
@@ -203,21 +229,32 @@ export function decisionOutcome(data: DispatchDecisionCardData): {
     data.choice === null
       ? null
       : (data.options.find((option) => option.key === data.choice)?.label ?? data.choice);
-  const who = data.chosenBy === null ? null : (CHOOSER_LABELS[data.chosenBy] ?? data.chosenBy);
+  const chooser = data.chosenBy === null ? undefined : CHOOSER_LABELS[data.chosenBy];
+  const who = chooser === undefined ? data.chosenBy : resolve(chooser);
   switch (data.state) {
     case "open":
       return null;
     case "answered":
-      return { headline: optionLabel ?? "Answered", who, at: data.resolvedAt };
+      return {
+        headline: optionLabel ?? resolve(msg("Answered", { $context: "a decision's outcome" })),
+        who,
+        at: data.resolvedAt,
+      };
     case "defaulted":
       return {
-        headline: optionLabel === null ? "Defaulted" : `Defaulted to ${optionLabel}`,
-        who: who ?? "Default",
+        headline:
+          optionLabel === null
+            ? resolve(msg("Defaulted", { $context: "a decision's outcome" }))
+            : resolve(msg("Defaulted to {option}", { option: optionLabel })),
+        who: who ?? resolve(DEFAULT_CHOOSER),
         at: data.resolvedAt,
       };
     case "superseded":
       return {
-        headline: data.chosenBy === null ? "Superseded" : `Superseded by ${data.chosenBy}`,
+        headline:
+          data.chosenBy === null
+            ? resolve(msg("Superseded", { $context: "a decision's outcome" }))
+            : resolve(msg("Superseded by {chooser}", { chooser: data.chosenBy })),
         who: null,
         at: data.resolvedAt,
       };

@@ -7,6 +7,9 @@ import type {
   PluginLiveState,
   ThreadId,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 
 export interface EnvironmentLiveState {
   readonly environmentId: EnvironmentId;
@@ -129,32 +132,51 @@ export function initiativeForThread(
   );
 }
 
-function spendMetric(spend: PluginLiveInitiative["spend"]): InitiativeMetric {
-  const tooltips = {
-    exact: "Exact",
-    estimated: "Estimated",
-    incomplete: "Incomplete: some runs have no cost yet",
-    unknown: "Unknown",
-  } as const;
+const SPEND_TOOLTIPS = {
+  exact: msg("Exact", { $context: "how precise a spend total is" }),
+  estimated: msg("Estimated", { $context: "how precise a spend total is" }),
+  incomplete: msg("Incomplete: some runs have no cost yet"),
+  unknown: msg("Unknown", { $context: "how precise a spend total is" }),
+} as const;
+
+function spendMetric(
+  spend: PluginLiveInitiative["spend"],
+  resolve: MessageResolver,
+): InitiativeMetric {
   const approximate = spend.state === "estimated" || spend.state === "incomplete";
   return {
-    label: "Spend",
-    value: spend.usd === null ? "Unknown" : `${approximate ? "~" : ""}$${spend.usd.toFixed(2)}`,
+    label: resolve(msg("Spend", { $context: "noun, money spent on runs" })),
+    value:
+      spend.usd === null
+        ? resolve(msg("Unknown", { $context: "a spend total with no value" }))
+        : `${approximate ? "~" : ""}$${spend.usd.toFixed(2)}`,
     fill: null,
     tone: null,
-    tooltip: tooltips[spend.state],
+    tooltip: resolve(SPEND_TOOLTIPS[spend.state]),
   };
 }
 
 type Wave = PluginLiveInitiative["wave"];
 
-const waveLabel = (wave: Wave) => `Wave ${wave.current} of ${wave.total}`;
+const waveLabel = (wave: Wave, resolve: MessageResolver) =>
+  resolve(msg("Wave {current} of {total}", { current: wave.current, total: wave.total }));
 
-const wavePartsValue = (wave: Wave) =>
-  wave.partsTotal > 0 ? `${wave.partsSettled} of ${wave.partsTotal} parts` : "None";
+const noneValue = (resolve: MessageResolver) =>
+  resolve(msg("None", { $context: "a metric with nothing to count" }));
+
+const wavePartsValue = (wave: Wave, resolve: MessageResolver) =>
+  wave.partsTotal > 0
+    ? resolve(
+        msg("{settled} of {total, plural, one {{total} part} other {{total} parts}}", {
+          settled: wave.partsSettled,
+          total: wave.partsTotal,
+        }),
+      )
+    : noneValue(resolve);
 
 export function initiativeMetrics(
   initiative: PluginLiveInitiative,
+  resolve: MessageResolver = m,
 ): ReadonlyArray<InitiativeMetric> {
   const { wave, settled, running, openDecisions, spend } = initiative;
   return [
@@ -162,35 +184,46 @@ export function initiativeMetrics(
       ? []
       : [
           {
-            label: waveLabel(wave),
-            value: wavePartsValue(wave),
+            label: waveLabel(wave, resolve),
+            value: wavePartsValue(wave, resolve),
             fill: share(wave.partsSettled, wave.partsTotal),
             tone: null,
-            tooltip: `Parts settled in wave ${wave.current} of ${wave.total}`,
+            tooltip: resolve(
+              msg("Parts settled in wave {current} of {total}", {
+                current: wave.current,
+                total: wave.total,
+              }),
+            ),
           },
         ]),
     {
-      label: "Runs settled",
-      value: settled.total > 0 ? `${settled.count} of ${settled.total}` : "None",
+      label: resolve(msg("Runs settled")),
+      value:
+        settled.total > 0
+          ? resolve(msg("{count} of {total}", { count: settled.count, total: settled.total }))
+          : noneValue(resolve),
       fill: share(settled.count, settled.total),
       tone: null,
-      tooltip: "Runs settled out of all runs started",
+      tooltip: resolve(msg("Runs settled out of all runs started")),
     },
     {
-      label: "Running",
+      label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
       value: `${running}`,
       fill: null,
       tone: null,
-      tooltip: "Runs working right now",
+      tooltip: resolve(msg("Runs working right now")),
     },
     {
-      label: "Decisions",
-      value: openDecisions > 0 ? `${openDecisions} open` : "None",
+      label: resolve(msg("Decisions", { $context: "noun, choices agents ask for" })),
+      value:
+        openDecisions > 0
+          ? resolve(msg("{count} open", { count: openDecisions }))
+          : noneValue(resolve),
       fill: null,
       tone: openDecisions > 0 ? "warning" : null,
-      tooltip: "Decisions waiting for an answer",
+      tooltip: resolve(msg("Decisions waiting for an answer")),
     },
-    spendMetric(spend),
+    spendMetric(spend, resolve),
   ];
 }
 
@@ -212,9 +245,17 @@ function initiativeThreadIds(
 }
 
 function groupEndLabel(wave: Wave): string {
-  const partsLabel = wave.partsTotal > 0 ? `${wavePartsValue(wave)} settled` : "";
+  const partsLabel =
+    wave.partsTotal > 0
+      ? m(
+          msg("{settled} of {total, plural, one {{total} part} other {{total} parts}} settled", {
+            settled: wave.partsSettled,
+            total: wave.partsTotal,
+          }),
+        )
+      : "";
   if (wave.total === 0) return partsLabel;
-  return partsLabel === "" ? waveLabel(wave) : `${waveLabel(wave)} · ${partsLabel}`;
+  return partsLabel === "" ? waveLabel(wave, m) : `${waveLabel(wave, m)} · ${partsLabel}`;
 }
 
 export function initiativeSidebarGroups(
@@ -281,10 +322,14 @@ const PART_STATUS_LABELS: Readonly<Record<string, string>> = {
 
 export const partStatusLabel = (status: string) => PART_STATUS_LABELS[status] ?? status;
 
-export function formatAsOf(asOf: string, now: string): string {
+export function formatAsOf(asOf: string, now: string, resolve: MessageResolver = m): string {
   const elapsed = Date.parse(now) - Date.parse(asOf);
-  if (!(elapsed >= MINUTE_MS)) return "updated just now";
-  if (elapsed < HOUR_MS) return `updated ${Math.floor(elapsed / MINUTE_MS)}m ago`;
-  if (elapsed < DAY_MS) return `updated ${Math.floor(elapsed / HOUR_MS)}h ago`;
-  return `updated ${Math.floor(elapsed / DAY_MS)}d ago`;
+  if (!(elapsed >= MINUTE_MS)) return resolve(msg("updated just now"));
+  if (elapsed < HOUR_MS) {
+    return resolve(msg("updated {count}m ago", { count: Math.floor(elapsed / MINUTE_MS) }));
+  }
+  if (elapsed < DAY_MS) {
+    return resolve(msg("updated {count}h ago", { count: Math.floor(elapsed / HOUR_MS) }));
+  }
+  return resolve(msg("updated {count}d ago", { count: Math.floor(elapsed / DAY_MS) }));
 }

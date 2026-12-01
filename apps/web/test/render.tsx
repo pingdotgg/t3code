@@ -116,6 +116,11 @@ export function fakeTimers(config?: Parameters<typeof vi.useFakeTimers>[0]): Dis
   return { [Symbol.dispose]: () => void vi.useRealTimers() };
 }
 
+export function clickWithFakeTimers(locator: Locator): Promise<void> {
+  // Vitest advances fake time while a Playwright click is pending.
+  return act(() => (locator.element() as HTMLElement).click());
+}
+
 /** Replaces one global for one test and restores exactly that global on dispose. */
 export function stubGlobal(name: string, value: unknown): Disposable {
   const original = Object.getOwnPropertyDescriptor(globalThis, name);

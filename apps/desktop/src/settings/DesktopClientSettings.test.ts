@@ -27,6 +27,7 @@ const clientSettings: ClientSettings = {
   browserDefaultAppearance: "dark",
   browserRecordingFrameRate: 60,
   browserLinkTarget: "app",
+  sideThreadOpenTarget: "main",
   browserAutoShowFloatingPreview: false,
   browserProfiles: [{ id: "work", name: "Work", kind: "persistent" }],
   browserDefaultProfileId: "work",
@@ -61,11 +62,14 @@ const clientSettings: ClientSettings = {
   },
   sidebarProjectSortOrder: "manual",
   sidebarThreadSortOrder: "created_at",
+  boringSidebarEnabled: false,
   sidebarLayout: "list",
   sidebarNeedsYouFirst: false,
   boringSidebarMultilineRows: false,
   threadDetailsUsageEnabled: false,
   threadDetailsItems: {},
+  threadDetailsOrder: [],
+  sidebarRowLayout: {},
   sidebarWorkingShelfEnabled: false,
   loadBalancingEnabled: false,
   loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
@@ -266,43 +270,42 @@ describe("DesktopClientSettings", () => {
     ),
   );
 
-  it.effect(
-    "moves a stored boringSidebarEnabled to the new sidebar defaults and drops it on write",
-    () =>
-      withClientSettings(
-        Effect.gen(function* () {
-          const environment = yield* DesktopEnvironment.DesktopEnvironment;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const settings = yield* DesktopClientSettings.DesktopClientSettings;
-          const encoded = yield* encodeClientSettings(clientSettings);
-          const stored = {
-            ...Object.fromEntries(
-              Object.entries(encoded).filter(
-                ([key]) => key !== "sidebarLayout" && key !== "sidebarNeedsYouFirst",
-              ),
+  it.effect("keeps a stored boringSidebarEnabled and defaults the RuCode sidebar keys", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        const encoded = yield* encodeClientSettings(clientSettings);
+        const stored = {
+          ...Object.fromEntries(
+            Object.entries(encoded).filter(
+              ([key]) => key !== "sidebarLayout" && key !== "sidebarNeedsYouFirst",
             ),
-            boringSidebarEnabled: false,
-          };
-          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-          yield* fileSystem.writeFileString(environment.clientSettingsPath, JSON.stringify(stored));
+          ),
+          boringSidebarEnabled: true,
+        };
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(environment.clientSettingsPath, JSON.stringify(stored));
 
-          const persisted = yield* settings.get;
-          assert.isTrue(Option.isSome(persisted));
-          if (Option.isNone(persisted)) return;
-          assert.equal(persisted.value.sidebarLayout, "projects");
-          assert.equal(persisted.value.sidebarNeedsYouFirst, true);
-          assert.equal(persisted.value.timestampFormat, "24-hour");
-          assert.equal(persisted.value.sidebarThreadSortOrder, "created_at");
+        const persisted = yield* settings.get;
+        assert.isTrue(Option.isSome(persisted));
+        if (Option.isNone(persisted)) return;
+        assert.equal(persisted.value.boringSidebarEnabled, true);
+        assert.equal(persisted.value.sidebarLayout, "projects");
+        assert.equal(persisted.value.sidebarNeedsYouFirst, true);
+        assert.equal(persisted.value.timestampFormat, "24-hour");
+        assert.equal(persisted.value.sidebarThreadSortOrder, "created_at");
 
-          yield* settings.set(persisted.value);
-          const rewritten: Record<string, unknown> = JSON.parse(
-            yield* fileSystem.readFileString(environment.clientSettingsPath),
-          );
-          assert.isFalse("boringSidebarEnabled" in rewritten);
-          assert.equal(rewritten.sidebarLayout, "projects");
-          assert.equal(rewritten.timestampFormat, "24-hour");
-        }),
-      ),
+        yield* settings.set(persisted.value);
+        const rewritten: Record<string, unknown> = JSON.parse(
+          yield* fileSystem.readFileString(environment.clientSettingsPath),
+        );
+        assert.equal(rewritten.boringSidebarEnabled, true);
+        assert.equal(rewritten.sidebarLayout, "projects");
+        assert.equal(rewritten.timestampFormat, "24-hour");
+      }),
+    ),
   );
 
   it.effect.each([

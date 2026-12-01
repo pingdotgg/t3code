@@ -19,7 +19,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, clickWithFakeTimers, fakeTimers, render } from "../../../test/render";
 
 type Result<A> = AsyncResult.AsyncResult<A, unknown>;
 
@@ -555,7 +555,7 @@ it("shows an enabled Try again at the deadline and gives each retry 30 seconds",
   expect(refresh).not.toHaveBeenCalled();
 
   await act(() => vi.advanceTimersByTime(1));
-  await userEvent.click(retry);
+  await clickWithFakeTimers(retry);
   expect(refresh).toHaveBeenCalledExactlyOnceWith(state.atoms!.conversation);
   expect(skeletons()).toHaveLength(9);
   await expect.element(busy).not.toBeInTheDocument();

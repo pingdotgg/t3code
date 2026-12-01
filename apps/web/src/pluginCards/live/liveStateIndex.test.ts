@@ -11,6 +11,8 @@ import {
   type PluginRunRoleState,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
   boardInitiatives,
   cliSessionForThread,
@@ -451,6 +453,45 @@ it("metrics show bar shares, running count and open decisions with a warning ton
     { label: "Decisions", value: "3 open", tone: "warning" },
     { label: "Spend" },
   ]);
+});
+
+// The initiative block's copy passes through the resolver; counts and money stay as computed.
+const marked = ((message, variables) => `⟦${m(message, variables)}⟧`) as MessageResolver;
+
+it("metrics take their copy from the resolver", () => {
+  const busy = initiative({
+    wave: { current: 2, total: 3, partsSettled: 1, partsTotal: 4 },
+    settled: { count: 6, total: 8 },
+    running: 2,
+    openDecisions: 3,
+    spend: { usd: 12.345, state: "estimated" },
+  });
+  expect(initiativeMetrics(busy, marked)).toMatchObject([
+    {
+      label: "⟦Wave 2 of 3⟧",
+      value: "⟦1 of 4 parts⟧",
+      tooltip: "⟦Parts settled in wave 2 of 3⟧",
+    },
+    {
+      label: "⟦Runs settled⟧",
+      value: "⟦6 of 8⟧",
+      tooltip: "⟦Runs settled out of all runs started⟧",
+    },
+    { label: "⟦Running⟧", value: "2", tooltip: "⟦Runs working right now⟧" },
+    { label: "⟦Decisions⟧", value: "⟦3 open⟧", tooltip: "⟦Decisions waiting for an answer⟧" },
+    { label: "⟦Spend⟧", value: "~$12.35", tooltip: "⟦Estimated⟧" },
+  ]);
+
+  const idle = initiative({ wave: { current: 1, total: 1, partsSettled: 0, partsTotal: 1 } });
+  expect(initiativeMetrics(idle, marked).map(({ value, tooltip }) => [value, tooltip])).toEqual([
+    ["⟦0 of 1 part⟧", "⟦Parts settled in wave 1 of 1⟧"],
+    ["⟦None⟧", "⟦Runs settled out of all runs started⟧"],
+    ["0", "⟦Runs working right now⟧"],
+    ["⟦None⟧", "⟦Decisions waiting for an answer⟧"],
+    ["⟦Unknown⟧", "⟦Unknown⟧"],
+  ]);
+  expect(formatAsOf(at, "2026-11-21T09:00:30Z", marked)).toBe("⟦updated just now⟧");
+  expect(formatAsOf(at, "2026-11-21T09:03:00Z", marked)).toBe("⟦updated 3m ago⟧");
 });
 
 it.each([

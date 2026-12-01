@@ -1,6 +1,8 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { m } from "../i18n/messages";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -55,8 +57,12 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   };
 }
 
-function isInsideConfirmation(target: EventTarget | null): boolean {
+export function isInsideConfirmation(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
+}
+
+function isInsideKeybindingCapture(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
 function scopeCommand(
@@ -119,10 +125,7 @@ function claim(event: KeyboardEvent) {
 }
 
 function handlePrefixKeyDown(event: KeyboardEvent): boolean {
-  if (
-    event.isComposing ||
-    (event.target instanceof Element && event.target.closest("[data-keybinding-capture]"))
-  ) {
+  if (event.isComposing || isInsideKeybindingCapture(event.target)) {
     prefixArmed = false;
     return false;
   }
@@ -168,7 +171,10 @@ function handlePrefixKeyDown(event: KeyboardEvent): boolean {
   }
   if (bound) {
     toastManager.add(
-      stackedThreadToast({ type: "info", title: "That shortcut can't follow the prefix" }),
+      stackedThreadToast({
+        type: "info",
+        title: m(msg("That shortcut can't follow the prefix")),
+      }),
     );
   }
   return true;
@@ -176,6 +182,7 @@ function handlePrefixKeyDown(event: KeyboardEvent): boolean {
 
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
   if (handlePrefixKeyDown(event)) return;
+  if (isInsideKeybindingCapture(event.target)) return;
   runScopes(captureScopes, event);
 }
 
