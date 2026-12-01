@@ -854,6 +854,25 @@ export const KIN_PLACES = [
     "form": false
   },
   {
+    "id": "money-pages",
+    "name": "Money's pages behind its home, the bank, this month, the outlook, set-up and a figure's entries",
+    "web": [
+      "money"
+    ],
+    "phone": [
+      "tab:money",
+      "KinMoneyPage"
+    ],
+    "roles": {
+      "owner": "both",
+      "co_owner": "both",
+      "lead": "both",
+      "member": "both"
+    },
+    "note": "The phone opens each as its own page from Money's home; the web shows the same figures on Money itself. Who sees which figure follows Money: the entries behind the bank and partner figures reach the owner and a co-owner only.",
+    "form": false
+  },
+  {
     "id": "list-entries",
     "name": "A list's entries, invoices, expenses, quotes and custom lists",
     "web": [
