@@ -477,6 +477,11 @@ describe("splitMarkdown", () => {
       "[release]: /right",
     ],
     ["a bullet item that interrupts prose", "text\n- -\n    ```\n  [release]: /right", ""],
+    [
+      "indented code after an empty nested item",
+      "- - x\n  2.\n\n      ~~~\n[release]: /right",
+      "[release]: /right",
+    ],
     ["an outdented empty marker", "1. x\n  -\n\n   ```\n\n[release]: /wrong", ""],
     [
       "an intermediate same-line item",
@@ -613,15 +618,6 @@ describe("withMarkdownDefinitions", () => {
     const processor = unified().use(remarkParse).use(remarkRehype);
     return toHtml(processor.runSync(processor.parse(text)));
   };
-
-  it("resolves links after indented code following an empty nested item", () => {
-    const text = "[Notes][release]\n\n# Sample\n\n- - x\n  2.\n\n      ~~~\n[release]: /right";
-    const { chunks, definitions } = splitMarkdown(text, 1);
-    expect(chunks[0]!.text).toBe("[Notes][release]\n");
-    expect(html(withMarkdownDefinitions(chunks[0]!.text, definitions))).toContain(
-      '<a href="/right">Notes</a>',
-    );
-  });
 
   it("keeps the first document definition ahead of later chunk definitions", () => {
     const text = "[id]: /first\n\n" + "x".repeat(4100) + "\n\n# Next\n[id]: /later\n\n[id]";
