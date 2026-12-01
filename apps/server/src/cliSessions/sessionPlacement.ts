@@ -2,18 +2,21 @@ import type { ProjectId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { SessionCheckout } from "../project/AgentSessionScanner.ts";
+
 export interface PlacementProject {
   readonly id: ProjectId;
+  /** Real path. */
   readonly workspaceRoot: string;
 }
 
 export interface SessionPlacementInput {
   readonly sessionId: string;
+  /** Real path. */
   readonly cwd: string;
-  readonly homeDir: string;
+  readonly checkout: SessionCheckout | null;
+  /** Only projects that are neither archived nor deleted. */
   readonly projects: ReadonlyArray<PlacementProject>;
-  /** Set when `cwd` is a linked git worktree; `mainCheckout` is its repository's main checkout. */
-  readonly linkedWorktree: { readonly mainCheckout: string; readonly branch: string | null } | null;
   /** Registry name, transcript agent name and custom title; any may be null. */
   readonly names: ReadonlyArray<string | null>;
   readonly pairSessionIds: ReadonlySet<string>;
@@ -25,8 +28,7 @@ export type SessionPlacement =
       readonly projectId: ProjectId;
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
     }
-  | { readonly _tag: "NewProject"; readonly workspaceRoot: string }
-  | { readonly _tag: "Skip"; readonly reason: "pair-session" | "temporary" | "outside-home" };
+  | { readonly _tag: "Skip"; readonly reason: "pair-session" | "no-project" };
 
 // dp names a supervisor/driver pair's sessions with these suffixes; not every pair has a record.
 const PAIR_NAME_PATTERN = /-(drv|driver|sup|super|supervisor)$/;
@@ -36,8 +38,10 @@ const trimSlashes = (path: string) => (path.length > 1 ? path.replace(/\/+$/, ""
 const isWithin = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
 
 /**
- * Resuming runs Claude in the thread's cwd and Claude files transcripts by cwd, so a session
- * joins a project only when the thread's effective cwd can equal the session's cwd exactly.
+ * The deepest existing project holding the session, preferring its repository's project over a
+ * folder that merely contains the checkout. A thread runs from its project root or worktree, not
+ * the session's cwd; that works because Claude finds a session by id from any cwd and keeps
+ * appending to the transcript filed under the cwd it started in.
  */
 export function placeSession(input: SessionPlacementInput): SessionPlacement {
   if (
@@ -47,26 +51,36 @@ export function placeSession(input: SessionPlacementInput): SessionPlacement {
     return { _tag: "Skip", reason: "pair-session" };
   }
   const cwd = trimSlashes(input.cwd);
-  const projectAt = (root: string) =>
-    input.projects.find((project) => trimSlashes(project.workspaceRoot) === root);
-  const exact = projectAt(cwd);
-  if (exact !== undefined) return { _tag: "Project", projectId: exact.id, worktree: null };
-  if (input.linkedWorktree !== null) {
-    const main = projectAt(trimSlashes(input.linkedWorktree.mainCheckout));
-    if (main !== undefined) {
-      return {
-        _tag: "Project",
-        projectId: main.id,
-        worktree: { path: cwd, branch: input.linkedWorktree.branch },
-      };
+  const deepestHolding = (path: string, within: string | null = null) => {
+    let found: PlacementProject | undefined;
+    let foundRoot = "";
+    for (const project of input.projects) {
+      const root = trimSlashes(project.workspaceRoot);
+      if (!isWithin(path, root) || (within !== null && !isWithin(root, within))) continue;
+      if (found === undefined || root.length > foundRoot.length) {
+        found = project;
+        foundRoot = root;
+      }
+    }
+    return found;
+  };
+  const placed = (project: PlacementProject, worktree: SessionCheckout["worktree"]) =>
+    ({ _tag: "Project", projectId: project.id, worktree }) as const;
+
+  const { checkout } = input;
+  if (checkout !== null) {
+    const checkoutRoot = trimSlashes(checkout.checkoutRoot);
+    if (isWithin(cwd, checkoutRoot)) {
+      // A project opened at the worktree itself runs there without a separate worktree.
+      const own = deepestHolding(cwd, checkoutRoot);
+      if (own !== undefined) return placed(own, null);
+      const inMainCheckout = trimSlashes(checkout.mainCheckout) + cwd.slice(checkoutRoot.length);
+      const repository = deepestHolding(inMainCheckout);
+      if (repository !== undefined) return placed(repository, checkout.worktree);
     }
   }
-  if (isWithin(cwd, "/tmp") || isWithin(cwd, "/private/tmp")) {
-    return { _tag: "Skip", reason: "temporary" };
-  }
-  const home = trimSlashes(input.homeDir);
-  if (cwd === home || !isWithin(cwd, home)) return { _tag: "Skip", reason: "outside-home" };
-  return { _tag: "NewProject", workspaceRoot: cwd };
+  const holding = deepestHolding(cwd);
+  return holding === undefined ? { _tag: "Skip", reason: "no-project" } : placed(holding, null);
 }
 
 /** Session ids anywhere in a dp pair record, whatever fields hold them. */
