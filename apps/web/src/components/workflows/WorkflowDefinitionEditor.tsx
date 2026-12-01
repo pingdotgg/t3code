@@ -142,6 +142,15 @@ function Surface({
   const [deleting, setDeleting] = useState(false);
   // Set once the file is deleted, so leaving it does not ask about a draft of a file that is gone.
   const released = useRef(false);
+  // A delete answered after the user moved on (this editor is keyed by file) must not close what is open now.
+  const mounted = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pending delete reply has to know whether this editor is still the one on screen
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
   const dirty = edited !== null && edited !== baseline;
@@ -199,7 +208,7 @@ function Surface({
     setDeleting(true);
     const gone = await onDelete();
     setDeleting(false);
-    if (!gone) return;
+    if (!gone || !mounted.current) return;
     released.current = true;
     onClose();
   };
