@@ -9,7 +9,7 @@ import {
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 
@@ -132,6 +132,37 @@ describe("IssuesPage shortcuts", () => {
     expect(panelSurfaces()).toEqual([]);
     expect(state.navigate).toHaveBeenCalledOnce();
     expect(state.navigate).toHaveBeenCalledWith({ search: { who: "all", status: "open" } });
+  });
+
+  it("ignores right panel shortcuts while a menu is open", async () => {
+    using _setup = setup();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using screen = await render(<IssuesPage />);
+    await vi.waitFor(() => expect(panelSurfaces()).toHaveLength(1));
+
+    await userEvent.click(screen.getByRole("button", { name: /^Sort issues:/ }));
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+
+    await act(() => {
+      for (const init of [
+        { key: "b", ctrlKey: true, altKey: true },
+        { key: "w", ctrlKey: true },
+      ]) {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }),
+        );
+      }
+    });
+
+    await expect.element(menu).toBeVisible();
+    await vi.waitFor(() => {
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF)
+          .isOpen,
+      ).toBe(true);
+      expect(panelSurfaces()).toHaveLength(1);
+    });
   });
 });
 
