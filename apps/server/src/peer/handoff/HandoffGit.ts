@@ -190,6 +190,7 @@ const CARRIED_FILES: ReadonlyArray<string> = [".claude/work/CURRENT.md"];
 /**
  * Git-ignored paths that travel with a thread: the dispatch documents its agent works from.
  * Everything else under `.claude/` is machine-local (sessions, locks, grants) and stays.
+ * @public
  */
 export const CARRIED_DOCUMENT_PATHS: ReadonlyArray<string> = [
   ...CARRIED_DIRECTORIES,
