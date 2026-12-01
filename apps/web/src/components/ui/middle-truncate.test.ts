@@ -55,10 +55,14 @@ describe("splitForMiddleTruncate", () => {
     });
   });
 
-  it("keeps the branch suffix in the tail when a joined emoji exceeds the tail budget", () => {
-    const head = `feature/abcdefghijklmnop${"👩‍".repeat(30)}💻`;
-    const tail = "abcdefghi";
-
+  it.each([
+    [
+      "the suffix after an oversized grapheme",
+      `feature/abcdefghijklmnop${"👩‍".repeat(30)}💻`,
+      "abcdefghi",
+    ],
+    ["an oversized final grapheme", "feature/abcdefghijklmnop", `👩‍💻${"\uFE0F".repeat(17)}`],
+  ])("keeps %s in the automatic tail", (_label, head, tail) => {
     expect(splitForMiddleTruncate(head + tail)).toEqual({ head, tail });
   });
 });
