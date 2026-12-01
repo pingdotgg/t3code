@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -241,7 +241,11 @@ it.each([
 ])(
   "Escape from a drawer button returns focus after opening from %s",
   async (_origin, name, open) => {
-    await using _screen = await render(<Composer initialOpen={false} />);
+    await using _screen = await render(
+      <StrictMode>
+        <Composer initialOpen={false} />
+      </StrictMode>,
+    );
     const origin = page.getByRole("button", { name, exact: true }).element();
     await focus(origin);
     await press(open);

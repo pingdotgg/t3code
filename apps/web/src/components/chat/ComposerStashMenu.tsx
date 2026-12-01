@@ -190,7 +190,10 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     const active = document.activeElement;
     if (!drawer || !active || active === document.body || drawer.contains(active)) return;
-    if (active instanceof HTMLElement) focusBeforeOpenRef.current = active;
+    // StrictMode replays this effect after focus has moved, so keep the first opener.
+    if (active instanceof HTMLElement && !focusBeforeOpenRef.current) {
+      focusBeforeOpenRef.current = active;
+    }
     if (active.closest('[data-prompt-stash-badge="true"], [role="dialog"], [role="alertdialog"]')) {
       return;
     }
