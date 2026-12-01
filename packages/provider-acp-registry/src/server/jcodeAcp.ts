@@ -28,8 +28,9 @@ type JcodeExtension = (typeof JCODE_EXTENSIONS)[number];
 
 export const JCODE_ACCOUNT_USAGE_METHOD = "_jcode/account_usage";
 const JCODE_STEER_METHOD = "_jcode/steer";
-// jcode's names for tools that run a subagent: its own `subagent` and Claude Code's Task/Agent.
-const SUBAGENT_TOOL_TITLES = new Set(["subagent", "Task", "Agent"]);
+// Tools that run a subagent (jcode's `subagent`, Claude Code's Task/Agent), by name or by the
+// title jcode gives them ("Running subagent" since jcode's T3 integration).
+const SUBAGENT_TOOLS = new Set(["subagent", "task", "agent", "running subagent"]);
 // jcode retries a busy worker's transcript read for up to 30 seconds.
 const JCODE_BACKFILL_TIMEOUT = "60 seconds";
 
@@ -279,6 +280,16 @@ export function jcodeUsageLimits(usage: JcodeAccountUsage): ServerProviderUsageL
   });
 }
 
+const decodeToolName = Schema.decodeUnknownOption(Schema.Struct({ toolName: Schema.String }));
+const isSubagentTool = (tool: AcpToolCallState) =>
+  SUBAGENT_TOOLS.has(
+    (
+      Option.getOrUndefined(decodeToolName(tool.data.meta))?.toolName ??
+      tool.title ??
+      ""
+    ).toLowerCase(),
+  );
+
 export function makeJcodeAcpFlavor(options: {
   readonly onUsageLimits?: ((report: ProviderUsageLimitsReport) => Effect.Effect<void>) | undefined;
 }) {
@@ -348,7 +359,7 @@ export function makeJcodeAcpFlavor(options: {
   // jcode reports a subagent tool once its input is complete; until then its row is held back.
   const extractSubagentUpdate = (tool: AcpToolCallState) =>
     toolSubagents.get(tool.toolCallId) ??
-    (tool.status === "pending" && SUBAGENT_TOOL_TITLES.has(tool.title ?? "")
+    (tool.status === "pending" && isSubagentTool(tool)
       ? {
           nativeTaskId: tool.toolCallId,
           prompt: "",

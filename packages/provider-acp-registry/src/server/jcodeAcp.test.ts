@@ -284,6 +284,8 @@ describe("jcode ACP extension", () => {
       const held = flavor.extractSubagentUpdate(tool("pending"));
       assert.deepInclude(held, { nativeTaskId: "toolu_1", prompt: "", title: null });
       assert.isUndefined(flavor.extractSubagentUpdate(tool("pending", "Reading file")));
+      // jcode's T3 integration titles these calls "Running subagent".
+      assert.isDefined(flavor.extractSubagentUpdate(tool("pending", "Running subagent")));
       // An older jcode never reports the call, so it keeps its normal tool row.
       assert.isUndefined(flavor.extractSubagentUpdate(tool("inProgress")));
 
