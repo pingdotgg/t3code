@@ -151,7 +151,6 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
       ref={scrollRef}
       data={props.rows}
       initialScrollOffset={0}
-      recycleItems={false}
       // Keep the combobox's active descendant available when the user scrolls past it.
       {...(group?.activeRowIndex === undefined
         ? {}
@@ -185,11 +184,9 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
       onReady={updateScrollFade}
       // Legend counts style padding (not class padding) in its size, end state and row positions.
       style={{ paddingTop: 8, paddingBottom: 8 }}
-      // The native scrollbar takes 6px of the group's 8px end inset.
-      contentContainerClassName={group ? "ps-2 pe-0.5" : "px-2"}
+      contentContainerClassName="px-2"
       className={cn(
         "min-h-0 scroll-py-6 overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-2",
-        group && "scrollbar-gutter-stable",
         getVirtualizedScrollFadeClassName(scrollFade),
       )}
     />
