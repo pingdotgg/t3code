@@ -289,11 +289,16 @@ export function makeThreadPullRequests(
 
   function resolveThreadPullRequestBadge(
     pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
+    status: (link: ThreadPullRequestLink) => {
+      readonly state: NonNullable<ThreadPullRequestLink["snapshot"]>["state"];
+      readonly isDraft?: boolean | undefined;
+    } | null = (link) => link.snapshot,
   ): ThreadPullRequestBadge | null {
     const visible = visibleThreadPullRequests(pullRequests ?? []);
     if (visible.length === 0) return null;
-    const states = visible.map((link) => link.snapshot?.state ?? "open");
-    const state = visible.every((link) => link.snapshot?.state === "open" && link.snapshot.isDraft)
+    const statuses = visible.map(status);
+    const states = statuses.map((entry) => entry?.state ?? "open");
+    const state = statuses.every((entry) => entry?.state === "open" && entry.isDraft)
       ? "draft"
       : states.includes("open")
         ? "open"
