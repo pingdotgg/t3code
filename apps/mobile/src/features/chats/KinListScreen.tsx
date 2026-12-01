@@ -504,34 +504,40 @@ function KinListEntries(
     refresh();
   }, [def.rev, refresh]);
   const header = kinListHeader(def, filter, totals, state.total, context.yearStartMonth);
-  const rows = state.records.map((record) =>
-    kinListRow(record, def, context, { party: filter.party?.key ?? null }),
-  );
+  const [table, setTable] = useState(false);
+  // A Money list words its rows itself; the plain rows are built only where they show.
+  const rows =
+    worded && !table
+      ? []
+      : state.records.map((record) =>
+          kinListRow(record, def, context, { party: filter.party?.key ?? null }),
+        );
   const month = kinWorkDayOf(new Date(nowMs)).slice(0, 7);
   const tabs = worded ? kinListTabs(def, filter, month, beside.counts) : [];
-  const items: ReadonlyArray<KinListItem> = worded
-    ? kinMoneyListItems({
-        def,
-        records: state.records,
-        context,
-        filter,
-        matched: beside.matched,
-        parties: beside.parties,
-        flat,
-        total: state.total,
-        // Counts come from the same hosts that page newest first.
-        dayOrdered: beside.counts !== null,
-        rates,
-      })
-    : rows.map((row) => ({ kind: "plain", id: row.key, row }));
+  const items: ReadonlyArray<KinListItem> = table
+    ? []
+    : worded
+      ? kinMoneyListItems({
+          def,
+          records: state.records,
+          context,
+          filter,
+          matched: beside.matched,
+          parties: beside.parties,
+          flat,
+          total: state.total,
+          // Counts come from the same hosts that page newest first.
+          dayOrdered: beside.counts !== null,
+          rates,
+        })
+      : rows.map((row) => ({ kind: "plain", id: row.key, row }));
   const narrowed = kinListFilterLabel(def, filter);
   const { clients } = useKinWorkChoices(props, true);
   const clientsOn = useKinSectionOn(environmentId, "clients");
-  const [table, setTable] = useState(false);
   const columns = kinListColumns(def, state.records);
   const groupings = kinListGroupings(def);
   const nothing = kinListNothing(def, filter);
-  const footer = kinListFooter(rows.length, state.total, state.more);
+  const footer = kinListFooter(state.records.length, state.total, state.more);
   const open = (task: KinRecordKey) =>
     navigation.navigate("KinWorkItem", { environmentId, orgId, task });
   const retry = () => {
@@ -619,7 +625,7 @@ function KinListEntries(
           contentContainerStyle={{
             paddingBottom: tab === null ? 96 : kinTabFoot(tab.bottomClearance),
           }}
-          data={table ? [] : items}
+          data={items}
           keyExtractor={(item) => item.id}
           getItemType={(item) => item.kind}
           extraData={state}
