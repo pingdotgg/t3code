@@ -188,6 +188,8 @@ it.effect.each([
   // Grok ACP threads: the adapter is gone, or a cursor instance took over its id.
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "retired" },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reused" },
+  // Reconcile hands the instance to cursor after the check, while the checkout is recreated.
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reconciled" },
 ])("locks rollback with %s", (row) =>
   Effect.gen(function* () {
     const { order, restoreFiles, unmanaged, leavesFolder, shared, createFails, provider } = row;
@@ -209,9 +211,10 @@ it.effect.each([
       provider === undefined ? "rollback-worktree-provider-instance" : "grok",
     );
     const driver = ProviderDriverKind.make(provider === undefined ? "codex" : "grok");
-    const registeredDrivers = new Map([
+    const registeredDrivers = new Map<string, string>([
       ["rollback-worktree-provider-instance", "codex"],
       ...(provider === "reused" ? [["grok", "cursor"] as const] : []),
+      ...(provider === "reconciled" ? [["grok", "grok"] as const] : []),
     ]);
     const checkpointId = CheckpointId.make("rollback-worktree-checkpoint");
     const scopeId = CheckpointScopeId.make("rollback-worktree-scope");
@@ -270,6 +273,7 @@ it.effect.each([
                   path: worktreePath,
                 });
                 calls.push("create");
+                if (provider === "reconciled") registeredDrivers.set("grok", "cursor");
                 if (createFails) return yield* Effect.die("the branch is gone");
                 yield* fileSystem
                   .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
@@ -337,6 +341,14 @@ it.effect.each([
                     cwd: worktreePath,
                   });
                 }
+                if (
+                  registeredDrivers.get(input.modelSelection.instanceId) !== input.expectedDriver
+                ) {
+                  return yield* new ProviderSessionManager.ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                  });
+                }
                 calls.push("session");
                 yield* Deferred.succeed(openEntered, undefined);
                 if (order === "rollback-first") yield* Deferred.await(release);
@@ -397,8 +409,13 @@ it.effect.each([
       if (provider !== undefined) {
         const error = yield* Fiber.join(rollback).pipe(Effect.flip);
         assert.equal(error._tag, "CheckpointRollbackExecutionError");
-        // No checkout, session or snapshot restore, and the folder is left as it was.
-        assert.deepEqual(calls, ["cleanup"]);
+        // No session or snapshot restore, and the folder is as it was: never checked out, or
+        // its checkout replaced by the set-aside files once the session refused to open.
+        assert.deepEqual(
+          calls,
+          provider === "reconciled" ? ["cleanup", "prune", "create"] : ["cleanup"],
+        );
+        assert.deepEqual(yield* fileSystem.readDirectory(worktreePath), ["unsaved.txt"]);
         assert.equal(
           yield* fileSystem.readFileString(path.join(worktreePath, "unsaved.txt")),
           "keep",
@@ -431,6 +448,12 @@ it.effect.each([
       if (!recreates) {
         assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt")));
       }
+      // A recreated checkout's set-aside folder is gone once the session opens.
+      assert.isFalse(
+        (yield* fileSystem.readDirectory(path.dirname(worktreePath))).some((entry) =>
+          entry.startsWith(".t3-replaced-"),
+        ),
+      );
     }).pipe(Effect.provide(testLayer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
