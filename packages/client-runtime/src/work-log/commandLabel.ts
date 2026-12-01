@@ -718,6 +718,7 @@ function readHeredocDelimiter(
   for (; index < command.length; index += 1) {
     const character = command[index]!;
     if (escaping) {
+      if (quote === '"' && !'$`"\\\n'.includes(character)) delimiter += "\\";
       delimiter += character;
       escaping = false;
       continue;

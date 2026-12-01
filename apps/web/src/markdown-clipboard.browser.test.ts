@@ -70,10 +70,10 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "URL-shaped labels whose destination differs or cannot autolink bare",
       plain:
-        "Check https://t3.codes, https://t3.codes/docs, http://t3.codes, and https://t3.codes/a b.",
-      html: '<p>Check <a href="https://example.org/other">https://t3.codes</a>, <a href="https://t3.codes/docs/">https://t3.codes/docs</a>, <a href="https://t3.codes/">http://t3.codes</a>, and <a href="https://t3.codes/a%20b">https://t3.codes/a b</a>.</p>',
+        "Check https://t3.codes, https://t3.codes/docs, http://t3.codes, https://T3.CODES/docs., and https://t3.codes/a b.",
+      html: '<p>Check <a href="https://example.org/other">https://t3.codes</a>, <a href="https://t3.codes/docs/">https://t3.codes/docs</a>, <a href="https://t3.codes/">http://t3.codes</a>, <a href="https://t3.codes/docs.">https://T3.CODES/docs.</a>, and <a href="https://t3.codes/a%20b">https://t3.codes/a b</a>.</p>',
       expected:
-        "Check [https://t3.codes](https://example.org/other), [https://t3.codes/docs](https://t3.codes/docs/), [http://t3.codes](https://t3.codes/), and [https://t3.codes/a b](https://t3.codes/a%20b).",
+        "Check [https://t3.codes](https://example.org/other), [https://t3.codes/docs](https://t3.codes/docs/), [http://t3.codes](https://t3.codes/), [https://T3.CODES/docs.](https://t3.codes/docs.), and [https://t3.codes/a b](https://t3.codes/a%20b).",
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
@@ -93,6 +93,32 @@ describe("restoring pasted Markdown links", () => {
       ],
     });
   });
+});
+
+describe("copying rendered Markdown links", () => {
+  it.each(["Guide", "https://example.com/?q=&amp;copy;"])(
+    "round trips literal entity names in the destination of %s",
+    (label) => {
+      const container = document.createElement("div");
+      container.innerHTML = `<p>See <a href="https://example.com/?q=&amp;copy;">${label}</a> now</p>`;
+      const range = document.createRange();
+      range.selectNodeContents(container.firstChild!);
+      const paragraph = markdownTree(serializeRenderedMarkdownFragment(range.cloneContents()))
+        .children[0];
+      expect(paragraph).toMatchObject({
+        tagName: "p",
+        children: [
+          { type: "text", value: "See " },
+          {
+            tagName: "a",
+            properties: { href: "https://example.com/?q=&copy;" },
+            children: [{ type: "text", value: container.querySelector("a")!.textContent }],
+          },
+          { type: "text", value: " now" },
+        ],
+      });
+    },
+  );
 });
 
 describe("copying rendered Markdown tables", () => {
