@@ -4909,6 +4909,59 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { threadId, activeRun, wakeRun };
     });
 
+  // regression: a read that started at an older head must not move the watch backwards
+  it.effect(
+    "rejects a watch sync read overtaken by a newer head without moving the watch backwards",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { threadId } = yield* queuedWatchWake("pr-watch-stale-head");
+        const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+        const current = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.find(
+          (link) => link.number === 7,
+        )?.watch;
+        assert.isDefined(current);
+        const newer = { ...current, headSha: "head-b", checksPending: true };
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make("pr-watch-stale-head-newer"),
+          threadId,
+          ...key,
+          startedAt: current.startedAt,
+          watch: newer,
+          headShaBefore: current.headSha,
+        });
+        const stale = yield* orchestrator
+          .dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make("pr-watch-stale-head-late"),
+            threadId,
+            ...key,
+            startedAt: current.startedAt,
+            watch: { ...current, headSha: "head-a" },
+            headShaBefore: current.headSha,
+          })
+          .pipe(Effect.flip);
+        assert.equal(stale._tag, "OrchestratorDispatchError");
+        assert.equal(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.find(
+            (link) => link.number === 7,
+          )?.watch?.headSha,
+          "head-b",
+        );
+        // A read that started at the current head still applies.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make("pr-watch-stale-head-current"),
+          threadId,
+          ...key,
+          startedAt: current.startedAt,
+          watch: newer,
+          headShaBefore: newer.headSha,
+        });
+      }),
+  );
+
   // regression: #29898 settle on merge cancelled a watch wake queued behind the finished run
   it.effect("automatic settlement refuses a held wake only within the queued-turn grace", () =>
     Effect.gen(function* () {
