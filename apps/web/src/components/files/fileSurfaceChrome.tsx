@@ -167,10 +167,12 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
 
 /** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */
 export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
+  // composedPath()[0] sees inputs inside shadow roots, such as a code cell's Find bar.
+  const origin = event.nativeEvent.composedPath()[0];
   if (
     !isScopedSelectAllEvent(event) ||
-    event.target instanceof HTMLInputElement ||
-    event.target instanceof HTMLTextAreaElement
+    origin instanceof HTMLInputElement ||
+    origin instanceof HTMLTextAreaElement
   ) {
     return;
   }
