@@ -144,6 +144,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["**https://example.com/docs**", "https://example.com/docs", 2],
+    ["*https://example.com/docs*", "https://example.com/docs", 1],
+    ["see **https://example.com/docs**.", "https://example.com/docs", 6],
+    ["https://example.com/search?q=*", "https://example.com/search?q=*", 0],
+    ["**https://example.com/files/***", "https://example.com/files/*", 2],
+  ])(
+    "ends a URL before the Markdown emphasis marks around it, and only those, in %s",
+    (line, text, start) => {
+      expect(extractTerminalLinks(line)).toEqual([
+        { kind: "url", text, start, end: start + text.length },
+      ]);
+    },
+  );
+
+  it.each([
     ["https://example.com/a(b)c)", "https://example.com/a(b)c"],
     ["https://example.com/(docs)", "https://example.com/(docs)"],
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
