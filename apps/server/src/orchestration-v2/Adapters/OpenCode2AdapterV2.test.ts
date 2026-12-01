@@ -4687,6 +4687,22 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("shows a form a finished background child asks after a stream gap hid its start", () =>
+    Effect.gen(function* () {
+      const form = { ...colorForm, sessionID: CHILD };
+      const { runtime, thread } = yield* resumed([
+        ...launchedAndRunning,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        childReport("msg_report", "CHILD_OK"),
+        event("form.created", { form }),
+      ]);
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.equal((yield* Fiber.join(requested))?.nativeRequestRef?.nativeId, form.id);
+    }),
+  );
+
   it.effect("keeps a background child's question open past its parent's turn end", () =>
     Effect.gen(function* () {
       const form = { ...colorForm, sessionID: CHILD };
