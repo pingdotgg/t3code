@@ -334,7 +334,10 @@ function programIndex(words: ReadonlyArray<Word>): number {
       // `env -- FOO=1 cmd` still takes assignments after the options end.
       if (isOption || /^[A-Za-z_]\w*=/u.test(value)) {
         const takesValue =
-          isOption && (valueOptions.has(value) || (isTimeout && /^-[fpv]*[ks]$/u.test(value)));
+          isOption &&
+          (valueOptions.has(value) ||
+            (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[uC]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
         break;

@@ -399,7 +399,7 @@ export function buildReviewThreads(
   for (const comment of comments) {
     const root = rootOf(comment);
     const inline = root.inline;
-    const path = trimmed(inline?.path);
+    const path = inline?.path || null;
     if (path === null) continue;
     if (root.id === comment.id) {
       const side = inline?.to === null || inline?.to === undefined ? "left" : "right";
@@ -448,7 +448,7 @@ export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments
     const body = comment.content?.raw ?? "";
     if (body.trim().length === 0) continue;
     kept.push(comment);
-    const path = trimmed(comment.inline?.path);
+    const path = comment.inline?.path || null;
     comments.push({
       id: String(comment.id),
       kind: path === null ? "issue-comment" : "review-comment",
