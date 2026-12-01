@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { dismissContextMenu, showContextMenuFallback } from "../../contextMenuFallback";
 import { act, render } from "../../../test/render";
 import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
@@ -107,6 +108,58 @@ it("opens search from the physical Slash and F keys on non-US layouts", async ()
     expect(event.defaultPrevented, JSON.stringify(init)).toBe(opens);
     if (opens) await expect.element(search).toHaveFocus();
   }
+});
+
+it("ignores / and Mod+F while a fallback context menu is open", async () => {
+  await using _screen = await renderNav();
+  using _menuCleanup = { [Symbol.dispose]: () => dismissContextMenu() };
+  const contextMenu = page.getByRole("menu", { name: "Context menu" });
+  const unarchiveItem = page.getByRole("menuitem", { name: "Unarchive" });
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  const pressModFOn = async (target: Element) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "f",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => target.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+
+  const menu = showContextMenuFallback([{ id: "unarchive", label: "Unarchive" }]);
+  await expect.element(contextMenu).toBeVisible();
+  await expect.element(contextMenu).toHaveFocus();
+
+  await userEvent.keyboard("/");
+  await expect.element(contextMenu).toBeVisible();
+  await expect.element(contextMenu).toHaveFocus();
+  await expect.element(search).not.toHaveFocus();
+
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(unarchiveItem).toHaveFocus();
+  const modFPreventedOnMenu = await pressModFOn(unarchiveItem.element());
+  expect(modFPreventedOnMenu).toBe(false);
+  await expect.element(contextMenu).toBeVisible();
+  await expect.element(unarchiveItem).toHaveFocus();
+  await expect.element(search).not.toHaveFocus();
+
+  await userEvent.keyboard("{Escape}");
+  await expect(menu).resolves.toBeNull();
+  await expect.element(contextMenu).not.toBeInTheDocument();
+
+  await userEvent.keyboard("/");
+  await expect.element(search).toHaveFocus();
+
+  await act(() => {
+    const el = search.element();
+    if (el instanceof HTMLElement) el.blur();
+  });
+  await expect.element(search).not.toHaveFocus();
+
+  const modFPreventedOnBody = await pressModFOn(document.body);
+  expect(modFPreventedOnBody).toBe(true);
+  await expect.element(search).toHaveFocus();
 });
 
 it("moves Tab through every settings section", async () => {
