@@ -402,12 +402,12 @@ export function createReadOnlyPromptFilter() {
   return {
     filter(data: string, readOnly: boolean): string {
       const text = held + data;
-      held = "";
-      if (!readOnly) return text;
+      // Hold a mark's start in either mode: the viewer can turn read-only before it ends.
       let keep = Math.min(text.length, SHELL_REDRAWS_PROMPT.length - 1);
       while (keep > 0 && !SHELL_REDRAWS_PROMPT.startsWith(text.slice(-keep))) keep -= 1;
       held = text.slice(text.length - keep);
-      return text.slice(0, text.length - keep).replaceAll(SHELL_REDRAWS_PROMPT, SHELL_KEEPS_PROMPT);
+      const ready = text.slice(0, text.length - keep);
+      return readOnly ? ready.replaceAll(SHELL_REDRAWS_PROMPT, SHELL_KEEPS_PROMPT) : ready;
     },
     reset() {
       held = "";
