@@ -276,7 +276,14 @@ export default function PdfViewer(props: {
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const [revision, setRevision] = useState(0);
+  // Signed URL renewals do not reload the document, but a retry follows them until its fetch succeeds.
   const [src, setSrc] = useState(props.src);
+  const [retrying, setRetrying] = useState(false);
+  if (retrying && src !== props.src) {
+    setSrc(props.src);
+    setError(null);
+    setPdf(null);
+  }
   const [reconnects, setReconnects] = useState(props.reconnects);
   if (reconnects !== props.reconnects) {
     setReconnects(props.reconnects);
@@ -335,6 +342,7 @@ export default function PdfViewer(props: {
     void readBoundedDocument(src, controller.signal, revision > 0 ? "reload" : "default")
       .then(async (bytes) => {
         controller.signal.throwIfAborted();
+        setRetrying(false);
         task = openPdf(bytes);
         task.onPassword = (updatePassword: (password: string) => void, reason: number) => {
           if (controller.signal.aborted) return;
@@ -760,6 +768,7 @@ export default function PdfViewer(props: {
             onRetry={() => {
               setError(null);
               setPdf(null);
+              setRetrying(true);
               setRevision((value) => value + 1);
             }}
           />
