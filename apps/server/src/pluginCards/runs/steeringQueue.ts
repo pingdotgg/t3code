@@ -337,7 +337,7 @@ export const makeSteeringQueue = Effect.fn("SteeringQueue.make")(function* (opti
       clientRequestId: input.clientRequestId,
       epoch: 1,
     };
-    yield* lock.withPermits(1)(commit([...messages, message], "strict"));
+    yield* lock.withPermits(1)(Effect.suspend(() => commit([...messages, message], "strict")));
     yield* wake(input.slug);
     return { message: toWire(message) } satisfies PluginRunSendResult;
   });

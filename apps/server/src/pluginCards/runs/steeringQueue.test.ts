@@ -2,7 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { PluginRunMessage, PluginRunSendInput } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -51,7 +53,15 @@ const sendInput = (
   extra: Partial<PluginRunSendInput> = {},
 ): PluginRunSendInput => ({ slug: SLUG, to: "supervisor", text, clientRequestId, ...extra });
 
-const setup = Effect.fnUntraced(function* (seed?: (checkout: string) => unknown) {
+const setup = Effect.fnUntraced(function* (
+  seed?: (checkout: string) => unknown,
+  wrap: {
+    readonly fileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
+    readonly runner?: (
+      runner: ProcessRunner.ProcessRunner["Service"],
+    ) => ProcessRunner.ProcessRunner["Service"];
+  } = {},
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-steering-" });
@@ -102,12 +112,15 @@ const setup = Effect.fnUntraced(function* (seed?: (checkout: string) => unknown)
   );
 
   const hostEnv = yield* HostProcess.Environment;
+  const runner = yield* ProcessRunner.ProcessRunner;
   const queue = yield* makeSteeringQueue({ statePath, initiativesRoot: root }).pipe(
     Effect.provideService(HostProcess.Environment, {
       ...hostEnv,
       PATH: `${bin}:${hostEnv.PATH ?? ""}`,
       FAKE_DP_DIR: fakeDir,
     }),
+    Effect.provideService(FileSystem.FileSystem, wrap.fileSystem?.(fs) ?? fs),
+    Effect.provideService(ProcessRunner.ProcessRunner, wrap.runner?.(runner) ?? runner),
   );
   const changed = yield* Queue.unbounded<void>();
   yield* Stream.runForEach(queue.changes, () => Queue.offer(changed, undefined)).pipe(
@@ -320,6 +333,72 @@ it.layer(services)("steering queue", (it) => {
       expect(yield* h.queue.messagesFor(SLUG)).toHaveLength(1);
       expect(yield* h.calls).toHaveLength(3);
       expect(yield* h.tabSends).toHaveLength(1);
+    }),
+  );
+
+  it.effect("keeps both of two sends that wait for the queue together", () =>
+    Effect.gen(function* () {
+      const persistEntered = yield* Deferred.make<void>();
+      const persistRelease = yield* Deferred.make<void>();
+      let holdPersist = true;
+      const lookupsDone = yield* Queue.unbounded<void>();
+      const lookupRelease = yield* Deferred.make<void>();
+      let holdLookups = false;
+      const h = yield* setup(undefined, {
+        // The queue persists only through renames, so this holds the first send inside the lock.
+        fileSystem: (fs) => ({
+          ...fs,
+          rename: (from, to) =>
+            Effect.suspend(() => {
+              if (!holdPersist) return fs.rename(from, to);
+              holdPersist = false;
+              return Deferred.succeed(persistEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(persistRelease)),
+                Effect.andThen(fs.rename(from, to)),
+              );
+            }),
+        }),
+        // Released after dp answers, so only synchronous work separates a send from the lock.
+        runner: (runner) => ({
+          run: (input) =>
+            Effect.suspend(() =>
+              holdLookups && input.args[0] === "pair"
+                ? runner
+                    .run(input)
+                    .pipe(
+                      Effect.tap(() =>
+                        Queue.offer(lookupsDone, undefined).pipe(
+                          Effect.andThen(Deferred.await(lookupRelease)),
+                        ),
+                      ),
+                    )
+                : runner.run(input),
+            ),
+        }),
+      });
+
+      const first = yield* h.queue.send(sendInput("first", "req-1")).pipe(Effect.forkScoped);
+      yield* Deferred.await(persistEntered);
+      holdLookups = true;
+      const second = yield* h.queue.send(sendInput("second", "req-2")).pipe(Effect.forkScoped);
+      const third = yield* h.queue.send(sendInput("third", "req-3")).pipe(Effect.forkScoped);
+      yield* Queue.take(lookupsDone);
+      yield* Queue.take(lookupsDone);
+      holdLookups = false;
+      yield* Deferred.succeed(lookupRelease, undefined);
+      yield* Deferred.succeed(persistRelease, undefined);
+
+      const sent = [
+        (yield* Fiber.join(first)).message,
+        (yield* Fiber.join(second)).message,
+        (yield* Fiber.join(third)).message,
+      ];
+      const byText = (entries: ReadonlyArray<PluginRunMessage>) =>
+        entries.map((entry) => [entry.text, entry.id]).sort();
+      const expected = byText(sent);
+      expect(expected.map(([text]) => text)).toEqual(["first", "second", "third"]);
+      expect(byText(yield* h.queue.messagesFor(SLUG))).toEqual(expected);
+      expect(byText((yield* h.persisted).messages)).toEqual(expected);
     }),
   );
 
