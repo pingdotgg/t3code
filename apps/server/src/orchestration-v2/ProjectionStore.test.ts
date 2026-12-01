@@ -9280,6 +9280,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            providerInstanceId: sqlShell.providerInstanceId,
+            modelSelection: sqlShell.modelSelection,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
             usageLimitResetAt: sqlShell.usageLimitResetAt,
@@ -9484,6 +9486,103 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
+      const earlyArmed = (yield* store.getLimitRecoveryCandidates({
+        ...recoveryOptions,
+        includeEarlyArmed: true,
+      })).find((row) => row.id === threadId);
+      assert.isDefined(earlyArmed);
+      assert.strictEqual(earlyArmed?.providerInstanceId, providerInstanceId);
+      assert.strictEqual(earlyArmed?.modelSelection.model, modelSelection.model);
+      // Switching to a different model on the same instance withholds early recovery bound to the failed model.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.modelSelection.model', 'other-model')
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          includeEarlyArmed: true,
+        })).find((row) => row.id === threadId),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.modelSelection.model', ${modelSelection.model})
+        WHERE thread_id = ${threadId}`;
+
+      // Limit-owned snooze stays eligible for early recovery; a manual snooze is held back.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(
+          payload_json,
+          '$.limitRecovery.snooze', json('true'),
+          '$.snoozedUntil', ${limitItem.failure.resetAt}
+        )
+        WHERE thread_id = ${threadId}`;
+      assert.isDefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          includeEarlyArmed: true,
+        })).find((row) => row.id === threadId),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.snooze', json('false'))
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          includeEarlyArmed: true,
+        })).find((row) => row.id === threadId),
+      );
+
+      // waitForReset suppresses early recovery before resetAt, and retains saved resetAt if the error omits it.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(
+          payload_json,
+          '$.snoozedUntil', NULL,
+          '$.limitRecovery.waitForReset', json('true')
+        )
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          includeEarlyArmed: true,
+        })).find((row) => row.id === threadId),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_remove(payload_json, '$.failure.resetAt')
+        WHERE turn_item_id = ${limitItem.id}`;
+      const waitDueWithoutFailureReset = (yield* store.getLimitRecoveryCandidates({
+        ...recoveryOptions,
+        now: reset,
+      })).find((row) => row.id === threadId);
+      assert.strictEqual(waitDueWithoutFailureReset?.usageLimitResetAt, limitItem.failure.resetAt);
+      // A shifted resetAt on a waitForReset run still surfaces for re-arming when global autoResume is off.
+      const shiftedResetAt = DateTime.formatIso(DateTime.add(reset, { seconds: 1 }));
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${shiftedResetAt})
+        WHERE turn_item_id = ${limitItem.id}`;
+      assert.strictEqual(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          autoResume: false,
+          snooze: false,
+          includeEarlyArmed: true,
+        })).find((row) => row.id === threadId)?.usageLimitResetAt,
+        shiftedResetAt,
+      );
+      // Equivalent Z and +00:00 resetAt instants match without falling into re-arming.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt.replace("Z", "+00:00")})
+        WHERE turn_item_id = ${limitItem.id}`;
+      assert.isDefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          now: reset,
+        })).find((row) => row.id === threadId),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt})
+        WHERE turn_item_id = ${limitItem.id}`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
       assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({

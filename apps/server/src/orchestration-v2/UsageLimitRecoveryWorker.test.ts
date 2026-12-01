@@ -1,27 +1,62 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RunId, ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  CommandId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  UsageLimitSourceId,
+  type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
+  type ServerProvider,
+  type UsageLimitSourceSnapshot,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
-import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import {
+  limitRecoveryCommand,
+  type UsageLimitClearanceContext,
+} from "./UsageLimitRecoveryWorker.ts";
 
-it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
+const makeProvider = (overrides?: Partial<ServerProvider>): ServerProvider => ({
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-10-19T12:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+  ...overrides,
+});
+
+it.effect("idle sweeps skip SQL until the next wake time, relevant event, or usage update", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
     const startMs = Date.parse("2026-07-01T09:00:00.000Z");
     const queries = yield* Queue.unbounded<number>();
     const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+    const sourceChanges = yield* Queue.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
     const layer = UsageLimitRecoveryWorker.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -42,12 +77,20 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.fromQueue(events),
           }),
-          Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({
-              autoResumeLimitedThreads: true,
-              snoozeLimitedThreads: false,
-            } as never),
-            streamChanges: Stream.never,
+          ServerSettings.layerTest({
+            autoResumeLimitedThreads: true,
+            snoozeLimitedThreads: false,
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+            streamChanges: Stream.fromQueue(providerChanges),
+          }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            current: Effect.succeed([]),
+            streamChanges: Stream.fromQueue(sourceChanges),
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+            shouldRunHostWork: Effect.succeed(false),
           }),
         ),
       ),
@@ -66,6 +109,151 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       yield* TestClock.adjust("5 seconds");
       // A streaming item at 90s does not wake it; the failed run does on the 95s tick.
       assert.equal(yield* Queue.take(queries), 95_000);
+
+      const snapshot = makeProvider({
+        usageLimits: {
+          checkedAt: "2026-07-01T09:01:40.000Z",
+          windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+        },
+      });
+      yield* Queue.offer(providerChanges, [snapshot]);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal(yield* Queue.take(queries), 100_000);
+
+      // An unrelated change (same usage signature) does not trigger another SQL sweep;
+      // the next recorded sweep timestamp comes from the hub update at 120s, not 105s.
+      yield* Queue.offer(providerChanges, [{ ...snapshot, checkedAt: "2026-07-01T09:01:45.000Z" }]);
+      yield* TestClock.adjust("15 seconds");
+
+      yield* Queue.offer(sourceChanges, [
+        {
+          id: UsageLimitSourceId.make("hub-1"),
+          kind: "cliproxy",
+          label: "Hub",
+          origin: "https://hub.example",
+          checkedAt: "2026-07-01T09:02:00.000Z",
+          accounts: [],
+        },
+      ]);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal(yield* Queue.take(queries), 120_000);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("refreshes waiting providers on an unattended server with no client lease", () =>
+  Effect.gen(function* () {
+    const startIso = "2026-07-01T09:00:00.000Z";
+    const startMs = Date.parse(startIso);
+    const resetIso = "2026-07-01T12:00:00.000Z";
+    yield* TestClock.setTime(startMs);
+
+    const providerRef = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+      makeProvider({
+        checkedAt: startIso,
+        usageLimits: {
+          checkedAt: startIso,
+          windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 100 }],
+        },
+      }),
+    ]);
+    const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+    const refreshes = yield* Queue.unbounded<string>();
+    const dispatched = yield* Queue.unbounded<OrchestrationV2Command>();
+    const hostWorkRef = yield* Ref.make(false);
+
+    const waitingCandidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
+      id: ThreadId.make("thread:headless"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+      status: "failed",
+      lastErrorClass: "usage_limit",
+      usageLimitResetAt: resetIso,
+      latestRunId: RunId.make("run:headless"),
+      latestRunCompletedAt: DateTime.makeUnsafe(startMs),
+      updatedAt: DateTime.makeUnsafe(startMs),
+      archivedAt: null,
+      settledOverride: null,
+      pendingRuntimeRequest: null,
+      limitRecovery: {
+        runId: RunId.make("run:headless"),
+        resetAt: resetIso,
+        autoResume: true,
+        snooze: false,
+        requestId: CommandId.make("arm:headless"),
+      },
+      snoozedUntil: null,
+    };
+
+    const layer = UsageLimitRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Scheduler.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getLimitRecoveryCandidates: () => Effect.succeed([waitingCandidate]),
+            getLimitRecoveryWakeAt: () => Effect.succeed(Date.parse(resetIso)),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            dispatch: (command) =>
+              Queue.offer(dispatched, command as OrchestrationV2Command).pipe(
+                Effect.as({} as never),
+              ),
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+          }),
+          ServerSettings.layerTest({
+            autoResumeLimitedThreads: true,
+            snoozeLimitedThreads: false,
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Ref.get(providerRef),
+            streamChanges: Stream.fromQueue(providerChanges),
+            refreshUsageLimits: (instanceId) =>
+              Effect.gen(function* () {
+                // Multi-step provider/hub probes can exceed 15s and must not be truncated by the worker.
+                yield* Effect.sleep("20 seconds");
+                const nowIso = DateTime.formatIso(yield* DateTime.now);
+                yield* Queue.offer(refreshes, instanceId ?? "all");
+                const cleared = [
+                  makeProvider({
+                    checkedAt: nowIso,
+                    usageLimits: {
+                      checkedAt: nowIso,
+                      windows: [
+                        { id: "primary", kind: "session", label: "Session", usedPercent: 0 },
+                      ],
+                    },
+                  }),
+                ];
+                yield* Ref.set(providerRef, cleared);
+                yield* Queue.offer(providerChanges, cleared);
+              }),
+          }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            current: Effect.succeed([]),
+            streamChanges: Stream.never,
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+            shouldRunHostWork: Ref.get(hostWorkRef),
+          }),
+        ),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      // Constrained host (e.g. battery/locked) skips refresh at the 5-minute interval.
+      yield* TestClock.adjust("5 minutes");
+      // Once host work is allowed (still with zero client leases), the next interval starts a 20s refresh and resumes.
+      yield* Ref.set(hostWorkRef, true);
+      yield* TestClock.adjust("5 minutes");
+      yield* TestClock.adjust("20 seconds");
+      assert.equal(yield* Queue.take(refreshes), "codex");
+      yield* TestClock.adjust("5 seconds");
+      const command = yield* Queue.take(dispatched);
+      assert(command.type === "message.dispatch");
+      assert.equal(command.usageLimitContinuationOfRunId, waitingCandidate.latestRunId);
+      assert.equal(command.usageLimitClearedAt, "2026-07-01T09:10:20.000Z");
     }).pipe(Effect.provide(layer));
   }),
 );
@@ -73,10 +261,19 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
 const HOUR_MS = 60 * 60 * 1000;
 const nowMs = Date.parse("2026-10-19T12:00:00.000Z");
 
-const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
+const failedThread = (
+  failedAgoMs: number,
+  resetAgoMs: number,
+  overrides?: Partial<ProjectionStore.ProjectionLimitRecoveryCandidate>,
+) => {
   const failedAt = DateTime.makeUnsafe(nowMs - failedAgoMs);
   const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
     id: ThreadId.make("thread:limited"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.2-sol",
+    },
     status: "failed",
     lastErrorClass: "usage_limit",
     usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - resetAgoMs)),
@@ -88,6 +285,7 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
     pendingRuntimeRequest: null,
     limitRecovery: null,
     snoozedUntil: null,
+    ...overrides,
   };
   return candidate;
 };
@@ -114,5 +312,451 @@ describe("limitRecoveryCommand arming", () => {
   it("does not arm a reset that is 24 hours and 1ms overdue", () => {
     const thread = failedThread(30 * HOUR_MS, 24 * HOUR_MS + 1);
     assert.isNull(limitRecoveryCommand(thread, true, nowMs));
+  });
+});
+
+describe("limitRecoveryCommand early allowance restoration", () => {
+  const resetAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs + 3 * HOUR_MS));
+  const freshAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 10_000));
+  const staleAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs - HOUR_MS));
+
+  const armedThread = (
+    overrides?: Partial<ProjectionStore.ProjectionLimitRecoveryCandidate>,
+  ): ProjectionStore.ProjectionLimitRecoveryCandidate =>
+    failedThread(HOUR_MS, -3 * HOUR_MS, {
+      usageLimitResetAt: resetAt,
+      limitRecovery: {
+        runId: RunId.make("run:limited"),
+        resetAt,
+        autoResume: true,
+        snooze: false,
+        requestId: CommandId.make("arm:1"),
+      },
+      ...overrides,
+    });
+
+  it("dispatches an early continuation when a fresh provider reading shows capacity restored", () => {
+    const thread = armedThread();
+    const clearance: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              { id: "primary", kind: "session", label: "Session", usedPercent: 0 },
+              { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 25 },
+            ],
+          },
+        }),
+      ],
+    };
+    const command = limitRecoveryCommand(thread, true, nowMs, false, clearance);
+    assert(command?.type === "message.dispatch");
+    assert.equal(command.usageLimitContinuationOfRunId, thread.latestRunId);
+    assert.equal(command.usageLimitClearedAt, freshAt);
+  });
+
+  it("rejects stale, unavailable, empty, still-exhausted, and waitForReset readings before reset", () => {
+    const thread = armedThread();
+    const cases: ReadonlyArray<UsageLimitClearanceContext> = [
+      {
+        providers: [
+          makeProvider({
+            usageLimits: {
+              checkedAt: staleAt,
+              windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+            },
+          }),
+        ],
+      },
+      {
+        providers: [
+          makeProvider({
+            usageLimits: {
+              checkedAt: freshAt,
+              windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+              unavailable: { reason: "probeFailed" },
+            },
+          }),
+        ],
+      },
+      {
+        providers: [
+          makeProvider({
+            usageLimits: { checkedAt: freshAt, windows: [] },
+          }),
+        ],
+      },
+      {
+        providers: [
+          makeProvider({
+            usageLimits: {
+              checkedAt: freshAt,
+              windows: [
+                { id: "primary", kind: "session", label: "Session", usedPercent: 0 },
+                { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 100 },
+              ],
+            },
+          }),
+        ],
+      },
+    ];
+    for (const clearance of cases) {
+      assert.isNull(limitRecoveryCommand(thread, true, nowMs, false, clearance));
+    }
+
+    const clear: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+          },
+        }),
+      ],
+    };
+    const waiting = armedThread({
+      limitRecovery: {
+        runId: RunId.make("run:limited"),
+        resetAt,
+        autoResume: true,
+        snooze: false,
+        waitForReset: true,
+        requestId: CommandId.make("arm:wait"),
+      },
+    });
+    assert.isNull(limitRecoveryCommand(waiting, true, nowMs, false, clear));
+    const atReset = limitRecoveryCommand(waiting, true, Date.parse(resetAt), false, clear);
+    assert(atReset?.type === "message.dispatch");
+    assert.isUndefined(atReset.usageLimitClearedAt);
+  });
+
+  it("preserves manual arming on a shifted waitForReset deadline and matches Z/+00:00 instants", () => {
+    const shiftedResetAt = DateTime.formatIso(DateTime.makeUnsafe(Date.parse(resetAt) + 1_000));
+    const shiftedThread = armedThread({
+      usageLimitResetAt: shiftedResetAt,
+      limitRecovery: {
+        runId: RunId.make("run:limited"),
+        resetAt,
+        autoResume: true,
+        snooze: false,
+        waitForReset: true,
+        requestId: CommandId.make("arm:wait"),
+      },
+    });
+    // Even with global autoResume=false, revising the deadline keeps the thread armed.
+    const rearm = limitRecoveryCommand(shiftedThread, false, nowMs, false);
+    assert(rearm?.type === "thread.metadata.update");
+    assert.equal(rearm.limitRecovery?.resetAt, shiftedResetAt);
+    assert.isTrue(rearm.limitRecovery?.autoResume);
+
+    const offsetThread = armedThread({
+      usageLimitResetAt: resetAt.replace("Z", "+00:00"),
+      limitRecovery: {
+        runId: RunId.make("run:limited"),
+        resetAt,
+        autoResume: true,
+        snooze: false,
+        requestId: CommandId.make("arm:offset"),
+      },
+    });
+    const clear: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+          },
+        }),
+      ],
+    };
+    const offsetCmd = limitRecoveryCommand(offsetThread, false, nowMs, false, clear);
+    assert(offsetCmd?.type === "message.dispatch");
+  });
+
+  it("requires positive evidence for the failed model and ignores HTTP display quotas", () => {
+    const unrelatedModelClearance: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              {
+                id: "primary",
+                kind: "session",
+                label: "Session",
+                usedPercent: 0,
+                modelIds: ["other-model"],
+              },
+            ],
+          },
+        }),
+      ],
+    };
+    assert.isNull(limitRecoveryCommand(armedThread(), true, nowMs, false, unrelatedModelClearance));
+
+    const opencodeInstanceId = ProviderInstanceId.make("opencode");
+    const opencodeNonGoThread = armedThread({
+      providerInstanceId: opencodeInstanceId,
+      modelSelection: { instanceId: opencodeInstanceId, model: "anthropic/claude-sonnet" },
+    });
+    const opencodeGoOnlyClearance: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          instanceId: opencodeInstanceId,
+          driver: ProviderDriverKind.make("opencode"),
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [{ id: "go_session", kind: "session", label: "Go", usedPercent: 10 }],
+          },
+        }),
+      ],
+    };
+    assert.isNull(
+      limitRecoveryCommand(opencodeNonGoThread, true, nowMs, false, opencodeGoOnlyClearance),
+    );
+
+    const exhaustedCodexWithHttpDisplay: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 100 }],
+          },
+        }),
+      ],
+      usageLimitSources: [
+        {
+          id: UsageLimitSourceId.make("http-1"),
+          kind: "http",
+          label: "Display budget",
+          checkedAt: freshAt,
+          accounts: [],
+          quotaAccounts: [
+            {
+              id: "budget",
+              label: "Budget",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 15 }],
+            },
+          ],
+        },
+      ],
+    };
+    assert.isNull(
+      limitRecoveryCommand(armedThread(), true, nowMs, false, exhaustedCodexWithHttpDisplay),
+    );
+  });
+
+  it("ignores non-blocking overflow caps and unrelated Claude model-scoped windows", () => {
+    const codexSeatThread = armedThread();
+    const codexSeatClearance: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              { id: "primary", kind: "session", label: "Session", usedPercent: 0 },
+              { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 10 },
+              {
+                id: "individual",
+                kind: "monthly",
+                label: "Monthly credit limit",
+                usedPercent: 100,
+              },
+            ],
+          },
+        }),
+      ],
+    };
+    const codexSeatCmd = limitRecoveryCommand(
+      codexSeatThread,
+      true,
+      nowMs,
+      false,
+      codexSeatClearance,
+    );
+    assert(codexSeatCmd?.type === "message.dispatch");
+
+    const codexCreditOnlyClearance: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              {
+                id: "individual",
+                kind: "monthly",
+                label: "Monthly credit limit",
+                usedPercent: 100,
+              },
+            ],
+          },
+        }),
+      ],
+    };
+    assert.isNull(
+      limitRecoveryCommand(codexSeatThread, true, nowMs, false, codexCreditOnlyClearance),
+    );
+
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const claudeClearance: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          instanceId: claudeInstanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              { id: "five_hour", kind: "session", label: "Session", usedPercent: 0 },
+              { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 10 },
+              { id: "seven_day_opus", kind: "weekly", label: "Weekly · Opus", usedPercent: 100 },
+              { id: "monthly_spend", kind: "monthly", label: "Monthly spend", usedPercent: 100 },
+            ],
+          },
+        }),
+      ],
+    };
+    const sonnetThread = armedThread({
+      providerInstanceId: claudeInstanceId,
+      modelSelection: { instanceId: claudeInstanceId, model: "claude-sonnet-5-5" },
+    });
+    const opusThread = armedThread({
+      providerInstanceId: claudeInstanceId,
+      modelSelection: { instanceId: claudeInstanceId, model: "claude-opus-5-5" },
+    });
+    assert(
+      limitRecoveryCommand(sonnetThread, true, nowMs, false, claudeClearance)?.type ===
+        "message.dispatch",
+    );
+    assert.isNull(limitRecoveryCommand(opusThread, true, nowMs, false, claudeClearance));
+  });
+
+  it("allows limit-owned snoozes to resume early while respecting manual snoozes", () => {
+    const clear: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+          },
+        }),
+      ],
+    };
+    const limitSnoozed = armedThread({
+      snoozedUntil: DateTime.makeUnsafe(resetAt),
+      limitRecovery: {
+        runId: RunId.make("run:limited"),
+        resetAt,
+        autoResume: true,
+        snooze: true,
+        requestId: CommandId.make("arm:snooze"),
+      },
+    });
+    const earlyCmd = limitRecoveryCommand(limitSnoozed, true, nowMs, true, clear);
+    assert(earlyCmd?.type === "message.dispatch");
+    assert.equal(earlyCmd.usageLimitClearedAt, freshAt);
+
+    const manualSnoozeSameTime = armedThread({
+      snoozedUntil: DateTime.makeUnsafe(resetAt),
+      limitRecovery: {
+        runId: RunId.make("run:limited"),
+        resetAt,
+        autoResume: true,
+        snooze: false,
+        requestId: CommandId.make("arm:manual"),
+      },
+    });
+    assert.isNull(limitRecoveryCommand(manualSnoozeSameTime, true, nowMs, false, clear));
+
+    const manualSnoozeOtherTime = armedThread({
+      snoozedUntil: DateTime.makeUnsafe(nowMs + 2 * HOUR_MS),
+      limitRecovery: {
+        runId: RunId.make("run:limited"),
+        resetAt,
+        autoResume: true,
+        snooze: true,
+        requestId: CommandId.make("arm:manual2"),
+      },
+    });
+    assert.isNull(limitRecoveryCommand(manualSnoozeOtherTime, true, nowMs, false, clear));
+  });
+
+  it("resumes early from a CLIProxyAPI hub using each routed account's driver", () => {
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const claudeThread = armedThread({
+      providerInstanceId: claudeInstanceId,
+      modelSelection: { instanceId: claudeInstanceId, model: "gpt-6.2-sol" },
+    });
+    const hubProvider = makeProvider({
+      instanceId: claudeInstanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: { status: "authenticated", endpoint: "https://hub.example" },
+      usageLimits: undefined,
+    });
+    const spentHub: UsageLimitClearanceContext = {
+      providers: [hubProvider],
+      usageLimitSources: [
+        {
+          id: UsageLimitSourceId.make("hub-1"),
+          kind: "cliproxy",
+          label: "Hub",
+          origin: "https://hub.example",
+          checkedAt: freshAt,
+          accounts: [
+            {
+              id: "acct-a",
+              driver: ProviderDriverKind.make("codex"),
+              models: ["gpt-6.2-sol"],
+              usageLimits: {
+                checkedAt: freshAt,
+                windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 100 }],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    assert.isNull(limitRecoveryCommand(claudeThread, true, nowMs, false, spentHub));
+
+    // A Codex hub account routed for a Claude frontend instance applies Codex's `individual` overflow rule.
+    const restoredHub: UsageLimitClearanceContext = {
+      providers: [hubProvider],
+      usageLimitSources: [
+        {
+          id: UsageLimitSourceId.make("hub-1"),
+          kind: "cliproxy",
+          label: "Hub",
+          origin: "https://hub.example",
+          checkedAt: freshAt,
+          accounts: [
+            {
+              id: "acct-a",
+              driver: ProviderDriverKind.make("codex"),
+              models: ["gpt-6.2-sol"],
+              usageLimits: {
+                checkedAt: freshAt,
+                windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 100 }],
+              },
+            },
+            {
+              id: "acct-b",
+              driver: ProviderDriverKind.make("codex"),
+              models: ["gpt-6.2-sol"],
+              usageLimits: {
+                checkedAt: freshAt,
+                windows: [
+                  { id: "primary", kind: "session", label: "Session", usedPercent: 0 },
+                  { id: "individual", kind: "monthly", label: "Monthly credit", usedPercent: 100 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const cmd = limitRecoveryCommand(claudeThread, true, nowMs, false, restoredHub);
+    assert(cmd?.type === "message.dispatch");
+    assert.equal(cmd.usageLimitClearedAt, freshAt);
   });
 });

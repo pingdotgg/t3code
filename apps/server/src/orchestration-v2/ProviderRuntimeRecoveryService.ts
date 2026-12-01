@@ -605,13 +605,19 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const unsentResumeRunIds = runs.flatMap((run) =>
-        run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined ? [run.id] : [],
+      const unsentResumeRuns = runs.filter(
+        (run) => run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined,
       );
+      const unsentResumeRunIds = unsentResumeRuns.map((run) => run.id);
       const limitRecovery = projection.thread.limitRecovery;
       // The unsent resume spent the worker's request id, so a fresh one lets it send again. An
       // untagged resume from an older server stays cancelled: its copy couldn't be hidden.
       if (limitRecovery?.autoResume === true && unsentResumeRunIds.length > 0) {
+        const cancelledEarly = unsentResumeRuns.find(
+          (run) =>
+            run.id === limitRecovery.runId && run.usageLimitContinuationOfRunId !== undefined,
+        );
+        const { waitForReset: _waitForReset, ...restRecovery } = limitRecovery;
         events.push({
           id: yield* allocateEventId(),
           type: "thread.metadata-updated",
@@ -619,7 +625,14 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...projection.thread,
-            limitRecovery: { ...limitRecovery, requestId: commandId },
+            limitRecovery:
+              cancelledEarly?.usageLimitContinuationOfRunId !== undefined
+                ? {
+                    ...restRecovery,
+                    runId: cancelledEarly.usageLimitContinuationOfRunId,
+                    requestId: commandId,
+                  }
+                : { ...limitRecovery, requestId: commandId },
             updatedAt: now,
           },
         });
