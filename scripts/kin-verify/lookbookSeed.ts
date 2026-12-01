@@ -6,7 +6,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { agentOf, database, describeResult, personIdOf, rpcAs, runTurn } from "./actors.ts";
+import { agentOf, database, describeResult, personIdOf, rpcAs, runTurn, sqlite } from "./actors.ts";
 import { type Instance, ORG, OWNER_PERSON, readSeed, serverCli, sleep } from "./instance.ts";
 import { type RpcConnection, VerifyError } from "./rpc.ts";
 
@@ -320,6 +320,164 @@ export function lookbookImport(instance: Instance) {
     throw new VerifyError(
       `lookbook import failed: ${(imported.stderr || imported.stdout).trim().split("\n").at(-1)}`,
     );
+}
+
+/**
+ * Money's designed scene, invented: a bank alert balance from yesterday, the bank's newest lines
+ * (two Unexplained), invoices owed with one overdue and one in euros, bills to pay, a payment
+ * received today (after the alert), and two partners' balances. The alert row is written straight
+ * into this instance's database: the real alert reader asks a model, which the seed never does.
+ */
+export async function lookbookMoney(
+  instance: Instance,
+  owner: RpcConnection,
+  personId: (key: string) => string,
+) {
+  const file = NodePath.join(instance.meta, "lookbook-money.jsonl");
+  const bank = (
+    source: string,
+    title: string,
+    direction: "debit" | "credit",
+    amount: string,
+    offset: number,
+    state: "open" | "done",
+    category?: string,
+  ) => ({
+    entry: {
+      source,
+      list: "bank_transactions",
+      title,
+      state,
+      date: day(offset),
+      amount,
+      ...(category === undefined ? {} : { category }),
+      fields: { direction, account: "HDFC ••4821" },
+    },
+  });
+  const invoice = (
+    source: string,
+    title: string,
+    amount: string,
+    due: number,
+    more: Record<string, unknown> = {},
+  ) => ({
+    entry: {
+      source,
+      list: "invoices",
+      title,
+      state: "waiting",
+      date: day(due - 30),
+      due: day(due),
+      amount,
+      ...more,
+    },
+  });
+  const rows = [
+    {
+      format: "kin-import",
+      version: 1,
+      batch: "kin-verify-lookbook-money",
+      source: "kin-verify lookbook seed",
+      lists: [
+        { list: "invoices", template: "invoices" },
+        { list: "expenses", template: "expenses" },
+        {
+          list: "bank_transactions",
+          name: "Bank transactions",
+          noun: "bank transaction",
+          prefix: "BNK",
+          states: ["open", "done", "dropped"],
+          stateNames: { open: "Unexplained", done: "Explained", dropped: "Ignored" },
+          categories: ["payment received", "expense", "transfer", "other"],
+          fields: [
+            { key: "direction", label: "Direction", type: "choice", choices: ["debit", "credit"] },
+            { key: "account", label: "Account", type: "text" },
+          ],
+          amount: true,
+          currency: "INR",
+          sensitive: true,
+        },
+      ],
+    },
+    bank("lb-bank-1", "Brightwater Foods", "credit", "12000.00", 0, "done", "payment received"),
+    bank("lb-bank-2", "AWS", "debit", "3200.00", 0, "done", "expense"),
+    bank("lb-bank-3", "NEFT to M IYER", "debit", "18500.00", -1, "open"),
+    bank("lb-bank-4", "Northwind GmbH", "credit", "446592.00", -4, "done", "payment received"),
+    bank("lb-bank-5", "Swiggy", "debit", "1250.00", -4, "open"),
+    bank("lb-bank-6", "Office rent, November", "debit", "85000.00", -6, "done", "expense"),
+    invoice("lb-inv-paid", "Brightwater Foods: menu photography", "12000.00", 10, {
+      payments: [{ source: "lb-pay-1", amount: "12000.00", paidOn: day(0) }],
+    }),
+    invoice("lb-inv-1", "Kestrel Labs: brand refresh, phase 2", "60000.00", -18),
+    invoice("lb-inv-2", "Lumen Grove Clinics: booking app, milestone 2", "90000.00", 12),
+    invoice("lb-inv-3", "Harbourline Studio: website retainer, December", "40000.00", 20),
+    invoice("lb-inv-4", "Northwind GmbH: launch film edit", "4800.00", 25, { currency: "EUR" }),
+    {
+      entry: {
+        source: "lb-bill-2",
+        list: "expenses",
+        title: "Studio electricity, November",
+        state: "open",
+        category: "office",
+        due: day(4),
+        amount: "6300.00",
+        fields: { vendor: "City Power" },
+      },
+    },
+    {
+      entry: {
+        source: "lb-bill-3",
+        list: "expenses",
+        title: "Camera insurance, quarterly",
+        state: "open",
+        category: "fees",
+        due: day(21),
+        amount: "17600.00",
+        fields: { vendor: "Shield Assure" },
+      },
+    },
+  ];
+  NodeFS.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const imported = serverCli(instance, [
+    "kin",
+    "import",
+    "--file",
+    file,
+    "--apply",
+    "--person",
+    OWNER_PERSON,
+  ]);
+  if (imported.status !== 0)
+    throw new VerifyError(
+      `lookbook money import failed: ${(imported.stderr || imported.stdout).trim().split("\n").at(-1)}`,
+    );
+  // Partner balances, through the same request the phone's form sends.
+  const expense = (id: string, title: string, minor: number, offset: number, partner: string) =>
+    owner.call("kin.work.newExpense", {
+      orgId: ORG,
+      clientRequestId: `kin-verify-lookbook-${id}`,
+      title,
+      amount: { minor, currency: "INR" },
+      paidOn: day(offset),
+      fundedBy: personId(partner),
+    });
+  await expense("partner-1", "Client lunch, Kestrel Labs", 650_000, -20, "meera");
+  await expense("partner-2", "Props for the Northwind shoot", 1_200_000, -9, "meera");
+  await expense("partner-3", "Refund: returned studio lights", -600_000, -8, "dev");
+  // Yesterday 18:05 in the company's zone: the bank's own figure, before today's payment.
+  const sentAt = Date.parse(`${day(-1)}T18:05:00+05:30`);
+  const db = new (sqlite().DatabaseSync)(NodePath.join(instance.userdata, "statev2.sqlite"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.prepare(
+      `INSERT OR REPLACE INTO kin_bank_alerts (org_id, alert_id, connection_id, thread_id, sent_at,
+        outcome, bank, account, reference, currency, balance_minor, seen_at, sender_address)
+        VALUES (?, 'lb-alert-1', 'kin-verify-lookbook', 'lb-alert-thread', ?, 'recorded', 'HDFC',
+        '4821', 'LBREF0001', 'INR', ?, ?, 'alerts@hdfcbank.example')`,
+    ).run(ORG, sentAt, 48_231_050, sentAt);
+  } finally {
+    db.close();
+  }
 }
 
 type TurnResult = Awaited<ReturnType<typeof runTurn>>[number];
