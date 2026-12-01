@@ -195,6 +195,7 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
       failedUrl = failing.flatMap(URL.init(string:)) ?? requestedUrl
     }
     // WebKit couldn't connect to the proxy at all: the listener accepted nothing for this load.
+    // The count is app-wide, so another view loading meanwhile only withholds this verdict.
     let unreached =
       nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCannotConnectToHost
       && failedUrl?.host(percentEncoded: false)?.lowercased() == T3Loopback.standInHost
