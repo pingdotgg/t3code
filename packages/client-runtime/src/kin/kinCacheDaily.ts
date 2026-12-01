@@ -168,6 +168,10 @@ const readShare = ({ input, cacheRead, cacheWrite }: Tokens) => {
   const all = input + cacheRead + cacheWrite;
   return all === 0 ? null : cacheRead / all;
 };
+const spent = ({ costUsd, tokens }: Pick<Group, "costUsd" | "tokens">) =>
+  costUsd === null
+    ? tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output > 0
+    : costUsd > 0;
 const byCost = (a: Group, b: Group) =>
   // An unpriced kind can't be ranked against priced ones, so it follows them.
   (b.costUsd ?? -1) - (a.costUsd ?? -1) || b.count - a.count || a.label.localeCompare(b.label);
@@ -178,7 +182,8 @@ function grouped(
 ) {
   const groups = new Map<string, Group>();
   for (const row of rows) {
-    if (row.count === 0) continue;
+    // A kind with nothing done is left out; one billed for runs that never completed is not.
+    if (row.count === 0 && !spent(row)) continue;
     const label = row.label(resolve);
     const prior = groups.get(label);
     groups.set(

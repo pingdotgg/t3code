@@ -215,9 +215,41 @@ describe("kinCacheDayBreakdown", () => {
     );
   });
 
+  it("a kind billed for runs that never completed still shows its cost", () => {
+    const rows = kinCacheDayBreakdown(
+      figure({
+        byWake: [
+          // One GitHub review that failed after it was metered: no completed turn, real spend.
+          wake("github.review", { turns: 0, costUsd: 0.0122 }),
+          wake("pulse.check_in", {
+            turns: 0,
+            costUsd: 0,
+            tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+          }),
+          wake("deferral.due", { turns: 0, costUsd: null }),
+        ],
+        otherRoads: [road("helpers", 0, 0.31)],
+      }),
+    );
+    expect(rows.map((row) => row.label)).toEqual([
+      "GitHub reviews",
+      "Reminders and follow-ups",
+      "Coding helpers",
+    ]);
+    expect(rows[0]?.body).toContain("0 turns");
+    expect(rows[0]?.body).toContain("$0.01");
+    expect(rows[1]?.body).toContain("cost not available");
+  });
+
   it("a server without the split, or a day with nothing in it, adds nothing and keeps the line", () => {
     const quiet = figure({
-      byWake: [wake("chat.message", { turns: 0 })],
+      byWake: [
+        wake("chat.message", {
+          turns: 0,
+          costUsd: 0,
+          tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+        }),
+      ],
       otherRoads: [road("helpers", 0, 0), road("dream", 0, 0)],
     });
     expect(kinCacheDayBreakdown(figure())).toEqual([]);
