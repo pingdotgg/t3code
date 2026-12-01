@@ -26,18 +26,14 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     try {
       while (pendingEpubPage !== undefined) {
         const { index } = pendingEpubPage;
-        let { request } = pendingEpubPage;
-        pendingEpubPage = undefined;
         const result = await book
           .page(index)
           .catch((cause: unknown) => previewFailure(cause, "parse-failed"));
-        if (pendingEpubPage) {
-          if (pendingEpubPage.index !== index) {
-            if ("assets" in result) for (const url of result.assets) URL.revokeObjectURL(url);
-            continue;
-          }
-          ({ request } = pendingEpubPage);
+        if (pendingEpubPage.index !== index) {
+          if ("assets" in result) for (const url of result.assets) URL.revokeObjectURL(url);
+          continue;
         }
+        const { request } = pendingEpubPage;
         for (const url of epubAssets) URL.revokeObjectURL(url);
         if ("assets" in result) {
           const { assets, ...page } = result;
