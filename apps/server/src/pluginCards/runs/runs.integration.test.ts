@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { PluginLiveState, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -84,7 +84,6 @@ const setup = Effect.fn("RunsIntegrationTest.setup")(function* (
   options: {
     readonly dp?: "local-bin" | "missing";
     readonly writes?: ReadonlyArray<Reply>;
-    readonly digest?: unknown;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -102,7 +101,7 @@ const setup = Effect.fn("RunsIntegrationTest.setup")(function* (
     yield* fs.makeDirectory(dir, { recursive: true });
   }
   if (options.dp !== "missing") {
-    for (const name of ["fake-dp.sh", "pair-status.json", "pair-digest.json"]) {
+    for (const name of ["fake-dp.sh", "pair-status.json"]) {
       yield* fs.copyFile(
         path.join(import.meta.dirname, "fixtures", name),
         path.join(localBin, name),
@@ -110,12 +109,6 @@ const setup = Effect.fn("RunsIntegrationTest.setup")(function* (
     }
     yield* fs.chmod(path.join(localBin, "fake-dp.sh"), 0o755);
     yield* fs.writeFileString(path.join(localBin, "dp"), ROUTING_DP, { mode: 0o755 });
-  }
-  if (options.digest !== undefined) {
-    yield* fs.writeFileString(
-      path.join(localBin, "pair-digest.json"),
-      JSON.stringify(options.digest),
-    );
   }
   yield* fs.writeFileString(path.join(writesDir, "next"), "1\n");
   for (const [position, reply] of (options.writes ?? []).entries()) {
@@ -180,6 +173,8 @@ const setup = Effect.fn("RunsIntegrationTest.setup")(function* (
   return {
     cards,
     home,
+    fakeDp: path.join(localBin, "fake-dp.sh"),
+    fakeDir,
     stateDir,
     editPairStatus,
     reads: callsIn(fakeDir),
@@ -325,7 +320,7 @@ describe("dispatch runs through PluginCards", () => {
     }),
   );
 
-  live("puts the supervisor of a run needing a person among waiting threads, once", () =>
+  live("announces a pair turning degraded once, and reports no run as needing a person", () =>
     Effect.gen(function* () {
       const h = yield* setup({ writes: [SENT] });
       const attention = yield* Queue.unbounded<{ slug: string; kind: string; threadId: unknown }>();
@@ -337,8 +332,8 @@ describe("dispatch runs through PluginCards", () => {
       );
 
       const first = yield* h.liveState(() => true);
-      expect(first.runs?.map((run) => run.needsPersonCount)).toEqual([1, 1]);
-      expect(first.waitingThreadIds).toEqual([OTHER_SUPERVISOR_THREAD, SUPERVISOR_THREAD]);
+      expect(first.runs?.map((run) => run.needsPersonCount)).toEqual([0, 0]);
+      expect(first.waitingThreadIds).toEqual([]);
 
       // Live states that change nothing about attention must not announce it again.
       const { message } = yield* h.cards.sendRunMessage({
@@ -353,38 +348,75 @@ describe("dispatch runs through PluginCards", () => {
             (entry) => entry.id === message.id && entry.status === "delivered",
           ) === true,
       );
-      yield* h.editPairStatus((record) => ({ ...record, state: "degraded" }));
+      yield* h.editPairStatus((record) => ({
+        ...record,
+        state: "degraded",
+        state_reason: "supervisor_gone",
+      }));
 
-      expect(yield* Effect.forEach([1, 2, 3], () => Queue.take(attention))).toEqual([
-        { slug: SLUG, kind: "needs-you", threadId: SUPERVISOR_THREAD },
-        { slug: OTHER_SLUG, kind: "needs-you", threadId: OTHER_SUPERVISOR_THREAD },
-        { slug: SLUG, kind: "degraded", threadId: SUPERVISOR_THREAD },
-      ]);
-    }),
-  );
-
-  live("leaves waiting threads empty while no run needs a person", () =>
-    Effect.gen(function* () {
-      const h = yield* setup({
-        digest: { v: 1, type: "pair-digest", state: "running", flags: ["status-stale-12m"] },
+      expect(yield* Queue.take(attention)).toEqual({
+        slug: SLUG,
+        kind: "degraded",
+        threadId: SUPERVISOR_THREAD,
       });
-      const state = yield* h.liveState(() => true);
-      expect(state.runs?.map((run) => run.needsPersonCount)).toEqual([0, 0]);
-      expect(state.waitingThreadIds).toEqual([]);
+      const degraded = yield* h.liveState((state) => runIn(state)?.state === "degraded");
+      expect(runIn(degraded)?.flags).toEqual([
+        { kind: "other", raw: "pair-degraded-supervisor_gone" },
+      ]);
+      expect(yield* Queue.size(attention)).toBe(0);
     }),
   );
 
-  live("stops waiting on a supervisor once its run closes", () =>
+  live("flags a pair whose last heartbeat is more than twice its cadence old", () =>
     Effect.gen(function* () {
       const h = yield* setup();
-      const first = yield* h.liveState(() => true);
-      expect(first.waitingThreadIds).toContain(SUPERVISOR_THREAD);
+      // The capture's running pair last beat at 20:10:22.956909499Z with a 30 minute cadence; the
+      // other has not beat at all.
+      const heartbeatMs = Date.parse("2026-11-28T20:10:22.956909499Z");
+      const before = yield* Clock.currentTimeMillis;
+      const state = yield* h.liveState(() => true);
+      const after = yield* Clock.currentTimeMillis;
 
-      const closedAt = DateTime.formatIso(yield* DateTime.now);
-      yield* h.editPairStatus((record) => ({ ...record, state: "closed", closed_at: closedAt }));
-      const closed = yield* h.liveState((state) => runIn(state)?.state === "closed");
-      expect(runIn(closed)?.needsPersonCount).toBe(1);
-      expect(closed.waitingThreadIds).toEqual([OTHER_SUPERVISOR_THREAD]);
+      const flags = runIn(state)?.flags ?? [];
+      expect(flags).toHaveLength(1);
+      expect(flags[0]?.kind).toBe("heartbeat-late");
+      const minutesLate = Number(/^heartbeat-late-(\d+)m$/.exec(flags[0]?.raw ?? "")?.[1]);
+      expect(minutesLate).toBeGreaterThanOrEqual(Math.floor((before - heartbeatMs) / 60_000));
+      expect(minutesLate).toBeLessThanOrEqual(Math.floor((after - heartbeatMs) / 60_000));
+      expect(runIn(state, OTHER_SLUG)?.flags).toEqual([]);
+    }),
+  );
+
+  live("reads pair state through pair status only, never pair digest", () =>
+    Effect.gen(function* () {
+      const h = yield* setup();
+      yield* h.liveState(() => true);
+      yield* h.editPairStatus((record) => ({
+        ...record,
+        state: "degraded",
+        state_reason: "supervisor_gone",
+      }));
+      yield* h.liveState((state) => runIn(state)?.state === "degraded");
+
+      const reads = yield* h.reads;
+      const pairVerbs = reads.filter(([noun]) => noun === "pair").map(([, verb]) => verb);
+      expect(pairVerbs.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(pairVerbs)).toEqual(new Set(["status"]));
+    }),
+  );
+
+  live("fails loudly when the fake dp is asked for pair digest", () =>
+    Effect.gen(function* () {
+      const h = yield* setup();
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const output = yield* runner.run({
+        command: h.fakeDp,
+        args: ["pair", "digest", SLUG, "--json"],
+        env: { PATH: "/usr/bin:/bin", FAKE_DP_DIR: h.fakeDir },
+      });
+      expect(output.code).not.toBe(0);
+      expect(output.stderr).toContain("pair digest");
+      expect(output.stdout).toBe("");
     }),
   );
 });

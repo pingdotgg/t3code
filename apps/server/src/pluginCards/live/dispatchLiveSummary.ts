@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import type { DispatchInitiativeState } from "../dispatch/initiativeState.ts";
+import type { LedgerActivity } from "../dispatch/ledgerActivity.ts";
 import { planWaves, SETTLED_PART_STATUSES } from "../dispatch/initiativeWaves.ts";
 import type { DispatchLiveInitiative } from "../dispatch/liveRegistry.ts";
 import type { DispatchRunFeedRow } from "../dispatch/runFeed.ts";
@@ -129,39 +130,60 @@ export const spendOf = (entry: DispatchLiveInitiative): PluginLiveInitiative["sp
   }
 };
 
+/** Each live repo root and worktree, then the checkout, once each. */
+export const initiativeRepoRoots = (
+  entry: DispatchLiveInitiative | null,
+  checkout: string | null,
+): ReadonlyArray<string> => [
+  ...new Set([
+    ...(entry?.repos ?? []).flatMap((repo) => [repo.root, ...repo.worktrees]),
+    ...(checkout === null ? [] : [checkout]),
+  ]),
+];
+
+/** `entry` is null for an open initiative known only from its ledger. */
 export const summarizeInitiative = (
-  entry: DispatchLiveInitiative,
+  slug: string,
+  entry: DispatchLiveInitiative | null,
   state: DispatchInitiativeState | null,
   options: {
     readonly now: number;
     readonly openDecisions: number;
     readonly orchestratorThreadId: ThreadId | null;
     readonly children: ReadonlyArray<PluginLiveChild>;
+    readonly ledger: LedgerActivity | null;
+    readonly checkout: string | null;
   },
 ): PluginLiveInitiative => {
   const parts = state?.parts ?? [];
   const plan = state === null ? null : planWaves(state);
-  const current = plan?.current ?? entry.totalWave;
-  const total = plan?.total ?? entry.totalWave;
+  const current = plan?.current ?? entry?.totalWave ?? 0;
+  const total = plan?.total ?? entry?.totalWave ?? 0;
   const currentParts = parts.filter((part) => plan?.displayOf(part.wave) === current);
-  const liveUntil = parseMillis(entry.liveUntil);
-  const running = liveUntil !== null && liveUntil > options.now ? entry.totalRunning : 0;
+  const liveUntil = entry === null ? null : parseMillis(entry.liveUntil);
+  const running =
+    entry !== null && liveUntil !== null && liveUntil > options.now ? entry.totalRunning : 0;
+  const settledCount = entry?.totalSettled ?? 0;
+  const lastLedgerEventAt = options.ledger?.lastEventAt ?? null;
   return {
-    slug: entry.slug,
-    title: state?.initiative.title ?? null,
-    closed: entry.closed || state?.closed === true,
+    slug,
+    title: state?.initiative.title ?? options.ledger?.title ?? null,
+    closed: entry?.closed === true || state?.closed === true,
     wave: {
       current,
       total,
       partsSettled: currentParts.filter((part) => SETTLED_PART_STATUSES.has(part.status)).length,
       partsTotal: currentParts.length,
     },
-    settled: { count: entry.totalSettled, total: entry.totalSettled + running },
+    settled: { count: settledCount, total: settledCount + running },
     running,
     openDecisions: options.openDecisions,
-    spend: spendOf(entry),
+    spend: entry === null ? { usd: null, state: "unknown" } : spendOf(entry),
     orchestratorThreadId: options.orchestratorThreadId,
-    asOf: toUtcIso(entry.touched) ?? isoOfMillis(options.now),
+    asOf:
+      (entry === null ? null : toUtcIso(entry.touched)) ??
+      lastLedgerEventAt ??
+      isoOfMillis(options.now),
     parts: parts.map((part) => ({
       id: part.id,
       title: part.title,
@@ -170,13 +192,16 @@ export const summarizeInitiative = (
       threadIds: [
         ...new Set(
           options.children.flatMap((child) =>
-            child.initiative === entry.slug && child.part === part.id && child.threadId !== null
+            child.initiative === slug && child.part === part.id && child.threadId !== null
               ? [child.threadId]
               : [],
           ),
         ),
       ],
     })),
+    lastLedgerEventAt,
+    checkout: options.checkout,
+    repoRoots: initiativeRepoRoots(entry, options.checkout),
   };
 };
 

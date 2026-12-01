@@ -43,6 +43,8 @@ const PairRecordJson = Schema.Struct({
   updated_at: Schema.String,
   closed_at: text,
   paths: Schema.optionalKey(Schema.NullOr(Schema.Struct({ checkins: text, done: text }))),
+  arm: Schema.optionalKey(Schema.NullOr(Schema.Struct({ last_heartbeat_at: text }))),
+  cadence: Schema.optionalKey(Schema.NullOr(Schema.Struct({ heartbeat_minutes: count }))),
   roles: Schema.Struct({
     driver: Schema.optionalKey(Schema.NullOr(RoleRecord)),
     supervisor: Schema.optionalKey(Schema.NullOr(RoleRecord)),
@@ -53,11 +55,6 @@ type PairRecordJson = typeof PairRecordJson.Type;
 const PairStatusJson = Schema.Struct({ pairs: Schema.NullOr(Schema.Array(Schema.Unknown)) });
 
 const decodePairRecordJson = Schema.decodeUnknownOption(PairRecordJson);
-
-const PairDigestJson = Schema.Struct({
-  flags: Schema.NullOr(Schema.Array(Schema.String)),
-  state: Schema.String,
-});
 
 export interface PairRole {
   readonly sessionId: string | null;
@@ -87,6 +84,9 @@ export interface PairRecord {
   readonly donePath: string | null;
   readonly updatedAt: string;
   readonly closedAt: string | null;
+  /** Always set by the decoder; optional so a record built by hand need not name it. */
+  readonly lastHeartbeatAt?: string | null;
+  readonly heartbeatMinutes?: number | null;
   readonly roles: { readonly driver: PairRole; readonly supervisor: PairRole };
 }
 
@@ -126,6 +126,8 @@ const toRecord = (record: PairRecordJson): PairRecord => ({
   donePath: orNull(record.paths?.done),
   updatedAt: record.updated_at,
   closedAt: orNull(record.closed_at),
+  lastHeartbeatAt: orNull(record.arm?.last_heartbeat_at),
+  heartbeatMinutes: record.cadence?.heartbeat_minutes ?? null,
   roles: { driver: toRole(record.roles.driver), supervisor: toRole(record.roles.supervisor) },
 });
 
@@ -156,18 +158,42 @@ export function classifyFlag(raw: string): PluginRunFlagKind {
   return FLAG_PREFIXES.find(([prefix]) => raw.startsWith(prefix))?.[1] ?? "other";
 }
 
-export function decodePairDigest(
-  stdout: string,
-): DpJsonRead<{ readonly flags: ReadonlyArray<PluginRunFlag>; readonly state: string }> {
-  const read = decodeVersionedDpJson(stdout, "pair-digest", PairDigestJson);
-  if (read.kind !== "ok") return read;
-  return {
-    kind: "ok",
-    value: {
-      flags: (read.value.flags ?? []).map((raw) => ({ kind: classifyFlag(raw), raw })),
-      state: read.value.state,
-    },
-  };
+const MINUTE_MS = 60_000;
+const LATE_AFTER_CADENCES = 2;
+
+const heartbeatTiming = (record: PairRecord, nowMs: number) => {
+  if (record.state !== "running") return null;
+  const cadence = record.heartbeatMinutes ?? 0;
+  const last = Date.parse(record.lastHeartbeatAt ?? "");
+  if (!(cadence > 0) || Number.isNaN(last)) return null;
+  return { age: nowMs - last, last, thresholdMs: LATE_AFTER_CADENCES * cadence * MINUTE_MS };
+};
+
+/**
+ * The flags dp's digest would print for what the pair record alone shows, in dp's spelling. The
+ * digest verb itself writes `digest-state.json`, so this server never runs it.
+ */
+export function derivePairFlags(record: PairRecord, nowMs: number): ReadonlyArray<PluginRunFlag> {
+  const raws: Array<string> = [];
+  if (record.state === "degraded" && record.stateReason !== null) {
+    raws.push(`pair-degraded-${record.stateReason}`);
+  }
+  const heartbeat = heartbeatTiming(record, nowMs);
+  if (heartbeat !== null && heartbeat.age > heartbeat.thresholdMs) {
+    raws.push(`heartbeat-late-${Math.floor(heartbeat.age / MINUTE_MS)}m`);
+  }
+  return raws.map((raw) => ({ kind: classifyFlag(raw), raw }));
+}
+
+/**
+ * The next instant `derivePairFlags` can answer differently with the record unchanged: when a
+ * running pair's heartbeat turns late, then each whole minute after, as the flag counts them.
+ */
+export function nextPairFlagChangeMs(record: PairRecord, nowMs: number): number | null {
+  const heartbeat = heartbeatTiming(record, nowMs);
+  if (heartbeat === null) return null;
+  if (heartbeat.age <= heartbeat.thresholdMs) return heartbeat.last + heartbeat.thresholdMs + 1;
+  return heartbeat.last + (Math.floor(heartbeat.age / MINUTE_MS) + 1) * MINUTE_MS;
 }
 
 const CHECK_IN_LINE = /^- (\d{4}-\d{2}-\d{2}T\S+) (.*\S)\s*$/;

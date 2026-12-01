@@ -42,6 +42,16 @@ export function createRunsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pluginCardsClosePair,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    closeInitiative: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugin-cards:close-initiative",
+      tag: WS_METHODS.pluginCardsCloseInitiative,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    moveBoardInitiative: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugin-cards:move-board-initiative",
+      tag: WS_METHODS.pluginCardsMoveBoardInitiative,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     refreshDispatchReadiness: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:plugin-cards:refresh-dispatch-readiness",
       tag: WS_METHODS.pluginCardsRefreshDispatchReadiness,

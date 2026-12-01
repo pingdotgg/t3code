@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 import { PluginLiveCliSession } from "./cliSessions.ts";
 
 /** Format `${kind}:${key}`; the source picks the key. */
@@ -60,6 +66,11 @@ export const PluginCardErrorReason = Schema.Literals([
   "message-not-in-transcript",
   "chat-quote-invalid",
   "protected-decision",
+  "consult-missing",
+  "close-refused",
+  "close-target-changed",
+  "placement-conflict",
+  "placement-unreadable",
   "source-failed",
   "unavailable",
 ]);
@@ -92,6 +103,11 @@ const PLUGIN_CARD_ERROR_MESSAGES = {
   "message-not-in-transcript": "The answer message has not reached the chat transcript yet.",
   "chat-quote-invalid": "The answer message could not be quoted from the chat transcript.",
   "protected-decision": "This decision is protected and cannot be answered from here.",
+  "consult-missing": "Dispatch found no consult covering this checkout.",
+  "close-refused": "Dispatch refused to close this initiative.",
+  "close-target-changed": "This initiative's checkout changed since you opened the close dialog.",
+  "placement-conflict": "The board changed since you last loaded it.",
+  "placement-unreadable": "The board's saved placements could not be read.",
   "source-failed": "The plugin data for this card could not be read.",
   unavailable: "Plugin cards are not available on this server.",
 } as const satisfies Record<PluginCardErrorReason, string>;
@@ -434,6 +450,11 @@ export const PluginLiveInitiative = Schema.Struct({
       threadIds: Schema.Array(ThreadId),
     }),
   ),
+  lastLedgerEventAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+  lastDecisionActivityAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+  /** The checkout `dp initiative close --dir` reads its consult check from. */
+  checkout: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  repoRoots: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type PluginLiveInitiative = typeof PluginLiveInitiative.Type;
 
@@ -465,6 +486,7 @@ export const PluginLiveDecision = Schema.Struct({
   needsPerson: Schema.Boolean,
   raisedAt: IsoDateTime,
   applyAfter: Schema.NullOr(IsoDateTime),
+  waitsOnPerson: Schema.optionalKey(Schema.Boolean),
 });
 export type PluginLiveDecision = typeof PluginLiveDecision.Type;
 
@@ -639,6 +661,43 @@ export const PluginRunAttention = Schema.Struct({
 });
 export type PluginRunAttention = typeof PluginRunAttention.Type;
 
+export const PluginBoardColumn = Schema.Literals(["now", "next", "later", "parked"]);
+export type PluginBoardColumn = typeof PluginBoardColumn.Type;
+
+/** @public */
+export const PLUGIN_BOARD_DEFAULT_COLUMN = "next" satisfies PluginBoardColumn;
+
+export const PluginBoardPlacement = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  column: PluginBoardColumn,
+  movedAt: IsoDateTime,
+});
+export type PluginBoardPlacement = typeof PluginBoardPlacement.Type;
+
+export const PluginBoardState = Schema.Struct({
+  revision: NonNegativeInt,
+  placements: Schema.Array(PluginBoardPlacement),
+  /** The environment's `sidebarAutoSettleAfterDays`; null when quiet-tucking is off. */
+  quietAfterDays: Schema.NullOr(Schema.Number),
+  /** Why the placement file could not be read; moves are refused while it is set. */
+  unreadable: Schema.optionalKey(Schema.String),
+});
+export type PluginBoardState = typeof PluginBoardState.Type;
+
+export const PluginInitiativeOutcome = Schema.Literals(["verified", "unverified", "dropped"]);
+export type PluginInitiativeOutcome = typeof PluginInitiativeOutcome.Type;
+
+export const PluginClosedInitiative = Schema.Struct({
+  slug: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  outcome: PluginInitiativeOutcome,
+  closedAt: Schema.NullOr(IsoDateTime),
+  /** The evidence or reason recorded on the close event. */
+  note: Schema.NullOr(Schema.String),
+  repoRoots: Schema.Array(Schema.String),
+});
+export type PluginClosedInitiative = typeof PluginClosedInitiative.Type;
+
 export const PluginLiveState = Schema.Struct({
   asOf: IsoDateTime,
   initiatives: Schema.Array(PluginLiveInitiative),
@@ -648,6 +707,12 @@ export const PluginLiveState = Schema.Struct({
   cliSessions: Schema.optionalKey(Schema.Array(PluginLiveCliSession)),
   runs: Schema.optionalKey(Schema.Array(PluginRun)),
   dispatch: Schema.optionalKey(PluginDispatchReadiness),
+  closedInitiatives: Schema.optionalKey(Schema.Array(PluginClosedInitiative)),
+  board: Schema.optionalKey(PluginBoardState),
+  readAt: Schema.optionalKey(IsoDateTime),
+  readFailure: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ at: IsoDateTime, detail: Schema.String })),
+  ),
 });
 export type PluginLiveState = typeof PluginLiveState.Type;
 
@@ -876,6 +941,70 @@ export const PluginPairCloseResult = Schema.Struct({
   state: Schema.Literals(["closing", "closed"]),
 });
 export type PluginPairCloseResult = typeof PluginPairCloseResult.Type;
+
+export const PluginInitiativeCloseInput = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  outcome: PluginInitiativeOutcome,
+  /** Evidence for verified, the reason otherwise. */
+  note: TrimmedNonEmptyString,
+  /** The checkout the client displayed; the server refuses a close whose checkout differs. */
+  dir: Schema.NullOr(TrimmedNonEmptyString),
+  consultSkipReason: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type PluginInitiativeCloseInput = typeof PluginInitiativeCloseInput.Type;
+
+export const PluginInitiativeCloseResult = Schema.Struct({
+  slug: Schema.String,
+  outcome: PluginInitiativeOutcome,
+  closedAt: IsoDateTime,
+  pair: Schema.Literals(["none", "closing", "closed"]),
+});
+export type PluginInitiativeCloseResult = typeof PluginInitiativeCloseResult.Type;
+
+export const PluginBoardMoveInput = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  column: PluginBoardColumn,
+  expectedRevision: NonNegativeInt,
+});
+export type PluginBoardMoveInput = typeof PluginBoardMoveInput.Type;
+
+export const PluginBoardMoveResult = Schema.Struct({ revision: NonNegativeInt });
+export type PluginBoardMoveResult = typeof PluginBoardMoveResult.Type;
+
+export const CONSULT_SKIP_MIN_WORDS = 3;
+
+export function consultSkipReasonIsValid(reason: string): boolean {
+  return reason.split(/\s+/).filter((word) => word !== "").length >= CONSULT_SKIP_MIN_WORDS;
+}
+
+// `--flag=value` keeps a note that begins with "-" from being read as another flag.
+export function initiativeCloseArgs(input: PluginInitiativeCloseInput): ReadonlyArray<string> {
+  return [
+    "initiative",
+    "close",
+    input.slug,
+    `--${input.outcome}=${input.note}`,
+    ...(input.dir ? [`--dir=${input.dir}`] : []),
+    ...(input.consultSkipReason ? [`--consult-skip=${input.consultSkipReason}`] : []),
+  ];
+}
+
+const PAIR_CLOSE_OPERATOR = "rucode";
+
+/** The confirmation is dp's canonical action string; the dialog the person confirmed names it. */
+export function pairCloseArgs(input: PluginPairCloseInput): ReadonlyArray<string> {
+  const action = input.abandon ? "close --abandon" : "close";
+  return [
+    "pair",
+    "close",
+    input.slug,
+    ...(input.abandon ? ["--abandon"] : []),
+    ...(input.reason === undefined ? [] : [`--reason=${input.reason}`]),
+    `--operator=${PAIR_CLOSE_OPERATOR}`,
+    `--confirm=pair ${action} ${input.slug}`,
+    "--json",
+  ];
+}
 
 export const PluginRunSessionsInput = Schema.Struct({
   slug: TrimmedNonEmptyString,

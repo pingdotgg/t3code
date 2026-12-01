@@ -7,6 +7,13 @@ import { useId, useState, type ReactNode } from "react";
 import { cliSessionRefusal } from "~/components/cliSession.logic";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { takeOverCliSession } from "~/rpc/cliSessions";
+import { useCloseInitiative } from "~/pluginCards/live/board/useCloseInitiative";
+import {
+  CloseInitiativeDialog,
+  type CloseDialogTarget,
+} from "~/pluginCards/live/board/CloseInitiativeDialog";
+import { initiativeReadyToClose } from "~/pluginCards/live/board/closeInitiative.logic";
+import { useLiveInitiative } from "~/pluginCards/live/liveAtoms";
 import { runsAtoms } from "~/rpc/runs";
 import { useEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -21,6 +28,7 @@ import {
   AlertDialogTitle,
 } from "../../ui/alert-dialog";
 import { Button } from "../../ui/button";
+import { Checkbox } from "../../ui/checkbox";
 import { Label } from "../../ui/label";
 import { Textarea } from "../../ui/textarea";
 import { toastManager } from "../../ui/toast";
@@ -44,6 +52,7 @@ type CloseDialogState = {
   readonly abandon: boolean;
   readonly unfinished: string | null;
   readonly reason: string;
+  readonly alsoCloseInitiative: boolean;
   readonly pending: boolean;
   readonly error: string | null;
 };
@@ -87,9 +96,15 @@ export function useRunActions(input: {
     run?.roles.supervisor.threadId ?? null,
   );
   const closePair = useAtomCommand(runsAtoms.closePair, { reportFailure: false });
+  const liveInitiative = useLiveInitiative(environmentId, run?.slug ?? "");
+  const closeInitiative = useCloseInitiative(environmentId);
+  const initiativeCloseOffered = run !== null && initiativeReadyToClose(liveInitiative);
+  const [initiativeTarget, setInitiativeTarget] = useState<CloseDialogTarget | null>(null);
   const takeOver = useAtomCommand(takeOverCliSession, { reportFailure: false });
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const reasonId = useId();
+  const alsoCloseId = useId();
+  const alsoCloseHintId = useId();
 
   const labels: Record<RunMenuAction, string> = {
     "open-driver-terminal": gt("Open driver in terminal"),
@@ -157,6 +172,7 @@ export function useRunActions(input: {
           abandon: false,
           unfinished: null,
           reason: "",
+          alsoCloseInitiative: false,
           pending: false,
           error: null,
         });
@@ -216,6 +232,25 @@ export function useRunActions(input: {
       });
       return;
     }
+    const initiativeToClose: CloseDialogTarget | null =
+      current.alsoCloseInitiative &&
+      !current.abandon &&
+      initiativeCloseOffered &&
+      liveInitiative !== null
+        ? {
+            kind: "done",
+            suggested: "unverified",
+            slug: current.slug,
+            title:
+              liveInitiative.title !== null && liveInitiative.title !== ""
+                ? liveInitiative.title
+                : current.slug,
+            checkout: liveInitiative.checkout ?? null,
+            pairOpen: false,
+            environmentLabel,
+            interactive: true,
+          }
+        : null;
     setDialog({ ...current, pending: true, error: null });
     const result = await closePair({
       environmentId,
@@ -230,6 +265,7 @@ export function useRunActions(input: {
       case "closed":
         setDialog(null);
         toastManager.add({ type: "success", title: gt("Closed the pair") });
+        setInitiativeTarget(initiativeToClose);
         return;
       case "closing":
         setDialog(null);
@@ -238,6 +274,7 @@ export function useRunActions(input: {
           title: gt("Closing the pair"),
           description: gt("It finishes once the supervisor has cleaned up."),
         });
+        setInitiativeTarget(initiativeToClose);
         return;
       case "dispatch-too-old":
         setDialog(null);
@@ -254,6 +291,7 @@ export function useRunActions(input: {
                   ...latest,
                   pending: false,
                   abandon: true,
+                  alsoCloseInitiative: false,
                   unfinished: outcome.detail,
                   error: null,
                 }
@@ -311,6 +349,13 @@ export function useRunActions(input: {
 
   const dialogs = (
     <>
+      <CloseInitiativeDialog
+        target={initiativeTarget}
+        onOpenChange={(open) => {
+          if (!open) setInitiativeTarget(null);
+        }}
+        submit={closeInitiative}
+      />
       <AlertDialog open={closeState !== null} onOpenChange={closeDialog}>
         <AlertDialogPopup>
           <AlertDialogHeader>
@@ -326,6 +371,29 @@ export function useRunActions(input: {
             </AlertDialogDescription>
             {closeState?.unfinished ? (
               <p className="text-sm break-words text-muted-foreground">{closeState.unfinished}</p>
+            ) : null}
+            {closeState !== null && initiativeCloseOffered && !closeState.abandon ? (
+              <div className="mt-2 flex flex-col gap-1">
+                <Label htmlFor={alsoCloseId}>
+                  <Checkbox
+                    id={alsoCloseId}
+                    aria-describedby={alsoCloseHintId}
+                    checked={closeState.alsoCloseInitiative}
+                    disabled={closeState.pending}
+                    onCheckedChange={(checked) =>
+                      setDialog((latest) =>
+                        latest?.kind === "close"
+                          ? { ...latest, alsoCloseInitiative: checked === true }
+                          : latest,
+                      )
+                    }
+                  />
+                  {gt("Also close the initiative")}
+                </Label>
+                <p id={alsoCloseHintId} className="ps-6 text-xs text-muted-foreground">
+                  {gt("The next step asks for the outcome. Closing an initiative can't be undone.")}
+                </p>
+              </div>
             ) : null}
             <div className="mt-2 flex flex-col gap-1.5">
               <Label htmlFor={reasonId}>{gt("Reason")}</Label>

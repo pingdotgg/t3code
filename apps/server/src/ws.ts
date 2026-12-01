@@ -2543,6 +2543,14 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
             Effect.andThen(pluginCards.closePair(input)),
           ),
+        [WS_METHODS.pluginCardsCloseInitiative]: (input) =>
+          Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
+            Effect.andThen(pluginCards.closeInitiative(input)),
+          ),
+        [WS_METHODS.pluginCardsMoveBoardInitiative]: (input) =>
+          Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
+            Effect.andThen(pluginCards.moveBoardInitiative(input)),
+          ),
         [WS_METHODS.pluginCardsRefreshDispatchReadiness]: (_input) =>
           pluginCards.refreshDispatchReadiness,
         [WS_METHODS.pluginCardsListRunSessions]: (input) =>

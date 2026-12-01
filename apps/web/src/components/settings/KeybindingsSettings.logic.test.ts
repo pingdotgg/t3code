@@ -147,6 +147,20 @@ describe("KeybindingsSettings.logic", () => {
     ]);
   });
 
+  it("lists Board: Open as a default row bound to mod+alt+d", () => {
+    const row = buildKeybindingRows(
+      mergeWithDefaultKeybindings(compileResolvedKeybindingsConfig([])),
+      "Linux x86_64",
+    ).find((candidate) => candidate.command === "board.open");
+    expect(commandLabel("board.open")).toBe("Board: Open");
+    expect(row).toMatchObject({
+      key: "mod+alt+d",
+      when: "!terminalFocus",
+      source: "Default",
+      isUnassigned: false,
+    });
+  });
+
   it("shares a stable editor for resolved duplicates but separates commands, shortcuts, and conditions", () => {
     const bindings = compileResolvedKeybindingsConfig([
       { command: "terminal.toggle", key: "mod+esc", when: "terminalFocus" },

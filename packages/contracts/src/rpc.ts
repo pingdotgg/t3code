@@ -506,6 +506,10 @@ import {
   PluginInitiativeDropResult,
   PluginPairCloseInput,
   PluginPairCloseResult,
+  PluginInitiativeCloseInput,
+  PluginInitiativeCloseResult,
+  PluginBoardMoveInput,
+  PluginBoardMoveResult,
   PluginLiveState,
   PluginRunMessageRef,
   PluginRunSendInput,
@@ -750,6 +754,8 @@ export const WS_METHODS = {
   pluginCardsRetryRunMessage: "pluginCards.retryRunMessage",
   pluginCardsDropInitiative: "pluginCards.dropInitiative",
   pluginCardsClosePair: "pluginCards.closePair",
+  pluginCardsCloseInitiative: "pluginCards.closeInitiative",
+  pluginCardsMoveBoardInitiative: "pluginCards.moveBoardInitiative",
   pluginCardsRefreshDispatchReadiness: "pluginCards.refreshDispatchReadiness",
   pluginCardsListRunSessions: "pluginCards.listRunSessions",
   iter8SubscribeReview: "iter8.subscribeReview",
@@ -2772,6 +2778,18 @@ const WsPluginCardsClosePairRpc = Rpc.make(WS_METHODS.pluginCardsClosePair, {
   error: PluginCardsRpcError,
 });
 
+const WsPluginCardsCloseInitiativeRpc = Rpc.make(WS_METHODS.pluginCardsCloseInitiative, {
+  payload: PluginInitiativeCloseInput,
+  success: PluginInitiativeCloseResult,
+  error: PluginCardsRpcError,
+});
+
+const WsPluginCardsMoveBoardInitiativeRpc = Rpc.make(WS_METHODS.pluginCardsMoveBoardInitiative, {
+  payload: PluginBoardMoveInput,
+  success: PluginBoardMoveResult,
+  error: PluginCardsRpcError,
+});
+
 const WsPluginCardsRefreshDispatchReadinessRpc = Rpc.make(
   WS_METHODS.pluginCardsRefreshDispatchReadiness,
   {
@@ -2998,6 +3016,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginCardsRetryRunMessageRpc,
   WsPluginCardsDropInitiativeRpc,
   WsPluginCardsClosePairRpc,
+  WsPluginCardsCloseInitiativeRpc,
+  WsPluginCardsMoveBoardInitiativeRpc,
   WsPluginCardsRefreshDispatchReadinessRpc,
   WsPluginCardsListRunSessionsRpc,
   WsIter8SubscribeReviewRpc,

@@ -358,6 +358,38 @@ describe("shortcutLabelForCommand", () => {
   });
 });
 
+describe("board.open default", () => {
+  const press = event({ key: "d", ctrlKey: true, altKey: true });
+
+  it("opens the board with Ctrl+Alt+D outside a terminal", () => {
+    for (const context of [{}, { terminalFocus: false }]) {
+      assert.strictEqual(
+        resolveShortcutCommand(press, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux", context }),
+        "board.open",
+      );
+    }
+  });
+
+  it("leaves the shortcut alone while a terminal has focus", () => {
+    assert.isNull(
+      resolveShortcutCommand(press, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { terminalFocus: true },
+      }),
+    );
+  });
+
+  it("shows the shortcut as the command's hint", () => {
+    assert.strictEqual(
+      shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "board.open", {
+        platform: "Linux",
+        context: { terminalFocus: false },
+      }),
+      "Ctrl+Alt+D",
+    );
+  });
+});
+
 describe("prefix defaults", () => {
   it.each([
     { key: "a", context: {}, command: null },

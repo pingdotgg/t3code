@@ -132,6 +132,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Closing the initiative in dispatch's ledger is irreversible.
   [WS_METHODS.pluginCardsDropInitiative]: AuthOrchestrationOperateScope,
   [WS_METHODS.pluginCardsClosePair]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginCardsCloseInitiative]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginCardsMoveBoardInitiative]: AuthOrchestrationOperateScope,
   [WS_METHODS.iter8SubscribeReview]: AuthOrchestrationReadScope,
   [WS_METHODS.iter8CreateNote]: AuthOrchestrationOperateScope,
   [WS_METHODS.iter8UpdateNote]: AuthOrchestrationOperateScope,

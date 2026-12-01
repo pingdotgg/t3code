@@ -17,6 +17,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   DEFAULT_RUN_RECIPIENT,
+  EMPTY_DISPATCH_ATTENTION,
+  deriveDispatchAttention,
   findRunForThread,
   replyQuote,
   runAttentionChanges,
@@ -786,4 +788,177 @@ describe("runAttentionChanges", () => {
       ),
     ).toEqual([{ slug: "initiative", kind: "degraded", threadId: null, at }]);
   });
+});
+
+describe("deriveDispatchAttention", () => {
+  const otherThread = ThreadId.make("other-thread");
+  const waitingDecision = (
+    id: string,
+    overrides: Partial<PluginLiveDecision> = {},
+  ): PluginLiveDecision => ({
+    cardId: `dispatch.decision:/repo#${id}`,
+    decisionId: id,
+    dir: "/repo",
+    kind: "choice",
+    question: `Question ${id}?`,
+    initiative: "feature",
+    part: "core",
+    threadId: driverThread,
+    needsPerson: true,
+    raisedAt: at,
+    applyAfter: null,
+    waitsOnPerson: true,
+    ...overrides,
+  });
+  const attention = (...decisions: ReadonlyArray<PluginLiveDecision>) =>
+    deriveDispatchAttention({ ...live, decisions });
+
+  it.each([null, undefined])("answers nothing for a %s state", (state) => {
+    expect(deriveDispatchAttention(state)).toBe(EMPTY_DISPATCH_ATTENTION);
+    expect(EMPTY_DISPATCH_ATTENTION.unthreadedDecisionCount).toBe(0);
+    expect(EMPTY_DISPATCH_ATTENTION.decisionByThreadId.size).toBe(0);
+  });
+
+  it("answers nothing for a state with no decisions", () => {
+    const result = attention();
+    expect(result.unthreadedDecisionCount).toBe(0);
+    expect(result.decisionByThreadId.size).toBe(0);
+  });
+
+  it("keys a waiting decision by the thread that can answer it", () => {
+    const result = attention(
+      waitingDecision("one", { initiative: null, raisedAt: earlier, question: "Ship it?" }),
+    );
+    expect(result.unthreadedDecisionCount).toBe(0);
+    expect([...result.decisionByThreadId]).toStrictEqual([
+      [
+        driverThread,
+        {
+          cardId: "dispatch.decision:/repo#one",
+          decisionId: "one",
+          initiative: null,
+          question: "Ship it?",
+          raisedAt: earlier,
+          moreCount: 0,
+        },
+      ],
+    ]);
+  });
+
+  it("counts a waiting decision without a thread and leaves the map empty", () => {
+    const result = attention(
+      waitingDecision("one", { threadId: null }),
+      waitingDecision("two", { threadId: null }),
+    );
+    expect(result.unthreadedDecisionCount).toBe(2);
+    expect(result.decisionByThreadId.size).toBe(0);
+  });
+
+  it("keeps separate entries for separate threads", () => {
+    const result = attention(
+      waitingDecision("one"),
+      waitingDecision("two", { threadId: otherThread }),
+    );
+    expect(result.decisionByThreadId.get(driverThread)?.decisionId).toBe("one");
+    expect(result.decisionByThreadId.get(otherThread)?.decisionId).toBe("two");
+    expect(result.decisionByThreadId.get(driverThread)?.moreCount).toBe(0);
+    expect(result.decisionByThreadId.get(otherThread)?.moreCount).toBe(0);
+  });
+
+  it.each([
+    ["older first", ["old", "new"]],
+    ["older last", ["new", "old"]],
+  ])("keeps the older of two decisions in one thread when listed %s", (_name, order) => {
+    const byId = {
+      old: waitingDecision("old", { raisedAt: earlier }),
+      new: waitingDecision("new", { raisedAt: later }),
+    };
+    const result = attention(...order.map((id) => byId[id as keyof typeof byId]));
+    expect(result.decisionByThreadId.get(driverThread)).toMatchObject({
+      decisionId: "old",
+      moreCount: 1,
+    });
+  });
+
+  it("reports every other waiting decision of the thread in moreCount", () => {
+    const result = attention(
+      waitingDecision("a", { raisedAt: later }),
+      waitingDecision("b", { raisedAt: at }),
+      waitingDecision("c", { raisedAt: earlier }),
+    );
+    expect(result.decisionByThreadId.get(driverThread)).toMatchObject({
+      decisionId: "c",
+      moreCount: 2,
+    });
+  });
+
+  it.each([
+    ["listed in order", ["a", "b"]],
+    ["listed reversed", ["b", "a"]],
+  ])("breaks a raised-at tie by card id, %s", (_name, order) => {
+    const byId = { a: waitingDecision("a"), b: waitingDecision("b") };
+    const result = attention(...order.map((id) => byId[id as keyof typeof byId]));
+    expect(result.decisionByThreadId.get(driverThread)).toMatchObject({
+      decisionId: "a",
+      moreCount: 1,
+    });
+  });
+
+  it("orders by instant, not by the characters of the timestamp", () => {
+    const result = attention(
+      waitingDecision("fraction", { raisedAt: "2026-11-28T12:00:00.5Z" }),
+      waitingDecision("whole", { raisedAt: "2026-11-28T12:00:00Z" }),
+    );
+    expect(result.decisionByThreadId.get(driverThread)?.decisionId).toBe("whole");
+  });
+
+  it("leaves out a decision the server says does not wait on a person", () => {
+    const result = attention(
+      waitingDecision("agent-default", { waitsOnPerson: false, needsPerson: true }),
+      waitingDecision("agent-default-unthreaded", {
+        waitsOnPerson: false,
+        threadId: null,
+        applyAfter: null,
+      }),
+    );
+    expect(result.unthreadedDecisionCount).toBe(0);
+    expect(result.decisionByThreadId.size).toBe(0);
+  });
+
+  it("does not count a non-waiting decision toward moreCount", () => {
+    const result = attention(
+      waitingDecision("waiting"),
+      waitingDecision("not-waiting", { waitsOnPerson: false, raisedAt: earlier }),
+    );
+    expect(result.decisionByThreadId.get(driverThread)).toMatchObject({
+      decisionId: "waiting",
+      moreCount: 0,
+    });
+  });
+
+  it("trusts an explicit waitsOnPerson over the fields it is computed from", () => {
+    const result = attention(
+      waitingDecision("protected", {
+        waitsOnPerson: true,
+        needsPerson: false,
+        applyAfter: "2026-11-29T00:00:00Z",
+      }),
+    );
+    expect(result.decisionByThreadId.get(driverThread)?.decisionId).toBe("protected");
+  });
+
+  it.each([
+    ["needsPerson is true", { needsPerson: true, applyAfter: "2026-11-29T00:00:00Z" }, true],
+    ["applyAfter is null", { needsPerson: false, applyAfter: null }, true],
+    ["neither holds", { needsPerson: false, applyAfter: "2026-11-29T00:00:00Z" }, false],
+  ] as const)(
+    "without waitsOnPerson, counts a decision only when it %s",
+    (_name, fields, counted) => {
+      const { waitsOnPerson: _omitted, ...base } = waitingDecision("legacy");
+      const result = attention({ ...base, ...fields });
+      expect(result.decisionByThreadId.size).toBe(counted ? 1 : 0);
+      const unthreaded = attention({ ...base, ...fields, threadId: null });
+      expect(unthreaded.unthreadedDecisionCount).toBe(counted ? 1 : 0);
+    },
+  );
 });

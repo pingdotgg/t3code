@@ -33,6 +33,7 @@ it.effect("drops resolved rules with commands this build does not know", () =>
       { command: "thread.nextWaiting", shortcut },
       { command: "slack.open", shortcut },
       { command: "notes.capture", shortcut },
+      { command: "board.open", shortcut },
     ]);
     assert.deepEqual(
       parsed.map((rule) => rule.command),
@@ -43,6 +44,7 @@ it.effect("drops resolved rules with commands this build does not know", () =>
         "thread.nextWaiting",
         "slack.open",
         "notes.capture",
+        "board.open",
       ],
     );
   }),

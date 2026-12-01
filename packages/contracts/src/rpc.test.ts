@@ -8,7 +8,11 @@ import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { IssueSnapshotInput, IssueSnapshotResult } from "./issue.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import {
+  PluginBoardMoveInput,
+  PluginBoardMoveResult,
   PluginDispatchReadiness,
+  PluginInitiativeCloseInput,
+  PluginInitiativeCloseResult,
   PluginInitiativeDropInput,
   PluginInitiativeDropResult,
   PluginRunMessageRef,
@@ -25,6 +29,8 @@ describe("WebSocket RPC contracts", () => {
     ["pluginCards.cancelRunMessage", PluginRunMessageRef, Schema.Void],
     ["pluginCards.retryRunMessage", PluginRunMessageRef, PluginRunSendResult],
     ["pluginCards.dropInitiative", PluginInitiativeDropInput, PluginInitiativeDropResult],
+    ["pluginCards.closeInitiative", PluginInitiativeCloseInput, PluginInitiativeCloseResult],
+    ["pluginCards.moveBoardInitiative", PluginBoardMoveInput, PluginBoardMoveResult],
     ["pluginCards.refreshDispatchReadiness", null, PluginDispatchReadiness],
     ["pluginCards.listRunSessions", PluginRunSessionsInput, PluginRunSessionsPage],
   ] as const)("binds the unary wire schemas for %s", (method, payload, success) => {

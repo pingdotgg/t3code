@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
+import { Button } from "~/components/ui/button";
 import {
   Empty,
   EmptyContent,
@@ -11,6 +12,7 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
+import { useConnectedEnvironmentIds } from "~/state/environments";
 
 import type { InitiativeBoardView } from "../liveAtoms";
 import { BoardHeader } from "./BoardHeader";
@@ -29,18 +31,32 @@ export function BoardSkeleton() {
   );
 }
 
-export function InitiativeBoardUnavailable() {
+export function InitiativeBoardUnavailable({
+  reason,
+}: {
+  readonly reason: "not-found" | "disconnected" | "unreadable";
+}) {
   const gt = useGT();
   return (
     <Empty>
       <EmptyHeader>
-        <EmptyTitle>{gt("Can't read this initiative right now")}</EmptyTitle>
-        <EmptyDescription>{gt("The board refreshes when the server reconnects.")}</EmptyDescription>
+        <EmptyTitle>
+          {reason === "not-found"
+            ? gt("Initiative not found")
+            : gt("Can't read this initiative right now")}
+        </EmptyTitle>
+        <EmptyDescription>
+          {reason === "not-found"
+            ? gt("No open initiative with this name was found on a connected environment.")
+            : reason === "disconnected"
+              ? gt("The board refreshes when the server reconnects.")
+              : gt("The server didn't return this initiative's board.")}
+        </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Link to="/board" search={{}} className="text-info-foreground hover:underline">
+        <Button variant="link" render={<Link to="/board" search={{}} />}>
           {gt("All initiatives")}
-        </Link>
+        </Button>
       </EmptyContent>
     </Empty>
   );
@@ -56,6 +72,7 @@ export function InitiativeBoard({
   readonly now: string;
 }) {
   const gt = useGT();
+  const connected = useConnectedEnvironmentIds().includes(environmentId);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
   const board = view.status === "loading" ? null : view.board;
@@ -67,7 +84,9 @@ export function InitiativeBoard({
   if (selectedPartId !== null && selectedPart === undefined) setSelectedPartId(null);
 
   if (view.status === "loading") return <BoardSkeleton />;
-  if (board === null) return <InitiativeBoardUnavailable />;
+  if (board === null) {
+    return <InitiativeBoardUnavailable reason={connected ? "unreadable" : "disconnected"} />;
+  }
 
   const paused = view.status === "unavailable";
   const needsYou = view.needsYou.map((item) => ({ ...item, part: partTitle(board, item.part) }));
