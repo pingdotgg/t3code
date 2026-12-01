@@ -185,6 +185,7 @@ import {
   buildBoundedThreadProjection,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+  WORK_HISTORY_ITEM_TYPES,
 } from "./orchestration-v2/threadHistoryPaging.ts";
 import {
   makeLiveBodyDeduper,
@@ -1045,6 +1046,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ),
     );
 
+    // A Bot's chat shows no tool work or reasoning, so its clients are never sent them.
+    const shell = yield* threadManagement
+      .getThreadShell(input.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    const bot = shell?.botConfig != null && shell.lineage.parentThreadId === null;
+    const shownToClient = (item: ReturnType<typeof threadStreamEventItem>) =>
+      !bot ||
+      item.event.type !== "turn-item.updated" ||
+      !(WORK_HISTORY_ITEM_TYPES as ReadonlyArray<string>).includes(item.event.payload.type);
+
     const eventStreamFrom = (afterSequence: number) =>
       threadManagement
         .streamStoredEventsFrom({
@@ -1053,6 +1064,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         })
         .pipe(
           Stream.map(threadStreamEventItem),
+          Stream.filter(shownToClient),
           coalesceThreadLiveStream,
           Stream.mapError(
             (cause) =>
@@ -1228,7 +1240,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       // A deleted thread reads as gone: its replay starts at the deletion.
       const deletion = replayed.findLastIndex((item) => item.event.type === "thread.deleted");
       const replay = coalesceLiveUpdatedEvents(
-        deletion === -1 ? replayed : replayed.slice(deletion),
+        (deletion === -1 ? replayed : replayed.slice(deletion)).filter(shownToClient),
       );
       const plan = decideThreadResume({
         afterSequence: input.afterSequence,

@@ -70,6 +70,7 @@ const PARENT = ThreadId.make("thread:compact-transport:parent");
 const FORK = ThreadId.make("thread:compact-transport:fork");
 const LONG = ThreadId.make("thread:compact-transport:long");
 const BODIES = ThreadId.make("thread:compact-transport:bodies");
+const BOT = ThreadId.make("thread:compact-transport:bot");
 const parentRun = RunId.make("run:compact-transport:parent");
 const longRun = RunId.make("run:compact-transport:long");
 const bodiesRun = RunId.make("run:compact-transport:bodies");
@@ -93,8 +94,13 @@ const management = Layer.unwrap(
         projections
           .getThreadHistoryPage(id, cursor, throughEntryId, conversationOnly)
           .pipe(Effect.orDie),
+      getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
       streamStoredEventsFrom: (input) =>
-        input?.threadId === BODIES ? Stream.fromIterable(bodiesLiveTail()) : Stream.empty,
+        input?.threadId === BODIES
+          ? Stream.fromIterable(bodiesLiveTail())
+          : input?.threadId === BOT
+            ? Stream.fromIterable(botLiveTail())
+            : Stream.empty,
     });
   }),
 );
@@ -374,6 +380,15 @@ function bodiesLiveTail(): OrchestrationV2StoredEvent[] {
   ].map((event, index) => ({ sequence: 1_000 + index, commandId: null, event }));
 }
 
+// A Bot at work: a tool call its chat never shows, then an interrupt it does.
+function botLiveTail(): OrchestrationV2StoredEvent[] {
+  const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+  return [
+    itemUpdated(BOT, null, "tool", 1, at),
+    itemUpdated(BOT, null, "stop", 2, at, "run_interrupt_request"),
+  ].map((event, index) => ({ sequence: 2_000 + index, commandId: null, event }));
+}
+
 const seed = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const at = yield* DateTime.now;
@@ -391,6 +406,10 @@ const seed = Effect.gen(function* () {
     ),
     itemUpdated(LONG, longRun, "result", 92, at, "run_interrupt_result"),
     ...bodiesEvents(at),
+    (() => {
+      const created = threadCreated(BOT, at);
+      return { ...created, payload: { ...created.payload, botConfig: { enabled: true } } };
+    })() as OrchestrationV2DomainEvent,
   ];
   for (const event of events) yield* projections.apply(event);
 });
@@ -650,6 +669,18 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
             ]);
           }
         }),
+    );
+
+    it.effect("WS: a Bot's live tail leaves out the tool work its chat never shows", () =>
+      Effect.gen(function* () {
+        const [, ...tail] = yield* subscribeOrchestrationV2Thread({ threadId: BOT }).pipe(
+          Effect.flatMap(Stream.runCollect),
+        );
+        assert.deepStrictEqual(
+          tail.map((item) => (item.kind === "event" ? item.event.id : item.kind)),
+          [EventId.make(`event:${BOT}:stop`)],
+        );
+      }),
     );
   });
 });

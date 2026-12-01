@@ -8248,9 +8248,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             // A client that can hold a gap still takes deferred pages; only a far jump differs.
             const detach = mode === "detached";
             const workMode = detach ? "deferred" : mode;
-            const conversationOnly =
-              requestedConversationOnly === true ||
-              (workMode !== "work" && (yield* isBotThread(threadId)));
+            const bot = workMode !== "work" && (yield* isBotThread(threadId));
+            const conversationOnly = requestedConversationOnly === true || bot;
             const withWork = workMode !== undefined;
             // A jump to a target entry selects from the whole index.
             const local =
@@ -8410,9 +8409,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : new ProjectionStoreReadError({ threadId, cause }),
               });
             });
-            const candidates = hasUserTurns
-              ? page.items.filter((row) => isConversationHistoryItem(row.item))
-              : page.items;
+            // A Bot's chat never shows tool work, so its payloads are never read.
+            const candidates =
+              hasUserTurns || bot
+                ? page.items.filter((row) => isConversationHistoryItem(row.item))
+                : page.items;
             const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
             const materializeBounded = Effect.gen(function* () {
               if (candidates.length === 0) return [];
