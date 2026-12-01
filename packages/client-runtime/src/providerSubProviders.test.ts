@@ -4,6 +4,7 @@ import {
   groupJcodeModelRoutes,
   jcodeModelFamily,
   jcodeRouteDetail,
+  jcodeRouteGroup,
 } from "./providerSubProviders.js";
 
 it("groups JCode routes by model within each instance while retaining exact route IDs", () => {
@@ -81,6 +82,16 @@ it("groups dated, prefixed, tagged and fine-tuned spellings of a model", () => {
     ["gpt-6-mini[web]", "gpt-6-thinking-mini[web]"],
     ["qwen3.8-max", "qwen3.8-max-preview"],
     ["abliterated-model-large-v2", "abliteration-abliterated-model-large-v2"],
+    ["grok-4.6", "grok-4.6-high", "grok-4.6-low", "grok-4.6-fast-xhigh", "grok-4.6-medium"],
+    ["gemini-3.5-flash", "gemini-3.5-flash-high", "gemini-3.5-flash-extra-low"],
+    ["grok-4.5", "grok-4.5-fast-high"],
+    ["gemini-3.1-pro", "gemini-3.1-pro-preview-low"],
+    ["grok-4.20", "grok-4.20-0309-reasoning", "grok-4.20-0309-non-reasoning"],
+    ["gpt-5.2", "gpt-5.2-chat-latest"],
+    ["claude-haiku-5-5", "claude-haiku-5.5-1m"],
+    ["abliterated-model-large-v2", "abliterated-large-v2"],
+    ["openai-gpt-62-sol", "gpt-6.2-sol"],
+    ["gpt-35-turbo", "gpt-3.5"],
   ];
   for (const names of same) {
     expect(new Set(names.map(jcodeModelFamily))).toHaveLength(1);
@@ -91,6 +102,12 @@ it("groups dated, prefixed, tagged and fine-tuned spellings of a model", () => {
     ["glm-5.3", "glm-5.3-flash"],
     ["gpt-6", "gpt-6-mini"],
     ["gemini-3.1-pro", "gemini-3.1-flash-lite"],
+    ["grok-4.6", "grok-4.7"],
+    ["gemma-3-270m", "gemma-3"],
+    ["gemini-3.5-flash", "gemini-3.5-flash-lite"],
+    ["mistral-medium-3", "mistral-small-3"],
+    ["gpt-6.2-sol", "gpt-6.2-sol-pro"],
+    ["abliterated-model-large-v2", "abliterated-model-flash-v2"],
   ];
   for (const [a, b] of apart) {
     expect(jcodeModelFamily(a!)).not.toBe(jcodeModelFamily(b!));
@@ -107,4 +124,48 @@ it("groups dated, prefixed, tagged and fine-tuned spellings of a model", () => {
     [alias, dated],
     [plain, tagged],
   ]);
+});
+
+it("groups a size only some providers spell with the unsized model when the list has no other size", () => {
+  const route = (slug: string, name: string) => ({ instanceId: "jcode", slug, name });
+  const ultra = route("jcode-route:ultra", "nemotron-3-ultra (a6api, openai-compatible:a6api)");
+  const ultraSized = route("jcode-route:ultra-a", "nemotron-3-ultra-550b (antseed, responses)");
+  const ultraSizedB = route("jcode-route:ultra-b", "nemotron-3-ultra-550b (Gateway, responses)");
+  const next = route("jcode-route:next", "qwen3-coder-next (a6api, openai-compatible:a6api)");
+  const nextSized = route("jcode-route:next-80b", "qwen3-coder-next-80b (antseed, responses)");
+  const qwen = route("jcode-route:qwen", "qwen3.5 (a6api, openai-compatible:a6api)");
+  const qwenSmall = route("jcode-route:qwen-27b", "qwen3.5-27b (antseed, responses)");
+  const qwenLarge = route("jcode-route:qwen-397b", "qwen3.5-397b (antseed, responses)");
+  const otherInstance = {
+    ...route("jcode-route:other", "nemotron-3-ultra-550b (OpenAI, responses)"),
+    instanceId: "other-jcode",
+  };
+  const models = [
+    ultraSized,
+    ultra,
+    next,
+    qwen,
+    qwenSmall,
+    ultraSizedB,
+    nextSized,
+    qwenLarge,
+    otherInstance,
+  ];
+  expect(groupJcodeModelRoutes(models, (model) => model)).toEqual([
+    [ultra, ultraSized, ultraSizedB],
+    [next, nextSized],
+    [qwen],
+    [qwenSmall],
+    [qwenLarge],
+    [otherInstance],
+  ]);
+  for (const name of ["nemotron-3-ultra", "nemotron-3-ultra-550b"]) {
+    expect(jcodeRouteGroup(models, (model) => model, name)).toEqual([
+      ultra,
+      ultraSized,
+      ultraSizedB,
+    ]);
+  }
+  expect(jcodeRouteGroup(models, (model) => model, "qwen3.5-27b")).toEqual([qwenSmall]);
+  expect(jcodeRouteGroup(models, (model) => model, "missing")).toEqual([]);
 });

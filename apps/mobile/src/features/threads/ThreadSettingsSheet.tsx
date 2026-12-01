@@ -76,8 +76,8 @@ import {
   getJcodeModelRoute,
   groupJcodeModelRoutes,
   groupModelsBySubProvider,
-  jcodeModelFamily,
   jcodeRouteDetail,
+  jcodeRouteGroup,
 } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
@@ -1284,13 +1284,16 @@ function ThreadSettingsChoiceContent(props: {
   const submenu = props.submenu;
   const providerRoutes =
     submenu.kind === "provider"
-      ? (session.providerGroups
-          .find((group) => group.providerKey === submenu.providerKey)
-          ?.models.filter(
-            (option) =>
-              getJcodeModelRoute({ slug: option.selection.model, name: option.label })?.family ===
-              jcodeModelFamily(submenu.modelName),
-          ) ?? [])
+      ? jcodeRouteGroup(
+          session.providerGroups.find((group) => group.providerKey === submenu.providerKey)
+            ?.models ?? [],
+          (option) => ({
+            instanceId: option.selection.instanceId,
+            slug: option.selection.model,
+            name: option.label,
+          }),
+          submenu.modelName,
+        )
       : null;
 
   const activeDescriptor =
