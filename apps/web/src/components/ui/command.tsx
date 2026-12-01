@@ -79,7 +79,12 @@ function CommandDialogPopup({
       <CommandDialogViewport>
         <CommandDialogPrimitive.Popup
           // The first tabbable can be an input addon, such as a submenu's Back button.
-          initialFocus={() => popupRef.current?.querySelector("input") ?? true}
+          // Skip disabled inputs and Autocomplete's hidden sync input so Base UI focuses the popup.
+          initialFocus={() =>
+            popupRef.current?.querySelector<HTMLInputElement>(
+              'input:not(:disabled):not([aria-hidden="true"])',
+            ) ?? true
+          }
           ref={popupRef}
           className={cn(
             DIALOG_POPUP_CLASS,
@@ -204,7 +209,7 @@ function CommandItem({
   return (
     <AutocompleteItem
       className={cn(
-        "py-1.5 data-selected:bg-foreground/[0.06] data-highlighted:bg-foreground/[0.09] data-highlighted:text-foreground [&[data-highlighted][data-selected]]:bg-foreground/[0.09] [&[data-highlighted][data-selected]]:text-foreground",
+        "rounded-lg py-1.5 data-selected:bg-foreground/[0.06] data-highlighted:bg-foreground/[0.09] data-highlighted:text-foreground [&[data-highlighted][data-selected]]:bg-foreground/[0.09] [&[data-highlighted][data-selected]]:text-foreground",
         active !== undefined &&
           "cursor-pointer hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
         active && "bg-accent! text-accent-foreground!",
