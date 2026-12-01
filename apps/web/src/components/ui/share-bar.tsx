@@ -42,8 +42,8 @@ type ShareBarProps = Omit<React.ComponentProps<"div">, "children"> &
   };
 
 /**
- * Parts of a whole as one bar over a legend, in the same order. The legend carries every figure;
- * the bar's tooltips are pointer-only.
+ * Parts of a whole as one bar over a legend, in the same order. The legend carries every figure,
+ * zeros included; the bar draws only positive parts and its tooltips are pointer-only.
  */
 function ShareBar({ className, label, segments, format, size, legend, ...props }: ShareBarProps) {
   const visible = segments.filter((segment) => segment.value > 0);
@@ -73,7 +73,7 @@ function ShareBar({ className, label, segments, format, size, legend, ...props }
       </div>
       {/* Not a <ul>: chat Markdown styles every list inside it. */}
       <div role="list" aria-label={label} className={shareBarLegendVariants({ legend })}>
-        {visible.map((segment) => (
+        {segments.map((segment) => (
           <div
             key={segment.key}
             role="listitem"

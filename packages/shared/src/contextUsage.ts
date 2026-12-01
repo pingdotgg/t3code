@@ -105,7 +105,10 @@ const SEGMENT_MARK = { used: "", free: " [empty]", buffer: " [reserved]" } as co
  * where compaction starts. Null when there is only one segment to draw.
  */
 function stackedBar(report: ContextUsageReport): string | null {
-  const shown: ContextUsageCategory[] = report.categories.filter((category) => category.tokens > 0);
+  // A category loaded only on demand takes no room but still belongs in the legend.
+  const shown: ContextUsageCategory[] = report.categories.filter(
+    (category) => category.tokens > 0 || (category.deferredTokens ?? 0) > 0,
+  );
   // A provider that leaves free space out of its rows still has it.
   const unreported = report.maxTokens ? report.maxTokens - sumTokens(shown) : 0;
   if (unreported > 0 && !shown.some((category) => category.kind === "free")) {
