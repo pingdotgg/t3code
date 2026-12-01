@@ -954,6 +954,8 @@ function splitMarkdownBlocks(
                 !opensNonParagraph(itemContent)
               : !opensNonParagraph(line));
           inTable = continuesTable && paragraphOpen;
+          // Later `>` lines continue the quote's paragraph; only the first one interrupts.
+          const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
           afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
           if (
             isBodyLine !== null &&
@@ -963,7 +965,12 @@ function splitMarkdownBlocks(
             !BLANK_LINE.test(line) &&
             !isSpanningBlockOpen(line)
           ) {
-            isBodyLine[lineIndex] = ATX_HEADING.test(line) ? 2 : 1;
+            isBodyLine[lineIndex] =
+              ATX_HEADING.test(line) || (thematicBreak && !setextHeading)
+                ? 2
+                : (item && opensItem) || opensQuote
+                  ? 3
+                  : 1;
           }
         }
       }
@@ -1018,10 +1025,11 @@ function splitMarkdownBlocks(
         block = [];
       };
       for (let i = start; i < end; i++) {
-        // A heading line always ends a paragraph, so its code spans cannot pair across it.
-        if (isBodyLine[i] === 2) flushBlock();
+        // Headings and breaks stand alone; a list item or quote ends the paragraph before it
+        // but its own text can run on, so code spans cannot pair across these boundaries.
+        if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
         if (isBodyLine[i]) block.push(sourceLines[i]!);
-        if (isBodyLine[i] !== 1) flushBlock();
+        if (isBodyLine[i] === 0 || isBodyLine[i] === 2) flushBlock();
       }
       flushBlock();
       if (refs.length > 0) anyRef = true;
