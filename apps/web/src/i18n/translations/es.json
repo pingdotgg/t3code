@@ -12763,7 +12763,6 @@
   "8eeb9cb07d7c59e1": "Tipo de pregunta",
   "e4d1316c85ed7066": "No hay preguntas de este tipo esperándote.",
   "e2131cbec8accfe3": "Todos los tipos",
-  "38705c4188d2be27": "Preguntas por tipo",
   "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo",
   "1c635faa2fb45b8b": "Aún no se ha ejecutado.",
   "156ff7b625287a1e": "Ocultar omitidos",
@@ -13290,5 +13289,7 @@
   "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "987dc6b9898eff50": "Ejecución del flujo de trabajo",
   "cc33fdbe7deb587e": "Selecciona primero una ejecución",
+  "e3588d60727537d6": "No se pudo mover el mensaje en cola al stash",
+  "4cc9772e657ae667": "El mensaje sigue en la cola.",
   "995403364b571270": "Crear {term, select, mr {solicitud de fusión} cr {solicitud de cambio} other {solicitud de extracción}}"
 }
