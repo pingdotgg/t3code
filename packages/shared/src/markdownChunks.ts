@@ -699,7 +699,10 @@ function splitMarkdownBlocks(
         else if (cutPoint) heldCut = lineIndex;
 
         if (isBodyLine !== null && !BLANK_LINE.test(line)) {
-          if (!BODY_CODE_INDENT.test(line)) {
+          if (
+            !BODY_CODE_INDENT.test(line) &&
+            (inList || !FOOTNOTE_CONTINUATION_INDENT.test(line))
+          ) {
             inIndentedCode = false;
             inList = LIST_ITEM_START.test(line) || (inList && !afterBlankLine);
           } else if (!inList && (first || afterBlankLine || afterHeading)) {
