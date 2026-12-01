@@ -130,6 +130,8 @@ export const KinCashRecent = Schema.Struct({
   money: KinSignedMoney,
   day: KinDay,
   state: Schema.Literals(["unexplained", "explained", "ignored", "recorded"]),
+  /** A bank row's way, by the list's rule (`kinBankDirection`); unknown is shown unsigned. */
+  direction: Schema.optional(Schema.Literals(["debit", "credit", "unknown"])),
 });
 export type KinCashRecent = typeof KinCashRecent.Type;
 

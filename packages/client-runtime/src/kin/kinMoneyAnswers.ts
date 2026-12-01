@@ -34,6 +34,7 @@ import {
   kinTotalsLines,
 } from "./kinLists.ts";
 import type { KinListOpen } from "./kinMoney.ts";
+import { kinQuoteLeft } from "./kinMoneyLists.ts";
 import { kinSectionOn } from "./kinShell.ts";
 import { formatKinTime } from "./kinScreenState.ts";
 import { kinWorkDueLabel, type KinWorkRef } from "./kinWork.ts";
@@ -761,9 +762,11 @@ export function kinQuoteRow(record: KinRecord, rates: KinRates | null, now: Date
         ? null
         : state === "expired"
           ? KIN_QUOTES.expiredOn(until)
-          : state === "sent" || state === "draft"
-            ? KIN_QUOTES.validUntil(until)
-            : null,
+          : state === "sent"
+            ? kinQuoteLeft(record.dueAt!, now, null)
+            : state === "draft"
+              ? KIN_QUOTES.validUntil(until)
+              : null,
   };
 }
 

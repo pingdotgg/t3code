@@ -13,6 +13,7 @@ import type {
   KinRecord,
   KinRecordKey,
   KinWorkFile,
+  KinWorkListInput,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -33,6 +34,7 @@ import {
   type KinListContext,
   type KinListFilter,
 } from "../kinLists.ts";
+import { kinListBeside, kinListBesideFor, type KinListBeside } from "../kinMoneyLists.ts";
 import type { KinMoneyUse, KinScreenTarget } from "../kinScreenReads.ts";
 import { kinWorkAgent, type KinWorkPlace } from "../kinWorkHome.ts";
 import { kinWorkReadState, type KinWorkReadState } from "../kinWorkForms.ts";
@@ -188,6 +190,8 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
     list: KinListId,
     initial: KinListFilter,
     seq: number | null,
+    /** What Money's phone lists ask for beside each page: counts per tab, clients, bank matches. */
+    extras: Pick<KinWorkListInput, "stateCounts" | "partyTotals" | "matches" | "newestFirst"> = {},
   ) {
     const [state, setState] = useState<KinPagedListState<KinListFilter, KinRecord>>(() =>
       kinPagedListInitial(initial),
@@ -196,21 +200,26 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
       readonly filter: KinListFilter;
       readonly totals: KinListTotals;
     } | null>(null);
+    const [beside, setBeside] = useState<KinListBeside | null>(null);
     const [entries] = useState(() =>
       createKinListEntries<KinListFilter>({
         initial,
         sameFilter: kinListSameFilter,
-        query: (filter) => kinListQuery(orgId, list, filter),
+        query: (filter) => ({ ...kinListQuery(orgId, list, filter), ...extras }),
         onChange: setState,
         schedule,
-        read: async (input, filter) => {
-          const result = await runKinCommand(registry, kinClient.workList, {
-            environmentId,
-            input,
-          });
-          if (AsyncResult.isSuccess(result) && result.value.totals !== undefined)
-            setTotals({ filter, totals: result.value.totals });
-          return result;
+        read: (input) => runKinCommand(registry, kinClient.workList, { environmentId, input }),
+        // Only a page the list takes speaks for it: an older answer landing late changes nothing.
+        took: (input, filter, value) => {
+          if (value === null) {
+            setTotals(null);
+            setBeside(null);
+            return;
+          }
+          // A first page's sums are the read's: none there means none, not the last read's.
+          if (value.totals !== undefined) setTotals({ filter, totals: value.totals });
+          else if (input.cursor === undefined) setTotals(null);
+          setBeside((before) => kinListBeside(before, filter, input, value));
         },
         rows: () =>
           registry
@@ -233,6 +242,7 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
       // Totals read for other words or another status can't stand in for these.
       totals:
         totals !== null && kinListSameFilter(totals.filter, state.filter) ? totals.totals : null,
+      beside: kinListBesideFor(beside, state.filter),
     };
   }
 

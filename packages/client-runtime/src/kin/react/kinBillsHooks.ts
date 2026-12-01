@@ -71,7 +71,7 @@ export function makeKinBillsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinBillsU
     return { allowed, state, refresh: () => refreshBatches(target) };
   }
 
-  /** Every batch, newest first, a page at a time; Earlier reads the next. */
+  /** Every batch, those waiting on someone first, a page at a time; the end of the list reads the next. */
   function useKinBillBatchesList(target: KinScreenTarget) {
     const { environmentId, orgId } = target;
     const allowed = useAtomValue(kinClient.billsRead.permissionAtom(environmentId));
@@ -84,7 +84,7 @@ export function makeKinBillsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinBillsU
           read: (cursor) =>
             runKinCommand(registry, kinClient.billsRead, {
               environmentId,
-              input: { orgId, ...(cursor === undefined ? {} : { cursor }) },
+              input: { orgId, needsFirst: true, ...(cursor === undefined ? {} : { cursor }) },
             }),
           changes: () => registry.get(changes),
           onChange,

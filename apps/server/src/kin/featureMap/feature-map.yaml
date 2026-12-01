@@ -667,6 +667,7 @@ features:
     roles: { owner: both, co_owner: both, lead: both, member: none }
     proof:
       - packages/client-runtime/src/kin/kinLists.test.ts
+      - packages/client-runtime/src/kin/kinMoneyLists.test.ts
       - apps/server/src/kin/work/KinRecords.test.ts
 
   - id: entry-edit

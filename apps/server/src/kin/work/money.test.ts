@@ -2114,8 +2114,8 @@ describe("invoices", () => {
           overdueIn: [],
           pulse: [],
           suggested: ["INV-2", "INV-3", "INV-4"],
-          // Late is a deadline's, kept or not; no figure counts a suggestion's or a draft's.
-          late: ["INV-1", "INV-2", "INV-3", "INV-4"],
+          // An invoice is late as Overdue counts it: a draft or a suggestion is owed by nobody.
+          late: [],
         };
         assert.deepStrictEqual(yield* owed, nothingOwed);
         // Nor does asking for it Issued or Paid by its state: the draft stays as it was.
@@ -2136,7 +2136,7 @@ describe("invoices", () => {
           overdueIn: ["INV-1"],
           pulse: ["INV-1"],
           suggested: ["INV-2", "INV-3", "INV-4"],
-          late: ["INV-1", "INV-2", "INV-3", "INV-4"],
+          late: ["INV-1"],
         });
         // With Invoices and quotes off, the outlook counts no invoice, overdue or coming in.
         const invoicesOn = (on: boolean) =>
@@ -7821,6 +7821,7 @@ describe("money answers", () => {
             money: inr(-1_200),
             day: "2026-11-11",
             state: "unexplained",
+            direction: "debit",
           },
         ]);
         // The agent quotes the alert's balance and no estimate.
@@ -8390,6 +8391,31 @@ describe("money answers", () => {
           ["Invented open", "HDFC Bank ••4821", "unexplained"],
         ],
       );
+      // Read by day, the bank list is newest first whatever each row's state.
+      const byDay = yield* OwnerWork.list(people, {
+        orgId,
+        list: "bank_transactions",
+        newestFirst: true,
+      });
+      assert.deepStrictEqual(
+        byDay.records.map((one) => one.title),
+        ["Invented credit", "Invented confirmed", "Invented fee", "Invented open"],
+      );
+      // The bank list says the same of every row it pages, by what each was matched to.
+      const bank = { orgId, list: "bank_transactions", matches: true as const };
+      assert.sameDeepMembers(
+        [...((yield* OwnerWork.list(people, bank)).matched ?? [])],
+        [
+          { key: credit.key, to: [{ key: paidByLink.key, title: "Invented linked" }] },
+          { key: confirmed.key, to: [{ key: paidByStatement.key, title: "Invented statement" }] },
+        ],
+      );
+      // It names other lists' entries: a teammate is told none of it.
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
+        VALUES ('zoya', ${orgId}, 'zoya', 'Zoya Rao', ${at})`;
+      const zoya = [{ _tag: "person" as const, orgId, personId: KinPersonId.make("zoya") }];
+      const seen = yield* Effect.result(OwnerWork.list(zoya, bank));
+      assert.isUndefined(seen._tag === "Success" ? seen.success.matched : undefined);
     }).pipe(Effect.provide(layer)),
   );
 
@@ -8464,6 +8490,56 @@ describe("money answers", () => {
           known: [["Account ••1234", "2026-10-01", "2026-10-31"]],
         });
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("an expenses list counts each tab, this month's as Money's spent counts it", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* TestClock.setTime(Date.parse("2026-10-25T06:00:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+        VALUES ('meera', ${orgId}, 'meera', 'Meera', ${at}, 'co_owner')`;
+      yield* defined(3, { template: "expenses" });
+      const records = yield* KinRecords.KinRecords;
+      const spend = (key: string, day: string, state: "open" | "done", fields = {}) =>
+        records.create(orgId, system, {
+          owner,
+          originKey: key,
+          list: "expenses",
+          title: `Invented ${key}`,
+          state,
+          amount: inr(1_000),
+          dateAt: on(day),
+          fields,
+        });
+      yield* spend("rent", "2026-10-01", "done");
+      yield* spend("fonts", "2026-10-12", "done");
+      yield* spend("august", "2026-09-28", "done");
+      yield* spend("unpaid", "2026-10-20", "open");
+      // Paid by a partner and not paid back: it hasn't left the company, so not this month's.
+      yield* spend("owed", "2026-10-03", "done", { fundedBy: "person:meera" });
+      const page = yield* OwnerWork.list(people, {
+        orgId,
+        list: "expenses",
+        states: ["done"],
+        kept: true,
+        spentFrom: "2026-10-01",
+        spentTo: "2026-10-31",
+        stateCounts: true,
+      });
+      assert.deepStrictEqual(page.stateCounts, {
+        all: 5,
+        states: [
+          { state: "open", count: 1 },
+          { state: "done", count: 4 },
+          { state: "dropped", count: 0 },
+        ],
+        late: 0,
+        thisMonth: page.total,
+        month: "2026-10",
+      });
+      assert.strictEqual(page.total, 2);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect(
@@ -9700,3 +9776,56 @@ describe("money answers", () => {
       }).pipe(Effect.provide(layer)),
   );
 });
+
+it.effect("an agent's invoice list carries no lateness worked out from a client's terms", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* TestClock.setTime(NOW);
+    const sql = yield* SqlClient.SqlClient;
+    yield* presetList(orgId, "invoices", NOW);
+    yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in, created_at)
+      VALUES (${orgId}, 'clients', 'Clients', 'C', 1, 0) ON CONFLICT DO NOTHING`;
+    const issued = NOW - 20 * 86_400_000;
+    yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+      created_by_kind,origin_key,created_at,updated_at,confirmed,fields_json)
+      VALUES (${orgId},'review-client','clients','C-938','Invented client','person',${ownerId},
+        'system','review-client',0,0,1,'{"terms":"Net 15"}')`;
+    yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+      created_by_kind,origin_key,created_at,updated_at,confirmed,state,amount_minor,currency,party_id,date_at)
+      VALUES (${orgId},'review-terms','invoices','INV-938','Invented issued invoice','person',${ownerId},
+        'system','review-terms',${issued},${issued},1,'waiting',10000,'INR','review-client',${issued})`;
+    yield* turn(99, "Read the invoice list");
+    const answer = yield* LeadWork.query(scope, { list: "invoices" });
+    const row = answer.records.find((one) => one.key === "INV-938")!;
+    assert.deepStrictEqual([row.due, row.late], [undefined, undefined]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  ["a kept draft", "open"],
+  ["an issued invoice", "waiting"],
+] as const)(
+  "an agent's late filter agrees with the late on its rows: %s past its stored date",
+  ([, state]) =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* TestClock.setTime(NOW);
+      const sql = yield* SqlClient.SqlClient;
+      yield* presetList(orgId, "invoices", NOW);
+      yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+      created_by_kind,origin_key,created_at,updated_at,confirmed,state,amount_minor,currency,due_at)
+      VALUES (${orgId},'review-late','invoices','INV-997','Invented invoice','person',${ownerId},
+        'system','review-late',0,0,1,${state},10000,'INR',1000)`;
+      yield* turn(99, "Find anything late, and anything not late");
+      const read = (late?: boolean) =>
+        LeadWork.query(scope, {
+          list: "invoices",
+          keys: ["INV-997"],
+          ...(late === undefined ? {} : { late }),
+        }).pipe(Effect.map((answer) => answer.records.map((row) => [row.key, row.late])));
+      assert.deepStrictEqual(
+        [yield* read(), yield* read(true), yield* read(false)],
+        [[["INV-997", true]], [["INV-997", true]], []],
+      );
+    }).pipe(Effect.provide(layer)),
+);

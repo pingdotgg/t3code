@@ -23,6 +23,8 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { AtomCommandResult } from "../state/runtime.ts";
+import { KIN_LIST_DEFAULT_FILTER, kinListQuery, kinListSameFilter } from "./kinLists.ts";
+import { kinListBeside, kinListBesideFor, type KinListBeside } from "./kinMoneyLists.ts";
 import { KIN_WORK_DEFAULT_FILTER, type KinWorkAssignee } from "./kinWork.ts";
 import {
   KIN_PICKER_COPY,
@@ -32,9 +34,11 @@ import {
   createKinPickerSearchSlot,
   kinPickerSearchView,
   createKinListEntries,
+  createKinPagedList,
   createKinListKeeper,
   kinListShown,
   createKinWorkList,
+  type KinPage,
   type KinWorkList,
   type KinWorkListState,
   KIN_PEOPLE_PICKER,
@@ -352,7 +356,186 @@ describe("createKinWorkList", () => {
   });
 });
 
+describe("createKinPagedList recovering from a list that moved", () => {
+  type Row = { key: string; rev: number };
+  type Fact = KinPage<Row> & { fact: string };
+  const top = (seq: number, total = 101): Fact => ({
+    rows: Array.from({ length: 50 }, (_, i) => ({ key: `INV-${i + 1}`, rev: seq })),
+    nextCursor: total > 50 ? "o:50" : null,
+    seq,
+    total,
+    fact: seq === 10 ? "paidOn:2026-11-02" : "credited",
+  });
+  const next = (from: number, length: number, seq: number, total: number): Fact => ({
+    rows: Array.from({ length }, (_, i) => ({ key: `INV-${from + i}`, rev: seq })),
+    nextCursor: from + length - 1 < total ? `o:${from + length - 1}` : null,
+    seq,
+    total,
+    fact: "continuation",
+  });
+
+  /** 100 rows held; Show more meets a repeat, and every read from the top after it moves again or fails. */
+  async function moving(mode: "keeps-moving" | "unavailable") {
+    const cursors: Array<string | undefined> = [];
+    const took: Array<string> = [];
+    const ready = Promise.withResolvers<void>();
+    const settled = Promise.withResolvers<void>();
+    let rounds = 0;
+    let rejected = false;
+    const list = createKinPagedList<{ text: string }, Row, Fact>({
+      initial: { text: "" },
+      sameFilter: (a, b) => a.text === b.text,
+      idOf: (row) => row.key,
+      schedule: () => () => {},
+      took: (_filter, _cursor, value) => {
+        if (value !== null) took.push(value.fact);
+      },
+      onChange: (state) => {
+        if (state.seq === 10 && !state.loading) ready.resolve();
+        if (rejected && (!state.refreshing || state.stale)) settled.resolve();
+      },
+      read: async (_filter, { cursor }) => {
+        cursors.push(cursor);
+        if (cursors.length === 1) return AsyncResult.success(top(10));
+        if (!rejected && cursor === "o:100") {
+          rejected = true;
+          return AsyncResult.success({ ...next(100, 1, 11, 101), fact: "rejected-credit" });
+        }
+        if (!rejected) return AsyncResult.success(next(51, 50, 10, 101));
+        if (mode === "unavailable")
+          return AsyncResult.failure(
+            Cause.fail(new KinChatError({ reason: "unavailable", message: "Invented outage" })),
+          );
+        if (cursor === undefined) return AsyncResult.success(top(11 + 2 * ++rounds));
+        return AsyncResult.success(next(50, 50, 12 + 2 * rounds, 101));
+      },
+    });
+    list.start();
+    await ready.promise;
+    await list.loadMore();
+    await list.loadMore();
+    await settled.promise;
+    return { list, took, cursors: cursors.map((one) => one ?? "top") };
+  }
+
+  it("restarts from the top at most twice for one Show more, then keeps what was shown, stale", async () => {
+    const { list, took, cursors } = await moving("keeps-moving");
+    expect(cursors).toEqual(["top", "o:50", "o:100", "top", "o:50", "top", "o:50"]);
+    const state = list.getState();
+    expect([state.records.length, state.records.at(-1), state.total, state.seq, took]).toEqual([
+      100,
+      { key: "INV-100", rev: 10 },
+      101,
+      10,
+      ["paidOn:2026-11-02", "continuation"],
+    ]);
+    expect(state).toMatchObject({ stale: true, refreshing: false, loadingMore: false, more: true });
+    list.dispose();
+  });
+
+  it("leaves Show more usable when the read again after a repeat fails", async () => {
+    const { list, took } = await moving("unavailable");
+    expect(list.getState()).toMatchObject({
+      seq: 10,
+      stale: true,
+      refreshing: false,
+      loadingMore: false,
+      more: true,
+    });
+    expect([list.getState().records.length, took]).toEqual([
+      100,
+      ["paidOn:2026-11-02", "continuation"],
+    ]);
+    list.dispose();
+  });
+});
+
 describe("createKinListEntries", () => {
+  it("reads again from the top when a next page repeats a row it holds, taking nothing from that page", async () => {
+    const waiting: Array<(result: AtomCommandResult<KinWorkListResult, unknown>) => void> = [];
+    let held: KinListBeside | null = null;
+    const entries = createKinListEntries({
+      initial: KIN_LIST_DEFAULT_FILTER,
+      sameFilter: kinListSameFilter,
+      query: (request) => kinListQuery(orgId, "invoices", request),
+      read: () => new Promise((resolve) => waiting.push(resolve)),
+      onChange: () => {},
+      schedule: () => () => {},
+      rows: () => null,
+      took: (input, accepted, value) => {
+        held = value === null ? null : kinListBeside(held, accepted, input, value);
+      },
+    });
+    const shown = () => {
+      const state = entries.getState();
+      return [
+        state.records.length,
+        state.total,
+        state.records.find((one) => one.key === "INV-50")?.rev,
+        kinListBesideFor(held, state.filter).days.get("INV-50"),
+      ];
+    };
+    const row = { ...record(50), key: "INV-50", state: "done" as const };
+    const first = page(1, 50, 51, 10);
+    entries.start();
+    waiting[0]!(
+      AsyncResult.success({
+        ...first,
+        records: [...first.records.slice(0, 49), row],
+        days: [{ key: row.key, paidOn: "2026-11-02" }],
+      }),
+    );
+    await vi.waitFor(() => expect(entries.getState().seq).toBe(10));
+    const more = entries.loadMore();
+    // The list moved while the next page was read: the same invoice comes back at its next rev.
+    waiting[1]!(
+      AsyncResult.success({
+        ...page(51, 1, 51, 11),
+        records: [{ ...row, rev: 2 }],
+        days: [{ key: row.key, credited: true }],
+      }),
+    );
+    await more;
+    expect(shown()).toEqual([50, 51, 1, { key: row.key, paidOn: "2026-11-02" }]);
+
+    const moved = page(1, 50, 50, 11);
+    waiting[2]!(
+      AsyncResult.success({
+        ...moved,
+        records: [...moved.records.slice(0, 49), { ...row, rev: 2 }],
+        days: [{ key: row.key, credited: true }],
+      }),
+    );
+    await vi.waitFor(() => expect(entries.getState().seq).toBe(11));
+    expect(shown()).toEqual([50, 50, 2, { key: row.key, credited: true }]);
+    expect(entries.getState().more).toBe(false);
+  });
+
+  it("hands on what came beside a page only once the list takes it, and nothing after a refusal", async () => {
+    const waiting: Array<(result: AtomCommandResult<KinWorkListResult, unknown>) => void> = [];
+    const took: Array<number | null> = [];
+    const entries = createKinListEntries({
+      initial: { text: "" },
+      sameFilter: (a, b) => a.text === b.text,
+      query: () => ({ orgId, list: "invoices", partyTotals: true }),
+      read: () => new Promise((resolve) => waiting.push(resolve)),
+      onChange: () => {},
+      schedule: () => () => {},
+      rows: () => null,
+      took: (_input, _filter, value) => took.push(value === null ? null : value.seq),
+    });
+    entries.start();
+    entries.refresh();
+    waiting[1]!(AsyncResult.success(page(1, 1, 1, 2)));
+    await vi.waitFor(() => expect(took).toEqual([2]));
+    // The older answer lands late: the list doesn't take it, so its figures go nowhere.
+    waiting[0]!(AsyncResult.success(page(1, 1, 1, 1)));
+    entries.refresh();
+    const refused = new KinChatError({ reason: "not_allowed", message: "Not yours." });
+    waiting[2]!(AsyncResult.failure(Cause.fail(refused)));
+    await vi.waitFor(() => expect(took).toEqual([2, null]));
+  });
+
   it("holds a quotes page through a task or invoice changing, and reads again for a quote", async () => {
     let rows = kinWorkRowsStart(7);
     const asked: Array<KinWorkListInput> = [];
@@ -728,5 +911,102 @@ describe("kinPeoplePicker", () => {
       "Chief of staff",
       "Finance",
     ]);
+  });
+});
+
+// The re-check's pager probes (recheck-money-lists.md, finding 2).
+describe("a list's pages and their figures", () => {
+  function reviewPager() {
+    const waiting: Array<(result: AtomCommandResult<KinWorkListResult, unknown>) => void> = [];
+    const took: Array<[string, number | null]> = [];
+    const entries = createKinListEntries({
+      initial: { text: "" },
+      sameFilter: (a, b) => a.text === b.text,
+      query: (filter) => ({ orgId, list: "invoices", text: filter.text, partyTotals: true }),
+      read: () => new Promise((resolve) => waiting.push(resolve)),
+      onChange: () => {},
+      schedule: () => () => {},
+      rows: () => null,
+      took: (_input, filter, value) => took.push([filter.text, value?.seq ?? null]),
+    });
+    const answer = (index: number, value: KinWorkListResult | null) =>
+      waiting[index]!(
+        value === null
+          ? AsyncResult.failure(
+              Cause.fail(new KinChatError({ reason: "not_allowed", message: "Not yours." })),
+            )
+          : AsyncResult.success(value),
+      );
+    const flush = async () => {
+      for (let i = 0; i < 8; ++i) await Promise.resolve();
+    };
+    return { entries, answer, took, flush, waiting };
+  }
+
+  it("drops a success after a newer success, after refusal, and after a filter change", async () => {
+    const { entries, answer, took, flush } = reviewPager();
+    entries.start();
+    entries.refresh();
+    answer(1, page(2, 1, 1, 2));
+    await flush();
+    answer(0, page(1, 1, 1, 1));
+    await flush();
+    expect(took).toEqual([["", 2]]);
+    entries.refresh();
+    entries.refresh();
+    answer(3, null);
+    await flush();
+    answer(2, page(1, 1, 1, 3));
+    await flush();
+    expect(took).toEqual([
+      ["", 2],
+      ["", null],
+    ]);
+    expect(entries.getState().records).toEqual([]);
+    entries.refresh();
+    entries.setFilter({ text: "only this client" });
+    answer(5, page(2, 1, 1, 6));
+    await flush();
+    answer(4, page(1, 1, 1, 5));
+    await flush();
+    expect(took).toEqual([
+      ["", 2],
+      ["", null],
+      ["only this client", 6],
+    ]);
+    expect(entries.getState().records.map((row) => row.key)).toEqual(["W-2"]);
+  });
+
+  it("a refused next page clears the held rows and their figures together", async () => {
+    const { entries, answer, took, flush } = reviewPager();
+    entries.start();
+    answer(0, page(1, 50, 51, 1));
+    await flush();
+    const more = entries.loadMore();
+    answer(1, null);
+    await more;
+    expect([took, entries.getState().records.length]).toEqual([
+      [
+        ["", 1],
+        ["", null],
+      ],
+      0,
+    ]);
+  });
+
+  it("a refresh over several pages publishes its figures only when its rows commit", async () => {
+    const { entries, answer, took, flush, waiting } = reviewPager();
+    entries.start();
+    answer(0, page(1, 50, 51, 1));
+    await flush();
+    const more = entries.loadMore();
+    answer(1, page(51, 1, 51, 1));
+    await more;
+    expect(entries.getState().seq).toBe(1);
+    entries.refresh();
+    answer(2, page(1, 50, 52, 2));
+    await flush();
+    expect(waiting).toHaveLength(4);
+    expect([entries.getState().seq, took.at(-1)?.[1]]).toEqual([1, 1]);
   });
 });

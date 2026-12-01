@@ -596,7 +596,11 @@ export function kinRecentView(cash: KinCash, now: Date): KinRecentView | null {
         title: one.title,
         line: `${unexplained ? KIN_MONEY_HOME.unexplained : one.line} · ${day}`,
         look: unexplained,
-        amount: signedLine(one.money),
+        // A bank row whose way the list doesn't say reads as its list does: unsigned.
+        amount:
+          one.direction === "unknown"
+            ? kinMoneyText(positive(one.money), true)
+            : signedLine(one.money),
       };
     }),
     all:

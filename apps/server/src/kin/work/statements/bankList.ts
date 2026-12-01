@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure, synchronous row hash; Digest would add a service.
 import * as NodeCrypto from "node:crypto";
-import type { KinOrgId, KinRecordState } from "@t3tools/contracts";
+import { kinBankDirection, type KinOrgId, type KinRecordState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -124,13 +124,9 @@ const markBank = Effect.fn("KinBankList.mark")(function* (orgId: KinOrgId, id: s
   if (marked.length > 0) yield* (yield* KinRefreshObserver).touch(orgId, "workLists");
 });
 
-const DEBIT = /^(debit|dr|out|withdrawal|paid|spent|money out)/i;
-const CREDIT = /^(credit|cr|in|deposit|received|money in)/i;
 /** Which way an entry's money went, from its direction field in the list's own words. */
-export const directionOf = (fields: Record<string, FieldValue>) => {
-  const said = typeof fields.direction === "string" ? fields.direction : "";
-  return DEBIT.test(said) ? ("debit" as const) : CREDIT.test(said) ? ("credit" as const) : null;
-};
+export const directionOf = (fields: Record<string, FieldValue>) =>
+  kinBankDirection(fields.direction);
 
 /**
  * The list, made or adopted, holding every field and state a row needs. Adopting only adds:
@@ -166,8 +162,12 @@ export const ensureBankList = Effect.fn("KinBankList.ensure")(function* (
   const choices =
     direction?.type === "choice"
       ? [
-          ...(direction.choices?.some((one) => DEBIT.test(one)) === true ? [] : ["debit"]),
-          ...(direction.choices?.some((one) => CREDIT.test(one)) === true ? [] : ["credit"]),
+          ...(direction.choices?.some((one) => kinBankDirection(one) === "debit") === true
+            ? []
+            : ["debit"]),
+          ...(direction.choices?.some((one) => kinBankDirection(one) === "credit") === true
+            ? []
+            : ["credit"]),
         ]
       : [];
   const categories = CATEGORIES.filter((one) => !found.categories.includes(one));
@@ -268,7 +268,7 @@ export const rowFields = (def: ListDef, statement: Statement, row: StatementRow)
   if (direction !== undefined) {
     const value =
       direction.type === "choice"
-        ? direction.choices?.find((one) => (row.direction === "debit" ? DEBIT : CREDIT).test(one))
+        ? direction.choices?.find((one) => kinBankDirection(one) === row.direction)
         : row.direction;
     if (value !== undefined) fields.direction = value;
   }
@@ -378,8 +378,7 @@ export const knownRows = Effect.fn("KinBankList.known")(function* (
       if (dayIn(other.dateAt, zone) !== row.date) return false;
       const fields = parseFields(other.fieldsJson);
       const direction = typeof fields.direction === "string" ? fields.direction : null;
-      if (direction !== null && !(row.direction === "debit" ? DEBIT : CREDIT).test(direction))
-        return false;
+      if (direction !== null && kinBankDirection(direction) !== row.direction) return false;
       const account = last4(typeof fields.account === "string" ? fields.account : null);
       return account === null || statement.account === null || account === statement.account;
     };
