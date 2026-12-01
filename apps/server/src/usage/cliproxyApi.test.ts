@@ -18,7 +18,6 @@ const accounts = [
     id: "first.json",
     auth_index: "a",
     provider: "codex",
-    email: "first@example.com",
     id_token: { chatgpt_account_id: "account-a" },
   },
   {
@@ -554,7 +553,9 @@ describe("CLIProxyAPI built-in management API", () => {
           },
         ],
       });
-      const [account] = yield* (yield* test.api).readAccounts(config);
+      const {
+        accounts: [account],
+      } = yield* (yield* test.api).readAccounts(config);
       expect(account).toMatchObject({ driver: "devin", email: "mika@example.com", plan: "Max" });
       expect(account?.usageLimits.windows).toMatchObject([
         {
@@ -588,7 +589,9 @@ describe("CLIProxyAPI built-in management API", () => {
           { id: "devin.json", auth_index: "d", provider: "devin", email: "d@example.com" },
         ],
       });
-      const [account] = yield* (yield* test.api).readAccounts(config);
+      const {
+        accounts: [account],
+      } = yield* (yield* test.api).readAccounts(config);
       expect(account?.driver).toBe("devin");
       expect(account?.usageLimits.unavailable?.reason).toBe("probeFailed");
       expect(test.requests.map((request) => request.path)).toEqual([
@@ -620,7 +623,9 @@ describe("CLIProxyAPI built-in management API", () => {
           },
         ],
       });
-      const [account] = yield* (yield* test.api).readAccounts(config);
+      const {
+        accounts: [account],
+      } = yield* (yield* test.api).readAccounts(config);
       expect(account?.usageLimits.windows).toMatchObject([
         {
           id: "weekly",
@@ -651,20 +656,25 @@ describe("CLIProxyAPI built-in management API", () => {
               signals: {
                 daily_quota_remaining_percent: "25%",
                 daily_quota_reset_at: "not-a-timestamp",
+                weekly_quota_remaining_percent: "25%",
+                weekly_quota_reset_at: "2099-02-30T00:00:00Z",
               },
             },
           },
         ],
       });
-      const [account] = yield* (yield* test.api).readAccounts(config);
+      const {
+        accounts: [account],
+      } = yield* (yield* test.api).readAccounts(config);
       expect(account?.usageLimits.windows).toMatchObject([
-        {
-          id: "daily",
-          kind: "session",
-          usedPercent: 75,
-        },
+        { id: "daily", kind: "session", usedPercent: 75 },
+        { id: "weekly", kind: "weekly", usedPercent: 75 },
       ]);
-      expect(account?.usageLimits.windows[0]?.resetsAt).toBeUndefined();
+      // Neither "not-a-timestamp" nor the impossible 2099-02-30 reaches the client.
+      expect(account?.usageLimits.windows.map((window) => window.resetsAt)).toEqual([
+        undefined,
+        undefined,
+      ]);
     }),
   );
 

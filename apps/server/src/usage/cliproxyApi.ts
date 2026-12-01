@@ -397,6 +397,18 @@ const devinSignalPercent = (signals: Record<string, string>, key: string) => {
   return Number.isFinite(parsed) && parsed >= 0 && parsed <= 100 ? parsed : undefined;
 };
 
+// Date.parse normalizes impossible calendar dates (Feb 30 becomes Mar 2), so the
+// calendar date is checked against the parsed parts before the value is trusted.
+const devinResetMs = (value: string | undefined) => {
+  const raw = value?.trim();
+  if (!raw || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) return Number.NaN;
+  const parsed = DateTime.make(raw);
+  if (Option.isNone(parsed)) return Number.NaN;
+  const parts = DateTime.toPartsUtc(parsed.value);
+  const [year, month, day] = raw.slice(0, 10).split("-").map(Number);
+  if (parts.year !== year || parts.month !== month || parts.day !== day) return Number.NaN;
+  return Date.parse(raw);
+};
 // Keyed by the auth-files `provider`; accounts of any other provider are skipped.
 const HUB_PROVIDERS = new Map<string, HubProvider>([
   ["codex", CODEX_HUB],
@@ -475,8 +487,8 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
           const remaining = devinSignalPercent(signals, slot.percentSignal);
           if (remaining === undefined) return [];
           const resetsAt = signals[slot.resetSignal]?.trim();
-          // A reset that already passed is a stale observation, not an exhausted window.
-          const resetMs = resetsAt ? Date.parse(resetsAt) : NaN;
+          // Corrupt calendar dates (such as Feb 30) parse as NaN and keep the window.
+          const resetMs = devinResetMs(resetsAt);
           if (Number.isFinite(resetMs) && resetMs <= checkedAtMs) return [];
           return [
             {
