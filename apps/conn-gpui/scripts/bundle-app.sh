@@ -29,20 +29,9 @@ else
 fi
 
 [[ -x "$BIN" ]] || { echo "missing $BIN; build conn-app first" >&2; exit 1; }
-mkdir -p "$APP/Contents/MacOS"
-cp "$BIN" "$APP/Contents/MacOS/conn-app"
-HELPER_BIN=""
-for candidate in \
-  "$ROOT/target/$PROFILE/conn-database-helper" \
-  "$ROOT/../../target/$PROFILE/conn-database-helper"; do
-  if [[ -x "$candidate" ]]; then
-    HELPER_BIN="$candidate"
-    break
-  fi
-done
-if [[ -n "$HELPER_BIN" ]]; then
-  cp "$HELPER_BIN" "$APP/Contents/MacOS/conn-database-helper"
-fi
+# Build every prerequisite before touching the bundle, so a failed build leaves a working app.
+PANEL_CACHE="$ROOT/target/$PROFILE/bundled-panels"
+"$ROOT/scripts/stage-panels.sh" "$PANEL_CACHE"
 # The declarative browser is the default, so every bundle ships its out-of-process child.
 # `conn-browser-panel-spike` lives in the repo-root workspace and builds into its target dir.
 REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
@@ -74,9 +63,24 @@ if [[ -z "$BROWSER_PANEL_BIN" ]]; then
   printf '  %s\n' "${BROWSER_PANEL_CANDIDATES[@]}" >&2
   exit 1
 fi
+mkdir -p "$APP/Contents/MacOS"
+cp "$BIN" "$APP/Contents/MacOS/conn-app"
+HELPER_BIN=""
+for candidate in \
+  "$ROOT/target/$PROFILE/conn-database-helper" \
+  "$ROOT/../../target/$PROFILE/conn-database-helper"; do
+  if [[ -x "$candidate" ]]; then
+    HELPER_BIN="$candidate"
+    break
+  fi
+done
+if [[ -n "$HELPER_BIN" ]]; then
+  cp "$HELPER_BIN" "$APP/Contents/MacOS/conn-database-helper"
+fi
 cp "$BROWSER_PANEL_BIN" "$APP/Contents/MacOS/conn-browser-panel"
 mkdir -p "$APP/Contents/Resources"
 cp "$ROOT/icons/Conn.icns" "$APP/Contents/Resources/Conn.icns"
+"$ROOT/scripts/stage-panels.sh" --publish "$PANEL_CACHE" "$APP/Contents/Resources/panels"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

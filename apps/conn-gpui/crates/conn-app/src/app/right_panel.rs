@@ -338,7 +338,11 @@ impl ConnApp {
                 ));
             }
         }
-        let tab = agent_panel_tab(request.panel, request.addon_id.as_deref());
+        let tab = agent_panel_tab(
+            request.panel,
+            request.addon_id.as_deref(),
+            &self.panel_addons,
+        );
         let tab = if self.thread_has_project(&owner.thread) || !self.tab_needs_project(&tab) {
             tab
         } else {
@@ -402,6 +406,23 @@ impl ConnApp {
         shared
     }
 
+    /// The add-on agent id `id` reaches, rescanning when the cache could be stale (see
+    /// [`crate::panels::addons::addon_lookup_may_be_stale`]).
+    pub(crate) fn resolve_panel_addon(
+        &mut self,
+        id: &str,
+        tool_name: Option<&str>,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<crate::panels::addons::PanelAddon> {
+        use crate::panels::addons::{addon_lookup_may_be_stale, find_addon};
+        let cached = find_addon(id, &self.panel_addons).cloned();
+        if !addon_lookup_may_be_stale(cached.as_ref(), tool_name) {
+            return cached;
+        }
+        let reloaded = self.reload_panel_addons(cx);
+        find_addon(id, &reloaded).cloned()
+    }
+
     /// Switches the active route powering external web-panel add-on `panel_id`, or resets it to
     /// its canonical default route when `next_url` is `None`.
     ///
@@ -414,18 +435,11 @@ impl ConnApp {
         cx: &mut Context<'_, Self>,
     ) -> Result<serde_json::Value, String> {
         let id = panel_id.trim();
-        let mut addon = self
-            .panel_addons
-            .iter()
-            .find(|a| a.manifest.id == id)
-            .cloned();
-        if addon.is_none() {
-            let reloaded = self.reload_panel_addons(cx);
-            addon = reloaded.iter().find(|a| a.manifest.id == id).cloned();
-        }
+        let addon = self.resolve_panel_addon(id, None, cx);
         let Some(addon) = addon else {
             return Err(format!("Add-on panel '{id}' is not installed."));
         };
+        let id = addon.manifest.id.as_str();
 
         let normalized = match next_url {
             None => None,
@@ -927,6 +941,17 @@ impl ConnApp {
         tabs
     }
 
+    /// The surface a menu letter opens; `R` opens the API Client add-on where it replaces API.
+    fn menu_shortcut_tab(&self, key: &str) -> Option<RightPanelTab> {
+        let tab = RightPanelTab::from_menu_shortcut(key)?;
+        if tab == RightPanelTab::Api
+            && let Some(addon) = crate::panels::api_client_addon(&self.panel_addons)
+        {
+            return Some(RightPanelTab::Addon(addon.manifest.id.clone()));
+        }
+        Some(tab)
+    }
+
     /// Handles a surface's letter while the launcher shows and nothing has the keyboard, as
     /// Conn's launcher does. Returns whether the key was used.
     pub(super) fn handle_launcher_key(
@@ -948,7 +973,7 @@ impl ConnApp {
         {
             return false;
         }
-        match RightPanelTab::from_menu_shortcut(&event.keystroke.key) {
+        match self.menu_shortcut_tab(&event.keystroke.key) {
             Some(tab) if self.available_right_panel_tabs().contains(&tab) => {
                 self.add_right_panel_tab(tab, cx);
                 true
@@ -977,7 +1002,7 @@ impl ConnApp {
             cx.notify();
             return true;
         }
-        if let Some(tab) = RightPanelTab::from_menu_shortcut(&keystroke.key)
+        if let Some(tab) = self.menu_shortcut_tab(&keystroke.key)
             && self.available_right_panel_tabs().contains(&tab)
         {
             self.right_panel_add_menu_open = false;

@@ -1,5 +1,6 @@
 import { newRowId } from "@/lib/utils";
 import { useApiPanelStore } from "@/store/apiStore";
+import { startSavedRequestsSync } from "@/store/savedRequests";
 import type {
   ApiHeader,
   ApiHeaderInput,
@@ -74,6 +75,9 @@ export function bootstrapConnPanel(): void {
       else if (item.type === "context") api.setContext(item.payload);
     }
   }
+
+  // 4. Load the shown project's saved requests and save edits back through the host's bridge
+  startSavedRequestsSync();
 }
 
 function failedResponse(url: string, error: unknown, durationMs = 0): ApiResponsePayload {

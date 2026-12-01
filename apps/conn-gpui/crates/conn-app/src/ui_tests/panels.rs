@@ -1099,6 +1099,7 @@ fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut
         root_dir: Some(std::fs::canonicalize(addon_dir.path()).expect("canonical addon root")),
         entry_rel_path: Some("dist/index.html".to_owned()),
         synced: false,
+        bundled: false,
     };
     cx.update(|cx| {
         app.update(cx, |app, cx| {

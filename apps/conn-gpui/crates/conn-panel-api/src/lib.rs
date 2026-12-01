@@ -6,7 +6,6 @@ use conn_ui::a11y::ConnA11yExt as _;
 #[cfg(feature = "panel-laravel-toolbar")]
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
 #[cfg(feature = "panel-laravel-toolbar")]
 use std::rc::Rc;
 
@@ -17,7 +16,8 @@ use conn_api_client::response_view::{
 };
 use conn_api_client::store::{
     API_METHODS, ApiHeaderRow, ApiRequestDraft, ApiRequestPatch, ApiRequestStore, BODY_PLACEHOLDER,
-    URL_PLACEHOLDER,
+    URL_PLACEHOLDER, default_store_path, load_store_file, read_project_from_file,
+    write_project_to_file,
 };
 use conn_theme::Tokens;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -50,6 +50,8 @@ pub struct ApiPanel {
     tokens: Tokens,
     project_key: Option<String>,
     store: ApiRequestStore,
+    /// The shown project as last read from or written to the shared file, to merge edits against.
+    saved_base: Option<conn_api_client::store::ApiProjectRequests>,
     url_input: Entity<InputState>,
     body_input: Entity<TextareaState>,
     header_inputs: HashMap<String, (Entity<InputState>, Entity<InputState>)>,
@@ -76,15 +78,9 @@ impl std::fmt::Debug for ApiPanel {
     }
 }
 
-fn store_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/conn-gpui/api-requests.json"))
-}
-
 fn load_store() -> ApiRequestStore {
-    store_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|json| ApiRequestStore::from_persisted_json(&json).ok())
+    default_store_path()
+        .map(|path| load_store_file(&path))
         .unwrap_or_default()
 }
 
@@ -135,6 +131,7 @@ impl ApiPanel {
             tokens,
             project_key: None,
             store: load_store(),
+            saved_base: None,
             url_input,
             body_input,
             header_inputs: HashMap::new(),
@@ -160,7 +157,7 @@ impl ApiPanel {
     pub fn set_workspace_root(&mut self, root: Option<String>, cx: &mut Context<'_, Self>) {
         #[cfg(feature = "panel-laravel-toolbar")]
         self.laravel_toolbar.update(cx, |bar, cx| {
-            bar.set_project_root(root.map(PathBuf::from), cx)
+            bar.set_project_root(root.map(std::path::PathBuf::from), cx)
         });
         #[cfg(not(feature = "panel-laravel-toolbar"))]
         let _ = (root, cx);
@@ -190,6 +187,12 @@ impl ApiPanel {
         }
         self.project_key = project_key;
         if let Some(key) = &self.project_key {
+            // The web API Client may have edited this project since this panel last read it.
+            self.saved_base =
+                default_store_path().and_then(|path| read_project_from_file(&path, key));
+            if let Some(project) = self.saved_base.clone() {
+                self.store.by_project_key.insert(key.clone(), project);
+            }
             self.store.ensure_request(key, None);
             // One history per project, as `api:{projectKey}` tabs of the web store.
             #[cfg(feature = "panel-laravel-toolbar")]
@@ -208,15 +211,23 @@ impl ApiPanel {
         self.store.selected(self.project_key.as_deref()?)
     }
 
-    fn persist(&self) {
-        let (Some(path), Ok(json)) = (store_path(), self.store.to_persisted_json()) else {
+    /// Writes only the shown project, so a stale copy of another project never overwrites
+    /// what the web API Client saved there.
+    /// Edits merge by request id against what this panel last read, so another surface's edits
+    /// to other requests of the project survive; the merged result becomes what this panel shows.
+    fn persist(&mut self) {
+        let (Some(path), Some(key)) = (default_store_path(), self.project_key.clone()) else {
             return;
         };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(error) = std::fs::write(&path, json) {
-            eprintln!("api panel: could not save requests: {error}");
+        let Some(project) = self.store.project(&key).cloned() else {
+            return;
+        };
+        match write_project_to_file(&path, &key, self.saved_base.as_ref(), project) {
+            Ok(merged) => {
+                self.store.by_project_key.insert(key, merged.clone());
+                self.saved_base = Some(merged);
+            }
+            Err(error) => eprintln!("api panel: could not save requests: {error}"),
         }
     }
 

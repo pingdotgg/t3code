@@ -190,15 +190,31 @@ pub(crate) fn panel_menu_items(
     addons: &[PanelAddon],
     has_project: bool,
 ) -> Vec<PanelMenuItem> {
+    let api_client = super::api_client_addon(addons).filter(|addon| {
+        super::is_tab_enabled(&RightPanelTab::Api) && (has_project || !addon.manifest.needs_project)
+    });
     let mut items: Vec<PanelMenuItem> = RightPanelTab::MENU_ORDER
         .into_iter()
         .filter(super::is_tab_enabled)
-        // A thread without a project leaves Files out of the list.
         .filter(|tab| has_project || !tab.needs_project())
         .map(|tab| {
+            let shortcut = tab.menu_shortcut();
+            // The API Client add-on takes the native API row's place and shortcut.
+            if tab == RightPanelTab::Api
+                && let Some(addon) = api_client
+            {
+                let tab = RightPanelTab::Addon(addon.manifest.id.clone());
+                let available = available_tabs.contains(&tab);
+                return PanelMenuItem {
+                    tab,
+                    label: addon.manifest.name.clone(),
+                    icon: addon.icon_path(),
+                    shortcut,
+                    available,
+                };
+            }
             let label = panel_tab_label(&tab, addons).to_owned();
             let icon = panel_tab_icon_path(&tab, addons);
-            let shortcut = tab.menu_shortcut();
             let available = available_tabs.contains(&tab);
             PanelMenuItem {
                 tab,
@@ -212,6 +228,9 @@ pub(crate) fn panel_menu_items(
 
     for addon in addons {
         if !has_project && addon.manifest.needs_project {
+            continue;
+        }
+        if api_client.is_some_and(|client| client.manifest.id == addon.manifest.id) {
             continue;
         }
         let tab = RightPanelTab::Addon(addon.manifest.id.clone());
@@ -260,7 +279,7 @@ pub(crate) struct PanelHeaderProps<'a> {
     /// Discovered web-panel add-ons offered in the add menu and used for add-on tab labels/icons.
     pub(crate) addons: &'a [PanelAddon],
     /// The thread has a project. Without one the add menu and launcher leave out the surfaces
-    /// that need one (Files, MCP, API) instead of dimming them.
+    /// that need one (Files and project-only add-ons) instead of dimming them.
     pub(crate) has_project: bool,
     /// The machine the shown thread's terminal runs on; the Terminal tab reads `Terminal · name`.
     pub(crate) terminal_machine: Option<&'a str>,
@@ -1186,6 +1205,7 @@ mod tests {
             root_dir: Some(PathBuf::from("/tmp/panel-addon")),
             entry_rel_path: Some("dist/index.html".to_owned()),
             synced: false,
+            bundled: false,
         }
     }
 
@@ -1273,6 +1293,24 @@ mod tests {
         assert_eq!(without.len(), with.len() - project_gated.len());
     }
 
+    #[cfg(feature = "panel-api")]
+    #[test]
+    fn the_api_dev_url_keeps_one_api_client_row_in_and_out_of_a_project() {
+        let _api_url =
+            super::super::web_panel::set_test_api_panel_url(Some("http://127.0.0.1:5181".into()));
+        let addons = vec![sample_addon("api-addon", "API Client", Some("plug"), false)];
+        for has_project in [true, false] {
+            let items = panel_menu_items(&RightPanelTab::MENU_ORDER, &addons, has_project);
+            let api_rows: Vec<_> = items
+                .iter()
+                .filter(|item| item.tab == RightPanelTab::Api || item.label.starts_with("API"))
+                .collect();
+            assert_eq!(api_rows.len(), 1, "has_project={has_project}");
+            assert_eq!(api_rows[0].tab, RightPanelTab::Addon("api-addon".into()));
+            assert_eq!(api_rows[0].shortcut, RightPanelTab::Api.menu_shortcut());
+        }
+    }
+
     #[test]
     fn menu_includes_addons_and_filters_needs_project_addons() {
         let addons = vec![
@@ -1292,6 +1330,14 @@ mod tests {
         assert_eq!(api_row.icon, "superhero/plug.svg");
         assert_eq!(api_row.slug(), "addon.api-addon");
         assert!(api_row.available);
+        #[cfg(feature = "panel-api")]
+        {
+            // The API Client takes the native API row's slot and shortcut: one API row.
+            assert_eq!(api_row.shortcut, "R");
+            assert!(!with_project.iter().any(|i| i.tab == RightPanelTab::Api));
+            let api_rows = with_project.iter().filter(|i| i.label.starts_with("API"));
+            assert_eq!(api_rows.count(), 1);
+        }
 
         let repo_row = with_project
             .iter()

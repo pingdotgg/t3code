@@ -7,6 +7,8 @@
 //! - Bridge API endpoints (`/health`, `/api/send`) require a per-session 256-bit hex bearer token
 //!   (`Authorization: Bearer <token>`) and enforce the panel's declared capabilities (e.g.
 //!   `"api.send"`).
+//! - `GET`/`POST /api/requests` read and write the saved requests of the host's current project,
+//!   only for a bridge the host gave a requests store (the bundled API Client).
 //! - CORS headers allow `http://localhost:*` and `http://127.0.0.1:*` so Vite HMR and standalone
 //!   browser tabs can talk to the bridge seamlessly while blocking arbitrary web origins.
 
@@ -16,7 +18,7 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -58,6 +60,27 @@ pub(crate) struct WebBridgeConfig {
     /// Additional exact `Origin` values (e.g. `https://orbit-panel.test`) allowed by CORS
     /// alongside loopback origins for this panel's isolated bridge.
     pub(crate) allowed_origins: HashSet<String>,
+    /// The saved-requests file this bridge may read and write. Set by the host for the bundled
+    /// API Client only, never from a manifest.
+    pub(crate) requests_store: Option<PathBuf>,
+    /// The page origin allowed to call `/api/requests` (the configured dev origin); `None` means
+    /// the bridge's own origin, which serves the bundled files.
+    pub(crate) requests_origin: Option<String>,
+}
+
+/// The project whose saved requests a bridge may reach, as the host last set it.
+#[derive(Debug, Default)]
+struct RequestsScope {
+    current: Option<String>,
+    /// Projects this host has shown: a write that flushes after a switch may still land there.
+    held: HashSet<String>,
+}
+
+#[cfg_attr(not(feature = "panel-api"), allow(dead_code))]
+struct RequestsAccess {
+    path: PathBuf,
+    origin: String,
+    scope: Arc<Mutex<RequestsScope>>,
 }
 
 struct BridgeState {
@@ -65,6 +88,7 @@ struct BridgeState {
     static_roots: HashMap<String, StaticAddonRoot>,
     capabilities: HashSet<String>,
     allowed_origins: HashSet<String>,
+    requests: Option<RequestsAccess>,
 }
 
 /// Loopback HTTP bridge bound to `127.0.0.1:0`. Dropping it signals clean shutdown.
@@ -72,6 +96,7 @@ pub(crate) struct WebBridge {
     port: u16,
     token: String,
     shutdown: Option<watch::Sender<bool>>,
+    requests_scope: Option<Arc<Mutex<RequestsScope>>>,
 }
 
 impl fmt::Debug for WebBridge {
@@ -92,6 +117,8 @@ impl WebBridge {
             static_roots: HashMap::new(),
             capabilities,
             allowed_origins: HashSet::new(),
+            requests_store: None,
+            requests_origin: None,
         })
     }
 
@@ -108,11 +135,19 @@ impl WebBridge {
             let _guard = crate::live::RT.enter();
             TcpListener::from_std(std_listener)?
         };
+        let own_origin = format!("http://127.0.0.1:{port}");
+        let requests = config.requests_store.map(|path| RequestsAccess {
+            path,
+            origin: config.requests_origin.unwrap_or(own_origin),
+            scope: Arc::new(Mutex::new(RequestsScope::default())),
+        });
+        let requests_scope = requests.as_ref().map(|access| Arc::clone(&access.scope));
         let state = Arc::new(BridgeState {
             expected_token: Arc::from(token.as_str()),
             static_roots: config.static_roots,
             capabilities: config.capabilities,
             allowed_origins: config.allowed_origins,
+            requests,
         });
 
         crate::live::RT.spawn(async move {
@@ -138,7 +173,21 @@ impl WebBridge {
             port,
             token,
             shutdown: Some(shutdown_tx),
+            requests_scope,
         })
+    }
+
+    /// Points `/api/requests` at `project_id`'s saved requests; `None` (projectless) has none.
+    pub(crate) fn set_requests_scope(&self, project_id: Option<&str>) {
+        let Some(scope) = &self.requests_scope else {
+            return;
+        };
+        let mut scope = scope.lock().unwrap_or_else(|poison| poison.into_inner());
+        let project = project_id.map(str::trim).filter(|id| !id.is_empty());
+        if let Some(project) = project {
+            scope.held.insert(project.to_owned());
+        }
+        scope.current = project.map(str::to_owned);
     }
 
     /// Base URL of this bridge (`http://127.0.0.1:<port>`).
@@ -811,6 +860,20 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
                 }
             }
         }
+        #[cfg(feature = "panel-api")]
+        ("GET" | "POST", "/api/requests") if state.requests.is_some() => {
+            let is_get = head.method == "GET";
+            handle_requests(
+                &mut stream,
+                head.origin.as_deref(),
+                is_get,
+                head.content_length,
+                head.body_prefix,
+                &state,
+                &cors,
+            )
+            .await
+        }
         _ => build_http_response(
             404,
             "Not Found",
@@ -822,6 +885,124 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
 
     let _ = stream.write_all(&response).await;
     let _ = stream.shutdown().await;
+}
+
+/// The body of `POST /api/requests`: the scope the panel read, and that project's requests.
+#[cfg(feature = "panel-api")]
+#[derive(serde::Deserialize)]
+struct SaveRequests {
+    scope: String,
+    /// What the panel last read or saved for this scope; edits merge against it by request id.
+    #[serde(default)]
+    base: Option<conn_api_client::store::ApiProjectRequests>,
+    project: conn_api_client::store::ApiProjectRequests,
+}
+
+/// `GET` returns `{ scope, project }` for the host's current project (`scope: null` when
+/// projectless). `POST` replaces one project's requests, only for a project this host has shown,
+/// so a panel can neither pick another project nor write under a scope it was never given.
+#[cfg(feature = "panel-api")]
+async fn handle_requests(
+    stream: &mut TcpStream,
+    origin: Option<&str>,
+    is_get: bool,
+    content_length: usize,
+    body_prefix: Vec<u8>,
+    state: &BridgeState,
+    cors: &str,
+) -> Vec<u8> {
+    let json = Some("application/json; charset=utf-8");
+    let Some(access) = state.requests.as_ref() else {
+        return build_http_response(404, "Not Found", json, cors, &json_error_body("Not found"));
+    };
+    // Only the authorized page: another loopback origin holding a leaked token gets nothing.
+    if origin.is_some_and(|origin| origin != access.origin) {
+        return build_http_response(
+            403,
+            "Forbidden",
+            json,
+            cors,
+            &json_error_body("Origin not allowed"),
+        );
+    }
+    if is_get {
+        let current = access
+            .scope
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .current
+            .clone();
+        let project = current
+            .as_deref()
+            .and_then(|key| conn_api_client::store::read_project_from_file(&access.path, key));
+        let body = serde_json::to_vec(&serde_json::json!({ "scope": current, "project": project }))
+            .unwrap_or_else(|_| json_error_body("Failed to serialize requests"));
+        return build_http_response(200, "OK", json, cors, &body);
+    }
+    if content_length > MAX_BODY_BYTES {
+        return build_http_response(
+            413,
+            "Payload Too Large",
+            json,
+            cors,
+            &json_error_body("Request payload too large"),
+        );
+    }
+    let Some(raw) = read_exact_body(stream, body_prefix, content_length).await else {
+        return build_http_response(
+            400,
+            "Bad Request",
+            json,
+            cors,
+            &json_error_body("Incomplete request body"),
+        );
+    };
+    let save = match serde_json::from_slice::<SaveRequests>(&raw) {
+        Ok(save) => save,
+        Err(err) => {
+            return build_http_response(
+                400,
+                "Bad Request",
+                json,
+                cors,
+                &json_error_body(&format!("Invalid requests payload: {err}")),
+            );
+        }
+    };
+    let held = access
+        .scope
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .held
+        .contains(&save.scope);
+    if !held {
+        return build_http_response(
+            409,
+            "Conflict",
+            json,
+            cors,
+            &json_error_body("Requests scope is not this panel's project"),
+        );
+    }
+    match conn_api_client::store::write_project_to_file(
+        &access.path,
+        &save.scope,
+        save.base.as_ref(),
+        save.project,
+    ) {
+        Ok(merged) => {
+            let body = serde_json::to_vec(&serde_json::json!({ "ok": true, "project": merged }))
+                .unwrap_or_else(|_| json_error_body("Failed to serialize requests"));
+            build_http_response(200, "OK", json, cors, &body)
+        }
+        Err(err) => build_http_response(
+            500,
+            "Internal Server Error",
+            json,
+            cors,
+            &json_error_body(&format!("Could not save requests: {err}")),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -1009,6 +1190,8 @@ mod tests {
             static_roots,
             capabilities: HashSet::new(), // no api.send capability
             allowed_origins: HashSet::new(),
+            requests_store: None,
+            requests_origin: None,
         })
         .expect("start bridge");
 
@@ -1291,6 +1474,8 @@ mod tests {
             static_roots: HashMap::new(),
             capabilities,
             allowed_origins,
+            requests_store: None,
+            requests_origin: None,
         })
         .expect("start scoped orbit.gateway bridge");
 
@@ -1354,5 +1539,132 @@ mod tests {
             result.is_ok(),
             "orbit.gateway bridge test failed: {result:?}"
         );
+    }
+
+    #[cfg(feature = "panel-api")]
+    #[test]
+    fn requests_reach_only_the_hosts_project_and_only_with_a_requests_store() {
+        use conn_api_client::store::{ApiRequestStore, read_project_from_file};
+        let temp = TempDir::new().expect("tempdir");
+        let path = temp.path().join("api-requests.json");
+        // An upgraded profile: the native panel's file, keyed by project id, as it was saved.
+        let native = r#"{"state":{"byProjectKey":{"proj-a":{"requests":[{"id":"req00001","method":"POST","url":"https://a.test/items","headers":[{"id":"hdr00001","name":"Accept","value":"application/json","enabled":true}],"body":"{}"}],"selectedId":"req00001"},"proj-b":{"requests":[{"id":"req00002","method":"GET","url":"https://b.test/","headers":[],"body":""}],"selectedId":"req00002"}}},"version":1}"#;
+        fs::write(&path, native).expect("seed native file");
+
+        let mut capabilities = HashSet::new();
+        capabilities.insert(CAPABILITY_API_SEND.to_owned());
+        let trusted = WebBridge::start_with_config(WebBridgeConfig {
+            capabilities: capabilities.clone(),
+            requests_store: Some(path.clone()),
+            ..WebBridgeConfig::default()
+        })
+        .expect("trusted bridge");
+        let foreign = WebBridge::start_with_config(WebBridgeConfig {
+            capabilities,
+            ..WebBridgeConfig::default()
+        })
+        .expect("foreign bridge");
+        foreign.set_requests_scope(Some("proj-a"));
+
+        let result: Result<(), String> = crate::live::RT.block_on(async {
+            let client = reqwest::Client::new();
+            let get = |bridge: &WebBridge, token: &str| {
+                client
+                    .get(format!("{}/api/requests", bridge.url()))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .send()
+            };
+            let post = |bridge: &WebBridge, body: serde_json::Value| {
+                client
+                    .post(format!("{}/api/requests", bridge.url()))
+                    .header("Authorization", format!("Bearer {}", bridge.token()))
+                    .json(&body)
+                    .send()
+            };
+            let status = |r: Result<reqwest::Response, reqwest::Error>| {
+                r.map(|r| r.status().as_u16()).map_err(|e| e.to_string())
+            };
+
+            // A bridge without a requests store (any other add-on) has no such endpoint.
+            if status(get(&foreign, foreign.token()).await)? != 404 {
+                return Err("foreign bridge read saved requests".into());
+            }
+            // A wrong token is refused.
+            if status(get(&trusted, "0".repeat(64).as_str()).await)? != 401 {
+                return Err("wrong token read saved requests".into());
+            }
+            // Projectless: no scope, no requests.
+            let body: serde_json::Value = get(&trusted, trusted.token())
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            if body != serde_json::json!({ "scope": null, "project": null }) {
+                return Err(format!("projectless read {body}"));
+            }
+
+            let other_origin = client
+                .get(format!("{}/api/requests", trusted.url()))
+                .header("Authorization", format!("Bearer {}", trusted.token()))
+                .header("Origin", "http://127.0.0.1:5182")
+                .send()
+                .await;
+            if status(other_origin)? != 403 {
+                return Err("another loopback origin read saved requests".into());
+            }
+
+            trusted.set_requests_scope(Some("proj-a"));
+            let body: serde_json::Value = get(&trusted, trusted.token())
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            if body["scope"] != "proj-a" || body["project"]["requests"][0]["id"] != "req00001" {
+                return Err(format!("existing request not visible: {body}"));
+            }
+
+            // A project this host never showed cannot be written.
+            let stray = serde_json::json!({ "scope": "proj-b", "project": { "requests": [], "selectedId": null } });
+            if status(post(&trusted, stray.clone()).await)? != 409 {
+                return Err("wrote a project the host never showed".into());
+            }
+
+            let mut edited = body["project"].clone();
+            edited["requests"][0]["url"] = "https://a.test/items/edited".into();
+            let save = serde_json::json!({ "scope": "proj-a", "project": edited });
+            // Switch away first: the flush for the project just left still lands there.
+            trusted.set_requests_scope(Some("proj-b"));
+            if status(post(&trusted, save).await)? != 200 {
+                return Err("flush after switch refused".into());
+            }
+            let body: serde_json::Value = get(&trusted, trusted.token())
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            if body["scope"] != "proj-b" || body["project"]["requests"][0]["id"] != "req00002" {
+                return Err(format!("scopes bled: {body}"));
+            }
+            Ok(())
+        });
+        assert!(result.is_ok(), "requests bridge test failed: {result:?}");
+
+        let a = read_project_from_file(&path, "proj-a").expect("proj-a kept");
+        assert_eq!(a.requests[0].id, "req00001", "request id preserved");
+        assert_eq!(
+            a.requests[0].url, "https://a.test/items/edited",
+            "edit saved"
+        );
+        assert_eq!(
+            a.requests[0].headers[0].id, "hdr00001",
+            "header row id preserved"
+        );
+        let reread =
+            ApiRequestStore::from_persisted_json(&fs::read_to_string(&path).expect("read"))
+                .expect("still the native format");
+        assert_eq!(reread.by_project_key.len(), 2, "proj-b untouched");
     }
 }

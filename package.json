@@ -32,6 +32,7 @@
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "typecheck": "vp run -r --cache --concurrency-limit 4 typecheck",
     "tc": "vp run -r --cache --concurrency-limit 4 typecheck",
+    "check:panel-api": "cd apps/panels/api && bun install --frozen-lockfile && bun test && bun run typecheck",
     "check:changed": "node scripts/check-changed.ts",
     "check:panel-starter": "cd apps/panels/starter && bun install --frozen-lockfile && bun run verify",
     "report:renders": "node scripts/render-metrics.ts",

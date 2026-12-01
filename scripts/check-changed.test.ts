@@ -145,10 +145,11 @@ describe("check:changed", () => {
     }),
   );
 
-  it("leaves the panel starter suites to Bun and routes the other tests to their runners", () => {
+  it("leaves standalone API and starter panel suites to Bun and routes the other tests to their runners", () => {
     assert.deepStrictEqual(
       splitTests([
         "apps/server/src/ws.test.ts",
+        "apps/panels/api/tests/responseView.test.ts",
         "apps/panels/starter/tests/unit/schema.test.ts",
         "apps\\panels\\starter\\tests\\browser\\panel.browser.test.ts",
         ".github/scripts/ci-changes.test.cjs",

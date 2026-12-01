@@ -188,8 +188,10 @@ impl ConnApp {
             let catalog = this.update(cx, |app, cx| {
                 let addons = app.reload_panel_addons(cx);
                 #[cfg(feature = "panel-api")]
-                let include_web_api =
-                    crate::panels::web_panel::configured_api_panel_url().is_some();
+                let include_web_api = crate::panels::addons::routes_to_configured_web_api(
+                    crate::panels::addons::LEGACY_API_PANEL_ID,
+                    &addons,
+                );
                 #[cfg(not(feature = "panel-api"))]
                 let include_web_api = false;
                 let panels = crate::panels::addons::build_tool_catalog(
@@ -235,10 +237,9 @@ impl ConnApp {
             let outcome = this.update(cx, |app, cx| {
                 let result = app.set_panel_route(&addon_id, next_url, cx)?;
                 if focus_window && app.thread_panels.owner() == Some(&owner) {
-                    app.select_right_panel_tab(
-                        conn_state::RightPanelTab::Addon(addon_id.clone()),
-                        cx,
-                    );
+                    let id = crate::panels::addons::resolve_addon_id(&addon_id, &app.panel_addons)
+                        .to_owned();
+                    app.select_right_panel_tab(conn_state::RightPanelTab::Addon(id), cx);
                 }
                 Ok::<serde_json::Value, String>(result)
             });
@@ -293,7 +294,7 @@ impl ConnApp {
             return Self::handle_addon_panel_request(this, request, window_handle, resp, cx).await;
         }
 
-        let target_tab = agent_panel_tab(request.panel, request.addon_id.as_deref());
+        let target_tab = agent_panel_tab(request.panel, request.addon_id.as_deref(), &[]);
 
         // A thread without a project opens Tasks in place of Files.
         let redirected = this
@@ -533,7 +534,7 @@ impl ConnApp {
         cx: &mut Context<'_, Self>,
     ) -> Result<(), String> {
         #[cfg(feature = "panel-api")]
-        if addon_id == "api" && crate::panels::web_panel::configured_api_panel_url().is_some() {
+        if crate::panels::addons::routes_to_configured_web_api(addon_id, &self.panel_addons) {
             let entry = crate::panels::addons::builtin_web_api_catalog_entry();
             if !entry.tools.iter().any(|t| t.name == tool_name) {
                 return Err(format_unknown_addon_tool(addon_id, tool_name, &entry.tools));
@@ -542,22 +543,12 @@ impl ConnApp {
             return Ok(());
         }
 
-        let mut addon = self
-            .panel_addons
-            .iter()
-            .find(|a| a.manifest.id == addon_id)
-            .cloned();
-        if addon.is_none() {
-            // Re-scan once on cache miss so freshly installed add-ons work immediately without
-            // requiring a prior `panel_list_tools` call.
-            let reloaded = self.reload_panel_addons(cx);
-            addon = reloaded.iter().find(|a| a.manifest.id == addon_id).cloned();
-        }
+        let addon = self.resolve_panel_addon(addon_id, Some(tool_name), cx);
         let Some(addon) = addon else {
             #[cfg(feature = "panel-api")]
-            if addon_id == "api" {
+            if addon_id == crate::panels::addons::LEGACY_API_PANEL_ID {
                 return Err(
-                    "Add-on panel 'api' is not installed (set CONN_WEB_PANEL_API_URL to enable the web API panel)."
+                    "The API Client panel is not installed in this build (set CONN_WEB_PANEL_API_URL to use a web API panel)."
                         .to_owned(),
                 );
             }
@@ -573,13 +564,13 @@ impl ConnApp {
 
         if !addon.manifest.tools.iter().any(|t| t.name == tool_name) {
             return Err(format_unknown_addon_tool(
-                addon_id,
+                &addon.manifest.id,
                 tool_name,
                 &addon.manifest.tools,
             ));
         }
 
-        self.select_right_panel_tab(conn_state::RightPanelTab::Addon(addon_id.to_owned()), cx);
+        self.select_right_panel_tab(conn_state::RightPanelTab::Addon(addon.manifest.id), cx);
         Ok(())
     }
 }

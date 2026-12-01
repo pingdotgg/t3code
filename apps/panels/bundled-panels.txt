@@ -1,0 +1,5 @@
+# Web panels that ship inside Conn GPUI.app, one folder per line, relative to the repo root.
+# Each folder needs package.json pinning `"packageManager": "bun@<version>"`, bun.lock, a
+# `build` script, and conn-panel.json. apps/conn-gpui/scripts/stage-panels.sh builds them and
+# stages each at Contents/Resources/panels/<manifest id>.
+apps/panels/api

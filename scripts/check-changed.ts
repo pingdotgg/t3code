@@ -227,11 +227,15 @@ const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
+const API_PANEL_TEST = /^apps[/\\]panels[/\\]api[/\\]tests[/\\]/;
 const PANEL_STARTER_TEST = /^apps[/\\]panels[/\\]starter[/\\]tests[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
   const all = [...tests];
   return {
-    vitestTests: all.filter((file) => !NODE_TEST.test(file) && !PANEL_STARTER_TEST.test(file)),
+    vitestTests: all.filter(
+      (file) =>
+        !NODE_TEST.test(file) && !API_PANEL_TEST.test(file) && !PANEL_STARTER_TEST.test(file),
+    ),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
   };
 };
@@ -551,6 +555,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             serial: true,
           },
         ]
+      : []),
+    ...(files.some((file) => file.startsWith("apps/panels/api/"))
+      ? [command("API panel (Bun)", ["run", "check:panel-api"])]
       : []),
     ...(files.some((file) => file.startsWith("apps/panels/starter/"))
       ? [command("panel starter (Bun)", ["run", "check:panel-starter"])]

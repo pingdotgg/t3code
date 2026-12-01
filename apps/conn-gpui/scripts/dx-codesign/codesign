@@ -13,6 +13,7 @@
 #    app while CEF's on-demand framework `dlopen` and Subsecond hot-patch `dlopen` keep working.
 set -euo pipefail
 
+REAL_CODESIGN="${CONN_DX_REAL_CODESIGN:-/usr/bin/codesign}"
 TARGET=""
 if [[ $# -gt 0 ]]; then
   TARGET="${@: -1}"
@@ -63,6 +64,13 @@ if [[ "$HAS_EXPECTED_SIGN" == "1" && -n "$EXPECTED_NORM" && "$TARGET_NORM" == "$
     fi
   fi
 
+  # Bundled web panels that dev-hot.sh staged; sealed into the signature with the rest. A set but
+  # missing cache fails the signing rather than ship a bundle without its panels.
+  if [[ -n "${CONN_DX_PANELS:-}" ]]; then
+    "$(dirname "${BASH_SOURCE[0]}")/../stage-panels.sh" --publish "$CONN_DX_PANELS" \
+      "$TARGET_REAL/Contents/Resources/panels"
+  fi
+
   ENTITLEMENT_ARGS=()
   if [[ -n "${CONN_DEV_ENTITLEMENTS:-}" && -f "${CONN_DEV_ENTITLEMENTS}" ]]; then
     ENTITLEMENT_ARGS+=(--entitlements "$CONN_DEV_ENTITLEMENTS")
@@ -70,9 +78,9 @@ if [[ "$HAS_EXPECTED_SIGN" == "1" && -n "$EXPECTED_NORM" && "$TARGET_NORM" == "$
 
   BIN="$TARGET_REAL/Contents/MacOS/conn-app"
   if [[ -f "$BIN" ]]; then
-    /usr/bin/codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none ${ENTITLEMENT_ARGS[@]+"${ENTITLEMENT_ARGS[@]}"} "$BIN"
+    "$REAL_CODESIGN" --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none ${ENTITLEMENT_ARGS[@]+"${ENTITLEMENT_ARGS[@]}"} "$BIN"
   fi
-  exec /usr/bin/codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none ${ENTITLEMENT_ARGS[@]+"${ENTITLEMENT_ARGS[@]}"} "$TARGET_REAL"
+  exec "$REAL_CODESIGN" --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none ${ENTITLEMENT_ARGS[@]+"${ENTITLEMENT_ARGS[@]}"} "$TARGET_REAL"
 fi
 
-exec /usr/bin/codesign "$@"
+exec "$REAL_CODESIGN" "$@"

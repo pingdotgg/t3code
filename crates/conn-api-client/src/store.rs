@@ -8,6 +8,8 @@
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -65,6 +67,12 @@ pub struct ApiRequestDraft {
     pub url: String,
     pub headers: Vec<ApiHeaderRow>,
     pub body: String,
+    /// The web API Client's body mode (`json`, `raw`, `form`, `none`); the native panel keeps it.
+    #[serde(default, rename = "bodyMode", skip_serializing_if = "Option::is_none")]
+    pub body_mode: Option<String>,
+    /// The web API Client's query rows, disabled ones included (the URL holds only enabled ones).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Vec<ApiHeaderRow>>,
 }
 
 impl ApiRequestDraft {
@@ -84,6 +92,8 @@ impl ApiRequestDraft {
                 ApiHeaderRow::new("X-Toolbar", "1"),
             ],
             body: String::new(),
+            body_mode: None,
+            params: None,
         }
     }
 
@@ -138,10 +148,44 @@ impl ApiRequestDraft {
                 .iter()
                 .filter(|row| row.is_active())
                 .map(|row| ApiHeader::new(row.name.trim(), row.value.clone()))
-                .collect(),
+                .collect::<Vec<_>>(),
             body: (!self.body.is_empty()).then(|| self.body.clone()),
             timeout_ms: None,
         }
+        .with_body_mode(self.body_mode.as_deref(), self.is_bodyless())
+    }
+}
+
+trait WithBodyMode {
+    fn with_body_mode(self, mode: Option<&str>, bodyless: bool) -> Self;
+}
+
+impl WithBodyMode for ApiRequest {
+    /// The web API Client's body modes, as its request builder applies them: `none` and bodyless
+    /// methods send no body, `json`/`form` add their Content-Type unless a header sets one. A
+    /// request saved with no mode (native, legacy) sends its body and headers as they are.
+    fn with_body_mode(mut self, mode: Option<&str>, bodyless: bool) -> Self {
+        let Some(mode) = mode else {
+            return self;
+        };
+        if bodyless || mode == "none" {
+            self.body = None;
+            return self;
+        }
+        let content_type = match mode {
+            "json" => "application/json",
+            "form" => "application/x-www-form-urlencoded",
+            _ => return self,
+        };
+        let has_type = self
+            .headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("content-type"));
+        if self.body.is_some() && !has_type {
+            self.headers
+                .push(ApiHeader::new("Content-Type", content_type));
+        }
+        self
     }
 }
 
@@ -366,6 +410,133 @@ impl ApiRequestStore {
             .entry(project_key.to_owned())
             .or_default()
     }
+}
+
+/// Where the desktop app keeps every project's saved requests.
+pub fn default_store_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join("Library/Application Support/conn-gpui/api-requests.json"))
+}
+
+/// Holds an exclusive advisory lock on `<file>.lock` across processes (each app process and
+/// the web bridge) for one read or read-modify-replace of the store file.
+fn lock_store(path: &Path) -> io::Result<std::fs::File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_extension("json.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn read_store_file(path: &Path) -> io::Result<Option<ApiRequestStore>> {
+    match std::fs::read_to_string(path) {
+        Ok(json) => ApiRequestStore::from_persisted_json(&json)
+            .map(Some)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Reads the whole store file; a missing or unreadable file reads as empty.
+pub fn load_store_file(path: &Path) -> ApiRequestStore {
+    let Ok(_lock) = lock_store(path) else {
+        return ApiRequestStore::default();
+    };
+    read_store_file(path).ok().flatten().unwrap_or_default()
+}
+
+/// One project's saved requests from the store file.
+pub fn read_project_from_file(path: &Path, project_key: &str) -> Option<ApiProjectRequests> {
+    load_store_file(path).by_project_key.remove(project_key)
+}
+
+/// Three-way merge by request id: `mine` is the writer's copy, `base` what it last read, and
+/// `current` what the file holds now. Requests the writer left as they were in `base` take
+/// `current`'s version (another surface's edit or delete); the writer's own edits, adds and
+/// deletes win; requests another surface added stay.
+#[must_use]
+pub fn merge_project(
+    base: Option<&ApiProjectRequests>,
+    current: Option<&ApiProjectRequests>,
+    mine: ApiProjectRequests,
+) -> ApiProjectRequests {
+    let find = |project: Option<&ApiProjectRequests>, id: &str| {
+        project.and_then(|p| p.requests.iter().find(|r| r.id == id).cloned())
+    };
+    let mut requests = Vec::new();
+    for request in &mine.requests {
+        let untouched = find(base, &request.id).is_some_and(|b| b == *request);
+        if untouched {
+            if let Some(theirs) = find(current, &request.id) {
+                requests.push(theirs);
+            }
+        } else {
+            requests.push(request.clone());
+        }
+    }
+    if let Some(current) = current {
+        for theirs in &current.requests {
+            let known =
+                mine.requests.iter().any(|r| r.id == theirs.id) || find(base, &theirs.id).is_some();
+            if !known {
+                requests.push(theirs.clone());
+            }
+        }
+    }
+    let has = |id: &Option<String>| {
+        id.as_deref()
+            .filter(|id| requests.iter().any(|r| r.id == *id))
+            .map(str::to_owned)
+    };
+    // A selection the writer left as it was in `base` yields to another writer's.
+    let mine_selected = base
+        .is_none_or(|b| b.selected_id != mine.selected_id)
+        .then(|| has(&mine.selected_id))
+        .flatten();
+    let selected_id = mine_selected
+        .or_else(|| current.and_then(|c| has(&c.selected_id)))
+        .or_else(|| has(&mine.selected_id))
+        .or_else(|| requests.first().map(|r| r.id.clone()));
+    ApiProjectRequests {
+        requests,
+        selected_id,
+    }
+}
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Merges `mine` into `project_key`'s requests (see [`merge_project`]) and atomically replaces
+/// the file, under a cross-process lock; other projects are untouched and an unparsable file is
+/// left alone. Returns what the file now holds for the project.
+pub fn write_project_to_file(
+    path: &Path,
+    project_key: &str,
+    base: Option<&ApiProjectRequests>,
+    mine: ApiProjectRequests,
+) -> io::Result<ApiProjectRequests> {
+    let _lock = lock_store(path)?;
+    let mut store = read_store_file(path)?.unwrap_or_default();
+    let merged = merge_project(base, store.by_project_key.get(project_key), mine);
+    store
+        .by_project_key
+        .insert(project_key.to_owned(), merged.clone());
+    let json = store.to_persisted_json().map_err(io::Error::other)?;
+    let tmp = path.with_extension(format!(
+        "json.{}.{}.tmp",
+        std::process::id(),
+        TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    Ok(merged)
 }
 
 #[cfg(test)]
@@ -608,5 +779,197 @@ mod tests {
             "base 36"
         );
         assert_ne!(new_row_id(), new_row_id(), "unique");
+    }
+
+    #[test]
+    fn writes_one_project_without_touching_the_others() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("nested/api-requests.json");
+        assert!(
+            read_project_from_file(&path, "a").is_none(),
+            "missing file reads empty"
+        );
+        let mut store = ApiRequestStore::default();
+        store.ensure_request("a", Some("https://a.test"));
+        store.ensure_request("b", Some("https://b.test"));
+        let b = store.project("b").cloned().expect("b");
+        let mut a = store.project("a").cloned().expect("a");
+        write_project_to_file(&path, "a", None, a.clone()).expect("write a");
+        write_project_to_file(&path, "b", None, b.clone()).expect("write b");
+        a.requests[0].url = "https://a.test/edited".to_owned();
+        a.requests[0].body_mode = Some("form".to_owned());
+        let mut off = ApiHeaderRow::new("page", "2");
+        off.enabled = false;
+        a.requests[0].params = Some(vec![off]);
+        write_project_to_file(&path, "a", None, a.clone()).expect("rewrite a");
+        assert_eq!(read_project_from_file(&path, "a"), Some(a), "a edited");
+        assert_eq!(read_project_from_file(&path, "b"), Some(b), "b kept");
+
+        std::fs::write(&path, "not json").expect("corrupt");
+        assert!(
+            write_project_to_file(&path, "a", None, ApiProjectRequests::default()).is_err(),
+            "an unparsable file is not overwritten"
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "not json");
+    }
+
+    #[test]
+    fn body_modes_send_what_the_web_client_sends_and_legacy_records_stay_exact() {
+        let mut draft = ApiRequestDraft::new(None);
+        draft.method = "POST".to_owned();
+        draft.headers.clear();
+        draft.body = "a=1".to_owned();
+        let sent = |d: &ApiRequestDraft| {
+            let r = d.to_request();
+            let types: Vec<String> = r
+                .headers
+                .iter()
+                .filter(|h| h.name.eq_ignore_ascii_case("content-type"))
+                .map(|h| h.value.clone())
+                .collect();
+            (r.body, types)
+        };
+        assert_eq!(sent(&draft), (Some("a=1".to_owned()), vec![]), "legacy");
+        draft.body_mode = Some("raw".to_owned());
+        assert_eq!(sent(&draft), (Some("a=1".to_owned()), vec![]), "raw");
+        draft.body_mode = Some("none".to_owned());
+        assert_eq!(sent(&draft), (None, vec![]), "none");
+        draft.body_mode = Some("form".to_owned());
+        assert_eq!(
+            sent(&draft),
+            (
+                Some("a=1".to_owned()),
+                vec!["application/x-www-form-urlencoded".to_owned()]
+            )
+        );
+        draft.body_mode = Some("json".to_owned());
+        draft
+            .headers
+            .push(ApiHeaderRow::new("content-type", "text/csv"));
+        assert_eq!(
+            sent(&draft),
+            (Some("a=1".to_owned()), vec!["text/csv".to_owned()]),
+            "an explicit header wins"
+        );
+        draft.method = "GET".to_owned();
+        assert_eq!(sent(&draft).0, None, "bodyless with a mode");
+    }
+
+    fn project(requests: &[(&str, &str)]) -> ApiProjectRequests {
+        ApiProjectRequests {
+            requests: requests
+                .iter()
+                .map(|(id, url)| ApiRequestDraft {
+                    id: (*id).to_owned(),
+                    url: (*url).to_owned(),
+                    headers: Vec::new(),
+                    ..ApiRequestDraft::new(None)
+                })
+                .collect(),
+            selected_id: Some(requests[0].0.to_owned()),
+        }
+    }
+
+    #[test]
+    fn a_stale_writer_keeps_other_requests_edits_and_adds() {
+        let base = project(&[("r1", "u1"), ("r2", "u2"), ("r3", "u3")]);
+        // Another surface edited r1, deleted r3 and added r4.
+        let current = project(&[("r1", "u1-web"), ("r2", "u2"), ("r4", "u4")]);
+        // This writer, from the stale base, edited r2 only.
+        let mine = project(&[("r1", "u1"), ("r2", "u2-native"), ("r3", "u3")]);
+        let merged = merge_project(Some(&base), Some(&current), mine);
+        let urls: Vec<_> = merged.requests.iter().map(|r| r.url.as_str()).collect();
+        assert_eq!(urls, ["u1-web", "u2-native", "u4"]);
+        // The writer's own delete wins too.
+        let mine = project(&[("r1", "u1"), ("r3", "u3")]);
+        let merged = merge_project(Some(&base), Some(&current), mine);
+        let urls: Vec<_> = merged.requests.iter().map(|r| r.url.as_str()).collect();
+        assert_eq!(urls, ["u1-web", "u4"]);
+    }
+
+    /// One writer process for [`processes_writing_different_projects_lose_nothing`].
+    #[test]
+    fn store_writer_child() {
+        let (Some(path), Some(key)) = (
+            std::env::var_os("CONN_API_STORE_CHILD_PATH"),
+            std::env::var("CONN_API_STORE_CHILD_KEY").ok(),
+        ) else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        for i in 0..40 {
+            let mine = project(&[("r1", &format!("{key}-{i}"))]);
+            let base = read_project_from_file(&path, &key);
+            write_project_to_file(&path, &key, base.as_ref(), mine).expect("child write");
+        }
+    }
+
+    #[test]
+    fn processes_writing_different_projects_lose_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("api-requests.json");
+        let exe = std::env::current_exe().expect("test binary");
+        let children: Vec<_> = (0..4)
+            .map(|n| {
+                std::process::Command::new(&exe)
+                    .args([
+                        "--exact",
+                        "store::tests::store_writer_child",
+                        "--test-threads=1",
+                    ])
+                    .env("CONN_API_STORE_CHILD_PATH", &path)
+                    .env("CONN_API_STORE_CHILD_KEY", format!("p{n}"))
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .expect("spawn writer")
+            })
+            .collect();
+        for mut child in children {
+            assert!(child.wait().expect("wait").success(), "writer failed");
+        }
+        let store = load_store_file(&path);
+        for n in 0..4 {
+            let key = format!("p{n}");
+            assert_eq!(
+                store.project(&key).map(|p| p.requests[0].url.clone()),
+                Some(format!("{key}-39")),
+                "{key}"
+            );
+        }
+        let stray: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("dir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(stray.is_empty(), "no temp files left");
+    }
+
+    #[test]
+    fn a_web_save_keeps_native_edits_to_legacy_rows_it_did_not_touch() {
+        let parse = |json: &str| serde_json::from_str::<ApiProjectRequests>(json).expect("json");
+        // The file as a native panel saved it: no web-only fields.
+        let base = parse(
+            r#"{"requests":[{"id":"r1","method":"GET","url":"u1","headers":[],"body":""},{"id":"r2","method":"POST","url":"u2","headers":[],"body":"{}"}],"selectedId":"r1"}"#,
+        );
+        // Meanwhile a native panel edited r1 and selected r2.
+        let current = parse(
+            r#"{"requests":[{"id":"r1","method":"GET","url":"u1-native","headers":[],"body":""},{"id":"r2","method":"POST","url":"u2","headers":[],"body":"{}"}],"selectedId":"r2"}"#,
+        );
+        // The web API Client's payload: r1 exactly as stored, r2 edited with its web fields.
+        let mine = parse(
+            r#"{"requests":[{"id":"r1","method":"GET","url":"u1","headers":[],"body":""},{"id":"r2","method":"POST","url":"u2","headers":[],"body":"{\"x\":1}","bodyMode":"json","params":[]}],"selectedId":"r1"}"#,
+        );
+        let merged = merge_project(Some(&base), Some(&current), mine);
+        assert_eq!(merged.requests[0].url, "u1-native", "native edit kept");
+        assert_eq!(
+            merged.requests[0].body_mode, None,
+            "legacy row keeps no mode"
+        );
+        assert_eq!(merged.requests[1].body, "{\"x\":1}", "web edit saved");
+        assert_eq!(
+            merged.selected_id.as_deref(),
+            Some("r2"),
+            "untouched selection yields"
+        );
     }
 }

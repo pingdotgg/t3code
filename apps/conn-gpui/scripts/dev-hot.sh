@@ -96,6 +96,16 @@ pick_signing_identity() {
 
 CODESIGN_ARGS=()
 SIGN_IDENTITY="$(pick_signing_identity)"
+# Build every prerequisite before the live bundle is relinked or touched, so a failed build
+# leaves the installed app and its link as they were.
+# Keep the out-of-process declarative browser panel binary current alongside conn-app.
+(cd "$ROOT/../.." && cargo build -p conn-browser-panel-spike)
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+  # Bundled web panels build once per run with bundle-app.sh's routine; the codesign wrapper
+  # publishes them into each rebuilt bundle before signing, without running Bun.
+  CONN_DX_PANELS="$ROOT/target/dx/bundled-panels"
+  "$ROOT/scripts/stage-panels.sh" "$CONN_DX_PANELS"
+fi
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
   # Vault Mac is App-Sandboxed and verifies the parent's code signature on disk, so in live mode
   # place the signed dev bundle in `/Applications` (matching `scripts/bundle-app.sh --install`)
@@ -136,15 +146,13 @@ if [[ "$SIGN_IDENTITY" != "-" ]]; then
   export CONN_DX_SIGN_IDENTITY="$SIGN_IDENTITY"
   export CONN_DX_BUNDLE_ID="$BUNDLE_ID"
   export PATH="$ROOT/scripts/dx-codesign:$PATH"
+  export CONN_DX_PANELS
   CODESIGN_ARGS+=(
     --codesign true
     --apple-team-id "$SIGN_IDENTITY"
     --apple-entitlements "$DEV_ENTITLEMENTS"
   )
 fi
-
-# Keep the out-of-process declarative browser panel binary current alongside conn-app.
-(cd "$ROOT/../.." && cargo build -p conn-browser-panel-spike)
 
 cd "$ROOT"
 exec "$DX_BIN" serve \

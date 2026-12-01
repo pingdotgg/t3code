@@ -25,6 +25,12 @@ pub(crate) const ORBIT_PANEL_URL_ENV: &str = "CONN_ORBIT_PANEL_URL";
 /// Manifest filename expected inside each add-on folder.
 pub(crate) const MANIFEST_FILENAME: &str = "conn-panel.json";
 
+/// The API Client add-on (`apps/panels/api`) that `scripts/bundle-app.sh` ships in the app bundle.
+pub(crate) const API_CLIENT_ADDON_ID: &str = "api-addon";
+
+/// The panel id agents used for the API Client before it shipped as `api-addon`.
+pub(crate) const LEGACY_API_PANEL_ID: &str = "api";
+
 /// Default superheroicon used when an add-on omits `icon` or names an unknown icon.
 pub(crate) const DEFAULT_ADDON_ICON: &str = "superhero/apps.svg";
 
@@ -80,6 +86,8 @@ pub(crate) struct PanelAddon {
     /// Advertised by Orbit rather than installed locally. A synced panel holds no bridge grant
     /// unless the user configured its URL locally (`CONN_ORBIT_PANEL_URL`).
     pub(crate) synced: bool,
+    /// Ships in the app bundle's `Resources/panels`, the lowest-priority source.
+    pub(crate) bundled: bool,
 }
 
 impl PanelAddon {
@@ -92,7 +100,13 @@ impl PanelAddon {
     /// Returns `CONN_WEB_PANEL_<UPPER_ID>_URL` if set and non-empty in the environment.
     #[must_use]
     pub(crate) fn env_url_override(&self) -> Option<String> {
-        env_url_override_for_id(&self.manifest.id)
+        let own = env_url_override_for_id(&self.manifest.id);
+        // The bundled API Client stands in for API everywhere, so it carries API's dev URL too.
+        #[cfg(feature = "panel-api")]
+        if own.is_none() && self.bundled && self.manifest.id == API_CLIENT_ADDON_ID {
+            return super::web_panel::configured_api_panel_url();
+        }
+        own
     }
 
     /// Returns the panel's canonical default URL (`manifest.devUrl`, else `manifest.url`),
@@ -636,12 +650,15 @@ pub(crate) fn load_addon_dir(addon_dir: &Path) -> Result<PanelAddon, String> {
         root_dir: Some(canonical_root),
         entry_rel_path,
         synced: false,
+        bundled: false,
     })
 }
 
 #[cfg(test)]
 std::thread_local! {
     static TEST_PANELS_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static TEST_BUNDLED_PANELS_DIR: std::cell::RefCell<Option<Option<PathBuf>>> =
+        const { std::cell::RefCell::new(None) };
     static TEST_ORBIT_PANEL_URL: std::cell::RefCell<Option<Option<String>>> =
         const { std::cell::RefCell::new(None) };
 }
@@ -665,6 +682,26 @@ impl Drop for TestPanelsDirGuard {
 pub(crate) fn set_test_panels_dir(dir: PathBuf) -> TestPanelsDirGuard {
     let previous = TEST_PANELS_DIR.with(|slot| slot.borrow_mut().replace(dir));
     TestPanelsDirGuard { previous }
+}
+
+/// Thread-local override for [`bundled_panels_dir`] in tests.
+#[cfg(test)]
+pub(crate) struct TestBundledPanelsDirGuard {
+    previous: Option<Option<PathBuf>>,
+}
+
+#[cfg(test)]
+impl Drop for TestBundledPanelsDirGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        TEST_BUNDLED_PANELS_DIR.with(|slot| *slot.borrow_mut() = previous);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_bundled_panels_dir(dir: Option<PathBuf>) -> TestBundledPanelsDirGuard {
+    let previous = TEST_BUNDLED_PANELS_DIR.with(|slot| slot.borrow_mut().replace(dir));
+    TestBundledPanelsDirGuard { previous }
 }
 
 /// Thread-local override for [`configured_orbit_panel_url`] in tests so parallel tests never race
@@ -807,6 +844,7 @@ pub(crate) fn addon_from_orbit_panel(
         root_dir: None,
         entry_rel_path: None,
         synced: true,
+        bundled: false,
     })
 }
 
@@ -894,6 +932,102 @@ pub(crate) fn default_panels_dir() -> Option<PathBuf> {
         }
     }
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".conn").join("panels"))
+}
+
+/// The app bundle's panels folder: `<App>.app/Contents/Resources/panels` beside
+/// `Contents/MacOS/<exe>`, where `scripts/bundle-app.sh` stages the built API Client.
+#[must_use]
+pub(crate) fn bundled_panels_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_BUNDLED_PANELS_DIR.with(|slot| slot.borrow().clone()) {
+        return dir;
+    }
+    let exe = std::env::current_exe().ok()?;
+    bundled_panels_dir_for_exe(&exe)
+}
+
+/// [`bundled_panels_dir`] for the executable at `exe`, when that folder exists.
+#[must_use]
+pub(crate) fn bundled_panels_dir_for_exe(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?.parent()?.join("Resources").join("panels");
+    dir.is_dir().then_some(dir)
+}
+
+/// Adds bundled add-ons whose id no user-local, `CONN_PANELS_DIR` or Orbit profile panel already
+/// claims, so those overrides always win over what ships in the app.
+#[must_use]
+pub(crate) fn merge_bundled_addons(
+    mut merged: Vec<PanelAddon>,
+    bundled: Vec<PanelAddon>,
+) -> Vec<PanelAddon> {
+    let mut seen: HashSet<String> = merged.iter().map(|a| a.manifest.id.clone()).collect();
+    let before = merged.len();
+    merged.extend(
+        bundled
+            .into_iter()
+            .filter(|addon| seen.insert(addon.manifest.id.clone())),
+    );
+    if merged.len() != before {
+        merged.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+    }
+    merged
+}
+
+fn scan_bundled_addons() -> Vec<PanelAddon> {
+    let mut addons = bundled_panels_dir()
+        .map(|dir| scan_addons_in(&dir))
+        .unwrap_or_default();
+    for addon in &mut addons {
+        addon.bundled = true;
+    }
+    addons
+}
+
+/// Maps an agent's legacy `api` panel id to the API Client add-on unless a panel claims `api`.
+#[must_use]
+pub(crate) fn resolve_addon_id<'a>(id: &'a str, addons: &[PanelAddon]) -> &'a str {
+    let has = |wanted: &str| addons.iter().any(|a| a.manifest.id == wanted);
+    if id == LEGACY_API_PANEL_ID && !has(LEGACY_API_PANEL_ID) && has(API_CLIENT_ADDON_ID) {
+        API_CLIENT_ADDON_ID
+    } else {
+        id
+    }
+}
+
+/// The add-on an agent's panel `id` reaches, through the legacy `api` alias.
+#[must_use]
+pub(crate) fn find_addon<'a>(id: &str, addons: &'a [PanelAddon]) -> Option<&'a PanelAddon> {
+    let id = resolve_addon_id(id, addons);
+    addons.iter().find(|addon| addon.manifest.id == id)
+}
+
+/// Whether a cached lookup must be rescanned before it is trusted: a miss, a tool the panel does not
+/// declare, or the bundled fallback answering, which a newly installed panel would outrank.
+#[must_use]
+pub(crate) fn addon_lookup_may_be_stale(
+    found: Option<&PanelAddon>,
+    tool_name: Option<&str>,
+) -> bool {
+    found.is_none_or(|addon| {
+        addon.bundled
+            || tool_name.is_some_and(|tool| !addon.manifest.tools.iter().any(|t| t.name == tool))
+    })
+}
+
+/// Whether `id` names the opt-in `CONN_WEB_PANEL_API_URL` panel: the legacy `api` id with no API
+/// Client add-on to carry that URL.
+#[must_use]
+pub(crate) fn routes_to_configured_web_api(id: &str, addons: &[PanelAddon]) -> bool {
+    #[cfg(feature = "panel-api")]
+    {
+        resolve_addon_id(id, addons) == LEGACY_API_PANEL_ID
+            && super::web_panel::configured_api_panel_url().is_some()
+    }
+    #[cfg(not(feature = "panel-api"))]
+    {
+        let _ = (id, addons);
+        false
+    }
 }
 
 /// Scans `panels_dir/*/conn-panel.json`, logging and skipping invalid manifests cleanly.
@@ -985,27 +1119,29 @@ pub(crate) fn apply_route_overrides(
 }
 
 /// Live-scans installed web-panel add-ons from `CONN_PANELS_DIR` or `~/.conn/panels`, merges
-/// any Orbit-discovered panels (plus `CONN_ORBIT_PANEL_URL` when configured), and applies
-/// runtime route overrides.
+/// any Orbit-discovered panels (plus `CONN_ORBIT_PANEL_URL` when configured) and the app
+/// bundle's own panels, and applies runtime route overrides.
 #[must_use]
 pub(crate) fn load_addons_with_orbit_and_overrides(
     orbit_panels: &[OrbitPanelDescriptor],
     route_overrides: &HashMap<String, Option<String>>,
 ) -> Vec<PanelAddon> {
-    let mut merged = merge_addons(scan_default_addons(), orbit_panels);
+    let mut merged = load_addons_with_orbit(orbit_panels);
     apply_route_overrides(&mut merged, route_overrides);
     merged
 }
 
-/// Live-scans installed web-panel add-ons from `CONN_PANELS_DIR` or `~/.conn/panels` and merges
-/// any Orbit-discovered panels (plus `CONN_ORBIT_PANEL_URL` when configured).
+/// Live-scans installed web-panel add-ons from `CONN_PANELS_DIR` or `~/.conn/panels`, merges
+/// Orbit-discovered panels (plus `CONN_ORBIT_PANEL_URL`), then the app bundle's own panels.
 #[must_use]
 pub(crate) fn load_addons_with_orbit(orbit_panels: &[OrbitPanelDescriptor]) -> Vec<PanelAddon> {
-    merge_addons(scan_default_addons(), orbit_panels)
+    merge_bundled_addons(
+        merge_addons(scan_default_addons(), orbit_panels),
+        scan_bundled_addons(),
+    )
 }
 
-/// Live-scans installed web-panel add-ons from `CONN_PANELS_DIR` or `~/.conn/panels` (plus
-/// `CONN_ORBIT_PANEL_URL` when configured).
+/// [`load_addons_with_orbit`] without Orbit profile panels.
 #[must_use]
 pub(crate) fn load_addons() -> Vec<PanelAddon> {
     load_addons_with_orbit(&[])
@@ -1098,6 +1234,11 @@ pub(crate) fn build_tool_catalog(
         });
     }
     if let Some(filter) = filter_id {
+        let filter = if include_web_api {
+            filter
+        } else {
+            resolve_addon_id(filter, addons)
+        };
         entries.retain(|entry| entry.id == filter);
     }
     entries
@@ -1405,6 +1546,180 @@ mod tests {
         );
     }
 
+    fn stage_bundled_api_client(resources: &Path) -> PathBuf {
+        let panels = resources.join("panels");
+        let dir = panels.join(API_CLIENT_ADDON_ID);
+        let canonical = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../panels/api");
+        let manifest = fs::read_to_string(canonical.join(MANIFEST_FILENAME)).expect("manifest");
+        write_file(&dir.join(MANIFEST_FILENAME), &manifest);
+        write_file(&dir.join("dist/index.html"), "<!doctype html>");
+        panels
+    }
+
+    #[test]
+    fn bundled_panels_dir_sits_in_the_app_bundle_resources() {
+        let temp = TempDir::new().expect("tempdir");
+        let contents = temp.path().join("Conn GPUI.app/Contents");
+        let exe = contents.join("MacOS/conn-app");
+        assert_eq!(
+            bundled_panels_dir_for_exe(&exe),
+            None,
+            "no Resources/panels yet"
+        );
+        let panels = stage_bundled_api_client(&contents.join("Resources"));
+        assert_eq!(bundled_panels_dir_for_exe(&exe), Some(panels));
+    }
+
+    #[test]
+    fn clean_profile_resolves_the_bundled_api_client_without_localhost() {
+        let temp = TempDir::new().expect("tempdir");
+        let _user = set_test_panels_dir(temp.path().join("empty-profile"));
+        let bundled = stage_bundled_api_client(&temp.path().join("Resources"));
+        let _bundled = set_test_bundled_panels_dir(Some(bundled.clone()));
+        let _orbit = set_test_orbit_panel_url(None);
+
+        let addons = load_addons_with_orbit(&[]);
+        assert_eq!(addons.len(), 1);
+        let api = &addons[0];
+        assert_eq!(api.manifest.id, API_CLIENT_ADDON_ID);
+        assert_eq!(api.manifest.name, "API Client");
+        assert!(!api.manifest.needs_project, "opens in projectless threads");
+        assert_eq!(
+            api.external_url(),
+            None,
+            "served from the bundle, not a dev URL"
+        );
+        // The loader canonicalizes roots (macOS temp dirs sit behind `/var` -> `/private/var`).
+        let bundled_root = fs::canonicalize(bundled.join(API_CLIENT_ADDON_ID)).expect("root");
+        assert_eq!(api.root_dir.as_deref(), Some(bundled_root.as_path()));
+        assert_eq!(api.entry_rel_path.as_deref(), Some("dist/index.html"));
+
+        assert_eq!(
+            resolve_addon_id(LEGACY_API_PANEL_ID, &addons),
+            API_CLIENT_ADDON_ID
+        );
+        let catalog = build_tool_catalog(&addons, false, Some(LEGACY_API_PANEL_ID));
+        assert_eq!(catalog.len(), 1, "agents' `api` id lists the API Client");
+        assert_eq!(catalog[0].id, API_CLIENT_ADDON_ID);
+        assert_eq!(catalog[0].url, None);
+        assert!(catalog[0].tools.iter().any(|t| t.name == "api_request"));
+        #[cfg(feature = "panel-api")]
+        assert!(
+            super::super::web_panel::WebPanelConfig::for_addon(api)
+                .bridge_config()
+                .requests_store
+                .is_some(),
+            "the bundled API Client reaches the saved requests"
+        );
+    }
+
+    #[test]
+    fn user_and_profile_panels_override_the_bundled_api_client() {
+        let temp = TempDir::new().expect("tempdir");
+        let user = temp.path().join("profile");
+        write_file(
+            &user.join("my-api/conn-panel.json"),
+            r#"{ "id": "api-addon", "name": "My API", "devUrl": "http://127.0.0.1:5181" }"#,
+        );
+        let _user = set_test_panels_dir(user);
+        let bundled = stage_bundled_api_client(&temp.path().join("Resources"));
+        let _bundled = set_test_bundled_panels_dir(Some(bundled));
+        let _orbit = set_test_orbit_panel_url(None);
+
+        let addons = load_addons_with_orbit(&[]);
+        assert_eq!(addons.len(), 1, "one API Client, the user's");
+        assert_eq!(addons[0].manifest.name, "My API");
+        assert_eq!(
+            addons[0].external_url().as_deref(),
+            Some("http://127.0.0.1:5181")
+        );
+
+        // An Orbit profile panel with the same id also outranks what ships in the app.
+        let mut profile = gateway_panel("https://api.orbit", None);
+        profile.id = API_CLIENT_ADDON_ID.to_owned();
+        let merged =
+            merge_bundled_addons(merge_addons(Vec::new(), &[profile]), scan_bundled_addons());
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].manifest.url.as_deref(), Some("https://api.orbit"));
+        // Overrides keep working but never reach the saved requests.
+        for addon in [&addons[0], &merged[0]] {
+            let config = super::super::web_panel::WebPanelConfig::for_addon(addon);
+            assert!(
+                config.bridge_config().requests_store.is_none(),
+                "{}",
+                addon.manifest.name
+            );
+        }
+
+        // A panel that already answers to `api` keeps that id for agents.
+        let mut legacy_api = local_panel(None, &["api.send"]);
+        legacy_api.manifest.id = LEGACY_API_PANEL_ID.to_owned();
+        let both = merge_bundled_addons(vec![legacy_api], scan_bundled_addons());
+        assert_eq!(
+            resolve_addon_id(LEGACY_API_PANEL_ID, &both),
+            LEGACY_API_PANEL_ID
+        );
+    }
+
+    #[cfg(feature = "panel-api")]
+    #[test]
+    fn the_api_dev_url_alias_and_new_installs_reach_one_api_client() {
+        let temp = TempDir::new().expect("tempdir");
+        let user = temp.path().join("profile");
+        let _user = set_test_panels_dir(user.clone());
+        let bundled = stage_bundled_api_client(&temp.path().join("Resources"));
+        let _bundled = set_test_bundled_panels_dir(Some(bundled));
+        let _orbit = set_test_orbit_panel_url(None);
+        let _api_url =
+            super::super::web_panel::set_test_api_panel_url(Some("http://127.0.0.1:5181".into()));
+
+        // The API dev URL points the one bundled API Client at the dev server for every entry.
+        let addons = load_addons_with_orbit(&[]);
+        let api = find_addon(LEGACY_API_PANEL_ID, &addons).expect("api alias");
+        assert_eq!(api.manifest.id, API_CLIENT_ADDON_ID);
+        assert!(
+            !api.manifest.needs_project,
+            "projectless threads reach it too"
+        );
+        assert_eq!(api.external_url().as_deref(), Some("http://127.0.0.1:5181"));
+        assert!(!routes_to_configured_web_api(LEGACY_API_PANEL_ID, &addons));
+        let catalog = build_tool_catalog(&addons, false, Some(LEGACY_API_PANEL_ID));
+        assert_eq!(catalog.len(), 1);
+        assert_eq!(catalog[0].id, API_CLIENT_ADDON_ID);
+        assert!(
+            routes_to_configured_web_api(LEGACY_API_PANEL_ID, &[]),
+            "without the bundle the dev URL keeps the native web panel"
+        );
+
+        // The bundled fallback never answers from cache alone, so a panel installed after startup
+        // wins on the first direct call by either id, and keeps its own URL.
+        assert!(addon_lookup_may_be_stale(Some(api), Some("api_request")));
+        write_file(
+            &user.join("mine/conn-panel.json"),
+            r#"{ "id": "api-addon", "name": "My API", "devUrl": "http://127.0.0.1:5199",
+                 "tools": [{ "name": "my_tool", "description": "Mine",
+                             "inputSchema": { "type": "object" } }] }"#,
+        );
+        let rescanned = load_addons_with_orbit(&[]);
+        for id in [LEGACY_API_PANEL_ID, API_CLIENT_ADDON_ID] {
+            let mine = find_addon(id, &rescanned).expect("installed");
+            assert_eq!(mine.manifest.name, "My API", "{id}");
+            assert_eq!(
+                mine.external_url().as_deref(),
+                Some("http://127.0.0.1:5199")
+            );
+            assert!(
+                !addon_lookup_may_be_stale(Some(mine), Some("my_tool")),
+                "{id}"
+            );
+            assert!(
+                addon_lookup_may_be_stale(Some(mine), Some("unknown")),
+                "{id}"
+            );
+        }
+        assert!(addon_lookup_may_be_stale(None, None));
+    }
+
     #[test]
     fn build_tool_catalog_merges_addons_web_api_and_filters() {
         let temp = TempDir::new().expect("tempdir");
@@ -1596,6 +1911,7 @@ mod tests {
             root_dir: url.is_none().then(|| PathBuf::from("/tmp/orbit-addon")),
             entry_rel_path: url.is_none().then(|| "dist/index.html".to_owned()),
             synced: false,
+            bundled: false,
         }
     }
 

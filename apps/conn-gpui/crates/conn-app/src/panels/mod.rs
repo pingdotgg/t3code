@@ -179,6 +179,15 @@ pub(crate) const fn is_tab_enabled(tab: &RightPanelTab) -> bool {
     true
 }
 
+/// The API Client add-on that stands in for the native API surface (menu row, `R` shortcut and
+/// agents' `api` id). `CONN_WEB_PANEL_API_URL` points it at a dev server rather than replacing it.
+#[must_use]
+pub(crate) fn api_client_addon(addons: &[addons::PanelAddon]) -> Option<&addons::PanelAddon> {
+    addons
+        .iter()
+        .find(|addon| addon.manifest.id == addons::API_CLIENT_ADDON_ID)
+}
+
 /// What the right panel asks of the shell.
 #[derive(Clone, Debug)]
 pub(crate) enum RightPanelEvent {
@@ -1468,13 +1477,16 @@ impl RightPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> tokio::sync::oneshot::Receiver<Result<serde_json::Value, String>> {
+        // Same rule as validation: an `api` that resolves to an installed add-on (the bundled API
+        // Client carrying the dev URL, or a user/profile override) dispatches to that add-on.
         #[cfg(feature = "panel-api")]
-        if addon_id == "api"
+        if addons::routes_to_configured_web_api(addon_id, &self.addons)
             && let Some(url) = web_panel::configured_api_panel_url()
         {
             let host = self.ensure_web_api(&url, window, cx);
             return host.update(cx, |panel, cx| panel.invoke_tool(tool, args, cx));
         }
+        let addon_id = addons::resolve_addon_id(addon_id, &self.addons);
         let Some(host) = self.ensure_addon_host(addon_id, window, cx) else {
             let (tx, rx) = tokio::sync::oneshot::channel();
             let _ = tx.send(Err(format!("Add-on panel '{addon_id}' is not installed.")));
