@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTree } from "./markdown/wordsHast";
-import { restorePastedMarkdownLinks } from "./markdown-clipboard";
+import {
+  restorePastedMarkdownLinks,
+  serializeRenderedMarkdownFragment,
+  serializeTableElementToCsv,
+  serializeTableElementToMarkdown,
+} from "./markdown-clipboard";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -54,6 +59,22 @@ describe("restoring pasted Markdown links", () => {
       html: '<pre><code>pub fn new(v: <a href="https://doc.rust-lang.org/std/vec/struct.Vec.html">Vec</a>&lt;<a href="https://doc.rust-lang.org/std/primitive.u8.html">u8</a>&gt;) -&gt; Self</code></pre>',
       expected: "pub fn new(v: Vec<u8>) -> Self",
     },
+    {
+      case: "bare web addresses that URL normalization rewrites",
+      plain:
+        "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
+      html: '<p>See <a href="https://t3.codes/">https://t3.codes</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://t3.codes/docs">https://T3.CODES/docs</a>, <a href="https://t3.codes/docs">https://t3.codes:443/docs</a>, <a href="http://t3.codes/docs">http://t3.codes:80/docs</a>, <a href="https://t3.codes/?q=1">https://t3.codes?q=1</a>, and <a href="https://t3.codes/#top">https://t3.codes#top</a>.</p>',
+      expected:
+        "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
+    },
+    {
+      case: "URL-shaped labels whose destination differs or cannot autolink bare",
+      plain:
+        "Check https://t3.codes, https://t3.codes/docs, http://t3.codes, and https://t3.codes/a b.",
+      html: '<p>Check <a href="https://example.org/other">https://t3.codes</a>, <a href="https://t3.codes/docs/">https://t3.codes/docs</a>, <a href="https://t3.codes/">http://t3.codes</a>, and <a href="https://t3.codes/a%20b">https://t3.codes/a b</a>.</p>',
+      expected:
+        "Check [https://t3.codes](https://example.org/other), [https://t3.codes/docs](https://t3.codes/docs/), [http://t3.codes](https://t3.codes/), and [https://t3.codes/a b](https://t3.codes/a%20b).",
+    },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
   });
@@ -71,5 +92,37 @@ describe("restoring pasted Markdown links", () => {
         },
       ],
     });
+  });
+});
+
+describe("copying rendered Markdown tables", () => {
+  it("copies footer rows last, as the table draws them, when tfoot precedes tbody", () => {
+    const table = document.createElement("table");
+    table.innerHTML =
+      "<thead><tr><th>Item</th><th>Cost</th></tr></thead><tfoot><tr><td>Total</td><td>3</td></tr></tfoot><tbody><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr></tbody>";
+
+    expect(serializeTableElementToCsv(table)).toBe("Item,Cost\na,1\nb,2\nTotal,3");
+    expect(serializeTableElementToMarkdown(table)).toBe(
+      "| Item | Cost |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| Total | 3 |",
+    );
+  });
+});
+
+describe("copying rendered Markdown details", () => {
+  it("keeps literal tags in a summary as text", () => {
+    const container = document.createElement("div");
+    container.innerHTML =
+      '<div data-markdown-details="" data-markdown-details-open="true"><button data-markdown-details-summary=""><span>Literal &lt;em&gt;example&lt;/em&gt; &amp; more</span></button><div><div data-markdown-details-content=""><p>Body</p></div></div></div>';
+    const details = markdownTree(serializeRenderedMarkdownFragment(container)).children.find(
+      (node) => node.type === "element",
+    );
+    const summary =
+      details?.type === "element"
+        ? details.children.find((node) => node.type === "element")
+        : undefined;
+    expect(summary?.type === "element" && summary.tagName).toBe("summary");
+    expect(summary?.type === "element" && summary.children).toEqual([
+      expect.objectContaining({ type: "text", value: "Literal <em>example</em> & more" }),
+    ]);
   });
 });
