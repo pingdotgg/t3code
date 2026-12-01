@@ -443,6 +443,17 @@ describe("closeReducer", () => {
     expect(canConfirm(t, state)).toBe(true);
   });
 
+  it("treats the server's close-outcome-unknown error as an unknown outcome, not a refusal", () => {
+    const state = run(submitted(target()), {
+      type: "settled",
+      result: {
+        type: "error",
+        error: new PluginCardError({ reason: "close-outcome-unknown", detail: "dp did not exit." }),
+      },
+    });
+    expect(state.phase).toEqual({ tag: "unknown" });
+  });
+
   it("closes the dialog on success and has no notice", () => {
     const t = target();
     const state = run(submitted(t), {

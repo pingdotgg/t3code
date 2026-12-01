@@ -26,7 +26,7 @@ import { tabSendArgs } from "./tabSend.ts";
 
 /** The first dp that accepts `pair close --operator`, so a person can close from RuCode. */
 const PAIR_CLOSE_MIN_VERSION = "0.83.0";
-const MAX_REASON = 500;
+export const MAX_REASON = 500;
 
 const PairCloseReply = Schema.Struct({
   record: Schema.Struct({

@@ -2,7 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { PluginLiveState, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -372,17 +371,9 @@ describe("dispatch runs through PluginCards", () => {
       const h = yield* setup();
       // The capture's running pair last beat at 20:10:22.956909499Z with a 30 minute cadence; the
       // other has not beat at all.
-      const heartbeatMs = Date.parse("2026-11-28T20:10:22.956909499Z");
-      const before = yield* Clock.currentTimeMillis;
       const state = yield* h.liveState(() => true);
-      const after = yield* Clock.currentTimeMillis;
 
-      const flags = runIn(state)?.flags ?? [];
-      expect(flags).toHaveLength(1);
-      expect(flags[0]?.kind).toBe("heartbeat-late");
-      const minutesLate = Number(/^heartbeat-late-(\d+)m$/.exec(flags[0]?.raw ?? "")?.[1]);
-      expect(minutesLate).toBeGreaterThanOrEqual(Math.floor((before - heartbeatMs) / 60_000));
-      expect(minutesLate).toBeLessThanOrEqual(Math.floor((after - heartbeatMs) / 60_000));
+      expect(runIn(state)?.flags).toEqual([{ kind: "heartbeat-late", raw: "heartbeat-late" }]);
       expect(runIn(state, OTHER_SLUG)?.flags).toEqual([]);
     }),
   );

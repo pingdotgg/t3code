@@ -670,6 +670,39 @@ it.effect("does not republish when only the dispatch read time moves", () =>
   }),
 );
 
+it.effect("does not republish when only the time of a repeated read failure moves", () =>
+  Effect.gen(function* () {
+    const live = yield* makeDispatchLive({
+      initiatives: [liveInitiative("alpha")],
+      children: [],
+      closedInitiatives: [],
+      readAt: "2026-11-21T10:00:00.000Z",
+      readFailure: { at: "2026-11-21T10:05:00.000Z", detail: "not a directory" },
+    });
+    const { service } = yield* makeHarness({ liveSources: [Effect.succeed(live.source)] });
+    const states = yield* subscribeStates(service);
+    yield* Queue.take(states);
+
+    live.state.fragment = {
+      ...live.state.fragment,
+      readFailure: { at: "2026-11-21T10:05:30.000Z", detail: "not a directory" },
+    };
+    yield* live.signal;
+    live.state.fragment = {
+      ...live.state.fragment,
+      readFailure: { at: "2026-11-21T10:06:00.000Z", detail: "permission denied" },
+    };
+    yield* live.signal;
+    const next = yield* Queue.take(states);
+    assert.strictEqual(next.readFailure?.detail, "permission denied");
+    assert.strictEqual(yield* Queue.size(states), 0);
+
+    live.state.fragment = { ...live.state.fragment, readFailure: null };
+    yield* live.signal;
+    assert.isNull((yield* Queue.take(states)).readFailure);
+  }),
+);
+
 it.effect("leaves closures and read health out when no source reports them", () =>
   Effect.gen(function* () {
     const decisions = yield* makeDecisionSource([]);
