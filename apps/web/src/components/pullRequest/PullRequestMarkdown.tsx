@@ -37,6 +37,14 @@ export const PullRequestMarkdownPanelContext =
 
 const pullRequestMediaKind = makePullRequestMediaKindAtom((url, options) => fetch(url, options));
 
+function attachmentHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
 function PullRequestHostMedia({
   environmentId,
   cwd,
@@ -243,8 +251,7 @@ function PullRequestAttachmentLink({
       <span className="min-w-0 flex-1 truncate">
         {label ?? (
           <T>
-            Open attachment on{" "}
-            <Var>{sourceControlHostLabel ?? new URL(attachmentUrl).hostname}</Var>
+            Open attachment on <Var>{sourceControlHostLabel ?? attachmentHost(attachmentUrl)}</Var>
           </T>
         )}
       </span>
