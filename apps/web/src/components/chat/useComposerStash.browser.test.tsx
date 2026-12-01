@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { dismissContextMenu, showContextMenuFallback } from "../../contextMenuFallback";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { isMacPlatform } from "../../lib/utils";
@@ -130,26 +131,29 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
   } satisfies StashInput;
-  // SideThreadPane renders an on-screen side chat this way.
+  // SideThreadPane renders an on-screen side chat this way (inside RightPanelSheet on narrow layouts).
   await using screen = await render(
     <BackgroundThreadContext value>
-      <div data-side-chat-pane="stash-side-thread">
-        <textarea aria-label="Side chat composer" />
-        <Harness input={input} />
+      <div role="dialog" data-slot="sheet-popup" data-open="">
+        <div data-side-chat-pane="stash-side-thread">
+          <textarea aria-label="Side chat composer" />
+          <Harness input={input} />
+        </div>
       </div>
     </BackgroundThreadContext>,
   );
 
   const composer = screen.container.querySelector("textarea")!;
   composer.focus();
+  await expect.element(composer).toHaveFocus();
   const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
   const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
   await act(() => {
     composer.dispatchEvent(event);
   });
 
-  expect(event.defaultPrevented).toBe(true);
   await vi.waitFor(() => {
+    expect(event.defaultPrevented).toBe(true);
     expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
       "Side chat question",
     ]);
@@ -397,4 +401,168 @@ it("keeps a stashed prompt in the stash and preserves the thread draft while a q
     "Unsent draft before question",
   );
   expect(promptRef.current).toBe("");
+});
+
+it("leaves the stash and focus alone on Mod+S while a dialog or context menu is open", async () => {
+  const target = DraftId.make("stash-open-layers");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  using _contextMenu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-existing",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: "Saved prompt",
+    attachments: [],
+    droppedImageNames: [],
+  });
+  const promptRef = { current: "" };
+  const input = queuedEditInput(target, promptRef);
+
+  await using screen = await render(
+    <>
+      <div data-testid="composer" tabIndex={-1} />
+      <Harness input={input} />
+      <div role="dialog" data-slot="dialog-popup" data-open="">
+        <input aria-label="Name" />
+      </div>
+    </>,
+  );
+
+  const frames: FrameRequestCallback[] = [];
+  using _frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    frames.push(callback);
+    return 0;
+  });
+
+  const dispatchModS = async (el: EventTarget) => {
+    const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+    const event = new KeyboardEvent("keydown", {
+      key: "s",
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => {
+      el.dispatchEvent(event);
+    });
+    await act(() => {
+      while (frames.length > 0) {
+        for (const frame of frames.splice(0)) frame(0);
+      }
+    });
+    return event;
+  };
+
+  const composerEl = screen.container.querySelector<HTMLElement>('[data-testid="composer"]')!;
+  input.composerEditorRef.current = {
+    focusAtEnd: () => composerEl.focus(),
+  } as unknown as NonNullable<StashInput["composerEditorRef"]["current"]>;
+
+  const dialogInput = screen.container.querySelector("input")!;
+  dialogInput.focus();
+  await expect.element(dialogInput).toHaveFocus();
+
+  const restoreEvent = await dispatchModS(dialogInput);
+  await expect.element(dialogInput).toHaveFocus();
+  await vi.waitFor(() => {
+    expect(restoreEvent.defaultPrevented).toBe(true);
+    expect(promptRef.current).toBe("");
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Saved prompt",
+    ]);
+  });
+
+  promptRef.current = "Draft in composer";
+  const stashInDialogEvent = await dispatchModS(dialogInput);
+  await expect.element(dialogInput).toHaveFocus();
+  await vi.waitFor(() => {
+    expect(stashInDialogEvent.defaultPrevented).toBe(true);
+    expect(promptRef.current).toBe("Draft in composer");
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Saved prompt",
+    ]);
+  });
+
+  await screen.rerender(
+    <>
+      <div data-testid="composer" tabIndex={-1} />
+      <Harness input={input} />
+      <div role="dialog" data-slot="sheet-popup" data-open="" />
+    </>,
+  );
+  const sheetEvent = await dispatchModS(window);
+  await vi.waitFor(() => {
+    expect(sheetEvent.defaultPrevented).toBe(true);
+    expect(promptRef.current).toBe("Draft in composer");
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Saved prompt",
+    ]);
+  });
+
+  await screen.rerender(
+    <>
+      <div data-testid="composer" tabIndex={-1} />
+      <Harness input={input} />
+      <div role="dialog" data-slot="sidebar" data-mobile="true" data-open="" />
+    </>,
+  );
+  const mobileSidebarEvent = await dispatchModS(window);
+  await vi.waitFor(() => {
+    expect(mobileSidebarEvent.defaultPrevented).toBe(true);
+    expect(promptRef.current).toBe("Draft in composer");
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Saved prompt",
+    ]);
+  });
+
+  await screen.rerender(
+    <>
+      <div data-testid="composer" tabIndex={-1} />
+      <Harness input={input} />
+      <div role="dialog" data-slot="dialog-popup" data-closed="" />
+      <div role="dialog" data-slot="sidebar" data-mobile="true" data-closed="" />
+      <div role="dialog" data-slot="sheet-popup" data-closed="">
+        <div role="dialog" aria-label="Browser dialog" />
+      </div>
+      <div role="dialog" data-theme-editor-panel="" />
+      <div role="dialog" aria-modal="false" />
+    </>,
+  );
+  const menuPromise = showContextMenuFallback([{ id: "pin", label: "Pin" }]);
+  const menuEl = await vi.waitFor(() => {
+    const el = document.querySelector<HTMLElement>('[data-context-menu="true"]');
+    expect(el).not.toBeNull();
+    expect(el?.contains(document.activeElement)).toBe(true);
+    return el!;
+  });
+  const menuEvent = await dispatchModS(menuEl);
+  await vi.waitFor(() => {
+    expect(menuEvent.defaultPrevented).toBe(true);
+    expect(promptRef.current).toBe("Draft in composer");
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Saved prompt",
+    ]);
+  });
+
+  dismissContextMenu(false);
+  await expect(menuPromise).resolves.toBeNull();
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-context-menu="true"]')).toBeNull();
+  });
+  const stashEvent = await dispatchModS(window);
+  await vi.waitFor(() => {
+    expect(stashEvent.defaultPrevented).toBe(true);
+    expect(promptRef.current).toBe("");
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Draft in composer",
+      "Saved prompt",
+    ]);
+  });
 });

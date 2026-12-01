@@ -76,7 +76,32 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("example.com:8080")).toBe("https://example.com:8080/");
     expect(resolveAddressBarInput("[::1]:3000")).toBe("http://[::1]:3000/");
     expect(resolveAddressBarInput("app.localhost:5173")).toBe("http://app.localhost:5173/");
+    expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
+    expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
+  });
+
+  it.each([
+    ["127.0.0.1:44605/my file?probe=1", "http://127.0.0.1:44605/my%20file?probe=1"],
+    ["localhost:3000/a b", "http://localhost:3000/a%20b"],
+    ["[::1]:3000/docs/read me.html", "http://[::1]:3000/docs/read%20me.html"],
+    ["192.168.1.5:3000/search?q=a b", "https://192.168.1.5:3000/search?q=a%20b"],
+  ])("opens a local address whose path has spaces: %s", (input, expected) => {
+    expect(resolveAddressBarInput(input)).toBe(expected);
+  });
+
+  it.each([
+    "10.0.0.0/8 vs 172.16.0.0/12",
+    "127.0.0.0/8 loopback range",
+    "1.1.1.1/ dns",
+    "localhost:3000 is not responding",
+    "16:9/4:3 aspect ratio",
+    "user@localhost:3000/a b",
+    "localhost:3000\\a b",
+  ])("searches for text with spaces that only resembles an address: %s", (input) => {
+    expect(resolveAddressBarInput(input)).toBe(
+      `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
+    );
   });
 
   it("searches for text that is not an address", () => {

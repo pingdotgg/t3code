@@ -155,7 +155,7 @@ describe("theme backgrounds", () => {
     expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);
 
     const [plain] = BUILT_IN_THEMES;
-    applyThemeColorPreview(plain!.colors, plain!.appearance);
+    applyThemeColorPreview(plain!.colors, plain!.appearance, plain!.syntax);
     await vi.advanceTimersByTimeAsync(0);
     expect(t.properties.has(BACKGROUND)).toBe(false);
   });

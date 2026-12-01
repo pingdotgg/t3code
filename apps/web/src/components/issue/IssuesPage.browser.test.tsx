@@ -9,8 +9,9 @@ import {
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const selectedIssue = {
   who: "all",
@@ -28,6 +29,7 @@ const state = vi.hoisted(() => ({
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
+  detailReads: [] as Array<string>,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -61,18 +63,28 @@ vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
 }));
-vi.mock(import("~/state/issues"), async (original) => ({
-  ...(await original()),
-  useIssueList: () => ({
-    answers: useAtomValue(answers),
-    readAnswers: () => state.registry.get(answers),
-    isPending: false,
-    error: null,
-    refresh: () => {},
-    reload: () => {},
-    retry: () => {},
-  }),
-}));
+vi.mock(import("~/state/issues"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    issueEnvironment: {
+      ...actual.issueEnvironment,
+      detail: ((target: Parameters<typeof actual.issueEnvironment.detail>[0]) => {
+        state.detailReads.push(JSON.stringify(target));
+        return actual.issueEnvironment.detail(target);
+      }) as never,
+    },
+    useIssueList: () => ({
+      answers: useAtomValue(answers),
+      readAnswers: () => state.registry.get(answers),
+      isPending: false,
+      error: null,
+      refresh: () => {},
+      reload: () => {},
+      retry: () => {},
+    }),
+  };
+});
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const { useAtomCommand } = await original();
   const { issueEnvironment } = await import("~/state/issues");
@@ -94,6 +106,7 @@ import { IssuesPage } from "./IssuesPage";
 function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
+  state.detailReads = [];
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -256,5 +269,34 @@ describe("IssuesPage selection", () => {
     await expect
       .element(screen.getByRole("button", { name: /Enterprise issue/ }))
       .not.toHaveAttribute("aria-current");
+  });
+
+  it("prefetches a rested-on row's detail under the key its panel reads", async () => {
+    using setupState = setup();
+    const page = issuePage("7", "Selected issue", "next");
+    const hovered = issuePage("8", "Hovered issue", "next").entries[0]!;
+    setupState.registry.set(answers, [
+      [environmentId, { ...page, entries: [...page.entries, hovered] }],
+    ]);
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const row = screen.getByRole("button", { name: /Hovered issue/ });
+    await expect.element(row).toBeVisible();
+    using _timers = fakeTimers({ now: 0 });
+    const rowReads = () => state.detailReads.filter((read) => read.includes('"key":"8"'));
+
+    await userEvent.hover(row);
+    await act(() => vi.advanceTimersByTime(150));
+    const prefetched = new Set(rowReads());
+    expect(prefetched.size).toBe(1);
+    const readsBeforeClick = rowReads().length;
+
+    await act(() => (row.element() as HTMLButtonElement).click());
+    await expect.element(row).toHaveAttribute("aria-current", "true");
+    expect(rowReads().length).toBeGreaterThan(readsBeforeClick);
+    expect(new Set(rowReads())).toEqual(prefetched);
   });
 });

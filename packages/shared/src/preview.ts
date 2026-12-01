@@ -78,7 +78,7 @@ function previewUrlProtocol(rawUrl: string): string | undefined {
   return /^([A-Za-z][A-Za-z\d+.-]*):/.exec(rawUrl)?.[1]?.toLowerCase().concat(":");
 }
 
-const ADDRESS_HOST_PATTERN = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i;
+const ADDRESS_HOST_PATTERN = /^(?:localhost\.?|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const KNOWN_NON_WEB_SCHEMES: ReadonlySet<string> = new Set([
@@ -154,7 +154,16 @@ export function resolveAddressBarInput(
   const trimmed = rawInput.trim();
   if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0)
     return normalizePreviewUrl(trimmed);
-  if (!/\s/.test(trimmed)) {
+  if (/\s/.test(trimmed)) {
+    // Text with spaces is a search unless it starts with localhost or an IP address, a port and a
+    // path. A bare IP is not enough ("10.0.0.0/8 vs 172.16.0.0/12"), nor a port ("16:9/4:3 ratio").
+    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+\//.exec(trimmed) ?? [];
+    if (host !== undefined && ADDRESS_HOST_PATTERN.test(host)) {
+      try {
+        return normalizePreviewUrl(trimmed);
+      } catch {}
+    }
+  } else {
     // Reject explicit schemes before URL normalization can misread mailto as bare-host credentials.
     const protocol = previewUrlProtocol(trimmed);
     if (
