@@ -23,11 +23,6 @@ function removeOldestCachedDocument(): void {
   cachedCharacterCount -= (document?.contents.length ?? 0) + (document?.rowsJson.length ?? 0);
 }
 
-/** Sheds memory: keeps only the most recently used document, which an open file shows. */
-export function trimSourceFileDocumentCache(): void {
-  while (documentCache.size > 1) removeOldestCachedDocument();
-}
-
 export function prepareSourceFileDocument(contents: string): SourceFileDocument {
   const cached = documentCache.get(contents);
   if (cached !== undefined) {

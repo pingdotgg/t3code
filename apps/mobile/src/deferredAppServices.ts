@@ -1,6 +1,6 @@
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
-import { installMemoryShed } from "./lib/memoryShed";
+import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { appAtomRegistry } from "./state/atom-registry";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { environmentShell } from "./state/shell";
@@ -11,7 +11,7 @@ import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage"
 /** App loads this module once the splash screen hides; returns the services' disposers. */
 export function installDeferredAppServices(): Array<() => void> {
   return [
-    installMemoryShed(),
+    installUiRuntimeMemoryWarningGc(),
     subscribeComposerDraftModelReconciliation({
       registry: appAtomRegistry,
       threadShellAtom: environmentThreadShells.threadShellAtom,
