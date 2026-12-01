@@ -538,7 +538,6 @@ function WorkflowRunPanel({
   const surface = panel.surfaces[0];
   if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
   const close = () => {
-    // Keep the run available to the panel toggle after closing its tab.
     useClosedViewStore.getState().remember({
       kind: "panel-tab",
       threadRef: WORKFLOWS_PANEL_REF,
