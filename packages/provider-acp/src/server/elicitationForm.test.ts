@@ -237,6 +237,19 @@ describe("parseElicitationForm", () => {
       nickname: "sam",
       note: "",
     });
+
+    const withCompanion = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          q0: { type: "string", enum: ["Yes", "No"] },
+          q0__other: { type: "string", minLength: 1 },
+        },
+      },
+      "Proceed?",
+    );
+    assert(withCompanion !== undefined);
+    assert.deepStrictEqual(withCompanion.content({ q0: "" }), {});
   });
 });
 

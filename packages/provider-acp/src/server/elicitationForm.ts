@@ -296,6 +296,7 @@ export function parseElicitationForm(
         const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
         const typed = answer === undefined ? undefined : typedAnswer(field, answer);
         const companionId = companions.get(id);
+        const companion = companionId === undefined ? undefined : fields.get(companionId);
         if (typed !== undefined) entries.push([id, typed]);
         else if (
           allowOther &&
@@ -304,8 +305,9 @@ export function parseElicitationForm(
           answer.trim() !== ""
         ) {
           entries.push([id, answer]);
-        } else if (companionId !== undefined && typeof answer === "string") {
-          entries.push([companionId, answer]);
+        } else if (companionId !== undefined && companion !== undefined) {
+          const companionAnswer = typedAnswer(companion, answer);
+          if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
         } else if (required.has(id)) return undefined;
       }
       // Own properties for every field, `__proto__` included; assigning to
