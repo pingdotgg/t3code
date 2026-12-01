@@ -147,9 +147,7 @@ const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
 // Only an accented token, or text that may hold one of those letters (by UTF-8
 // lead byte), needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
-  ...new Set(
-    [...accentedForms.values()].flat().map((char) => Buffer.from(char).toString("hex", 0, 1)),
-  ),
+  ...new Set(Array.from(ACCENTED_LATIN, (char) => Buffer.from(char).toString("hex", 0, 1))),
 ]
   .map((lead) => `instr(CAST(message.text AS BLOB), x'${lead}') > 0`)
   .join(" OR ");
