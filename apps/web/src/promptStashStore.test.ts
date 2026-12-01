@@ -293,6 +293,29 @@ describe("promptStashStore", () => {
     }
   });
 
+  // regression: #40518 an open tab's stash list missed what another tab stashed
+  it("shows an entry another tab stashed without this tab writing first", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const thisTab = await import("./promptStashStore");
+      sharedStorage.setItem(
+        PROMPT_STASH_STORAGE_KEY,
+        JSON.stringify({ version: 2, state: { entries: [makeEntry({ id: "other-tab" })] } }),
+      );
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+
+      expect(thisTab.usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+        "other-tab",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it.each(["restore", "take"] as const)(
     "keeps a failed finalize after another tab stashes, then handles %s",
     async (action) => {
