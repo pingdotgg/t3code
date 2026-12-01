@@ -87,58 +87,30 @@ const contextFor = (
 describe("labservantSections", () => {
   it.each([
     {
-      name: "a ready environment in the panel",
+      name: "a ready environment's Settings tab",
       env: environment(),
       target: "env-ghent",
-      surface: "panel",
-      tab: undefined,
-      sections: ["status", "health", "git", "logs"],
-    },
-    {
-      name: "a ready environment's page tab",
-      env: environment(),
-      target: "env-ghent",
-      surface: "page",
       tab: "settings",
       sections: ["status", "settings"],
     },
     {
-      name: "the page's default tab",
+      name: "the default tab",
       env: environment(),
       target: "env-ghent",
-      surface: "page",
       tab: undefined,
       sections: ["status", "health"],
-    },
-    {
-      name: "the source in the panel",
-      env: environment(),
-      target: "source",
-      surface: "panel",
-      tab: undefined,
-      sections: ["status", "health", "logs"],
     },
     {
       name: "the source's missing Git tab",
       env: environment(),
       target: "source",
-      surface: "page",
       tab: "git",
-      sections: ["status"],
-    },
-    {
-      name: "a failed environment in the panel",
-      env: environment({ status: "failed" }),
-      target: "env-ghent",
-      surface: "panel",
-      tab: undefined,
       sections: ["status"],
     },
     {
       name: "a failed environment's Health tab",
       env: environment({ status: "failed" }),
       target: "env-ghent",
-      surface: "page",
       tab: "health",
       sections: ["status"],
     },
@@ -146,13 +118,12 @@ describe("labservantSections", () => {
       name: "a failed environment's Settings tab",
       env: environment({ status: "failed" }),
       target: "env-ghent",
-      surface: "page",
       tab: "settings",
       sections: ["status", "settings"],
     },
-  ] as const)("shows $name", ({ env, target, surface, tab, sections }) => {
+  ] as const)("shows $name", ({ env, target, tab, sections }) => {
     const view = labservantTargetView(snapshot(env), target)!;
-    expect(labservantSections(view, surface, tab)).toEqual(sections);
+    expect(labservantSections(view, tab)).toEqual(sections);
   });
 
   it("finds the environment's active job and its newest finished one", () => {

@@ -161,7 +161,7 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Present only when the thread's project folder is a LabServant environment or its source. */
+  /** Present only while a connected server has LabServant on. */
   onAddLabServant?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
@@ -344,7 +344,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Present only when the thread's project folder is a LabServant environment or its source. */
+  /** Present only while a connected server has LabServant on. */
   onAddLabServant?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
@@ -436,7 +436,7 @@ function RightPanelEmptyState(props: {
       ? [
           {
             label: msg("LabServant"),
-            description: msg("Health, Git, logs and actions for this environment."),
+            description: msg("Environments, jobs, health, Git and logs."),
             icon: FlaskConical,
             shortcut: "V",
             available: true,

@@ -34,10 +34,10 @@ import { mcpToolSession, type McpToolSession } from "../../mcp/AcpMcpStdioBridge
 import * as ExternalLauncher from "../../process/externalLauncher.ts";
 import { readLiveServerRuntimeState } from "../../serverRuntimeState.ts";
 import { canonicalEnvironmentName } from "../lib/names.ts";
-import { LabServantToolkit } from "../mcp/tools.ts";
+import { LabServantOpenDestination, LabServantToolkit } from "../mcp/tools.ts";
 
-/** A1: until a trusted approval path exists, the page is the only way to discard data. */
-const PAGE_GUIDANCE = "Run this from the LabServant page in T3 Code.";
+/** A1: until a trusted approval path exists, the panel is the only way to discard data. */
+const PANEL_GUIDANCE = "Run this from the LabServant panel in T3 Code.";
 const DEFAULT_WAIT_SECONDS = 3_600;
 const MAX_WAIT_SECONDS = 86_400;
 /** Short `job_wait` calls, as `t3 thread` waits: no request is held open through a proxy or tunnel for long, and text mode prints new steps as they start. */
@@ -118,11 +118,11 @@ const report =
 const guidanceFor = (refusal: LabServantRefusal) => {
   switch (refusal.reason) {
     case "approval-unavailable":
-      return PAGE_GUIDANCE;
+      return PANEL_GUIDANCE;
     case "confirm-mismatch":
       return refusal.environmentName === undefined
         ? undefined
-        : `Pass --confirm ${refusal.environmentName}, or run this from the LabServant page in T3 Code.`;
+        : `Pass --confirm ${refusal.environmentName}, or run this from the LabServant panel in T3 Code.`;
     default:
       return undefined;
   }
@@ -497,7 +497,7 @@ const jobArgument = Argument.String("job").pipe(
 );
 const confirmFlag = Flag.String("confirm").pipe(
   Flag.withDescription(
-    "The environment's full name. The CLI can't discard data for now: run this from the LabServant page in T3 Code.",
+    "The environment's full name. The CLI can't discard data for now: run this from the LabServant panel in T3 Code.",
   ),
   Flag.optional,
 );
@@ -1026,7 +1026,7 @@ const runCommand = Command.make("run", {
   confirm: confirmFlag,
 }).pipe(
   Command.withDescription(
-    "Run php artisan in the environment. Data-discarding commands are refused here: use the LabServant page.",
+    "Run php artisan in the environment. Data-discarding commands are refused here: use the LabServant panel.",
   ),
   Command.withHandler((flags) =>
     withTools(
@@ -1053,7 +1053,7 @@ const composerCommand = Command.make("composer", {
   confirm: confirmFlag,
 }).pipe(
   Command.withDescription(
-    "Run a project composer script. Scripts that wipe a database are refused here: use the LabServant page.",
+    "Run a project composer script. Scripts that wipe a database are refused here: use the LabServant panel.",
   ),
   Command.withHandler((flags) =>
     withTools(
@@ -1142,7 +1142,7 @@ const envCommand = Command.make("env", {
   environment: targetArgument,
   action: Argument.Literals("action", [...MAINTENANCE, ...DESTRUCTIVE]).pipe(
     Argument.withDescription(
-      "migrate, clear-config, dump-autoload, resume, stable-database; reset-tests, switch-client and remove are refused here: use the LabServant page.",
+      "migrate, clear-config, dump-autoload, resume, stable-database; reset-tests, switch-client and remove are refused here: use the LabServant panel.",
     ),
   ),
   client: Flag.String("client").pipe(
@@ -1287,15 +1287,20 @@ const loginCommand = Command.make("login", {
   ),
 );
 
-const HOST_APP_NAMES = { finder: "Finder", tableplus: "TablePlus" } as const;
+const OPEN_DESTINATION_NAMES = {
+  finder: "Finder",
+  tableplus: "TablePlus",
+  site: "the preferred browser",
+  login: "the preferred browser",
+} as const;
 
 const openCommand = Command.make("open", {
   ...readFlags,
   environment: targetArgument,
-  app: Argument.Literals("app", ["finder", "tableplus"]),
+  app: Argument.Literals("app", LabServantOpenDestination.literals),
 }).pipe(
   Command.withDescription(
-    "Open the checkout in Finder or its database in TablePlus on the server's machine.",
+    "Open on the server's Mac. Use finder for the checkout or tableplus for its database. For an environment, use site for its linked site or login for a signed login page. Both open in the preferred browser.",
   ),
   Command.withHandler((flags) =>
     withTools(
@@ -1307,7 +1312,7 @@ const openCommand = Command.make("open", {
         });
         yield* flags.json
           ? printJson(result)
-          : Console.log(`Opened ${flags.environment} in ${HOST_APP_NAMES[flags.app]}.`);
+          : Console.log(`Opened ${flags.environment} in ${OPEN_DESTINATION_NAMES[flags.app]}.`);
       }),
     ),
   ),
@@ -1350,7 +1355,7 @@ const importCommand = Command.make("import", {
       }),
       Option.isSome(flags.from)
         ? Effect.void
-        : usage("Pass --from with LS Manager's state.json. The LabServant page finds it for you."),
+        : usage("Pass --from with LS Manager's state.json. The LabServant panel finds it for you."),
     ),
   ),
 );

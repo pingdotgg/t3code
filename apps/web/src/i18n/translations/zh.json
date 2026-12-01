@@ -13034,7 +13034,6 @@
     " 项"
   ],
   "c66c97965b594b6e": "LabServant",
-  "426650af907bdbaa": "此环境的状态、Git、日志和操作。",
   "0b37c94707e6766b": "环境名称",
   "dc431d2901eaf8d1": [
     "输入 ",
@@ -13164,11 +13163,8 @@
   ],
   "d8315a31e9b6b834": "环境",
   "08502969ea2db821": "任务",
-  "d8d41faa92787cb4": "LabServant 导航路径",
   "a70b6727e32e192a": "LabServant 偏好设置",
-  "3e4df8b3a489097f": "重新连接后会再次显示它的环境。选择另一台服务器即可查看其环境。",
   "6105b53fca3041f6": "LabServant 已关闭",
-  "e0fe1877268e9e25": "连接一个环境以管理其 LabServant 环境。",
   "d1b051e8846d294a": "无法加载 LabServant",
   "459a2bd259f9db5f": "LabServant 尚未设置",
   "6ab5ab4edfffb25e": "尚无任务",
@@ -13179,18 +13175,7 @@
   "4c0840adcfcf682b": "要列出的内容",
   "7505b9469a20bd72": "LabServant 任务",
   "7f7a6cf8c7231a27": "LabServant 环境",
-  "1594e99201ab43a1": "偏好设置",
   "1e8d151bd87f2ead": "LabServant 偏好设置",
-  "5a324e4bfb179ec3": [
-    "请在",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "设置 → Labs"
-    },
-    " 中为此服务器开启。"
-  ],
   "fdbe0f5230237ebf": "正在加载 LabServant…",
   "e26fee718cfead91": [
     "请在",
@@ -13202,22 +13187,11 @@
     },
     " 中检查其文件夹。"
   ],
-  "adbf34f4652a506d": [
-    "此服务器没有对应该链接的环境。",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "返回环境"
-    }
-  ],
   "e845f98076f85cda": "尚无任务。",
   "2bccd99c9f29f486": "尚无环境。",
   "cb10e1d91c1042f4": "正在加载 LabServant…",
   "c0ca89e5c70d7512": "LabServant 不可用",
-  "d0c136e707b6dc03": "不是 LabServant 环境",
   "949f7216ac9ce9bc": "LabServant 已关闭",
-  "8a334dbcb3fb8dbd": "此会话的项目文件夹既不是 LabServant 环境，也不是源检出。",
   "a0c7a601b388bccc": "请在设置 → Labs 中为此服务器开启。",
   "a98ba80299108b04": "默认客户",
   "f10fca1e4ae44928": "未选择其他客户时，新环境复制的客户数据库。",
@@ -13245,7 +13219,6 @@
     },
     " 中。"
   ],
-  "af351bcf62815ac7": "在此服务器上创建并运行隔离的 LabServant 环境：LabServant 页面、环境会话中的面板以及 t3 labservant 命令。关闭期间，LabServant 不读取也不运行任何内容。",
   "26c15bb770df9521": "新环境从中克隆的 LabServant 检出。它需要一个指向此机器上数据库的 .env。",
   "e823a5919595e0c5": "存放所有环境检出的文件夹，每个环境一个文件夹。",
   "b92101981d8de1c6": "环境文件夹",
@@ -13268,7 +13241,6 @@
   "fdab50af985ff3e7": "新建 LabServant 环境",
   "e5235512161647ae": "更新 LabServant 源",
   "365c2ce8fb7c42a4": "无法更新源",
-  "86b2b53386ef2df2": "显示 LabServant 面板",
   "0149ae82062bdd9c": "返回 master",
   "eb3902a7c1208f78": "无法返回 master",
   "c1b54296eeb85243": "运行迁移",
@@ -13473,5 +13445,36 @@
   "60211e7443f8fe02": "其他 LS Manager 状态文件",
   "1a63b8d63a4b0f86": "查找",
   "99d1c1dc5365a618": "该绝对路径下没有可读取的 LS Manager 状态文件。",
-  "7aed55f4f4626660": "LS Manager 的状态在其他位置？请输入其 state.json 的完整路径。"
+  "7aed55f4f4626660": "LS Manager 的状态在其他位置？请输入其 state.json 的完整路径。",
+  "95cf7b347a2e7479": "环境、任务、状态、Git 和日志。",
+  "8c8d4e21a2c506f5": "返回 LabServant",
+  "f984c61041964039": "新建环境",
+  "76a97eb3eaab4a1b": [
+    "请在",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "设置 → Labs"
+    },
+    " 中为服务器开启。"
+  ],
+  "40eab11da6ca0012": [
+    "它可能已被移除。",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "返回环境"
+    }
+  ],
+  "b554744d968e1d9f": "在此服务器上创建并运行隔离的 LabServant 环境：每个聊天旁的 LabServant 面板以及 t3 labservant 命令。关闭期间，LabServant 不读取也不运行任何内容。",
+  "ebb04e03c619ddf9": "网站和登录页面将在运行 LabServant 的 Mac 上使用此浏览器打开。",
+  "ace462e2a7493384": "在系统默认浏览器中打开网站",
+  "e940546954c31dae": "在 {browser} 中打开网站",
+  "afdc4449978e089c": "在 {browser} 中打开",
+  "c88cee71fce5b655": "登录",
+  "8f7c5e9a5c934b86": "打开 {name} 网站",
+  "969cc8c25d17409e": "在 {browser} 中打开 {name}",
+  "95b1f92759f0a430": "登录 {name}"
 }

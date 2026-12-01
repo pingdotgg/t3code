@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   DatabaseIcon,
   ExternalLinkIcon,
   GitBranchIcon,
   KeyRoundIcon,
-  PanelRightIcon,
   PlusIcon,
   RefreshCwIcon,
   ServerCogIcon,
@@ -16,13 +15,14 @@ import {
 
 import { openUrlInPreview } from "../../browser/openFileInPreview";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
-import { useProjects } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../CommandPalette.logic";
+import { LABSERVANT_BROWSER_NAMES } from "./labservantBrowser";
 import { labservantPaletteActions, type LabServantPaletteAction } from "./labservantPage.logic";
+import { openLabServant } from "./labservantPanelStore";
 import {
   labservantAct,
   useLabServantEnvironmentIds,
@@ -33,7 +33,7 @@ import { openLabServantUrl, reportLabServantFailure } from "./labservantUi";
 
 const NO_ENVIRONMENT = "" as EnvironmentId;
 
-/** LabServant's palette entries: the page, a new environment, and the active environment thread's actions. */
+/** LabServant's palette entries: the panel, a new environment, and the active environment thread's actions. */
 export function useLabServantPaletteItems(input: {
   readonly activeThread: {
     readonly environmentId: EnvironmentId;
@@ -42,7 +42,7 @@ export function useLabServantPaletteItems(input: {
   } | null;
 }): ReadonlyArray<CommandPaletteActionItem> {
   const gt = useGT();
-  const navigate = useNavigate();
+  const router = useRouter();
   const enabledIds = useLabServantEnvironmentIds();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const pageEnvironmentId =
@@ -55,6 +55,11 @@ export function useLabServantPaletteItems(input: {
   const thread = input.activeThread;
   const threadEnvironmentId =
     thread !== null && enabledIds.includes(thread.environmentId) ? thread.environmentId : null;
+  const serverConfigs = useServerConfigs();
+  const browser =
+    (threadEnvironmentId === null
+      ? undefined
+      : serverConfigs.get(threadEnvironmentId)?.settings.labservant.browser) ?? "default";
   const workspaceRoot =
     thread === null
       ? null
@@ -82,7 +87,6 @@ export function useLabServantPaletteItems(input: {
             target,
             snapshot: threadLive,
             canAct: canActThread,
-            canShowPanel: true,
           }
         : null,
   });
@@ -90,7 +94,6 @@ export function useLabServantPaletteItems(input: {
     threadLive?.enabled === true
       ? threadLive.environments.find((candidate) => candidate.id === target)
       : undefined;
-  // In a thread a site opens in its browser panel, as the panel's own Open site does.
   const openInThread = async (url: string) => {
     if (thread === null || !isPreviewAvailableFor(thread.environmentId)) {
       return openLabServantUrl(url);
@@ -118,9 +121,7 @@ export function useLabServantPaletteItems(input: {
       searchTerms: ["labservant", "environments", "ls manager", "herd", "jobs"],
       title: gt("Open LabServant"),
       icon: <ServerCogIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({ to: "/labservant" });
-      },
+      run: async () => openLabServant(router),
     }),
     new: () =>
       pageEnvironmentId === null
@@ -131,12 +132,7 @@ export function useLabServantPaletteItems(input: {
             searchTerms: ["labservant", "new environment", "create", "city", "clone"],
             title: gt("New LabServant environment"),
             icon: <PlusIcon className={ITEM_ICON_CLASS} />,
-            run: async () => {
-              await navigate({
-                to: "/labservant",
-                search: { env: pageEnvironmentId, create: true },
-              });
-            },
+            run: async () => openLabServant(router, { env: pageEnvironmentId, create: true }),
           },
     "update-source": () =>
       pageEnvironmentId === null
@@ -154,26 +150,12 @@ export function useLabServantPaletteItems(input: {
               });
               reportLabServantFailure(gt("Could not update the source"), result);
               if (result._tag === "Success" && result.value._tag === "job") {
-                await navigate({
-                  to: "/labservant",
-                  search: { env: pageEnvironmentId, view: "jobs", job: result.value.job.id },
+                openLabServant(router, {
+                  env: pageEnvironmentId,
+                  view: "jobs",
+                  job: result.value.job.id,
                 });
               }
-            },
-          },
-    "show-panel": () =>
-      thread === null
-        ? null
-        : {
-            kind: "action",
-            value: "action:labservant-panel",
-            searchTerms: ["labservant", "panel", "health", "git", "logs"],
-            title: gt("Show LabServant panel"),
-            icon: <PanelRightIcon className={ITEM_ICON_CLASS} />,
-            run: async () => {
-              useRightPanelStore
-                .getState()
-                .open(scopeThreadRef(thread.environmentId, thread.id), "labservant");
             },
           },
     "back-to-master": () =>
@@ -218,6 +200,25 @@ export function useLabServantPaletteItems(input: {
             title: gt("Open site"),
             icon: <ExternalLinkIcon className={ITEM_ICON_CLASS} />,
             run: () => openInThread(environment.siteUrl!),
+          },
+    "open-site-on-host": () =>
+      target === null
+        ? null
+        : {
+            kind: "action",
+            value: "action:labservant-open-site-on-host",
+            searchTerms: ["labservant", "open site", "external browser", "herd", "url"],
+            title:
+              browser === "default"
+                ? gt("Open site in system browser")
+                : gt("Open site in {browser}", { browser: LABSERVANT_BROWSER_NAMES[browser] }),
+            icon: <ExternalLinkIcon className={ITEM_ICON_CLASS} />,
+            run: () =>
+              runInThread(gt("Could not open the site"), {
+                _tag: "openInBrowser",
+                environmentId: target,
+                login: false,
+              }),
           },
     "login-link": () =>
       target === null || threadEnvironmentId === null

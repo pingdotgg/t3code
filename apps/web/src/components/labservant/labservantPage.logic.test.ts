@@ -12,7 +12,6 @@ import {
   labservantPaletteActions,
   labservantPaneTabs,
   normalizeLabServantCity,
-  readLabServantSearch,
   settleLabServantFollowUps,
   sortLabServantJobs,
 } from "./labservantPage.logic";
@@ -77,29 +76,6 @@ const client = (overrides: Partial<LabServantClient> = {}): LabServantClient => 
   bytes: 2e9,
   telemetryBytes: 1e9,
   ...overrides,
-});
-
-describe("readLabServantSearch", () => {
-  it("keeps known tabs and views and drops the rest", () => {
-    expect(
-      readLabServantSearch({
-        env: "laptop",
-        environment: "env-1",
-        tab: "git",
-        view: "jobs",
-        job: "j",
-      }),
-    ).toEqual({ env: "laptop", environment: "env-1", tab: "git", view: "jobs", job: "j" });
-    expect(
-      readLabServantSearch({ tab: "terminal", view: "everything", env: "", job: 3, create: "yes" }),
-    ).toEqual({});
-    expect(readLabServantSearch({ create: "true" })).toEqual({ create: true });
-  });
-
-  it("cuts long values before an emoji the limit would split", () => {
-    const search = readLabServantSearch({ environment: `${"a".repeat(199)}😀` });
-    expect(search.environment).toBe("a".repeat(199));
-  });
 });
 
 describe("create dialog validation", () => {
@@ -224,16 +200,28 @@ describe("labservantPaletteActions", () => {
   });
 
   it("offers an environment thread its actions", () => {
-    const thread = { target: "env-1", snapshot: snapshot(), canAct: true, canShowPanel: true };
+    const thread = { target: "env-1", snapshot: snapshot(), canAct: true };
     expect(labservantPaletteActions({ ...base, thread })).toEqual([
       "open",
       "new",
       "update-source",
-      "show-panel",
       "migrate",
       "open-site",
       "login-link",
     ]);
+  });
+
+  it("offers to open a ready site on the host when the Mac can run actions", () => {
+    const mac = snapshot();
+    const thread = {
+      target: "env-1",
+      snapshot: { ...mac, capabilities: { ...mac.capabilities, platform: "darwin", finder: true } },
+      canAct: true,
+    };
+    expect(labservantPaletteActions({ ...base, thread })).toContain("open-site-on-host");
+    const readOnly = labservantPaletteActions({ ...base, thread: { ...thread, canAct: false } });
+    expect(readOnly).toContain("open-site");
+    expect(readOnly).not.toContain("open-site-on-host");
   });
 
   it("offers Back to master off master or with a return pending, never during a job", () => {
@@ -244,7 +232,7 @@ describe("labservantPaletteActions", () => {
         }),
       ],
     });
-    const thread = { target: "env-1", snapshot: offMaster, canAct: true, canShowPanel: false };
+    const thread = { target: "env-1", snapshot: offMaster, canAct: true };
     expect(labservantPaletteActions({ ...base, thread })).toContain("back-to-master");
     const pending = snapshot({
       environments: [environment({ pendingReturn: { commit: "abc", rebuildTests: false } })],
@@ -267,7 +255,7 @@ describe("labservantPaletteActions", () => {
 
   it("keeps Open site but drops commands for an environment that isn't ready", () => {
     const failed = snapshot({ environments: [environment({ status: "failed" })] });
-    const thread = { target: "env-1", snapshot: failed, canAct: true, canShowPanel: false };
+    const thread = { target: "env-1", snapshot: failed, canAct: true };
     expect(labservantPaletteActions({ ...base, thread })).toEqual([
       "open",
       "new",
@@ -276,13 +264,8 @@ describe("labservantPaletteActions", () => {
     ]);
   });
 
-  it("offers the source checkout's thread only the panel", () => {
-    const thread = { target: "source", snapshot: snapshot(), canAct: true, canShowPanel: true };
-    expect(labservantPaletteActions({ ...base, thread })).toEqual([
-      "open",
-      "new",
-      "update-source",
-      "show-panel",
-    ]);
+  it("offers the source checkout's thread nothing of its own", () => {
+    const thread = { target: "source", snapshot: snapshot(), canAct: true };
+    expect(labservantPaletteActions({ ...base, thread })).toEqual(["open", "new", "update-source"]);
   });
 });

@@ -117,6 +117,10 @@ function destructiveTarget(
 
 const RECENT_JOBS = 50;
 
+/** Herd serves a linked checkout at its name under `.test`. */
+const siteUrlOf = (env: { readonly linked: boolean; readonly name: string }) =>
+  env.linked ? `https://${env.name}.test` : null;
+
 // Quarantine reasons come from the state file, which import may also write.
 const isRefusalReason = Schema.is(LabServantRefusalReason);
 
@@ -409,7 +413,7 @@ const make = Effect.gen(function* () {
       status: env.status === "removed" ? "removing" : env.status,
       createdAt: env.createdAt,
       linked: env.linked,
-      siteUrl: env.linked ? `https://${env.name}.test` : null,
+      siteUrl: siteUrlOf(env),
       database: env.database,
       testDatabase: env.testDatabase,
       otherOwnedDatabases: env.ownedDatabases.filter(
@@ -739,6 +743,26 @@ const make = Effect.gen(function* () {
           .pipe(Effect.map((url): LabServantActionResult => ({ _tag: "url", url })));
       case "openOnHost":
         return done(host.open(action.target, action.app));
+      case "openInBrowser":
+        return done(
+          (action.login
+            ? maintenance.loginLink(action.environmentId)
+            : core.environment(action.environmentId).pipe(
+                Effect.flatMap((env) => {
+                  const url = siteUrlOf(env);
+                  return url === null
+                    ? Effect.fail(
+                        new LabServantRefusal({
+                          reason: "unavailable-on-machine",
+                          environmentName: env.name,
+                          detail: `${env.name} has no site.`,
+                        }),
+                      )
+                    : Effect.succeed(url);
+                }),
+              )
+          ).pipe(Effect.flatMap(host.browse)),
+        );
       case "source.update":
         return job(sourceUpdates.update);
       case "health.refresh":

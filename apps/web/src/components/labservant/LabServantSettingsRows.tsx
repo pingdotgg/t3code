@@ -35,7 +35,7 @@ function LabServantRow() {
       {...searchableSetting("labservant-beta")}
       settingKeys={["labservant"]}
       description={gt(
-        "Create and run isolated LabServant environments on this server: a LabServant page, a panel in environment threads and the t3 labservant command. While off, LabServant reads nothing and runs nothing.",
+        "Create and run isolated LabServant environments on this server: a LabServant panel beside every chat and the t3 labservant command. While off, LabServant reads nothing and runs nothing.",
       )}
       control={
         <ScopedSwitch

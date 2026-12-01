@@ -13015,7 +13015,6 @@
     " más en Elementos vinculados"
   ],
   "c66c97965b594b6e": "LabServant",
-  "426650af907bdbaa": "Estado, Git, registros y acciones de este entorno.",
   "0b37c94707e6766b": "Nombre del entorno",
   "dc431d2901eaf8d1": [
     "Escribe ",
@@ -13145,11 +13144,8 @@
   ],
   "d8315a31e9b6b834": "Entornos",
   "08502969ea2db821": "Trabajos",
-  "d8d41faa92787cb4": "Ruta de navegación de LabServant",
   "a70b6727e32e192a": "Preferencias de LabServant",
-  "3e4df8b3a489097f": "Sus entornos vuelven a aparecer cuando se reconecta. Elige otro servidor para ver los suyos.",
   "6105b53fca3041f6": "LabServant está desactivado",
-  "e0fe1877268e9e25": "Conecta un entorno para gestionar sus entornos de LabServant.",
   "d1b051e8846d294a": "No se pudo cargar LabServant",
   "459a2bd259f9db5f": "LabServant no está configurado",
   "6ab5ab4edfffb25e": "Aún no hay trabajos",
@@ -13160,18 +13156,7 @@
   "4c0840adcfcf682b": "Qué mostrar",
   "7505b9469a20bd72": "Trabajos de LabServant",
   "7f7a6cf8c7231a27": "Entornos de LabServant",
-  "1594e99201ab43a1": "Preferencias",
   "1e8d151bd87f2ead": "Preferencias de LabServant",
-  "5a324e4bfb179ec3": [
-    "Actívalo para este servidor en",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Ajustes → Labs"
-    },
-    "."
-  ],
   "fdbe0f5230237ebf": "Cargando LabServant…",
   "e26fee718cfead91": [
     "Revisa sus carpetas en",
@@ -13183,22 +13168,11 @@
     },
     "."
   ],
-  "adbf34f4652a506d": [
-    "Este servidor no tiene ningún entorno con ese enlace.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Volver a los entornos"
-    }
-  ],
   "e845f98076f85cda": "Aún no hay trabajos.",
   "2bccd99c9f29f486": "Aún no hay entornos.",
   "cb10e1d91c1042f4": "Cargando LabServant…",
   "c0ca89e5c70d7512": "LabServant no disponible",
-  "d0c136e707b6dc03": "No es un entorno de LabServant",
   "949f7216ac9ce9bc": "LabServant está desactivado",
-  "8a334dbcb3fb8dbd": "La carpeta del proyecto de este hilo no es un entorno de LabServant ni el checkout de origen.",
   "a0c7a601b388bccc": "Actívalo para este servidor en Ajustes → Labs.",
   "a98ba80299108b04": "Cliente predeterminado",
   "f10fca1e4ae44928": "La base de datos del cliente que copia un entorno nuevo salvo que elijas otra.",
@@ -13226,7 +13200,6 @@
     },
     "."
   ],
-  "af351bcf62815ac7": "Crea y ejecuta entornos aislados de LabServant en este servidor: una página de LabServant, un panel en los hilos de los entornos y el comando t3 labservant. Mientras está desactivado, LabServant no lee ni ejecuta nada.",
   "26c15bb770df9521": "El checkout de LabServant del que se clonan los entornos nuevos. Necesita un .env que apunte a una base de datos de esta máquina.",
   "e823a5919595e0c5": "La carpeta que contiene todos los checkouts de entornos, una carpeta por entorno.",
   "b92101981d8de1c6": "Carpeta de entornos",
@@ -13249,7 +13222,6 @@
   "fdab50af985ff3e7": "Nuevo entorno de LabServant",
   "e5235512161647ae": "Actualizar el origen de LabServant",
   "365c2ce8fb7c42a4": "No se pudo actualizar el origen",
-  "86b2b53386ef2df2": "Mostrar el panel de LabServant",
   "0149ae82062bdd9c": "Volver a master",
   "eb3902a7c1208f78": "No se pudo volver a master",
   "c1b54296eeb85243": "Ejecutar migraciones",
@@ -13454,5 +13426,36 @@
   "60211e7443f8fe02": "Otro archivo de estado de LS Manager",
   "1a63b8d63a4b0f86": "Buscar",
   "99d1c1dc5365a618": "No hay ningún archivo de estado de LS Manager legible en esa ruta absoluta.",
-  "7aed55f4f4626660": "¿El estado de LS Manager está en otro sitio? Escribe la ruta completa de su state.json."
+  "7aed55f4f4626660": "¿El estado de LS Manager está en otro sitio? Escribe la ruta completa de su state.json.",
+  "95cf7b347a2e7479": "Entornos, trabajos, estado, Git y registros.",
+  "8c8d4e21a2c506f5": "Volver a LabServant",
+  "f984c61041964039": "Nuevo entorno",
+  "76a97eb3eaab4a1b": [
+    "Actívalo para un servidor en",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Ajustes → Labs"
+    },
+    "."
+  ],
+  "40eab11da6ca0012": [
+    "Puede que se haya eliminado.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Volver a los entornos"
+    }
+  ],
+  "b554744d968e1d9f": "Crea y ejecuta entornos aislados de LabServant en este servidor: un panel de LabServant junto a cada chat y el comando t3 labservant. Mientras está desactivado, LabServant no lee ni ejecuta nada.",
+  "ebb04e03c619ddf9": "Los sitios y las páginas de inicio de sesión se abren en este navegador en el Mac que ejecuta LabServant.",
+  "ace462e2a7493384": "Abrir sitio en el navegador predeterminado",
+  "e940546954c31dae": "Abrir sitio en {browser}",
+  "afdc4449978e089c": "Abrir en {browser}",
+  "c88cee71fce5b655": "Iniciar sesión",
+  "8f7c5e9a5c934b86": "Abrir el sitio de {name}",
+  "969cc8c25d17409e": "Abrir {name} en {browser}",
+  "95b1f92759f0a430": "Iniciar sesión en {name}"
 }

@@ -1,4 +1,4 @@
-/** @public The page and panel (T8, T9) render it. */
+/** @public The LabServant panel renders it. */
 export {
   LabServantEnvironmentSections,
   type LabServantEnvironmentSectionsProps,

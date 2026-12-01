@@ -262,7 +262,7 @@ const runCli = (args: ReadonlyArray<string>, replies: Record<string, Reply> = {}
     ),
   );
 
-const PAGE_GUIDANCE = "Run this from the LabServant page in T3 Code.";
+const PANEL_GUIDANCE = "Run this from the LabServant panel in T3 Code.";
 
 it.effect("status, show and list expose useful state, through a revoked labservant session", () =>
   Effect.gen(function* () {
@@ -281,7 +281,20 @@ it.effect("status, show and list expose useful state, through a revoked labserva
   }),
 );
 
-it.effect("destructive commands are refused with guidance to the page", () =>
+it.effect("opens the site or signed login page through the server", () =>
+  Effect.gen(function* () {
+    for (const app of ["site", "login"] as const) {
+      const result = yield* runCli(["open", "amsterdam", app], {
+        open_on_host: () => ({ _tag: "done" }),
+      });
+      assert.isUndefined(result.error);
+      assert.deepStrictEqual(result.calls, [["open_on_host", { environment: "amsterdam", app }]]);
+      assert.strictEqual(result.stdout, "Opened amsterdam in the preferred browser.");
+    }
+  }),
+);
+
+it.effect("destructive commands are refused with guidance to the panel", () =>
   Effect.gen(function* () {
     const refuse = () => refusal("approval-unavailable", environment.name);
     const removed = yield* runCli(
@@ -292,7 +305,7 @@ it.effect("destructive commands are refused with guidance to the page", () =>
     assert.deepStrictEqual(removed.calls, [
       ["environment_remove", { environment: "amsterdam", confirm: "labservant.amsterdam" }],
     ]);
-    assert.include(removed.stderr, PAGE_GUIDANCE);
+    assert.include(removed.stderr, PANEL_GUIDANCE);
     assert.strictEqual(removed.stdout, "");
 
     const json = yield* runCli(
@@ -301,10 +314,10 @@ it.effect("destructive commands are refused with guidance to the page", () =>
     );
     assert.deepStrictEqual(JSON.parse(json.stderr), {
       error:
-        "labservant.amsterdam: This action needs the user's approval. Ask the user to run it from the LabServant page.",
+        "labservant.amsterdam: This action needs the user's approval. Ask the user to run it from the LabServant panel.",
       reason: "approval-unavailable",
       environmentName: environment.name,
-      guidance: PAGE_GUIDANCE,
+      guidance: PANEL_GUIDANCE,
     });
 
     for (const [args, tool, input] of [
@@ -340,7 +353,7 @@ it.effect("destructive commands are refused with guidance to the page", () =>
       const result = yield* runCli(args, { [tool]: refuse });
       assert.isDefined(result.error, tool);
       assert.deepStrictEqual(result.calls, [[tool, input]]);
-      assert.include(result.stderr, PAGE_GUIDANCE, tool);
+      assert.include(result.stderr, PANEL_GUIDANCE, tool);
     }
 
     // A server that answers with the refusal's message alone is still understood.
@@ -350,12 +363,12 @@ it.effect("destructive commands are refused with guidance to the page", () =>
         content: [
           {
             type: "text",
-            text: "labservant.amsterdam: This action needs the user's approval. Ask the user to run it from the LabServant page.",
+            text: "labservant.amsterdam: This action needs the user's approval. Ask the user to run it from the LabServant panel.",
           },
         ],
       }),
     });
-    assert.include(messageOnly.stderr, PAGE_GUIDANCE);
+    assert.include(messageOnly.stderr, PANEL_GUIDANCE);
 
     const unconfirmed = yield* runCli(["env", "amsterdam", "remove"], {
       environment_remove: () => refusal("confirm-mismatch", environment.name),
@@ -365,7 +378,7 @@ it.effect("destructive commands are refused with guidance to the page", () =>
     ]);
     assert.include(
       unconfirmed.stderr,
-      "Pass --confirm labservant.amsterdam, or run this from the LabServant page in T3 Code.",
+      "Pass --confirm labservant.amsterdam, or run this from the LabServant panel in T3 Code.",
     );
   }),
 );

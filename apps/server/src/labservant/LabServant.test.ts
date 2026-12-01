@@ -6,6 +6,7 @@ import {
   type LabServantSnapshot,
   LabServantUpdate,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -212,6 +213,53 @@ const WEB: LabServant.LabServantCaller = { _tag: "web" };
 const encodeUpdate = Schema.encodeSync(LabServantUpdate);
 
 describe("LabServant", () => {
+  it.effect("opens a linked site or its signed login link and refuses a missing site", () => {
+    const signedUrl = "https://labservant.ghent.test/login/signed?signature=abc";
+    const fake = LabServantExec.makeFake({
+      run: {
+        "artisan labservant:login:signed": () => Effect.succeed(`Login link: ${signedUrl}\n`),
+        open: () => Effect.succeed(""),
+      },
+    });
+    return withLabServant(
+      ({ labservant, enable }) =>
+        Effect.gen(function* () {
+          yield* enable();
+          for (const login of [false, true]) {
+            expect(
+              yield* labservant.act(
+                { _tag: "openInBrowser", environmentId: "id-ghent", login },
+                WEB,
+              ),
+            ).toEqual({ _tag: "done" });
+          }
+          const refused = yield* Effect.flip(
+            labservant.act({ _tag: "openInBrowser", environmentId: "id-kyoto", login: false }, WEB),
+          );
+          expect(refused).toMatchObject({
+            _tag: "LabServantRefusal",
+            reason: "unavailable-on-machine",
+            detail: "labservant.kyoto has no site.",
+          });
+          expect(
+            fake.calls.filter((call) => call.argv[0] === "open").map((call) => call.argv),
+          ).toEqual([
+            ["open", "https://labservant.ghent.test"],
+            ["open", signedUrl],
+          ]);
+        }),
+      {
+        state: (checkouts) =>
+          Effect.gen(function* () {
+            const ghent = yield* ownedEnvironment(checkouts, "ghent");
+            const kyoto = yield* ownedEnvironment(checkouts, "kyoto", { linked: false });
+            return { version: 4, environments: [ghent, kyoto], jobs: [] };
+          }),
+        layer: () => ({ exec: fake.layer }),
+      },
+    ).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
+  });
+
   it.effect("follows the Labs switch: off, a folder problem, ready, off again", () =>
     withLabServant(({ checkouts, labservant, updates, settings, enable }) =>
       Effect.gen(function* () {

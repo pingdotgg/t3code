@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { createContext, use } from "react";
 
-/** What the thread's right panel lends the sections; the page has none. */
+/** What the chat beside the LabServant panel lends the sections. */
 export interface LabServantThreadContextValue {
   readonly threadRef: ScopedThreadRef;
   /** The panel is open; logs only poll while it is. */
