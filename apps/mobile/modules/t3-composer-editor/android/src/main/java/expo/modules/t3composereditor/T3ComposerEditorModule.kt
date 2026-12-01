@@ -17,6 +17,15 @@ internal object T3ComposerClipboard {
   private var copiedContext: Pair<String, String>? = null
 
   private val htmlOpenTagRegex = Regex("<html(?=[\\s>])", RegexOption.IGNORE_CASE)
+  private val htmlFragmentAttrRegex =
+    Regex(
+      """^(?:\s*<!DOCTYPE[^>]*>)?\s*<(?:html|div|pre)\b[^>]*""" +
+        """\bdata-t3-context-fragment=(?:"[^"]+"|'[^']+')""",
+      RegexOption.IGNORE_CASE
+    )
+
+  private fun hasContextFragmentAttribute(html: String): Boolean =
+    htmlFragmentAttrRegex.containsMatchIn(html)
 
   private fun filterFragment(text: String, fragment: String): Pair<String, String>? {
     val payload = try {
@@ -51,7 +60,7 @@ internal object T3ComposerClipboard {
         val escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         "<pre data-t3-context-fragment=\"$encoded\">$escaped</pre>"
       }
-      existingHtml.contains("data-t3-context-fragment=") -> existingHtml
+      hasContextFragmentAttribute(existingHtml) -> existingHtml
       else -> {
         val match = htmlOpenTagRegex.find(existingHtml)
         if (match != null) {
@@ -118,7 +127,7 @@ internal object T3ComposerClipboard {
       "text" to text,
       "html" to html,
       "fragment" to
-        if (!html.contains("data-t3-context-fragment=")) copied?.second.orEmpty() else ""
+        if (!hasContextFragmentAttribute(html)) copied?.second.orEmpty() else ""
     )
   }
 }

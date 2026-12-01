@@ -31,9 +31,16 @@ enum T3ComposerClipboard {
     return (encoded: encoded, attribute: attribute)
   }
 
+  private static func hasContextFragmentAttribute(_ html: String) -> Bool {
+    html.range(
+      of: #"^(?:\s*<!DOCTYPE[^>]*>)?\s*<(?:html|div|pre)\b[^>]*\bdata-t3-context-fragment=(?:"[^"]+"|'[^']+')"#,
+      options: [.regularExpression, .caseInsensitive]
+    ) != nil
+  }
+
   private static func htmlWithFragment(_ existingHtml: String?, text: String, attribute: String) -> Data {
     if let html = existingHtml, !html.isEmpty {
-      if html.contains("data-t3-context-fragment=") {
+      if hasContextFragmentAttribute(html) {
         return Data(html.utf8)
       }
       if let range = html.range(of: #"<html(?=[\s>])"#, options: [.regularExpression, .caseInsensitive]) {

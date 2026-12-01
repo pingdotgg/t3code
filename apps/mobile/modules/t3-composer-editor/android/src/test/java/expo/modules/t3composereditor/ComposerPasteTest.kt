@@ -330,6 +330,37 @@ class ComposerPasteTest {
   }
 
   @Test
+  fun attachContextClipboardAddsMetadataWhenBodyMentionsFragmentAttribute() {
+    val copied = "Check data-t3-context-fragment=foo and [index.ts](t3-context://v1/file/file_1)"
+    val fragment =
+      """{"version":1,"source":{"environmentId":"env-1"},""" +
+        """"records":[{"contextId":"file_1","kind":"file","label":"index.ts"}]}"""
+    clipboard.setPrimaryClip(
+      ClipData.newHtmlText(
+        "EnrichedMarkdown",
+        copied,
+        "<html><body><p>Check data-t3-context-fragment=foo and index.ts</p></body></html>"
+      )
+    )
+
+    T3ComposerClipboard.attach(context, copied, fragment, copied)
+
+    val item = clipboard.primaryClip?.getItemAt(0)
+    val html = item?.htmlText.orEmpty()
+    assertTrue(html.startsWith("<html data-t3-context-fragment=\""))
+    assertTrue(html.contains("Check data-t3-context-fragment=foo"))
+
+    clipboard.setPrimaryClip(
+      ClipData.newHtmlText(
+        "Bridge",
+        copied,
+        "<p>Check data-t3-context-fragment=foo and index.ts</p>"
+      )
+    )
+    assertTrue(T3ComposerClipboard.read(context)["fragment"].orEmpty().contains("file_1"))
+  }
+
+  @Test
   fun attachContextClipboardSkipsWhenClipboardAlreadyChanged() {
     val fragment =
       """{"version":1,"source":{"environmentId":"env-1"},""" +
