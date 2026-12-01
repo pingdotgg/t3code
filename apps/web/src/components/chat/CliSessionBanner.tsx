@@ -13,7 +13,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useProjectGroupUpdate } from "~/hooks/useProjectGroupUpdate";
 import { useThreadCliSession } from "~/pluginCards/live/liveAtoms";
 import { takeOverCliSession } from "~/rpc/cliSessions";
-import { useProject, useThreadShell } from "~/state/entities";
+import { useProject, useQuietThreadShell } from "~/state/entities";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cliSessionRefusal, cliSessionTakeOver } from "../cliSession.logic";
 import { Button } from "../ui/button";
@@ -48,7 +48,7 @@ export function useCliSessionComposer(
   const session = useThreadCliSession(threadRef.environmentId, threadRef.threadId);
   const takeOver = useAtomCommand(takeOverCliSession, { reportFailure: false });
   const [attempt, setAttempt] = useState<TakeOverAttempt | null>(null);
-  const thread = useThreadShell(threadRef);
+  const thread = useQuietThreadShell(threadRef);
   const project = useProject(
     thread === null ? null : scopeProjectRef(threadRef.environmentId, thread.projectId),
   );
@@ -78,9 +78,7 @@ export function useCliSessionComposer(
         { archived: true },
         gt("Failed to archive project"),
       );
-      // Success keeps the button busy until the project reads archived and the notice goes.
-      if (result._tag === "Success") return;
-      if (isAtomCommandInterrupted(result)) {
+      if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
         setArchiveAttempt(null);
         return;
       }
