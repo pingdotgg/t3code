@@ -6020,6 +6020,7 @@
   "fd93f4720ff70aaf": "Brak",
   "b6a29fff7c7c0808": "Brak",
   "54420465784bb1bd": "Wczytaj starsze komentarze",
+  "a315f1af55e1949b": "Nie udało się wczytać komentarzy.",
   "9d82ebf35bfb4043": "Nic się tutaj jeszcze nie stało.",
   "b5ddadeb0810688c": "Stan",
   "93c1fc19d9bf1db0": "Udział",
@@ -6522,7 +6523,6 @@
   "849af2fa824fea55": "Nie udało się rozpocząć nagrywania",
   "a271b4b0bc0bba8e": "Zapisano zrzut ekranu",
   "796eb1e3dbd2359e": "Nie udało się skopiować ścieżki zrzutu ekranu",
-  "ae32c462968b0f93": "Nie udało się skopiować zrzutu ekranu",
   "d96a16d699f1a6df": "Nie udało się przechwycić zrzutu ekranu",
   "b18dda39d9585f3e": "Nie udało się przechwycić wybranego elementu",
   "cd312dae87fc794f": "Adnotacja została zachowana bez zrzutu ekranu.",
@@ -9596,7 +9596,7 @@
   "0e6c155d1fa85649": "Zmniejsz interwał sprawdzania kondycji dostawcy",
   "aca42a9ff5f0242d": "Interwał sprawdzania kondycji dostawcy w sekundach",
   "6d23b21d23259063": "Zwiększ interwał sprawdzania kondycji dostawcy",
-  "8188ba79577edefb": "Konto Cursor",
+  "83913345842665dd": "Konto Grok Build",
   "bf587581b2a3d24d": "Używa CURSOR_API_KEY. Usuń go ze środowiska tego dostawcy, aby użyć logowania przez przeglądarkę.",
   "b0481e41f335f1d2": "Przywróć domyślne ustawienia dostawcy {provider}",
   "1a0c999db1e9896a": "Dodaj dostawcę",
@@ -12191,7 +12191,6 @@
   "5c3e33c17a1c7cf2": "Obudź",
   "f8fec76a8dea38d4": "Niewysłany szkic",
   "b0b811c800c8af57": "Odepnij wątek",
-  "461acc49f173eb0b": "Przypnij wątek",
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
   "6bf3499c98fc67f2": "Obudzony",
   "4851fe12e61ec84b": "Ukryj powiadomienie o obudzeniu",
@@ -13123,10 +13122,9 @@
   "c23c1f8ee3808edb": "Zezwól",
   "53d6f3510e1d2505": "Zaimportuj swoje projekty",
   "f38cfff76578bff1": "Znajdź moje projekty",
-  "845c5d64893a2cd1": "Odczytuje historię sesji oraz dane logowania, aby zapytać xAI o Twoje kredyty.",
   "693a46777fff9c2c": "Odczytuje bazę danych użycia oraz klucz Go, aby zapytać OpenCode o Twoje limity Go.",
   "53e3445f40979e50": "Odczytuje historię konwersacji.",
-  "a7990527035b13c7": "Pyta Cursor o użycie Twojego konta przy użyciu klucza API podanego w T3 Code.",
+  "c28218a21b0c1bc4": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w T3 Code.",
   "dd05e52097323d6a": "Odczytuje historię sesji.",
   "1c90379ba4454864": "Pokaż też moje statystyki użycia z tych agentów, co może odczytać ich dane logowania w celu sprawdzenia limitów",
   "16d657e5243b12c1": [
@@ -13289,5 +13287,7 @@
   "38785e57e9d383b9": "Dodaj projekt i przenieś",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "0ab16faca23d31b4": "Załącz do czatu",
+  "5fa1bf9356566f49": "Otwórz czat, z którego pochodzi ten zrzut ekranu lub nagranie, i spróbuj ponownie."
 }

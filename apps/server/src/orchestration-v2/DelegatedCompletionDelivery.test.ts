@@ -4018,6 +4018,62 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }),
     );
 
+    it.effect("tracks a run a sibling's send starts on a finished child as the parent's work", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make("thread:followup-sibling-parent");
+        const projectId = ProjectId.make("project:followup-sibling");
+        const parentRunId = RunId.make("run:followup-sibling-parent");
+        const rootNodeId = NodeId.make("node:followup-sibling-parent");
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make("node:followup-sibling-seed"),
+          deliveryState: "acknowledged",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: "followup-sibling-child",
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          now,
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        const tasksBefore = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents
+          .length;
+
+        const messageId = MessageId.make("message:followup-sibling-send");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("command:followup-sibling-send"),
+          threadId: child.childThreadId,
+          senderThreadId: ThreadId.make("thread:followup-sibling-other-child"),
+          messageId,
+          text: "Sleep for a while, then report.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+
+        const run = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+          (row) => row.userMessageId === messageId,
+        );
+        assert.isDefined(run?.delegatedTaskId);
+        const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        assert.equal(tasks.length, tasksBefore + 1);
+        assert.isNull(tasks.find((task) => task.id === run?.delegatedTaskId)?.result);
+      }),
+    );
+
     it.effect("settles a follow-up when its own work ends while another's still runs", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;

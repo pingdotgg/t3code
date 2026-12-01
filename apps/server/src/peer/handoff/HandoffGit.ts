@@ -372,9 +372,8 @@ const make = Effect.gen(function* () {
         });
         if (existing.exitCode === 0) {
           const current = existing.stdout.trim();
-          const checkedOut = (yield* out(input.repoRoot, ["worktree", "list", "--porcelain"]))
-            .split("\n")
-            .some((line) => line === `branch ${ref}`);
+          const worktrees = yield* git(input.repoRoot, ["worktree", "list", "--porcelain"]);
+          const checkedOut = worktrees.stdout.split("\n").some((line) => line === `branch ${ref}`);
           if (checkedOut && current !== input.tip) {
             return yield* new HandoffBranchCheckedOutError({ branch });
           }

@@ -502,8 +502,12 @@ export function useQueuedRunEdit(input: {
       );
       return;
     }
+    // `onSend` puts the reply's reference before the text; a reply with no text is not a message.
+    const promptWithoutReply = content.replyTo
+      ? removeInlineContextReference(content.prompt, content.replyTo.contextId).prompt
+      : content.prompt;
     if (
-      content.prompt.trim().length === 0 &&
+      promptWithoutReply.trim().length === 0 &&
       editing.existingAttachments.length === 0 &&
       newAttachments.length === 0
     ) {

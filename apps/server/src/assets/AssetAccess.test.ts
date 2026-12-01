@@ -104,8 +104,35 @@ const oversizedScreenshotItem = {
   },
 };
 
+const gitHubMedia = sourceControlDefinitions.mediaUrl(
+  "https://raw.githubusercontent.com/owner/repo/main/shot.png",
+)!.definition;
+
+/** Only GitHub's driver, as with TanStack Source's feature flag off (the default). */
+const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = () => 0) =>
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
+    {
+      driver: { kind: gitHubMedia.kind, definition: gitHubMedia },
+      instance: fakeSourceControlDriverInstance(gitHubMedia.kind, {
+        pullRequests: null,
+        fetchMedia: (request) =>
+          TestClock.adjust(upstreamMillis()).pipe(
+            Effect.andThen(
+              Effect.sync(() =>
+                HttpClientResponse.fromWeb(
+                  HttpClientRequest.get(request.url),
+                  respond(request.url),
+                ),
+              ),
+            ),
+          ),
+      }),
+    },
+  ]);
+
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
+  gitHubMediaDriver(() => new Response(null, { status: 404 })),
   Layer.mock(Orchestrator.OrchestratorV2)({
     getTurnItem: ({ itemId }) =>
       Effect.succeed(
@@ -2127,6 +2154,8 @@ describe("AssetAccess", () => {
       for (const url of [
         "https://example.com/shot.png",
         "https://example.com/shot.png?token=private-media-token",
+        // Claimed by TanStack Source, whose driver is off: clients then load it directly.
+        "https://source.tanstack.com/acme/app/assets/shot.png",
       ]) {
         const error = yield* issueAssetUrl({
           resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url },
@@ -2137,4 +2166,65 @@ describe("AssetAccess", () => {
       }
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("caches proxied media no longer than the upstream allows, and never a failure", () => {
+    const upstream = { current: new Response(null, { status: 404 }), millis: 0 };
+    const mediaResponse = (url: string) =>
+      sourceControlMediaResponse(
+        { url, cwd: "/repo", repository: "owner/repo", expiresAt: 3_600_000 },
+        {},
+      );
+    const branchFile = "https://raw.githubusercontent.com/owner/repo/main/shot.png";
+    const commitFile = `https://raw.githubusercontent.com/owner/repo/${"a".repeat(40)}/shot.png`;
+    const image = (cacheControl?: string, age?: string) =>
+      new Response("png", {
+        headers: {
+          "content-type": "image/png",
+          ...(cacheControl ? { "cache-control": cacheControl } : {}),
+          ...(age ? { age } : {}),
+        },
+      });
+    return Effect.gen(function* () {
+      upstream.current = new Response("Not found", { status: 404 });
+      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe("private, no-store");
+      upstream.current = image("private, max-age=60");
+      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe(
+        "private, max-age=60",
+      );
+      upstream.current = image();
+      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe("private, no-store");
+      // Bytes at a commit never change, so they keep the signed URL's lifetime.
+      upstream.current = image("max-age=300");
+      expect((yield* mediaResponse(commitFile)).headers["cache-control"]).toBe(
+        "private, max-age=3600",
+      );
+      upstream.current = image("no-store");
+      expect((yield* mediaResponse(commitFile)).headers["cache-control"]).toBe("private, no-store");
+      // Bytes that sat in a shared cache upstream are that much closer to stale.
+      upstream.current = image("max-age=60", "55");
+      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe(
+        "private, max-age=5",
+      );
+      // So are bytes from a slow upstream; one that outlives the signed URL is not cached at all.
+      upstream.millis = 20_000;
+      upstream.current = image("max-age=60");
+      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe(
+        "private, max-age=40",
+      );
+      upstream.millis = 3_600_000;
+      upstream.current = image("max-age=300");
+      expect((yield* mediaResponse(commitFile)).headers["cache-control"]).toBe("private, no-store");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerTest,
+          gitHubMediaDriver(
+            () => upstream.current,
+            () => upstream.millis,
+          ),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+        ),
+      ),
+    );
+  });
 });
