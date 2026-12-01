@@ -196,6 +196,7 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
+const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -216,6 +217,33 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     (isLowSurrogate(text.charCodeAt(start)) || ATTACHED.test(text.slice(start, start + 2)))
   )
     start++;
+  if (
+    start > 0 &&
+    start < text.length &&
+    (text.charCodeAt(start) >= 0x80 || text.charCodeAt(start - 1) >= 0x80)
+  ) {
+    // Segment from an ASCII pair, a sure grapheme boundary: flag pairing depends on every indicator before it.
+    let segmentStart = start;
+    while (
+      segmentStart > 0 &&
+      (text.charCodeAt(segmentStart) >= 0x80 || text.charCodeAt(segmentStart - 1) >= 0x80)
+    ) {
+      segmentStart--;
+    }
+    const segmentEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
+    const grapheme = snippetGraphemes
+      .segment(text.slice(segmentStart, segmentEnd))
+      .containing(start - segmentStart);
+    if (grapheme && grapheme.index < start - segmentStart) {
+      const graphemeStart = segmentStart + grapheme.index;
+      const afterGrapheme = graphemeStart + grapheme.segment.length;
+      if (afterGrapheme <= matchStart) {
+        start = afterGrapheme;
+      } else if (matchStart - graphemeStart <= SNIPPET_LEAD) {
+        start = graphemeStart;
+      }
+    }
+  }
   // Collapsing whitespace shortens the text, so read more of it.
   let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
   if (isLowSurrogate(text.charCodeAt(rawEnd))) rawEnd++;
