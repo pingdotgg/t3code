@@ -295,7 +295,9 @@ export function kinMoneyListRow(
     amount,
     owed,
     state: record.state,
-    closed: record.state === "done" || record.state === "dropped",
+    // An explained bank line or a paid expense is the usual state, not a finished one: only void dims.
+    closed:
+      record.state === "dropped" || (record.state === "done" && !bank && def.list !== "expenses"),
     accessibilityLabel: [record.title, amount, owed, line, late]
       .filter((one) => one !== null && one !== "")
       .join(". "),

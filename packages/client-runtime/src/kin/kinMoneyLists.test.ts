@@ -139,7 +139,15 @@ describe("kinMoneyListRow", () => {
     ]);
     // Explained by a category alone: the category, opening the line itself.
     const fee = record({ key: "BNK-6", state: "done", listCategory: "charges" as never });
-    expect(kinMoneyListRow(fee, bank, context)).toMatchObject({ line: "Charges", opens: "BNK-6" });
+    expect(kinMoneyListRow(fee, bank, context)).toMatchObject({
+      line: "Charges",
+      opens: "BNK-6",
+      closed: false,
+    });
+    expect(kinMoneyListRow({ ...fee, state: "dropped" }, bank, context)).toMatchObject({
+      line: "Ignored",
+      closed: true,
+    });
   });
 
   it("words an invoice by how late it is or when it falls due, the number last", () => {
