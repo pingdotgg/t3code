@@ -420,7 +420,6 @@ function SpreadsheetGrid(props: {
     };
     const reveal = () => {
       const cell = selection.focus;
-      revealController?.abort();
       const revealing = new AbortController();
       revealController = revealing;
       void engine
