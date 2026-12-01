@@ -10554,6 +10554,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const followupStatus = (run: OrchestrationV2Run) =>
+    run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running";
+
   const recordSubagentFollowup = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -10693,8 +10696,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             turnItemTypes: ["subagent"],
           })
           .pipe(mapDispatchError(command));
-        const status =
-          run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running";
+        const status = followupStatus(run);
         const occurredAt = message.createdAt;
         const scope = {
           threadId: parentThreadId,
@@ -10710,6 +10712,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...owningFollowup,
             status,
             result: null,
+            resultRunId: undefined,
             completionDelivery: { state: "pending", observedByRunId: null },
             completedAt: null,
             updatedAt: occurredAt,
@@ -10757,10 +10760,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       title: child.title,
       completionWake: "always",
       completionDelivery: { state: "pending", observedByRunId: null },
-      status: run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running",
+      status: followupStatus(run),
       progress: undefined,
       cancelledRunId: undefined,
       result: null,
+      resultRunId: undefined,
       startedAt: now,
       completedAt: null,
       updatedAt: now,
