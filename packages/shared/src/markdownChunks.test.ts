@@ -78,6 +78,12 @@ describe("splitMarkdown", () => {
     const htmlBlock = ["<div>", "x".repeat(4100), "\u00a0", "# literal", "</div>"].join("\n");
     expect(splitLargeMarkdown(htmlBlock)).toHaveLength(1);
 
+    const rawTag = ["<pre\u00a0>", "", "x".repeat(4100), "", "# heading"].join("\n");
+    expect(splitLargeMarkdown(rawTag).map((chunk) => chunk.text.split("\n")[0])).toEqual([
+      "<pre\u00a0>",
+      "# heading",
+    ]);
+
     const listFence = "- ~~~md\n\u00a0\n\n  [real]: /right\n\n[real]";
     expect(splitMarkdown(listFence, 1).definitions).toBe("[real]: /right");
   });
@@ -990,5 +996,50 @@ describe("chunked Markdown footnotes", () => {
     expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b"]);
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!.text;
     expect(section.startsWith("[^a] [^b]\n\n")).toBe(true);
+  });
+
+  it.each([
+    ["a list item", "- Item[^a]`"],
+    ["a quote", "> Quote[^a]`"],
+    ["a thematic break", "***\nText[^a]`"],
+  ])(
+    "scans %s that interrupts a paragraph apart from the surrounding code spans",
+    (_name, block) => {
+      const text = [
+        `Filler ${"x".repeat(4100)}`,
+        "",
+        "`open",
+        block,
+        "",
+        "Real[^b]",
+        "",
+        "[^a]: First note",
+        "[^b]: Second note",
+      ].join("\n");
+
+      const { chunks, footnotes } = splitMarkdown(text);
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b"]);
+    },
+  );
+
+  it.each([
+    ["a continued quote line", "> `open\n> Quote[^a]`"],
+    ["a list marker that cannot interrupt", "`open\n2. Item[^a]`"],
+  ])("keeps code spans paired across %s", (_name, block) => {
+    const text = [
+      `Filler ${"x".repeat(4100)}`,
+      "",
+      block,
+      "",
+      "Real[^b]",
+      "",
+      "[^a]: First note",
+      "[^b]: Second note",
+    ].join("\n");
+
+    const { chunks, footnotes } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
   });
 });
