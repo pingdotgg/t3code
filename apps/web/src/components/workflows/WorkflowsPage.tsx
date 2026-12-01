@@ -18,6 +18,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import {
+  closeWorkflowRunTab,
   selectThreadRightPanelState,
   useRightPanelStore,
   WORKFLOWS_PANEL_REF,
@@ -187,7 +188,7 @@ export function WorkflowsPage() {
   const toggleRunPanel = () => {
     if (!runPanelAvailable) return;
     if (runPanelOpen) {
-      useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
+      closeWorkflowRunTab();
       selectRun(null);
     } else selectRun(panelRun.runId);
   };
