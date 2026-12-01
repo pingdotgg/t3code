@@ -28,12 +28,7 @@ export type VoiceInputSnapshot = {
   readonly label: string | null;
   readonly elapsedSeconds: number;
   readonly focusedOwners: ReadonlySet<string>;
-  readonly microphone: VoiceRecordingMicrophone | null;
-};
-
-export type VoiceRecordingMicrophone = {
-  readonly kind: "current" | "preferred";
-  readonly name: string;
+  readonly preferredMicrophoneName: string | null;
 };
 
 export type VoiceRecordingSample = {
@@ -47,7 +42,7 @@ export type VoiceInputSessionDependencies = Omit<
 > & {
   /** Reads the live recorder, or null when it is not capturing. */
   readonly sampleRecording: () => VoiceRecordingSample | null;
-  readonly readRecordingMicrophone?: () => Promise<VoiceRecordingMicrophone | null>;
+  readonly getPreferredMicrophoneName?: () => string | null;
   /** Levels change every metering tick, so they bypass React state. */
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   /** Holds the screen awake while recording; returns the release. */
@@ -85,13 +80,12 @@ export class VoiceInputSession {
     label: null,
     elapsedSeconds: 0,
     focusedOwners: new Set(),
-    microphone: null,
+    preferredMicrophoneName: null,
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
-  private readingMicrophoneFor: VoiceInputState | null = null;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
     this.dependencies = dependencies;
@@ -168,7 +162,10 @@ export class VoiceInputSession {
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,
-      microphone: state.phase === "recording" ? this.snapshot.microphone : null,
+      preferredMicrophoneName:
+        state.phase === "recording"
+          ? (this.dependencies.getPreferredMicrophoneName?.() ?? null)
+          : null,
     });
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
@@ -178,14 +175,12 @@ export class VoiceInputSession {
   private startRecordingActivity(): void {
     this.releaseKeepAwake = this.dependencies.keepAwake();
     this.sampleRecording();
-    this.refreshRecordingMicrophone();
     this.meteringInterval = setInterval(() => this.sampleRecording(), VOICE_METERING_INTERVAL_MS);
   }
 
   private stopRecordingActivity(): void {
     if (this.meteringInterval !== null) clearInterval(this.meteringInterval);
     this.meteringInterval = null;
-    this.readingMicrophoneFor = null;
     this.releaseKeepAwake?.();
     this.releaseKeepAwake = null;
   }
@@ -206,27 +201,7 @@ export class VoiceInputSession {
     );
     if (elapsedSeconds !== this.snapshot.elapsedSeconds) {
       this.publish({ ...this.snapshot, elapsedSeconds });
-      this.refreshRecordingMicrophone();
     }
-  }
-
-  private refreshRecordingMicrophone(): void {
-    const { state } = this.snapshot;
-    const read = this.dependencies.readRecordingMicrophone;
-    if (!read || state.phase !== "recording" || this.readingMicrophoneFor === state) return;
-    this.readingMicrophoneFor = state;
-    void read()
-      .then((microphone) => {
-        if (this.readingMicrophoneFor !== state || this.snapshot.state !== state) return;
-        const previous = this.snapshot.microphone;
-        if (previous?.kind !== microphone?.kind || previous?.name !== microphone?.name) {
-          this.publish({ ...this.snapshot, microphone });
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (this.readingMicrophoneFor === state) this.readingMicrophoneFor = null;
-      });
   }
 
   private setAudioLevels(levels: ReadonlyArray<number>): void {

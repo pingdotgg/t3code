@@ -101,8 +101,10 @@ it("uses the loaded microphone order when recording starts before preferences hy
       expect.objectContaining({ allowsRecording: true, allowBluetoothRecording: false }),
     );
     expect(setInput).toHaveBeenCalledWith("iphone");
+    expect(session.getSnapshot().preferredMicrophoneName).toBe("Built-in");
   } finally {
     await session.controller.cancel();
     registry.dispose();
   }
+  expect(session.getSnapshot().preferredMicrophoneName).toBeNull();
 });

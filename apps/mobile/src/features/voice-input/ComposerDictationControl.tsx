@@ -21,7 +21,6 @@ import { cn } from "../../lib/cn";
 import { RecordingMicrophoneLink } from "./RecordingMicrophoneLink";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
-import type { VoiceRecordingMicrophone } from "./voiceInputSession";
 
 const DICTATION_TIMING = {
   duration: 220,
@@ -354,7 +353,7 @@ export function ComposerDictationError(props: {
 export function ComposerDictationStatus(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
   readonly elapsedSeconds: number;
-  readonly microphone: VoiceRecordingMicrophone | null;
+  readonly preferredMicrophoneName: string | null;
   readonly phase: VoiceInputPhase;
   readonly presentation: VoiceComposerPresentation;
 }) {
@@ -370,7 +369,10 @@ export function ComposerDictationStatus(props: {
   return (
     <View className="h-11 min-w-0 flex-1 flex-row items-center">
       {recording ? (
-        <RecordingMicrophoneLink microphone={props.microphone} className="h-11 max-w-[55%] pr-2" />
+        <RecordingMicrophoneLink
+          preferredMicrophoneName={props.preferredMicrophoneName}
+          className="h-11 max-w-[55%] pr-2"
+        />
       ) : null}
       <View
         accessible

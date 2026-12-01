@@ -127,7 +127,7 @@ function EdgeDictationPill(props: {
           }}
         >
           <RecordingMicrophoneLink
-            microphone={voice.microphone}
+            preferredMicrophoneName={voice.preferredMicrophoneName}
             className="h-9 px-3"
             onOpenSettings={() => setExpanded(false)}
           />

@@ -326,7 +326,7 @@ export function IssueCommentComposer(props: {
                     <ComposerDictationStatus
                       audioLevels={voiceInput.audioLevels}
                       elapsedSeconds={voiceInput.elapsedSeconds}
-                      microphone={voiceInput.microphone}
+                      preferredMicrophoneName={voiceInput.preferredMicrophoneName}
                       phase={voiceInput.state.phase}
                       presentation={voicePresentation}
                     />

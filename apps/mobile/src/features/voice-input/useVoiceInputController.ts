@@ -69,7 +69,7 @@ export function useVoiceInputController(input: {
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
-    microphone: state.phase === "recording" ? global.microphone : null,
+    preferredMicrophoneName: state.phase === "recording" ? global.preferredMicrophoneName : null,
     isBusy,
     freezesEditor: isBusy,
     blocksSubmission: isBusy,

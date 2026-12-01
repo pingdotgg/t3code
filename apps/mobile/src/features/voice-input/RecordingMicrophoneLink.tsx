@@ -6,20 +6,17 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { rootNavigationRef } from "../../lib/rootNavigation";
-import type { VoiceRecordingMicrophone } from "./voiceInputSession";
 
 export function RecordingMicrophoneLink(props: {
-  readonly microphone: VoiceRecordingMicrophone | null;
+  readonly preferredMicrophoneName: string | null;
   readonly className?: string;
   readonly onOpenSettings?: () => void;
 }) {
   const gt = useGT();
   const label =
-    props.microphone === null
+    props.preferredMicrophoneName === null
       ? gt("Microphone order")
-      : props.microphone.kind === "preferred"
-        ? gt("Preferred: {name}", { name: props.microphone.name })
-        : props.microphone.name;
+      : gt("Preferred: {name}", { name: props.preferredMicrophoneName });
 
   return (
     <Pressable
@@ -28,9 +25,9 @@ export function RecordingMicrophoneLink(props: {
       accessibilityRole="button"
       className={cn("min-w-0 flex-row items-center gap-1 active:opacity-70", props.className)}
       onPress={() => {
+        props.onOpenSettings?.();
         const root = rootNavigationRef.getRootState();
         if (root && root.routes[root.index]?.name !== "SettingsVoice") {
-          props.onOpenSettings?.();
           rootNavigationRef.dispatch({ ...StackActions.push("SettingsVoice"), target: root.key });
         }
       }}

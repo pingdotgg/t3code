@@ -160,21 +160,11 @@ export const voiceInputAtom = Atom.make((get) => {
       audioToken = null;
     },
     deleteRecording: (uri) => new File(uri).delete(),
-    readRecordingMicrophone: async () => {
-      const preferred =
-        preferredRecordingInput?.type === "MicrophoneBuiltIn"
-          ? m(msg("Built-in", { $context: "microphone connection type" }))
-          : preferredRecordingInput?.name.trim();
-      if (Platform.OS === "ios" && recorder.getStatus()?.isRecording) {
-        try {
-          const current = (await recorder.getCurrentInput())?.name.trim();
-          if (current) return { kind: "current", name: current };
-        } catch {
-          // The route can disappear while iOS switches inputs.
-        }
-      }
-      return preferred ? { kind: "preferred", name: preferred } : null;
-    },
+    // Expo's current-input lookup can select a fallback when the active route is missing.
+    getPreferredMicrophoneName: () =>
+      preferredRecordingInput?.type === "MicrophoneBuiltIn"
+        ? m(msg("Built-in", { $context: "microphone connection type" }))
+        : preferredRecordingInput?.name.trim() || null,
     sampleRecording: () => {
       const status = recorder.getStatus();
       return status?.isRecording
