@@ -107,7 +107,15 @@ const NOTHING = "Nothing was asked.";
 const refuse = (message: string) =>
   new KinChatError({ reason: "not_allowed", message: `${message} ${NOTHING}` });
 /** What every ask path says after an outside read (`KinAsks.open`): it carries none of it. */
-const outsideAsk = new KinChatError({ reason: "invalid_state", message: OUTSIDE_ASK });
+export const outsideAsk = new KinChatError({ reason: "invalid_state", message: OUTSIDE_ASK });
+/**
+ * A redraft in a turn that read outside text (`redoOf`): nothing goes up, and no card waiting on
+ * her is answered from her words. A doc edit keeps its edit with `OUTSIDE_REDRAFT_NOTE`; a create
+ * or an ask is refused as any ask is (`outsideAsk`).
+ */
+class KinOutsideRedraft extends Schema.TaggedError<KinOutsideRedraft>()("KinOutsideRedraft", {}) {}
+export const OUTSIDE_REDRAFT_NOTE =
+  "Saved, but this turn read outside text, so nothing went up for approval and no card was answered: leave the card for them to tap.";
 const hash = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 /** Draft kinds a teammate files as her own card, which she sends up herself. */
 const CARD_KINDS: ReadonlyArray<StoredDraft["kind"]> = ["mail", "post"];
@@ -149,7 +157,12 @@ export const askPerson = Effect.fn("KinQuestions.askPerson")(function* (
 ) {
   // Refused before a redraft's card is looked for, let alone closed.
   if ((yield* outsideStamp(lead)) !== undefined) return yield* outsideAsk;
-  const of = input.draft === undefined ? undefined : yield* sentBack(lead, input.to, input.draft);
+  const of =
+    input.draft === undefined
+      ? undefined
+      : yield* sentBack(lead, input.to, input.draft).pipe(
+          Effect.catchTags({ KinOutsideRedraft: () => Effect.fail(outsideAsk) }),
+        );
   if (of !== undefined)
     return yield* redo(lead, of, input.detail ?? "", deps).pipe(
       Effect.map((asked) => ({ ...asked, note: `This is ${redoRaised(of, asked.state)}` })),
@@ -392,7 +405,7 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
   const onCard = found.length > 0 ? [] : yield* matching(yield* draftsOnHerCard(turn, chatId));
   // After an outside read a redraft goes nowhere: refused before her words count as Changes first.
   if ((found.length === 1 || onCard.length === 1) && (yield* outsideStamp(turn)) !== undefined)
-    return yield* outsideAsk;
+    return yield* new KinOutsideRedraft();
   if (found.length > 0) return found.length === 1 ? found[0] : undefined;
   const chat = yield* Effect.serviceOption(KinChatService);
   const queue = yield* Effect.serviceOption(KinEventQueue);
@@ -416,7 +429,9 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
     .pipe(
       Effect.catchTags({
         KinChatError: (error) =>
-          error.message === OUTSIDE_WORDS_REFUSAL ? Effect.fail(error) : Effect.void,
+          error.message === OUTSIDE_WORDS_REFUSAL
+            ? Effect.fail(new KinOutsideRedraft())
+            : Effect.void,
       }),
     );
   const now = yield* matching(yield* waitingRedrafts(turn, chatId));

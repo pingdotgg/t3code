@@ -30,13 +30,14 @@ import { KinIdentity } from "../chat/KinIdentity.ts";
 import { mayActAsOwner } from "../people/KinAccess.ts";
 import {
   type Redraft,
+  OUTSIDE_REDRAFT_NOTE,
+  outsideAsk,
   redo,
   redoOf,
   redoRaised,
   redoRefused,
   redraftWaits,
 } from "../questions/askPerson.ts";
-import { OUTSIDE_WORDS_REFUSAL } from "../questions/answerFromWords.ts";
 import { effectiveAudience, turnChat, turnPeople } from "../lead/Audience.ts";
 import { directKey } from "../lead/LeadAccess.ts";
 import { docHeadStart } from "../pulse/draftWake.ts";
@@ -750,7 +751,7 @@ const runCreate = Effect.fnUntraced(function* (lead: Lead, input: typeof CreateI
           lead,
           { kind: input.draft.kind, partyId: partyId ?? null },
           input.draft.kind === "post" ? input.draft.on : undefined,
-        );
+        ).pipe(Effect.catchTags({ KinOutsideRedraft: () => Effect.fail(outsideAsk) }));
   const back =
     redrafting === undefined
       ? undefined
@@ -956,10 +957,8 @@ const putBackOrShow = Effect.fnUntraced(function* (
       ? yield* redraftOf(lead, { docKey: written.row.key }, undefined, written.row).pipe(
           // In a turn that read outside text the edit stands; the card waits for her tap.
           Effect.catchTags({
-            KinChatError: (error) =>
-              error.message === OUTSIDE_WORDS_REFUSAL
-                ? Effect.succeed({ _tag: "outside" as const, note: error.message })
-                : Effect.fail(error),
+            KinOutsideRedraft: () =>
+              Effect.succeed({ _tag: "outside" as const, note: OUTSIDE_REDRAFT_NOTE }),
           }),
         )
       : undefined;

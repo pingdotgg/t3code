@@ -4655,6 +4655,42 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
       assert.notStrictEqual(again!.questionId, mailUp!.questionId);
       assert.deepInclude((yield* draftOf()).sent, { name: "Rhea Rao" });
       const shownBefore = yield* shownUp(zoyaChat);
+      // In a turn that read outside text her edit of the mail is saved, by doc_edit or doc_rewrite,
+      // and its card still waits for her tap: nothing is taken as her Changes first.
+      const reading = yield* turnOn("rhea", chatOf("chief"), "Change the launch line.");
+      yield* markOutside({ orgId, wakeupId: reading.wakeupId }, "connection:mail");
+      const asIdentity = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(Effect.provideService(KinIdentity, identity));
+      const stampedEdit = yield* asIdentity(
+        LeadDocs.edit(scopeOf("chief"), {
+          key: mail.key,
+          sourceEventId: reading.eventId,
+          summary: "Opens",
+          operations: [{ op: "replace_phrase", find: "We launch", replace: "We open" }],
+        }),
+      ).pipe(Effect.result);
+      assert.strictEqual(stampedEdit._tag, "Success", JSON.stringify(stampedEdit));
+      if (stampedEdit._tag === "Success") {
+        assert.isTrue(stampedEdit.success.changed);
+        assert.include(stampedEdit.success.note ?? "", "leave the card for them to tap");
+      }
+      const stampedRewrite = yield* asIdentity(
+        LeadDocs.rewrite(scopeOf("chief"), {
+          key: mail.key,
+          sourceEventId: reading.eventId,
+          baseVersion: stampedEdit._tag === "Success" ? stampedEdit.success.version : 1,
+          body: "We launch on 2 December.",
+          summary: "Back to launch",
+        }),
+      ).pipe(Effect.result);
+      assert.strictEqual(stampedRewrite._tag, "Success", JSON.stringify(stampedRewrite));
+      if (stampedRewrite._tag === "Success")
+        assert.include(stampedRewrite.success.note ?? "", "leave the card for them to tap");
+      assert.deepInclude(yield* questionRow(sql, again!.questionId), {
+        state: "open",
+        answer: null,
+      });
+      assert.lengthOf(yield* team.answeredWakes, 0);
       // This round Rhea answers in words, and the agent closes it as Changes first: the same as
       // her tap. No turn in Zoya's chat, Kin's line there, her card sendable, and Rhea's card
       // doesn't ask her to say again what she just said.
