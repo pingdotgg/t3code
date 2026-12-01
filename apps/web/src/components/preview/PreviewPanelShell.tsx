@@ -28,7 +28,8 @@ interface PreviewPanelShellProps {
   maximized?: boolean;
   inlineSize?: PreviewPanelInlineSize;
   open?: boolean;
-  restoreFocusOnUnmount?: boolean;
+  /** A predicate can restrict which origins take precedence over the panel toggle. */
+  restoreFocusOnUnmount?: true | ((origin: HTMLElement) => boolean);
   /** Use a distinct key per surface to keep remembered widths independent. */
   widthStorageKey?: string;
   defaultWidth?: number;
@@ -84,7 +85,7 @@ function PreviewPanelShellFrame(
   const panelArea = workspaceAreaProps("panel", 4, props.workspaceLabel ?? gt("Workspace panel"));
   const isInline = props.mode === "inline";
   const collapsible = isInline && props.open !== undefined;
-  const restoreFocusOnUnmount = collapsible || props.restoreFocusOnUnmount === true;
+  const restoreFocusOnUnmount = props.restoreFocusOnUnmount ?? collapsible;
   const open = props.open ?? true;
   const maximized = props.maximized ?? false;
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -145,7 +146,10 @@ function PreviewPanelShellFrame(
       queueMicrotask(() => {
         const active = host.ownerDocument.activeElement;
         if (active === host.ownerDocument.body || (toggle !== null && active === toggle)) {
-          returnFocus(host, origin);
+          const canRestoreOrigin =
+            origin !== null &&
+            (typeof restoreFocusOnUnmount !== "function" || restoreFocusOnUnmount(origin));
+          returnFocus(host, canRestoreOrigin ? origin : null);
         }
       });
     };

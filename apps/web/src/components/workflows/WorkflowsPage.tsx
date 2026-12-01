@@ -49,6 +49,11 @@ import {
 
 const COPY_PATH = "copy-path";
 
+// Closing the run removes both panes. Only a separate companion close can return to its opener.
+const runPanelStillOpen = () =>
+  selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, WORKFLOWS_PANEL_REF)
+    .isOpen;
+
 // The editor brings the code view's highlighter with it, which the run list has no use for.
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
 
@@ -405,6 +410,7 @@ export function WorkflowsPage() {
         {environmentId === null || !paneOpen ? null : (
           <PreviewPanelShell
             mode={wide ? "inline" : "embedded"}
+            restoreFocusOnUnmount={runPanelStillOpen}
             widthStorageKey="t3code:workflow-pane-width"
             defaultWidth={
               typeof window === "undefined" ? 640 : Math.min(672, Math.floor(window.innerWidth / 2))

@@ -54,6 +54,8 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
 
+const isWorkflowRunRow = (origin: HTMLElement) => origin.hasAttribute("data-workflow-run-row");
+
 export function getWorkflowsShortcutContext() {
   return {
     terminalFocus: isTerminalFocused(),
@@ -543,7 +545,7 @@ function WorkflowRunPanel({
   return (
     <RightPanelTabs
       mode={mode}
-      restoreFocusOnUnmount
+      restoreFocusOnUnmount={isWorkflowRunRow}
       keybindings={keybindings}
       getShortcutContext={getWorkflowsShortcutContext}
       widthStorageKey="t3code:workflow-run-panel-width"
@@ -613,6 +615,7 @@ function WorkflowRunListItem({
     <li className={cn("rounded-lg", current ? "bg-accent" : undefined)}>
       <button
         type="button"
+        data-workflow-run-row
         aria-current={current ? "true" : undefined}
         className={cn(
           "flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none focus-visible:ring-inset",
