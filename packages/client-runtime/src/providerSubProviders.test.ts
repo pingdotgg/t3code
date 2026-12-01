@@ -44,7 +44,7 @@ it("groups one model's spellings and serving variants under its plainest name", 
     route("jcode-route:uncensored", "glm-5.2-uncensored (venice, openai-compatible:venice)"),
   ];
   expect(groupJcodeModelRoutes(models, (model) => model)).toEqual([
-    [models[2], models[3], models[4], models[0], models[1]],
+    [models[2], models[3], models[4], models[1], models[0]],
     [models[5]],
     [models[6]],
   ]);
@@ -55,4 +55,34 @@ it("groups one model's spellings and serving variants under its plainest name", 
   const tee = getJcodeModelRoute(models[0]!)!;
   expect(jcodeRouteDetail(tee, "glm-5.2")).toBe("zai-org/GLM-5.2-TEE · openai-compatible:chutes");
   expect(jcodeRouteDetail(tee, tee.name)).toBe("openai-compatible:chutes");
+});
+
+it("groups dated, prefixed and tagged spellings of a model but keeps fine-tunes apart", () => {
+  const same = [
+    ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "sana/claude-haiku-4-5-20251001"],
+    ["claude-opus-4-6", "opus-4.6", "anthropic/claude-opus-4.6"],
+    ["gpt-5-mini", "sana/gpt-5-mini-2025-08-07"],
+    ["gpt-5.6-sol", "gpt-5.6-sol[web]"],
+    ["gpt-oss-120b", "gpt-oss:120b"],
+    ["gemma-4-31b", "gemma4:31b", "google-gemma-4-31b-instruct", "google/gemma-4-31B-it"],
+    ["nemotron-3-nano:30b", "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B"],
+    ["minimax-m2.5", "MiniMax-M2.5-highspeed", "minimax-m2.5-free"],
+    ["qwen3.5-397b", "Qwen/Qwen3.5-397B-A17B-TEE", "qwen3.5:397b"],
+  ];
+  for (const names of same) {
+    expect(new Set(names.map(jcodeModelFamily))).toHaveLength(1);
+  }
+  const apart = [
+    ["gemma-4-31b-it", "coder3101/gemma-4-31B-it-heretic-TEE"],
+    ["qwen3-235b-a22b-instruct-2507", "qwen3-235b-a22b-thinking-2507"],
+    ["claude-opus-4-5-20251101", "claude-opus-4-6"],
+    ["glm-5", "glm-5-turbo"],
+  ];
+  for (const [a, b] of apart) {
+    expect(jcodeModelFamily(a!)).not.toBe(jcodeModelFamily(b!));
+  }
+  const route = (slug: string, name: string) => ({ instanceId: "jcode", slug, name });
+  const dated = route("jcode-route:dated", "claude-haiku-4-5-20251001 (Claude Code, claude-code)");
+  const alias = route("jcode-route:alias", "claude-haiku-4-5 (antseed, openai-compatible:antseed)");
+  expect(groupJcodeModelRoutes([dated, alias], (model) => model)).toEqual([[alias, dated]]);
 });

@@ -1,16 +1,29 @@
 import type { ServerProviderSubProvider } from "@t3tools/contracts";
 
-// Serving variants of one model, such as Chutes' "-TEE" or a "-fast" tier.
-const JCODE_VARIANT_SUFFIX = /(?:[-_ ](?:tee|fast|ultrafast|slow|flex))+$/i;
+// Serving tiers of one model, such as Chutes' "-TEE", a "-fast" tier or a "-free" one.
+const JCODE_VARIANT_SUFFIX =
+  /(?:[-_ ](?:tee|fast|ultrafast|slow|flex|highspeed|ultraspeed|free))+$/i;
+// A dated snapshot of the undated model, as in "claude-haiku-4-5-20251001" or "gpt-5-2025-08-07".
+const JCODE_SNAPSHOT_DATE = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/;
 
 /** One key for a model however providers spell it: "zai-org/GLM-5.2-TEE", "glm5.2" and "glm-5.2-fast" are all "glm5.2". */
 export function jcodeModelFamily(name: string) {
-  return name
-    .toLowerCase()
-    .replace(/^.*\//, "")
-    .replace(JCODE_VARIANT_SUFFIX, "")
-    .replace(/(?<=[a-z])-(?=\d)/g, "")
-    .replace(/(?<=\d)-(?=\d(?!\d))/g, ".");
+  return (
+    name
+      .toLowerCase()
+      .replace(/^.*\//, "")
+      .replace(/\[[^\]]*\]$/, "")
+      .replace(/:/g, "-")
+      // Brand and vendor prefixes some providers keep and others drop, as in "opus-4.6".
+      .replace(/^(?:anthropic|claude|google|nvidia|openai)-/, "")
+      .replace(JCODE_VARIANT_SUFFIX, "")
+      .replace(JCODE_SNAPSHOT_DATE, "")
+      .replace(JCODE_VARIANT_SUFFIX, "")
+      // Instruction-tuned ("-it") and MoE active-parameter ("-a3b") tags name the same served model.
+      .replace(/-(?:instruct|it|a\d+(?:\.\d+)?b)(?=-|$)/g, "")
+      .replace(/(?<=[a-z])-(?=\d)/g, "")
+      .replace(/(?<=\d)-(?=\d(?!\d))/g, ".")
+  );
 }
 
 export function getJcodeModelRoute(model: { readonly slug: string; readonly name: string }) {
@@ -60,14 +73,17 @@ export function groupJcodeModelRoutes<Model>(
   }
   // The first route names the group, so put the plainest, most common spelling there.
   const nameOf = (model: Model) => getJcodeModelRoute(modelOf(model))?.name ?? "";
-  const isPlain = (name: string) => !name.includes("/") && !JCODE_VARIANT_SUFFIX.test(name);
+  const isPlain = (name: string) =>
+    !/[/:[]/.test(name) && !JCODE_VARIANT_SUFFIX.test(name) && !JCODE_SNAPSHOT_DATE.test(name);
   for (const group of routes.values()) {
     const counts = new Map<string, number>();
     for (const model of group) counts.set(nameOf(model), (counts.get(nameOf(model)) ?? 0) + 1);
     group.sort((a, b) => {
       const [nameA, nameB] = [nameOf(a), nameOf(b)];
       return (
-        Number(isPlain(nameB)) - Number(isPlain(nameA)) || counts.get(nameB)! - counts.get(nameA)!
+        Number(isPlain(nameB)) - Number(isPlain(nameA)) ||
+        counts.get(nameB)! - counts.get(nameA)! ||
+        nameA.length - nameB.length
       );
     });
   }
