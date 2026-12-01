@@ -35,9 +35,34 @@ Enabled by default (**Settings → General → Working section**, per device). U
 
 While enabled, Active is sorted by most recent return (manual reordering is paused until you turn it off).
 
+### Group projects
+
+By default the sidebar keeps every project separate, so a repository open in several checkouts or on several environments appears once for each. To merge them, choose a grouping from the sidebar header's **Project grouping** menu (web/desktop), or switch **Settings → General → Sidebar → Project grouping** on or off:
+
+- **Keep separate** (default): one entry per checkout.
+- **Group by repository**: checkouts of the same repository share one entry, across environments.
+- **Group by repository path**: like repository grouping, but different folders inside one repository stay apart.
+
+The header menu and the Settings switch change the same setting. The switch turns grouping on in the mode you last used, or **Group by repository** if you have not chosen one.
+
 ### Group threads by project (beta)
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
+Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. This is separate from **Project grouping**, which decides what counts as one project. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
+
+### See what is waiting for you
+
+A thread that needs you shows a status word on its row:
+
+- **Approval**: the agent wants permission to run something.
+- **Input**: the agent asked you a question.
+- **Decision**: a [dispatch run](./dispatch-runs.md) is waiting for your call.
+- **Request**: a [guest](./guest-links.md) sent a message that waits for you.
+- **Failed**: the last run failed and you have not opened the thread since.
+- **Limited**: the provider's usage limit stopped the thread (see [usage limits](#usage-limits-subagents-and-thread-details)).
+
+When a subagent needs approval or input, its parent thread shows **Approval** or **Input**, so you can find it without opening the subagent.
+
+The sidebar header shows **N waiting** when anything needs you. It counts Approval, Input, Request, Decision and unseen Failed threads, and selecting it filters every section to those threads in place; select it again to clear the filter. **Limited** appears on its row but is never counted or included in the filter, because it clears by itself when the limit resets. Opening a failed thread clears its **Failed** count.
 
 ### Open the Board
 
@@ -55,7 +80,7 @@ On web and desktop, select **Board** in the sidebar to see open dispatch initiat
 
 ### Settlement rules and hooks
 
-- **Automatic settlement**: By default, environments settle threads after 7 days of inactivity or when their linked PR merges/closes (even while your apps are closed). Active work, pending questions/approvals, and waited-on background work block auto-settlement. Configure rules in **Settings → Threads** (per environment or **All environments**), including **Keep threads with a PR**.
+- **Automatic settlement**: By default, environments settle threads after 7 days of inactivity or when their linked PR merges/closes (even while your apps are closed). Active work, pending questions/approvals, and waited-on background work block auto-settlement. In **Settings → Threads → Auto-settle** (per environment or **All environments**), turn **Auto-settle inactive threads** on or off and set the days of inactivity (1–90) in one place; **Auto-settle merged threads** controls settling on merge, and **Keep threads with a PR** exempts threads that have a pull request from inactivity settling.
 - **Per-thread override**: Open a thread's menu → **Auto-settle behavior → Never** to exempt a single thread.
 - **Drag-to-settle** (web/desktop): Press and drag down/up from a thread's **Settle**, **Un-settle**, or **Wake** button to act on a contiguous range (`Esc` cancels).
 - **Offline settle/snooze**: Queues locally (**Pending** / **Waiting to sync**) and syncs on reconnect; remote changes take precedence if the thread changed in the meantime.

@@ -14,6 +14,8 @@ If the CLI is installed under another name or path, enter it under **Settings �
 issues → Slack → CLI command**. It takes one executable name or path, with no arguments. The same
 section shows the connection state, and **Check again** tests it again after you fix something.
 
+Slack is available only on the environment where it is set up: the one whose server machine has the CLI and its login. The Slack page names that environment beside its title. If several connected environments have Slack, this app's own environment is preferred.
+
 When Slack is not connected, the Slack page and panel say what is missing: the CLI is not installed,
 you are signed out, or the account you signed in with has no Slack access. **Connect Slack** opens Source
 control & issues settings, where the Slack section is. If Slack can't be reached, choose **Try again**.
@@ -33,6 +35,8 @@ The page has four tabs:
 
 Select a row to read the conversation beside the list. **Open in Slack** opens it in Slack, and the
 **Slack options** menu has **Open Slack** and **Slack settings**.
+
+Only the tab you have open loads; the others load when you switch to them. If a list or conversation has not loaded after about 30 seconds, it shows "Slack is busy. Try again in a moment." with **Try again**, which asks Slack again.
 
 Search with the box above the tabs. It runs when you press Enter, and it takes Slack's own modifiers:
 `in:#deploys` limits it to a channel and `from:@maria` to a person. Escape clears the search.

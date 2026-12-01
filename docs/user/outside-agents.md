@@ -43,8 +43,12 @@ Tools that act as a running RuCode thread (`delegate_task`, `create_threads`, `r
 ## Claude Code terminal sessions
 
 Claude Code sessions you run in a terminal show up as threads in their project.
-While a session is open in a terminal, its row shows a terminal icon and the
-composer says where it is open; Send waits until it exits, so the two never
+Only a session that runs inside an existing project (its root, one of its
+worktrees, or a subdirectory) becomes a thread; syncing never creates a project,
+and a session outside every project appears once you add a project that covers
+its folder.
+While a session is open in a terminal, its row carries an **In terminal** tag
+beside its status, and the composer says where it is open; Send waits until it exits, so the two never
 write to the same conversation at once. Exit it there, or press **Take over**
 when it is idle in tmux, to continue here.
 

@@ -86,7 +86,7 @@ Open a delegated task or thread link on a linked machine to follow it live (read
 
 ### Continue a thread on another machine
 
-A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
+A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files, plus the plan and brainstorm documents the agent keeps in the checkout's `.claude` folder. Running processes, such as terminals, dev servers and a provider session in progress, stay behind. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 
@@ -95,6 +95,18 @@ If you choose a machine this app is connected to and it still needs a link, you 
 The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Thread moves require a repository without Git submodules.
 
 If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Repositories with Git LFS files stay on the source machine.
+
+A move is also refused while another thread or a dispatch run is working in the same checkout (a live run using the same worktree), while background subagents are still working, and for an archived thread. Let the work finish or stop it, then move the thread again.
+
+#### Return a thread
+
+To bring a thread back to where it came from, move it back from the other machine the same way. The original thread opens again where it was left, with what was said since the move added to it, so only one copy is writable at a time. If the original checkout changed or its branch was rewritten in the meantime, the thread arrives in a new worktree instead, and RuCode shows why.
+
+#### Personal and work servers on one machine
+
+You can run two RuCode servers on the same computer, for example one for a personal account and one for a work account, and move threads between them. Link them by typing the other server's loopback address: in the link dialog choose **Another address…**, enter an address such as `http://127.0.0.1:<port>`, and paste a pairing code from that server. A machine picked from the list is never reached through a loopback address, because anything on this computer could answer as it.
+
+A thread moved between the two arrives fenced when the link is below full access: its agent can change only what the other account started there and cannot use this server's links. Choose **Make it a normal thread** in the thread's notice to adopt it, and until you do the thread cannot be moved on.
 
 Over a link with less than full access, the thread arrives limited the way that link's delegated work is: it runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open the thread there and choose **Make it a normal thread**.
 
