@@ -10,6 +10,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import {
+  closeWorkflowRunTab,
   selectThreadRightPanelState,
   useRightPanelStore,
   WORKFLOWS_PANEL_REF,
@@ -180,7 +181,12 @@ export function WorkflowsPage() {
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
-    toggleRunPanel();
+    if (command === "rightPanel.close") {
+      closeWorkflowRunTab();
+      selectRun(null);
+    } else {
+      toggleRunPanel();
+    }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the document right panel shortcut
   useEffect(() => {
