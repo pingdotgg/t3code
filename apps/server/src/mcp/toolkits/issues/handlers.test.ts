@@ -18,6 +18,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
@@ -153,7 +154,7 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
-  issueLayer?: Layer.Layer<IssueService.IssueService>,
+  issueLayer?: Layer.Layer<IssueService.IssueService, PlatformError.PlatformError>,
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
