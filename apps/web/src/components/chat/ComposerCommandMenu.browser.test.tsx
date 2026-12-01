@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -70,5 +71,28 @@ it("closes the highlighted row's description tooltip when a modal dialog opens o
     </>,
   );
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
+});
+
+it("closes the highlighted row's description tooltip when focus leaves the composer and reopens on return", async () => {
+  await using screen = await render(
+    <>
+      <div>Outside</div>
+      <input aria-label="Composer" aria-controls="suggestions" />
+      <button type="button">Stash</button>
+      <Menu activeItemId="command:0" />
+    </>,
+  );
+  const composer = screen.getByRole("textbox", { name: "Composer" });
+  await userEvent.click(composer);
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+
+  await userEvent.click(screen.getByRole("button", { name: "Stash" }));
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
+
+  await userEvent.click(composer);
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+
+  await userEvent.click(screen.getByText("Outside"));
   await vi.waitFor(() => expect(tooltipText()).toBeNull());
 });
