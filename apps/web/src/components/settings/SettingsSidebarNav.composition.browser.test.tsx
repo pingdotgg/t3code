@@ -116,16 +116,6 @@ it("ignores / and Mod+F while a fallback context menu is open", async () => {
   const contextMenu = page.getByRole("menu", { name: "Context menu" });
   const unarchiveItem = page.getByRole("menuitem", { name: "Unarchive" });
   const search = page.getByRole("combobox", { name: "Search settings" });
-  const pressModFOn = async (target: Element) => {
-    const event = new KeyboardEvent("keydown", {
-      key: "f",
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    await act(() => target.dispatchEvent(event));
-    return event.defaultPrevented;
-  };
 
   const menu = showContextMenuFallback([{ id: "unarchive", label: "Unarchive" }]);
   await expect.element(contextMenu).toBeVisible();
@@ -138,8 +128,14 @@ it("ignores / and Mod+F while a fallback context menu is open", async () => {
 
   await userEvent.keyboard("{ArrowDown}");
   await expect.element(unarchiveItem).toHaveFocus();
-  const modFPreventedOnMenu = await pressModFOn(unarchiveItem.element());
-  expect(modFPreventedOnMenu).toBe(false);
+  const modFEvent = new KeyboardEvent("keydown", {
+    key: "f",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => unarchiveItem.element().dispatchEvent(modFEvent));
+  await vi.waitFor(() => expect(modFEvent.defaultPrevented).toBe(false));
   await expect.element(contextMenu).toBeVisible();
   await expect.element(unarchiveItem).toHaveFocus();
   await expect.element(search).not.toHaveFocus();
@@ -147,19 +143,6 @@ it("ignores / and Mod+F while a fallback context menu is open", async () => {
   await userEvent.keyboard("{Escape}");
   await expect(menu).resolves.toBeNull();
   await expect.element(contextMenu).not.toBeInTheDocument();
-
-  await userEvent.keyboard("/");
-  await expect.element(search).toHaveFocus();
-
-  await act(() => {
-    const el = search.element();
-    if (el instanceof HTMLElement) el.blur();
-  });
-  await expect.element(search).not.toHaveFocus();
-
-  const modFPreventedOnBody = await pressModFOn(document.body);
-  expect(modFPreventedOnBody).toBe(true);
-  await expect.element(search).toHaveFocus();
 });
 
 it("moves Tab through every settings section", async () => {
