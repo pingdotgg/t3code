@@ -16,6 +16,7 @@ import * as HookInbox from "../hooks/HookInbox.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as MobileTelemetry from "../mobileTelemetry/MobileTelemetry.ts";
 import * as Ports from "./ports.ts";
+import * as AccountEmails from "../accounts/AccountEmails.ts";
 import type { RelayHost } from "./RelayHost.ts";
 
 /**
@@ -206,6 +207,10 @@ export const makeNodeHost = Effect.fn("relay.node.host")(function* (options: Nod
       Layer.succeed(ManagedEndpointProvider.ManagedEndpointDnsClient, inertDnsClient),
     ),
     hookInbox: inertHookInbox,
+    // Self-hosted relays have no mail sender, so the deletion notice is skipped.
+    accountEmails: Layer.succeed(AccountEmails.AccountEmails, {
+      sendDeletionNotice: Effect.fn("AccountEmails.sendDeletionNotice")(() => Effect.void),
+    }),
     rateLimits: {
       hook: hookLimit,
       hookEndpoint: hookEndpointLimit,

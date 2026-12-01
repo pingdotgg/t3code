@@ -214,7 +214,7 @@ export const composeRelay = Effect.fn("relay.composition.compose")(function* <R>
         EnvironmentPublishSignatures.layer,
         ManagedEndpointReaper.layer,
         HeldHooks.layer,
-        AccountDeletion.layer,
+        AccountDeletion.layer.pipe(Layer.provide(host.accountEmails)),
       ),
     ),
     Layer.provideMerge(

@@ -4,6 +4,7 @@ import type * as HttpClient from "effect/http/HttpClient";
 import type * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 
+import type * as AccountEmails from "../accounts/AccountEmails.ts";
 import type * as CloudflareApiPause from "../environments/CloudflareApiPause.ts";
 import type * as RelayDb from "../db.ts";
 import type * as HookInbox from "../hooks/HookInbox.ts";
@@ -43,6 +44,8 @@ export interface RelayHost<R = never> {
     CloudflareApiPause.CloudflareApiPause | HttpClient.HttpClient | SecureRandom.SecureRandom
   >;
   readonly hookInbox: Layer.Layer<HookInbox.HookInbox>;
+  /** Sends the account-deletion notice; hosts without a mail sender provide a no-op. */
+  readonly accountEmails: Layer.Layer<AccountEmails.AccountEmails>;
   /** Each limiter may fail; the composition decides to fail open. */
   readonly rateLimits: {
     readonly hook: (key: string) => Effect.Effect<boolean, Ports.RateLimitUnavailableError>;

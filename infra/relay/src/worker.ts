@@ -10,7 +10,11 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import { composeRelay } from "./composition.ts";
-import { RELAY_WORKER_OBSERVABILITY } from "./deploymentConfig.ts";
+import {
+  MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
+  RELAY_WORKER_OBSERVABILITY,
+} from "./deploymentConfig.ts";
+import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as RelayDb from "./db.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
@@ -56,7 +60,7 @@ export const layer = Api.make(
     Effect.orDie,
   ),
   Effect.gen(function* () {
-    const { relayPublicOrigin, stage } = yield* RelayDeploymentConfig;
+    const { relayPublicOrigin, stage, relayApiZoneName } = yield* RelayDeploymentConfig;
     const apnsDeliveryQueue = yield* RelayApnsDeliveryQueue;
     const apnsDeliveryDeadLetterQueue = yield* RelayApnsDeliveryDeadLetterQueue;
     const fcmDeliveryQueue = yield* RelayFcmDeliveryQueue;
@@ -82,6 +86,21 @@ export const layer = Api.make(
       client: { prepare: false },
     });
     const managedEndpointBaseDomain = yield* yield* managedEndpointZone.name;
+
+    // Every stage sends from the production subdomain; only production owns it.
+    const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);
+    if (stage === MANAGED_ENDPOINT_ZONE_OWNER_STAGE) {
+      yield* Cloudflare.Email.SendingSubdomain("AccountEmailDomain", {
+        zoneId: relayApiZone.zoneId,
+        name: accountEmailSender.domain,
+        previewEnabled: false,
+      });
+    }
+    const accountEmail = yield* Cloudflare.Email.Send(
+      yield* Cloudflare.Email.SendEmail("ACCOUNT_EMAIL", {
+        allowedSenderAddresses: [accountEmailSender.address],
+      }),
+    );
 
     const tunnel = yield* ManagedTunnelBinding.ManagedTunnel();
     // Keep Worker custom-domain reconciliation ordered after API zone provisioning.
@@ -173,6 +192,10 @@ export const layer = Api.make(
         clear: Effect.fn("HookInbox.clear")(function ({ endpointKey }) {
           return hookInboxes.getByName(endpointKey).clear().pipe(inboxCall("clear", endpointKey));
         }),
+      }),
+      accountEmails: AccountEmails.layer({
+        from: accountEmailSender.address,
+        send: (message) => inRuntime(accountEmail.send(message)),
       }),
       rateLimits: {
         hook: limitKey(hookRateLimit),
@@ -273,6 +296,7 @@ export const layer = Api.make(
         Layer.provideMerge(Cloudflare.DNS.ReadWriteDnsHttp),
         Layer.provideMerge(Cloudflare.Workers.RateLimitBinding),
         Layer.provideMerge(Cloudflare.R2.ReadBucketBinding),
+        Layer.provideMerge(Cloudflare.Email.SendBinding),
         Layer.provideMerge(HookInboxObject.layer),
         // Disable the duplicate runtime span; ours applies route/header/token redaction and rejects sender traceparent.
         Layer.provideMerge(
