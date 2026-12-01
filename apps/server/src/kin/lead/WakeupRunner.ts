@@ -188,6 +188,7 @@ import {
 import { KinSessionContext, type SessionSnapshot } from "./turn/sessionContext.ts";
 import { claude } from "./turn/providers/claude.ts";
 import { KinCacheSessions, recordTurn as recordCachePartTurn } from "../host/cacheSessions.ts";
+import { recordUse, type CachePart } from "../host/cacheParts.ts";
 import { verifyRoster } from "../host/sessionRoster.ts";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import {
@@ -986,6 +987,29 @@ const make = Effect.gen(function* () {
             ? yield* ownerThreadOf(row.orgId, row.agentId, own.chatId)
             : undefined;
         if (parent !== undefined) yield* sessionContext.forget(parent).pipe(provideSql);
+      }
+      // A request that went out on a copy thread opened with its chat's opening, as the same wake
+      // run on the parent would today: it counts on the parent's part, so keep-warm times from it.
+      if (
+        threadId.startsWith(OWNER_FORK_THREAD_PREFIX) &&
+        lastRequestAt !== null &&
+        last?.startedAt != null
+      ) {
+        const [parent] = yield* sql<CachePart>`SELECT p.fingerprint, p.org_id AS "orgId",
+            w.agent_id AS "agentId", p.seat, p.model
+          FROM kin_wakeups w JOIN kin_cache_parts p ON p.fingerprint = w.cache_part
+          JOIN kin_agent_threads t ON t.org_id = w.org_id AND t.thread_id = w.thread_id
+          JOIN kin_agent_threads ft ON ft.org_id = w.org_id AND ft.thread_id = ${threadId}
+          WHERE w.org_id = ${row.orgId} AND w.agent_id = ${row.agentId} AND w.kind = 'turn'
+            AND t.chat_id = ft.chat_id
+            AND substr(w.thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) = ${OWNER_CHAT_THREAD_PREFIX}
+          ORDER BY w.started_at DESC, w.wakeup_id DESC LIMIT 1`;
+        if (parent !== undefined)
+          yield* recordUse(parent, {
+            wakeupId: row.wakeupId,
+            startedAt: DateTime.toEpochMillis(last.startedAt),
+            lastRequestAt,
+          }).pipe(provideSql);
       }
       const { now, wallNow } = yield* carryClocks;
       const lastRequestKinAt = lastRequestAt === null ? null : now - (wallNow - lastRequestAt);

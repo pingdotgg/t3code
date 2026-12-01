@@ -5717,6 +5717,55 @@ describe("WakeupRunner", () => {
     );
   });
 
+  it.effect.each([
+    ["sent its request", false],
+    ["failed before sending", true],
+  ] as const)(
+    "a copy that %s moves its parent's keep-warm clock as today's wake would, or not at all",
+    ([, fails]) => {
+      const fixture = outsideFixture();
+      let reject = false;
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        const at = clean!.lastRequestAt!;
+        yield* sql`UPDATE kin_wakeups SET context_tokens = 1000, cache_part = 'parent-part'
+          WHERE wakeup_id = ${clean!.wakeupId}`;
+        yield* sql`INSERT INTO kin_cache_parts VALUES ('parent-part', ${orgId}, 'owner', ${agentId},
+          ${selection.model}, ${at}, ${at})`;
+        yield* TestClock.adjust("10 minutes");
+        reject = fails;
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
+        yield* Fiber.await(yield* run());
+        reject = false;
+        const copy = (yield* carryRows).at(-1)!;
+        assert.include(copy, { sent: "fork" });
+        // Today the same wake runs on the parent and is recorded on its part; a copy sends the
+        // same opening, so one that sent does too. One that never sent moves nothing.
+        assert.deepStrictEqual(
+          yield* sql`SELECT cache_part FROM kin_wakeups WHERE wakeup_id = ${copy.wakeupId}`,
+          [{ cache_part: fails ? null : "parent-part" }],
+        );
+        const moved = fails ? at : copy.lastRequestAt;
+        assert.deepStrictEqual(
+          yield* sql`SELECT last_turn_at, last_request_at FROM kin_cache_parts`,
+          [{ last_turn_at: moved, last_request_at: moved }],
+        );
+      }).pipe(
+        Effect.provide(
+          carryHarness({
+            prepare: fixture.prepare,
+            prepareContent: (input) =>
+              reject ? Effect.die("fixture failed before dispatch") : Effect.succeed(input),
+          }),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
   it.effect("with the host's own defaults, an outside wake takes today's road", () => {
     const fixture = outsideFixture();
     return Effect.gen(function* () {
@@ -6432,7 +6481,16 @@ describe("WakeupRunner", () => {
           const retried = (yield* carryRows).at(-1)!;
           assert.notStrictEqual(retried.threadId, fork);
           assert.strictEqual(retried.status, "completed");
-          assert.deepStrictEqual(yield* untouched, parent);
+          const [wakeAfter, seenAfter, partAfter] = yield* untouched;
+          assert.deepStrictEqual([wakeAfter, seenAfter], [parent[0], parent[1]]);
+          // The retried copy sent its request, so keep-warm times the parent's part from it.
+          assert.deepStrictEqual(partAfter, [
+            {
+              ...parent[2][0],
+              last_request_at: retried.lastRequestAt,
+              last_turn_at: retried.lastRequestAt,
+            },
+          ]);
         }).pipe(
           Effect.provide(
             carryHarness({
