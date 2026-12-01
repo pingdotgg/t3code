@@ -991,4 +991,49 @@ describe("chunked Markdown footnotes", () => {
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!.text;
     expect(section.startsWith("[^a] [^b]\n\n")).toBe(true);
   });
+
+  it.each([
+    ["a list item", "- Item[^a]`"],
+    ["a quote", "> Quote[^a]`"],
+    ["a thematic break", "***\nText[^a]`"],
+  ])(
+    "scans %s that interrupts a paragraph apart from the surrounding code spans",
+    (_name, block) => {
+      const text = [
+        `Filler ${"x".repeat(4100)}`,
+        "",
+        "`open",
+        block,
+        "",
+        "Real[^b]",
+        "",
+        "[^a]: First note",
+        "[^b]: Second note",
+      ].join("\n");
+
+      const { chunks, footnotes } = splitMarkdown(text);
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b"]);
+    },
+  );
+
+  it.each([
+    ["a continued quote line", "> `open\n> Quote[^a]`"],
+    ["a list marker that cannot interrupt", "`open\n2. Item[^a]`"],
+  ])("keeps code spans paired across %s", (_name, block) => {
+    const text = [
+      `Filler ${"x".repeat(4100)}`,
+      "",
+      block,
+      "",
+      "Real[^b]",
+      "",
+      "[^a]: First note",
+      "[^b]: Second note",
+    ].join("\n");
+
+    const { chunks, footnotes } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
+  });
 });
