@@ -2,7 +2,7 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";

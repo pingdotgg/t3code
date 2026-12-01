@@ -1,4 +1,4 @@
-import { View } from "react-nitro-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";

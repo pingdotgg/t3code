@@ -1,6 +1,6 @@
 import { MenuButton, type NavigationFilter } from "app-t3uikit";
 import { useCallback, useLayoutEffect, useRef } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 const OVERLAY_LAYOUT = { position: "absolute" as const, top: 0, left: 0, right: 0, bottom: 0 };
 
@@ -10,7 +10,7 @@ interface NativeProps extends SharedViewProps {
   opensOnLongPress?: boolean;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     MenuButton: { view: MenuButton; props: NativeProps };
   }

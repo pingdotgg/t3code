@@ -3,7 +3,7 @@ import {
   codexFeedbackNotice,
 } from "@t3tools/client-runtime/state/threads";
 import { msg } from "gt-i18n";
-import { Text, View } from "react-nitro-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";

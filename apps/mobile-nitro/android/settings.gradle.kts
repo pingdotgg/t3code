@@ -24,5 +24,5 @@ val runtimeDirectory = file(runtimePath)
 project(":runtime").projectDir = runtimeDirectory
 val configDirectory = nitro.getProperty("configDirectory")
 gradle.beforeProject {
-  extensions.extraProperties.set("reactNitroConfigDirectory", configDirectory)
+  extensions.extraProperties.set("nitroUIConfigDirectory", configDirectory)
 }

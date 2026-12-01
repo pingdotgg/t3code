@@ -3,7 +3,7 @@ internal import ClerkKitUI
 internal import Foundation
 internal import NitroModules
 internal import Observation
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import SwiftUI
 internal import UIKit
 
@@ -69,7 +69,7 @@ final class HybridT3Clerk: HybridT3ClerkSpec {
     onSignedOut: any Callback<(), Void>, onDismiss: any Callback<(), Void>
   ) throws {
     guard let page = connectPage as? HybridViewController else {
-      throw RuntimeError("presentAccount needs a react-nitro-renderer ViewController")
+      throw RuntimeError("presentAccount needs a nitro-ui-renderer ViewController")
     }
     DispatchQueue.main.async {
       MainActor.assumeIsolated {

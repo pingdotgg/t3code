@@ -8,8 +8,8 @@ import {
 import type { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";

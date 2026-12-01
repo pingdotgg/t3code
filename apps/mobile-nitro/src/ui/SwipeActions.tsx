@@ -1,6 +1,6 @@
 import { type SwipeAction, SwipeActionsView } from "app-t3uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { flattenMenu, type MenuEntry } from "./ContextMenu.tsx";
 import { type Theme, useTheme } from "./theme.ts";
@@ -14,7 +14,7 @@ interface NativeProps extends SharedViewProps {
   resetKey?: string;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     SwipeActionsView: { view: SwipeActionsView; props: NativeProps };
   }

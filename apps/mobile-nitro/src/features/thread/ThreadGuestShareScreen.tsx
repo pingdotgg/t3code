@@ -9,8 +9,8 @@ import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
-import { useRoute } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";

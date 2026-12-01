@@ -4,9 +4,9 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { useNavigation, useRoute } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
-import { Text, TextInput, View } from "react-nitro-renderer";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";

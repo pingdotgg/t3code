@@ -18,7 +18,7 @@ import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { msg } from "gt-i18n";
-import { Text, View } from "react-nitro-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";

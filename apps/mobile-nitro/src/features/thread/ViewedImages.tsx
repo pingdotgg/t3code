@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { Image, Text, View } from "react-nitro-renderer";
-import { ImageLoader } from "react-nitro-renderer/hybrids";
+import { Image, Text, View } from "nitro-ui-renderer";
+import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useAssetUrlState } from "../../state/assets.ts";

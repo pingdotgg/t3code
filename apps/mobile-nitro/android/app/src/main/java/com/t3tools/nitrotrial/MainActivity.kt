@@ -1,5 +1,5 @@
 package com.t3tools.nitrotrial
 
-import com.margelo.reactnitro.runtime.NitroActivity
+import com.margelo.nitroui.runtime.NitroActivity
 
 class MainActivity : NitroActivity()

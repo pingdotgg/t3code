@@ -8,7 +8,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { Text, View } from "react-nitro-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { projectEnvironment } from "../../state/projects.ts";

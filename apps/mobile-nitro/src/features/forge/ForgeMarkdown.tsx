@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { memo, useMemo } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";

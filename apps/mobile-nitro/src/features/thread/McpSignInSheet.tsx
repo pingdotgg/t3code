@@ -17,7 +17,7 @@ import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { Atom } from "effect/reactivity";
 import { useRef, useState } from "react";
-import { renderRoot, Text, ViewController } from "react-nitro-renderer";
+import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";

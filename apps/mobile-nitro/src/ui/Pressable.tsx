@@ -1,11 +1,11 @@
-import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import {
   GestureRecognizerState,
   LongPressGestureRecognizer,
   TapGestureRecognizer,
   View,
   type ViewProps,
-} from "react-nitro-renderer";
+} from "nitro-ui-renderer";
 
 // Long enough that a scroll moves past `allowableMovement` first, so flicks never count as a press.
 const PRESS_START_SECONDS = 0.05;
@@ -33,7 +33,7 @@ export function Pressable(
   });
   const observesStart = onPressStart !== undefined;
   const observesLongPress = onLongPress !== undefined;
-  const gestureRecognizers = useCallback(() => {
+  const gestureRecognizers = useMemo(() => {
     const tap = new TapGestureRecognizer();
     tap.onTap = () => handlers.current.onPress();
     if (observesLongPress) {

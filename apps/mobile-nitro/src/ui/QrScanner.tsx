@@ -1,11 +1,11 @@
 import { QrScannerView, T3UIKit } from "app-t3uikit";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 interface NativeProps extends SharedViewProps {
   active?: boolean;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     QrScannerView: { view: QrScannerView; props: NativeProps };
   }

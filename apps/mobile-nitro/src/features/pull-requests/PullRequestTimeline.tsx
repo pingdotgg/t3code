@@ -10,8 +10,8 @@ import type {
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { memo, type ReactNode } from "react";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";

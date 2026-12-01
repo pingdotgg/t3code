@@ -38,9 +38,9 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import { memo } from "react";
-import { useNavigation } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { useNavigation } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";

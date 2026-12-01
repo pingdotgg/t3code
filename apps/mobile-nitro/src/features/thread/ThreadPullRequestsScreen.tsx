@@ -28,8 +28,8 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";

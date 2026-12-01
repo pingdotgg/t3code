@@ -1,12 +1,12 @@
-import ReactNitroApp
-import ReactNitroDev
-import ReactNitroRuntime
+import NitroUIApp
+import NitroUIDev
+import NitroUIRuntime
 import T3Platform
 import UIKit
 import os
 
 @main
-final class AppDelegate: ReactNitroAppDelegate {
+final class AppDelegate: NitroUIAppDelegate {
   private static let startupLog = OSLog(subsystem: "com.t3tools.nitrotrial", category: .pointsOfInterest)
 
   static func markStartupPhase(_ phase: String) {
@@ -19,7 +19,7 @@ final class AppDelegate: ReactNitroAppDelegate {
   ) -> Bool {
     Self.markStartupPhase("App delegate entered")
     T3StartupPrefetch.shared.start()
-    reactNitroRegisterAppModules()
+    nitroUIRegisterAppModules()
     registerDevLoader()
     T3AppEvents.shared.install()
     // apps/mobile's header title: 18 pt heavy (glass-header-options.ts).

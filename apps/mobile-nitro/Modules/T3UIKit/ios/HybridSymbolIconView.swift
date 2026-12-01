@@ -1,6 +1,6 @@
 internal import NitroModules
 internal import QuartzCore
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import UIKit
 
 private struct SymbolRasterKey: Hashable {

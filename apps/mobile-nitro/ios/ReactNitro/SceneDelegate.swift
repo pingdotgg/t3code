@@ -1,8 +1,8 @@
-import ReactNitroRuntime
+import NitroUIRuntime
 import T3Platform
 import UIKit
 
-final class SceneDelegate: ReactNitroSceneDelegate {
+final class SceneDelegate: NitroUISceneDelegate {
   override func scene(
     _ scene: UIScene,
     willConnectTo session: UISceneSession,

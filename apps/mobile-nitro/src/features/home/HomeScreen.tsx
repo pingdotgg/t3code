@@ -33,8 +33,8 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { useNavigation } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
+import { useNavigation } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 import {
   createListDataSource,
   List,
@@ -42,7 +42,7 @@ import {
   type ListItem,
   type ListRenderers,
   View,
-} from "react-nitro-renderer";
+} from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";

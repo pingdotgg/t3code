@@ -11,7 +11,7 @@ import {
 } from "@t3tools/shared/pullRequestComposerTrigger";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
-import { Text, type TextInputRef, View } from "react-nitro-renderer";
+import { Text, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { pullRequests } from "../../state/forge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";

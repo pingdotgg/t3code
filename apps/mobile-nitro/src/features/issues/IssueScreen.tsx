@@ -14,8 +14,8 @@ import type {
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";

@@ -1,5 +1,5 @@
 import { Android, iOS } from "nitro-core";
-import type { View } from "react-nitro-renderer/hybrids";
+import type { View } from "nitro-ui-renderer/hybrids";
 
 export * from "#nitro/WebView";
 

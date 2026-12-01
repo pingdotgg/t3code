@@ -1,5 +1,5 @@
 import { Children, Fragment, isValidElement, type ReactNode } from "react";
-import { type ColorValue, Text, View } from "react-nitro-renderer";
+import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";

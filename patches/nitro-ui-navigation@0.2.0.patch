@@ -1,7 +1,7 @@
-diff --git a/Sources/ReactNitroNavigation/HybridNavigationScreen.swift b/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
-index a79ae70..7cc518e 100644
---- a/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
-+++ b/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
+diff --git a/Sources/NitroUINavigation/HybridNavigationScreen.swift b/Sources/NitroUINavigation/HybridNavigationScreen.swift
+index bfd86d8..8b512a3 100644
+--- a/Sources/NitroUINavigation/HybridNavigationScreen.swift
++++ b/Sources/NitroUINavigation/HybridNavigationScreen.swift
 @@ -15,6 +15,10 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
      viewController = try HybridViewController()
      try super.init()
@@ -13,7 +13,7 @@ index a79ae70..7cc518e 100644
    }
  
    var onAndroidBackPress: (any Callback<(), Void>)? {
-@@ -78,7 +82,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+@@ -183,7 +187,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
      }
      switch tabBarImage {
      case .first(let image):
@@ -22,7 +22,7 @@ index a79ae70..7cc518e 100644
      case .second(let loader):
        try loadTabBarIcon(from: loader, into: item)
      case nil:
-@@ -86,13 +90,25 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+@@ -191,13 +195,25 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
      }
    }
  
@@ -49,14 +49,14 @@ index a79ae70..7cc518e 100644
        } catch {
          UIErrorHandler.report(error)
        }
-diff --git a/Sources/ReactNitroNavigation/HybridNavigationStack.swift b/Sources/ReactNitroNavigation/HybridNavigationStack.swift
-index c2d34a3..0621c93 100644
---- a/Sources/ReactNitroNavigation/HybridNavigationStack.swift
-+++ b/Sources/ReactNitroNavigation/HybridNavigationStack.swift
-@@ -14,7 +14,9 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
-   private let navigationController = UINavigationController()
-   private let delegate = NavigationControllerDelegate()
-   private var screens: [HybridNavigationScreen] = []
+diff --git a/Sources/NitroUINavigation/HybridNavigationStack.swift b/Sources/NitroUINavigation/HybridNavigationStack.swift
+index a026b3d..2827a14 100644
+--- a/Sources/NitroUINavigation/HybridNavigationStack.swift
++++ b/Sources/NitroUINavigation/HybridNavigationStack.swift
+@@ -18,7 +18,9 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+   // Each presented modal sits in its own navigation controller, which shows its title bar.
+   private var presentedModals: [(screen: HybridNavigationScreen, controller: UINavigationController)] = []
+   private var isClosingModals = false
 -  private var expectedCount = 0
 +  /// How many screens UIKit holds after this stack's last update, so a drop below it on didShow is
 +  /// a pop the user made (back button or swipe), not a change JS is still applying.
@@ -64,8 +64,8 @@ index c2d34a3..0621c93 100644
    private var listeners: [UUID: any Callback<Double, Void>] = [:]
  
    override init() throws {
-@@ -84,17 +86,38 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
-     return ListenerSubscription(remove: remove)
+@@ -119,13 +121,35 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+     item.backBarButtonItem = back
    }
  
 +  private var updateScheduled = false
@@ -89,13 +89,20 @@ index c2d34a3..0621c93 100644
 +      return
 +    }
 +    updateScheduled = false
-     let controllers = screens.map { $0.viewController.viewController }
+     // The first screen is always pushed, so a modal always has a screen to cover.
+     let cards = screens.filter { $0 === screens.first || $0.presentation == .card }
+     let controllers = cards.map { $0.viewController.viewController }
 -    expectedCount = controllers.count
 +    appliedCount = controllers.count
-+    guard navigationController.viewControllers != controllers else { return }
      let animated = navigationController.view.window != nil
-     navigationController.setViewControllers(controllers, animated: animated)
+-    navigationController.setViewControllers(controllers, animated: animated)
++    if navigationController.viewControllers != controllers {
++      navigationController.setViewControllers(controllers, animated: animated)
++    }
+     updateModals(animated: animated)
    }
+ 
+@@ -179,8 +203,8 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
  
    private func didShow() {
      let count = navigationController.viewControllers.count
@@ -104,14 +111,14 @@ index c2d34a3..0621c93 100644
 +    let removedCount = appliedCount - count
 +    appliedCount = count
      guard removedCount > 0 else { return }
-     let currentListeners = Array(listeners.values)
-     let removedCountValue = Double(removedCount)
+     notifyPop(removedCount)
+   }
 diff --git a/src/index.ts b/src/index.ts
-index 37fe5e7..3840676 100644
+index 52f8557..ceda0af 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -7,3 +7,9 @@ export type { StackNavigationProp } from './StackNavigationProp'
- export type { TabBarImage } from './specs/NavigationScreen.nitro'
+ export type { ScreenPresentation, TabBarImage } from './specs/NavigationScreen.nitro'
  export type { TabBarIcon, TabBarSymbol, TabNavigationOptions } from './TabNavigationOptions'
  export type { TabNavigationProp } from './TabNavigationProp'
 +// T3 Code: the stack's parts, for apps/mobile-nitro's navigator that presents routes as sheets.

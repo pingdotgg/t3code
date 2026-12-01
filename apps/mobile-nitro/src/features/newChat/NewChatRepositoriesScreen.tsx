@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-i18n";
-import { Text, View } from "react-nitro-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";

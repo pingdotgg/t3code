@@ -9,7 +9,7 @@ import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { msg } from "gt-i18n";
 import { useRef } from "react";
-import type { StackNavigationProp } from "react-nitro-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";

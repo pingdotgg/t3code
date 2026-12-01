@@ -12,8 +12,8 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
-import { useNavigation, useRoute } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";

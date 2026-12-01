@@ -19,8 +19,8 @@ import {
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
-import { useRoute } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";

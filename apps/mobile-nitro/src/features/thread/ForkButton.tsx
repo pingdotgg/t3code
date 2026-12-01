@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { memo, useMemo, useState } from "react";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { m as mNow } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";

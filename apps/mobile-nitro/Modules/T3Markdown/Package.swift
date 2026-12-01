@@ -7,7 +7,7 @@ let name = "T3Markdown"
 let generated = "nitrogen/generated"
 let nitroDependencies: [Target.Dependency] = [
   .product(name: "NitroModules", package: "nitro-core"),
-  .product(name: "ReactNitroRenderer", package: "react-nitro-renderer"),
+  .product(name: "NitroUIRenderer", package: "nitro-ui-renderer"),
 ]
 let cxxSettings: [CXXSetting] = [
   .define("DEBUG", .when(configuration: .debug)),
@@ -89,8 +89,8 @@ let package = Package(
   ],
   dependencies: [
     .package(path: "../nitro-core"),
-    .package(path: "../react-nitro-renderer"),
-    .package(path: "../react-nitro-layout"),
+    .package(path: "../nitro-ui-renderer"),
+    .package(path: "../nitro-ui-layout"),
   ],
   targets: [
     .target(
@@ -126,7 +126,7 @@ let package = Package(
       dependencies: [
         .target(name: "\(name)AppleCxx"),
         .target(name: "\(name)Core"),
-        .product(name: "NitroLayout", package: "react-nitro-layout"),
+        .product(name: "NitroLayout", package: "nitro-ui-layout"),
       ] + nitroDependencies,
       path: ".",
       exclude: excludes(in: ".", keeping: swiftSources),

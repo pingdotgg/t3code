@@ -1,8 +1,8 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { Text, TextInput, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";

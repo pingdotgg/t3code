@@ -1,6 +1,6 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { ComponentRef } from "react";
-import type { NavigationContainer } from "react-nitro-navigation";
+import type { NavigationContainer } from "nitro-ui-navigation";
 
 import { t3Platform } from "../platform/native.ts";
 import type { TabRoutes } from "../routes.ts";

@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
-import { useNavigation, useRoute } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";

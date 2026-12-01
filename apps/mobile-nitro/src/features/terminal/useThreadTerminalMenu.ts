@@ -12,7 +12,7 @@ import {
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import type { StackNavigationProp } from "react-nitro-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";

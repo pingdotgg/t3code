@@ -10,9 +10,9 @@ import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
-import { useNavigation, useRoute } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
-import { View } from "react-nitro-renderer";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";

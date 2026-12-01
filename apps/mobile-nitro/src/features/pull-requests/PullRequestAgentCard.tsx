@@ -1,6 +1,6 @@
 import type { PullRequestDetail } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { View } from "react-nitro-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { usePullRequestAgent } from "./pullRequestAgent.ts";

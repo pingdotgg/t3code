@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { View } from "react-nitro-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { useTheme } from "./theme.ts";
 import { useSafeArea } from "./safeArea.ts";

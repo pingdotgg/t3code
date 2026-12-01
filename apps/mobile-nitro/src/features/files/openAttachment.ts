@@ -1,5 +1,5 @@
 import type { ChatAttachment, ScopedThreadRef } from "@t3tools/contracts";
-import type { StackNavigationProp } from "react-nitro-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import type { DetailRoutes } from "../../routes.ts";
 

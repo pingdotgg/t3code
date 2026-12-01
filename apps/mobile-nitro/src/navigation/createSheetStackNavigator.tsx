@@ -23,7 +23,7 @@ import {
   StackScreen,
   type TypedNavigator,
   useNavigationBuilder,
-} from "react-nitro-navigation";
+} from "nitro-ui-navigation";
 import {
   registerView,
   type SharedViewProps,
@@ -31,12 +31,12 @@ import {
   type ViewController,
   ViewControllerContext,
   viewPropsSetters,
-} from "react-nitro-renderer";
+} from "nitro-ui-renderer";
 
 /** How a route appears: pushed (`card`, the default), or presented over the routes before it. */
 export type Presentation = "card" | "formSheet" | "pageSheet" | "fullScreenModal";
 
-export interface SheetStackNavigationOptions extends StackNavigationOptions {
+export interface SheetStackNavigationOptions extends Omit<StackNavigationOptions, "presentation"> {
   readonly presentation?: Presentation;
   /** A sheet's heights as fractions of the largest, smallest first; 1 is full height. */
   readonly sheetDetents?: readonly number[];
@@ -70,7 +70,7 @@ interface ModalHostProps extends SharedViewProps {
   readonly onDismiss: () => void;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     ModalScreen: { view: ModalScreen; props: ModalHostProps };
   }
@@ -93,7 +93,7 @@ const isPresented = (options: SheetStackNavigationOptions) =>
   options.presentation !== undefined && options.presentation !== "card";
 
 /**
- * react-nitro-navigation's stack with apps/mobile's presented routes. Like apps/mobile's
+ * nitro-ui-navigation's stack with apps/mobile's presented routes. Like apps/mobile's
  * workspace stack, each presented route starts a group: it is presented over the group before
  * it, and the cards pushed after it push inside it, under its own navigation bar.
  */
@@ -132,7 +132,13 @@ function SheetStackNavigator(props: NavigatorProps) {
             key={route.key}
             title={descriptor.options.title ?? route.name}
             headerShown={descriptor.options.headerShown ?? true}
+            headerTintColor={descriptor.options.headerTintColor}
+            presentation="card"
             sharedElementId={descriptor.options.sharedElementId}
+            sheetAllowedDetents={undefined}
+            sheetInitialDetentIndex={undefined}
+            sheetGrabberVisible={undefined}
+            sheetCornerRadius={undefined}
             tabBarImage={undefined}
             tabBarSFSymbol={undefined}
             tabBarBadge={undefined}
@@ -233,7 +239,7 @@ function createSizeStore(controller: ViewController) {
   };
 }
 
-/** react-nitro-navigation's own (unexported) hook: the controller's view size, kept current. */
+/** nitro-ui-navigation's own (unexported) hook: the controller's view size, kept current. */
 function useViewControllerSize(controller: ViewController) {
   const store = useMemo(() => createSizeStore(controller), [controller]);
   return useSyncExternalStore(store.subscribe, store.getSnapshot);

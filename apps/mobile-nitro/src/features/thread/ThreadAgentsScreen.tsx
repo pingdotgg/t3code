@@ -20,8 +20,8 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";

@@ -49,8 +49,8 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type Ref, useRef, useState } from "react";
-import { useNavigation, useRoute } from "react-nitro-navigation";
-import { Text, TextInput, type TextInputRef, View } from "react-nitro-renderer";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
+import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";

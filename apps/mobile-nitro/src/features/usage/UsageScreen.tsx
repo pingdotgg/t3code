@@ -18,8 +18,8 @@ import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useNavigation } from "react-nitro-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "react-nitro-renderer";
+import { useNavigation } from "nitro-ui-navigation";
+import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";

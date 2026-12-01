@@ -1,6 +1,6 @@
 import { WebView as NativeWebView, type WebViewSource } from "app-t3uikit";
 import { useLayoutEffect, useRef, useState } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 interface NativeProps extends SharedViewProps {
   source?: WebViewSource;
@@ -14,7 +14,7 @@ interface NativeProps extends SharedViewProps {
   mediaPlaybackRequiresUserAction?: boolean;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     WebView: { view: NativeWebView; props: NativeProps };
   }

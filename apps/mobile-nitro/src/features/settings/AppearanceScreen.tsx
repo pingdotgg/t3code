@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
-import { Text, View } from "react-nitro-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";

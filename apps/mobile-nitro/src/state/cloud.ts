@@ -20,7 +20,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
-import type { ViewController } from "react-nitro-renderer";
+import type { ViewController } from "nitro-ui-renderer";
 
 import {
   setPushRegistrationSession,

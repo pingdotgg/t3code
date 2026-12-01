@@ -1,6 +1,6 @@
 import { memo } from "react";
-import { Image } from "react-nitro-renderer";
-import { ImageLoader } from "react-nitro-renderer/hybrids";
+import { Image } from "nitro-ui-renderer";
+import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 // Nitro's Image takes no URL, only bytes or bundled images, so remote images are fetched here.
 // One loader per URL: rows that scroll back in reuse it, and native code caches its decode.

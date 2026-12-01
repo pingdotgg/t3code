@@ -6,7 +6,7 @@ import {
   type SharedViewProps,
   View,
   viewPropsSetters,
-} from "react-nitro-renderer";
+} from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -20,7 +20,7 @@ interface NativeMarkdownProps extends SharedViewProps {
   streaming?: boolean;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     T3MarkdownView: { view: T3MarkdownView; props: NativeMarkdownProps };
   }

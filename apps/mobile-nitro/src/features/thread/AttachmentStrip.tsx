@@ -1,7 +1,7 @@
 import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { Image, ScrollView, ScrollViewContent, Text, View } from "react-nitro-renderer";
-import { ImageLoader } from "react-nitro-renderer/hybrids";
+import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";

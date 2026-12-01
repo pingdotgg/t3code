@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { type EdgeInsets, useRootContext } from "react-nitro-renderer";
+import { type EdgeInsets, useRootContext } from "nitro-ui-renderer";
 
 type Edge = keyof EdgeInsets;
 type ViewController = ReturnType<typeof useRootContext>;

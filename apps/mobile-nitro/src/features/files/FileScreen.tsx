@@ -11,8 +11,8 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
-import { useRoute } from "react-nitro-navigation";
-import { ScrollView, ScrollViewContent, View } from "react-nitro-renderer";
+import { useRoute } from "nitro-ui-navigation";
+import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";

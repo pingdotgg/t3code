@@ -11,8 +11,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { memo, useSyncExternalStore } from "react";
-import { Image, Text, View } from "react-nitro-renderer";
-import { ImageLoader } from "react-nitro-renderer/hybrids";
+import { Image, Text, View } from "nitro-ui-renderer";
+import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { projectFaviconUrlAtom } from "../state/assets.ts";
 import { appAtomRegistry } from "../state/registry.ts";

@@ -1,6 +1,6 @@
 import { T3Voice } from "app-t3voice";
 import { Atom } from "effect/reactivity";
-import { Appearance } from "react-nitro-renderer";
+import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";

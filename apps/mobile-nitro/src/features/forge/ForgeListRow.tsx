@@ -2,7 +2,7 @@ import { pullRequestLabelColor } from "@t3tools/client-runtime/pull-request-list
 import type { PullRequestActor } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useEffect } from "react";
-import { Text, View } from "react-nitro-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";

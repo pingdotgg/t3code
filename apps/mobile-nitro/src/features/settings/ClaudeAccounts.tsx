@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
-import { Text, TextInput, View } from "react-nitro-renderer";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";

@@ -1,5 +1,5 @@
 internal import NitroModules
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import UIKit
 
 /// The Nitro face of apps/mobile's `T3ReviewDiffView`, which is copied unchanged apart from its

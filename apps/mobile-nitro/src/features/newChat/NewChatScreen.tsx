@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthFilesystemReadScope, type OrchestrationMessageContext } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";

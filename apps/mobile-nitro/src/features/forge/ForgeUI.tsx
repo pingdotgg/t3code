@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
-import { LiquidGlassView } from "react-nitro-glass";
-import { Text, TextInput, type TextInputRef, View } from "react-nitro-renderer";
+import { LiquidGlassView } from "nitro-ui-glass";
+import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";

@@ -13,7 +13,7 @@ import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
-import { renderRoot, Text, View, ViewController } from "react-nitro-renderer";
+import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";

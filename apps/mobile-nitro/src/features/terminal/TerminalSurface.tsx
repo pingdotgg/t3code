@@ -1,7 +1,7 @@
 import type { TerminalGrid, TerminalOutputState } from "@t3tools/client-runtime/state/terminal";
 import { T3TerminalView } from "app-t3terminal";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { createTerminalOutputWriter } from "./terminalOutputWriter.ts";
 import { buildGhosttyThemeConfig, type TerminalTheme } from "./terminalTheme.ts";
@@ -22,7 +22,7 @@ interface NativeProps extends SharedViewProps {
   accessoryJson?: string;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     T3TerminalView: { view: T3TerminalView; props: NativeProps };
   }

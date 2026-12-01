@@ -42,9 +42,9 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { LiquidGlassView } from "react-nitro-glass";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { LiquidGlassView } from "nitro-ui-glass";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";

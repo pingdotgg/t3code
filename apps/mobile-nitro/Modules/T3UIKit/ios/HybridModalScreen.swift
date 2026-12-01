@@ -1,8 +1,8 @@
 internal import NitroModules
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import UIKit
 
-/// A route react-nitro-navigation would push, presented instead as a sheet or full-screen modal.
+/// A route nitro-ui-navigation would push, presented instead as a sheet or full-screen modal.
 /// Its own view is an empty placeholder in the presenting tree; its children go in the presented
 /// controller, which UIKit sizes, so the screen's layout must match `viewController`'s size.
 final class HybridModalScreen: HybridModalScreenSpec {

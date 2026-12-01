@@ -1,6 +1,6 @@
-# T3 Code on React Nitro (trial)
+# T3 Code on NitroUI (trial)
 
-A trial port of the mobile client to [React Nitro](https://react-nitro.com) `0.0.1-alpha.18`, Margelo's
+A trial port of the mobile client to [NitroUI](https://github.com/margelo/nitro-ui) `0.2.0`, Margelo's
 Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app reuses
 `@t3tools/client-runtime` unchanged. Only the host layers in `src/platform`, `src/connection` and
 `src/cloud` are Nitro-specific.
@@ -52,7 +52,7 @@ Native modules in `Modules/`:
   view. `scripts/vendor.sh` extracts the fork's iOS and C++ sources from
   `apps/mobile/deps/*.tgz` into the module's ignored `vendor/` (it is not a pnpm dependency
   because it peers on `react-native`), then fetches the pinned tree-sitter runtime and grammars
-  for syntax highlighting with the fork's `vendor-grammars.mjs`; run it before `react-nitro
+  for syntax highlighting with the fork's `vendor-grammars.mjs`; run it before `nitro-ui
   prepare`. `native/` replaces the Fabric component with a plain `UIView` and shims the few React
   Native helpers the renderer calls. Highlighting compiles the fork's default languages, the set
   `apps/mobile` uses. Math, video, block slots, menus and press events are off.
@@ -77,24 +77,24 @@ Native modules in `Modules/`:
 
 - The SDK's Hermes compilers are macOS arm64 only, so native builds need an Apple Silicon Mac with
   Xcode 27 and Bun. Linux can typecheck and bundle: `vp run typecheck`, `vp run bundle:check`.
-- Run `react-nitro prepare` after changing a `Modules/*/src/*.nitro.ts` spec.
+- Run `nitro-ui prepare` after changing a `Modules/*/src/*.nitro.ts` spec.
 - Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
   `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
   `template`.
-- Clerk needs iOS 17. `patches/react-nitro-cli@0.0.1-alpha.18.patch` raises the iOS 16 that the
+- Clerk needs iOS 17. `patches/nitro-ui-cli@0.2.0.patch` raises the iOS 16 that the
   CLI writes into its generated app package.
-- `patches/react-nitro-renderer@0.0.1-alpha.18.patch` makes `List` re-measure a cell whose
+- `patches/nitro-ui-renderer@0.2.0.patch` makes `List` re-measure a cell whose
   content changed height (flow layout keeps a cell's first size otherwise) and exports
   `RootLayoutContext`. Layout only runs after a React commit, so a native view whose height
   changes on its own (the markdown view after an image loads) asks for a pass through it.
 - A view that sizes itself sets `NLSetMeasureCallback` on its `LayoutNode` directly; the
   renderer's measuring initializer is internal.
-- Simulator builds: `react-nitro ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
+- Simulator builds: `nitro-ui ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
   the simulator's linked entitlements, and Keychain reads then fail with `-34018`. Build with
   xcodebuild instead:
 
   ```sh
-  react-nitro prepare
+  nitro-ui prepare
   xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath .nitro/build \
     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
@@ -104,8 +104,8 @@ Native modules in `Modules/`:
 
 ## Running against a dev server on another machine
 
-Debug builds load JS from `react-nitro start`. `NITRO_DEV_SERVER_URL` sets its port. To point a
-simulator at it, launch with `-ReactNitroDevServerURL http://<host>:<port>`. The error overlay is
+Debug builds load JS from `nitro-ui start`. `NITRO_DEV_SERVER_URL` sets its port. To point a
+simulator at it, launch with `-NitroUIDevServerURL http://<host>:<port>`. The error overlay is
 the only place JS errors show up, so it is the way to debug a device that does not stream logs.
 
 ## Runtime traps

@@ -1,6 +1,6 @@
 internal import NitroLayout
 internal import NitroModules
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import T3MarkdownCore
 internal import UIKit
 

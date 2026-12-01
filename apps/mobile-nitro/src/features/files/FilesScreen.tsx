@@ -3,7 +3,7 @@ import type { ProjectEntry, ScopedThreadRef } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useState } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
   createListDataSource,
   List,
@@ -11,7 +11,7 @@ import {
   type ListRenderers,
   Text,
   View,
-} from "react-nitro-renderer";
+} from "nitro-ui-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { useMessages } from "../../i18n/messages.ts";

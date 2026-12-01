@@ -1,6 +1,6 @@
 // Must load before any module that touches these globals. React Nitro's runtime has no `crypto`.
 // Installs fetch and the other runtime globals; release builds do it only on this import.
-import "react-nitro-runtime";
+import "nitro-ui-runtime";
 import { randomUUID, t3Platform } from "./native.ts";
 import { markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
 

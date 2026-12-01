@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { useState, type ReactNode } from "react";
-import { type RefreshControl, Text, TextInput, View } from "react-nitro-renderer";
+import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";

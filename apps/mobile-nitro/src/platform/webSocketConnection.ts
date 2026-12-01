@@ -6,7 +6,7 @@ interface Subscription {
   remove(): void;
 }
 
-/** The part of `react-nitro-networking`'s WebSocket this adapter drives. */
+/** The part of `nitro-networking`'s WebSocket this adapter drives. */
 export interface NativeSocket {
   send(data: string | ArrayBuffer): Promise<void>;
   close(): void;

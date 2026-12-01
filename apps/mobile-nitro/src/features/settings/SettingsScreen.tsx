@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { useNavigation } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { useNavigation } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";

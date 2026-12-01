@@ -62,8 +62,8 @@ import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
-import { LiquidGlassView } from "react-nitro-glass";
-import { ScrollView, ScrollViewContent, Text, View } from "react-nitro-renderer";
+import { LiquidGlassView } from "nitro-ui-glass";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import type { ModelOption } from "../modelPicker/modelOptions.ts";

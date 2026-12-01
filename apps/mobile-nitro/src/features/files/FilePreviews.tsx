@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { useRoute } from "react-nitro-navigation";
-import { Image, View } from "react-nitro-renderer";
+import { useRoute } from "nitro-ui-navigation";
+import { Image, View } from "nitro-ui-renderer";
 
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";

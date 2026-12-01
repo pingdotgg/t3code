@@ -14,10 +14,10 @@ export interface LicenseEntry {
 
 export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   {
-    name: "React Nitro (renderer, runtime, navigation, networking, glass, CLI)",
-    version: "0.0.1-alpha.18",
+    name: "NitroUI (renderer, runtime, navigation, networking, glass, CLI)",
+    version: "0.2.0",
     license: "MIT",
-    source: "https://github.com/margelo/react-nitro",
+    source: "https://github.com/margelo/nitro-ui",
   },
   { name: "React", version: "19.3.0", license: "MIT", source: "https://github.com/react/react" },
   {

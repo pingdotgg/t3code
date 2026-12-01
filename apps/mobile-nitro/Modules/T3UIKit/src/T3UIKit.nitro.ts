@@ -1,5 +1,5 @@
 import { Android, iOS, type HybridObject } from "nitro-core";
-import type { ViewController } from "react-nitro-renderer/hybrids";
+import type { ViewController } from "nitro-ui-renderer/hybrids";
 
 export * from "#nitro/T3UIKit";
 

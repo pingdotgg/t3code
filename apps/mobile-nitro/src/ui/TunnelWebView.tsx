@@ -5,7 +5,7 @@ import {
 } from "app-t3uikit";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { readPreviewTunnelUrl } from "../state/preview.ts";
 
@@ -15,7 +15,7 @@ interface NativeProps extends SharedViewProps {
   topInset?: number;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     TunnelWebView: { view: NativeTunnelWebView; props: NativeProps };
   }

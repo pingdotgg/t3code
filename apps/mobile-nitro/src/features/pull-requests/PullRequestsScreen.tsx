@@ -23,7 +23,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import {
   createListDataSource,
   List,
@@ -31,7 +31,7 @@ import {
   type ListItem,
   type ListRenderers,
   View,
-} from "react-nitro-renderer";
+} from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";

@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";

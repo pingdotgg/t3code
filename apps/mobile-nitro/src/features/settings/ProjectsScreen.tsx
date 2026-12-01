@@ -14,8 +14,8 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { useNavigation, useRoute } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";

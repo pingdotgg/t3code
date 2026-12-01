@@ -1,7 +1,7 @@
 internal import Foundation
 internal import Network
 internal import NitroModules
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import UIKit
 internal import WebKit
 

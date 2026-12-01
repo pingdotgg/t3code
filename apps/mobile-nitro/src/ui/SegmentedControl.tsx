@@ -1,4 +1,4 @@
-import { Text, View } from "react-nitro-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";

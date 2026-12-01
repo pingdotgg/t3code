@@ -11,8 +11,8 @@ import type {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 import { msg } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";

@@ -8,8 +8,8 @@ import {
   registerView,
   type SharedViewProps,
   viewPropsSetters,
-} from "react-nitro-renderer";
-import type { ImageLoader } from "react-nitro-renderer/hybrids";
+} from "nitro-ui-renderer";
+import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { sourceControlMarks } from "../features/settings/sourceControlIcons/index.ts";
 import { fileIcons, glyphIcons } from "./icons/index.ts";
@@ -20,7 +20,7 @@ interface NativeSymbolIconProps extends SharedViewProps {
   color?: string;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     SymbolIconView: { view: SymbolIconView; props: NativeSymbolIconProps };
   }

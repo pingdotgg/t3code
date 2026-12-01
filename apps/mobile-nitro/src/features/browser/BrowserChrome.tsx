@@ -1,8 +1,8 @@
 import { isDarkThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
-import { LiquidGlassView } from "react-nitro-glass";
-import { Text, TextInput, View } from "react-nitro-renderer";
+import { LiquidGlassView } from "nitro-ui-glass";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";

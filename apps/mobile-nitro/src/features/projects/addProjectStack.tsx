@@ -3,7 +3,7 @@ import {
   parseAddProjectRemoteSource,
 } from "@t3tools/client-runtime/operations/projects";
 import { msg } from "gt-i18n";
-import { createStackNavigator } from "react-nitro-navigation";
+import { createStackNavigator } from "nitro-ui-navigation";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import type { AddProjectRoutes } from "../../routes.ts";

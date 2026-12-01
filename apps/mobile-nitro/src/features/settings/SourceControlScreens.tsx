@@ -34,9 +34,9 @@ import * as Option from "effect/Option";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
-import { useNavigation, useRoute } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
-import { Image, Text, TextInput, View } from "react-nitro-renderer";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+import { Image, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";

@@ -1,7 +1,7 @@
 // Must stay first: installs the globals the shared runtime expects.
 import "./platform/globals.ts";
 import { Component, type ComponentType, type ReactNode, useEffect, useState } from "react";
-import { registerApp, ScrollView, ScrollViewContent, Text } from "react-nitro-renderer";
+import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
 import { markStartupPhase, onLiveThreadShellSubmitted } from "./platform/startupTrace.ts";
 

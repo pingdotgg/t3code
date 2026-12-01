@@ -3,7 +3,7 @@ import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { StackNavigationProp } from "react-nitro-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";

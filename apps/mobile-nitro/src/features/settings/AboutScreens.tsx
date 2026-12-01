@@ -4,9 +4,9 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
-import { useNavigation } from "react-nitro-navigation";
-import type { StackNavigationProp } from "react-nitro-navigation";
-import { Text, View } from "react-nitro-renderer";
+import { useNavigation } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -35,10 +35,10 @@ export function AboutScreen() {
       <GroupedSection
         title={m(msg("App", { $context: "settings section about this mobile app" }))}
         footer={m(
-          msg(
-            "{product} for iOS, built on React Nitro. It shares {package} with the other clients.",
-            { product: "T3 Code", package: "@t3tools/client-runtime" },
-          ),
+          msg("{product} for iOS, built on NitroUI. It shares {package} with the other clients.", {
+            product: "T3 Code",
+            package: "@t3tools/client-runtime",
+          }),
         )}
       >
         <GroupedRow
@@ -50,7 +50,7 @@ export function AboutScreen() {
           icon="atom"
           title={m(msg("Renderer"))}
           // oxlint-disable-next-line t3code/no-untranslated-copy -- framework name and version
-          detail="React Nitro alpha.17"
+          detail="NitroUI 0.2.0"
         />
         <GroupedRow
           icon="cpu"

@@ -4,7 +4,7 @@ import {
   ComposerEditorView as NativeComposerEditorView,
 } from "app-t3uikit";
 import { useLayoutEffect, useRef, useState } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 export type { ComposerChip, ComposerEditorState };
 
@@ -24,7 +24,7 @@ interface NativeProps extends SharedViewProps {
   maxInputChars?: number;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     ComposerEditorView: { view: NativeComposerEditorView; props: NativeProps };
   }

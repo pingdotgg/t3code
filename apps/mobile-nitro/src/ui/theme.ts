@@ -7,7 +7,7 @@ import {
   themeColorWithAlpha,
 } from "@t3tools/shared/mobileTheme";
 import { useSyncExternalStore } from "react";
-import { Appearance } from "react-nitro-renderer";
+import { Appearance } from "nitro-ui-renderer";
 
 import { preferencesAtom } from "../state/preferences.ts";
 import type { ThemeId } from "../state/preferences.logic.ts";

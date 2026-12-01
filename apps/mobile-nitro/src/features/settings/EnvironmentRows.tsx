@@ -21,7 +21,7 @@ import {
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { Text, TextInput, View } from "react-nitro-renderer";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";

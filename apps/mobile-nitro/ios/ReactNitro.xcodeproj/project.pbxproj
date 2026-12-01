@@ -7,15 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		B8A55E013070000000000002 /* ReactNitroFramework.c in Sources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000002 /* ReactNitroFramework.c */; settings = {COMPILER_FLAGS = "-w -fno-modules -DSTATIC_HERMES -DNDEBUG -fno-strict-aliasing -fno-strict-overflow -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/react-nitro-hermes/Generated/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/react-nitro-hermes/hermes/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/react-nitro-runtime/Sources/ReactNitroRuntimeCxx/include\""; }; };
-		B8A55E013070000000000001 /* ReactNitroImages.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000001 /* ReactNitroImages.xcassets */; };
-		B85AAA02305B23CA002C8DF6 /* ReactNitroApp in Frameworks */ = {isa = PBXBuildFile; productRef = B85AAA01305B23CA002C8DF6 /* ReactNitroApp */; };
+		B8A55E013070000000000002 /* NitroUIFramework.c in Sources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000002 /* NitroUIFramework.c */; settings = {COMPILER_FLAGS = "-w -fno-modules -DSTATIC_HERMES -DNDEBUG -fno-strict-aliasing -fno-strict-overflow -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-hermes/Generated/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-hermes/hermes/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-ui-runtime/Sources/NitroUIRuntimeCxx/include\""; }; };
+		B8A55E013070000000000001 /* NitroUIImages.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000001 /* NitroUIImages.xcassets */; };
+		B85AAA02305B23CA002C8DF6 /* NitroUIApp in Frameworks */ = {isa = PBXBuildFile; productRef = B85AAA01305B23CA002C8DF6 /* NitroUIApp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		B8A55E023070000000000002 /* ReactNitroFramework.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ReactNitroFramework.c; sourceTree = DERIVED_FILE_DIR; };
-		B8A55E023070000000000001 /* ReactNitroImages.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = ReactNitroImages.xcassets; sourceTree = DERIVED_FILE_DIR; };
-		AABBCCDD0000000000000001 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "../.nitro/ReactNitro.xcconfig"; sourceTree = "<group>"; };
+		B8A55E023070000000000002 /* NitroUIFramework.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = NitroUIFramework.c; sourceTree = DERIVED_FILE_DIR; };
+		B8A55E023070000000000001 /* NitroUIImages.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = NitroUIImages.xcassets; sourceTree = DERIVED_FILE_DIR; };
+		AABBCCDD0000000000000001 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "../.nitro/NitroUI.xcconfig"; sourceTree = "<group>"; };
 		B85AA9E8305B1D50002C8DF6 /* ReactNitro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ReactNitro.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -44,7 +44,7 @@
 		B85AA9E5305B1D50002C8DF6 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
-				B85AAA02305B23CA002C8DF6 /* ReactNitroApp in Frameworks */,
+				B85AAA02305B23CA002C8DF6 /* NitroUIApp in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -53,8 +53,8 @@
 		B85AA9DF305B1D50002C8DF6 = {
 			isa = PBXGroup;
 			children = (
-				B8A55E023070000000000002 /* ReactNitroFramework.c */,
-				B8A55E023070000000000001 /* ReactNitroImages.xcassets */,
+				B8A55E023070000000000002 /* NitroUIFramework.c */,
+				B8A55E023070000000000001 /* NitroUIImages.xcassets */,
 				B85AA9EA305B1D50002C8DF6 /* ReactNitro */,
 				B85AA9E9305B1D50002C8DF6 /* Products */,
 			);
@@ -87,7 +87,7 @@
 			);
 			name = "ReactNitro";
 			packageProductDependencies = (
-				B85AAA01305B23CA002C8DF6 /* ReactNitroApp */,
+				B85AAA01305B23CA002C8DF6 /* NitroUIApp */,
 			);
 			productName = "ReactNitro";
 			productReference = B85AA9E8305B1D50002C8DF6 /* ReactNitro.app */;
@@ -134,7 +134,7 @@
 		B85AA9E6305B1D50002C8DF6 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
-				B8A55E013070000000000001 /* ReactNitroImages.xcassets in Resources */,
+				B8A55E013070000000000001 /* NitroUIImages.xcassets in Resources */,
 			);
 		};
 /* End PBXResourcesBuildPhase section */
@@ -154,8 +154,8 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
-				"$(DERIVED_FILE_DIR)/ReactNitroFramework.c",
-				"$(DERIVED_FILE_DIR)/ReactNitroImages.xcassets",
+				"$(DERIVED_FILE_DIR)/NitroUIFramework.c",
+				"$(DERIVED_FILE_DIR)/NitroUIImages.xcassets",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -167,7 +167,7 @@
 		B85AA9E4305B1D50002C8DF6 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			files = (
-				B8A55E013070000000000002 /* ReactNitroFramework.c in Sources */,
+				B8A55E013070000000000002 /* NitroUIFramework.c in Sources */,
 			);
 		};
 /* End PBXSourcesBuildPhase section */
@@ -186,7 +186,7 @@
 				APP_URL_SCHEME = "t3nitro-dev";
 				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev;
 				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 29;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "ReactNitro/Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -222,7 +222,7 @@
 				APP_URL_SCHEME = t3nitro;
 				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial;
 				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 29;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "ReactNitro/Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -397,9 +397,9 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		B85AAA01305B23CA002C8DF6 /* ReactNitroApp */ = {
+		B85AAA01305B23CA002C8DF6 /* NitroUIApp */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = ReactNitroApp;
+			productName = NitroUIApp;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

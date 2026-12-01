@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { useNavigation } from "react-nitro-navigation";
+import { useNavigation } from "nitro-ui-navigation";
 
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 

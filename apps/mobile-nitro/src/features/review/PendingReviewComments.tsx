@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Text, View } from "react-nitro-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { pendingReviewCommentsAtom, removeReviewComment } from "../../state/reviewComments.ts";
 import { Icon } from "../../ui/Icon.tsx";

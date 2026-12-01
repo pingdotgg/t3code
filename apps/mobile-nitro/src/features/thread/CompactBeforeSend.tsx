@@ -3,7 +3,7 @@ import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-w
 import type { ModelSelection, ScopedThreadRef, ServerConfig } from "@t3tools/contracts";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { Atom } from "effect/reactivity";
-import { Text } from "react-nitro-renderer";
+import { Text } from "nitro-ui-renderer";
 
 import { keepFullHistoryAtom, setKeepFullHistory } from "../../state/composerDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";

@@ -13,7 +13,7 @@ import {
   type ListRenderers,
   type RefreshControl,
   View,
-} from "react-nitro-renderer";
+} from "nitro-ui-renderer";
 
 import { KeyboardInset } from "./KeyboardInset.tsx";
 import { useSafeArea } from "./safeArea.ts";

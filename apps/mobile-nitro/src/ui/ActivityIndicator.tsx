@@ -1,7 +1,7 @@
 import { ActivityIndicatorView } from "app-t3uikit";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     ActivityIndicatorView: { view: ActivityIndicatorView; props: SharedViewProps };
   }

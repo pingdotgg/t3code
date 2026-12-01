@@ -5,7 +5,7 @@ import {
   workflowReferenceThreadId,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunSubject } from "@t3tools/contracts";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";

@@ -1,6 +1,6 @@
 import { T3ReviewDiffView } from "app-t3reviewdiff";
 import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -31,7 +31,7 @@ interface NativeProps extends SharedViewProps {
   refreshing?: boolean;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     T3ReviewDiffView: { view: T3ReviewDiffView; props: NativeProps };
   }

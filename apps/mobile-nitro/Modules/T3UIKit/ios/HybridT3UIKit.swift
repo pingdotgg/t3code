@@ -1,7 +1,7 @@
 internal import AVFoundation
 internal import Foundation
 internal import NitroModules
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import UIKit
 
 final class HybridT3UIKit: HybridT3UIKitSpec {
@@ -20,7 +20,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     onFilterChanged: any Callback<(String, Bool), Void>, onDismiss: any Callback<(), Void>
   ) throws {
     guard let hybrid = content as? HybridViewController else {
-      throw RuntimeError("presentSheet needs a react-nitro-renderer ViewController")
+      throw RuntimeError("presentSheet needs a nitro-ui-renderer ViewController")
     }
     DispatchQueue.main.async { MainActor.assumeIsolated {
       let sheet = SheetController(
@@ -575,7 +575,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
 
 
 /// apps/mobile's phone tab bar: a glass capsule of icon tabs with a separate glass compose
-/// circle beside it. It stands in for react-nitro-navigation's UITabBar, which is hidden;
+/// circle beside it. It stands in for nitro-ui-navigation's UITabBar, which is hidden;
 /// selection goes through the tab bar controller and its delegate, so JS sees it as usual.
 @MainActor
 final class ComposeTab: UIView {

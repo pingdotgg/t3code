@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
 import { memo } from "react";
-import { Image, type ImageStyleProps, Text, View } from "react-nitro-renderer";
+import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";

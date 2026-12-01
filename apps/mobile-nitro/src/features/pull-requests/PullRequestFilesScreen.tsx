@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
   createListDataSource,
   List,
@@ -10,7 +10,7 @@ import {
   type ListRenderers,
   Text,
   View,
-} from "react-nitro-renderer";
+} from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";

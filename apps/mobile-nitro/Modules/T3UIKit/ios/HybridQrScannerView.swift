@@ -1,6 +1,6 @@
 internal import AVFoundation
 internal import NitroModules
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import UIKit
 
 final class HybridQrScannerView: HybridQrScannerViewSpec {

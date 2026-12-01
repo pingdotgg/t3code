@@ -1,5 +1,5 @@
 internal import QuartzCore
-internal import ReactNitroRenderer
+internal import NitroUIRenderer
 internal import UIKit
 internal import os
 

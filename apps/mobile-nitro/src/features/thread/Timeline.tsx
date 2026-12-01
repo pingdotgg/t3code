@@ -38,8 +38,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { createContext, memo, useContext, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import { Image, Text, View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { Image, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";

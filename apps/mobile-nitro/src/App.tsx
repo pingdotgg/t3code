@@ -7,7 +7,7 @@ import {
   NavigationContainer,
   type StackNavigationProp,
   useNavigation,
-} from "react-nitro-navigation";
+} from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";

@@ -5,7 +5,7 @@ import {
   type NavigationMenuItem,
 } from "app-t3uikit";
 import { useEffect, useRef } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { useTheme } from "./theme.ts";
 
@@ -28,7 +28,7 @@ interface NativeProps extends SharedViewProps {
   minimization?: string;
 }
 
-declare module "react-nitro-renderer" {
+declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     NavigationBarItems: { view: NavigationBarItems; props: NativeProps };
   }

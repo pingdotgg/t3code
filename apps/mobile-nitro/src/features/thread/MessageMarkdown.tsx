@@ -12,9 +12,9 @@ import {
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { memo, useEffect, useMemo, useState } from "react";
-import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
-import { Image } from "react-nitro-renderer";
+import { Image } from "nitro-ui-renderer";
 
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";

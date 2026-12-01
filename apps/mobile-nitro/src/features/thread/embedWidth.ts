@@ -1,11 +1,11 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { useRootContext } from "react-nitro-renderer";
+import { useRootContext } from "nitro-ui-renderer";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** The timeline's side padding for full-width rows. */
 export const TIMELINE_GUTTER = 16;
 
-/** The screen's content size, following rotation and split view (react-nitro-navigation's hook). */
+/** The screen's content size, following rotation and split view (nitro-ui-navigation's hook). */
 export function useScreenSize(): { readonly width: number; readonly height: number } {
   const controller = useRootContext();
   const store = useMemo(() => {
