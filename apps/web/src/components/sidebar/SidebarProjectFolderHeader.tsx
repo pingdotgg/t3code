@@ -1,17 +1,28 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ContextMenuSource } from "@t3tools/contracts";
-import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  CopyIcon,
+  EllipsisIcon,
+  PinIcon,
+  PinOffIcon,
+  SettingsIcon,
+  SquarePenIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo } from "react";
+import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
-import { contextMenuSourceOf } from "../../contextMenuSource";
-import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type {
+  SidebarProjectGroupMember,
+  SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const FOLDER_DOT_CLASS_NAME = {
@@ -27,6 +38,23 @@ const FOLDER_DOT_LABEL = {
   unread: msg(", done", { $context: "project folder status, read after its name" }),
   working: msg(", working", { $context: "project folder status, read after its name" }),
 } as const;
+
+/**
+ * Actions for a folder's menu. A folder can hold one project's checkouts on several
+ * environments: path, count, and removal name a checkout; pin and settings act on the project.
+ */
+export interface ProjectFolderMenuActions {
+  readonly readThreadCount: (member: SidebarProjectGroupMember) => number;
+  readonly canPin: (group: SidebarProjectSnapshot) => boolean;
+  readonly setPinned: (group: SidebarProjectSnapshot, pinned: boolean) => void;
+  readonly copyPath: (path: string) => void;
+  readonly openSettings: (group: SidebarProjectSnapshot) => void;
+  readonly canRemove: (member: SidebarProjectGroupMember) => boolean;
+  /** Confirms first; the folder on disk and its files are kept. */
+  readonly remove: (group: SidebarProjectSnapshot, member: SidebarProjectGroupMember) => void;
+}
+
+type MenuAnchor = { readonly getBoundingClientRect: () => DOMRect } | null;
 
 /** The folder's sidebar tree row; its thread rows name it as their parent. */
 export function sidebarFolderRowId(projectKey: string) {
@@ -44,11 +72,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
-  onContextMenu: (
-    group: SidebarProjectSnapshot,
-    position: { x: number; y: number },
-    source: ContextMenuSource,
-  ) => void;
+  menu: ProjectFolderMenuActions;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -68,6 +92,20 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         })),
       )
     : null;
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Null anchors the menu to its "…" button; a right-click anchors it at the pointer.
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>(null);
+  const handleContextMenu = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    const { clientX: x, clientY: y } = event;
+    // The context-menu key reports no pointer position.
+    setMenuAnchor(
+      x === 0 && y === 0
+        ? null
+        : { getBoundingClientRect: () => DOMRect.fromRect({ x, y, width: 0, height: 0 }) },
+    );
+    setMenuOpen(true);
+  };
   return (
     <li
       data-testid="sidebar-project-folder"
@@ -78,14 +116,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
         onClick={() => props.onToggle(group)}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          props.onContextMenu(
-            group,
-            { x: event.clientX, y: event.clientY },
-            contextMenuSourceOf(event),
-          );
-        }}
+        onContextMenu={handleContextMenu}
         className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ProjectFavicon project={group} className="size-4 shrink-0" />
@@ -111,7 +142,24 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         />
       </button>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-      <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+      <span
+        className={cn(
+          "absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100",
+          menuOpen && "opacity-100",
+        )}
+      >
+        <ProjectFolderMenu
+          group={group}
+          actionFor={rowId}
+          actions={props.menu}
+          open={menuOpen}
+          anchor={menuAnchor}
+          onOpenChange={(open) => {
+            setMenuOpen(open);
+            if (!open) setMenuAnchor(null);
+          }}
+          onNewThread={() => props.onNewThread(group)}
+        />
         <Tooltip>
           <TooltipTrigger
             render={
@@ -136,3 +184,104 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     </li>
   );
 });
+
+function ProjectFolderMenu(props: {
+  group: SidebarProjectSnapshot;
+  actionFor: string;
+  actions: ProjectFolderMenuActions;
+  open: boolean;
+  anchor: MenuAnchor;
+  onOpenChange: (open: boolean) => void;
+  onNewThread: () => void;
+}) {
+  const gt = useGT();
+  const { group, actions, open } = props;
+  const members = group.memberProjects;
+  const several = members.length > 1;
+  const environmentName = (member: SidebarProjectGroupMember) =>
+    member.environmentLabel ?? member.environmentId;
+  // Read only while open; folders render far more often than the menu opens.
+  const threadCounts = open ? members.map(actions.readThreadCount) : [];
+  const canPin = open && actions.canPin(group);
+  const removable = open ? members.filter(actions.canRemove) : [];
+  return (
+    <Menu open={open} onOpenChange={props.onOpenChange}>
+      <MenuTrigger
+        render={
+          <Button
+            data-sidebar-action-for={props.actionFor}
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt("Actions for {name}", { name: group.displayName })}
+          />
+        }
+      >
+        <EllipsisIcon aria-hidden />
+      </MenuTrigger>
+      <MenuPopup
+        side="bottom"
+        align={props.anchor === null ? "end" : "start"}
+        {...(props.anchor === null ? {} : { anchor: props.anchor })}
+        className="max-w-80"
+      >
+        <div className="flex flex-col gap-1 px-2 py-1.5 text-xs">
+          <span className="truncate font-medium text-foreground">{group.displayName}</span>
+          {members.map((member, index) => (
+            <span key={member.physicalProjectKey} className="flex flex-col">
+              <span className="text-muted-foreground">
+                {gt("{count, plural, one {{count} thread} other {{count} threads}}", {
+                  count: threadCounts[index] ?? 0,
+                })}
+                {member.environmentLabel !== null ? ` · ${member.environmentLabel}` : null}
+              </span>
+              <span className="break-all font-mono text-2xs text-muted-foreground">
+                {member.workspaceRoot}
+              </span>
+            </span>
+          ))}
+        </div>
+        <MenuSeparator />
+        <MenuItem onClick={props.onNewThread}>
+          <SquarePenIcon />
+          <T>New thread</T>
+        </MenuItem>
+        {members.map((member) => (
+          <MenuItem
+            key={member.physicalProjectKey}
+            onClick={() => actions.copyPath(member.workspaceRoot)}
+          >
+            <CopyIcon />
+            {several
+              ? gt("Copy path on {environment}", { environment: environmentName(member) })
+              : gt("Copy path")}
+          </MenuItem>
+        ))}
+        {canPin ? (
+          <MenuItem onClick={() => actions.setPinned(group, !group.pinned)}>
+            {group.pinned ? <PinOffIcon /> : <PinIcon />}
+            {group.pinned ? <T>Unpin project</T> : <T>Pin project</T>}
+          </MenuItem>
+        ) : null}
+        <MenuItem onClick={() => actions.openSettings(group)}>
+          <SettingsIcon />
+          <T>Project settings</T>
+        </MenuItem>
+        {removable.length > 0 ? <MenuSeparator /> : null}
+        {removable.map((member) => (
+          <MenuItem
+            key={member.physicalProjectKey}
+            variant="destructive"
+            onClick={() => actions.remove(group, member)}
+          >
+            <Trash2Icon />
+            {several
+              ? gt("Remove from T3 Code on {environment}…", {
+                  environment: environmentName(member),
+                })
+              : gt("Remove from T3 Code…")}
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}

@@ -87,6 +87,7 @@ export interface MetaProjectSidebarSectionProps {
   }) => void;
   readonly onSelectRepository?: (ref: MetaProjectRepositoryRef) => void;
   readonly repositoryActions?: MetaProjectRepositoryActions | undefined;
+  readonly showUncategorizedRepositories?: boolean | undefined;
 }
 
 export function resolveMetaProjectDragEndAssignment(
@@ -548,7 +549,8 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
         </div>
       )}
 
-      {visibleTree.uncategorizedRepositories.length > 0 ? (
+      {props.showUncategorizedRepositories !== false &&
+      visibleTree.uncategorizedRepositories.length > 0 ? (
         <Collapsible
           open={expansion.uncategorizedExpanded}
           onOpenChange={() => setExpansion((prev) => toggleUncategorizedExpanded(prev))}

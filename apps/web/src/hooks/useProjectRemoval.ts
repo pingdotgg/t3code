@@ -8,7 +8,10 @@ import { m as resolveMessage } from "../i18n/messages";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import { readLocalApi } from "../localApi";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useThreadShells, waitForProjectRemoval } from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { metaProjectEnvironment } from "../state/metaProjects";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { projectEnvironment } from "../state/projects";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -32,6 +35,7 @@ export type ProjectRemovalOutcome =
 export function useProjectRemoval() {
   const gt = useGT();
   const threads = useThreadShells();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
@@ -107,6 +111,10 @@ export function useProjectRemoval() {
         draftStore.clearDraftThread(projectDraftThread.draftId);
       }
       draftStore.clearProjectDraftThreadId(projectRef);
+    }
+    // Workspaces list their member projects but do not observe project removals.
+    if (primaryEnvironmentId !== null) {
+      metaProjectEnvironment.refresh(appAtomRegistry, primaryEnvironmentId);
     }
     return { _tag: "Removed", isWholeGroup };
   };

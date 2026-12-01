@@ -64,6 +64,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  isListedThreadLineage,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -126,6 +127,7 @@ import {
   buildSidebarProjectSnapshots,
   getProjectCheckoutSettingsSearch,
   getSidebarProjectSettingsKey,
+  type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
@@ -169,7 +171,11 @@ import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
-import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
+import {
+  readUnloadedThreadCount,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -296,6 +302,7 @@ import { SidebarDraftBlock, useSidebarDrafts } from "./sidebar/SidebarDraftBlock
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
+  type ProjectFolderMenuActions,
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
   SidebarDragBoundary,
@@ -922,6 +929,8 @@ const decodeMetaProjectRole = Schema.decodeOption(MetaProjectRole);
 function SidebarHubSection(props: {
   readonly environmentId: EnvironmentId | null;
   readonly searchQuery: string;
+  /** Project folders already list every project, so the hub repeats them only for the flat list. */
+  readonly showUncategorizedRepositories: boolean;
   readonly onNavigate: () => void;
   readonly onSelectThread: (threadRef: ScopedThreadRef) => void;
 }) {
@@ -1014,18 +1023,12 @@ function SidebarHubSection(props: {
           candidate.environmentId === ref.environmentId && candidate.id === ref.projectId,
       );
       if (group === undefined || member === undefined) return;
-      void (async () => {
-        const outcome = await removeProjectMembers({
-          members: [member],
-          scopeMemberCount: 1,
-          allMembers: group.memberProjects,
-          displayName: group.displayName,
-        });
-        // The tree does not observe project removals.
-        if (outcome._tag === "Removed" && props.environmentId !== null) {
-          metaProjectEnvironment.refresh(appAtomRegistry, props.environmentId);
-        }
-      })();
+      void removeProjectMembers({
+        members: [member],
+        scopeMemberCount: 1,
+        allMembers: group.memberProjects,
+        displayName: group.displayName,
+      });
     },
   };
   const addMember = useAtomCommand(metaProjectEnvironment.addMember);
@@ -1092,6 +1095,7 @@ function SidebarHubSection(props: {
             props.onSelectThread(scopeThreadRef(environmentId, threadId))
           }
           repositoryActions={repositoryActions}
+          showUncategorizedRepositories={props.showUncategorizedRepositories}
         />
       </DndContext>
       <MetaProjectDialog
@@ -1207,7 +1211,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
-  const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const projectFoldersEnabled = useClientSettings(
+    (settings) => settings.sidebarLayout === "projects",
+  );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
@@ -1479,52 +1485,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isMobile) setOpenMobile(false);
     void handleNewThread(scopeProjectRef(group.environmentId, group.id));
   });
-  const handleProjectFolderContextMenu = useStableCallback(
-    (
-      group: SidebarProjectSnapshot,
-      position: { x: number; y: number },
-      source: ContextMenuSource,
-    ) => {
-      const api = readLocalApi();
-      if (!api) return;
-      void (async () => {
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            [
-              { id: "new-thread", label: gt("New thread") },
-              { id: "copy-path", label: gt("Copy path") },
-              ...(canPinProject(group)
-                ? [
-                    group.pinned
-                      ? { id: "unpin", label: gt("Unpin project"), icon: "pin-off" }
-                      : { id: "pin", label: gt("Pin project"), icon: "pin" },
-                  ]
-                : []),
-              { id: "project-settings", label: gt("Project settings"), icon: "settings" },
-            ],
-            position,
-            source,
-          ),
-        );
-        if (clicked._tag === "Failure") return;
-        switch (clicked.value) {
-          case "new-thread":
-            startThreadInProjectFolder(group);
-            return;
-          case "copy-path":
-            copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
-            return;
-          case "pin":
-          case "unpin":
-            setProjectGroupPinned(group, clicked.value === "pin");
-            return;
-          case "project-settings":
-            openProjectSettings(group);
-            return;
-        }
-      })();
-    },
-  );
+  const { removeProjectMembers } = useProjectRemoval();
+  const projectFolderMenu: ProjectFolderMenuActions = {
+    readThreadCount: useStableCallback((member: SidebarProjectGroupMember) => {
+      const memberThreads = threads.filter(
+        (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
+      );
+      return (
+        memberThreads.filter((thread) => isListedThreadLineage(thread.lineage)).length +
+        readUnloadedThreadCount([member], memberThreads)
+      );
+    }),
+    canPin: useStableCallback((group: SidebarProjectSnapshot) => canPinProject(group)),
+    setPinned: useStableCallback((group: SidebarProjectSnapshot, pinned: boolean) =>
+      setProjectGroupPinned(group, pinned),
+    ),
+    copyPath: useStableCallback((path: string) => copyPathToClipboard(path, { path })),
+    openSettings: useStableCallback((group: SidebarProjectSnapshot) => openProjectSettings(group)),
+    canRemove: useStableCallback((member: SidebarProjectGroupMember) =>
+      readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+    ),
+    remove: useStableCallback(
+      (group: SidebarProjectSnapshot, member: SidebarProjectGroupMember) => {
+        void removeProjectMembers({
+          members: [member],
+          scopeMemberCount: 1,
+          allMembers: group.memberProjects,
+          displayName: group.displayName,
+        });
+      },
+    ),
+  };
 
   const {
     workingShelfEnabled,
@@ -1571,14 +1562,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
-    folderGroups: boringSidebarEnabled
+    folderGroups: projectFoldersEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups
       : null,
-    keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    // Empty projects keep a folder so a thread can start there or the project be removed.
+    keepEmptyFolders: (group) => scopedProjectGroups.length > 0 || !group.archived,
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -3217,7 +3208,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
       // The folder sidebar's header button always opens the picker.
-      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      scopedProjectGroups: projectFoldersEnabled ? [] : scopedProjectGroups,
       viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
     });
     if (scopedProjectRef) {
@@ -3504,6 +3495,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarHubSection
             environmentId={primaryEnvironmentId}
             searchQuery={threadSearchQuery}
+            showUncategorizedRepositories={!projectFoldersEnabled}
             onNavigate={() => {
               if (isMobile) setOpenMobile(false);
             }}
@@ -3832,7 +3824,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 hiddenThreads={folder.hiddenThreads}
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
-                                onContextMenu={handleProjectFolderContextMenu}
+                                menu={projectFolderMenu}
                               />,
                             );
                             for (const thread of folder.threads) {
