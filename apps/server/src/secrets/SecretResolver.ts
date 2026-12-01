@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 
 import { BUILT_IN_SECRET_PROVIDER_DRIVER_LIST } from "./secretProviderDefinitions.ts";
 import * as Settings from "../serverSettings.ts";
+import { configuredSecretProviders } from "../plugins/pluginBackends.ts";
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
@@ -12,7 +13,7 @@ export const layer = Layer.unwrap(
     return SecretResolverCore.layer({
       drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
       secretProviders: serverSettings.getSettings.pipe(
-        Effect.map((settings) => settings.secretProviders),
+        Effect.map(configuredSecretProviders),
         Effect.orElseSucceed((): ServerSettings["secretProviders"] => ({})),
       ),
     });

@@ -2,6 +2,7 @@ import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requ
 import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
+  PluginInstallation,
   ProjectId,
   ServerProvider,
   ThreadId,
@@ -108,6 +109,7 @@ const PULL_REQUEST_STATE_LABELS = {
 export function buildComposerSlashCommandItems(
   input: {
     readonly query: string;
+    readonly installedPlugins?: ReadonlyArray<PluginInstallation>;
     readonly atMessageStart: boolean;
     readonly hasThread: boolean;
     readonly hasCompactableConversation?: boolean;
@@ -131,6 +133,20 @@ export function buildComposerSlashCommandItems(
         },
       ]
     : [];
+
+  for (const { enabled, manifest } of input.installedPlugins ?? []) {
+    if (!enabled) continue;
+    for (const command of manifest.contributes?.commands ?? []) {
+      if (!command.id.includes(query) && !command.name.toLowerCase().includes(query)) continue;
+      items.push({
+        id: `plugin:${manifest.id}:${command.id}`,
+        type: "plugin-command",
+        prompt: command.prompt,
+        label: command.name,
+        description: manifest.name,
+      });
+    }
+  }
 
   // Providers expand commands only at the start of a message. T3 commands
   // change local state and do not have this restriction, except `/clear`.
@@ -240,6 +256,8 @@ export function resolveComposerCommandSelection(input: {
     replacement = `$${item.skill.name} `;
   } else if (item.type === "slash-command") {
     replacement = `/${item.command} `;
+  } else if (item.type === "plugin-command") {
+    replacement = item.prompt;
   } else if (item.type === "provider-slash-command") {
     replacement = `/${item.command.name} `;
   } else if (item.type === "model") {
@@ -261,6 +279,7 @@ export function useComposerCommandMenu({
   pullRequestRepository = null,
   threadPullRequests,
   selectedProviderStatus,
+  installedPlugins,
   hasThread,
   hasCompactableConversation,
   offersUsageLimits = false,
@@ -286,6 +305,7 @@ export function useComposerCommandMenu({
   readonly pullRequestRepository?: string | null;
   readonly threadPullRequests?: ReadonlyArray<ThreadPullRequestLink>;
   readonly selectedProviderStatus: ServerProvider | null;
+  readonly installedPlugins?: ReadonlyArray<PluginInstallation> | undefined;
   readonly hasThread: boolean;
   readonly hasCompactableConversation: boolean;
   readonly offersUsageLimits?: boolean;
@@ -416,6 +436,7 @@ export function useComposerCommandMenu({
       const commandItems = buildComposerSlashCommandItems(
         {
           query: q,
+          ...(installedPlugins === undefined ? {} : { installedPlugins }),
           atMessageStart: trigger.rangeStart === 0,
           hasThread,
           hasCompactableConversation,

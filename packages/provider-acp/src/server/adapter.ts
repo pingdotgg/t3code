@@ -266,6 +266,7 @@ const ACP_PROMPT_ACTIVITY_UPDATES: ReadonlySet<string> = new Set([
 ]);
 
 export interface AcpAdapterV2RuntimeInput {
+  readonly resolveProjectEnvironment?: ProviderHost.ProviderHost["Service"]["resolveProjectEnvironment"];
   readonly cwd: string;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly extraRoots?: ReadonlyArray<string>;
@@ -3595,6 +3596,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ): AcpAdapterV2RuntimeInput => {
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
+            ...(host.resolveProjectEnvironment === undefined
+              ? {}
+              : { resolveProjectEnvironment: host.resolveProjectEnvironment }),
             runtimePolicy: input.runtimePolicy,
             ...(input.runtimePolicy.workspace === undefined
               ? {}

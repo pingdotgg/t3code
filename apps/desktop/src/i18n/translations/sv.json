@@ -125,10 +125,15 @@
   "c20a9deaed71bd1c": "Zooma",
   "d207ba3a23f94223": "Lägg alla överst",
   "7a72a6736dd09f82": "Hjälp",
+  "8963e62b7e4f94cf": "Öppna {app}",
+  "602db2dd51046cc3": "Avsluta {app}",
   "953979a4737f48fa": "Inga förslag",
   "202e13f15a3dcd30": "Kopiera länk",
   "8af79268f2349f4c": "Kopiera e-postadress",
   "a9f9254d458e49fe": "Kopiera bild",
+  "08a4527f0f14da7c": "Tillåta att T3 Code fortsätter köras i systemfältet när fönstret stängs?",
+  "0507c085d3e4eb13": "Tillåta att trådar öppnas i separata T3 Code-fönster på den här enheten?",
+  "cdf74c937863ba26": "Tillåt på den här enheten",
   "9c1b20fbc881de5d": "Skrivbordskonfiguration",
   "1b14230874f19eb9": "Bilder"
 }

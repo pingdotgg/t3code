@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "id": "teams-discord-bridge",
+  "name": "Teams and Discord bridge",
+  "version": "1.0.0",
+  "description": "Post thread milestones to configured channels and answer status commands from approved channel members.",
+  "contributes": {
+    "automation": [{ "id": "channel-bridge", "trigger": "milestones", "entrypoint": "worker.mjs" }]
+  }
+}

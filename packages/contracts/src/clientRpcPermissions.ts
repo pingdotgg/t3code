@@ -19,6 +19,15 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.pluginsCollectionMutate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginsAccountExport]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsAccountImport]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSkillsSet]: AuthSettingsWriteScope,
+  [WS_METHODS.pluginsSubscribeDraft]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginsSaveDraft]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginsInstall]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.pluginsSetEnabled]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.pluginsRemove]: AuthEnvironmentMaintainScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.agentSessionsImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.agentSessionsImportWithProgress]: AuthOrchestrationOperateScope,
@@ -122,6 +131,9 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.pluginsSubscribeDraft || method === WS_METHODS.pluginsSaveDraft) {
+    return [AuthOrchestrationOperateScope, AuthEnvironmentMaintainScope];
+  }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

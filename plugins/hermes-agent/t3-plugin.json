@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "id": "hermes-agent",
+  "name": "Hermes Agent",
+  "version": "1.0.0",
+  "description": "Connect a local Hermes Agent installation with ACP support.",
+  "contributes": {
+    "providers": [
+      {
+        "id": "hermes",
+        "name": "Hermes Agent",
+        "command": "hermes",
+        "args": ["acp"]
+      }
+    ]
+  }
+}

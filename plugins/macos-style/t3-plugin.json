@@ -1,0 +1,15 @@
+{
+  "apiVersion": 1,
+  "id": "macos-style",
+  "name": "macOS interface style",
+  "version": "1.0.0",
+  "description": "Turn on the inset, rounded sidebar and matching chat chrome in the plugin settings for this device.",
+  "contributes": {
+    "shellStyle": {
+      "inset": 8,
+      "radius": 14,
+      "lightMaterial": "#f2f2f5",
+      "darkMaterial": "#28282b"
+    }
+  }
+}

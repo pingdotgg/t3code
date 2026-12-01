@@ -111,6 +111,11 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  getDesktopPluginTrust: () => ipcRenderer.invoke(IpcChannels.GET_DESKTOP_PLUGIN_TRUST_CHANNEL),
+  setDesktopPluginTrust: (capability, allowed) =>
+    ipcRenderer.invoke(IpcChannels.SET_DESKTOP_PLUGIN_TRUST_CHANNEL, { capability, allowed }),
+  openPluginThreadWindow: (ref) =>
+    ipcRenderer.invoke(IpcChannels.OPEN_PLUGIN_THREAD_WINDOW_CHANNEL, ref),
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {

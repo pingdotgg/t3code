@@ -1,0 +1,19 @@
+{
+  "apiVersion": 1,
+  "id": "task-inbox",
+  "name": "Task result inbox",
+  "version": "1.0.0",
+  "description": "Review the latest finished run per project thread. Read and archive state belongs to this signed-in client.",
+  "contributes": {
+    "collections": [
+      {
+        "id": "entries",
+        "name": "Task result inbox",
+        "scope": "project",
+        "visibility": "session",
+        "source": "project-results",
+        "fields": []
+      }
+    ]
+  }
+}

@@ -1,3 +1,4 @@
+import { usePluginFileRenderer } from "../../plugins/usePluginFileRenderer";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
@@ -103,9 +104,18 @@ export function AttachmentFilePreview(props: {
   onRemove?: () => void;
   onClose?: () => void;
 }) {
-  const kind = filePreviewKind(props);
+  const builtinKind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
-  const delimiter = filePreviewDelimiter(props);
+  const builtinDelimiter = filePreviewDelimiter(props);
+  const pluginRenderer = usePluginFileRenderer(
+    props.asset?.environmentId ?? props.threadRef?.environmentId ?? null,
+    !builtinDelimiter && (builtinKind === "text" || builtinKind === "unsupported")
+      ? props.name
+      : null,
+  );
+  const kind = pluginRenderer === "markdown" ? "markdown" : pluginRenderer ? "text" : builtinKind;
+  const delimiter =
+    builtinDelimiter ?? (pluginRenderer === "csv" ? "," : pluginRenderer === "tsv" ? "\t" : null);
   const renderedMode =
     kind === "mermaid"
       ? "mermaid"

@@ -1,0 +1,32 @@
+{
+  "apiVersion": 1,
+  "id": "team-side-discussions",
+  "name": "Team side discussions",
+  "version": "1.0.0",
+  "description": "Leave messages on a thread for teammates. Each message shows who posted it.",
+  "contributes": {
+    "collections": [
+      {
+        "id": "entries",
+        "name": "Team side discussions",
+        "scope": "thread",
+        "visibility": "workspace",
+        "editPolicy": "creator",
+        "fields": [
+          {
+            "id": "title",
+            "label": "Topic",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "id": "message",
+            "label": "Message",
+            "kind": "multiline",
+            "required": true
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -125,10 +125,15 @@
   "c20a9deaed71bd1c": "Zoom",
   "d207ba3a23f94223": "Bring All to Front",
   "7a72a6736dd09f82": "Help",
+  "8963e62b7e4f94cf": "Open {app}",
+  "602db2dd51046cc3": "Quit {app}",
   "953979a4737f48fa": "No suggestions",
   "202e13f15a3dcd30": "Copy Link",
   "8af79268f2349f4c": "Copy Email Address",
   "a9f9254d458e49fe": "Copy Image",
+  "08a4527f0f14da7c": "Allow T3 Code to keep running in the system tray when you close its window?",
+  "0507c085d3e4eb13": "Allow threads to open in separate T3 Code windows on this device?",
+  "cdf74c937863ba26": "Allow on this device",
   "9c1b20fbc881de5d": "Desktop config",
   "1b14230874f19eb9": "Images"
 }

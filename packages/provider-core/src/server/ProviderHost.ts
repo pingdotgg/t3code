@@ -44,6 +44,10 @@ export class ProviderHost extends Context.Service<
       /** Changes buffered from the moment the scoped subscription is acquired. */
       readonly subscribe: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
     };
+    readonly resolveProjectEnvironment?: (
+      cwd: string | undefined,
+      environment: NodeJS.ProcessEnv,
+    ) => Effect.Effect<NodeJS.ProcessEnv>;
     readonly shouldRunBackgroundWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
     /** Completes once server startup finishes; first provider checks wait for it. */
     readonly awaitServerReady?: Effect.Effect<void>;

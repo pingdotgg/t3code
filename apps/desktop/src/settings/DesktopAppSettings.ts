@@ -1,3 +1,4 @@
+import { DesktopPluginTrust, type DesktopPluginCapability } from "@t3tools/contracts";
 import {
   DesktopServerExposureModeSchema,
   DesktopUpdateChannelSchema,
@@ -28,6 +29,7 @@ import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
 export interface DesktopSettings {
+  readonly pluginTrust: DesktopPluginTrust;
   readonly localEnvironmentEnabled: boolean;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
   readonly mainWindowBounds: DesktopWindowBounds | null;
@@ -69,6 +71,7 @@ export const DEFAULT_MAIN_WINDOW_SIZE = {
 } as const;
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+  pluginTrust: { closeToTray: false, threadPopout: false },
   localEnvironmentEnabled: true,
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
   mainWindowBounds: null,
@@ -96,6 +99,7 @@ const optionalReadableKey = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
 
 const DesktopSettingsDocument = Schema.Struct({
+  pluginTrust: optionalReadableKey(DesktopPluginTrust),
   localEnvironmentEnabled: optionalReadableKey(Schema.Boolean),
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
   mainWindowBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsDocument)),
@@ -153,6 +157,10 @@ export class DesktopAppSettings extends Context.Service<
   {
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
+    readonly setPluginTrust: (
+      capability: DesktopPluginCapability,
+      allowed: boolean,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setLocalEnvironmentEnabled: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -225,6 +233,7 @@ function normalizeDesktopSettingsDocument(
     (parsed.wslBackendEnabled === undefined && parsed.wslMode === "wsl");
 
   return {
+    pluginTrust: parsed.pluginTrust ?? defaultSettings.pluginTrust,
     localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
@@ -248,6 +257,10 @@ function toDesktopSettingsDocument(
   defaults: DesktopSettings,
 ): DesktopSettingsDocument {
   const document: Mutable<DesktopSettingsDocument> = {};
+
+  if (settings.pluginTrust.closeToTray || settings.pluginTrust.threadPopout) {
+    document.pluginTrust = settings.pluginTrust;
+  }
 
   if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled) {
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
@@ -374,6 +387,16 @@ function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSetting
         ...settings,
         wslOnly: enabled,
       };
+}
+
+function setPluginTrust(
+  settings: DesktopSettings,
+  capability: DesktopPluginCapability,
+  allowed: boolean,
+): DesktopSettings {
+  return settings.pluginTrust[capability] === allowed
+    ? settings
+    : { ...settings, pluginTrust: { ...settings.pluginTrust, [capability]: allowed } };
 }
 
 function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean): DesktopSettings {
@@ -529,6 +552,9 @@ export const make = Effect.gen(function* () {
     });
 
   return DesktopAppSettings.of({
+    setPluginTrust: Effect.fn("desktop.settings.setPluginTrust")((capability, allowed) =>
+      persist((settings) => setPluginTrust(settings, capability, allowed)),
+    ),
     get: SynchronizedRef.get(settingsRef),
     load: Effect.gen(function* () {
       const settings = yield* readSettings(
@@ -628,6 +654,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         });
 
       return DesktopAppSettings.of({
+        setPluginTrust: Effect.fn("DesktopAppSettings.setPluginTrust")((capability, allowed) =>
+          update((settings) => setPluginTrust(settings, capability, allowed)),
+        ),
         get: SynchronizedRef.get(settingsRef),
         load: SynchronizedRef.get(settingsRef),
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(

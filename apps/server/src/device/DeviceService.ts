@@ -24,8 +24,7 @@ import {
   DeviceSimlockIdentityError,
   type DeviceSimlockIdentityInput,
   type DeviceHostConfig,
-  type EasDeviceHostConfig,
-  type SimlockDeviceHostConfig,
+  type ServerSettings as ServerSettingsValue,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
   LOCAL_DEVICE_HOST_ID,
@@ -1585,26 +1584,22 @@ export const make = Effect.gen(function* () {
   });
   const changes = yield* settings.subscribeChanges;
   // Each kind has its own settings list; an id two lists share stays the first one's.
-  const configuredHosts = (value: {
-    readonly deviceHosts: ReadonlyArray<SshDeviceHostConfig>;
-    readonly easDeviceHosts: ReadonlyArray<EasDeviceHostConfig>;
-    readonly simlockDeviceHosts: ReadonlyArray<SimlockDeviceHostConfig>;
-    readonly simlockDeviceHostsEnabled: boolean;
-  }): ReadonlyArray<DeviceHostConfig> => {
+  const reconcileSettings = Effect.fn("DeviceService.reconcileSettings")(function* (
+    value: ServerSettingsValue,
+  ) {
     const hosts: Array<DeviceHostConfig> = [...value.deviceHosts];
     for (const host of [
       ...value.easDeviceHosts,
-      ...(value.simlockDeviceHostsEnabled ? value.simlockDeviceHosts : []),
+      ...value.simlockDeviceHosts,
+      ...(value.pluginDeviceHosts ?? []).map(({ host }) => host),
     ]) {
+      if (host.kind === "simlock" && !value.simlockDeviceHostsEnabled) continue;
       if (!hosts.some((existing) => existing.id === host.id)) hosts.push(host);
     }
-    return hosts;
-  };
-  yield* reconcile(configuredHosts(yield* settings.getSettings));
-  yield* changes.pipe(
-    Stream.runForEach((value) => reconcile(configuredHosts(value))),
-    Effect.forkIn(scope),
-  );
+    yield* reconcile(hosts);
+  });
+  yield* reconcileSettings(yield* settings.getSettings);
+  yield* changes.pipe(Stream.runForEach(reconcileSettings), Effect.forkIn(scope));
   yield* Effect.addFinalizer(() =>
     Effect.forEach(configured.values(), (value) => Scope.close(value.scope, Exit.void), {
       discard: true,

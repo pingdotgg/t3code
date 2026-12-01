@@ -1,0 +1,35 @@
+{
+  "apiVersion": 1,
+  "id": "two-tone-dark",
+  "name": "Two-tone dark appearance",
+  "version": "1.0.0",
+  "description": "Choose Dark gray or OLED in the plugin settings for this device. The palette applies when the app resolves to dark mode.",
+  "contributes": {
+    "darkPalettes": [
+      {
+        "name": "Dark gray",
+        "colors": {
+          "canvas": "#1d1d20",
+          "sidebar": "#18181b",
+          "raised": "#252528",
+          "popover": "#29292d",
+          "message": "#2e2e33",
+          "muted": "#202023",
+          "accent": "#2a2b2f"
+        }
+      },
+      {
+        "name": "OLED",
+        "colors": {
+          "canvas": "#000000",
+          "sidebar": "#000000",
+          "raised": "#111113",
+          "popover": "#151518",
+          "message": "#1c1c20",
+          "muted": "#111113",
+          "accent": "#202024"
+        }
+      }
+    ]
+  }
+}

@@ -28,12 +28,14 @@ export function ThreadDetailsSection({
   title,
   children,
   contentRef,
+  collapseKey = title,
   summary,
   action,
   variant = "card",
   ...props
 }: Omit<ComponentProps<"section">, "className" | "style" | "title" | "aria-labelledby"> & {
   title: string;
+  collapseKey?: string;
   contentRef?: Ref<HTMLDivElement>;
   summary?: ReactNode;
   action?: ReactNode;
@@ -41,7 +43,7 @@ export function ThreadDetailsSection({
 }) {
   const contentId = useId();
   const [isCollapsed, setCollapsed] = useLocalStorage(
-    "thread-details:collapsed:" + title,
+    "thread-details:collapsed:" + collapseKey,
     false,
     Schema.Boolean,
   );

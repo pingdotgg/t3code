@@ -1,4 +1,6 @@
 import "vite-plus/test/config";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The pack plugin embeds worker entrypoint source.
+import * as NodeFSP from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
 import { defineConfig, mergeConfig } from "vite-plus";
@@ -8,6 +10,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
+import { pluginCatalog } from "./src/plugins/catalog.ts";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
 // NSIS install time tracks file count, not bytes.
@@ -19,6 +22,11 @@ import {
 export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
+const automationLoaderPath = NodePath.join(
+  import.meta.dirname,
+  "src/plugins/bundledAutomationEntries.ts",
+);
+const pluginsPath = NodePath.join(import.meta.dirname, "../../plugins");
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
 const buildVersion =
@@ -98,6 +106,37 @@ export default mergeConfig(
     },
     pack: {
       plugins: [
+        {
+          name: "t3code:bundled-automation",
+          async load(id) {
+            if (NodePath.resolve(id) !== automationLoaderPath) return;
+            const workers = Object.fromEntries(
+              await Promise.all(
+                pluginCatalog.flatMap((manifest) => {
+                  const contributes = "contributes" in manifest ? manifest.contributes : undefined;
+                  const entries =
+                    contributes && "automation" in contributes ? contributes.automation : [];
+                  return entries.map(
+                    async ({ entrypoint }) =>
+                      [
+                        `${manifest.id}/${entrypoint}`,
+                        await NodeFSP.readFile(
+                          NodePath.join(pluginsPath, manifest.id, entrypoint),
+                          "utf8",
+                        ),
+                      ] as const,
+                  );
+                }),
+              ),
+            );
+            return `const entries = ${JSON.stringify(workers)};
+export async function readEntry(pluginId, entrypoint) {
+  const source = entries[pluginId + "/" + entrypoint];
+  if (source === undefined) throw new Error("Automation entrypoint was not bundled.");
+  return source;
+}`;
+          },
+        },
         {
           // Every server module reads its version from this manifest import.
           name: "t3code:build-version",

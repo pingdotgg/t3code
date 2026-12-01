@@ -58,6 +58,21 @@ describe("git action copy", () => {
     ).toBe("No local commits to include in a PR.");
   });
 
+  it("offers pushes and existing links for a read-only forge", () => {
+    const forge = status({
+      aheadCount: 1,
+      sourceControlProvider: {
+        kind: SourceControlProviderKind.make("plugin-forge-test"),
+        name: "Test forge",
+        baseUrl: "https://forge.example.test",
+        readOnly: true,
+      },
+    });
+    expect(resolveQuickAction(forge, false)).toMatchObject({ kind: "run_action", action: "push" });
+    expect(buildMenuItems(forge, false).map(({ id }) => id)).toEqual(["commit", "push"]);
+    expect(buildMenuItems({ ...forge, pr: openPr }, false).at(-1)?.kind).toBe("open_pr");
+  });
+
   it("says MR for a GitLab ref", () => {
     expect(resolveQuickAction(status({ ...gitLab, aheadCount: 1 }), false).label).toBe(
       "Push & create MR",

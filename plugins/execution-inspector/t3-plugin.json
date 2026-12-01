@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "execution-inspector",
+  "name": "Execution inspector",
+  "version": "1.0.0",
+  "description": "Inspect recent runs and execution events in the active thread.",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "name": "Execution inspector",
+        "data": "thread-execution"
+      }
+    ]
+  }
+}

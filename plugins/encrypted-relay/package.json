@@ -1,0 +1,18 @@
+{
+  "name": "@t3code-fork-plugins/encrypted-relay",
+  "version": "1.0.0",
+  "description": "Host-key-pinned OpenSSH forwarding for an existing T3 Code server",
+  "license": "MIT",
+  "bin": {
+    "t3-encrypted-relay": "./relay.mjs"
+  },
+  "files": [
+    "relay.mjs",
+    "README.md",
+    "t3-plugin.json"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

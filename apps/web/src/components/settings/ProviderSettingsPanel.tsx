@@ -1,3 +1,4 @@
+import { usePluginOrdering } from "../../plugins/usePluginOrdering";
 import { SettingsGroup } from "./SettingsGroup";
 import { Link } from "@tanstack/react-router";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -41,7 +42,7 @@ import {
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
-import { BotIcon, DownloadIcon, PlusIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, BotIcon, DownloadIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
@@ -611,6 +612,7 @@ export function EnvironmentProviderSettings({
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const ordering = usePluginOrdering(environmentId);
   const settings = useEnvironmentSettings(environmentId);
   const managedPolicy = useManagedPolicy(environmentId);
   // A policy that allows no provider leaves nothing to add.
@@ -848,9 +850,10 @@ export function EnvironmentProviderSettings({
     selectedInstanceId === targetInstanceId &&
     !rows.some((row) => row.instanceId === targetInstanceId);
   // The detail shows the explicit pick (a row, a deep link, or a new instance), else the first row.
+  const orderedRows = ordering.sorted(rows);
   const selectedRow =
     rows.find((row) => row.instanceId === selectedInstanceId) ??
-    (targetInstanceMissing ? null : (rows[0] ?? null));
+    (targetInstanceMissing ? null : (orderedRows[0] ?? null));
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,
@@ -1165,7 +1168,49 @@ export function EnvironmentProviderSettings({
               aria-label={gt("Provider instances")}
               className="flex min-w-0 flex-col gap-0.5 border-divider p-1.5 @max-[44rem]/providers:border-b @min-[44rem]/providers:border-r"
             >
-              {rows.map((row) => renderProviderInstance(row, "list"))}
+              {orderedRows.map((row, index) =>
+                !ordering.label ? (
+                  renderProviderInstance(row, "list")
+                ) : (
+                  <div key={row.instanceId} className="flex min-w-0 items-center gap-1">
+                    <div className="min-w-0 flex-1">{renderProviderInstance(row, "list")}</div>
+                    {ordering.label ? (
+                      <div role="group" aria-label={ordering.label} className="flex shrink-0 gap-1">
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={gt("Move provider up")}
+                          disabled={index === 0}
+                          onClick={() =>
+                            ordering.move(
+                              orderedRows.map(({ instanceId }) => instanceId),
+                              index,
+                              -1,
+                            )
+                          }
+                        >
+                          <ArrowUpIcon />
+                        </Button>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={gt("Move provider down")}
+                          disabled={index === orderedRows.length - 1}
+                          onClick={() =>
+                            ordering.move(
+                              orderedRows.map(({ instanceId }) => instanceId),
+                              index,
+                              1,
+                            )
+                          }
+                        >
+                          <ArrowDownIcon />
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ),
+              )}
             </nav>
             {selectedRow ? (
               <div key={selectedRow.instanceId} className="min-w-0 space-y-4 p-4">

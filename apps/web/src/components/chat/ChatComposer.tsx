@@ -1,3 +1,10 @@
+import { ComposerDraftSync } from "../../plugins/ComposerDraftSync";
+import { PluginModelPresets } from "../../plugins/PluginModelPresets";
+import {
+  commandArgumentChoices,
+  detectCommandArgumentTrigger,
+} from "../../plugins/pluginCommandArguments";
+import { usePluginPreferences } from "../../plugins/usePluginPreference";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -91,7 +98,7 @@ import {
   composerRequiresModifier,
   composerSubmissionIntentForKey,
   composerStateAtPromptEnd,
-  detectComposerTrigger,
+  detectComposerTrigger as detectCoreComposerTrigger,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
@@ -389,6 +396,7 @@ export interface ChatComposerHandle {
   addDroppedFiles: (files: File[]) => void;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
+  insertPluginPrompt?: (targetKey: string, prompt: string) => boolean;
   insertTextAtEnd: (
     text: string,
     options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
@@ -1174,6 +1182,10 @@ export function ChatComposer(props: ChatComposerProps) {
     selectedModel,
     selectedModelOptionsForDispatch,
   );
+  const argumentPicker = usePluginPreferences(environmentId, "commandArguments").length > 0;
+  const detectComposerTrigger = (text: string, cursor: number) =>
+    detectCoreComposerTrigger(text, cursor) ??
+    (argumentPicker ? detectCommandArgumentTrigger(text, cursor) : null);
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -1376,7 +1388,7 @@ export function ChatComposer(props: ChatComposerProps) {
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
-    composerTrigger,
+    composerTrigger: composerTrigger?.kind === "slash-argument" ? null : composerTrigger,
     environmentId,
     linkedEnvironments,
     gitCwd,
@@ -1398,11 +1410,28 @@ export function ChatComposer(props: ChatComposerProps) {
   });
 
   // The menu shows labelled groups; flattening them keeps arrow order equal to what it shows.
+  const argumentCommand =
+    composerTrigger?.kind === "slash-argument" && argumentPicker
+      ? selectedProviderSlashCommands.find(
+          ({ name }) => name.toLowerCase() === composerTrigger.command?.toLowerCase(),
+        )
+      : undefined;
+  const argumentItems = commandArgumentChoices(argumentCommand, composerTrigger?.query ?? "").map(
+    (value): ComposerCommandItem => ({
+      id: `argument:${value}`,
+      type: "slash-argument",
+      label: value,
+      description: argumentCommand?.description ?? "",
+    }),
+  );
   const composerMenuItems = groupComposerCommandItems(
-    rankedComposerMenuItems,
+    composerTrigger?.kind === "slash-argument" ? argumentItems : rankedComposerMenuItems,
     composerTrigger?.kind ?? null,
   ).flatMap((group) => group.items);
-  const composerMenuOpen = Boolean(composerTrigger) && isComposerEditorFocused;
+  const composerMenuOpen =
+    Boolean(composerTrigger) &&
+    isComposerEditorFocused &&
+    (composerTrigger?.kind !== "slash-argument" || argumentItems.length > 0);
   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
     items: composerMenuItems,
     highlightedItemId: composerHighlightedItemId,
@@ -2238,6 +2267,26 @@ export function ChatComposer(props: ChatComposerProps) {
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "slash-argument") {
+      if (trigger.kind !== "slash-argument") return;
+      const command = selectedProviderSlashCommands.find(
+        ({ name }) => name.toLowerCase() === trigger.command?.toLowerCase(),
+      );
+      if (!commandArgumentChoices(command, trigger.query).includes(item.label)) return;
+      const replacing = /^[\w-]*/.exec(snapshot.value.slice(trigger.rangeEnd))?.[0].length ?? 0;
+      const end = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd + replacing,
+        `${item.label} `,
+      );
+      if (
+        applyPromptReplacement(trigger.rangeStart, end, `${item.label} `, {
+          expectedText: snapshot.value.slice(trigger.rangeStart, end),
+        })
+      )
+        setComposerHighlightedItemId(null);
+      return;
+    }
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -3590,6 +3639,11 @@ export function ChatComposer(props: ChatComposerProps) {
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),
+      insertPluginPrompt: (targetKey, text) =>
+        targetKey === composerDraftTargetKey &&
+        !isEditingQueuedMessage &&
+        pendingUserInputs.length === 0 &&
+        insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true }),
       insertTextAtEnd: insertComposerTextAtEndStable,
       pasteTextAtEnd: (clipboardData, options) => {
         if (!canInsertComposerText) return false;
@@ -3820,6 +3874,7 @@ export function ChatComposer(props: ChatComposerProps) {
       foldPastedText,
       composerDraftTarget,
       composerModelOptions,
+      composerDraftTargetKey,
       isEditingQueuedMessage,
       composerCursor,
       activePendingProgress,
@@ -4028,6 +4083,20 @@ export function ChatComposer(props: ChatComposerProps) {
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {!noProviderAvailable && !isEditingQueuedMessage && pendingUserInputs.length === 0 ? (
+        <PluginModelPresets
+          environmentId={environmentId}
+          selection={selectedModelSelection}
+          getModelDisabledReason={getModelDisabledReason}
+          onApply={(selection) => {
+            useComposerDraftStore.getState().setModelSelection(composerDraftTarget, selection, {
+              explicit: true,
+              replaceOptions: true,
+            });
+            focusComposer();
+          }}
+        />
+      ) : null}
       {requestCardHost && requestCard ? (
         <InComposerHost host={requestCardHost} className="contents">
           {requestCard}
@@ -4055,6 +4124,20 @@ export function ChatComposer(props: ChatComposerProps) {
           {composerControls}
         </InComposerHost>
       ) : null}
+      {routeKind === "server" &&
+        environmentId &&
+        activeProjectId &&
+        activeThreadId &&
+        canOperateThread &&
+        !queuedEditOwnsComposer && (
+          <ComposerDraftSync
+            environmentId={environmentId}
+            projectId={activeProjectId}
+            threadId={activeThreadId}
+            text={prompt}
+            apply={setPrompt}
+          />
+        )}
       <ComposerBanner.Dock>
         <ComposerBannerStack items={shelfItems} />
       </ComposerBanner.Dock>

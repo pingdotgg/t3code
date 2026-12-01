@@ -223,6 +223,7 @@ describe("DesktopSettings", () => {
         );
 
         assert.deepEqual(yield* settings.load, {
+          pluginTrust: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.pluginTrust,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
@@ -236,6 +237,25 @@ describe("DesktopSettings", () => {
           wslOnly: false,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
+      }),
+    ),
+  );
+
+  it.effect("persists each desktop plugin approval independently and supports revocation", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        assert.deepEqual((yield* settings.load).pluginTrust, {
+          closeToTray: false,
+          threadPopout: false,
+        });
+        yield* settings.setPluginTrust("closeToTray", true);
+        yield* settings.setPluginTrust("threadPopout", true);
+        yield* settings.setPluginTrust("closeToTray", false);
+        assert.deepEqual((yield* settings.load).pluginTrust, {
+          closeToTray: false,
+          threadPopout: true,
+        });
       }),
     ),
   );
@@ -376,6 +396,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          pluginTrust: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.pluginTrust,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -405,6 +426,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          pluginTrust: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.pluginTrust,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,

@@ -10,6 +10,9 @@ import {
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
+import { IssueTrackerHost } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { PluginCatalog } from "../plugins/PluginCatalog.ts";
+import { makePluginIssueTracker, PluginProtocolFetch } from "../plugins/PluginSourceControl.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
 
@@ -27,22 +30,45 @@ export class IssueTrackerRegistry extends Context.Service<
 /** Exported for tests, which stand a registry up from trackers they supply themselves. */
 export function fromTrackers(
   trackers: ReadonlyArray<IssueTrackerApi>,
+  pluginTrackers: () => ReadonlyArray<StandaloneIssueTrackerApi> = () => [],
 ): IssueTrackerRegistry["Service"] {
   const byKind = new Map(trackers.map((tracker) => [tracker.kind, tracker]));
   return {
-    get: (kind) => byKind.get(kind) ?? null,
-    kinds: trackers.map((tracker) => tracker.kind),
-    standalone: trackers.filter(isStandaloneIssueTracker),
+    get: (kind) =>
+      byKind.get(kind) ?? pluginTrackers().find((tracker) => tracker.kind === kind) ?? null,
+    get kinds() {
+      return [...byKind.keys(), ...pluginTrackers().map((tracker) => tracker.kind)];
+    },
+    get standalone() {
+      return [...trackers.filter(isStandaloneIssueTracker), ...pluginTrackers()];
+    },
   };
 }
 
 /** Trackers that are not a git host's own. Each signs requests with a credential from Settings. */
 const STANDALONE_TRACKERS = [LinearDriver.make, JiraDriver.make];
 
-const make = Effect.gen(function* () {
+/** @public */
+export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const standalone = yield* Effect.all(STANDALONE_TRACKERS);
-  return fromTrackers([...drivers.flatMap(({ instance }) => instance.issues ?? []), ...standalone]);
+  const catalog = yield* PluginCatalog;
+  const fetchProtocol = yield* PluginProtocolFetch;
+  const { credentials } = yield* IssueTrackerHost;
+  return fromTrackers(
+    [...drivers.flatMap(({ instance }) => instance.issues ?? []), ...standalone],
+    () =>
+      catalog.enabledSnapshot().flatMap((manifest) => {
+        const config = manifest.contributes?.issueTracker;
+        return config === undefined
+          ? []
+          : [
+              makePluginIssueTracker(fetchProtocol, credentials, manifest.id, config, () =>
+                catalog.enabledSnapshot().includes(manifest),
+              ),
+            ];
+      }),
+  );
 });
 
 export const layer = Layer.effect(IssueTrackerRegistry, make).pipe(

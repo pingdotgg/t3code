@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "id": "deepseek-harness",
+  "name": "DeepSeek Harness",
+  "version": "1.0.0",
+  "description": "Connect the DeepSeek Harness CLI installed on this environment.",
+  "contributes": {
+    "providers": [
+      {
+        "id": "dsh",
+        "name": "DeepSeek Harness",
+        "command": "dsh",
+        "args": ["--profile", "acp"]
+      }
+    ]
+  }
+}

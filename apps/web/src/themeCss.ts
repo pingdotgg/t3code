@@ -103,6 +103,22 @@ function stripFetches(parent: RuleParent): void {
   }
 }
 
+function replaceFilteredCss(sheet: CSSStyleSheet, css: string) {
+  sheet.replaceSync(withoutFetchingShorthands(css));
+  stripFetches(sheet);
+}
+
+export function sanitizeThemeCss(css: string): string {
+  if (typeof CSSStyleSheet === "undefined") return "";
+  try {
+    const sheet = new CSSStyleSheet();
+    replaceFilteredCss(sheet, css);
+    return Array.from(sheet.cssRules, (rule) => rule.cssText).join("\n");
+  } catch {
+    return "";
+  }
+}
+
 export function applyThemeCss(css: string | undefined): void {
   if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
   const next = css ?? "";
@@ -113,8 +129,7 @@ export function applyThemeCss(css: string | undefined): void {
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeSheet];
   }
   try {
-    themeSheet.replaceSync(withoutFetchingShorthands(next));
-    stripFetches(themeSheet);
+    replaceFilteredCss(themeSheet, next);
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
     themeSheet.replaceSync("");

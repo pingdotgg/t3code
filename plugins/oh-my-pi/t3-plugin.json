@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "id": "oh-my-pi",
+  "name": "Oh My Pi",
+  "version": "1.0.0",
+  "description": "Connect the Oh My Pi CLI installed on this environment.",
+  "contributes": {
+    "providers": [
+      {
+        "id": "omp",
+        "name": "Oh My Pi",
+        "command": "omp",
+        "args": ["acp"]
+      }
+    ]
+  }
+}

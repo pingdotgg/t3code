@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "id": "telemetry-free",
+  "name": "Telemetry-free mode",
+  "version": "1.0.0",
+  "description": "Turn off this server's product analytics and T3 Connect broker trace exports.",
+  "contributes": {
+    "telemetry": "disable-product-telemetry"
+  }
+}

@@ -8,6 +8,7 @@ const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "w
 export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
   readonly mainWebContentsId: number;
+  readonly isAdditionalTrustedWebContents?: (id: number) => boolean;
   readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
@@ -86,13 +87,18 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: 
 
 /**
  * Strips Electron's synthetic `Origin` (`t3code://app`) and `Sec-Fetch-*` headers on outbound
- * main-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
+ * app-renderer requests so origin-checking reverse proxies treat Desktop like native T3 clients.
  */
 export function stripDesktopOriginHeaders(
   policy: MainWindowRequestHeaderPolicy,
   details: MainWindowRequestHeaderDetails,
 ): Record<string, string> | undefined {
-  if (details.webContentsId !== policy.mainWebContentsId) return undefined;
+  if (
+    details.webContentsId !== policy.mainWebContentsId &&
+    (details.webContentsId === undefined ||
+      !policy.isAdditionalTrustedWebContents?.(details.webContentsId))
+  )
+    return undefined;
   if (isSubframe(details)) return undefined;
   if (!hasExactDesktopOriginHeader(details.requestHeaders, policy.desktopOrigin)) {
     return undefined;

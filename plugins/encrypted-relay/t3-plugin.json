@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "id": "encrypted-relay",
+  "name": "Encrypted relay",
+  "version": "1.0.0",
+  "description": "Configure a host-key-pinned SSH connection for this environment, with support for an SSH jump host.",
+  "contributes": {
+    "encryptedTransport": "pinned-ssh"
+  }
+}

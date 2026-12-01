@@ -1,7 +1,17 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import { withCatalogProviderToolBindings } from "../plugins/providerToolBindings.ts";
+import {
+  CommandId,
+  MessageId,
+  resolveProjectProviderInstanceEnabled,
+  type OrchestrationV2Command,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PluginCatalog from "../plugins/PluginCatalog.ts";
+import { poolFallback } from "../plugins/ProviderToolPolicy.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -93,6 +103,84 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const plugins = Option.getOrUndefined(yield* Effect.serviceOption(PluginCatalog.PluginCatalog));
+  const providers = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  if (plugins !== undefined && providers !== undefined) {
+    yield* forkParked(
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+        Effect.gen(function* () {
+          if (
+            event.type !== "run.updated" ||
+            event.payload.status !== "failed" ||
+            event.payload.manualContinuationOfRunId !== undefined
+          )
+            return;
+          const enabled = yield* plugins.listEnabled;
+          if (
+            !enabled.some(
+              ({ contributes }) => contributes?.providerTools?.accountPools !== undefined,
+            )
+          )
+            return;
+          const currentSettings = yield* settings.getSettings;
+          const manifests = withCatalogProviderToolBindings(enabled, currentSettings);
+          if (
+            !manifests.some(
+              (plugin) => (plugin.contributes?.providerTools?.accountPools?.length ?? 0) > 0,
+            )
+          )
+            return;
+          const thread = yield* projections.getThreadShell(event.threadId);
+          if (
+            thread === null ||
+            thread.lastErrorClass !== "usage_limit" ||
+            thread.latestRunId !== event.payload.id ||
+            thread.archivedAt !== null ||
+            thread.settledOverride === "settled" ||
+            thread.pendingRuntimeRequest !== null ||
+            thread.latestRunStopRequested === true ||
+            thread.linkOrigin !== undefined
+          )
+            return;
+          const now = yield* DateTime.now;
+          if (
+            thread.snoozedUntil != null &&
+            DateTime.toEpochMillis(thread.snoozedUntil) > DateTime.toEpochMillis(now)
+          )
+            return;
+          const selection = event.payload.modelSelection;
+          const eligible = (yield* providers.getProviders).filter(
+            (provider) =>
+              provider.instanceId === selection.instanceId ||
+              (resolveProjectProviderInstanceEnabled(
+                currentSettings,
+                thread.projectId,
+                provider.instanceId,
+              ) &&
+                (provider.supportedRuntimeModes?.includes(thread.runtimeMode) ?? true)),
+          );
+          const next = poolFallback(manifests, eligible, selection, DateTime.toEpochMillis(now));
+          if (next === undefined) return;
+          const identifier = `pool-resume:${event.payload.id}`;
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(identifier),
+            messageId: MessageId.make(identifier),
+            threadId: event.threadId,
+            manualContinuationOfRunId: event.payload.id,
+            modelSelection: next,
+            text: "",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+        }).pipe(Effect.ignore({ log: "Debug" })),
+      ),
+    );
+  }
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>

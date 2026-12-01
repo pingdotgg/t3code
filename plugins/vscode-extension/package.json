@@ -1,0 +1,66 @@
+{
+  "name": "t3-code-companion",
+  "displayName": "T3 Code Companion",
+  "version": "1.0.0",
+  "description": "Pair VS Code with a T3 Code environment and read its threads.",
+  "categories": [
+    "Other"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pingdotgg/t3code.git",
+    "directory": "plugins/vscode-extension"
+  },
+  "publisher": "t3-code-plugins",
+  "main": "./extension.cjs",
+  "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "id": "t3CodeCompanion.threads",
+          "name": "T3 Code Threads"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "t3CodeCompanion.pair",
+        "title": "T3 Code: Pair Environment"
+      },
+      {
+        "command": "t3CodeCompanion.disconnect",
+        "title": "T3 Code: Forget Environment"
+      },
+      {
+        "command": "t3CodeCompanion.refresh",
+        "title": "T3 Code: Refresh Threads",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "t3CodeCompanion.refresh",
+          "when": "view == t3CodeCompanion.threads",
+          "group": "navigation"
+        },
+        {
+          "command": "t3CodeCompanion.pair",
+          "when": "view == t3CodeCompanion.threads"
+        },
+        {
+          "command": "t3CodeCompanion.disconnect",
+          "when": "view == t3CodeCompanion.threads"
+        }
+      ]
+    }
+  },
+  "extensionKind": [
+    "ui",
+    "workspace"
+  ],
+  "engines": {
+    "vscode": "^1.96.0"
+  }
+}

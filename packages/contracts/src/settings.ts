@@ -1,3 +1,5 @@
+import { PluginProviderToolBindings } from "./pluginProviderTools.ts";
+import { pluginBackendSettingsFields } from "./pluginBackends.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1541,6 +1543,8 @@ export const CloudSpeechCredentials = Schema.Struct({
 });
 
 export const ServerSettings = Schema.Struct({
+  ...pluginBackendSettingsFields,
+  pluginProviderTools: Schema.optionalKey(PluginProviderToolBindings),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2192,6 +2196,12 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  setSkillEnabled: Schema.optionalKey(
+    Schema.Struct({
+      name: TrimmedNonEmptyString,
+      enabled: Schema.Boolean,
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

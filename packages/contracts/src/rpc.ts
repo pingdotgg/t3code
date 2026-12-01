@@ -1,4 +1,42 @@
 import {
+  PluginAccountExportInput,
+  PluginAccountImportInput,
+  PluginProviderToolError,
+  PluginSkillsChange,
+  PluginSkillsInput,
+  PortableProviderAccount,
+} from "./pluginProviderTools.ts";
+import {
+  PluginInferenceError,
+  PluginInferenceReadInput,
+  PluginInferenceStatus,
+} from "./pluginInference.ts";
+import {
+  PluginDraftError,
+  PluginDraftSave,
+  PluginDraftSnapshot,
+  PluginDraftTarget,
+} from "./pluginContinuity.ts";
+import {
+  PluginPanelReadError,
+  PluginPanelReadInput,
+  PluginPanelReadResult,
+} from "./pluginPanelData.ts";
+import {
+  PluginCollectionError,
+  PluginCollectionMutation,
+  PluginCollectionSnapshot,
+  PluginCollectionTarget,
+} from "./pluginCollections.ts";
+import {
+  PluginError,
+  PluginInstallInput,
+  PluginRemoveInput,
+  PluginSetEnabledInput,
+  PluginSnapshot,
+  PluginSubscribeInput,
+} from "./plugins.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -6,7 +44,12 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-import { AgentToolsList, AgentToolsListError, AgentToolsListInput } from "./agentTools.ts";
+import {
+  AgentToolsSkill,
+  AgentToolsList,
+  AgentToolsListError,
+  AgentToolsListInput,
+} from "./agentTools.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -633,6 +676,21 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  pluginsSubscribeDraft: "plugins.subscribeDraft",
+  pluginsSaveDraft: "plugins.saveDraft",
+  pluginsList: "plugins.list",
+  pluginsAccountExport: "plugins.accountExport",
+  pluginsAccountImport: "plugins.accountImport",
+  pluginsSkillsList: "plugins.skillsList",
+  pluginsSkillsSet: "plugins.skillsSet",
+  pluginsInferenceRead: "plugins.inferenceRead",
+  pluginsPanelRead: "plugins.panelRead",
+  pluginsSubscribe: "plugins.subscribe",
+  pluginsCollectionSubscribe: "plugins.collectionSubscribe",
+  pluginsCollectionMutate: "plugins.collectionMutate",
+  pluginsInstall: "plugins.install",
+  pluginsSetEnabled: "plugins.setEnabled",
+  pluginsRemove: "plugins.remove",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1105,6 +1163,110 @@ const WsPeerLinksPairLinkRpc = Rpc.make(WS_METHODS.peerLinksPairLink, {
 const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, {
   payload: PeerLinkRequestAnswerInput,
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
+});
+
+const PluginRpcError = Schema.Union([PluginError, EnvironmentAuthorizationError]);
+
+const WsPluginsInferenceReadRpc = Rpc.make(WS_METHODS.pluginsInferenceRead, {
+  payload: PluginInferenceReadInput,
+  success: PluginInferenceStatus,
+  error: Schema.Union([PluginInferenceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsPanelReadRpc = Rpc.make(WS_METHODS.pluginsPanelRead, {
+  payload: PluginPanelReadInput,
+  success: PluginPanelReadResult,
+  error: Schema.Union([PluginPanelReadError, EnvironmentAuthorizationError]),
+});
+
+const PluginDraftRpcError = Schema.Union([PluginDraftError, EnvironmentAuthorizationError]);
+
+const WsPluginsSubscribeDraftRpc = Rpc.make(WS_METHODS.pluginsSubscribeDraft, {
+  payload: PluginDraftTarget,
+  success: PluginDraftSnapshot,
+  error: PluginDraftRpcError,
+  stream: true,
+});
+
+const WsPluginsSaveDraftRpc = Rpc.make(WS_METHODS.pluginsSaveDraft, {
+  payload: PluginDraftSave,
+  success: PluginDraftSnapshot,
+  error: PluginDraftRpcError,
+});
+
+const PluginProviderToolRpcError = Schema.Union([
+  PluginProviderToolError,
+  EnvironmentAuthorizationError,
+  ServerSettingsError,
+]);
+const WsPluginsAccountExportRpc = Rpc.make(WS_METHODS.pluginsAccountExport, {
+  payload: PluginAccountExportInput,
+  success: PortableProviderAccount,
+  error: PluginProviderToolRpcError,
+});
+const WsPluginsAccountImportRpc = Rpc.make(WS_METHODS.pluginsAccountImport, {
+  payload: PluginAccountImportInput,
+  success: Schema.Void,
+  error: PluginProviderToolRpcError,
+});
+const WsPluginsSkillsListRpc = Rpc.make(WS_METHODS.pluginsSkillsList, {
+  payload: PluginSkillsInput,
+  success: Schema.Array(AgentToolsSkill),
+  error: PluginProviderToolRpcError,
+});
+const WsPluginsSkillsSetRpc = Rpc.make(WS_METHODS.pluginsSkillsSet, {
+  payload: PluginSkillsChange,
+  success: Schema.Void,
+  error: PluginProviderToolRpcError,
+});
+
+const WsPluginsListRpc = Rpc.make(WS_METHODS.pluginsList, {
+  payload: Schema.Struct({}),
+  success: PluginSnapshot,
+  error: PluginRpcError,
+});
+
+const WsPluginsSubscribeRpc = Rpc.make(WS_METHODS.pluginsSubscribe, {
+  payload: PluginSubscribeInput,
+  success: PluginSnapshot,
+  error: PluginRpcError,
+  stream: true,
+});
+
+const PluginCollectionRpcError = Schema.Union([
+  PluginCollectionError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsPluginsCollectionSubscribeRpc = Rpc.make(WS_METHODS.pluginsCollectionSubscribe, {
+  payload: PluginCollectionTarget,
+  success: PluginCollectionSnapshot,
+  error: PluginCollectionRpcError,
+  stream: true,
+});
+
+const WsPluginsCollectionMutateRpc = Rpc.make(WS_METHODS.pluginsCollectionMutate, {
+  payload: PluginCollectionMutation,
+  success: Schema.Void,
+  error: PluginCollectionRpcError,
+});
+
+const WsPluginsInstallRpc = Rpc.make(WS_METHODS.pluginsInstall, {
+  payload: PluginInstallInput,
+  success: PluginSnapshot,
+  error: PluginRpcError,
+});
+
+const WsPluginsSetEnabledRpc = Rpc.make(WS_METHODS.pluginsSetEnabled, {
+  payload: PluginSetEnabledInput,
+  success: PluginSnapshot,
+  error: PluginRpcError,
+});
+
+const WsPluginsRemoveRpc = Rpc.make(WS_METHODS.pluginsRemove, {
+  payload: PluginRemoveInput,
+  success: PluginSnapshot,
+  error: PluginRpcError,
 });
 
 // No in-tree caller; installed Swift TestFlight builds still request it.
@@ -2627,6 +2789,21 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
+  WsPluginsListRpc,
+  WsPluginsAccountExportRpc,
+  WsPluginsAccountImportRpc,
+  WsPluginsSkillsListRpc,
+  WsPluginsSkillsSetRpc,
+  WsPluginsSubscribeDraftRpc,
+  WsPluginsSaveDraftRpc,
+  WsPluginsInferenceReadRpc,
+  WsPluginsPanelReadRpc,
+  WsPluginsSubscribeRpc,
+  WsPluginsCollectionSubscribeRpc,
+  WsPluginsCollectionMutateRpc,
+  WsPluginsInstallRpc,
+  WsPluginsSetEnabledRpc,
+  WsPluginsRemoveRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,

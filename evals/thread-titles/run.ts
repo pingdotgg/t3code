@@ -20,6 +20,7 @@ import {
   type ThreadTitleMessage,
 } from "@t3tools/provider-core/server/threadTitleContext";
 import * as ThreadTitleLinks from "../../apps/server/src/textGeneration/ThreadTitleLinks.ts";
+import * as PluginCatalog from "../../apps/server/src/plugins/PluginCatalog.ts";
 import * as SourceControlProviderRegistry from "../../apps/server/src/sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlBuiltInDrivers from "../../apps/server/src/sourceControl/builtInDrivers.ts";
 import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
@@ -154,6 +155,7 @@ await Effect.runPromise(
         ProcessRunner.layer,
         SourceControlProviderRegistry.layer.pipe(
           Layer.provide(SourceControlBuiltInDrivers.layer),
+          Layer.provide(PluginCatalog.layer),
           Layer.provide(FeatureFlags.layer),
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),

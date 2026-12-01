@@ -79,3 +79,13 @@ export * from "./agentFeedback.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
+export * from "./plugins.ts";
+export * from "./pluginProviderTools.ts";
+export * from "./pluginCollections.ts";
+export * from "./pluginPresentation.ts";
+export * from "./pluginViews.ts";
+export * from "./pluginPanelData.ts";
+export * from "./pluginDesktop.ts";
+export * from "./pluginContinuity.ts";
+
+export * from "./pluginInference.ts";

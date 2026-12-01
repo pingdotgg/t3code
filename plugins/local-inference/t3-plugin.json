@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "id": "local-inference",
+  "name": "Local Inference",
+  "version": "1.0.0",
+  "description": "Route model requests through a local inference gateway with per-server queues and usage reporting.",
+  "contributes": {
+    "inferenceEndpoints": [
+      {
+        "id": "gateway",
+        "name": "Local inference gateway",
+        "protocol": "openai-compatible",
+        "baseUrlEnv": "T3_LOCAL_INFERENCE_URL"
+      }
+    ]
+  }
+}

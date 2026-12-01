@@ -1,3 +1,4 @@
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -6347,6 +6348,10 @@ export interface ClaudeAdapterV2Options {
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
+  const providerHost = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderHost.ProviderHost),
+  );
+
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   // `onElicitation` shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
@@ -14486,7 +14491,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
-              adapterOptions.environment,
+              yield* (
+                providerHost?.resolveProjectEnvironment?.(
+                  turnInput.runtimePolicy.cwd ?? undefined,
+                  adapterOptions.environment,
+                ) ?? Effect.succeed(adapterOptions.environment)
+              ),
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)

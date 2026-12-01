@@ -73,6 +73,12 @@ export type ComposerCommandItem = {
     }
   | {
       id: string;
+      type: "slash-argument";
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "provider-slash-command";
       provider: ProviderDriverKind;
       command: ServerProviderSlashCommand;
@@ -142,6 +148,8 @@ function composerCommandItemGroup(
   switch (item.type) {
     case "slash-command":
       return { key: "t3code", label: "T3 Code" };
+    case "slash-argument":
+      return { key: "arguments", label: resolve(msg("Command arguments")) };
     case "provider-slash-command":
       return { key: `provider:${item.provider}`, label: providerLabel(item.provider, resolve) };
     case "skill": {
@@ -455,6 +463,7 @@ function ComposerCommandItemIcon(props: {
       const Icon = SLASH_COMMAND_ICONS[item.command];
       return <Icon aria-hidden="true" className={iconClassName} />;
     }
+    case "slash-argument":
     case "provider-slash-command":
       return <TerminalIcon aria-hidden="true" className={iconClassName} />;
     case "skill":
@@ -599,5 +608,6 @@ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   path: msg("Files and folders"),
   "pull-request": msg("Pull requests and threads"),
   "slash-command": msg("Commands"),
+  "slash-argument": msg("Command arguments"),
   skill: msg("Skills"),
 };

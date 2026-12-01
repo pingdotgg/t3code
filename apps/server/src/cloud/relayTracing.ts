@@ -8,7 +8,9 @@ import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import * as RelayTracing from "@t3tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
+import { PluginCatalog } from "../plugins/PluginCatalog.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveRelayClientTracingConfig } from "./publicConfig.ts";
 
@@ -36,11 +38,15 @@ export const relayLayer = (
       const policy = yield* ManagedPolicy.ManagedPolicy;
       // Desktop shell discovery updates this record in place, so it is reread per span.
       const environment = yield* HostProcess.Environment;
+      const plugins = Option.getOrUndefined(yield* Effect.serviceOption(PluginCatalog));
       return RelayTracing.layer(
         ManagedPolicy.deniedBy(policy, "telemetry") === undefined ? tracingConfig : null,
         // Never the operator's own `service.instance.id`: it names their machine for their receiver.
         { ...resource, serviceInstanceId: processServiceInstanceId() },
-        { isEnabled: () => allowedFor(environment, undefined) },
+        {
+          isEnabled: () =>
+            !plugins?.productTelemetryDisabled() && allowedFor(environment, undefined),
+        },
       );
     }),
   );

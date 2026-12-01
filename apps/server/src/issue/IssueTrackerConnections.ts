@@ -159,7 +159,9 @@ const make = Effect.gen(function* () {
     );
 
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
-    trackers: Effect.forEach(registry.standalone, (api) => current(api, null), { concurrency: 4 }),
+    trackers: Effect.suspend(() =>
+      Effect.forEach(registry.standalone, (api) => current(api, null), { concurrency: 4 }),
+    ),
     accounts: bindings.listAccounts.pipe(
       Effect.mapError(secretFailure(anyTracker, "The saved accounts could not be read.")),
       Effect.flatMap((accounts) =>

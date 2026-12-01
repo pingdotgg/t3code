@@ -22,6 +22,7 @@ import { Type } from "typebox";
 
 const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
+const TOOL_ALLOWLIST_ENV = "T3_PI_MCP_TOOL_ALLOWLIST";
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
@@ -505,7 +506,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const attempt = (async () => {
       const signal = AbortSignal.timeout(10_000);
       await client.connect(signal);
-      catalog = await client.listTools(signal);
+      const tools = await client.listTools(signal);
+      const configured = env(TOOL_ALLOWLIST_ENV);
+      const allowlist = configured?.split(",").map((name) => name.trim());
+      catalog = allowlist === undefined ? tools : tools.filter(({ name }) => allowlist.includes(name));
       registerTools();
     })();
     started = attempt;

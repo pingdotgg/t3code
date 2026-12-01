@@ -14,6 +14,9 @@ import {
   type SourceControlProviderDiscoveryItem,
 } from "@t3tools/contracts";
 
+import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import { PluginCatalog } from "../plugins/PluginCatalog.ts";
+import { makePluginForge, PluginProtocolFetch } from "../plugins/PluginSourceControl.ts";
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -131,6 +134,7 @@ function unsupportedProvider(
 }
 
 function selectProviderContext(
+  recognizeRemote: typeof sourceControlDefinitions.recognizeRemote,
   remotes: ReadonlyArray<{
     readonly name: string;
     readonly url: string;
@@ -138,7 +142,7 @@ function selectProviderContext(
 ): SourceControlProvider.SourceControlProviderContext | null {
   const candidates: Array<SourceControlProvider.SourceControlProviderContext> = [];
   for (const remote of remotes) {
-    const provider = sourceControlDefinitions.recognizeRemote(remote.url);
+    const provider = recognizeRemote(remote.url);
     if (provider) {
       candidates.push({
         provider,
@@ -257,7 +261,10 @@ function bindProviderContext(
 
 /** @public */
 export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWithProviders")(
-  function* (registrations: ReadonlyArray<SourceControlProviderRegistration>) {
+  function* (
+    registrations: ReadonlyArray<SourceControlProviderRegistration>,
+    pluginForges?: () => ReadonlyArray<ReturnType<typeof makePluginForge>>,
+  ) {
     const config = yield* ServerConfig.ServerConfig;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const { process } = yield* SourceControlHost.SourceControlHost;
@@ -268,8 +275,18 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
     >(registrations.map((registration) => [registration.kind, registration.provider]));
     const discoverySpecs = registrations.map((registration) => registration.discovery);
 
+    const findProvider = (kind: SourceControlProviderKind) =>
+      providers.get(kind) ?? pluginForges?.().find((forge) => forge.kind === kind)?.provider;
+
+    const recognizeRemote: typeof sourceControlDefinitions.recognizeRemote = (url) => {
+      const builtIn = sourceControlDefinitions.recognizeRemote(url);
+      if (builtIn !== null && builtIn.kind !== "unknown") return builtIn;
+      const hostname = parseGitRemoteHost(url)?.hostname;
+      return pluginForges?.().find((forge) => forge.remoteHost === hostname)?.info ?? builtIn;
+    };
+
     const get: SourceControlProviderRegistry["Service"]["get"] = (kind) =>
-      Effect.succeed(providers.get(kind) ?? unsupportedProvider(kind));
+      Effect.sync(() => findProvider(kind) ?? unsupportedProvider(kind));
 
     const unknownRemoteCache = yield* Cache.makeWith(
       (request: UnknownRemoteLookup) => request.lookup,
@@ -326,7 +343,7 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
               }),
           ),
         );
-        return yield* refineContext(cwd, selectProviderContext(remotes.remotes));
+        return yield* refineContext(cwd, selectProviderContext(recognizeRemote, remotes.remotes));
       },
     );
 
@@ -339,43 +356,62 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
       timeToLive: (exit) => (Exit.isSuccess(exit) ? PROVIDER_DETECTION_CACHE_TTL : Duration.zero),
     });
 
-    const resolveHandle: SourceControlProviderRegistry["Service"]["resolveHandle"] = (input) =>
-      (input.context === undefined
-        ? Cache.get(providerContextCache, input.cwd)
-        : refineContext(input.cwd, input.context)
-      ).pipe(
-        Effect.map((context) => {
-          const kind = context?.provider.kind ?? SourceControlProviderKind.make("unknown");
-          const provider = providers.get(kind) ?? unsupportedProvider(kind);
-          return {
-            provider: bindProviderContext(provider, context),
-            context,
-          } satisfies SourceControlProviderHandle;
-        }),
-      );
+    let lastForges = pluginForges?.();
+    const resolveHandle = Effect.fn("SourceControlProviderRegistry.resolveHandle")(
+      function* (input: Parameters<SourceControlProviderRegistry["Service"]["resolveHandle"]>[0]) {
+        const forges = pluginForges?.();
+        if (forges !== lastForges) {
+          lastForges = forges;
+          yield* Cache.invalidateAll(providerContextCache);
+        }
+        if (input.context === undefined) return yield* Cache.get(providerContextCache, input.cwd);
+        const previous = input.context.provider;
+        const recognized =
+          previous.baseUrl.length > 0 && forges?.length
+            ? recognizeRemote(input.context.remoteUrl)
+            : null;
+        const provider = previous.kind.startsWith("plugin-")
+          ? (recognized ?? sourceControlDefinitions.recognizeRemote(input.context.remoteUrl))
+          : previous.kind === "unknown" && recognized?.readOnly === true
+            ? recognized
+            : null;
+        const updated = provider ? { ...input.context, provider } : input.context;
+        return yield* refineContext(input.cwd, updated);
+      },
+      Effect.map((context) => {
+        const kind = context?.provider.kind ?? SourceControlProviderKind.make("unknown");
+        const provider = findProvider(kind) ?? unsupportedProvider(kind);
+        return {
+          provider: bindProviderContext(provider, context),
+          context,
+        } satisfies SourceControlProviderHandle;
+      }),
+    );
 
     return SourceControlProviderRegistry.of({
       resolveLink: (input) => {
         if (input.url.protocol !== "https:" || input.url.username || input.url.password) {
           return undefined;
         }
-        const kind = sourceControlDefinitions.recognizeRemote(input.url.href)?.kind;
-        return kind ? providers.get(kind)?.resolveLink?.(input) : undefined;
+        const kind = recognizeRemote(input.url.href)?.kind;
+        return kind ? findProvider(kind)?.resolveLink?.(input) : undefined;
       },
       get,
       resolveHandle,
       resolve: Effect.fn("SourceControlProviderRegistry.resolve")(function (input) {
         return resolveHandle(input).pipe(Effect.map((handle) => handle.provider));
       }),
-      discover: Effect.forEach(
-        discoverySpecs,
-        (spec) =>
-          probeSourceControlProvider({
-            spec,
-            process,
-            cwd: config.cwd,
-          }),
-        { concurrency: "unbounded" },
+      discover: Effect.suspend(() =>
+        Effect.forEach(
+          [...discoverySpecs, ...(pluginForges?.().map((forge) => forge.discovery) ?? [])],
+          (spec) =>
+            probeSourceControlProvider({
+              spec,
+              process,
+              cwd: config.cwd,
+            }),
+          { concurrency: "unbounded" },
+        ),
       ).pipe(
         // A CLI installed or signed in since the last check may claim a remote no forge claimed.
         Effect.tap((items) => {
@@ -392,12 +428,33 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+  const catalog = yield* PluginCatalog;
+  const fetchProtocol = yield* PluginProtocolFetch;
+  let previous: ReturnType<PluginCatalog["Service"]["enabledSnapshot"]> | undefined;
+  let forges: ReadonlyArray<ReturnType<typeof makePluginForge>> = [];
+  const pluginForges = () => {
+    const snapshot = catalog.enabledSnapshot();
+    if (snapshot === previous) return forges;
+    previous = snapshot;
+    forges = snapshot.flatMap((manifest) => {
+      const config = manifest.contributes?.sourceControl;
+      return config === undefined
+        ? []
+        : [
+            makePluginForge(fetchProtocol, manifest.id, config, () =>
+              catalog.enabledSnapshot().includes(manifest),
+            ),
+          ];
+    });
+    return forges;
+  };
   return yield* makeWithProviders(
     drivers.map(({ driver, instance }): SourceControlProviderRegistration => ({
       kind: driver.kind,
       provider: instance.sourceControl,
       discovery: instance.discovery,
     })),
+    pluginForges,
   );
 });
 

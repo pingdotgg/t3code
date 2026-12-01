@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { type PluginManifest, SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -27,6 +27,9 @@ import { fakeSourceControlProvider } from "@t3tools/source-control-testing/fakeS
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
+import { PluginCatalog } from "../plugins/PluginCatalog.ts";
+import { PluginProtocolFetch } from "../plugins/PluginSourceControl.ts";
+import { SourceControlDrivers } from "./builtInDrivers.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import type * as VcsDriver from "../vcs/VcsDriver.ts";
@@ -94,6 +97,8 @@ function makeRegistry(input: {
   readonly discovery?: ReadonlyArray<SourceControlProviderDiscoverySpec>;
   readonly run?: SourceControlHost.SourceControlHost["Service"]["process"]["run"];
   readonly settings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
+  readonly enabledPlugins?: () => ReadonlyArray<PluginManifest>;
+  readonly fetchProtocol?: typeof fetch;
 }) {
   const driver = {
     listRemotes: () =>
@@ -112,24 +117,40 @@ function makeRegistry(input: {
   } satisfies Partial<VcsDriver.VcsDriver["Service"]>;
 
   const discovery = input.discovery ?? [claimingCli("gitlab")];
-  return SourceControlProviderRegistry.makeWithProviders(
-    PROVIDERS.map((provider) => ({
+  const registrations = PROVIDERS.map((provider) => ({
+    kind: provider.kind,
+    provider,
+    discovery: discovery.find((spec) => spec.kind === provider.kind) ?? {
+      type: "api",
       kind: provider.kind,
-      provider,
-      discovery: discovery.find((spec) => spec.kind === provider.kind) ?? {
-        type: "api",
-        kind: provider.kind,
-        label: provider.kind,
-        installHint: "unused",
-        probeAuth: Effect.succeed({
-          status: "unknown",
-          account: Option.none(),
-          host: Option.none(),
-          detail: Option.none(),
-        }),
-      },
-    })),
-  ).pipe(
+      label: provider.kind,
+      installHint: "unused",
+      probeAuth: Effect.succeed({
+        status: "unknown",
+        account: Option.none(),
+        host: Option.none(),
+        detail: Option.none(),
+      }),
+    },
+  }));
+  const registry = input.enabledPlugins
+    ? Effect.service(SourceControlProviderRegistry.SourceControlProviderRegistry).pipe(
+        Effect.provide(SourceControlProviderRegistry.layer),
+        Effect.provideService(SourceControlDrivers, []),
+        Effect.provideService(PluginProtocolFetch, input.fetchProtocol ?? fetch),
+        Effect.provide(
+          Layer.mock(PluginCatalog)({
+            enabledSnapshot: input.enabledPlugins,
+            productTelemetryDisabled: () => false,
+            draftSync: {
+              save: () => Effect.die("Draft sync is unused in this fixture."),
+              subscribe: () => Stream.die("Draft sync is unused in this fixture."),
+            },
+          }),
+        ),
+      )
+    : SourceControlProviderRegistry.makeWithProviders(registrations);
+  return registry.pipe(
     Effect.provide(
       Layer.mergeAll(
         Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
@@ -533,4 +554,103 @@ it.effect("answers discovery without waiting on a hosting API that stalls", () =
     assert.strictEqual(bitbucket?.auth.status, "unknown");
     assert.strictEqual(items.find((item) => item.kind === "gitlab")?.status, "available");
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("discovers and reads an enabled external forge through the live registry", () =>
+  Effect.gen(function* () {
+    const manifest: PluginManifest = {
+      apiVersion: 1,
+      id: "test-forge",
+      name: "Test forge",
+      version: "1.0",
+      contributes: {
+        sourceControl: {
+          protocol: "t3-read-v1",
+          displayName: "Test forge",
+          endpoint: "https://adapter.example.test/read",
+          remoteHost: "forge.example.test",
+        },
+      },
+    };
+    const disabled: ReadonlyArray<PluginManifest> = [];
+    const enabled = [manifest];
+    let plugins = disabled;
+    const change = {
+      number: 17,
+      title: "Read from fixture",
+      url: "https://forge.example.test/group/project/pulls/17",
+      baseRefName: "main",
+      headRefName: "test-branch",
+      state: "open",
+      updatedAt: null,
+    };
+    const calls: Array<{ operation: string; input: Record<string, unknown> }> = [];
+    const registry = yield* makeRegistry({
+      remotes: [{ name: "origin", url: "git@forge.example.test:group/project.git" }],
+      enabledPlugins: () => plugins,
+      fetchProtocol: async (url, init) => {
+        assert.equal(url, "https://adapter.example.test/read");
+        assert.equal(init?.method, "POST");
+        assert.equal(init?.redirect, "error");
+        assert.isNull(new Headers(init?.headers).get("Authorization"));
+        const call = JSON.parse(String(init?.body));
+        calls.push(call);
+        switch (call.operation) {
+          case "discover":
+            return Response.json({ version: "1.2.0" });
+          case "listChangeRequests":
+            return Response.json([change]);
+          case "getChangeRequest":
+            return Response.json(change);
+          default:
+            return new Response(null, { status: 404 });
+        }
+      },
+    });
+
+    assert.equal((yield* registry.resolve({ cwd: "/repo" })).kind, "unknown");
+    assert.deepEqual(yield* registry.discover, []);
+    plugins = enabled;
+    const [discovered] = yield* registry.discover;
+    assert.equal(discovered?.status, "available");
+    assert.equal(discovered?.readOnly, true);
+    const provider = yield* registry.resolve({ cwd: "/repo" });
+    assert.equal(provider.kind, discovered?.kind);
+    const changes = yield* provider.listChangeRequests({
+      cwd: "/repo",
+      headSelector: "test-branch",
+      state: "open",
+    });
+    assert.equal(changes[0]?.number, 17);
+    assert.equal(
+      (yield* provider.getChangeRequest({ cwd: "/repo", reference: "17" })).title,
+      change.title,
+    );
+    assert.isTrue(
+      yield* Effect.isFailure(
+        provider.createRepository({
+          cwd: "/repo",
+          repository: "group/new",
+          visibility: "public",
+        }),
+      ),
+    );
+    plugins = disabled;
+    assert.deepEqual(yield* registry.discover, []);
+    assert.equal((yield* registry.resolve({ cwd: "/repo" })).kind, "unknown");
+    assert.isTrue(
+      yield* Effect.isFailure(provider.getChangeRequest({ cwd: "/repo", reference: "17" })),
+    );
+    assert.deepEqual(
+      calls.map(({ operation, input }) => [operation, input]),
+      [
+        ["discover", {}],
+        [
+          "listChangeRequests",
+          { repository: "group/project", headSelector: "test-branch", state: "open" },
+        ],
+        ["getChangeRequest", { repository: "group/project", reference: "17" }],
+      ],
+    );
+  }),
 );

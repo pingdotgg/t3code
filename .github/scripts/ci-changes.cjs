@@ -111,6 +111,8 @@ function readWorkspace() {
 function ownersOf(file, packages) {
   const extra = EXTRA_OWNERS.flatMap(([pattern, names]) => (pattern.test(file) ? names : []));
   if (INERT.some((pattern) => pattern.test(file))) return extra;
+  // The server bundles these manifests and workers. Companion packages install independently.
+  if (file.startsWith("plugins/")) return file.endsWith(".md") ? [] : ["t3"];
   // A manifest can change dependencies or versions other packages read.
   if (path.posix.basename(file) === "package.json") return null;
   if (RUNS_EVERYTHING.some((pattern) => pattern.test(file))) return null;

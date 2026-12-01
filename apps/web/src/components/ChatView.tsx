@@ -68,6 +68,8 @@ import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./cha
 import { cancelHeldComposerSend, useComposerSendHeld } from "./chat/preparingComposerImages";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
+import { matchPluginShortcut } from "../plugins/pluginShortcuts";
+import { readPluginPresentation, usePluginPresentation } from "../plugins/usePluginPresentation";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { useChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
@@ -3165,6 +3167,9 @@ export default function ChatView(props: ChatViewProps) {
     }
   });
 
+  const chatPlugins = usePluginPresentation(
+    embedded || backgroundThread ? null : (activeThreadRef?.environmentId ?? null),
+  );
   useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
@@ -3173,6 +3178,25 @@ export default function ChatView(props: ChatViewProps) {
     scriptKeybindings,
     getShortcutContext,
     threadFindActive: isThreadFindActive,
+    pluginShortcut(event) {
+      if (
+        chatPlugins.length === 0 ||
+        !(event.metaKey || event.ctrlKey) ||
+        !activeThreadRef ||
+        queuedRunEdit.isEditing ||
+        pendingUserInputs.length > 0
+      )
+        return false;
+      const command = matchPluginShortcut(
+        readPluginPresentation(activeThreadRef.environmentId),
+        event,
+        navigator.platform,
+      );
+      return command
+        ? (composerRef.current?.insertPluginPrompt?.(composerDraftTargetKey, command.prompt) ??
+            false)
+        : false;
+    },
     composerRef,
     branchToolbarRef,
     closeThreadFind: () => {

@@ -169,6 +169,8 @@ function itemSummary({
     );
   }
 
+  if (isProviderDiscoveryItem(item) && item.readOnly) return <T>Read-only</T>;
+
   if (auth) {
     if (auth.status === "authenticated") {
       const authDetail = optionLabel(auth.detail);
@@ -256,11 +258,13 @@ function DiscoveryItemRow({
 }: {
   readonly item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem;
   /** A provider's switch chooses whether the project pickers offer it; a VCS switch only reports. */
-  readonly offered?: {
-    readonly checked: boolean;
-    readonly disabled: boolean;
-    readonly onChange: (checked: boolean) => void;
-  };
+  readonly offered?:
+    | {
+        readonly checked: boolean;
+        readonly disabled: boolean;
+        readonly onChange: (checked: boolean) => void;
+      }
+    | undefined;
   readonly children?: ReactNode;
 }) {
   const messages = useMessages();
@@ -584,17 +588,21 @@ export function SourceControlSettingsPanel() {
                 <DiscoveryItemRow
                   key={`provider:${item.kind}`}
                   item={item}
-                  offered={{
-                    checked: isSourceControlProviderOffered(offeredProviders, item.kind),
-                    disabled: !canUpdateSettings,
-                    onChange: (checked) =>
-                      void updateSettings({
-                        environmentId,
-                        input: {
-                          patch: { offeredSourceControlProviders: { [item.kind]: checked } },
-                        },
-                      }),
-                  }}
+                  offered={
+                    item.readOnly
+                      ? undefined
+                      : {
+                          checked: isSourceControlProviderOffered(offeredProviders, item.kind),
+                          disabled: !canUpdateSettings,
+                          onChange: (checked) =>
+                            void updateSettings({
+                              environmentId,
+                              input: {
+                                patch: { offeredSourceControlProviders: { [item.kind]: checked } },
+                              },
+                            }),
+                        }
+                  }
                 >
                   {hostSettingsPanel(item)}
                 </DiscoveryItemRow>

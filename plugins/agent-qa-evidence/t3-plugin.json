@@ -1,0 +1,45 @@
+{
+  "apiVersion": 1,
+  "id": "agent-qa-evidence",
+  "name": "QA evidence",
+  "version": "1.0.0",
+  "description": "See test results captured from commands in this thread. Add QA notes and evidence links from the app or an agent.",
+  "contributes": {
+    "collections": [
+      {
+        "id": "entries",
+        "name": "QA evidence",
+        "scope": "thread",
+        "visibility": "workspace",
+        "agentWritable": true,
+        "source": "thread-qa",
+        "fields": [
+          {
+            "id": "title",
+            "label": "Test run",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "id": "outcome",
+            "label": "Outcome",
+            "kind": "select",
+            "required": true,
+            "options": ["Passed", "Failed", "Blocked"]
+          },
+          {
+            "id": "evidence",
+            "label": "Evidence URL",
+            "kind": "url"
+          },
+          {
+            "id": "steps",
+            "label": "Steps and observations",
+            "kind": "multiline"
+          }
+        ],
+        "groupBy": "outcome"
+      }
+    ]
+  }
+}

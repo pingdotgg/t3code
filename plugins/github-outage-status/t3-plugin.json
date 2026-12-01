@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "github-outage-status",
+  "name": "GitHub status",
+  "version": "1.0.0",
+  "description": "Check GitHub service health and active incidents.",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "name": "GitHub status",
+        "data": "github-status"
+      }
+    ]
+  }
+}

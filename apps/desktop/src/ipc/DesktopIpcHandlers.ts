@@ -1,3 +1,4 @@
+import * as PluginIpc from "./methods/plugins.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
 
@@ -110,6 +111,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(completeLegacyLocalStorage);
   yield* ipc.handleSync(getAppBranding);
   yield* ipc.handle(getDatabaseMigrationProgress);
+  yield* ipc.handle(PluginIpc.getDesktopPluginTrust);
+  yield* ipc.handle(PluginIpc.setDesktopPluginTrust);
+  yield* ipc.handle(PluginIpc.openPluginThreadWindow);
   yield* installRelayTelemetryEnabled();
   yield* ipc.handleSync(getSystemLocale);
   yield* ipc.handleSync(getPreferredSystemLanguages);

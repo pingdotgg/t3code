@@ -1,5 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, PluginId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -41,6 +41,34 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("keeps plugin tabs with their original environment through a close and reopen", async () => {
+    const otherHost = scopeThreadRef(EnvironmentId.make("env-2"), refA.threadId);
+    const store = useRightPanelStore.getState();
+    const pluginId = PluginId.make("plugin-a");
+    store.openPlugin(refA, pluginId, "overview", "First host");
+    store.openPlugin(otherHost, pluginId, "overview", "Second host");
+    store.closeSurface(refA, "plugin:plugin-a:overview");
+    const closed = useClosedViewStore.getState().entries[0];
+    expect(closed?.kind).toBe("panel-tab");
+    if (!closed || closed.kind !== "panel-tab") throw new Error("Missing closed plugin tab");
+    await reopenClosedView(closed, {
+      workspaceAvailable: true,
+      openPreview: () => {
+        throw new Error("Unexpected preview session");
+      },
+    });
+
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectActiveRightPanelSurface(byThreadKey, refA)).toMatchObject({
+      kind: "plugin",
+      title: "First host",
+    });
+    expect(selectActiveRightPanelSurface(byThreadKey, otherHost)).toMatchObject({
+      kind: "plugin",
+      title: "Second host",
+    });
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

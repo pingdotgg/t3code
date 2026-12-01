@@ -64,6 +64,30 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.url).toBe(deepLink);
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
   });
+  it("only adds providers and pace from enabled environments with valid clocks", () => {
+    const input = presentations([
+      provider({
+        instanceId: ProviderInstanceId.make("cursor"),
+        driver: ProviderDriverKind.make("cursor"),
+        usageLimits: {
+          checkedAt,
+          windows: [{ ...window, windowDurationMins: 20, usedPercent: 80 }],
+        },
+      }),
+    ]);
+    const disabled = buildSubscriptionUsageSnapshot(input, deepLink);
+    expect(disabled.providers).toEqual([]);
+    const enabled = buildSubscriptionUsageSnapshot(
+      input,
+      deepLink,
+      6,
+      undefined,
+      new Map([[EnvironmentId.make("env"), ["cursor"]]]),
+    );
+    expect(enabled.providers).toMatchObject([
+      { name: "Cursor", windows: [{ remaining: 20, pace: "Ahead of pace" }] },
+    ]);
+  });
   it("splits a pooled window by account without exposing emails", () => {
     const claude = (id: string, overrides: Partial<ServerProvider>) =>
       provider({

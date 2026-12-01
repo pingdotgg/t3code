@@ -1,3 +1,4 @@
+import { usePluginFileRenderer } from "../../plugins/usePluginFileRenderer";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DownloadIcon, CopyIcon, CheckIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -1550,7 +1551,23 @@ function FilePreviewPanelContent({
     setBrowsingRevealKey(null);
     onOpenFile(path);
   };
-  const isMarkdown = previewPath ? isMarkdownPreviewFile(previewPath) : false;
+  const builtinMarkdown = previewPath !== null && isMarkdownPreviewFile(previewPath);
+  const builtinDelimiter =
+    previewPath !== null ? filePreviewDelimiter({ name: previewPath }) : null;
+  const pluginRenderer = usePluginFileRenderer(
+    environmentId,
+    attachment ||
+      builtinMarkdown ||
+      builtinDelimiter ||
+      isMedia ||
+      isDocument ||
+      isHtml ||
+      isPdf ||
+      (previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath))
+      ? null
+      : previewPath,
+  );
+  const isMarkdown = builtinMarkdown || pluginRenderer === "markdown";
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);
   const [renderMermaidPreferred, setRenderMermaidPreferred] = useLocalStorage(
     "t3code.renderMermaid",
@@ -1558,7 +1575,10 @@ function FilePreviewPanelContent({
     Schema.Boolean,
   );
   const tableDelimiter =
-    previewPath && attachment === undefined ? filePreviewDelimiter({ name: previewPath }) : null;
+    attachment !== undefined
+      ? null
+      : (builtinDelimiter ??
+        (pluginRenderer === "csv" ? "," : pluginRenderer === "tsv" ? "\t" : null));
   const revealHandled =
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);

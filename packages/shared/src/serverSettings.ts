@@ -394,6 +394,7 @@ export function applyServerSettingsPatch(
     setModelFavorites,
     setModelsHidden,
     setProviderModelOrder,
+    setSkillEnabled,
     providerModelPreferences,
     automaticGitFetchInterval,
     providerHealthRefreshInterval,
@@ -648,7 +649,15 @@ export function applyServerSettingsPatch(
     ...(mcpServersPatch !== undefined
       ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
       : {}),
-    ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
+    ...(setSkillEnabled !== undefined
+      ? {
+          disabledSkills: (patch.disabledSkills ?? current.disabledSkills)
+            .filter((entry) => entry.toLowerCase() !== setSkillEnabled.name.toLowerCase())
+            .concat(setSkillEnabled.enabled ? [] : [setSkillEnabled.name]),
+        }
+      : patch.disabledSkills !== undefined
+        ? { disabledSkills: patch.disabledSkills }
+        : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
       : {}),

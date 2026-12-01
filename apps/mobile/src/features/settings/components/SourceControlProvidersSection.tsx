@@ -44,7 +44,7 @@ const hasToken = (token: SettingsSecretValue | undefined) =>
   typeof token === "string" ? token.length > 0 : token !== undefined;
 
 export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
-  item.status === "available" && item.auth.status === "authenticated";
+  item.status === "available" && (item.readOnly === true || item.auth.status === "authenticated");
 
 /** The line under a provider's name: whether it works on this server, and what to do if not. */
 export function sourceControlProviderSummary(
@@ -54,6 +54,7 @@ export function sourceControlProviderSummary(
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
   if (item.status !== "available")
     return resolve(msg("Not available on this server: {hint}", { hint: installHint }));
+  if (item.readOnly) return resolve(msg("Read-only"));
   const { auth } = item;
   const detail = Option.getOrNull(auth.detail);
   if (auth.status === "authenticated") {
@@ -169,18 +170,22 @@ function EnvironmentProviders(props: {
                     }),
                 }
               : {})}
-            toggle={{
-              accessibilityLabel: gt("Offer {provider} when adding or publishing a project", {
-                provider: item.label,
-              }),
-              value: isSourceControlProviderOffered(offered, item.kind),
-              disabled,
-              onValueChange: (value) =>
-                void updateSettings({
-                  environmentId,
-                  input: { patch: { offeredSourceControlProviders: { [item.kind]: value } } },
-                }),
-            }}
+            {...(!item.readOnly
+              ? {
+                  toggle: {
+                    accessibilityLabel: gt("Offer {provider} when adding or publishing a project", {
+                      provider: item.label,
+                    }),
+                    value: isSourceControlProviderOffered(offered, item.kind),
+                    disabled,
+                    onValueChange: (value: boolean) =>
+                      void updateSettings({
+                        environmentId,
+                        input: { patch: { offeredSourceControlProviders: { [item.kind]: value } } },
+                      }),
+                  },
+                }
+              : {})}
           />
         );
       })}

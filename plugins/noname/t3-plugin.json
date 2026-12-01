@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "id": "noname",
+  "name": "NoName",
+  "version": "1.0.0",
+  "description": "Connect a local NoName server through the M3 Code ACP bridge.",
+  "contributes": {
+    "providers": [
+      {
+        "id": "noname",
+        "name": "NoName",
+        "command": "m3code",
+        "args": ["noname-acp"]
+      }
+    ]
+  }
+}

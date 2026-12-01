@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "direnv-providers",
+  "name": "Project direnv for providers",
+  "version": "1.0.0",
+  "description": "Load approved direnv variables for opted-in checkouts. Set pluginProviderTools.direnv-providers.direnvProjects in the host settings.json.",
+  "contributes": {
+    "providerTools": {
+      "direnvProjects": []
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "id": "composer-draft-sync",
+  "name": "Cross-device Composer Drafts",
+  "version": "1.0.0",
+  "description": "Share text drafts for existing threads with devices you enroll using your private draft key.",
+  "contributes": {
+    "composerDraftSync": true
+  }
+}

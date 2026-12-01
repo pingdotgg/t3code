@@ -1,3 +1,4 @@
+import { withCatalogProviderToolBindings } from "../plugins/providerToolBindings.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { ProviderCredentialError } from "@t3tools/provider-core/server/errors";
 import * as Digest from "effect/crypto/Digest";
@@ -5,6 +6,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as PluginCatalog from "../plugins/PluginCatalog.ts";
+import { resolveProviderProjectEnvironment } from "../plugins/ProviderProjectEnvironment.ts";
+import * as ProcessRunner from "../processRunner.ts";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -26,6 +32,7 @@ export const layer = Layer.effect(
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const digest = yield* Digest.Digest;
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     // Optional so standalone provider layers in tests probe at once.
     const lifecycleEvents = yield* Effect.serviceOption(
       ServerLifecycleEvents.ServerLifecycleEvents,
@@ -38,7 +45,46 @@ export const layer = Layer.effect(
       onNone: () => Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       onSome: (service) => service.current,
     });
+    const pluginCatalog = Option.getOrUndefined(
+      yield* Effect.serviceOption(PluginCatalog.PluginCatalog),
+    );
+    const spawner = Option.getOrUndefined(
+      yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner),
+    );
+    const runner =
+      spawner === undefined
+        ? undefined
+        : yield* ProcessRunner.make().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
     return ProviderHost.ProviderHost.of({
+      ...(runner === undefined ||
+      pluginCatalog === undefined ||
+      serverSettings.managedPolicy !== undefined
+        ? {}
+        : {
+            resolveProjectEnvironment: Effect.fn("ProviderHost.resolveProjectEnvironment")(
+              function* (cwd: string | undefined, environment: NodeJS.ProcessEnv) {
+                const manifests = yield* pluginCatalog.listEnabled;
+                if (
+                  !manifests.some(
+                    ({ contributes }) => contributes?.providerTools?.direnvProjects !== undefined,
+                  )
+                )
+                  return environment;
+                const settings = yield* serverSettings.getSettings;
+                return yield* resolveProviderProjectEnvironment({
+                  cwd,
+                  environment,
+                  manifests: withCatalogProviderToolBindings(manifests, settings),
+                  fileSystem,
+                  path,
+                  runner,
+                });
+              },
+              (effect, _cwd, environment) => effect.pipe(Effect.orElseSucceed(() => environment)),
+            ),
+          }),
       compatibility: Effect.fn("ProviderHost.compatibility")(function* (driver, version) {
         return ModelManifest.providerCompatibility(yield* currentManifest, driver, version);
       }),

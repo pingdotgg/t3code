@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "id": "command-argument-picker",
+  "name": "Slash command argument suggestions",
+  "version": "1.0.0",
+  "description": "Type a provider slash command followed by a space. The composer offers literal choices from hints such as `[on|off|status]`.",
+  "contributes": {
+    "commandArguments": "hint-enumeration"
+  }
+}

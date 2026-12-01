@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "provider-account-sync",
+  "name": "Provider account sync",
+  "version": "1.0.0",
+  "description": "Copy portable account settings and secret references between explicitly authorized environments.",
+  "contributes": {
+    "providerTools": {
+      "accountSync": true
+    }
+  }
+}

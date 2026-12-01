@@ -160,3 +160,7 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+
+export const GET_DESKTOP_PLUGIN_TRUST_CHANNEL = "desktop:plugins:get-trust";
+export const SET_DESKTOP_PLUGIN_TRUST_CHANNEL = "desktop:plugins:set-trust";
+export const OPEN_PLUGIN_THREAD_WINDOW_CHANNEL = "desktop:plugins:open-thread-window";

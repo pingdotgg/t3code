@@ -63,6 +63,7 @@ interface ChatShortcutsInput {
   readonly closeThreadFind: () => void;
   readonly commands: ChatShortcutCommands;
   /** Handles commands not in `commands`, such as project scripts. */
+  readonly pluginShortcut?: (event: KeyboardEvent) => boolean;
   readonly fallback: (command: KeybindingCommand) => ChatShortcutHandler | undefined;
 }
 
@@ -118,6 +119,22 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
       context: shortcutContext,
     });
+    if (
+      !command &&
+      focused &&
+      !inSideChatPane &&
+      !shortcutContext.terminalFocus &&
+      !shortcutContext.previewFocus &&
+      !shortcutContext.modelPickerOpen &&
+      (!shortcutContext.editableFocus || shortcutContext.composerFocus) &&
+      !event.repeat &&
+      !event.isComposing &&
+      input.pluginShortcut?.(event)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (
       !command ||
       (!focused && !RELATED_CHAT_COMMANDS.has(command)) ||

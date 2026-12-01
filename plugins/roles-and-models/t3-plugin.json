@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "roles-and-models",
+  "name": "Roles and models",
+  "version": "1.0.0",
+  "description": "Select models for named delegation roles. Set pluginProviderTools.roles-and-models.roles in the host settings.json.",
+  "contributes": {
+    "providerTools": {
+      "roles": []
+    }
+  }
+}

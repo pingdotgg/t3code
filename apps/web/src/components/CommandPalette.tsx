@@ -106,7 +106,7 @@ import {
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 
-import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { composerTargetKey, type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -308,6 +308,7 @@ import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { readEnabledPlugin, usePluginPresentation } from "../plugins/usePluginPresentation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
@@ -572,6 +573,12 @@ function OpenCommandPaletteDialog(props: {
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
+  const pluginThreadRef =
+    paletteRouteTarget?.kind === "server" ? paletteRouteTarget.threadRef : null;
+  const pluginDraftId = paletteRouteTarget?.kind === "draft" ? paletteRouteTarget.draftId : null;
+  const pluginEnvironmentId =
+    pluginThreadRef?.environmentId ?? activeDraftThread?.environmentId ?? null;
+  const plugins = usePluginPresentation(pluginEnvironmentId);
   const projects = useProjects();
   const referenceThreadRef =
     pathname === "/pull-requests"
@@ -2128,6 +2135,63 @@ function OpenCommandPaletteDialog(props: {
         });
       },
     });
+  }
+
+  const insertPluginPrompt = useStableCallback((targetKey: string, prompt: string) => {
+    composerHandleRef?.current?.insertPluginPrompt?.(targetKey, prompt);
+  });
+  const pluginComposerTarget = pluginDraftId ?? pluginThreadRef;
+  if (pluginEnvironmentId && pluginComposerTarget && (activeThread || activeDraftThread)) {
+    for (const { enabled, manifest } of plugins) {
+      if (!enabled) continue;
+      for (const command of manifest.contributes?.commands ?? []) {
+        actionItems.push({
+          kind: "action",
+          value: `plugin-command:${manifest.id}:${command.id}`,
+          title: command.name,
+          searchTerms: [manifest.name],
+          description: manifest.name,
+          icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+          run: async () => {
+            if (router.state.location.pathname !== pathname) return;
+            if (
+              pluginDraftId &&
+              useComposerDraftStore.getState().getDraftSession(pluginDraftId)?.environmentId !==
+                pluginEnvironmentId
+            )
+              return;
+            const current = readEnabledPlugin(
+              pluginEnvironmentId,
+              manifest.id,
+            )?.contributes?.commands?.find(({ id }) => id === command.id);
+            if (!current || current.prompt !== command.prompt) return;
+            insertPluginPrompt(composerTargetKey(pluginComposerTarget), current.prompt);
+          },
+        });
+      }
+      if (!pluginThreadRef) continue;
+      for (const panel of manifest.contributes?.panels ?? []) {
+        actionItems.push({
+          kind: "action",
+          value: `plugin-panel:${manifest.id}:${panel.id}`,
+          title: panel.name,
+          searchTerms: [manifest.name],
+          description: manifest.name,
+          icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+          run: async () => {
+            if (router.state.location.pathname !== pathname) return;
+            const current = readEnabledPlugin(
+              pluginEnvironmentId,
+              manifest.id,
+            )?.contributes?.panels?.find(({ id }) => id === panel.id);
+            if (!current) return;
+            useRightPanelStore
+              .getState()
+              .openPlugin(pluginThreadRef, manifest.id, current.id, current.name);
+          },
+        });
+      }
+    }
   }
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);

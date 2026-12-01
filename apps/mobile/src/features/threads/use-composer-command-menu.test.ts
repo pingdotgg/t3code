@@ -64,6 +64,36 @@ describe("resolveComposerMenuSelection", () => {
 });
 
 describe("mobile slash commands", () => {
+  it("inserts an enabled plugin prompt into the draft and keeps surrounding text", () => {
+    const manifest = {
+      apiVersion: 1 as const,
+      id: "review-tools",
+      name: "Review tools",
+      version: "1.0.0",
+      contributes: {
+        commands: [{ id: "review", name: "Review changes", prompt: "Review the current diff." }],
+      },
+    };
+    const items = buildComposerSlashCommandItems({
+      query: "rev",
+      atMessageStart: false,
+      hasThread: true,
+      selectedProviderStatus: null,
+      installedPlugins: [
+        { enabled: false, manifest: { ...manifest, id: "disabled" }, source: "local" },
+        { enabled: true, manifest, source: "catalog" },
+      ],
+    });
+    expect(items.map((item) => item.id)).toEqual(["plugin:review-tools:review"]);
+    expect(
+      resolveComposerCommandSelection({
+        draftMessage: "First, /rev Then summarize it.",
+        trigger: { rangeStart: 7, rangeEnd: 11 },
+        item: items[0]!,
+      }),
+    ).toEqual({ text: "First, Review the current diff. Then summarize it.", cursor: 31 });
+  });
+
   it("keeps a provider's native /plan", () => {
     const items = buildComposerSlashCommandItems({
       query: "pl",

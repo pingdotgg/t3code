@@ -1,3 +1,5 @@
+import { canPopOutPluginThread, openPluginThreadWindow } from "../plugins/desktopPlugins";
+import { usePluginEnvironmentSelector } from "../plugins/PluginEnvironmentSelector";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
@@ -1141,6 +1143,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environmentId: visibleEnvironmentId, control: environmentSelector } =
+    usePluginEnvironmentSelector(primaryEnvironmentId, environmentLabelById);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1362,7 +1366,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const threadSearch = useThreadSearch(
-    connectedEnvironmentIds,
+    visibleEnvironmentId === null ? connectedEnvironmentIds : [visibleEnvironmentId],
     threadSearchQuery,
     scopedProjectGroups.length === 0
       ? {}
@@ -1376,6 +1380,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
+    visibleEnvironmentId,
   );
   const visibleDraftSessionCount = draftIds.length;
 
@@ -1524,7 +1529,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads:
+      visibleEnvironmentId === null
+        ? listedThreads
+        : listedThreads.filter((thread) => thread.environmentId === visibleEnvironmentId),
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -2987,11 +2995,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        const canPopOut = await canPopOutPluginThread(threadRef.environmentId);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             withOpenThreadToTheSideItem(
               threadRef,
               buildThreadActionMenuItems({
+                canPopOut,
                 canOperate: readEnvironmentScope(
                   threadRef.environmentId,
                   AuthOrchestrationOperateScope,
@@ -3037,6 +3047,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (clicked.value === "plugin-pop-out-thread") {
+          const opened = await settlePromise(() => openPluginThreadWindow(threadRef));
+          if (opened._tag === "Failure" || !opened.value) {
+            toastManager.add({
+              type: "error",
+              title: gt("Could not open a separate thread window."),
+            });
+          }
+          return;
+        }
         if (clicked.value === OPEN_THREAD_TO_THE_SIDE_MENU_ID) {
           openThreadToTheSide(threadRef);
           return;
@@ -3364,6 +3384,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            {environmentSelector}
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={

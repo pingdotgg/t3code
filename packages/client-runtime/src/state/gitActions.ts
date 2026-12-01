@@ -73,16 +73,7 @@ export function buildMenuItems(
     !isBehind &&
     gitStatus.aheadCount > 0 &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
-  const canCreatePr =
-    !isBusy &&
-    hasBranch &&
-    !hasOpenPr &&
-    (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0 &&
-    !isBehind &&
-    (gitStatus.hasUpstream || canPushWithoutUpstream);
-  const canOpenPr = !isBusy && hasOpenPr;
-
-  return [
+  const items: GitActionMenuItem[] = [
     {
       id: "commit",
       label: resolve(msg("Commit", { $context: "verb, git action" })),
@@ -99,23 +90,32 @@ export function buildMenuItems(
       kind: "open_dialog",
       dialogAction: "push",
     },
-    hasOpenPr
-      ? {
-          id: "pr",
-          label: resolve(msg("View {shortLabel}", { shortLabel: terminology.shortLabel })),
-          disabled: !canOpenPr,
-          icon: "pr",
-          kind: "open_pr",
-        }
-      : {
-          id: "pr",
-          label: resolve(msg("Create {shortLabel}", { shortLabel: terminology.shortLabel })),
-          disabled: !canCreatePr,
-          icon: "pr",
-          kind: "open_dialog",
-          dialogAction: "create_pr",
-        },
   ];
+  if (hasOpenPr) {
+    items.push({
+      id: "pr",
+      label: resolve(msg("View {shortLabel}", { shortLabel: terminology.shortLabel })),
+      disabled: isBusy,
+      icon: "pr",
+      kind: "open_pr",
+    });
+  } else if (!gitStatus.sourceControlProvider?.readOnly) {
+    const canCreatePr =
+      !isBusy &&
+      hasBranch &&
+      (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0 &&
+      !isBehind &&
+      (gitStatus.hasUpstream || canPushWithoutUpstream);
+    items.push({
+      id: "pr",
+      label: resolve(msg("Create {shortLabel}", { shortLabel: terminology.shortLabel })),
+      disabled: !canCreatePr,
+      icon: "pr",
+      kind: "open_dialog",
+      dialogAction: "create_pr",
+    });
+  }
+  return items;
 }
 
 export function resolveQuickAction(
@@ -150,6 +150,7 @@ export function resolveQuickAction(
   const hasDefaultBranchDelta = (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0;
   const isBehind = gitStatus.behindCount > 0;
   const isDiverged = isAhead && isBehind;
+  const readOnly = gitStatus.sourceControlProvider?.readOnly === true;
   const terminology = changeRequestTerminologyFor(gitStatus);
 
   if (!hasBranch) {
@@ -178,7 +179,7 @@ export function resolveQuickAction(
         action: "commit",
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || readOnly) {
       return {
         label: resolve(msg("Commit & push")),
         disabled: false,
@@ -233,7 +234,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || readOnly) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: false,
@@ -267,7 +268,7 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || readOnly) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: false,
@@ -291,7 +292,7 @@ export function resolveQuickAction(
     };
   }
 
-  if (hasDefaultBranchDelta && !isDefaultBranch) {
+  if (hasDefaultBranchDelta && !isDefaultBranch && !readOnly) {
     return {
       label: resolve(msg("Create {shortLabel}", { shortLabel: terminology.shortLabel })),
       disabled: false,

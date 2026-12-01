@@ -1,3 +1,4 @@
+import { PluginPanelFrame } from "../plugins/PluginPanelFrame";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { useSideChat } from "./chat/useSideChat";
 import { threadEnvironment } from "../state/threads";
@@ -758,6 +759,8 @@ function ThreadSurfaceContent({
   };
 
   switch (surface.kind) {
+    case "plugin":
+      return visible ? <PluginPanelFrame threadRef={threadRef} surface={surface} /> : null;
     case "thread":
       return (
         <Suspense fallback={null}>

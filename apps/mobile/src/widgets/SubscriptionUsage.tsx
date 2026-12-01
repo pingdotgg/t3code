@@ -78,12 +78,16 @@ function SubscriptionUsage(
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Claude", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
   ];
-  const columns = providers.map((provider) => {
+  const providerLimit = compact ? 2 : family === "systemExtraLarge" ? 6 : 4;
+  const paceArrows = { ahead: "↗", on: "→", under: "↘" };
+  const columns = providers.slice(0, providerLimit).map((provider) => {
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
     const period =
-      widgetEnvironment.configuration?.[
-        provider.name === "Claude" ? "claudePeriod" : "codexPeriod"
-      ] ?? "auto";
+      provider.name === "Claude"
+        ? (widgetEnvironment.configuration?.claudePeriod ?? "auto")
+        : provider.name === "Codex"
+          ? (widgetEnvironment.configuration?.codexPeriod ?? "auto")
+          : "auto";
     const windows = stale
       ? []
       : provider.windows.filter((window) => period === "auto" || window.kind === period);
@@ -120,7 +124,9 @@ function SubscriptionUsage(
     const barModifiers = [
       progressViewStyle("linear"),
       frame({ height: 4 }),
-      ...(monochrome ? [] : [tint(provider.name === "Claude" ? "#d97757" : "#8e8e93")]),
+      ...(monochrome
+        ? []
+        : [tint("colors" in provider ? (provider.colors?.[appearance] ?? "#8e8e93") : "#8e8e93")]),
     ];
     if (accessory) {
       return (
@@ -137,7 +143,10 @@ function SubscriptionUsage(
                     .replace("{window}", tightest.label)
                     .replace("{remaining}", String(tightest.remaining))
                     .replace("{reset}", tightest.reset)
-                    .replace("{detail}", provider.detail)
+                    .replace(
+                      "{detail}",
+                      [provider.detail, tightest.pace].filter(Boolean).join(". "),
+                    )
                 : text.providerAccessibility
                     .replace("{provider}", provider.name)
                     .replace("{detail}", detail),
@@ -165,7 +174,12 @@ function SubscriptionUsage(
               ]}
             >
               {tightest
-                ? text.percentLeft.replace("{remaining}", String(tightest.remaining))
+                ? [
+                    text.percentLeft.replace("{remaining}", String(tightest.remaining)),
+                    tightest.paceDirection ? paceArrows[tightest.paceDirection] : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
                 : period !== "auto" && !stale && provider.windows.length > 0
                   ? text.notApplicable
                   : text.openApp}
@@ -216,7 +230,7 @@ function SubscriptionUsage(
                   .replace("{window}", window.label)
                   .replace("{remaining}", String(window.remaining))
                   .replace("{reset}", window.reset)
-                  .replace("{detail}", provider.detail),
+                  .replace("{detail}", [provider.detail, window.pace].filter(Boolean).join(". ")),
               ),
             ]}
           >
@@ -247,7 +261,12 @@ function SubscriptionUsage(
                   ),
                 ]}
               >
-                {text.percentLeft.replace("{remaining}", String(window.remaining))}
+                {[
+                  text.percentLeft.replace("{remaining}", String(window.remaining)),
+                  compact && window.paceDirection ? paceArrows[window.paceDirection] : window.pace,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </Text>
             </HStack>
             <ProgressView value={window.remaining / 100} modifiers={barModifiers} />

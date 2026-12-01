@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "git-history",
+  "name": "Git history",
+  "version": "1.0.0",
+  "description": "Browse recent commits in the active thread's Git worktree.",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "name": "Git history",
+        "data": "git-history"
+      }
+    ]
+  }
+}

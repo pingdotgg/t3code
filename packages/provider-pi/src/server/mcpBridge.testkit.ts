@@ -62,6 +62,7 @@ export async function loadMcpBridge(
     readonly activatesOnRegistration?: boolean;
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
+    readonly toolAllowlist?: string;
     readonly inputSchema?: Record<string, unknown>;
   } = {},
 ) {
@@ -107,6 +108,7 @@ export async function loadMcpBridge(
         T3_MCP_BEARER_TOKEN: "fixture-token",
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
         T3_PI_RUNTIME_MODE: options.runtimeMode,
+        T3_PI_MCP_TOOL_ALLOWLIST: options.toolAllowlist,
       },
     },
     AbortSignal,

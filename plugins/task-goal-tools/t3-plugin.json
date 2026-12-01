@@ -1,0 +1,45 @@
+{
+  "apiVersion": 1,
+  "id": "task-goal-tools",
+  "name": "Task goals",
+  "version": "1.0.0",
+  "description": "Track a thread\u2019s task goals, progress, and completion criteria.",
+  "contributes": {
+    "collections": [
+      {
+        "id": "entries",
+        "name": "Task goals",
+        "scope": "thread",
+        "visibility": "workspace",
+        "agentWritable": true,
+        "fields": [
+          {
+            "id": "title",
+            "label": "Goal",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "id": "status",
+            "label": "Status",
+            "kind": "select",
+            "required": true,
+            "options": ["Proposed", "Active", "Complete"]
+          },
+          {
+            "id": "criteria",
+            "label": "Completion criteria",
+            "kind": "multiline",
+            "required": true
+          },
+          {
+            "id": "progress",
+            "label": "Progress",
+            "kind": "multiline"
+          }
+        ],
+        "groupBy": "status"
+      }
+    ]
+  }
+}

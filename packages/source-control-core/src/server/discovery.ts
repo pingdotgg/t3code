@@ -79,6 +79,10 @@ export type SourceControlManagedCliDiscoverySpec = SourceControlDiscoverySpecBas
 };
 
 export type SourceControlProviderDiscoverySpec =
+  | (SourceControlDiscoverySpecBase & {
+      readonly type: "external-api";
+      readonly probe: (cwd: string) => Effect.Effect<SourceControlProviderDiscoveryItem>;
+    })
   | SourceControlCliDiscoverySpec
   | SourceControlManagedCliDiscoverySpec
   | SourceControlApiDiscoverySpec;
@@ -262,7 +266,9 @@ export function probeSourceControlProvider(input: {
   readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
   readonly cwd: string;
 }): Effect.Effect<SourceControlProviderDiscoveryItem> {
-  if (input.spec.type === "managed-cli") return input.spec.probe(input.cwd);
+  if (input.spec.type === "managed-cli" || input.spec.type === "external-api") {
+    return input.spec.probe(input.cwd);
+  }
   if (input.spec.type === "api") {
     return input.spec.probeAuth.pipe(
       Effect.timeoutOption(API_PROBE_TIMEOUT),

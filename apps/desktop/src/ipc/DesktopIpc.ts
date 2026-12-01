@@ -5,7 +5,19 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import { isPluginThreadWindowSender } from "../window/DesktopPluginWindows.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+
+import * as IpcChannels from "./channels.ts";
+
+const primaryWindowOnlyChannels = new Set([
+  IpcChannels.WEB_LINK_READY_CHANNEL,
+  IpcChannels.DESKTOP_APP_ACTIVATION_READY_CHANNEL,
+  IpcChannels.DESKTOP_APP_ACTIVATION_COMPLETE_CHANNEL,
+  IpcChannels.GET_DESKTOP_PLUGIN_TRUST_CHANNEL,
+  IpcChannels.SET_DESKTOP_PLUGIN_TRUST_CHANNEL,
+  IpcChannels.OPEN_PLUGIN_THREAD_WINDOW_CHANNEL,
+]);
 
 export interface DesktopIpcInvokeEvent {
   readonly sender: { readonly id: number };
@@ -16,7 +28,10 @@ export interface DesktopIpcSyncEvent extends DesktopIpcInvokeEvent {
   returnValue: unknown;
 }
 
-export type DesktopIpcSenderGuard = (event: DesktopIpcInvokeEvent) => Effect.Effect<boolean>;
+export type DesktopIpcSenderGuard = (
+  event: DesktopIpcInvokeEvent,
+  channel: string,
+) => Effect.Effect<boolean>;
 
 export type DesktopIpcHandleListener = (
   event: DesktopIpcInvokeEvent,
@@ -117,7 +132,7 @@ export const make = (
               runPromise(
                 Effect.gen(function* () {
                   yield* Effect.annotateCurrentSpan({ channel });
-                  if (!(yield* isTrustedSender(event))) {
+                  if (!(yield* isTrustedSender(event, channel))) {
                     return yield* new DesktopIpcUntrustedSenderError({ channel });
                   }
                   return yield* handler(raw, event);
@@ -154,7 +169,7 @@ export const make = (
                 Effect.gen(function* () {
                   yield* Effect.annotateCurrentSpan({ channel });
                   // Throwing here would surface as an uncaught main-process exception.
-                  if (!(yield* isTrustedSender(event))) {
+                  if (!(yield* isTrustedSender(event, channel))) {
                     yield* Effect.logWarning("Rejected sync IPC from an untrusted sender.");
                     return undefined;
                   }
@@ -184,13 +199,14 @@ export const layer = (ipcMain: DesktopIpcMain) =>
     DesktopIpc,
     Effect.gen(function* () {
       const electronWindow = yield* ElectronWindow.ElectronWindow;
-      return make(ipcMain, (event) =>
+      return make(ipcMain, (event, channel) =>
         Effect.map(
           electronWindow.main,
           (main) =>
-            Option.isSome(main) &&
-            main.value.webContents.id === event.sender.id &&
-            main.value.webContents.mainFrame === event.senderFrame,
+            (Option.isSome(main) &&
+              main.value.webContents.id === event.sender.id &&
+              main.value.webContents.mainFrame === event.senderFrame) ||
+            (!primaryWindowOnlyChannels.has(channel) && isPluginThreadWindowSender(event)),
         ),
       );
     }),

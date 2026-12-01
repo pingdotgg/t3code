@@ -2,6 +2,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderInstanceEnvironmentVariableName,
   providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
@@ -20,6 +21,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as ManagedProviders from "../policy/managedProviders.ts";
+import { configuredSecretProviders } from "../plugins/pluginBackends.ts";
 import * as Settings from "../serverSettings.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
@@ -62,6 +64,21 @@ export const deriveProviderInstanceConfigMap = (
     const instanceId = defaultInstanceIdForDriver(driver.driverKind);
     if (instanceId in merged) continue;
     merged[instanceId] = { driver: driver.driverKind };
+  }
+
+  const openRouterKey = ProviderInstanceEnvironmentVariableName.make("OPENROUTER_API_KEY");
+  for (const { instanceId, secret } of Object.values(settings.pluginProviderTools ?? {}).flatMap(
+    ({ openRouter }) => openRouter ?? [],
+  )) {
+    const instance = merged[instanceId];
+    if (instance?.driver !== "opencode") continue;
+    merged[instanceId] = {
+      ...instance,
+      environment: [
+        ...(instance.environment ?? []).filter(({ name }) => name !== openRouterKey),
+        { name: openRouterKey, value: secret, sensitive: true },
+      ],
+    };
   }
 
   // Probe project-enabled instances even if disabled machine-wide; project threads can still route to them.
@@ -129,7 +146,11 @@ export const seedDevReplayInstance = Effect.fn(
 
 // A label is display-only, so only kind and config can change what a vault returns.
 const vaultConfigs = (settings: ServerSettings) =>
-  Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
+  Object.entries(configuredSecretProviders(settings)).map(([id, { kind, config }]) => [
+    id,
+    kind,
+    config,
+  ]);
 
 // A host built earlier (for the ACP registry) lacks PortDiscovery; build this one fresh.
 export const providerHostLayer = Layer.fresh(ProviderHostLive.layer);

@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "usage-widgets",
+  "name": "Provider Usage Widgets",
+  "version": "1.0.0",
+  "description": "Include pace and additional providers in the mobile subscription usage widget.",
+  "contributes": {
+    "usageWidget": {
+      "providers": ["codex", "claude", "antigravity", "cursor", "grok", "opencode", "pi", "muse"]
+    }
+  }
+}

@@ -54,6 +54,15 @@ async function loadHooks(
   return handlers;
 }
 
+it("registers only the configured Pi MCP tools", async () => {
+  const bridge = await loadMcpBridge({ toolAllowlist: "orchestrator_capabilities, task_status" });
+  const names = bridge.tools.map((tool) => tool.name);
+  assert.include(names, "mcp__t3-code__orchestrator_capabilities");
+  assert.include(names, "mcp__t3-code__task_status");
+  assert.notInclude(names, "mcp__t3-code__delegate_task");
+  assert.notInclude(names, "mcp__t3-code__preview_snapshot");
+});
+
 describe("Pi orchestration prompt section", () => {
   it.each([
     {

@@ -1,0 +1,42 @@
+{
+  "apiVersion": 1,
+  "id": "named-agents",
+  "name": "Named agent profiles",
+  "version": "1.0.0",
+  "description": "Keep named profiles with roles and instructions. Start a conversation using the profile or reopen its linked thread.",
+  "contributes": {
+    "collections": [
+      {
+        "id": "entries",
+        "name": "Named agent profiles",
+        "scope": "project",
+        "visibility": "workspace",
+        "draftPromptField": "instructions",
+        "fields": [
+          {
+            "id": "title",
+            "label": "Agent name",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "id": "role",
+            "label": "Role",
+            "kind": "text"
+          },
+          {
+            "id": "instructions",
+            "label": "Instructions",
+            "kind": "multiline",
+            "required": true
+          },
+          {
+            "id": "thread",
+            "label": "Conversation",
+            "kind": "thread"
+          }
+        ]
+      }
+    ]
+  }
+}

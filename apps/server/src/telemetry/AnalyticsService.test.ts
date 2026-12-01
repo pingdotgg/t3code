@@ -7,6 +7,8 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -20,10 +22,17 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import {
+  AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthSettingsWriteScope,
+  type ManagedPolicyDocument,
+} from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
+import * as PluginCatalog from "../plugins/PluginCatalog.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import telemetryFreeManifest from "../../../../plugins/telemetry-free/t3-plugin.json" with { type: "json" };
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 
@@ -235,6 +244,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         ["test.allowed"],
       );
     }),
+  );
+
+  it.effect("stops recording and sending analytics until the owner disables the plugin", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const pluginDirectory = path.join(root, "plugin");
+      yield* fs.makeDirectory(pluginDirectory);
+      yield* fs.writeFileString(
+        path.join(pluginDirectory, "t3-plugin.json"),
+        JSON.stringify(telemetryFreeManifest),
+      );
+      const catalogLayer = PluginCatalog.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(root, root)),
+      );
+      const requests: Array<ReadonlyArray<SentEvent>> = [];
+      const client = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          if (request.body._tag === "Uint8Array") {
+            const body = yield* decodeSentBatch(new TextDecoder().decode(request.body.body)).pipe(
+              Effect.orDie,
+            );
+            requests.push(body.batch);
+          }
+          return yield* respondWithStatus(204)(request);
+        }),
+      );
+      const analyticsLayer = analyticsLayerWith(client).pipe(Layer.provideMerge(catalogLayer));
+      yield* Effect.gen(function* () {
+        const scopes = [
+          AuthEnvironmentMaintainScope,
+          AuthFilesystemReadScope,
+          AuthSettingsWriteScope,
+        ];
+        const catalog = yield* PluginCatalog.PluginCatalog;
+        yield* catalog.install({ source: "local", directory: pluginDirectory }, scopes);
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        assert.isTrue(yield* analytics.record("test.buffered-before-opt-out"));
+        yield* catalog.setEnabled({ id: telemetryFreeManifest.id, enabled: true }, scopes);
+        assert.isFalse(yield* analytics.record("test.opted-out"));
+        yield* analytics.flush;
+        assert.isEmpty(requests);
+        yield* catalog.setEnabled({ id: telemetryFreeManifest.id, enabled: false }, scopes);
+        assert.isTrue(yield* analytics.record("test.opted-back-in"));
+        yield* analytics.flush;
+        assert.deepEqual(
+          requests.flat().map(({ event }) => event),
+          ["test.opted-back-in"],
+        );
+      }).pipe(Effect.provide(analyticsLayer));
+    }).pipe(Effect.provideService(HostProcess.Environment, {})),
   );
 
   it.effect("sends an anonymous event under its own id and without the install id", () =>

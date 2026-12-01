@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type { EnvironmentId, ModelSelection, ProjectId, RuntimeMode } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
@@ -269,7 +269,12 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
+import { readNextTaskPreset } from "../plugins/readNextTaskPreset";
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
+vi.mock("../plugins/readNextTaskPreset", () => ({
+  readNextTaskPreset: vi.fn(() => null),
+}));
+
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
 describe.each([
@@ -399,6 +404,21 @@ describe("useNewThreadHandler", () => {
     expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(
       "draft-open",
       "Read the playbook. ",
+    );
+  });
+
+  it("captures the environment's preset selection on a new draft", async () => {
+    testState.reset(null);
+    const selection = { instanceId: "codex", model: "preset-model" } as ModelSelection;
+    vi.mocked(readNextTaskPreset).mockReturnValueOnce(selection);
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
+      opened?.draftId,
+      selection,
+      { explicit: true, replaceOptions: true },
     );
   });
 

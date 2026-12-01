@@ -44,6 +44,15 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("allows plugin collection reads without granting mutations", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.pluginsCollectionSubscribe)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.pluginsCollectionMutate)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,
@@ -1027,5 +1036,35 @@ it.effect("requires provider management to send /logout through chat", () =>
       "kept-attachments-edit",
       "manager",
     ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("enforces orchestration read access for both plugin subscription views", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.pluginsSubscribe> =>
+          tag !== WS_METHODS.pluginsSubscribe,
+      ),
+    );
+    const handlers = group.toLayerHandler(WS_METHODS.pluginsSubscribe, () =>
+      Stream.succeed({ installed: [], catalog: [] }),
+    );
+    const denied = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([]))),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    for (const input of [{}, { view: "enabled" }] as const) {
+      expect(
+        yield* denied[WS_METHODS.pluginsSubscribe](input).pipe(Stream.runCollect, Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+      expect(yield* reader[WS_METHODS.pluginsSubscribe](input).pipe(Stream.runCollect)).toEqual([
+        { installed: [], catalog: [] },
+      ]);
+    }
   }).pipe(Effect.scoped),
 );

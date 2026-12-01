@@ -1,0 +1,45 @@
+{
+  "apiVersion": 1,
+  "id": "project-todos",
+  "name": "Project todos",
+  "version": "1.0.0",
+  "description": "Track project todos by due date and completion status.",
+  "contributes": {
+    "collections": [
+      {
+        "id": "entries",
+        "name": "Project todos",
+        "scope": "project",
+        "visibility": "workspace",
+        "fields": [
+          {
+            "id": "title",
+            "label": "Todo",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "id": "due",
+            "label": "Due date",
+            "kind": "date",
+            "required": true
+          },
+          {
+            "id": "status",
+            "label": "Status",
+            "kind": "select",
+            "required": true,
+            "options": ["Open", "Done"]
+          },
+          {
+            "id": "details",
+            "label": "Details",
+            "kind": "multiline"
+          }
+        ],
+        "groupBy": "status",
+        "orderBy": "due"
+      }
+    ]
+  }
+}

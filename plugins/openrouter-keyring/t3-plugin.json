@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "openrouter-keyring",
+  "name": "OpenRouter keyring",
+  "version": "1.0.0",
+  "description": "Bind OpenCode to an OpenRouter key. Set pluginProviderTools.openrouter-keyring.openRouter in the host settings.json.",
+  "contributes": {
+    "providerTools": {
+      "openRouter": []
+    }
+  }
+}

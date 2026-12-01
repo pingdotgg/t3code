@@ -1,0 +1,38 @@
+{
+  "apiVersion": 1,
+  "id": "daily-notes",
+  "name": "Daily notes",
+  "version": "1.0.0",
+  "description": "Keep a dated journal for a project.",
+  "contributes": {
+    "collections": [
+      {
+        "id": "entries",
+        "name": "Daily notes",
+        "scope": "project",
+        "visibility": "workspace",
+        "fields": [
+          {
+            "id": "title",
+            "label": "Note title",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "id": "day",
+            "label": "Date",
+            "kind": "date",
+            "required": true
+          },
+          {
+            "id": "note",
+            "label": "Note",
+            "kind": "multiline",
+            "required": true
+          }
+        ],
+        "orderBy": "day"
+      }
+    ]
+  }
+}

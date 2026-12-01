@@ -49,6 +49,16 @@ describe("check:changed", () => {
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
   });
 
+  it("runs server checks for bundled plugins and keeps companion packages out of workspace resolution", () => {
+    const packages = readWorkspace();
+    for (const file of ["plugins/example/t3-plugin.json", "plugins/example/package.json"]) {
+      const { outputs } = decide([file], packages, false);
+      assert.isTrue(outputs.test_server);
+      assert.isFalse(outputs.rust);
+    }
+    assert.deepStrictEqual(decide(["plugins/example/README.md"], packages, false).affected, []);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>

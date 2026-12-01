@@ -188,7 +188,7 @@ export function buildMenuItems(
     dialogAction: "push",
   };
 
-  if (hasOpenPr) {
+  if (hasOpenPr || gitStatus.sourceControlProvider?.readOnly) {
     return [commitItem, pushItem];
   }
 
@@ -342,6 +342,7 @@ export function resolveQuickAction(
   const hasDefaultBranchDelta = (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0;
   const isBehind = gitStatus.behindCount > 0;
   const isDiverged = isAhead && isBehind;
+  const readOnly = gitStatus.sourceControlProvider?.readOnly === true;
   const terminology = changeRequestTerminologyFor(gitStatus);
 
   if (!hasBranch) {
@@ -367,7 +368,7 @@ export function resolveQuickAction(
         action: "commit",
       };
     }
-    if (hasOpenPr || isDefaultRef) {
+    if (hasOpenPr || isDefaultRef || readOnly) {
       return {
         label: resolve(msg("Commit & push")),
         disabled: false,
@@ -411,7 +412,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
-    if (hasOpenPr || isDefaultRef) {
+    if (hasOpenPr || isDefaultRef || readOnly) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: false,
@@ -449,7 +450,7 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
-    if (hasOpenPr || isDefaultRef) {
+    if (hasOpenPr || isDefaultRef || readOnly) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: false,
@@ -478,7 +479,7 @@ export function resolveQuickAction(
     };
   }
 
-  if (hasDefaultBranchDelta && !isDefaultRef) {
+  if (hasDefaultBranchDelta && !isDefaultRef && !readOnly) {
     return {
       label: resolve(
         msg("Create {term, select, mr {MR} cr {change request} other {PR}}", {

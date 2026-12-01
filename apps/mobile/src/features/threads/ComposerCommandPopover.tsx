@@ -66,6 +66,13 @@ export type ComposerCommandItem =
     }
   | {
       readonly id: string;
+      readonly type: "plugin-command";
+      readonly prompt: string;
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
       readonly type: "provider-slash-command";
       readonly command: ServerProviderSlashCommand;
       readonly label: string;
@@ -128,6 +135,8 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
     case "slash-command":
     case "provider-slash-command":
       return "terminal";
+    case "plugin-command":
+      return "cube";
     case "skill":
       return SKILL_SOURCE_SYMBOL_BY_KIND[resolveProviderSkillSourceKind(item.skill)];
     case "path":

@@ -174,6 +174,8 @@ import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as ServerConfigModule from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
@@ -889,6 +891,16 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
+  FetchHttpClient.layer,
+  Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+  Layer.mock(PluginCatalog.PluginCatalog)({
+    enabledSnapshot: () => [],
+    productTelemetryDisabled: () => false,
+    draftSync: {
+      save: () => Effect.die("Draft sync is unused in this fixture."),
+      subscribe: () => Stream.die("Draft sync is unused in this fixture."),
+    },
+  }),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
@@ -1054,7 +1066,6 @@ it.live.each([
             ),
         }),
         ProviderInstallationGate.layer,
-        FetchHttpClient.layer,
       );
       const context = yield* Layer.build(
         HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(

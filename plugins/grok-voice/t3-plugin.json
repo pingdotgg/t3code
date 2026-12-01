@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "grok-voice",
+  "name": "Grok voice",
+  "version": "1.0.0",
+  "description": "Start a voice conversation with Grok using your microphone and an ephemeral xAI token.",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "name": "Grok voice",
+        "data": "xai-voice"
+      }
+    ]
+  }
+}

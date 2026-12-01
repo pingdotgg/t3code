@@ -1,3 +1,4 @@
+import { readNextTaskPreset } from "../plugins/readNextTaskPreset";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -200,14 +201,18 @@ export function createNewThreadHandler(router: AnyRouter) {
       ? fallbackResolution.selection
       : configuredDefaultModelSelection;
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
-    const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
-      resolveNewThreadModelSelectionOverride({
+    const resolveModelSelectionOverride = (destinationDraftId: DraftId) => {
+      const preset = readNextTaskPreset(projectRef.environmentId);
+      if (preset) return { selection: preset, explicit: true };
+      const selection = resolveNewThreadModelSelectionOverride({
         projectDefaultSelection: projectDefaultModelSelection ?? null,
         carrySelection: carryModelSelection,
         carrySourceDraftId:
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
+      return selection ? { selection } : null;
+    };
     const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
       resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(
@@ -335,7 +340,8 @@ export function createNewThreadHandler(router: AnyRouter) {
             emptyStoredDraftThread.draftId,
           );
           if (modelSelectionOverride) {
-            setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
+            setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride.selection, {
+              ...(modelSelectionOverride.explicit ? { explicit: true } : {}),
               replaceOptions: true,
             });
           }
@@ -426,7 +432,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
-        setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
+        setModelSelection(draftId, modelSelectionOverride.selection, {
+          ...(modelSelectionOverride.explicit ? { explicit: true } : {}),
+          replaceOptions: true,
+        });
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);

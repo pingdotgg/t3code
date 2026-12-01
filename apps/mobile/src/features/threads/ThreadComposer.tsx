@@ -1,3 +1,4 @@
+import { ComposerDraftSync } from "./ComposerDraftSync";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -57,6 +58,7 @@ import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useEnvironmentPlugins } from "../../state/plugins";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
@@ -431,6 +433,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     undefined,
     props.selectedThread.projectId,
   );
+  const { result: pluginResult } = useEnvironmentPlugins(
+    props.hidden || operateDenied || props.connectionState !== "connected"
+      ? null
+      : props.environmentId,
+  );
   const composerMenu = useComposerCommandMenu({
     draftMessage: draftMessage,
     ownerKey: composerDraftKey,
@@ -446,6 +453,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     pullRequestRepository: project?.repositoryIdentity?.displayName ?? null,
     threadPullRequests: props.selectedThread.pullRequests,
     selectedProviderStatus,
+    installedPlugins: pluginResult._tag === "Success" ? pluginResult.value.installed : undefined,
     hasThread: !props.isDraft,
     hasCompactableConversation: props.hasCompactableConversation,
     onChangeDraftMessage: props.onChangeDraftMessage,
@@ -771,6 +779,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
       >
+        {!props.isDraft && queuedEdit === null && !operateDenied && (
+          <ComposerDraftSync
+            environmentId={props.environmentId}
+            projectId={props.selectedThread.projectId}
+            threadId={props.selectedThread.id}
+            text={draftMessage}
+            apply={(text) => setComposerDraftText(composerDraftKey, text)}
+          />
+        )}
         {props.draftControls}
         {!isSubmissionLocked &&
         composerMenu.trigger &&

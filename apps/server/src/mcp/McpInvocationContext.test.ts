@@ -105,3 +105,30 @@ it("acts at an administrator's ceiling for a client approved above it", () => {
     ).runtimeModeCeiling,
   ).toBe("auto");
 });
+
+it.effect("offers agent collections only to threads with orchestration access", () =>
+  Effect.gen(function* () {
+    const scope: McpInvocationContext.McpInvocationScope = {
+      environmentId: EnvironmentId.make("environment-1"),
+      requestNamespace: "provider-session-1",
+      thread: {
+        threadId: ThreadId.make("thread-1"),
+        providerSessionId: "provider-session-1",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+      client: undefined,
+      capabilities: new Set(["orchestration"]),
+      agentCollections: true,
+      issuedAt: 1,
+    };
+    const visible = (invocation: McpInvocationContext.McpInvocationScope) =>
+      Effect.sync(McpInvocationContext.hiddenWithoutAgentCollections).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      );
+
+    expect(yield* visible(scope)).toBe(true);
+    expect(yield* visible({ ...scope, capabilities: new Set(["preview"]) })).toBe(false);
+    expect(yield* visible({ ...scope, thread: undefined })).toBe(false);
+    expect(yield* visible({ ...scope, agentCollections: false })).toBe(false);
+  }),
+);

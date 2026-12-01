@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "sidebar-environment-filter",
+  "name": "Sidebar environment filters",
+  "version": "1.0.0",
+  "description": "Choose an environment above the sidebar thread list or select All environments to clear the filter.",
+  "contributes": {
+    "sidebarEnvironmentSelector": {
+      "label": "Filter threads by environment"
+    }
+  }
+}

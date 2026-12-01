@@ -1,3 +1,4 @@
+import { withCatalogProviderToolBindings } from "../plugins/providerToolBindings.ts";
 import {
   CommandId,
   type RunId,
@@ -123,6 +124,8 @@ import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingEr
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as PluginCatalog from "../plugins/PluginCatalog.ts";
+import { listPluginRoles, resolvePluginRole } from "../plugins/ProviderToolPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   clientModeCeiling,
@@ -1405,6 +1408,9 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const pluginCatalog = Option.getOrUndefined(
+    yield* Effect.serviceOption(PluginCatalog.PluginCatalog),
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2887,12 +2893,37 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
+      const roleRoutes =
+        pluginCatalog !== undefined &&
+        parent !== undefined &&
+        parent.thread.lineage.relationshipToParent == null
+          ? listPluginRoles(
+              withCatalogProviderToolBindings(yield* pluginCatalog.listEnabled, settings),
+              parent.thread.projectId,
+            ).flatMap(({ role, mode, selection }) =>
+              resolveProjectProviderInstanceEnabled(
+                settings,
+                parent.thread.projectId,
+                selection.instanceId,
+              )
+                ? [
+                    {
+                      role,
+                      mode: mode ?? ("prefer" as const),
+                      providerInstanceId: selection.instanceId,
+                      model: selection.model,
+                    },
+                  ]
+                : [],
+            )
+          : [];
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,
+        ...(roleRoutes.length === 0 ? {} : { roleRoutes }),
         inheritedOptions:
           knownOptions(
             inherited?.options,
@@ -3017,9 +3048,24 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const role =
+        pluginCatalog === undefined
+          ? { target: input.target, instructions: undefined }
+          : resolvePluginRole(
+              withCatalogProviderToolBindings(
+                yield* pluginCatalog.listEnabled,
+                yield* serverSettings.getSettings.pipe(
+                  Effect.mapError(() =>
+                    failure("orchestration_error", "Unable to read server settings."),
+                  ),
+                ),
+              ),
+              parent.thread.projectId,
+              input,
+            );
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: role.target,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
@@ -3103,7 +3149,11 @@ const make = Effect.gen(function* () {
               parentThreadId: scope.thread.threadId,
               parentRunId: parentRun.id,
               parentNodeId,
-              task: taskPrompt(input),
+              task: role.instructions
+                ? `${taskPrompt(input)}
+
+${role.instructions}`
+                : taskPrompt(input),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,

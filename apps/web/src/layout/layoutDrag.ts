@@ -565,6 +565,8 @@ function openLayoutDragSurface(threadRef: ScopedThreadRef, surface: LayoutDragSu
     case "files":
     case "pull-requests":
       return panels.open(threadRef, surface.kind);
+    case "plugin":
+      return panels.openPlugin(threadRef, surface.pluginId, surface.panelId, surface.title);
     case "device":
       return surface.target
         ? panels.openDevice(threadRef, surface.target)

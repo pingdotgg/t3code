@@ -15,6 +15,10 @@
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"
     },
+    "./pluginSourceControl": {
+      "types": "./src/pluginSourceControl.ts",
+      "import": "./src/pluginSourceControl.ts"
+    },
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"

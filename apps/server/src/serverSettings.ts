@@ -1,3 +1,4 @@
+import { activeCatalogProviderToolBindings } from "./plugins/providerToolBindings.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
   ForwardCompatibleOptional,
@@ -9,6 +10,7 @@ import {
   ProjectScript,
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
+  type PluginManifest,
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
@@ -60,7 +62,13 @@ import {
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import {
+  activePluginDeviceHostBindings,
+  activePluginSecretProviderBindings,
+} from "./plugins/pluginBackends.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import { withPluginProviderInstances } from "./provider/pluginProviderInstances.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
@@ -177,8 +185,14 @@ export function redactServerSettingsForClient(
     : mapSettingsSecretValues(redacted, (value) =>
         isSecretReference(value) ? SECRET_REDACTED : value,
       );
+  const {
+    pluginDeviceHosts: _device,
+    pluginSecretProviders: _secrets,
+    pluginProviderTools: _providerTools,
+    ...clientSettings
+  } = shaped;
   return redactMcpServerSecrets({
-    ...shaped,
+    ...clientSettings,
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
     usageLimitSources: client.httpUsageLimitSources
@@ -837,12 +851,56 @@ const make = Effect.gen(function* () {
     providers: managedProviders,
     summary: managedPolicy,
   } = yield* ManagedPolicy.ManagedPolicy;
-  // Locks are laid over every settings value that leaves this service, never persisted.
-  const toEffective = (settings: ServerSettings) =>
-    resolveTextGenerationProvider(
-      managedProviders.applyLimits(managed.applyLocks(settings)),
+  const pluginCatalog = Option.getOrUndefined(
+    yield* Effect.serviceOption(PluginCatalog.PluginCatalog),
+  );
+  const settingsPlugins = (manifests: ReadonlyArray<PluginManifest>) =>
+    manifests.filter(
+      (manifest) =>
+        (manifest.contributes?.providers?.length ?? 0) > 0 ||
+        manifest.contributes?.providerTools !== undefined ||
+        (manifest.contributes?.deviceHosts?.length ?? 0) > 0 ||
+        (manifest.contributes?.secretProviders?.length ?? 0) > 0,
+    );
+  let enabledPlugins =
+    pluginCatalog === undefined ? [] : settingsPlugins(yield* pluginCatalog.listEnabled);
+  // Plugin instances and policy locks are added to the settings read model only.
+  const toEffective = (settings: ServerSettings) => {
+    const configured = {
+      ...settings,
+      ...(settings.pluginDeviceHosts === undefined
+        ? {}
+        : { pluginDeviceHosts: activePluginDeviceHostBindings(settings, enabledPlugins) }),
+      ...(settings.pluginSecretProviders === undefined
+        ? {}
+        : { pluginSecretProviders: activePluginSecretProviderBindings(settings, enabledPlugins) }),
+      ...(settings.pluginProviderTools === undefined
+        ? {}
+        : {
+            pluginProviderTools: activeCatalogProviderToolBindings(
+              settings.pluginProviderTools,
+              enabledPlugins,
+              pluginCatalog?.enabledCatalogIds?.() ?? new Set(),
+              {
+                openRouterAllowed:
+                  managedProviders.isDriverAllowed(ProviderDriverKind.make("opencode")) &&
+                  !managedProviders.lockedInstanceFields.opencode?.some(
+                    (field) =>
+                      field === "environment" ||
+                      field.toUpperCase() === "ENVIRONMENT.OPENROUTER_API_KEY",
+                  ),
+                direnvAllowed: managedPolicy === undefined,
+              },
+            ),
+          }),
+    };
+    return resolveTextGenerationProvider(
+      managedProviders.applyLimits(
+        managed.applyLocks(withPluginProviderInstances(configured, enabledPlugins)),
+      ),
       managedProviders.isDriverAllowed,
     );
+  };
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const legacyLayoutRef = yield* Ref.make<LayoutSettings | undefined>(undefined);
@@ -1160,8 +1218,11 @@ const make = Effect.gen(function* () {
 
   // Background sweeps read settings every few seconds; reading secret files each time is wasted.
   // Every secret write rewrites the settings file, so a new cached object implies fresh secrets.
-  let materialized: { readonly source: ServerSettings; readonly value: ServerSettings } | null =
-    null;
+  let materialized: {
+    readonly source: ServerSettings;
+    readonly settings: ServerSettings;
+    readonly value: ServerSettings;
+  } | null = null;
   // Odd while a save changes secrets. A read overlapping one may pair the old settings with the
   // new secrets, so it returns the last whole snapshot instead, or waits when there is none.
   let secretWriteGeneration = 0;
@@ -1177,7 +1238,7 @@ const make = Effect.gen(function* () {
           return materializeSettingsSecrets(source).pipe(
             Effect.flatMap((settings) => {
               if (generation % 2 === 0 && generation === secretWriteGeneration) {
-                materialized = { source, value: toEffective(settings) };
+                materialized = { source, settings, value: toEffective(settings) };
                 return Effect.succeed(materialized.value);
               }
               return materialized === null
@@ -1468,7 +1529,11 @@ const make = Effect.gen(function* () {
               settings: next,
               parseFailure: Option.none(),
             });
-            materialized = { source: next, value: toEffective(materializedExit.value) };
+            materialized = {
+              source: next,
+              settings: materializedExit.value,
+              value: toEffective(materializedExit.value),
+            };
             return materialized.value;
           }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
         );
@@ -1608,6 +1673,29 @@ const make = Effect.gen(function* () {
     // Edits made once `start` returns must reach a registered watch.
     yield* Deferred.await(linkTargetReady);
   });
+
+  if (pluginCatalog !== undefined) {
+    yield* pluginCatalog.enabledChanges.pipe(
+      Stream.map(settingsPlugins),
+      Stream.runForEach((plugins) =>
+        writeSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            if (
+              enabledPlugins.length === plugins.length &&
+              enabledPlugins.every((plugin, index) => plugin === plugins[index])
+            )
+              return;
+            enabledPlugins = plugins;
+            if (materialized !== null) {
+              materialized = { ...materialized, value: toEffective(materialized.settings) };
+            }
+            yield* getMaterializedSettings.pipe(Effect.flatMap(emitChange));
+          }).pipe(Effect.ignore({ log: true })),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+  }
 
   const start = Effect.gen(function* () {
     const shouldStart = yield* Ref.modify(startedRef, (started) => [!started, true]);

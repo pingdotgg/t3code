@@ -804,6 +804,16 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   providers: Schema.Array(OrchestratorMcpProviderCapability),
+  roleRoutes: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        role: OrchestratorMcpTaskRole,
+        mode: Schema.Literals(["prefer", "always"]),
+        providerInstanceId: ProviderInstanceId,
+        model: TrimmedNonEmptyString,
+      }),
+    ),
+  ),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
     asyncPolling: Schema.Boolean,

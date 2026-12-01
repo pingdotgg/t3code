@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "provider-order",
+  "name": "Reorder providers",
+  "version": "1.0.0",
+  "description": "Use the move buttons in the provider settings list to reorder instances for this device and environment.",
+  "contributes": {
+    "providerOrdering": {
+      "label": "Reorder providers"
+    }
+  }
+}

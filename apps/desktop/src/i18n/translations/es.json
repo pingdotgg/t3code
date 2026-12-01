@@ -125,10 +125,15 @@
   "c20a9deaed71bd1c": "Zoom",
   "d207ba3a23f94223": "Traer todo al frente",
   "7a72a6736dd09f82": "Ayuda",
+  "8963e62b7e4f94cf": "Abrir {app}",
+  "602db2dd51046cc3": "Salir de {app}",
   "953979a4737f48fa": "Sin sugerencias",
   "202e13f15a3dcd30": "Copiar enlace",
   "8af79268f2349f4c": "Copiar dirección de correo",
   "a9f9254d458e49fe": "Copiar imagen",
+  "08a4527f0f14da7c": "¿Permitir que T3 Code siga ejecutándose en la bandeja del sistema al cerrar su ventana?",
+  "0507c085d3e4eb13": "¿Permitir que los hilos se abran en ventanas independientes de T3 Code en este dispositivo?",
+  "cdf74c937863ba26": "Permitir en este dispositivo",
   "9c1b20fbc881de5d": "Configuración de escritorio",
   "1b14230874f19eb9": "Imágenes"
 }

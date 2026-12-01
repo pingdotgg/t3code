@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "cross-provider-skills",
+  "name": "Cross-provider skills",
+  "version": "1.0.0",
+  "description": "List skills reported by providers and enable or disable them across the environment.",
+  "contributes": {
+    "providerTools": {
+      "crossProviderSkills": true
+    }
+  }
+}

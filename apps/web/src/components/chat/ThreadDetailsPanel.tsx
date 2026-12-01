@@ -59,6 +59,7 @@ import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { SlidersHorizontalIcon } from "lucide-react";
+import { PluginThreadDetails } from "../../plugins/PluginThreadDetails";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { Menu, MenuItemLabel, MenuPopup } from "../ui/menu";
 
@@ -468,6 +469,15 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
           <>
             <div className="group/details-items thread-details-stack flex flex-col gap-1">
               <ThreadDetailsBlocks order={order} blocks={blocks} cut={cut} reveal={reveal} />
+              <PluginThreadDetails
+                environmentId={props.environmentId}
+                context={{
+                  projectName: props.activeProjectName,
+                  branch: props.activeThreadBranchOverride,
+                  worktreePath: props.worktreePath,
+                  saved: props.isServerThread,
+                }}
+              />
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-1 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

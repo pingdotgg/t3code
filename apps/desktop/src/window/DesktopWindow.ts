@@ -16,6 +16,7 @@ import {
   type ClientSettings,
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
+  type ScopedThreadRef,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 
@@ -49,6 +50,12 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import {
+  isPluginThreadWindowContent,
+  keepPluginWindowInTray,
+  registerPluginThreadWindow,
+  threadPopoutUrl,
+} from "./DesktopPluginWindows.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
@@ -134,6 +141,9 @@ export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevToo
 export class DesktopWindow extends Context.Service<
   DesktopWindow,
   {
+    readonly openPluginThreadWindow?: (
+      ref: ScopedThreadRef,
+    ) => Effect.Effect<boolean, DesktopWindowError>;
     readonly createMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
@@ -421,6 +431,7 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  const runSync = Effect.runSyncWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -909,8 +920,31 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    window.on("close", (event) => {
       runFork(flushBoundsPersist);
+      const quitting = runSync(Ref.get(desktopState.quitting));
+      const trusted = runSync(desktopSettings.get).pluginTrust.closeToTray;
+      const trayIcon = Option.getOrUndefined(iconPaths.png) ?? Option.getOrUndefined(iconPaths.ico);
+      if (
+        !quitting &&
+        trusted &&
+        window.isVisible() &&
+        trayIcon &&
+        keepPluginWindowInTray(
+          window,
+          trayIcon,
+          environment.displayName,
+          environment.platform === "darwin" ? 18 : 24,
+          () => {
+            void runPromise(electronWindow.reveal(window));
+          },
+          () => {
+            void runPromise(electronApp.quit);
+          },
+        )
+      ) {
+        event.preventDefault();
+      }
     });
 
     if (environment.platform === "darwin") {
@@ -1101,7 +1135,7 @@ export const make = Effect.gen(function* () {
       void runPromise(revealWhenReady);
     });
 
-    // Desktop IPC only answers the main window, so register it before its renderer can call in.
+    // Register the primary window before its renderer reads the local connection bootstrap.
     yield* electronWindow.setMain(window);
     remoteRequestHeaderOwner = window;
     const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
@@ -1109,6 +1143,7 @@ export const make = Effect.gen(function* () {
       {
         desktopOrigin: getDesktopOrigin(environment.isDevelopment),
         mainWebContentsId: window.webContents.id,
+        isAdditionalTrustedWebContents: isPluginThreadWindowContent,
         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
         devServerOrigin: Option.getOrUndefined(
           Option.map(environment.devServerUrl, (url) => url.origin),
@@ -1272,7 +1307,66 @@ export const make = Effect.gen(function* () {
     yield* dispatch;
   });
 
+  const openPluginThreadWindow = Effect.fn("desktop.window.openPluginThreadWindow")(function* (
+    ref: ScopedThreadRef,
+  ) {
+    if (
+      !(yield* desktopSettings.get).pluginTrust.threadPopout ||
+      (yield* Ref.get(desktopState.quitting))
+    ) {
+      return false;
+    }
+    const owner = yield* electronWindow.main;
+    if (Option.isNone(owner)) return false;
+
+    const applicationUrl = getDesktopUrl(environment.isDevelopment);
+    const popout = yield* electronWindow.create(
+      {
+        ...DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE,
+        minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
+        minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
+        show: false,
+        autoHideMenuBar: true,
+        title: environment.displayName,
+        webPreferences: {
+          preload: environment.preloadPath,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      },
+      { auxiliary: true },
+    );
+    registerPluginThreadWindow(popout);
+    popout.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    const blockOutsideApplication = (event: Electron.Event, url: string) => {
+      if (!isSameOriginRendererNavigation({ applicationUrl, navigationUrl: url })) {
+        event.preventDefault();
+      }
+    };
+    popout.webContents.on("will-navigate", blockOutsideApplication);
+    popout.webContents.on("will-redirect", blockOutsideApplication);
+    popout.once("ready-to-show", () => {
+      if (!popout.isDestroyed()) popout.show();
+    });
+    const close = () => {
+      if (!popout.isDestroyed()) popout.destroy();
+    };
+    owner.value.once("closed", close);
+    popout.once("closed", () => owner.value.removeListener("closed", close));
+    return yield* Effect.promise(() =>
+      popout.loadURL(threadPopoutUrl(applicationUrl, ref)).then(
+        () => true,
+        () => {
+          close();
+          return false;
+        },
+      ),
+    );
+  });
+
   return DesktopWindow.of({
+    openPluginThreadWindow,
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,

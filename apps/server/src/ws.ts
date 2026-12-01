@@ -1,3 +1,4 @@
+import { makeProviderToolActions } from "./plugins/ProviderToolActions.ts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -116,6 +117,7 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  PluginCollectionError,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -211,6 +213,10 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import * as PluginInference from "./plugins/PluginInference.ts";
+import { pluginSnapshotForClient, pluginSnapshotsForClient } from "./plugins/PluginSnapshotWire.ts";
+import * as PluginPanelData from "./plugins/PluginPanelData.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -290,11 +296,6 @@ import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
-import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
-import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
-import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
-import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
-import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
@@ -1484,6 +1485,22 @@ export const layerWsRpc = (
         | DocumentText.DocumentText
       >();
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const collectionActivity = (filter: (event: ApplicationStoredEvent) => boolean) =>
+        applicationEvents.latestApplicationSequence.pipe(
+          Effect.map((afterSequence) =>
+            applicationEvents
+              .streamProjectedApplicationEvents({
+                afterSequence,
+                filter,
+                project: ({ sequence }) => ({ sequence }),
+              })
+              .pipe(
+                Stream.map(() => undefined),
+                Stream.mapError(() => new PluginCollectionError({ reason: "storage" })),
+              ),
+          ),
+          Effect.mapError(() => new PluginCollectionError({ reason: "storage" })),
+        );
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -1598,6 +1615,13 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const plugins = yield* PluginCatalog.PluginCatalog;
+      const providerToolActions = makeProviderToolActions({
+        plugins,
+        providers: providerRegistry,
+        settings: serverSettings,
+        scopes: currentSession.scopes,
+      });
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
@@ -1642,6 +1666,14 @@ export const layerWsRpc = (
       const openedPullRequestRead = Effect.provideService(SourceControlRateLimit.Interactive, true);
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
       const sessions = yield* SessionStore.SessionStore;
+      const collectionActorLabel = sessions.listActive().pipe(
+        Effect.map((clients) =>
+          EnvironmentAuth.clientSessionLabel(
+            clients.find(({ sessionId }) => sessionId === currentSessionId)?.client,
+          ),
+        ),
+        Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
+      );
       const processDiagnostics = yield* ProcessDiagnostics.ProcessDiagnostics;
       const triage = yield* TriageService.TriageService;
       const hostResources = yield* HostResources.HostResources;
@@ -2947,6 +2979,53 @@ export const layerWsRpc = (
             Effect.andThen(threadHandoff.cancel(input)),
             Effect.as({}),
           ),
+        [WS_METHODS.pluginsSubscribeDraft]: (input) =>
+          plugins.draftSync.subscribe(input, currentSession.method),
+        [WS_METHODS.pluginsSaveDraft]: (input) =>
+          plugins.draftSync.save(input, currentSession.method),
+        [WS_METHODS.pluginsList]: () => plugins.list.pipe(Effect.map(pluginSnapshotForClient)),
+        [WS_METHODS.pluginsAccountExport]: (input) => providerToolActions.exportAccount(input),
+        [WS_METHODS.pluginsAccountImport]: (input) => providerToolActions.importAccount(input),
+        [WS_METHODS.pluginsSkillsList]: ({ pluginId }) => providerToolActions.listSkills(pluginId),
+        [WS_METHODS.pluginsSkillsSet]: (input) => providerToolActions.setSkill(input),
+        [WS_METHODS.pluginsInferenceRead]: (input) => PluginInference.read(input),
+        [WS_METHODS.pluginsPanelRead]: (input) =>
+          PluginPanelData.read(input, currentSession.scopes),
+        [WS_METHODS.pluginsSubscribe]: ({ view }) =>
+          pluginSnapshotsForClient(plugins.changes, view),
+        [WS_METHODS.pluginsCollectionSubscribe]: (input) =>
+          plugins
+            .collectionSubscribe(input, currentSessionId, {
+              actorLabel: collectionActorLabel,
+              finishedRuns: collectionActivity(
+                (stored) =>
+                  !("aggregateKind" in stored) &&
+                  stored.event.type === "run.updated" &&
+                  stored.event.payload.completedAt !== null,
+              ),
+              qaChanges: (threadId) =>
+                collectionActivity(
+                  (stored) =>
+                    !("aggregateKind" in stored) &&
+                    stored.event.type === "turn-item.updated" &&
+                    stored.event.threadId === threadId &&
+                    stored.event.payload.type === "command_execution" &&
+                    stored.event.payload.completedAt !== null,
+                ),
+            })
+            .pipe(Stream.provideService(SqlClient.SqlClient, sql)),
+        [WS_METHODS.pluginsCollectionMutate]: (input) =>
+          plugins
+            .collectionMutate(input, currentSessionId, false, collectionActorLabel)
+            .pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        [WS_METHODS.pluginsInstall]: (input) =>
+          plugins.install(input, currentSession.scopes).pipe(Effect.map(pluginSnapshotForClient)),
+        [WS_METHODS.pluginsSetEnabled]: (input) =>
+          plugins
+            .setEnabled(input, currentSession.scopes)
+            .pipe(Effect.map(pluginSnapshotForClient)),
+        [WS_METHODS.pluginsRemove]: (input) =>
+          plugins.remove(input, currentSession.scopes).pipe(Effect.map(pluginSnapshotForClient)),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
             ServerSettings.redactServerSettingsForClient(settings, settingsClient),
@@ -3946,6 +4025,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4056,16 +4136,9 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
               Layer.provide(
-                SourceControlDiscovery.layer.pipe(
-                  Layer.provide(
-                    SourceControlProviderRegistry.layer.pipe(
-                      Layer.provide(SourceControlBuiltInDrivers.layer),
-                      Layer.provideMerge(GitVcsDriver.layer),
-                      Layer.provide(
-                        VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
-                      ),
-                    ),
-                  ),
+                Layer.succeed(
+                  SourceControlDiscovery.SourceControlDiscovery,
+                  sourceControlDiscovery,
                 ),
               ),
             ),

@@ -93,6 +93,9 @@ import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
+import * as PluginCollectionHandlers from "./toolkits/plugin-collections/handlers.ts";
+import { PluginCollectionsToolkit } from "./toolkits/plugin-collections/tools.ts";
+import * as PluginCatalog from "../plugins/PluginCatalog.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
 import {
@@ -319,6 +322,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const plugins = yield* Effect.serviceOption(PluginCatalog.PluginCatalog);
+  const hasAgentCollections = Option.match(plugins, {
+    onNone: () => Effect.succeed(false),
+    onSome: (catalog) =>
+      catalog.listEnabled.pipe(
+        Effect.map((manifests) =>
+          manifests.some(({ contributes }) =>
+            contributes?.collections?.some((collection) => collection.agentWritable),
+          ),
+        ),
+      ),
+  });
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -405,11 +420,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const agentCollections = limited.thread !== undefined && (yield* hasAgentCollections);
     return {
       ...limited,
       linkedEnvironments,
       agentFeedback,
       workflows,
+      agentCollections,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1882,5 +1899,10 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    toolkitRegistration(PluginCollectionsToolkit, PluginCollectionHandlers.layer),
+  ),
 );
