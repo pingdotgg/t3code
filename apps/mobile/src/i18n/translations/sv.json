@@ -374,6 +374,8 @@
   "c74296822829ad9d": "{count, plural, one {Försökte läsa {count} pull request} other {Försökte läsa {count} pull requests}}",
   "833fc9b60bf40749": "{count, plural, one {Listade pull requests {count} gång} other {Listade pull requests {count} gånger}}",
   "ccae2617d4c92f7d": "{count, plural, one {Försökte lista pull requests {count} gång} other {Försökte lista pull requests {count} gånger}}",
+  "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
   "630a8e9a6597b5de": "{count, plural, one {Försökte öppna {count} pull request} other {Försökte öppna {count} pull requests}}",
   "af6bb8e1d69c255f": "{count, plural, one {Hittade {count} öppen pull request} other {Hittade {count} öppna pull requests}}",
   "c1751c0d62ccacb0": "{count, plural, one {Öppnade {count} pull request} other {Öppnade {count} pull requests}}",
@@ -531,7 +533,7 @@
   "f5bf314f4bd18441": "Den här enheten väntar på godkännande på värden.",
   "94c2caab0a9d17a6": "Miljön kunde inte auktorisera anslutningen.",
   "d084f7f88e5bf041": "{host} frös i {seconds} s",
-  "ca97b6934f016952": "Processorn är överbelastad (belastning {load} på {cpuCount} kärnor).",
+  "08b9f06856f3c309": "Processorn är överbelastad (belastning {load} på {cpuCount, plural, one {{cpuCount} kärna} other {{cpuCount} kärnor}}).",
   "93e37fedae7eaa5b": "T3 Code på {host} var för upptagen för att svara.",
   "5c5941732d5dfac6": "Uppgifterna för parkopplingen är ogiltiga.",
   "b8ca23ad7dda376e": "Den adressen leder till {host}, en annan dator. Lägg till den som en egen miljö i stället.",
@@ -1004,6 +1006,7 @@
   "466ac7fcdb97bb76": "{count, plural, one {Ändrade {count} fil} other {Ändrade {count} filer}}",
   "85e7e6dd7b82b428": "{count, plural, one {Körde {count} kommando} other {Körde {count} kommandon}}",
   "2f32bc94342dfe05": "{count, plural, one {Sökte på webben {count} gång} other {Sökte på webben {count} gånger}}",
+  "2347343505185c49": "Sökte i filer",
   "7e912e12cb98dc12": "{count, plural, one {Sökte i kod {count} gång} other {Sökte i kod {count} gånger}}",
   "caf1f6469208ea0d": "{count, plural, one {Använde {count} verktyg} other {Använde {count} verktyg}}",
   "8607edc6cc0ea393": "{count, plural, one {Tog emot {count} uppdatering} other {Tog emot {count} uppdateringar}}",
@@ -1027,6 +1030,7 @@
   "df27c56c829d5571": "{status, select, inProgress {Slutar bevaka {changeRequest} #{number}} completed {Slutade bevaka {changeRequest} #{number}} failed {Kunde inte sluta bevaka {changeRequest} #{number}} declined {Avböjde att sluta bevaka {changeRequest} #{number}} stopped {Avbröt slutande av bevakning av {changeRequest} #{number}} other {Slutar bevaka {changeRequest} #{number}}}",
   "5c5950e4810eee12": "{status, select, inProgress {Skriver granskningsguider} completed {Började skriva granskningsguider} failed {Kunde inte skriva granskningsguider} declined {Avböjde att skriva granskningsguider} stopped {Slutade skriva granskningsguider} other {Skriver granskningsguider}}",
   "fffd51054a4240ab": "{status, select, inProgress {Läser en granskningsguide} completed {Läste en granskningsguide} failed {Kunde inte läsa en granskningsguide} declined {Avböjde att läsa en granskningsguide} stopped {Slutade läsa en granskningsguide} other {Läser en granskningsguide}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
   "7d5c3318ee189f43": "{status, select, inProgress {Listar ärenden} completed {Listade ärenden} failed {Kunde inte lista ärenden} declined {Avböjde att lista ärenden} stopped {Slutade lista ärenden} other {Listar ärenden}}",
   "6c1281a3cfade2ce": "{status, select, inProgress {Läser ett ärende} completed {Läste ett ärende} failed {Kunde inte läsa ett ärende} declined {Avböjde att läsa ett ärende} stopped {Slutade läsa ett ärende} other {Läser ett ärende}}",
   "28cddfd86d9c8ff5": "{status, select, inProgress {Skapar ett ärende} completed {Skapade ett ärende} failed {Kunde inte skapa ett ärende} declined {Avböjde att skapa ett ärende} stopped {Slutade skapa ett ärende} other {Skapar ett ärende}}",
@@ -1211,6 +1215,7 @@
   "722d3fd5ecc61ff3": "Läs en granskningsguide",
   "96d54fd56d8b65ce": "Läs en pull request",
   "1af212db47b37813": "Lista pull requests",
+  "484cd83bb303bab8": "Sök pull requests",
   "a01b71c7c36d05f5": "Öppna en pull request",
   "5ddfea667ccceecf": "Uppdatera en pull request",
   "c87d85c418b791a5": "Svara på en pull request",
@@ -1596,7 +1601,6 @@
   "a06eb47a82969918": "Subagent",
   "f72e78f3cb4463f0": "Kommando",
   "fc933cf9b3edd743": "Ändrade {fileName}",
-  "2347343505185c49": "Sökte i filer",
   "bfdcde44fbbbb6b0": "Sökte på webben",
   "add64ee99ad07f1d": "Godkännande begärt",
   "67a9640050c45ddc": "Input begärd",
@@ -1979,8 +1983,8 @@
   "c2f0e285ba21bf0f": "Stäng svävande förhandsvisning",
   "2f38f2e60ed18790": "{count, plural, =1 {Visa webbläsaren} one {Visa {count} webbläsarflik} other {Visa {count} webbläsarflikar}}",
   "50abaf3c0482c1fb": "Följ och styr webbläsarflikar som är öppna i den här tråden",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1998,7 +2002,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Ny flik",
@@ -2212,8 +2216,8 @@
   "2301668017451371": "Ansluter till enheten...",
   "763b01de7b957db6": "{count, plural, =1 {Visa enheten} one {Visa {count} enhet} other {Visa {count} enheter}}",
   "1fce83f5af71f632": "Följ och styr enheter som är öppna i den här tråden",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2231,7 +2235,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Krascher vid start",
@@ -2594,6 +2598,7 @@
   "0cfebee8b40cdf6e": "Arkiverad tråd",
   "ab8222ce9132da09": "Beskrivning",
   "051acc34eaf9d1df": "Aktivitet",
+  "a315f1af55e1949b": "Kommentarerna kunde inte läsas in.",
   "9d82ebf35bfb4043": "Inget har hänt här än.",
   "6a717189b43e9f0e": "Öppet",
   "f8700aef3eb2cf71": "Stängt",
@@ -4943,7 +4948,17 @@
   "62180f6d3648fd2f": "Inga meddelanden väntar i kön.",
   "d506b798402041ab": "Skicka nu",
   "9a62f694ba5c35c5": "Öppnar tråden…",
-  "bb24a2960c689a20": "Tråden är inte tillgänglig i den aktuella mobilögonblicksbilden.",
+  "8b07116d3502d01d": "Miljön är inte tillagd",
+  "01b15b01b63e66c4": "Lägg till den för att öppna tråden.",
+  "8a9fd44539c96376": "{environment} är avstängd",
+  "cc4f72bc59354e2e": "Tråden hittades inte",
+  "ef9ea9003dc0a8db": "Slå på den för att öppna tråden.",
+  "7016fc23e61e3575": "Den kan vara borttagen eller inte finnas på {environment}.",
+  "1acc1aa4f6d58bd2": "Slå på",
+  "64f95b70a04aef95": "Ansluter till {environment}",
+  "d1c609a7014144ce": "Kan inte nå {environment}",
+  "e23ad820b25becae": "Tråden öppnas när anslutningen är klar.",
+  "c8d660336f72b272": "Försöker igen…",
   "41ca8f475c481866": "Subagent till {title}",
   "f3e00e6c416eab38": "Från {origin}",
   "bdfb9e7660ab25d3": "Kunde inte återuppta tråden",
@@ -4959,6 +4974,7 @@
   "cbc2606e931511dd": "{provider}, {count, plural, one {{count} modell} other {{count} modeller}}",
   "15033b76c4b20e76": "Modellen är inte tillgänglig",
   "ed063bb30064ac7e": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
+  "f8cfb0a4af931a49": "Favoriter",
   "440285ac659c7832": "Körläge",
   "a83559c38e1cd470": "Katalog",
   "16839051320ad525": "Hantera dolda modeller",
@@ -5023,7 +5039,7 @@
   "c6339e4d34ec73c1": "Visar hela Pi-statusen",
   "18c6460bce3132af": "Öppna agenter, {agents}",
   "5e3c9bba8874ee07": "Öppnar omgångens subagenter",
-  "033b171a794d21df": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
   "8b860386e64fd37e": "Öppnar köade meddelanden för att skicka nu, redigera eller ta bort",
   "9d95dabc4cf982ea": "{count, plural, one {{count} köad} other {{count} köade}}",
   "9073907c0a93baa1": "Rulla till slutet",
@@ -5390,7 +5406,7 @@
   "ea4beda46b22b8b0": "Bearbetade token",
   "212d974007cacf3f": "* om det debiterades till fullt API-pris",
   "45340a7dc1f89d51": "{count, plural, one {Över {sessions} session} other {Över {sessions} sessioner}}",
-  "2a57181a9d128463": "{share} av kostnaden · {tokens} token",
+  "1f72a25fddc7ab59": "{share} av kostnaden · {tokens} token",
   "d8a6a99fbdda0d3e": "{share} av token · {cost}",
   "19a3f4f2ba09e787": "Totalt",
   "fcc03ac164ca00af": "{tokens} per aktiv timme",
@@ -5419,7 +5435,7 @@
   "acdde9c11660b3e7": "{cost} premium",
   "52eb4ae22e3de46b": "Per modell",
   "0f806caee7d50d39": "{share} av token · inga kända priser",
-  "fa8c94215417c702": "inga kända priser · {tokens} token",
+  "dcd7939cdfa2b1d1": "inga kända priser · {tokens} token",
   "77798cfa0f392e89": "Utan pris",
   "ab4208cfa3aa2c7c": [
     "Räknas en gång för miljöer som delar en transkriptkatalog:",
@@ -5582,7 +5598,6 @@
   "45a94c724845ec1d": "Övrigt",
   "fceb81aa6685fb47": "Chattar",
   "86798f07ba2d7f4d": "Sök ärenden",
-  "484cd83bb303bab8": "Sök pull requests",
   "75ed31fcea4f741a": "Filtrera ärenden",
   "cf53f68b6139955b": "Filtrera pull requests",
   "872d420b3ec7b32e": "{list, select, pullRequest {Kunde inte tillämpa PR-vyn} other {Kunde inte tillämpa ärendevyn}}",
@@ -5811,7 +5826,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Bifoga en merge request via URL eller nummer} cr {Bifoga en ändringsbegäran via URL eller nummer} other {Bifoga en pull request via URL eller nummer}}",
   "a7ae53d702ca2548": "Ta bort från den här tråden",
   "ae76dd262f9f5a43": "Repot spåras fortfarande av projektet",
-  "518ca475a032d313": "Länkade {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Uppdatera repots status",
   "94662355bd93e456": "Inte ett Git-repo",

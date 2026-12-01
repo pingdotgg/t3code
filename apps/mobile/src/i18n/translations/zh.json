@@ -374,6 +374,8 @@
   "c74296822829ad9d": "{count, plural, other {尝试读取 {count} 个 PR}}",
   "833fc9b60bf40749": "{count, plural, other {列出 PR {count} 次}}",
   "ccae2617d4c92f7d": "{count, plural, other {尝试列出 PR {count} 次}}",
+  "47d674b1232b75b5": "{count, plural, =1 {已搜索 PR} other {已搜索 PR {count} 次}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {已尝试搜索 PR} other {已尝试搜索 PR {count} 次}}",
   "630a8e9a6597b5de": "{count, plural, other {尝试创建 {count} 个 PR}}",
   "af6bb8e1d69c255f": "{count, plural, other {找到 {count} 个打开的 PR}}",
   "c1751c0d62ccacb0": "{count, plural, other {已创建 {count} 个 PR}}",
@@ -531,7 +533,7 @@
   "f5bf314f4bd18441": "此设备正在等待主机批准。",
   "94c2caab0a9d17a6": "环境无法授权此连接。",
   "d084f7f88e5bf041": "{host} 卡顿了 {seconds} 秒",
-  "ca97b6934f016952": "其 CPU 过载（{cpuCount} 核负载 {load}）。",
+  "08b9f06856f3c309": "其 CPU 过载（{cpuCount} 核负载 {load}）。",
   "93e37fedae7eaa5b": "{host} 上的 T3 Code 太忙，未能响应。",
   "5c5941732d5dfac6": "配对信息无效。",
   "b8ca23ad7dda376e": "该地址指向另一台机器 {host}。请将其添加为独立环境。",
@@ -1004,6 +1006,7 @@
   "466ac7fcdb97bb76": "{count, plural, other {已更改 {count} 个文件}}",
   "85e7e6dd7b82b428": "{count, plural, other {已运行 {count} 条命令}}",
   "2f32bc94342dfe05": "{count, plural, other {已搜索网页 {count} 次}}",
+  "2347343505185c49": "已搜索文件",
   "7e912e12cb98dc12": "{count, plural, other {已搜索代码 {count} 次}}",
   "caf1f6469208ea0d": "{count, plural, other {已使用 {count} 个工具}}",
   "8607edc6cc0ea393": "{count, plural, other {已收到 {count} 条更新}}",
@@ -1027,6 +1030,7 @@
   "df27c56c829d5571": "{status, select, inProgress {正在取消关注 {changeRequest} #{number}} completed {已停止关注 {changeRequest} #{number}} failed {停止关注 {changeRequest} #{number} 失败} declined {已拒绝停止关注 {changeRequest} #{number}} stopped {已停止取消关注 {changeRequest} #{number}} other {正在取消关注 {changeRequest} #{number}}}",
   "5c5950e4810eee12": "{status, select, inProgress {正在编写审查导览} completed {已开始编写审查导览} failed {编写审查导览失败} declined {已拒绝编写审查导览} stopped {已停止编写审查导览} other {正在编写审查导览}}",
   "fffd51054a4240ab": "{status, select, inProgress {正在读取审查导览} completed {已读取审查导览} failed {读取审查导览失败} declined {已拒绝读取审查导览} stopped {已停止读取审查导览} other {正在读取审查导览}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {正在搜索 PR} completed {已搜索 PR} failed {搜索 PR 失败} declined {已拒绝搜索 PR} stopped {已停止搜索 PR} other {正在搜索 PR}}",
   "7d5c3318ee189f43": "{status, select, inProgress {正在列出 issue} completed {已列出 issue} failed {列出 issue 失败} declined {已拒绝列出 issue} stopped {已停止列出 issue} other {正在列出 issue}}",
   "6c1281a3cfade2ce": "{status, select, inProgress {正在读取 issue} completed {已读取 issue} failed {读取 issue 失败} declined {已拒绝读取 issue} stopped {已停止读取 issue} other {正在读取 issue}}",
   "28cddfd86d9c8ff5": "{status, select, inProgress {正在提交 issue} completed {已提交 issue} failed {提交 issue 失败} declined {已拒绝提交 issue} stopped {已停止提交 issue} other {正在提交 issue}}",
@@ -1211,6 +1215,7 @@
   "722d3fd5ecc61ff3": "读取审查导览",
   "96d54fd56d8b65ce": "读取 PR",
   "1af212db47b37813": "列出 PR",
+  "484cd83bb303bab8": "搜索 PR",
   "a01b71c7c36d05f5": "创建 PR",
   "5ddfea667ccceecf": "更新 PR",
   "c87d85c418b791a5": "在 PR 上回复",
@@ -1597,7 +1602,6 @@
   "a06eb47a82969918": "子智能体",
   "f72e78f3cb4463f0": "命令",
   "fc933cf9b3edd743": "已更改 {fileName}",
-  "2347343505185c49": "已搜索文件",
   "bfdcde44fbbbb6b0": "已搜索网页",
   "add64ee99ad07f1d": "已请求批准",
   "67a9640050c45ddc": "已请求输入",
@@ -1980,8 +1984,8 @@
   "c2f0e285ba21bf0f": "关闭悬浮预览",
   "2f38f2e60ed18790": "{count, plural, =1 {查看浏览器} other {查看 {count} 个浏览器标签页}}",
   "50abaf3c0482c1fb": "查看和控制此会话中打开的浏览器标签页",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2000,7 +2004,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "新标签页",
@@ -2214,8 +2218,8 @@
   "2301668017451371": "正在连接设备...",
   "763b01de7b957db6": "{count, plural, =1 {查看设备} other {查看 {count} 台设备}}",
   "1fce83f5af71f632": "查看和控制此会话中打开的设备",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2234,7 +2238,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "启动崩溃",
@@ -2591,6 +2595,7 @@
   "0cfebee8b40cdf6e": "已归档的会话",
   "ab8222ce9132da09": "描述",
   "051acc34eaf9d1df": "活动",
+  "a315f1af55e1949b": "无法加载评论。",
   "9d82ebf35bfb4043": "这里还没有任何动态。",
   "6a717189b43e9f0e": "开放",
   "f8700aef3eb2cf71": "已关闭",
@@ -4925,7 +4930,17 @@
   "62180f6d3648fd2f": "此队列中没有等待的消息。",
   "d506b798402041ab": "立即发送",
   "9a62f694ba5c35c5": "正在打开会话…",
-  "bb24a2960c689a20": "当前移动端快照中没有此会话。",
+  "8b07116d3502d01d": "未添加环境",
+  "01b15b01b63e66c4": "添加后即可打开此会话。",
+  "8a9fd44539c96376": "{environment} 已关闭",
+  "cc4f72bc59354e2e": "未找到会话",
+  "ef9ea9003dc0a8db": "开启后即可打开此会话。",
+  "7016fc23e61e3575": "它可能已被删除，或不在 {environment} 上。",
+  "1acc1aa4f6d58bd2": "开启",
+  "64f95b70a04aef95": "正在连接到 {environment}",
+  "d1c609a7014144ce": "无法连接到 {environment}",
+  "e23ad820b25becae": "连接成功后将打开该会话。",
+  "c8d660336f72b272": "正在重试…",
   "41ca8f475c481866": "{title} 的子智能体",
   "f3e00e6c416eab38": "来自 {origin}",
   "bdfb9e7660ab25d3": "无法继续会话",
@@ -4941,6 +4956,7 @@
   "cbc2606e931511dd": "{provider}，{count, plural, other {{count} 个模型}}",
   "15033b76c4b20e76": "模型不可用",
   "ed063bb30064ac7e": "请在网页端或桌面端设置此提供方，或选择其他模型。",
+  "f8cfb0a4af931a49": "收藏",
   "440285ac659c7832": "运行环境",
   "a83559c38e1cd470": "目录",
   "16839051320ad525": "管理隐藏的模型",
@@ -5005,7 +5021,7 @@
   "c6339e4d34ec73c1": "显示完整的 Pi 状态",
   "18c6460bce3132af": "打开智能体，{agents}",
   "5e3c9bba8874ee07": "打开此轮次的子智能体",
-  "033b171a794d21df": "{count, plural, other {打开队列，{count} 条消息}}",
+  "ef04b61d1fb828c5": "{count, plural, other {打开队列，{count} 条消息}}",
   "8b860386e64fd37e": "打开排队消息，可立即发送、编辑或移除",
   "9d95dabc4cf982ea": "{count, plural, other {{count} 条已排队}}",
   "9073907c0a93baa1": "滚动到底部",
@@ -5373,7 +5389,7 @@
   "ea4beda46b22b8b0": "处理的 token",
   "212d974007cacf3f": "* 按完整 API 费率计费时",
   "45340a7dc1f89d51": "{count, plural, other {共 {sessions} 个会话}}",
-  "2a57181a9d128463": "占费用的 {share} · {tokens} token",
+  "1f72a25fddc7ab59": "占费用的 {share} · {tokens} token",
   "d8a6a99fbdda0d3e": "占 token 的 {share} · {cost}",
   "19a3f4f2ba09e787": "总计",
   "fcc03ac164ca00af": "每活跃小时 {tokens}",
@@ -5402,7 +5418,7 @@
   "acdde9c11660b3e7": "{cost} 溢价",
   "52eb4ae22e3de46b": "按模型",
   "0f806caee7d50d39": "占 token 的 {share} · 无已知费率",
-  "fa8c94215417c702": "无已知费率 · {tokens} token",
+  "dcd7939cdfa2b1d1": "无已知费率 · {tokens} token",
   "77798cfa0f392e89": "未定价",
   "ab4208cfa3aa2c7c": [
     "在共享同一转写目录的环境间只计一次：",
@@ -5562,7 +5578,6 @@
   "45a94c724845ec1d": "其他",
   "fceb81aa6685fb47": "聊天",
   "86798f07ba2d7f4d": "搜索 issue",
-  "484cd83bb303bab8": "搜索 PR",
   "75ed31fcea4f741a": "筛选 issue",
   "cf53f68b6139955b": "筛选 PR",
   "872d420b3ec7b32e": "{list, select, pullRequest {无法应用 PR 视图} other {无法应用 issue 视图}}",
@@ -5792,7 +5807,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {通过 URL 或编号附加 MR} cr {通过 URL 或编号附加 change request} other {通过 URL 或编号附加 PR}}",
   "a7ae53d702ca2548": "从此会话中移除",
   "ae76dd262f9f5a43": "该仓库仍由项目跟踪",
-  "518ca475a032d313": "关联的 {terms}",
   "28dd3410a8843fed": "工作树",
   "a46d99e72af41cd4": "刷新仓库状态",
   "94662355bd93e456": "不是 Git 仓库",
