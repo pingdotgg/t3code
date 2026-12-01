@@ -2937,7 +2937,7 @@ it.effect.each(["auto", "deferred", "promote-edited"] as const)(
           assert.instanceOf(error, Orchestrator.OrchestratorCommandRejectedError);
           assert.equal(
             userFacingDispatchErrorMessage(error),
-            "Message exceeds 120,000 characters after expanding quotes. Shorten it and try again.",
+            `Message exceeds 120,000 characters after expanding quotes (it has ${expandAssistantCitationsForProvider(text).length.toLocaleString("en-US")}). Shorten it and try again.`,
           );
           assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
           assert.deepEqual(yield* sink.readByCommandId({ commandId }).pipe(Stream.runCollect), []);
