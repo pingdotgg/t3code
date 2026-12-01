@@ -344,9 +344,9 @@ export function surroundSelectionWithMark(
 }
 
 /**
- * The composer writes italic as `*text*`, so it keeps only the `*` shortcuts.
- * Tiptap's `_text_` rules fire on the `_` in names like `node_modules` and
- * italicize back to an earlier `_build`, even one inside a code span.
+ * The composer writes italic and bold as `*text*` and `**text**`, so it keeps
+ * only the `*` shortcuts. Tiptap's `_` rules fire on identifiers like
+ * `node_modules` or `__init__` and format back to an earlier underscore.
  */
 export const ComposerItalicExtension = Italic.extend({
   addInputRules() {
