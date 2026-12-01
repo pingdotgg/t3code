@@ -136,6 +136,7 @@ export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
   maximized?: boolean;
   open?: boolean;
+  restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   keybindings: ResolvedKeybindingsConfig;
   getShortcutContext: () => ShortcutMatchContext;
   widthStorageKey?: string;
@@ -1597,6 +1598,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       mode={props.mode}
       {...(props.maximized !== undefined ? { maximized: props.maximized } : {})}
       {...(props.open !== undefined ? { open: props.open } : {})}
+      {...(props.restoreFocusOnUnmount
+        ? { restoreFocusOnUnmount: props.restoreFocusOnUnmount }
+        : {})}
       {...(props.widthStorageKey !== undefined ? { widthStorageKey: props.widthStorageKey } : {})}
       {...(props.defaultWidth !== undefined ? { defaultWidth: props.defaultWidth } : {})}
       {...(props.inlineSize ? { inlineSize: props.inlineSize } : {})}

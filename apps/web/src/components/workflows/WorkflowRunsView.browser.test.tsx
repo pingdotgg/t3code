@@ -420,7 +420,7 @@ describe("WorkflowRunsView", () => {
       .getByRole("button", { name: "#101 Wrong minutes" });
     await row.click();
 
-    expect(reference).toHaveBeenCalledWith("fix", subject);
+    expect(reference).toHaveBeenCalledWith("fix", subject, row.element());
   });
 
   it("marks a thread subject as open beside its run, and a subject's state as unknown", async () => {
@@ -579,7 +579,7 @@ describe("WorkflowRunsView", () => {
     const onRun = touched.getByRole("button", { name: "#101 Wrong minutes" });
     await expect.element(onRun).toMatchTextContent(/^#101$/);
     await onRun.click();
-    expect(reference).toHaveBeenCalledWith("fix", issue101);
+    expect(reference).toHaveBeenCalledWith("fix", issue101, onRun.element());
     // This client is not connected to the linked environment, so there is nothing to open.
     await flow.getByRole("button", { name: /implement/ }).click();
     await expect
