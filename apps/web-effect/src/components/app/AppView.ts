@@ -783,8 +783,11 @@ export function AppView(h: AppH, model: AppModel) {
         onEmit: (event) => AppMessage.SelectedThread({ thread: event.thread }),
       }),
 
-      hasCloudPublicConfig() ? T3ConnectGlobalDialogs(h, { props: {} }) : null,
-      ConnectDeviceNotices(h, {}),
+      // Keyed: they hold state across sign-in, which changes the siblings before them.
+      hasCloudPublicConfig()
+        ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
+        : null,
+      ConnectDeviceNotices(h, { key: "connect-device-notices" }),
 
       Confirm.Host(h),
       isElectron && SshPasswordPromptDialog(h, { props: {} }),

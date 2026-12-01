@@ -14,6 +14,7 @@ import {
   EnvironmentId,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   OrchestrationV2LimitRecoveryUpdate,
+  type PreviewAnnotationContextRecord,
   ProjectId,
   ProviderInstanceId,
   type PullRequestListEntry,
@@ -46,6 +47,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { ResolveComposerDrop } from "./desktop/drag/composerFolderDrop.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import {
@@ -62,6 +64,7 @@ import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import * as SnapShots from "./desktop/snapshot/SnapShots.ts";
+import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 import { appleSpeechBridge, transcribeWithAppleSpeech } from "./desktop/speech/appleSpeech.ts";
 import { resolveStageLabel, resolveStageVariant, StageBackdrop } from "./sidebar/StageBackdrop.ts";
 import {
@@ -1470,6 +1473,54 @@ const withMention = (mention: ThreadMention) => (list: ReadonlyArray<ThreadMenti
 
 const openUsage = Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop);
 
+const uploadFiles = ($: ComposerStep, files: ReadonlyArray<File>) =>
+  files.length === 0
+    ? $.model
+    : $.evolve({
+        uploading: (n) => n + files.length,
+        uploadError: null,
+        dragActive: false,
+      }).run(...files.map((file) => UploadFile.make({ file })));
+
+/** apps/web's addPreviewAnnotation: the draft cites the annotation and sends its record. */
+const citeAnnotation = ($: ComposerStep, annotation: PreviewAnnotationContextRecord) => {
+  const reference = `${formatComposerContextReference(annotation)} `;
+  const current = $.model.draft;
+  const next =
+    current.trim().length === 0 ? reference : `${current.replace(/\s+$/, "")} ${reference}`;
+  return writeDraft($, next, next.length).evolve({
+    panel: "none",
+    annotations: (list) => [
+      ...list.filter((entry) => entry.contextId !== annotation.contextId),
+      annotation,
+    ],
+  });
+};
+
+const succeededUpload = (
+  $: ComposerStep,
+  {
+    attachment,
+    previewUrl,
+  }: { readonly attachment: UploadedAttachment; readonly previewUrl: string | null },
+) => {
+  const attachments = [...$.model.attachments, attachment];
+  const inserted = insertAttachmentReferences(
+    $.model.draft,
+    $.model.cursor ?? $.model.draft.length,
+    [attachment],
+  );
+  const step = writeDraft($, inserted.text, inserted.cursor, { placeCaret: true }).evolve({
+    attachments,
+    previews: (map) => (previewUrl === null ? map : { ...map, [attachment.id]: previewUrl }),
+    uploading: (n) => Math.max(0, n - 1),
+  });
+  const persist = persistAttachments($, attachments, inserted.text);
+  return persist ? step.run(persist) : step;
+};
+
+const sendArmed = ($: ComposerStep) => $.model.sendAfterUpload && $.model.uploading === 0;
+
 const applyMenuItem = (
   $: ComposerStep,
   item: ComposerMenuItem,
@@ -1584,6 +1635,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     freshSession: false,
     keepFullHistory: false,
     threadMentions: [],
+    annotations: [],
   });
   const key = storageKeyOf($.props);
   const clearStored =
@@ -1601,6 +1653,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
       dispatchMode: side ? ("auto" as const) : dispatchMode,
       freshContext: side ? false : $.model.freshSession,
       threadMentions,
+      annotations: [...$.model.annotations],
       compactFirst:
         side === null && $.props.compactBeforeSendTokens !== undefined && !$.model.keepFullHistory,
     };
@@ -1813,6 +1866,8 @@ export const ComposerNoDeps = ComposerDef.make({
       threadQuery: null,
       threadResults: [],
       threadMentions: [],
+      annotations: [],
+      sendAfterUpload: false,
       panel: "none",
       modelQuery: "",
       pickerProvider: null,
@@ -1915,14 +1970,40 @@ export const ComposerNoDeps = ComposerDef.make({
       panel === "runtime" && $.props.runtimeMode === undefined
         ? $.model
         : $.evolve({ panel, modelQuery: "", modelIndex: -1, pickerProvider: null }),
-    ChoseFiles: ($, { files }) => {
-      if (files.length === 0) return $.model;
-      return $.evolve({
-        uploading: (n) => n + files.length,
-        uploadError: null,
-        dragActive: false,
-      }).run(...files.map((file) => UploadFile.make({ file })));
-    },
+    ChoseFiles: ($, { files }) => uploadFiles($, files),
+    DroppedFiles: ($, { files }) =>
+      $.evolve({ dragActive: false }).run(
+        ResolveComposerDrop.make({
+          files,
+          environmentId: $.props.environmentId,
+          locale: $.reads.i18n?.locale ?? "en",
+        }).pipe(Command.map((drop) => ComposerMessage.ResolvedDrop(drop))),
+      ),
+    ResolvedDrop: ($, { files, mentions, errors }) =>
+      $.combine(
+        ($) => uploadFiles($, files),
+        ($) => {
+          if (mentions.length === 0) return $.model;
+          const current = $.model.draft;
+          const added = `${mentions.join(" ")} `;
+          const next =
+            current.trim().length === 0 ? added : `${current.replace(/\s+$/, "")} ${added}`;
+          return writeDraft($, next, next.length);
+        },
+        ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
+      ),
+    // An annotation's Send waits for its screenshot, as apps/web sends both in one message.
+    ReceivedPreviewDelivery: ($, { files, annotation, send }) =>
+      $.combine(
+        ($) => (annotation === null ? $.model : citeAnnotation($, annotation)),
+        ($) => uploadFiles($, files),
+        ($) =>
+          !send
+            ? $.model
+            : $.model.uploading > 0
+              ? $.evolve({ sendAfterUpload: true })
+              : submit($, false),
+      ),
     PastedLongText: ($, { text }) => {
       const name = nextPastedTextFileName($.model.attachments.map((a) => a.name));
       const file = new File([text], name, { type: "text/plain" });
@@ -1930,23 +2011,18 @@ export const ComposerNoDeps = ComposerDef.make({
         UploadFile.make({ file }),
       );
     },
-    SucceededUploadFile: ($, { attachment, previewUrl }) => {
-      const attachments = [...$.model.attachments, attachment];
-      const inserted = insertAttachmentReferences(
-        $.model.draft,
-        $.model.cursor ?? $.model.draft.length,
-        [attachment],
-      );
-      const step = writeDraft($, inserted.text, inserted.cursor, { placeCaret: true }).evolve({
-        attachments,
-        previews: (map) => (previewUrl === null ? map : { ...map, [attachment.id]: previewUrl }),
-        uploading: (n) => Math.max(0, n - 1),
-      });
-      const persist = persistAttachments($, attachments, inserted.text);
-      return persist ? step.run(persist) : step;
-    },
+    SucceededUploadFile: ($, payload) =>
+      $.combine(
+        ($) => succeededUpload($, payload),
+        ($) => (sendArmed($) ? submit($, false) : $.model),
+        ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
+      ),
     FailedUploadFile: ($, { message }) =>
-      $.evolve({ uploadError: message, uploading: (n) => Math.max(0, n - 1) }),
+      $.combine(
+        ($) => $.evolve({ uploadError: message, uploading: (n) => Math.max(0, n - 1) }),
+        ($) => (sendArmed($) ? submit($, false) : $.model),
+        ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
+      ),
     FailedSnapShot: ($, { message }) => {
       const m = messagesFor($.reads.i18n?.locale);
       return $.evolve({
@@ -2281,6 +2357,22 @@ export const ComposerNoDeps = ComposerDef.make({
     Subscription.make("composer-catalog", catalogMessages),
     // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat's.
     props.sideChatDisabledReason === undefined && Subscription.make("snap-shots", snapShotMessages),
+    props.threadId !== undefined &&
+      Subscription.make("preview-deliveries", props.threadId, (threadId) =>
+        Stream.unwrap(
+          Effect.map(PreviewComposerInbox, (inbox) =>
+            inbox.receive(threadId).pipe(
+              Stream.map((delivery) =>
+                ComposerMessage.ReceivedPreviewDelivery({
+                  files: [...delivery.files],
+                  annotation: delivery.annotation,
+                  send: delivery.send,
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
     props.replaceRequest !== undefined &&
       props.replaceRequest.nonce > 0 &&
       Subscription.make("replace-request", props.replaceRequest.nonce, () =>
@@ -2489,7 +2581,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 : "after:border-(--chat-composer-outline)",
             )
             .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-            .on("drop", ({ files }) => ComposerMessage.ChoseFiles({ files: [...files] }))
+            .on("drop", ({ files }) => ComposerMessage.DroppedFiles({ files: [...files] }))
             .on("dragenter", ComposerMessage.EnteredDropZone())
             .on("dragleave", ComposerMessage.LeftDropZone())
             .children(
@@ -2634,6 +2726,7 @@ export const Composer = ComposerNoDeps.pipe(
       SaveFavorites.layer,
       RetryConnection.layer,
       DisconnectServer.layer,
+      ResolveComposerDrop.layer,
     ),
   ),
 );

@@ -38,6 +38,7 @@ import {
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
+import { ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
 import { storedJson } from "../lib/storage.ts";
 import { ProjectItem, projectRefOf } from "../model.ts";
@@ -77,6 +78,7 @@ import {
   PanelTabStrip,
   ListPanel,
   PanelToggle,
+  nativeRowMenu,
   RowContextMenu,
   SavedViewsMenu,
   SaveViewDialog,
@@ -367,7 +369,17 @@ export const IssuesView = Html.component({
         const { localRoute, commands } = navigate($, selectPatch(entryRef(next)));
         return $.evolve({ localRoute, scrollRequest: (count) => count + 1 }).run(...commands);
       },
-      OpenedRowMenu: ($, { key, x, y }) => $.evolve({ rowMenu: { key, x, y } }),
+      OpenedRowMenu: ($, { key, x, y }) => {
+        const m = messagesFor($.reads.i18n?.locale);
+        return $.evolve({ rowMenu: { key, x, y } }).run(
+          ...nativeRowMenu<IssuesMessage>(
+            ROW_MENU_ITEMS.map((item) => ({ ...item, label: m(item.label) })),
+            { x, y },
+            (value) => IssuesMessage.PickedRowMenuItem({ value }),
+            () => IssuesMessage.DismissedRowMenu(),
+          ),
+        );
+      },
       DismissedRowMenu: ($) => $.evolve({ rowMenu: null }),
       PickedRowMenuItem: ($, { value }) => {
         const m = messagesFor($.reads.i18n?.locale);
@@ -1167,4 +1179,8 @@ export const IssuesView = Html.component({
         );
     },
   })
-  .pipe(Component.provide(RefreshIssues.layer), Component.provide(CopyToClipboard.layer));
+  .pipe(
+    Component.provide(RefreshIssues.layer),
+    Component.provide(CopyToClipboard.layer),
+    Component.provide(ShowNativeMenu.layer),
+  );

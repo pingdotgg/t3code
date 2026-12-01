@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { isHostedStaticApp } from "../../cloud/hostedApp.ts";
 import { failureReason } from "../../lib/failureReason.ts";
 import { storedJson } from "../../lib/storage.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
@@ -167,7 +168,8 @@ export const connectOnboardingOptOut = storedJson(
 
 /** What the T3 Connect setup wizard needs to open for a fresh sign-in. */
 export const ConnectOnboardingPrepared = Schema.Struct({
-  optedOut: Schema.Boolean,
+  /** Opted out for this account, or the empty hosted home adds its computers instead. */
+  skip: Schema.Boolean,
   primaryId: Schema.NullOr(EnvironmentId),
   /** Read, write and configure relay, and no policy that turns Connect off. */
   canManageRelay: Schema.Boolean,
@@ -194,12 +196,22 @@ export class PrepareConnectOnboarding extends Command.Service<PrepareConnectOnbo
             onNone: () => false,
             onSome: (state) => state.optOutAccounts.includes(accountId),
           });
-          const primaryId = Option.getOrNull(
-            yield* environments.primaryId.pipe(Effect.timeoutOption("5 seconds")),
-          );
+          // The empty hosted home already adds account computers after sign-in.
+          const homeScreenAddsComputers =
+            isHostedStaticApp() &&
+            Option.match(yield* Stream.runHead(environments.entries), {
+              onNone: () => false,
+              onSome: (entries) => entries.length === 0,
+            });
+          const skip = optedOut || homeScreenAddsComputers;
+          const primaryId = skip
+            ? null
+            : Option.getOrNull(
+                yield* environments.primaryId.pipe(Effect.timeoutOption("5 seconds")),
+              );
           if (primaryId === null) {
             return {
-              optedOut,
+              skip,
               primaryId,
               canManageRelay: false,
               canRequireApproval: false,
@@ -231,7 +243,7 @@ export class PrepareConnectOnboarding extends Command.Service<PrepareConnectOnbo
             ? yield* connect.linkState(primaryId).pipe(Effect.result)
             : null;
           return {
-            optedOut,
+            skip,
             primaryId,
             canManageRelay,
             canRequireApproval: grants.scopes.some((scope) => scope === AuthAccessWriteScope),

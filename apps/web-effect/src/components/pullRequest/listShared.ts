@@ -33,6 +33,8 @@ import {
 } from "../../ui/index.ts";
 import { ResizeHandle } from "../panel/resize.ts";
 import { MUTED } from "./presentation.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { nativeMenu } from "../desktop/menus/nativeMenu.ts";
 
 /** A named set of list filters, kept in this browser like the web app's saved views. */
 export const savedViewSchema = <F extends Schema.Top>(filters: F) =>
@@ -468,7 +470,24 @@ export interface RowMenuItem {
   readonly separatorBefore?: boolean;
 }
 
-/** A context menu at the pointer for one list row. */
+/** In the desktop app, `RowContextMenu`'s items as the OS menu; the in-page one stays hidden. */
+export const nativeRowMenu = <M>(
+  items: ReadonlyArray<RowMenuItem>,
+  anchor: { readonly x: number; readonly y: number },
+  onPick: (value: string) => M,
+  onClose: () => M,
+) =>
+  nativeMenu(
+    items.map((item) => ({
+      id: item.value,
+      label: item.label,
+      ...(item.separatorBefore === true ? { separatorBefore: true } : {}),
+    })),
+    anchor,
+    (value) => (value === null ? onClose() : onPick(value)),
+  );
+
+/** A context menu at the pointer for one list row; the desktop app shows `nativeRowMenu`. */
 export function RowContextMenu<M>(
   h: Html.H<M>,
   input: {
@@ -481,6 +500,7 @@ export function RowContextMenu<M>(
     readonly onClose: () => M;
   },
 ) {
+  if (isElectron) return null;
   return Menu.Root(h, {
     key: input.key,
     props: {

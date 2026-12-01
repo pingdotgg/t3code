@@ -203,7 +203,7 @@ interface ClerkElectronBridge {
   };
   readonly oauthTransport: {
     readonly getRedirectUrl: () => Promise<string>;
-    readonly open: (url: string) => Promise<unknown>;
+    readonly open: (url: string) => Promise<{ readonly callbackUrl: string }>;
   };
 }
 
@@ -244,13 +244,7 @@ async function prepareElectronClerk(clerk: Clerk, bridge: ClerkElectronBridge) {
       : authorization;
     await bridge.tokenCache.saveToken(CLERK_CLIENT_JWT_KEY, token);
   });
-  const navigate = (
-    to: string,
-    metadata?: { readonly windowNavigate: (to: URL | string) => void },
-  ) => {
-    if (isVirtualRouterPath(to)) return;
-    metadata?.windowNavigate(to);
-  };
+  const navigate = clerkNavigate(isVirtualRouterPath);
   const protocol = window.location.protocol;
   return {
     standardBrowser: false,
@@ -258,13 +252,28 @@ async function prepareElectronClerk(clerk: Clerk, bridge: ClerkElectronBridge) {
     routerReplace: navigate,
     __internal_oauthTransport: {
       getRedirectUrl: () => bridge.oauthTransport.getRedirectUrl(),
-      open: (url: URL) => bridge.oauthTransport.open(url.href).then(() => undefined),
+      // Clerk finishes the OAuth flow with the callback URL the system browser returned.
+      open: (url: URL) => bridge.oauthTransport.open(url.href),
     },
     ...(ALLOWED_PROTOCOLS.includes(protocol) || protocol === "file:"
       ? {}
       : { allowedRedirectProtocols: [protocol] }),
   } as const;
 }
+
+/**
+ * Clerk's router hooks. Its redirect after signing in names the page already showing; letting it
+ * set the location there reloads the whole app (apps/web only changes its hash), losing state such
+ * as the setup wizard that a fresh sign-in opens.
+ */
+const clerkNavigate =
+  (isVirtualRouterPath: (to: string) => boolean) =>
+  (to: string, metadata?: { readonly windowNavigate: (to: URL | string) => void }) => {
+    if (isVirtualRouterPath(to)) return;
+    if (new URL(to, window.location.href).href === window.location.href) return;
+    if (metadata !== undefined) metadata.windowNavigate(to);
+    else window.location.assign(to);
+  };
 
 /**
  * apps/web's resolveClerkSignInProps: a desktop window that routes through the hash resets any
@@ -301,9 +310,11 @@ const importClerk = (config: CloudPublicConfig) =>
           : {}),
       };
       const electron = window.__clerk_internal_electron;
+      const { isVirtualRouterPath } = await import("@clerk/shared/internal/clerk-js/url");
+      const navigate = clerkNavigate(isVirtualRouterPath);
       await clerk.load(
         electron === undefined
-          ? options
+          ? { ...options, routerPush: navigate, routerReplace: navigate }
           : { ...options, ...(await prepareElectronClerk(clerk, electron)) },
       );
       promoteClerkModals();

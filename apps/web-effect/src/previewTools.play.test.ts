@@ -1,0 +1,219 @@
+import {
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type PreviewAnnotationPayload,
+  type PreviewSessionSnapshot,
+} from "@t3tools/contracts";
+import { Router } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
+import { Locator, TestHost } from "@effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { Composer, ComposerProps } from "./components/Composer.ts";
+import type { SendPromptInput } from "./components/composer/composerSchemas.ts";
+import * as DesktopPreviewHost from "./components/desktop/preview/DesktopPreviewHost.ts";
+import * as PortForwards from "./components/desktop/preview/PortForwards.ts";
+import * as SnapShots from "./components/desktop/snapshot/SnapShots.ts";
+import { previewAnnotationContextRecord } from "./components/preview/previewAnnotation.ts";
+import {
+  PreviewComposerInbox,
+  type PreviewDelivery,
+} from "./components/preview/PreviewComposerInbox.ts";
+import { PreviewSurface, PreviewSurfaceProps } from "./components/preview/PreviewSurface.ts";
+import { I18n } from "./i18n/I18n.ts";
+import { AppRoute } from "./routes.ts";
+import * as ComposerApi from "./services/ComposerApi.ts";
+import * as PreviewApi from "./services/PreviewApi.ts";
+import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
+import * as SourceControlApi from "./services/SourceControlApi.ts";
+import * as T3Server from "./services/T3Server.ts";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import { Toast } from "./ui/index.ts";
+
+const threadId = ThreadId.make("thread-preview");
+
+const annotation: PreviewAnnotationPayload = {
+  id: "annotation-1",
+  pageUrl: "http://localhost:5173/",
+  pageTitle: "Dashboard",
+  comment: "Make this button primary",
+  elements: [
+    {
+      id: "element-1",
+      element: {
+        pageUrl: "http://localhost:5173/",
+        pageTitle: "Dashboard",
+        tagName: "BUTTON",
+        selector: "#save",
+        htmlPreview: "<button id=save>Save</button>",
+        componentName: "SaveButton",
+        source: null,
+        stack: [],
+        styles: "color: gray",
+        pickedAt: "2026-11-30T00:00:00.000Z",
+      },
+      rect: { x: 0, y: 0, width: 80, height: 24 },
+    },
+  ],
+  regions: [],
+  strokes: [],
+  styleChanges: [],
+  // A 1×1 PNG, as the desktop crops the annotated area.
+  screenshot: {
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    width: 1,
+    height: 1,
+    cropRect: { x: 0, y: 0, width: 1, height: 1 },
+  },
+  createdAt: "2026-11-30T00:00:00.000Z",
+};
+
+// The desktop bridge's preview calls, for a tab this window draws in a webview.
+const fakeHost = Layer.succeed(
+  DesktopPreviewHost.DesktopPreviewHost,
+  DesktopPreviewHost.DesktopPreviewHost.of({
+    hostsEnvironment: () => Effect.succeed(true),
+    hosting: () => Effect.succeed(true),
+    ensure: () => Effect.void,
+    present: () => Effect.void,
+    run: () => Effect.void,
+    openDevTools: () => Effect.void,
+    pickElement: () => Effect.succeed({ annotation, submission: "attach" }),
+    captureScreenshot: (_threadId, tabId) =>
+      Effect.succeed({
+        id: "shot-1",
+        tabId,
+        path: "/captures/shot-1.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        createdAt: "2026-11-30T00:00:00.000Z",
+      }),
+    revealArtifact: () => Effect.void,
+    readArtifact: () => Effect.succeed(new Uint8Array([1, 2, 3])),
+    startRecording: () => Effect.void,
+    stopRecording: () => Effect.succeed(null),
+    recording: () => Stream.make(false),
+  }),
+);
+
+const HostedPreview = Html.component({
+  name: "HostedPreview",
+  props: PreviewSurfaceProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => I18n(h, { props: {}, view: () => PreviewSurface(h, { props: h.props }) }),
+});
+
+const HostedComposer = Html.component({
+  name: "HostedComposer",
+  props: ComposerProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+});
+
+it.effect("annotating and capturing a desktop preview hand both to that thread's composer", () =>
+  Effect.gen(function* () {
+    const inbox = yield* PreviewComposerInbox;
+    const deliveries: Array<PreviewDelivery> = [];
+    // Stands in for the thread's composer.
+    yield* inbox.receive(threadId).pipe(
+      Stream.runForEach((delivery) => Effect.sync(() => deliveries.push(delivery))),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const snapshot: PreviewSessionSnapshot = {
+      threadId,
+      tabId: "tab-1",
+      navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dashboard" },
+      canGoBack: false,
+      canGoForward: false,
+      runtime: "server",
+      updatedAt: "2026-11-30T00:00:00.000Z",
+    };
+    const play = yield* HtmlPlay.make(HostedPreview, { threadId, snapshot });
+
+    yield* play.click(HtmlLocator.role("button", { name: "Annotate preview" }));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Annotate preview" }))
+      .toHaveAttribute("aria-pressed", "false");
+    assert.strictEqual(deliveries.length, 1);
+    assert.strictEqual(deliveries[0]?.annotation?.comment, "Make this button primary");
+    assert.deepStrictEqual(deliveries[0]?.annotation?.elementIds, ["element-1"]);
+    assert.strictEqual(deliveries[0]?.files[0]?.name, "preview-annotation-annotation-1.png");
+    assert.strictEqual(deliveries[0]?.send, false);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Capture screenshot" }));
+    yield* play.expect(Locator.text("Screenshot saved")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Attach to chat" }));
+    yield* play.expect(Locator.text("Unable to add to chat")).toBeAbsent();
+    assert.strictEqual(deliveries.length, 2);
+    assert.strictEqual(deliveries[1]?.files[0]?.name, "shot-1.png");
+    assert.strictEqual(deliveries[1]?.files[0]?.type, "image/png");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        fakeHost,
+        PreviewApi.layerMemory,
+        SettingsCoreApi.layerMemory,
+        Router.memory({ routes: AppRoute, url: "/" }),
+        TestHost.layer(),
+      ),
+    ),
+  ),
+);
+
+it.effect("a preview annotation's Send cites it in the draft and sends its record", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      threadId,
+      environmentId: memoryEnvironmentId,
+      cwd: "/workspace/codething-mvp",
+      isRunning: false,
+      isSending: false,
+      provider: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      interactionMode: "default",
+      modelOptions: [],
+      sendsDirectly: true,
+      projectId: ProjectId.make("proj-1"),
+    });
+    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    const inbox = yield* PreviewComposerInbox;
+    const record = previewAnnotationContextRecord(annotation);
+    assert.isTrue(yield* inbox.deliver(threadId, { files: [], annotation: record, send: true }));
+
+    yield* play.expect(HtmlLocator.label("Prompt")).toHaveValue("");
+    assert.strictEqual(sent.length, 1);
+    assert.include(sent[0]?.text, "[Make this button primary]");
+    assert.deepStrictEqual(sent[0]?.annotations, [record]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        T3Server.makeMemory(),
+        SettingsCoreApi.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApi.makeMemory()),
+        ),
+        ComposerApi.makeMemory({ onSend: (input) => sent.push(input) }),
+        SourceControlApi.layerMemory,
+        Router.memory({ routes: AppRoute, url: "/" }),
+        SnapShots.layerUnavailable,
+        PortForwards.layerUnavailable,
+        TestHost.layer(),
+      ),
+    ),
+  );
+});

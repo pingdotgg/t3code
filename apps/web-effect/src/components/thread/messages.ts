@@ -28,6 +28,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedRunScript: { command: Schema.String },
   ToggledDetailsCard: {},
   RequestedTitleMenu: { open: Schema.Boolean },
+  /** The desktop app's title press: the OS menu at the pointer. */
+  PressedTitleMenuAt: { x: Schema.Number, y: Schema.Number },
   PickedThreadAction: { value: Schema.String },
   OpenedTitleSubmenu: { menuItemId: Schema.NullOr(Schema.String) },
   ConfirmedDeleteThread: {},
@@ -145,5 +147,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     line: Schema.NullOr(Schema.Number),
     reveal: Schema.Boolean,
   },
+  StartedFileDrag: { path: Schema.String },
+  FailedFileDrag: { message: Schema.String },
 });
 export type ThreadViewMessage = typeof ThreadViewMessage.Type;

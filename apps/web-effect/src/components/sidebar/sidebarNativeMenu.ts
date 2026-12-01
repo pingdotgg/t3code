@@ -9,7 +9,7 @@ import type { SidebarMenuItem } from "./sidebarMenus.ts";
 import { SidebarMessage } from "./sidebarSchema.ts";
 
 // The desktop draws its own icons; the sidebar's lucide names mean nothing to it.
-const nativeItem = (item: SidebarMenuItem): ContextMenuItem => ({
+export const nativeItem = (item: SidebarMenuItem): ContextMenuItem => ({
   id: item.id,
   label: item.label,
   ...(item.detail === undefined ? {} : { detail: item.detail }),

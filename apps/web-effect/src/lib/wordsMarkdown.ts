@@ -35,6 +35,8 @@ import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLink
 import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
+import { isElectron } from "./desktop.ts";
+import { nativeMenu, ShowNativeMenu } from "../components/desktop/menus/nativeMenu.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import { Menu } from "../ui/index.ts";
 import { fileTypeIconStyle } from "../ui/fileTypeIcon.ts";
@@ -54,6 +56,7 @@ import {
 import { applyImages, imageGallery, prepareImages, type ImageRequest } from "./markdown/images.ts";
 import type { LightboxItem } from "./markdown/lightbox.ts";
 import "./chatMarkdown.css";
+import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
 
 export * from "./markdown/fileLinks.ts";
 
@@ -1126,8 +1129,15 @@ const ChipGesture = Schema.Literals(["open", "open-in-editor", "menu"]);
 
 type DrawEvent =
   | { readonly _tag: "table"; readonly copy: TableCopy }
-  | { readonly _tag: "chip"; readonly target: FileChipTarget; readonly gesture: FileChipGesture }
+  | {
+      readonly _tag: "chip";
+      readonly target: FileChipTarget;
+      readonly gesture: FileChipGesture;
+      readonly x: number;
+      readonly y: number;
+    }
   | { readonly _tag: "run"; readonly command: string }
+  | { readonly _tag: "drag"; readonly path: string }
   | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
@@ -1159,6 +1169,17 @@ const DrawChatMarkdown = Mount.makeStream(
       };
       if (typeof window !== "undefined" && "addEventListener" in node) {
         listenForImagePreview(node, () => locale);
+        // A keyboard-opened menu has no pointer, so it opens below the chip, as apps/web's.
+        const pointOf = (event: MouseEvent) => {
+          if (event.clientX !== 0 || event.clientY !== 0) {
+            return { x: event.clientX, y: event.clientY };
+          }
+          const bounds =
+            event.target instanceof Element
+              ? event.target.closest("[data-file-chip]")?.getBoundingClientRect()
+              : undefined;
+          return { x: bounds?.left ?? 0, y: bounds?.bottom ?? 0 };
+        };
         const chipFor = (event: Event) => {
           const element =
             event.target instanceof Element ? event.target.closest("[data-file-chip]") : null;
@@ -1169,14 +1190,27 @@ const DrawChatMarkdown = Mount.makeStream(
           if (target === undefined) return;
           event.preventDefault();
           event.stopPropagation();
-          offer({ _tag: "chip", target, gesture: fileChipGesture(event, actions) });
+          offer({
+            _tag: "chip",
+            target,
+            gesture: fileChipGesture(event, actions),
+            ...pointOf(event),
+          });
+        });
+        // Electron drags the file itself instead of the link, as apps/web's MarkdownFileLink.
+        node.addEventListener("dragstart", (event) => {
+          const target = chipFor(event);
+          if (target === undefined || !actions || !nativeFileDragSupported) return;
+          event.preventDefault();
+          event.stopPropagation();
+          offer({ _tag: "drag", path: target.targetPath });
         });
         node.addEventListener("contextmenu", (event) => {
           const target = chipFor(event);
           if (target === undefined) return;
           event.preventDefault();
           event.stopPropagation();
-          offer({ _tag: "chip", target, gesture: "menu" });
+          offer({ _tag: "chip", target, gesture: "menu", ...pointOf(event) });
         });
       }
       return Stream.runForEach(changes, (input) => {
@@ -1233,6 +1267,8 @@ export const ChatMarkdownEvents = UiSchema.TaggedEnum({
   },
   RequestedRevealFile: { path: Schema.String },
   RequestedRunInTerminal: { command: Schema.String },
+  /** Desktop only: a file chip's drag, which the owner turns into a drag of the file. */
+  RequestedFileDrag: { path: Schema.String },
 });
 export type ChatMarkdownEvents = typeof ChatMarkdownEvents.Type;
 
@@ -1242,10 +1278,16 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PickedTableFormat: { format: TableFormat },
   CompletedCopyTable: { anchorId: Schema.String },
   ElapsedCopyFeedback: { anchorId: Schema.String },
-  PressedFileChip: { target: FileChipTarget, gesture: ChipGesture },
+  PressedFileChip: {
+    target: FileChipTarget,
+    gesture: ChipGesture,
+    x: Schema.Number,
+    y: Schema.Number,
+  },
   ClosedFileMenu: {},
   PickedFileAction: { value: Schema.String },
   PressedRunCommand: { command: Schema.String },
+  StartedFileChipDrag: { path: Schema.String },
   RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
   ResolvedImages: { images: ImageUrls },
 });
@@ -1437,9 +1479,24 @@ export const ChatMarkdown = Html.component({
         $.evolve({ copied: () => anchorId }).run(WaitBeforeCopyReset.make({ anchorId })),
       ElapsedCopyFeedback: ($, { anchorId }) =>
         $.model.copied === anchorId ? $.evolve({ copied: () => null }) : $,
-      PressedFileChip: ($, { target, gesture }) => {
+      PressedFileChip: ($, { target, gesture, x, y }) => {
         if (gesture === "menu" || $.props.actions !== true) {
-          return $.evolve({ fileMenu: () => target });
+          const items = fileChipMenuItems(target, {
+            actions: $.props.actions === true,
+            canPreview: $.props.threadId !== undefined,
+            revealKind: $.props.revealKind ?? defaultRevealKind(),
+            resolve: messagesFor($.reads.i18n?.locale),
+          });
+          return $.evolve({ fileMenu: () => target }).run(
+            ...nativeMenu(
+              items.map((item) => ({ id: item.value, label: item.label })),
+              { x, y },
+              (value) =>
+                value === null
+                  ? ChatMarkdownMessage.ClosedFileMenu()
+                  : ChatMarkdownMessage.PickedFileAction({ value }),
+            ),
+          );
         }
         return $.emit(
           gesture === "open-in-editor" || !opensInFilesTab(target)
@@ -1489,6 +1546,8 @@ export const ChatMarkdown = Html.component({
         $.props.actions === true
           ? $.emit(ChatMarkdownEvents.RequestedRunInTerminal({ command }))
           : $,
+      StartedFileChipDrag: ($, { path }) =>
+        $.props.actions === true ? $.emit(ChatMarkdownEvents.RequestedFileDrag({ path })) : $,
       RequestedImages: ($, { requests }) => {
         const threadId = $.props.threadId;
         return threadId === undefined
@@ -1527,9 +1586,13 @@ export const ChatMarkdown = Html.component({
                   return ChatMarkdownMessage.PressedFileChip({
                     target: event.target,
                     gesture: event.gesture,
+                    x: event.x,
+                    y: event.y,
                   });
                 case "run":
                   return ChatMarkdownMessage.PressedRunCommand({ command: event.command });
+                case "drag":
+                  return ChatMarkdownMessage.StartedFileChipDrag({ path: event.path });
                 case "images":
                   return ChatMarkdownMessage.RequestedImages({ requests: event.requests });
               }
@@ -1582,6 +1645,7 @@ export const ChatMarkdown = Html.component({
               ),
           }),
         fileMenu !== null &&
+          !isElectron &&
           Menu.Root(h, {
             key: fileMenu.anchorId,
             props: {
@@ -1605,4 +1669,4 @@ export const ChatMarkdown = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ResolveMarkdownImages.layer, PreviewMedia.layer]));
+  .pipe(Component.provide([ResolveMarkdownImages.layer, PreviewMedia.layer, ShowNativeMenu.layer]));

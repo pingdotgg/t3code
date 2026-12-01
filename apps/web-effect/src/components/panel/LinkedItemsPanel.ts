@@ -25,6 +25,8 @@ import * as T3Rpc from "../../services/T3Rpc.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { Button, ContextMenu, LucideIcon, Menu } from "../../ui/index.ts";
 import { OpenExternal } from "../pullRequest/listShared.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import {
   ChecksStateGlyph,
   CopyToClipboard,
@@ -48,6 +50,7 @@ const LinkedItemsPanelModel = Schema.Struct({
 
 const LinkedItemsPanelMessage = UiSchema.TaggedEnum({
   RequestedMenu: { key: Schema.String, context: Schema.Boolean },
+  RightClickedRow: { key: Schema.String, x: Schema.Number, y: Schema.Number },
   DismissedMenu: {},
   PickedAction: { key: Schema.String, action: Schema.String },
   PressedRow: { key: Schema.String },
@@ -157,6 +160,21 @@ export const LinkedItemsPanelNoDeps = Html.component({
   init: () => ({ menu: null, error: null }),
   update: {
     RequestedMenu: ($, { key, context }) => $.evolve({ menu: { key, context } }),
+    RightClickedRow: ($, { key, x, y }) => {
+      const link = $.props.links.find((entry) => linkKey(entry) === key);
+      if (link === undefined) return $;
+      const items = linkActions(link, messagesFor($.reads.i18n.locale));
+      return $.evolve({ menu: { key, context: true } }).run(
+        ...nativeMenu(
+          items.map((item) => ({ id: item.value, label: item.label })),
+          { x, y },
+          (action): LinkedItemsPanelMessage =>
+            action === null
+              ? LinkedItemsPanelMessage.DismissedMenu()
+              : LinkedItemsPanelMessage.PickedAction({ key, action }),
+        ),
+      );
+    },
     DismissedMenu: ($) => $.evolve({ menu: null }),
     PickedAction: ($, { key, action }) => {
       const link = $.props.links.find((entry) => linkKey(entry) === key);
@@ -268,6 +286,55 @@ export const LinkedItemsPanelNoDeps = Html.component({
       const key = linkKey(link);
       const snapshot = link.snapshot;
       const open = snapshot === null || snapshot.state === "open";
+      const rowBody = (trigger: ReturnType<typeof h.div.attr>) =>
+        trigger
+          .attr("data-linked-pull-request", key)
+          .class(ROW)
+          .children(
+            snapshot === null
+              ? h.span
+                  .attr("aria-label", m(msg("Waiting for host state")))
+                  .class("size-4 shrink-0 rounded-full border border-dashed border-border")
+              : PullRequestStateGlyph(h, snapshot, m),
+            h.button
+              .attr("type", "button")
+              .class("flex min-w-0 flex-1 flex-col text-left")
+              .on("click", () => LinkedItemsPanelMessage.PressedRow({ key }))
+              .children(
+                h.span.class("flex min-w-0 items-center gap-1.5").children(
+                  h.span
+                    .attr(
+                      "title",
+                      `${sourceLabel(link, m)} · ${formatRelativeTimeLabel(link.linkedAt, undefined, m)}`,
+                    )
+                    .class("shrink-0 font-mono text-xs text-muted-foreground")
+                    .children(`#${link.number}`),
+                  h.span
+                    .class("min-w-0 truncate text-sm")
+                    .children(snapshot?.title ?? link.repository),
+                ),
+                h.span.class("truncate text-xs text-muted-foreground").children(link.repository),
+              ),
+            open && snapshot?.checksState ? ChecksStateGlyph(h, snapshot.checksState, m) : null,
+            open && snapshot?.reviewDecision
+              ? ReviewDecisionGlyph(h, snapshot.reviewDecision, m)
+              : null,
+            actionsMenu(link, key),
+          );
+      // The desktop app answers a right-click with the OS menu instead of the in-page one.
+      if (isElectron) {
+        return rowBody(
+          h.div
+            .key(`row:${key}`)
+            .on(
+              "contextmenu",
+              ({ x, y }) => LinkedItemsPanelMessage.RightClickedRow({ key, x, y }),
+              {
+                preventDefault: true,
+              },
+            ),
+        );
+      }
       return ContextMenu.Root(h, {
         key: `row:${key}`,
         props: {
@@ -280,52 +347,18 @@ export const LinkedItemsPanelNoDeps = Html.component({
           onPick: (action) => LinkedItemsPanelMessage.PickedAction({ key, action }),
         }),
         view: (contextMenu) =>
-          h.div.class("contents").children(
-            contextMenu
-              .trigger(h.div)
-              .attr("data-linked-pull-request", key)
-              .class(ROW)
-              .children(
-                snapshot === null
-                  ? h.span
-                      .attr("aria-label", m(msg("Waiting for host state")))
-                      .class("size-4 shrink-0 rounded-full border border-dashed border-border")
-                  : PullRequestStateGlyph(h, snapshot, m),
-                h.button
-                  .attr("type", "button")
-                  .class("flex min-w-0 flex-1 flex-col text-left")
-                  .on("click", () => LinkedItemsPanelMessage.PressedRow({ key }))
-                  .children(
-                    h.span.class("flex min-w-0 items-center gap-1.5").children(
-                      h.span
-                        .attr(
-                          "title",
-                          `${sourceLabel(link, m)} · ${formatRelativeTimeLabel(link.linkedAt, undefined, m)}`,
-                        )
-                        .class("shrink-0 font-mono text-xs text-muted-foreground")
-                        .children(`#${link.number}`),
-                      h.span
-                        .class("min-w-0 truncate text-sm")
-                        .children(snapshot?.title ?? link.repository),
-                    ),
-                    h.span
-                      .class("truncate text-xs text-muted-foreground")
-                      .children(link.repository),
-                  ),
-                open && snapshot?.checksState ? ChecksStateGlyph(h, snapshot.checksState, m) : null,
-                open && snapshot?.reviewDecision
-                  ? ReviewDecisionGlyph(h, snapshot.reviewDecision, m)
-                  : null,
-                actionsMenu(link, key),
-              ),
-            ContextMenu.Popup(h, contextMenu).children(
-              linkActions(link, m).map((item) =>
-                Menu.Item(h, contextMenu, { value: item.value })
-                  .key(item.value)
-                  .children(item.label),
+          h.div
+            .class("contents")
+            .children(
+              rowBody(contextMenu.trigger(h.div)),
+              ContextMenu.Popup(h, contextMenu).children(
+                linkActions(link, m).map((item) =>
+                  Menu.Item(h, contextMenu, { value: item.value })
+                    .key(item.value)
+                    .children(item.label),
+                ),
               ),
             ),
-          ),
       });
     };
 
@@ -402,5 +435,6 @@ export const LinkedItemsPanelNoDeps = Html.component({
 
 export const LinkedItemsPanel = LinkedItemsPanelNoDeps.pipe(
   Component.provide(UnlinkPullRequest.layer),
+  Component.provide(ShowNativeMenu.layer),
   Component.provide(CopyToClipboard.layer),
 );

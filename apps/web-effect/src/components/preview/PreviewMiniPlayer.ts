@@ -28,6 +28,7 @@ export const PreviewMiniPlayerMessage = UiSchema.TaggedEnum({
   PressedExpand: {},
   ReportedBrowser: { event: ServerBrowserEvent },
   ReceivedDesktopHosted: { hosted: Schema.Boolean },
+  ReceivedRecording: { recording: Schema.Boolean },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
 });
@@ -51,22 +52,35 @@ export const PreviewMiniPlayer = Html.component({
     tooltip: OpenTooltip,
     /** Whether the desktop app draws this tab in its webview; null until known. */
     desktopHosted: Schema.NullOr(Schema.Boolean),
+    recording: Schema.Boolean,
   }),
   message: PreviewMiniPlayerMessage,
   events: PreviewMiniPlayerEvents,
   reads: { i18n: I18n },
   restore: false,
 }).make({
-  init: () => ({ tooltip: null, desktopHosted: null }),
+  init: () => ({ tooltip: null, desktopHosted: null, recording: false }),
   update: {
     PressedClose: ($) => $.emit(PreviewMiniPlayerEvents.RequestedClose()),
     PressedExpand: ($) => $.emit(PreviewMiniPlayerEvents.RequestedExpand({ tabId: $.props.tabId })),
     ReportedBrowser: ($) => $.model,
     ReceivedDesktopHosted: ($, { hosted }) => $.evolve({ desktopHosted: hosted }),
+    ReceivedRecording: ($, { recording }) => $.evolve({ recording }),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
   subscriptions: ({ props }) => [
+    Subscription.make("mini-recording", [props.threadId, props.tabId], () =>
+      Stream.unwrap(
+        Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>
+          host
+            .recording(props.threadId, props.tabId)
+            .pipe(
+              Stream.map((recording) => PreviewMiniPlayerMessage.ReceivedRecording({ recording })),
+            ),
+        ),
+      ),
+    ),
     Subscription.make("mini-desktop-hosted", [props.threadId, props.tabId], () =>
       Stream.fromEffect(
         Effect.gen(function* () {
@@ -98,6 +112,12 @@ export const PreviewMiniPlayer = Html.component({
           h.span
             .class("min-w-0 flex-1 truncate text-xs text-muted-foreground")
             .children(h.props.title),
+          model.recording
+            ? h.span
+                .attr("role", "status")
+                .attr("aria-label", m(msg("Recording preview")))
+                .class("size-2 shrink-0 rounded-full bg-destructive")
+            : null,
           IconButton(h, tips, {
             id: "expand",
             label: m(msg("Open preview in right panel")),

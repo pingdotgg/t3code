@@ -1,6 +1,11 @@
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { DesktopUpdateStateSchema } from "@t3tools/contracts";
+import {
+  type DesktopUpdateChannel,
+  DesktopUpdateChannelSchema,
+  DesktopUpdateStateSchema,
+} from "@t3tools/contracts";
+import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { TriangleAlert } from "lucide";
@@ -14,6 +19,7 @@ import {
   Button,
   CopyButton,
   LucideIcon,
+  NativeSelect,
   Settings,
   Tooltip,
 } from "../../../ui/index.ts";
@@ -24,6 +30,7 @@ import {
   InstallDesktopUpdate,
   OpenReleaseNotes,
   outcomeToast,
+  SwitchUpdateTrack,
   UpdateOutcome,
   updateCommandLayers,
   updateStateSubscription,
@@ -41,9 +48,11 @@ import {
 } from "./updateLogic.ts";
 
 // Settings → About in the desktop app: apps/web's AboutVersionSection version row (check,
-// download, install), the update track it follows, and the Rosetta warning. Switching tracks
-// needs apps/web's update-everything run, which this app does not have yet, so the track shows
-// read-only.
+// download, install), the update track switch, and the Rosetta warning. A switch moves this app
+// only; connected machines keep their track (apps/web moves them in its update-everything run).
+
+/** apps/web shows the app's own build version; a dev shell's updater reports Electron's. */
+const BUILD_VERSION = import.meta.env.APP_VERSION as string | undefined;
 
 export const DesktopUpdateSettingsRowsProps = Schema.Struct({
   /** The version the page reports before the updater does. */
@@ -54,6 +63,7 @@ const DesktopUpdateSettingsRowsMessage = UiSchema.TaggedEnum({
   ReceivedUpdateState: { state: DesktopUpdateStateSchema },
   PressedUpdateButton: {},
   PressedReleaseNotes: { url: Schema.String },
+  PickedUpdateTrack: { channel: DesktopUpdateChannelSchema },
   CompletedUpdateAction: { outcome: UpdateOutcome },
 });
 
@@ -108,6 +118,22 @@ export const DesktopUpdateSettingsRows = Html.component({
             ),
           ),
         ),
+      PickedUpdateTrack: ($, { channel }) => {
+        const { state, pending } = $.model;
+        if (pending || state === null) return $.model;
+        return $.evolve({ pending: true }).run(
+          SwitchUpdateTrack.make({
+            locale: $.reads.i18n.locale,
+            channel,
+            state,
+            appVersion: BUILD_VERSION ?? state.currentVersion,
+          }).pipe(
+            Command.map((outcome) =>
+              DesktopUpdateSettingsRowsMessage.CompletedUpdateAction({ outcome }),
+            ),
+          ),
+        );
+      },
       CompletedUpdateAction: ($, { outcome }) => {
         const toast = outcomeToast(outcome, messagesFor($.reads.i18n.locale));
         const step = $.evolve({ pending: false });
@@ -117,9 +143,13 @@ export const DesktopUpdateSettingsRows = Html.component({
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const { state, pending } = model;
-      // apps/web shows the app's own build version; a dev shell's updater reports Electron's.
-      const version =
-        (import.meta.env.APP_VERSION as string | undefined) ?? h.props.fallbackVersion;
+      const version = BUILD_VERSION ?? h.props.fallbackVersion;
+      // A switch that failed part way leaves this app on the other track. With its updater
+      // off, a switch cannot move it, so it does not count.
+      const appOffTrack =
+        state !== null &&
+        state.enabled !== false &&
+        desktopUpdateChannelOf(BUILD_VERSION ?? state.currentVersion) !== state.channel;
       const action = state === null ? "none" : resolveUpdateAction(state);
       const buttonLabel =
         action === "download"
@@ -130,7 +160,7 @@ export const DesktopUpdateSettingsRows = Html.component({
               ? m(msg("Checking…"))
               : state?.status === "downloading"
                 ? m(msg("Downloading…"))
-                : state?.status === "up-to-date"
+                : state?.status === "up-to-date" && !appOffTrack
                   ? m(msg("Up to Date"))
                   : m(msg("Check for Updates"));
       const disabled =
@@ -198,9 +228,46 @@ export const DesktopUpdateSettingsRows = Html.component({
           : Settings.Row(h, {
               id: "update-track",
               title: m(msg("Update track")),
-              control: h.span
-                .class("text-sm text-muted-foreground")
-                .children(channelLabel(state.channel, m)),
+              description: appOffTrack
+                ? h.span.children(
+                    m(
+                      msg(
+                        "{count, plural, one {{count} machine still runs {track}.} other {{count} machines still run {track}.}}",
+                        {
+                          count: 1,
+                          track: channelLabel(
+                            state.channel === "nightly" ? "latest" : "nightly",
+                            m,
+                          ),
+                        },
+                      ),
+                    ),
+                    " ",
+                    Button(h, {
+                      size: "xs",
+                      variant: "link",
+                      disabled: pending,
+                      onPress: DesktopUpdateSettingsRowsMessage.PickedUpdateTrack({
+                        channel: state.channel,
+                      }),
+                    }).children(m(msg("Review"))),
+                  )
+                : m(msg("Switches this app when its database supports the target release.")),
+              control: NativeSelect(h, {
+                label: m(msg("Update track")),
+                value: state.channel as DesktopUpdateChannel,
+                size: "sm",
+                width: "w-full sm:w-40",
+                disabled: pending,
+                options: [
+                  { value: "latest", label: channelLabel("latest", m) },
+                  { value: "nightly", label: channelLabel("nightly", m) },
+                ],
+                onChange: (channel) =>
+                  channel === state.channel
+                    ? undefined
+                    : DesktopUpdateSettingsRowsMessage.PickedUpdateTrack({ channel }),
+              }),
             }),
         state !== null && showsArm64IntelWarning(state)
           ? h.div

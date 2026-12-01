@@ -5,8 +5,10 @@ import type {
   DesktopServerExposureMode,
   DesktopServerExposureState,
   DesktopUpdateActionResult,
+  DesktopUpdateChannel,
   DesktopUpdateCheckResult,
   DesktopUpdateState,
+  DesktopWslState,
   PickedThemeFile,
   PickFolderOptions,
 } from "@t3tools/contracts";
@@ -49,8 +51,8 @@ type Call<A> = Effect.Effect<A, DesktopHostError>;
 
 /**
  * The Electron preload bridge as Effects, for the desktop-only rows and controls: app updates,
- * the `t3` command, network exposure and native pickers. Without the bridge every call fails
- * with DesktopHostUnavailableError and the update state is empty.
+ * the `t3` command, network exposure, the WSL backend and native pickers. Without the bridge
+ * every call fails with DesktopHostUnavailableError and the update state is empty.
  */
 export class DesktopHost extends Context.Service<
   DesktopHost,
@@ -65,6 +67,13 @@ export class DesktopHost extends Context.Service<
      * the app, so it never returns then.
      */
     readonly installUpdate: (expectedVersion?: string) => Call<DesktopUpdateActionResult>;
+    /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */
+    readonly setUpdateChannel: (
+      channel: DesktopUpdateChannel,
+      minimumVersion?: string,
+    ) => Call<DesktopUpdateState>;
+    /** How many local backends this app runs, and whether its Local environment is on. */
+    readonly localBackends: Call<{ readonly count: number; readonly enabled: boolean }>;
     readonly openExternal: (url: string) => Call<boolean>;
     readonly cliCommand: {
       readonly getState: Call<DesktopCliCommandState>;
@@ -80,6 +89,13 @@ export class DesktopHost extends Context.Service<
       readonly enabled: boolean;
       readonly port?: number;
     }) => Call<DesktopServerExposureState>;
+    /** Windows only: the WSL backend this app can run beside, or instead of, its own. */
+    readonly wsl: {
+      readonly getState: Call<DesktopWslState>;
+      readonly setBackendEnabled: (enabled: boolean) => Call<DesktopWslState>;
+      readonly setDistro: (distro: string | null) => Call<DesktopWslState>;
+      readonly setOnly: (enabled: boolean) => Call<DesktopWslState>;
+    };
     readonly pickFolder: (options?: PickFolderOptions) => Call<string | null>;
     readonly pickProjectFavicon: (initialPath?: string) => Call<string | null>;
     readonly pickThemeFiles: Call<ReadonlyArray<PickedThemeFile> | null>;
@@ -150,6 +166,18 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
     checkForUpdate: call("check for updates", (b) => b.checkForUpdate()),
     downloadUpdate: call("download the update", (b) => b.downloadUpdate()),
     installUpdate,
+    setUpdateChannel: Effect.fn("DesktopHost.setUpdateChannel")(function* (
+      channel: DesktopUpdateChannel,
+      minimumVersion?: string,
+    ) {
+      return yield* call("change the update track", (b) =>
+        b.setUpdateChannel(channel, minimumVersion),
+      );
+    }),
+    localBackends: call("read the local backends", (b) => ({
+      count: b.getLocalEnvironmentBootstraps().length,
+      enabled: b.getLocalEnvironmentEnabled(),
+    })),
     openExternal: Effect.fn("DesktopHost.openExternal")(function* (url: string) {
       return yield* call("open the link", (b) => b.openExternal(url));
     }),
@@ -177,6 +205,20 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
     }) {
       return yield* call("change Tailscale HTTPS", (b) => b.setTailscaleServeEnabled(input));
     }),
+    wsl: {
+      getState: call("read the WSL backend", (b) => b.getWslState()),
+      setBackendEnabled: Effect.fn("DesktopHost.wsl.setBackendEnabled")(function* (
+        enabled: boolean,
+      ) {
+        return yield* call("change the WSL backend", (b) => b.setWslBackendEnabled(enabled));
+      }),
+      setDistro: Effect.fn("DesktopHost.wsl.setDistro")(function* (distro: string | null) {
+        return yield* call("change the WSL distro", (b) => b.setWslDistro(distro));
+      }),
+      setOnly: Effect.fn("DesktopHost.wsl.setOnly")(function* (enabled: boolean) {
+        return yield* call("change WSL only", (b) => b.setWslOnly(enabled));
+      }),
+    },
     pickFolder: Effect.fn("DesktopHost.pickFolder")(function* (options?: PickFolderOptions) {
       return yield* call("choose a folder", (b) => b.pickFolder(options));
     }),

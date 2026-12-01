@@ -126,6 +126,8 @@ export const Item = <M>(
     readonly value: string;
     readonly label: string;
     readonly icon?: View.Content<M> | null | undefined;
+    /** After the text, outside what the trigger shows, such as a size beside its name. */
+    readonly trailing?: View.Content<M> | null | undefined;
   },
 ) =>
   select
@@ -149,4 +151,5 @@ export const Item = <M>(
             ),
         )
         .children(options.icon ?? null, options.label),
+      options.trailing ?? null,
     );

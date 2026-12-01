@@ -1,6 +1,7 @@
 import {
   ChatAttachmentId,
   EnvironmentId,
+  PreviewAnnotationContextRecord,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -109,6 +110,10 @@ export const ComposerModel = Schema.Struct({
   threadQuery: Schema.NullOr(Schema.String),
   threadResults: Schema.Array(ThreadMention),
   threadMentions: Schema.Array(ThreadMention),
+  /** Preview annotations the draft cites, sent as context records with the prompt. */
+  annotations: Schema.Array(PreviewAnnotationContextRecord),
+  /** A preview annotation asked to send once its files finish uploading. */
+  sendAfterUpload: Schema.Boolean,
   panel: ComposerPanel,
   modelQuery: Schema.String,
   /** The model picker's tab: "favorites" or a provider instance. */
@@ -174,6 +179,19 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   DismissedPanels: {},
   PressedModelSearchEscape: {},
   ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  /** A drop split into files to attach and the folders it mentions, as apps/web's composer. */
+  ResolvedDrop: {
+    files: Schema.Array(Schema.instanceOf(File)),
+    mentions: Schema.Array(Schema.String),
+    errors: Schema.Array(Schema.String),
+  },
+  /** apps/web's preview hand-off: a capture's files, and an annotation to cite and maybe send. */
+  ReceivedPreviewDelivery: {
+    files: Schema.Array(Schema.instanceOf(File)),
+    annotation: Schema.NullOr(PreviewAnnotationContextRecord),
+    send: Schema.Boolean,
+  },
   PastedLongText: { text: Schema.String },
   SucceededUploadFile: { attachment: UploadedAttachment, previewUrl: Schema.NullOr(Schema.String) },
   FailedUploadFile: { message: Schema.String },

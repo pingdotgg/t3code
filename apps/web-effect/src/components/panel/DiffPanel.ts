@@ -65,6 +65,9 @@ import type { MFunctionType } from "gt-i18n/types";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
+import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
 import * as DiffQueries from "./diffQueries.ts";
 import { PatchFile } from "./patch.ts";
@@ -608,6 +611,28 @@ const turnEntries = (
 };
 
 const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
+
+// apps/web's file context menu on a diff file's header.
+const headerMenuItemsFor = (
+  model: { readonly editors: ReadonlyArray<EditorId>; readonly revealKind: string | null },
+  m: MFunctionType,
+) => {
+  const revealLabel =
+    model.revealKind === "finder"
+      ? m(msg("Reveal in Finder"))
+      : model.revealKind === "file-explorer"
+        ? m(msg("Reveal in File Explorer"))
+        : m(msg("Reveal in Files"));
+  return [
+    ...(model.editors.includes("file-manager")
+      ? [{ value: "open", label: m(msg("Open", { $context: "verb, opens a file" })) }]
+      : []),
+    ...(model.revealKind !== null ? [{ value: "reveal-in-folder", label: revealLabel }] : []),
+    ...(model.editors.some((id) => id !== "file-manager")
+      ? [{ value: "open-with", label: m(msg("Open with")) }]
+      : []),
+  ];
+};
 
 const revealKindForOs = (os: string): FileManagerRevealKind =>
   os === "darwin" ? "finder" : os === "windows" ? "file-explorer" : "files";
@@ -1353,7 +1378,20 @@ export const DiffPanelNoDeps = Html.component({
         commentDraft: (draft) => (draft === null ? null : { ...draft, text }),
       }),
     PressedCancelComment: ($) => $.evolve({ commentDraft: null }),
-    OpenedHeaderMenu: ($, menu) => $.evolve({ headerMenu: menu, openWithOpen: false }),
+    OpenedHeaderMenu: ($, menu) =>
+      $.evolve({ headerMenu: menu, openWithOpen: false }).run(
+        ...nativeMenu(
+          nativeFileMenuItems(
+            headerMenuItemsFor($.model, messagesFor($.reads.i18n.locale)),
+            $.model.editors,
+          ),
+          menu,
+          (value) =>
+            value === null
+              ? DiffPanelMessage.DismissedHeaderMenu()
+              : DiffPanelMessage.PickedHeaderMenuItem({ value }),
+        ),
+      ),
     DismissedHeaderMenu: ($) => $.evolve({ headerMenu: null, openWithOpen: false }),
     OpenedOpenWithMenu: ($) => $.evolve({ openWithOpen: true }),
     DismissedOpenWithMenu: ($) => $.evolve({ openWithOpen: false }),
@@ -2609,20 +2647,7 @@ export const DiffPanelNoDeps = Html.component({
 
     const headerMenu = model.headerMenu;
     const openWithEditors = model.editors.filter((id) => id !== "file-manager");
-    const revealLabel =
-      model.revealKind === "finder"
-        ? m(msg("Reveal in Finder"))
-        : model.revealKind === "file-explorer"
-          ? m(msg("Reveal in File Explorer"))
-          : m(msg("Reveal in Files"));
-    // apps/web's file context menu on a diff file's header.
-    const headerMenuItems = [
-      ...(model.editors.includes("file-manager")
-        ? [{ value: "open", label: m(msg("Open", { $context: "verb, opens a file" })) }]
-        : []),
-      ...(model.revealKind !== null ? [{ value: "reveal-in-folder", label: revealLabel }] : []),
-      ...(openWithEditors.length > 0 ? [{ value: "open-with", label: m(msg("Open with")) }] : []),
-    ];
+    const headerMenuItems = headerMenuItemsFor(model, m);
     const openWithMenu = (parent: Menu.MenuParts) =>
       Menu.Root(h, {
         key: "open-with",
@@ -2654,7 +2679,7 @@ export const DiffPanelNoDeps = Html.component({
           ),
       });
     const headerContextMenu =
-      headerMenu === null || headerMenuItems.length === 0
+      headerMenu === null || headerMenuItems.length === 0 || isElectron
         ? null
         : Menu.Root(h, {
             key: `header-menu:${headerMenu.path}`,
@@ -2704,7 +2729,7 @@ function activeFiles(
 }
 
 export const DiffPanel = DiffPanelNoDeps.pipe(
-  Component.provide(OpenFileInEditor.layer),
+  Component.provide([OpenFileInEditor.layer, ShowNativeMenu.layer]),
   Component.provide(
     Layer.mergeAll(LoadDiff.layer, LoadFilePatch.layer, LoadCommits.layer, LoadRefs.layer).pipe(
       Layer.provide(DiffQueries.layer),

@@ -206,6 +206,8 @@ export const SidebarModel = Schema.Struct({
   snoozeMenuThread: Schema.NullOr(ScopedThreadRef),
   /** Threads with files on their way into the composer draft. */
   attaching: Schema.Array(ScopedThreadRef),
+  /** A file drag is over the thread list, which adds dropped folders as projects. */
+  folderDropActive: Schema.optional(Schema.Boolean),
   guestShare: Schema.NullOr(
     Schema.Struct({
       thread: ScopedThreadRef,
@@ -329,6 +331,13 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClosedSnoozeMenu: {},
   PickedSnoozePreset: { thread: ScopedThreadRef, presetId: Schema.String },
   DroppedFilesOnThread: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
+  EnteredFolderDropZone: {},
+  LeftFolderDropZone: {},
+  DroppedOnThreadList: { files: Schema.Array(Schema.instanceOf(File)) },
+  CompletedOpenDroppedFolders: {
+    opened: Schema.Array(ScopedProjectRef),
+    notice: Schema.NullOr(Schema.String),
+  },
   SucceededAttachFiles: { thread: ScopedThreadRef },
   FailedAttachFiles: { thread: ScopedThreadRef, message: Schema.String },
   SucceededCreateGuestShare: {

@@ -1,9 +1,15 @@
 import {
+  DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   type DesktopPreviewAnnotationTheme,
   type DesktopPreviewBridge,
   type DesktopPreviewColorScheme,
+  type DesktopPreviewRecordingArtifact,
+  type DesktopPreviewScreenshotArtifact,
   type EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
+  PreviewCaptureFailure,
+  type PreviewAnnotationSubmissionResult,
+  type PreviewCaptureFailureEncoded,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
   ThreadId,
@@ -11,6 +17,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -21,15 +28,116 @@ import { desktopBridge } from "../../../lib/desktop.ts";
 import * as PreviewApi from "../../../services/PreviewApi.ts";
 import * as T3Rpc from "../../../services/T3Rpc.ts";
 import type { BrowserAction } from "../../preview/serverBrowser.ts";
+import { createRecordingCompositor } from "./recordingCompositor.ts";
 
 export class DesktopPreviewError extends Schema.TaggedError<DesktopPreviewError>()(
   "DesktopPreviewError",
   { operation: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Desktop preview '${this.operation}' failed.`;
+    // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
+    const raw = this.cause instanceof Error ? this.cause.message : "";
+    const text = raw.replace(/^Error invoking remote method '[^']*':\s*(\w+Error:\s*)?/u, "");
+    return text || `Desktop preview '${this.operation}' failed.`;
   }
 }
+
+/** The page decorations apps/web's recordings draw, from the Browser settings. */
+export interface RecordingOptions {
+  readonly frameRate: number;
+  readonly showKeyPresses: boolean;
+  readonly showMousePresses: boolean;
+}
+
+const decodeCaptureFailure = Schema.decodeUnknownOption(PreviewCaptureFailure);
+
+// The bridge returns capture failures as values: contextBridge strips a rejected Error's fields.
+const unwrapCapture = <A>(result: A | PreviewCaptureFailureEncoded): A => {
+  const failure = decodeCaptureFailure(result);
+  if (Option.isSome(failure)) throw failure.value;
+  return result as A;
+};
+
+const RECORDING_STARTUP_TIMEOUT_MS = 5_000;
+const RECORDING_MIME_TYPES = [
+  "video/mp4;codecs=avc1",
+  "video/mp4;codecs=avc1.640028",
+  "video/mp4;codecs=avc1.42e01e",
+  "video/webm;codecs=vp9",
+  "video/webm;codecs=vp8",
+  "video/webm",
+] as const;
+
+interface Recording {
+  readonly runtimeTabId: string;
+  readonly chunks: Array<Blob>;
+  started: Promise<void>;
+  stream: MediaStream | null;
+  recorder: MediaRecorder | null;
+  compositor: { readonly stream: MediaStream; readonly dispose: () => void } | null;
+  /** Set by a stop, so a start still waiting on its capture gives up. */
+  cancelled: boolean;
+  stopping: Promise<DesktopPreviewRecordingArtifact | null> | null;
+}
+
+/** Thrown inside a start that a stop cut short. */
+const RECORDING_START_CANCELLED = Symbol("RecordingStartCancelled");
+
+const stopStream = (stream: MediaStream | null) => {
+  for (const track of stream?.getTracks() ?? []) track.stop();
+};
+
+const stopRecorder = async (recorder: MediaRecorder | null) => {
+  if (!recorder || recorder.state === "inactive") return;
+  const stopped = new Promise<void>((resolve) =>
+    recorder.addEventListener("stop", () => resolve(), { once: true }),
+  );
+  recorder.stop();
+  await stopped;
+};
+
+const createRecorder = (stream: MediaStream) => {
+  const mimeType = RECORDING_MIME_TYPES.find((candidate) =>
+    MediaRecorder.isTypeSupported(candidate),
+  );
+  const settings = stream.getVideoTracks()[0]?.getSettings();
+  const videoBitsPerSecond = Math.round(
+    Math.min(
+      50_000_000,
+      Math.max(
+        2_500_000,
+        (settings?.width ?? 1920) * (settings?.height ?? 1080) * (settings?.frameRate ?? 30) * 0.05,
+      ),
+    ),
+  );
+  return new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond });
+};
+
+const afterPaint = () =>
+  new Promise<void>((resolve) => {
+    const timeout = window.setTimeout(resolve, 250);
+    window.requestAnimationFrame(() =>
+      window.requestAnimationFrame(() => {
+        window.clearTimeout(timeout);
+        resolve();
+      }),
+    );
+  });
+
+const withTimeout = <A>(promise: Promise<A>, ms: number, message: string) =>
+  new Promise<A>((resolve, reject) => {
+    const timeout = window.setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timeout);
+        resolve(value);
+      },
+      (cause: unknown) => {
+        window.clearTimeout(timeout);
+        reject(cause);
+      },
+    );
+  });
 
 interface ElectronWebview extends HTMLElement {
   getWebContentsId: () => number;
@@ -83,6 +191,38 @@ export class DesktopPreviewHost extends Context.Service<
       threadId: string,
       tabId: string,
     ) => Effect.Effect<void, DesktopPreviewError>;
+    /**
+     * apps/web's annotation mode: the page draws the picker, and the result is the annotation
+     * with the user's attach or send choice, or null when cancelled. Interrupting cancels it.
+     */
+    readonly pickElement: (
+      threadId: string,
+      tabId: string,
+      sendEnabled: boolean,
+    ) => Effect.Effect<PreviewAnnotationSubmissionResult | null, DesktopPreviewError>;
+    readonly captureScreenshot: (
+      threadId: string,
+      tabId: string,
+    ) => Effect.Effect<DesktopPreviewScreenshotArtifact, DesktopPreviewError>;
+    readonly revealArtifact: (path: string) => Effect.Effect<void, DesktopPreviewError>;
+    /** Reads a capture this app saved; fails for files over `maxBytes`. */
+    readonly readArtifact: (
+      artifactId: string,
+      maxBytes: number,
+    ) => Effect.Effect<Uint8Array, DesktopPreviewError>;
+    /** Records the tab's page until stopped; a stop during startup ends it quietly. */
+    readonly startRecording: (
+      threadId: string,
+      tabId: string,
+      options: RecordingOptions,
+    ) => Effect.Effect<void, DesktopPreviewError>;
+    /** Saves the recording; null when nothing was recording or it never started. */
+    readonly stopRecording: (
+      threadId: string,
+      tabId: string,
+    ) => Effect.Effect<DesktopPreviewRecordingArtifact | null, DesktopPreviewError>;
+    /** Whether the tab is recording, now and on every change. */
+    readonly recording: (threadId: string, tabId: string) => Stream.Stream<boolean>;
   }
 >()("@t3tools/web-effect/components/desktop/preview/DesktopPreviewHost") {}
 
@@ -169,6 +309,27 @@ const disabled = DesktopPreviewHost.of({
   present: Effect.fn("DesktopPreviewHost.present")(function* () {}),
   run: Effect.fn("DesktopPreviewHost.run")(function* () {}),
   openDevTools: Effect.fn("DesktopPreviewHost.openDevTools")(function* () {}),
+  pickElement: Effect.fn("DesktopPreviewHost.pickElement")(function* () {
+    return yield* Effect.succeed(null);
+  }),
+  captureScreenshot: Effect.fn("DesktopPreviewHost.captureScreenshot")(function* () {
+    return yield* new DesktopPreviewError({
+      operation: "captureScreenshot",
+      cause: new Error("Only available in the desktop app."),
+    });
+  }),
+  revealArtifact: Effect.fn("DesktopPreviewHost.revealArtifact")(function* () {}),
+  readArtifact: Effect.fn("DesktopPreviewHost.readArtifact")(function* () {
+    return yield* new DesktopPreviewError({
+      operation: "readArtifact",
+      cause: new Error("Only available in the desktop app."),
+    });
+  }),
+  startRecording: Effect.fn("DesktopPreviewHost.startRecording")(function* () {}),
+  stopRecording: Effect.fn("DesktopPreviewHost.stopRecording")(function* () {
+    return yield* Effect.succeed(null);
+  }),
+  recording: () => Stream.make(false),
 });
 
 const make = Effect.gen(function* () {
@@ -310,13 +471,177 @@ const make = Effect.gen(function* () {
     layout(tab);
   };
 
+  const recordings = new Map<string, Recording>();
+  const recordingListeners = new Set<() => void>();
+  const publishRecordings = () => {
+    for (const listener of recordingListeners) listener();
+  };
+  const pendingCaptures = new Map<string, () => void>();
+  let grantTail = Promise.resolve();
+
+  // Main calls this with a fresh user gesture once the tab's screencast is armed.
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Object.defineProperty(globalThis, DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER, {
+        configurable: true,
+        value: (runtimeTabId: unknown) => {
+          const start = typeof runtimeTabId === "string" && pendingCaptures.get(runtimeTabId);
+          if (!start) return false;
+          pendingCaptures.delete(runtimeTabId);
+          start();
+          return true;
+        },
+      }),
+    ),
+    () =>
+      Effect.sync(() =>
+        Reflect.deleteProperty(globalThis, DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER),
+      ),
+  );
+
+  const releaseRecording = (key: string, recording: Recording) => {
+    recording.compositor?.dispose();
+    recording.compositor = null;
+    stopStream(recording.stream);
+    recording.stream = null;
+    const tab = tabs.get(key);
+    if (tab) {
+      void enqueue(tab, () => bridge.setCaptureDrawn(recording.runtimeTabId, false)).catch(
+        () => undefined,
+      );
+    }
+    if (recordings.get(key) !== recording) return;
+    recordings.delete(key);
+    publishRecordings();
+  };
+
+  const beginRecording = async (key: string, tab: HostedTab, options: RecordingOptions) => {
+    const id = tab.runtimeTabId;
+    const recording: Recording = {
+      runtimeTabId: id,
+      chunks: [],
+      started: Promise.resolve(),
+      stream: null,
+      recorder: null,
+      compositor: null,
+      cancelled: false,
+      stopping: null,
+    };
+    recordings.set(key, recording);
+    publishRecordings();
+    const throwIfCancelled = () => {
+      if (recording.cancelled) throw RECORDING_START_CANCELLED;
+    };
+    const start = async () => {
+      // A scaled or hidden guest keeps its raster at full detail only on request.
+      await afterPaint();
+      await enqueue(tab, () => bridge.setCaptureDrawn(id, true));
+      // Electron grants one display-media request at a time.
+      const granted = grantTail.then(async () => {
+        throwIfCancelled();
+        const capture = new Promise<MediaStream>((resolve, reject) => {
+          pendingCaptures.set(id, () => {
+            try {
+              resolve(
+                navigator.mediaDevices.getDisplayMedia({
+                  audio: false,
+                  video: { frameRate: { ideal: options.frameRate, max: options.frameRate } },
+                }),
+              );
+            } catch (cause) {
+              reject(cause);
+            }
+          });
+        });
+        try {
+          unwrapCapture(await bridge.recording.startScreencast(id));
+          return await withTimeout(
+            capture,
+            RECORDING_STARTUP_TIMEOUT_MS,
+            "The preview video source did not start in time.",
+          );
+        } catch (cause) {
+          void capture.then(stopStream, () => undefined);
+          throw cause;
+        } finally {
+          pendingCaptures.delete(id);
+        }
+      });
+      grantTail = granted.then(
+        () => undefined,
+        () => undefined,
+      );
+      recording.stream = await granted;
+      throwIfCancelled();
+      const compositor = await createRecordingCompositor(
+        recording.stream,
+        options,
+        (listener) =>
+          bridge.recording.onInput((event) => {
+            if (event.tabId === id) listener(event.input);
+          }),
+        readAnnotationTheme().primary,
+      );
+      recording.compositor = compositor;
+      const recorder = createRecorder(compositor.stream);
+      recording.recorder = recorder;
+      recorder.addEventListener("dataavailable", (event) => {
+        if (event.data.size > 0) recording.chunks.push(event.data);
+      });
+      recorder.start(1_000);
+    };
+    recording.started = start().catch(async (cause: unknown) => {
+      await bridge.recording.stopScreencast(id).catch(() => undefined);
+      releaseRecording(key, recording);
+      throw cause;
+    });
+    await recording.started;
+  };
+
+  const endRecording = (key: string) => {
+    const recording = recordings.get(key);
+    if (!recording) return Promise.resolve(null);
+    recording.cancelled = true;
+    recording.stopping ??= (async () => {
+      // A failed start cleaned up after itself.
+      if (
+        !(await recording.started.then(
+          () => true,
+          () => false,
+        ))
+      )
+        return null;
+      try {
+        await bridge.recording.stopScreencast(recording.runtimeTabId);
+        await stopRecorder(recording.recorder);
+        const mimeType =
+          recording.recorder?.mimeType ||
+          recording.chunks.find((chunk) => chunk.type.length > 0)?.type;
+        if (!mimeType) throw new Error("MediaRecorder did not report an output format.");
+        const blob = new Blob(recording.chunks, { type: mimeType });
+        return await bridge.recording.save(
+          recording.runtimeTabId,
+          mimeType,
+          new Uint8Array(await blob.arrayBuffer()),
+        );
+      } finally {
+        await stopRecorder(recording.recorder).catch(() => undefined);
+        releaseRecording(key, recording);
+      }
+    })();
+    return recording.stopping;
+  };
+
   const drop = (key: string) => {
     const tab = tabs.get(key);
     if (!tab) return;
     tabs.delete(key);
     for (const dispose of tab.dispose) dispose();
     tab.wrapper.remove();
-    void enqueue(tab, () => bridge.closeTab(tab.runtimeTabId)).catch(() => undefined);
+    const recorded = endRecording(key).catch(() => null);
+    void enqueue(tab, () => recorded.then(() => bridge.closeTab(tab.runtimeTabId))).catch(
+      () => undefined,
+    );
   };
 
   const host = (snapshot: PreviewSessionSnapshot, primaryId: EnvironmentId) => {
@@ -437,6 +762,25 @@ const make = Effect.gen(function* () {
       });
     });
 
+  const attempt = <A>(operation: string, run: () => Promise<A>) =>
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) => new DesktopPreviewError({ operation, cause }),
+    });
+
+  const hostedTab = (operation: string, threadId: string, tabId: string) =>
+    Effect.suspend(() => {
+      const tab = tabs.get(keyOf(threadId, tabId));
+      return tab
+        ? Effect.succeed(tab)
+        : Effect.fail(
+            new DesktopPreviewError({
+              operation,
+              cause: new Error("This browser tab isn't open in this window."),
+            }),
+          );
+    });
+
   const run = (threadId: string, tabId: string, action: BrowserAction) => {
     switch (action._tag) {
       case "Navigate":
@@ -518,6 +862,71 @@ const make = Effect.gen(function* () {
     openDevTools: Effect.fn("DesktopPreviewHost.openDevTools")(function* (threadId, tabId) {
       yield* call("openDevTools", threadId, tabId, (id) => bridge.openDevTools(id));
     }),
+    pickElement: Effect.fn("DesktopPreviewHost.pickElement")(
+      function* (threadId, tabId, sendEnabled) {
+        const tab = yield* hostedTab("pickElement", threadId, tabId);
+        // Main moves focus into the guest, so the app's own focus comes back once the pick ends.
+        const previous =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        return yield* attempt("pickElement", async () => {
+          await bridge.setAnnotationSendEnabled(tab.runtimeTabId, sendEnabled);
+          // Main cannot move the embedder's DOM focus into a guest; focusing the element can.
+          tab.webview.focus();
+          return bridge.pickElement(tab.runtimeTabId);
+        }).pipe(
+          Effect.onInterrupt(() =>
+            Effect.promise(() => bridge.cancelPickElement(tab.runtimeTabId).catch(() => undefined)),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (previous?.isConnected) previous.focus({ preventScroll: true });
+            }),
+          ),
+        );
+      },
+    ),
+    captureScreenshot: Effect.fn("DesktopPreviewHost.captureScreenshot")(
+      function* (threadId, tabId) {
+        const tab = yield* hostedTab("captureScreenshot", threadId, tabId);
+        return yield* attempt("captureScreenshot", async () =>
+          unwrapCapture(await bridge.captureScreenshot(tab.runtimeTabId)),
+        );
+      },
+    ),
+    revealArtifact: Effect.fn("DesktopPreviewHost.revealArtifact")(function* (path) {
+      yield* attempt("revealArtifact", () => bridge.revealArtifact(path));
+    }),
+    readArtifact: Effect.fn("DesktopPreviewHost.readArtifact")(function* (artifactId, maxBytes) {
+      return yield* attempt("readArtifact", () => bridge.readArtifact(artifactId, maxBytes));
+    }),
+    startRecording: Effect.fn("DesktopPreviewHost.startRecording")(
+      function* (threadId, tabId, options) {
+        const key = keyOf(threadId, tabId);
+        const tab = yield* hostedTab("startRecording", threadId, tabId);
+        if (recordings.has(key)) return;
+        yield* attempt("startRecording", () =>
+          beginRecording(key, tab, options).catch((cause: unknown) => {
+            if (cause !== RECORDING_START_CANCELLED) throw cause;
+          }),
+        );
+      },
+    ),
+    stopRecording: Effect.fn("DesktopPreviewHost.stopRecording")(function* (threadId, tabId) {
+      return yield* attempt("stopRecording", () => endRecording(keyOf(threadId, tabId)));
+    }),
+    recording: (threadId, tabId) =>
+      Stream.callback<boolean>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const key = keyOf(threadId, tabId);
+            const listener = () => Queue.offerUnsafe(queue, recordings.has(key));
+            recordingListeners.add(listener);
+            listener();
+            return listener;
+          }),
+          (listener) => Effect.sync(() => recordingListeners.delete(listener)),
+        ),
+      ).pipe(Stream.changes),
   });
 });
 

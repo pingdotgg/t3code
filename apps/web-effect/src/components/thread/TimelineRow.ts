@@ -158,6 +158,7 @@ export const timelineRowEventFields = {
   },
   RequestedRevealFile: { path: Schema.String },
   RequestedRunInTerminal: { command: Schema.String },
+  RequestedFileDrag: { path: Schema.String },
 } as const;
 
 export const TimelineRowEvents = UiSchema.TaggedEnum(timelineRowEventFields);
@@ -1544,6 +1545,8 @@ export const TimelineRow = Html.component({
             return $.emit(TimelineRowEvents.RequestedRevealFile(event));
           case "RequestedRunInTerminal":
             return $.emit(TimelineRowEvents.RequestedRunInTerminal(event));
+          case "RequestedFileDrag":
+            return $.emit(TimelineRowEvents.RequestedFileDrag(event));
         }
       },
       LoadedEntryDetail: ($, { entryId, output, state, error }) =>

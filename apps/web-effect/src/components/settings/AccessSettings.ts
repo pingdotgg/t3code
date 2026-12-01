@@ -51,6 +51,7 @@ import {
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { T3ConnectAccessRows } from "./T3ConnectAccessRows.ts";
 import { DesktopNetworkAccessRows } from "./DesktopNetworkAccessRows.ts";
+import { DesktopWslRows } from "./DesktopWslRows.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import {
   Button,
@@ -377,6 +378,7 @@ const EnvironmentSection = (
                     )
                 : undefined,
           }),
+      isElectron && environment.primary ? DesktopWslRows(h, {}) : null,
       hasCloudPublicConfig()
         ? T3ConnectAccessRows(h, {
             props: {

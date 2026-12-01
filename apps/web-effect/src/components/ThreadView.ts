@@ -78,6 +78,10 @@ import {
   type ThreadMenuOp,
 } from "./thread/threadMenu.ts";
 import type { SidebarMenuItem } from "./sidebar/sidebarMenus.ts";
+import { nativeItem } from "./sidebar/sidebarNativeMenu.ts";
+import { isElectron } from "../lib/desktop.ts";
+import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
+import { StartNativeFileDrag } from "./desktop/drag/nativeFileDrag.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
 import {
   ScrollRequest,
@@ -744,6 +748,8 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
       return ThreadViewMessage.RequestedOpenPath({ path: event.path, line: null, reveal: true });
     case "RequestedRunInTerminal":
       return ThreadViewMessage.PressedRunScript({ command: event.command });
+    case "RequestedFileDrag":
+      return ThreadViewMessage.StartedFileDrag({ path: event.path });
   }
 }
 
@@ -867,6 +873,22 @@ const ThreadViewBase = Html.component({
             projectRoot: $.props.cwd,
           }),
         ),
+      StartedFileDrag: ($, { path }) =>
+        $.run(
+          StartNativeFileDrag.make({
+            environmentId: $.props.environmentId,
+            path,
+            locale: $.reads.i18n?.locale ?? "en",
+          }).pipe(
+            Command.map((message) =>
+              message === null ? Component.noop : ThreadViewMessage.FailedFileDrag({ message }),
+            ),
+          ),
+        ),
+      FailedFileDrag: ($, { message }) =>
+        $.evolve({
+          actionError: `${messagesFor($.reads.i18n?.locale)(msg("Unable to drag file"))}: ${message}`,
+        }),
       PressedRunScript: ($, { command }) =>
         $.evolve({ actionError: null })
           .emit(ThreadViewEvents.RequestedOpenTerminal())
@@ -874,6 +896,21 @@ const ThreadViewBase = Html.component({
       ToggledDetailsCard: ($) => $.evolve({ detailsCardOpen: (v) => !v }),
       RequestedTitleMenu: ($, { open }) =>
         $.evolve({ titleMenuOpen: open, titleSubmenu: open ? $.model.titleSubmenu : null }),
+      PressedTitleMenuAt: ($, { x, y }) => {
+        const title = $.model.snapshot?.detail.title ?? "";
+        const items = threadMenuEntries(
+          $.props.fallbackThread ?? placeholderThread(title),
+          new Date($.model.nowMs ?? Date.now()),
+          messagesFor($.reads.i18n?.locale),
+        );
+        return $.run(
+          ...nativeMenu(items.map(nativeItem), { x, y }, (value) =>
+            value === null
+              ? ThreadViewMessage.RequestedTitleMenu({ open: false })
+              : ThreadViewMessage.PickedThreadAction({ value }),
+          ),
+        );
+      },
       OpenedTitleSubmenu: ($, { menuItemId }) => $.evolve({ titleSubmenu: menuItemId }),
       PickedThreadAction: ($, { value }) => {
         const closed = $.evolve({ titleMenuOpen: false, titleSubmenu: null });
@@ -1881,7 +1918,7 @@ const ThreadViewBase = Html.component({
     Component.provide(SendMessage.layer),
     Component.provide(StopThread.layer),
     Component.provide(RunProjectScript.layer),
-    Component.provide(OpenPath.layer),
+    Component.provide([OpenPath.layer, StartNativeFileDrag.layer]),
     Component.provide(RenameThread.layer),
     Component.provide(SetThreadModel.layer),
     Component.provide(SetThreadInteractionMode.layer),
@@ -1897,7 +1934,7 @@ const ThreadViewBase = Html.component({
     Component.provide(SearchThreadTotal.layer),
     Component.provide(LoadFoldWork.layer),
     Component.provide(RunThreadAction.layer),
-    Component.provide(RunThreadMenuOp.layer),
+    Component.provide([RunThreadMenuOp.layer, ShowNativeMenu.layer]),
   );
 
 /** Every Command, query and child below runs against the thread's environment. */
@@ -2506,51 +2543,77 @@ function renderHeader(
                         { preventDefault: true },
                       )
                       .on("blur", () => ThreadViewMessage.SubmittedRename())
-                  : Menu.Root(h, {
-                      key: THREAD_ACTIONS_MENU,
-                      props: {
-                        open: model.titleMenuOpen,
-                        items: kitItems(options.menuItems),
-                      },
-                      onEmit: Menu.events(h, {
-                        onOpen: () => ThreadViewMessage.RequestedTitleMenu({ open: true }),
-                        onClose: () => ThreadViewMessage.RequestedTitleMenu({ open: false }),
-                        onPick: (value) =>
-                          options.menuItems.some((item) => item.id === value && item.children)
-                            ? undefined
-                            : ThreadViewMessage.PickedThreadAction({ value }),
-                      }),
-                      view: (menu) =>
-                        h.div.class("contents").children(
-                          menu
-                            .trigger({ element: h.button })
-                            .attr(
-                              "aria-label",
-                              m(msg("Thread actions for {title}", { title: options.title })),
-                            )
-                            .attr("title", options.title)
-                            .class(
-                              "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                            )
-                            .on("dblclick", () => ThreadViewMessage.PressedStartRename())
-                            .children(
-                              h.h2.class("min-w-0 truncate").children(options.title),
-                              LucideIcon(h, ChevronDown, { size: 14 }).attr(
-                                "class",
-                                "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
+                  : isElectron
+                    ? // apps/web's desktop thread menu is the OS one, from a press or a right-click.
+                      h.button
+                        .attr("type", "button")
+                        .attr(
+                          "aria-label",
+                          m(msg("Thread actions for {title}", { title: options.title })),
+                        )
+                        .attr("title", options.title)
+                        .class(
+                          "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        )
+                        .on("click", ({ x, y }) => ThreadViewMessage.PressedTitleMenuAt({ x, y }))
+                        .on(
+                          "contextmenu",
+                          ({ x, y }) => ThreadViewMessage.PressedTitleMenuAt({ x, y }),
+                          { preventDefault: true },
+                        )
+                        .on("dblclick", () => ThreadViewMessage.PressedStartRename())
+                        .children(
+                          h.h2.class("min-w-0 truncate").children(options.title),
+                          LucideIcon(h, ChevronDown, { size: 14 }).attr(
+                            "class",
+                            "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
+                          ),
+                        )
+                    : Menu.Root(h, {
+                        key: THREAD_ACTIONS_MENU,
+                        props: {
+                          open: model.titleMenuOpen,
+                          items: kitItems(options.menuItems),
+                        },
+                        onEmit: Menu.events(h, {
+                          onOpen: () => ThreadViewMessage.RequestedTitleMenu({ open: true }),
+                          onClose: () => ThreadViewMessage.RequestedTitleMenu({ open: false }),
+                          onPick: (value) =>
+                            options.menuItems.some((item) => item.id === value && item.children)
+                              ? undefined
+                              : ThreadViewMessage.PickedThreadAction({ value }),
+                        }),
+                        view: (menu) =>
+                          h.div.class("contents").children(
+                            menu
+                              .trigger({ element: h.button })
+                              .attr(
+                                "aria-label",
+                                m(msg("Thread actions for {title}", { title: options.title })),
+                              )
+                              .attr("title", options.title)
+                              .class(
+                                "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                              )
+                              .on("dblclick", () => ThreadViewMessage.PressedStartRename())
+                              .children(
+                                h.h2.class("min-w-0 truncate").children(options.title),
+                                LucideIcon(h, ChevronDown, { size: 14 }).attr(
+                                  "class",
+                                  "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
+                                ),
                               ),
-                            ),
-                          Menu.Popup(h, menu)
-                            .attr(
-                              "aria-label",
-                              m(msg("Thread actions for {title}", { title: options.title })),
-                            )
-                            .class("w-56")
-                            .children(
-                              threadMenuRows(h, menu, options.menuItems, model.titleSubmenu),
-                            ),
-                        ),
-                    }),
+                            Menu.Popup(h, menu)
+                              .attr(
+                                "aria-label",
+                                m(msg("Thread actions for {title}", { title: options.title })),
+                              )
+                              .class("w-56")
+                              .children(
+                                threadMenuRows(h, menu, options.menuItems, model.titleSubmenu),
+                              ),
+                          ),
+                      }),
               ),
           ),
         ),

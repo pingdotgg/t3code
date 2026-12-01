@@ -52,6 +52,8 @@ import { Icons } from "./Icons.ts";
 import { SidebarUpdatePill } from "./desktop/updates/SidebarUpdatePill.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { nativeSidebarMenu, ShowNativeSidebarMenu } from "./sidebar/sidebarNativeMenu.ts";
+import { FolderDropOverlay } from "./desktop/drag/FolderDropOverlay.ts";
+import { OpenDroppedFolders } from "./desktop/drag/folderDrop.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebar/sidebarOperations.ts";
 import {
   SidebarIconButton,
@@ -909,6 +911,38 @@ export const SidebarNoDeps = SidebarDef.make({
     ClosedSnoozeMenu: ($) => $.evolve({ snoozeMenuThread: null }),
     PickedSnoozePreset: ($, { thread, presetId }) =>
       $.combine(apply(pickedSnoozePreset(ctxOf($.props, $.model, $.reads.i18n), thread, presetId))),
+    EnteredFolderDropZone: ($) => $.evolve({ folderDropActive: true }),
+    LeftFolderDropZone: ($) => $.evolve({ folderDropActive: false }),
+    DroppedOnThreadList: ($, { files }) =>
+      $.evolve({ folderDropActive: false }).run(
+        OpenDroppedFolders.make({
+          files,
+          projects: $.props.projects.map((project) => ({
+            projectId: project.id,
+            environmentId: project.environmentId,
+            workspaceRoot: project.workspaceRoot,
+            archived: project.archived === true,
+          })),
+          locale: $.reads.i18n.locale,
+        }).pipe(
+          Command.map(({ opened, notices }) =>
+            SidebarMessage.CompletedOpenDroppedFolders({
+              opened,
+              notice:
+                notices.length === 0
+                  ? null
+                  : notices.map((notice) => `${notice.title}. ${notice.description}`).join("\n"),
+            }),
+          ),
+        ),
+      ),
+    CompletedOpenDroppedFolders: ($, { opened, notice }) => {
+      const last = opened.at(-1);
+      const step = notice === null ? $.evolve({}) : $.evolve({ error: notice });
+      return last === undefined
+        ? step
+        : step.emit(SidebarEvents.RequestedCreateThread({ project: last }));
+    },
     DroppedFilesOnThread: ($, { thread, files }) =>
       files.length === 0
         ? $.model
@@ -1515,12 +1549,32 @@ export const SidebarNoDeps = SidebarDef.make({
           ),
         ),
 
-        h.ul
-          .attr("id", "sidebar-thread-list")
-          .attr("role", derived.searching ? "listbox" : "presentation")
-          .attr("aria-label", derived.searching ? m(msg("Thread search results")) : undefined)
-          .class("relative z-10 flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-2")
-          .children(listChildren),
+        // Folders dropped from the OS file manager open as projects; rows take file drops first.
+        h.div
+          .class("relative z-10 flex min-h-0 flex-1 flex-col")
+          .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+          .on("drop", ({ files }) =>
+            files.length === 0
+              ? undefined
+              : SidebarMessage.DroppedOnThreadList({ files: [...files] }),
+          )
+          .on("dragenter", SidebarMessage.EnteredFolderDropZone())
+          .on("dragleave", SidebarMessage.LeftFolderDropZone())
+          .children(
+            h.ul
+              .attr("id", "sidebar-thread-list")
+              .attr("role", derived.searching ? "listbox" : "presentation")
+              .attr("aria-label", derived.searching ? m(msg("Thread search results")) : undefined)
+              .class("relative flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-2")
+              .children(listChildren),
+            model.folderDropActive === true &&
+              FolderDropOverlay(
+                h,
+                isElectron
+                  ? m(msg("Drop folders to add projects"))
+                  : m(msg("Dropping folders needs the desktop app")),
+              ),
+          ),
 
         model.error !== null && ErrorNotice(h, m, model.error),
 
@@ -1659,4 +1713,5 @@ export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),
   Component.provide(AttachDroppedFiles.layer),
+  Component.provide(OpenDroppedFolders.layer),
 );

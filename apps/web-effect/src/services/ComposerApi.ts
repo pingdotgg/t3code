@@ -11,6 +11,7 @@ import {
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
   type OrchestrationV2ShellSnapshot,
+  type PreviewAnnotationContextRecord,
   TrimmedNonEmptyString,
   type ServerConfig,
   type ServerProvider,
@@ -557,14 +558,15 @@ const catalogFromConfig = (config: ServerConfig): ComposerCatalog => ({
   keybindings: config.keybindings,
 });
 
-/** Context records for the thread mentions and attachments the text still links to. */
+/** Context records for the thread mentions, attachments and annotations the text still links to. */
 export function messageContext(
   text: string,
   environmentId: EnvironmentId,
   mentions: ReadonlyArray<ThreadMention>,
   attachments: ReadonlyArray<UploadedAttachment> = [],
+  annotations: ReadonlyArray<PreviewAnnotationContextRecord> = [],
 ) {
-  if (mentions.length === 0 && attachments.length === 0) return {};
+  if (mentions.length === 0 && attachments.length === 0 && annotations.length === 0) return {};
   const linked = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
   const records = [
     ...mentions
@@ -573,6 +575,7 @@ export function messageContext(
       )
       .filter((record) => linked.has(record.contextId)),
     ...attachmentContextRecords(text, attachments),
+    ...annotations.filter((record) => linked.has(record.contextId)),
   ];
   return records.length > 0 ? { context: { version: 1 as const, records } } : {};
 }
@@ -732,7 +735,13 @@ const make = Effect.gen(function* () {
     const messageId = yield* nextMessageId;
     const environmentId = yield* rpc.environmentId;
     yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-      ...messageContext(input.text, environmentId, input.threadMentions, input.attachments),
+      ...messageContext(
+        input.text,
+        environmentId,
+        input.threadMentions,
+        input.attachments,
+        input.annotations,
+      ),
       type: "message.dispatch",
       commandId,
       threadId: input.threadId,

@@ -242,7 +242,7 @@ export const ConnectOnboardingDialog = Html.component({
           : next;
       },
       CompletedPrepareOnboarding: ($, { accountId, prepared }) => {
-        if (prepared.optedOut || $.model.account !== accountId || $.model.open !== null) {
+        if (prepared.skip || $.model.account !== accountId || $.model.open !== null) {
           return $.model;
         }
         const link = prepared.linkState;

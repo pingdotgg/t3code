@@ -31,6 +31,7 @@ import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 import * as DesktopPreviewHost from "../components/desktop/preview/DesktopPreviewHost.ts";
 import * as PortForwards from "../components/desktop/preview/PortForwards.ts";
 import * as SnapShots from "../components/desktop/snapshot/SnapShots.ts";
+import * as UpdateTracks from "../components/desktop/updates/UpdateTracks.ts";
 
 /**
  * Every live service. The app-wide ones talk to the primary environment, the page's own
@@ -58,6 +59,7 @@ export const layer = Layer.mergeAll(
   DesktopPreviewHost.layer.pipe(Layer.provide(PreviewApi.layer)),
   PortForwards.layer,
   SnapShots.layer,
+  UpdateTracks.layer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layer),
   Layer.provideMerge(T3Rpc.layerForEnvironment(null)),
@@ -111,6 +113,7 @@ export const makeMemory = (
     DesktopPreviewHost.layerDisabled,
     PortForwards.layerUnavailable,
     SnapShots.layerUnavailable,
+    UpdateTracks.layerUnavailable,
     RelayClientInstall.layer,
     T3Rpc.layerUnavailable,
   ).pipe(

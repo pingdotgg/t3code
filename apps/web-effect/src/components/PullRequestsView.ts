@@ -38,6 +38,7 @@ import {
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
+import { ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import {
   Alert,
   Button,
@@ -59,6 +60,7 @@ import {
   PanelTabStrip,
   ListPanel,
   PanelToggle,
+  nativeRowMenu,
   RowContextMenu,
   SavedViewsMenu,
   SaveViewDialog,
@@ -613,7 +615,17 @@ export const PullRequestsView = Html.component({
         const { localRoute, commands } = navigate($, selectPatch(entryRef(next)));
         return $.evolve({ localRoute, scrollRequest: (count) => count + 1 }).run(...commands);
       },
-      OpenedRowMenu: ($, { key, x, y }) => $.evolve({ rowMenu: { key, x, y } }),
+      OpenedRowMenu: ($, { key, x, y }) => {
+        const m = messagesFor($.reads.i18n?.locale);
+        return $.evolve({ rowMenu: { key, x, y } }).run(
+          ...nativeRowMenu<PullRequestsMessage>(
+            ROW_MENU_ITEMS.map((item) => ({ ...item, label: m(item.label) })),
+            { x, y },
+            (value) => PullRequestsMessage.PickedRowMenuItem({ value }),
+            () => PullRequestsMessage.DismissedRowMenu(),
+          ),
+        );
+      },
       DismissedRowMenu: ($) => $.evolve({ rowMenu: null }),
       PickedRowMenuItem: ($, { value }) => {
         const m = messagesFor($.reads.i18n?.locale);
@@ -1513,6 +1525,7 @@ export const PullRequestsView = Html.component({
   })
   .pipe(
     Component.provide(GetPullRequestStats.layer),
+    Component.provide(ShowNativeMenu.layer),
     Component.provide(RefreshPullRequests.layer),
     Component.provide(CopyToClipboard.layer),
     Component.provide(PrefetchPullRequest.layer),

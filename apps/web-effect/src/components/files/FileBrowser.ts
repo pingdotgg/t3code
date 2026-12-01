@@ -31,12 +31,16 @@ import {
   VirtualList as VirtualListUi,
 } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { cachedThenFresh } from "../panel/diffQueries.ts";
 import * as FileQueries from "./fileQueries.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips } from "../panel/chrome.ts";
 import { FocusTreeRow } from "./treeFocus.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
+import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 
 /** What apps/web's composer accepts as a dropped file mention. */
 export const COMPOSER_MENTION_DRAG_TYPE = "application/x-t3code-composer-mention";
@@ -214,6 +218,30 @@ const storedExpanded = (cwd: string) =>
   storedJson(`t3code.effect.fileTree.expanded.${cwd}`, Schema.Array(Schema.String));
 
 const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
+
+// apps/web's file context menu, then the tree's own mention actions.
+const rowMenuItems = (
+  model: Pick<FileBrowserModel, "editors" | "revealKind">,
+  m: MFunctionType,
+) => {
+  const revealLabel =
+    model.revealKind === "finder"
+      ? m(msg("Reveal in Finder"))
+      : model.revealKind === "file-explorer"
+        ? m(msg("Reveal in File Explorer"))
+        : m(msg("Reveal in Files"));
+  return [
+    ...(model.editors.includes("file-manager")
+      ? [{ value: "open", label: m(msg("Open", { $context: "verb, opens a file" })) }]
+      : []),
+    ...(model.revealKind !== null ? [{ value: "reveal-in-folder", label: revealLabel }] : []),
+    ...(model.editors.some((id) => id !== "file-manager")
+      ? [{ value: "open-with", label: m(msg("Open with")) }]
+      : []),
+    { value: "copy-mention", label: m(msg("Copy mention")) },
+    { value: "add-to-chat", label: m(msg("Add to chat")) },
+  ];
+};
 
 const revealKindForOs = (os: string): FileManagerRevealKind =>
   os === "darwin" ? "finder" : os === "windows" ? "file-explorer" : "files";
@@ -500,7 +528,20 @@ export const FileBrowserNoDeps = Html.component({
         : $.model,
     FailedSearchEntries: ($, { query, message }) =>
       query === $.model.search.trim() ? $.evolve({ searching: false, error: message }) : $.model,
-    OpenedRowMenu: ($, menu) => $.evolve({ menu, openWithOpen: false }),
+    OpenedRowMenu: ($, menu) =>
+      $.evolve({ menu, openWithOpen: false }).run(
+        ...nativeMenu(
+          nativeFileMenuItems(
+            rowMenuItems($.model, messagesFor($.reads.i18n.locale)),
+            $.model.editors,
+          ),
+          menu,
+          (value) =>
+            value === null
+              ? FileBrowserMessage.DismissedRowMenu()
+              : FileBrowserMessage.PickedRowMenuItem({ value }),
+        ),
+      ),
     DismissedRowMenu: ($) => $.evolve({ menu: null, openWithOpen: false }),
     OpenedOpenWithMenu: ($) => $.evolve({ openWithOpen: true }),
     DismissedOpenWithMenu: ($) => $.evolve({ openWithOpen: false }),
@@ -703,22 +744,7 @@ export const FileBrowserNoDeps = Html.component({
 
     const menu = model.menu;
     const openWithEditors = model.editors.filter((id) => id !== "file-manager");
-    const revealLabel =
-      model.revealKind === "finder"
-        ? m(msg("Reveal in Finder"))
-        : model.revealKind === "file-explorer"
-          ? m(msg("Reveal in File Explorer"))
-          : m(msg("Reveal in Files"));
-    // apps/web's file context menu, then the tree's own mention actions.
-    const menuItems = [
-      ...(model.editors.includes("file-manager")
-        ? [{ value: "open", label: m(msg("Open", { $context: "verb, opens a file" })) }]
-        : []),
-      ...(model.revealKind !== null ? [{ value: "reveal-in-folder", label: revealLabel }] : []),
-      ...(openWithEditors.length > 0 ? [{ value: "open-with", label: m(msg("Open with")) }] : []),
-      { value: "copy-mention", label: m(msg("Copy mention")) },
-      { value: "add-to-chat", label: m(msg("Add to chat")) },
-    ];
+    const menuItems = rowMenuItems(model, m);
     const menuIcon = (value: string) =>
       value === "open"
         ? LucideIcon(h, Pencil, { size: 16 }).attr("class", "pointer-events-none size-4 opacity-80")
@@ -927,7 +953,7 @@ export const FileBrowserNoDeps = Html.component({
                       ),
                 }),
               ),
-        menu !== null
+        menu !== null && !isElectron
           ? Menu.Root(h, {
               key: `row-menu:${menu.path}`,
               props: {
@@ -960,6 +986,7 @@ export const FileBrowserNoDeps = Html.component({
 });
 
 export const FileBrowser = FileBrowserNoDeps.pipe(
+  Component.provide(ShowNativeMenu.layer),
   Component.provide(ListEntries.layer.pipe(Layer.provide(FileQueries.layer))),
   Component.provide(SearchEntries.layer),
   Component.provide(OpenFileInEditor.layer),

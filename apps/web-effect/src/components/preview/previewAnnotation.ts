@@ -1,0 +1,143 @@
+import {
+  COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  type PickedElementPayload,
+  type PreviewAnnotationContextRecord,
+  type PreviewAnnotationPayload,
+} from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import {
+  sanitizeComposerContextLabel,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
+import { decodeMsg, msg } from "gt-i18n";
+
+// apps/web's lib/composerContextRecords.ts and lib/elementContext.ts, for the one record kind the
+// preview produces.
+
+const PREVIEW_LABEL_MAX_CHARS = 48;
+const ELEMENT_TEXT_LIMIT = 4000;
+const TRUNCATION_MARKER = "\n… truncated …";
+const PNG_DATA_URL_PREFIX = "data:image/png;base64,";
+
+const clampContextText = (value: string, max: number) => {
+  if (value.length <= max) return value;
+  let end = Math.max(0, max - TRUNCATION_MARKER.length);
+  const last = value.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${value.slice(0, end)}${TRUNCATION_MARKER}`;
+};
+
+const truncateString = (value: string, limit: number) => {
+  if (value.length <= limit) return value;
+  const cut = Math.max(0, limit - 1);
+  return `${value.slice(0, splitsSurrogatePair(value, cut) ? cut - 1 : cut)}…`;
+};
+
+const normalizeText = (value: string) => value.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+
+const normalizeElement = (raw: PickedElementPayload) => {
+  const pageUrl = raw.pageUrl.trim();
+  const tagName = raw.tagName.trim().toLowerCase();
+  if (pageUrl.length === 0 || tagName.length === 0) return null;
+  const frame = raw.source ?? raw.stack[0] ?? null;
+  return {
+    pageUrl,
+    pageTitle: raw.pageTitle?.trim() ?? null,
+    tagName,
+    selector: raw.selector?.trim() || null,
+    htmlPreview: truncateString(normalizeText(raw.htmlPreview), ELEMENT_TEXT_LIMIT),
+    componentName: raw.componentName?.trim() || null,
+    source: frame
+      ? {
+          functionName: frame.functionName?.trim() || null,
+          fileName: frame.fileName?.trim() || null,
+          lineNumber: frame.lineNumber ?? null,
+          columnNumber: frame.columnNumber ?? null,
+        }
+      : null,
+    styles: truncateString(normalizeText(raw.styles), ELEMENT_TEXT_LIMIT),
+  };
+};
+
+/** The record's label stays English: the agent reads it. */
+const annotationLabel = (annotation: PreviewAnnotationPayload) => {
+  const comment = annotation.comment.trim().replace(/\s+/g, " ");
+  if (comment) {
+    if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
+    let end = PREVIEW_LABEL_MAX_CHARS - 1;
+    const previous = comment.charCodeAt(end - 1);
+    const next = comment.charCodeAt(end);
+    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
+    return `${comment.slice(0, end).trimEnd()}…`;
+  }
+  return annotation.pageTitle?.trim() || decodeMsg(msg("Preview annotation"));
+};
+
+const targetSummary = (annotation: PreviewAnnotationPayload) => {
+  const parts: Array<string> = [];
+  const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+  if (annotation.elements.length > 0) {
+    parts.push(plural(annotation.elements.length, "selected element"));
+  }
+  if (annotation.regions.length > 0) parts.push(plural(annotation.regions.length, "marked region"));
+  if (annotation.strokes.length > 0) parts.push(plural(annotation.strokes.length, "drawing"));
+  return parts.join(", ");
+};
+
+export const previewAnnotationContextRecord = (
+  annotation: PreviewAnnotationPayload,
+): PreviewAnnotationContextRecord => {
+  const targets = annotation.elements.flatMap((target) => {
+    const element = normalizeElement(target.element);
+    return element ? [{ id: target.id, element }] : [];
+  });
+  return {
+    version: 1,
+    contextId: toKindScopedComposerContextId("preview-annotation", annotation.id),
+    kind: "preview-annotation",
+    label: sanitizeComposerContextLabel(annotationLabel(annotation), "preview-annotation"),
+    annotationId: annotation.id,
+    pageUrl: annotation.pageUrl,
+    pageTitle: annotation.pageTitle,
+    comment: clampContextText(
+      annotation.comment.trim(),
+      COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+    ),
+    targetSummary: targetSummary(annotation),
+    styleChanges: annotation.styleChanges.map(
+      (change) => `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+    ),
+    ...(targets.length > 0
+      ? {
+          elements: targets.map((target) => target.element),
+          elementIds: targets.map((target) => target.id),
+        }
+      : {}),
+    styleChangeDetails: annotation.styleChanges.map((change) => ({ ...change })),
+    ...(annotation.regions.length > 0 ? { regionCount: annotation.regions.length } : {}),
+    ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
+  };
+};
+
+/** Electron's PNG crop of the annotated area, decoded locally; a data URL fetch breaks connect-src. */
+export const previewAnnotationScreenshot = (
+  annotation: PreviewAnnotationPayload,
+):
+  | { readonly _tag: "None" }
+  | { readonly _tag: "Failed" }
+  | { readonly _tag: "Captured"; readonly file: File } => {
+  if (!annotation.screenshot) return { _tag: "None" };
+  const { dataUrl } = annotation.screenshot;
+  if (!dataUrl.startsWith(PNG_DATA_URL_PREFIX)) return { _tag: "Failed" };
+  try {
+    const binary = atob(dataUrl.slice(PNG_DATA_URL_PREFIX.length));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    const file = new File([bytes], `preview-annotation-${annotation.id}.png`, {
+      type: "image/png",
+    });
+    return file.size > 0 ? { _tag: "Captured", file } : { _tag: "Failed" };
+  } catch {
+    return { _tag: "Failed" };
+  }
+};

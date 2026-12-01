@@ -30,6 +30,7 @@ import * as ServerConfig from "./services/ServerConfig.ts";
 import { Confirm } from "./ui/index.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
+import * as DesktopShell from "./services/desktop/DesktopShell.ts";
 import * as T3Connect from "./services/T3Connect.ts";
 import * as T3Rpc from "./services/T3Rpc.ts";
 
@@ -107,6 +108,7 @@ const makeTestLayer = (seed?: SettingsDataApi.SettingsDataMemorySeed, url = "/se
     T3Rpc.layerUnavailable,
     T3Connect.layerUnavailable,
     DesktopHost.layerUnavailable,
+    DesktopShell.layerFor(undefined),
     Router.memory({ routes: AppRoute, url }),
     TestHost.layer(),
     Query.layer(),

@@ -22,6 +22,8 @@ const Choice = Schema.Struct({
   /** The list's own wording when it differs, as "Comfortable (default)" beside "Comfortable". */
   menuLabel: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
+  /** Muted text at the item's end, as apps/web's viewport sizes. */
+  detail: Schema.optional(Schema.String),
   /** The heading of the run of choices this one belongs to, as apps/web's `SelectGroupLabel`. */
   group: Schema.optional(Schema.String),
 });
@@ -174,41 +176,49 @@ export const DataSelectComponent = Html.component({
                           .itemText(h.div.class("min-w-0 truncate"))
                           .children(choice.menuLabel ?? choice.label),
                       )
-                  : choice.description === undefined
+                  : choice.detail !== undefined
                     ? Select.Item(h, select, {
                         value: choice.value,
                         label: choice.menuLabel ?? choice.label,
+                        trailing: h.span
+                          .class("ms-5 text-xs tabular-nums text-muted-foreground")
+                          .children(choice.detail),
                       }).key(choice.value)
-                    : select
-                        .item({
-                          element: h.div.class(
-                            "flex min-h-8 min-w-64 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08]",
-                          ),
+                    : choice.description === undefined
+                      ? Select.Item(h, select, {
                           value: choice.value,
-                        })
-                        .key(choice.value)
-                        .children(
-                          h.div
-                            .class("grid gap-0.5")
-                            .children(
-                              h.span
-                                .class("inline-flex items-center gap-1.5 font-medium")
-                                .children(
-                                  h.props.iconSet === "runtime-mode" &&
-                                    isRuntimeModeValue(choice.value)
-                                    ? h.span
-                                        .class("inline-flex shrink-0 text-muted-foreground")
-                                        .children(RuntimeModeIcon(h, choice.value, 14))
-                                    : null,
-                                  select
-                                    .itemText(h.div.class("min-w-0 truncate"))
-                                    .children(choice.menuLabel ?? choice.label),
-                                ),
-                              h.span
-                                .class("text-xs leading-4 text-muted-foreground")
-                                .children(choice.description),
+                          label: choice.menuLabel ?? choice.label,
+                        }).key(choice.value)
+                      : select
+                          .item({
+                            element: h.div.class(
+                              "flex min-h-8 min-w-64 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08]",
                             ),
-                        ),
+                            value: choice.value,
+                          })
+                          .key(choice.value)
+                          .children(
+                            h.div
+                              .class("grid gap-0.5")
+                              .children(
+                                h.span
+                                  .class("inline-flex items-center gap-1.5 font-medium")
+                                  .children(
+                                    h.props.iconSet === "runtime-mode" &&
+                                      isRuntimeModeValue(choice.value)
+                                      ? h.span
+                                          .class("inline-flex shrink-0 text-muted-foreground")
+                                          .children(RuntimeModeIcon(h, choice.value, 14))
+                                      : null,
+                                    select
+                                      .itemText(h.div.class("min-w-0 truncate"))
+                                      .children(choice.menuLabel ?? choice.label),
+                                  ),
+                                h.span
+                                  .class("text-xs leading-4 text-muted-foreground")
+                                  .children(choice.description),
+                              ),
+                          ),
               );
               return run.group === undefined
                 ? h.div.key(`run-${runIndex}`).class("contents").children(items)
@@ -247,6 +257,7 @@ export const SettingsSelect = <M, V extends string>(
       readonly label: string;
       readonly menuLabel?: string | undefined;
       readonly description?: string | undefined;
+      readonly detail?: string | undefined;
     }>;
     readonly onChange: (value: V) => M | undefined;
     readonly placeholder?: string | undefined;
@@ -265,6 +276,7 @@ export const SettingsSelect = <M, V extends string>(
         label: option.label,
         ...(option.menuLabel === undefined ? {} : { menuLabel: option.menuLabel }),
         ...(option.description === undefined ? {} : { description: option.description }),
+        ...(option.detail === undefined ? {} : { detail: option.detail }),
       })),
       ...(options.iconSet === undefined ? {} : { iconSet: options.iconSet }),
       ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),

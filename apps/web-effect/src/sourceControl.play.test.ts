@@ -15,6 +15,7 @@ import {
 } from "./components/pullRequest/pullRequestListQueries.ts";
 import { PullRequestsView } from "./components/PullRequestsView.ts";
 import * as EnvironmentServices from "./services/EnvironmentServices.ts";
+import * as DesktopShell from "./services/desktop/DesktopShell.ts";
 import * as Layers from "./services/layers.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import * as SourceControlApi from "./services/SourceControlApi.ts";
@@ -36,6 +37,7 @@ const testLayer = Layer.mergeAll(
     Layer.provideMerge(SettingsCoreApi.layerMemory),
   ),
   TestHost.layer(),
+  DesktopShell.layerFor(undefined),
   Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
 );
 

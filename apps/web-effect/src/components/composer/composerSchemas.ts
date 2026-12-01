@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   EnvironmentIdentificationMode,
   OrchestrationV2LimitRecovery,
+  PreviewAnnotationContextRecord,
   ProjectCloneSnapshot,
   RunId,
   ProjectId,
@@ -196,6 +197,8 @@ export const SendPromptInput = Schema.Struct({
   dispatchMode: DispatchModeValue,
   freshContext: Schema.Boolean,
   threadMentions: Schema.Array(ThreadMention),
+  /** Preview annotations the text cites. */
+  annotations: Schema.optionalKey(Schema.Array(PreviewAnnotationContextRecord)),
   /** Send `/compact` first so the message starts from summarized history. */
   compactFirst: Schema.Boolean,
 });

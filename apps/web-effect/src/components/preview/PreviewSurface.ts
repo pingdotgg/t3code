@@ -4,8 +4,11 @@ import {
   previewStreamControlLabel,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import {
+  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_VIEWPORT_MAX_DIMENSION,
   PREVIEW_VIEWPORT_MIN_DIMENSION,
   PREVIEW_ZOOM_LEVELS,
@@ -19,6 +22,7 @@ import {
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -27,7 +31,17 @@ import type { MFunctionType } from "gt-i18n/types";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
-import { ArrowLeft, ArrowRight, EllipsisVertical, PictureInPicture2, RotateCw, X } from "lucide";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  EllipsisVertical,
+  MousePointerClick,
+  PictureInPicture2,
+  RotateCw,
+  X,
+} from "lucide";
 
 import {
   Button,
@@ -42,7 +56,7 @@ import { Icons } from "../Icons.ts";
 import * as DesktopPreviewHost from "../desktop/preview/DesktopPreviewHost.ts";
 import { hostsNatively } from "../desktop/preview/DesktopPreviewHost.ts";
 import { HostedBrowserPage } from "../desktop/preview/hostedBrowserPage.ts";
-import { closedTooltip, IconButton, OpenTooltip, type Tips } from "../panel/chrome.ts";
+import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { PanelIcons } from "../panel/panelIcons.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import {
@@ -52,6 +66,11 @@ import {
   StreamServerBrowser,
 } from "./serverBrowser.ts";
 import { LocalServers } from "./PreviewStart.ts";
+import { PreviewComposerInbox } from "./PreviewComposerInbox.ts";
+import {
+  previewAnnotationContextRecord,
+  previewAnnotationScreenshot,
+} from "./previewAnnotation.ts";
 import { normalizePreviewUrl, snapshotTitle, snapshotUrl } from "./previewUrl.ts";
 
 export const PreviewSurfaceProps = Schema.Struct({
@@ -66,6 +85,22 @@ const Control = Schema.Struct({
   dialog: Schema.NullOr(
     Schema.Struct({ type: Schema.String, message: Schema.String, defaultValue: Schema.String }),
   ),
+});
+
+const CaptureKind = Schema.Literals(["screenshot", "recording"]);
+
+const SavedArtifact = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+});
+type SavedArtifact = typeof SavedArtifact.Type;
+
+const AttachFailure = UiSchema.TaggedEnum({
+  WrongChat: {},
+  TooLarge: { name: Schema.String, maxBytes: Schema.Number },
+  Failed: { message: Schema.String },
 });
 
 export const PreviewSurfaceModel = Schema.Struct({
@@ -90,6 +125,21 @@ export const PreviewSurfaceModel = Schema.Struct({
   /** Whether the desktop app draws this environment's tabs in its own webviews; null until known. */
   desktopHosted: Schema.NullOr(Schema.Boolean),
   tooltip: OpenTooltip,
+  /** apps/web's annotation mode, while the page draws its picker. */
+  picking: Schema.Boolean,
+  /** What the last annotation left to say; it reached the composer otherwise. */
+  pickOutcome: Schema.NullOr(Schema.Literals(["cropDropped", "noComposer"])),
+  recording: Schema.Boolean,
+  /** apps/web's saved-capture toast, inline: the file, and what attaching it did. */
+  capture: Schema.NullOr(
+    Schema.Struct({
+      kind: CaptureKind,
+      artifact: SavedArtifact,
+      attaching: Schema.Boolean,
+      pathCopied: Schema.Boolean,
+      attachFailure: Schema.NullOr(AttachFailure),
+    }),
+  ),
 });
 export type PreviewSurfaceModel = typeof PreviewSurfaceModel.Type;
 
@@ -120,6 +170,22 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   PressedServer: { url: Schema.String },
+  PressedPick: {},
+  FinishedPick: { outcome: Schema.Literals(["done", "cancelled", "cropDropped", "noComposer"]) },
+  FailedPick: { message: Schema.String },
+  PressedCapture: { record: Schema.Boolean },
+  SavedCapture: { kind: CaptureKind, artifact: SavedArtifact },
+  FailedCapture: {
+    step: Schema.Literals(["screenshot", "startRecording", "stopRecording"]),
+    message: Schema.String,
+  },
+  ReceivedRecording: { recording: Schema.Boolean },
+  PressedAttachCapture: {},
+  AttachedCapture: { failure: Schema.NullOr(AttachFailure) },
+  PressedCopyCapturePath: {},
+  ElapsedPathCopied: {},
+  PressedRevealCapture: {},
+  DismissedCapture: {},
 });
 export type PreviewSurfaceMessage = typeof PreviewSurfaceMessage.Type;
 
@@ -217,6 +283,10 @@ export const PreviewSurfaceNoDeps = Html.component({
     servers: [],
     desktopHosted: null,
     tooltip: null,
+    picking: false,
+    pickOutcome: null,
+    recording: false,
+    capture: null,
   }),
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
@@ -374,8 +444,82 @@ export const PreviewSurfaceNoDeps = Html.component({
         urlDraft: null,
         command: (command) => ({ id: command.id + 1, action: BrowserAction.Navigate({ url }) }),
       }),
+    PressedPick: ($) => {
+      const target = { threadId: $.props.threadId, tabId: $.props.snapshot.tabId };
+      // An interrupted pick asks the page to cancel its picker.
+      return $.model.picking
+        ? $.evolve({ picking: false }).run(Command.interrupt(PickElement))
+        : $.evolve({ picking: true, pickOutcome: null, error: null }).run(PickElement.make(target));
+    },
+    FinishedPick: ($, { outcome }) =>
+      $.evolve({
+        picking: false,
+        pickOutcome: outcome === "cropDropped" || outcome === "noComposer" ? outcome : null,
+      }),
+    FailedPick: ($, { message }) => $.evolve({ picking: false, error: message }),
+    PressedCapture: ($, { record }) => {
+      const target = { threadId: $.props.threadId, tabId: $.props.snapshot.tabId };
+      if ($.model.recording) return $.run(StopRecording.make(target));
+      return $.evolve({ error: null }).run(
+        record ? StartRecording.make(target) : CaptureScreenshot.make(target),
+      );
+    },
+    SavedCapture: ($, { kind, artifact }) =>
+      $.evolve({
+        capture: { kind, artifact, attaching: false, pathCopied: false, attachFailure: null },
+      }),
+    FailedCapture: ($, { step, message }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      const title =
+        step === "screenshot"
+          ? m(msg("Unable to capture screenshot"))
+          : step === "startRecording"
+            ? m(msg("Unable to start recording"))
+            : m(msg("Unable to stop recording"));
+      return $.evolve({ error: `${title}: ${message}` });
+    },
+    ReceivedRecording: ($, { recording }) => $.evolve({ recording }),
+    PressedAttachCapture: ($) => {
+      const capture = $.model.capture;
+      if (capture === null || capture.attaching) return $;
+      return $.evolve({ capture: { ...capture, attaching: true, attachFailure: null } }).run(
+        AttachCapture.make({ threadId: $.props.threadId, artifact: capture.artifact }),
+      );
+    },
+    AttachedCapture: ($, { failure }) =>
+      $.model.capture === null
+        ? $
+        : $.evolve({ capture: { ...$.model.capture, attaching: false, attachFailure: failure } }),
+    PressedCopyCapturePath: ($) => {
+      const capture = $.model.capture;
+      if (capture === null) return $;
+      return $.evolve({ capture: { ...capture, pathCopied: true } }).run(
+        CopyText.make({ text: capture.artifact.path }),
+        WaitPathCopied.make({}),
+      );
+    },
+    ElapsedPathCopied: ($) =>
+      $.model.capture === null
+        ? $
+        : $.evolve({ capture: { ...$.model.capture, pathCopied: false } }),
+    PressedRevealCapture: ($) =>
+      $.model.capture === null
+        ? $
+        : $.run(RevealCapture.make({ path: $.model.capture.artifact.path })),
+    DismissedCapture: ($) => $.evolve({ capture: null, pickOutcome: null }),
   },
-  subscriptions: () => [
+  subscriptions: ({ props }) => [
+    Subscription.make("preview-recording", props.snapshot.tabId, (tabId) =>
+      Stream.unwrap(
+        Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>
+          host
+            .recording(props.threadId, tabId)
+            .pipe(
+              Stream.map((recording) => PreviewSurfaceMessage.ReceivedRecording({ recording })),
+            ),
+        ),
+      ),
+    ),
     Subscription.make(
       "preview-desktop-hosted",
       Stream.fromEffect(
@@ -414,6 +558,7 @@ export const PreviewSurfaceNoDeps = Html.component({
     const native = model.desktopHosted === true && hostsNatively(snapshot);
     const zoom = snapshot.zoomFactor ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
     const viewport = snapshot.viewport;
+    const failed = status._tag === "LoadFailed" ? status : null;
 
     const tips: Tips<PreviewSurfaceMessage> = {
       openId: model.tooltip,
@@ -486,6 +631,7 @@ export const PreviewSurfaceNoDeps = Html.component({
                 key === "Escape" ? PreviewSurfaceMessage.PressedUrlKey({ key }) : undefined,
               ),
           ),
+        native ? PreviewTools(h, tips, model, { blank, unreachable: failed !== null, m }) : null,
         IconButton(h, tips, {
           id: "float",
           label: m(msg("Float preview over chat")),
@@ -625,8 +771,6 @@ export const PreviewSurfaceNoDeps = Html.component({
               .children(dialog.message, " ", m(msg("Take control to respond.")))
           : null;
 
-    const failed = status._tag === "LoadFailed" ? status : null;
-
     const page = model.hostSetup
       ? Empty(h, {
           size: "compact",
@@ -689,6 +833,7 @@ export const PreviewSurfaceNoDeps = Html.component({
               .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
               .children(model.error)
           : null,
+        CaptureStatus(h, model, m),
         model.notice !== null || model.download !== null
           ? h.div
               .attr("role", "status")
@@ -915,6 +1060,377 @@ function MoreMenu(
   });
 }
 
+/** apps/web's annotate and capture buttons, for pages the desktop app draws itself. */
+function PreviewTools(
+  h: Html.H<PreviewSurfaceMessage>,
+  tips: Tips<PreviewSurfaceMessage>,
+  model: PreviewSurfaceModel,
+  options: { readonly blank: boolean; readonly unreachable: boolean; readonly m: MFunctionType },
+) {
+  const { m } = options;
+  const unavailable = options.blank || options.unreachable;
+  const icon = (node: LucideIconNode, tone: string | null) =>
+    LucideIcon(h, node, { size: 14 }).attr(
+      "class",
+      tone === null ? "pointer-events-none size-3.5" : `pointer-events-none size-3.5 ${tone}`,
+    );
+  return [
+    WithTooltip(h, tips, {
+      id: "pick",
+      label: options.unreachable
+        ? m(msg("Page didn't load. Pick is unavailable until the page renders"))
+        : model.picking
+          ? m(msg("Cancel annotation (Esc)"))
+          : m(msg("Annotate elements, regions, and drawings")),
+      trigger: (tooltip) =>
+        Button(h, {
+          variant: model.picking ? "secondary" : "ghost",
+          size: "icon-xs",
+          onPress: PreviewSurfaceMessage.PressedPick(),
+          disabled: unavailable && !model.picking,
+          element: tooltip.trigger(h.button),
+        })
+          .attr(
+            "aria-label",
+            model.picking ? m(msg("Cancel annotation")) : m(msg("Annotate preview")),
+          )
+          .attr("aria-pressed", model.picking ? "true" : "false")
+          .class("shrink-0")
+          .children(icon(MousePointerClick, model.picking ? "text-primary" : null)),
+    }),
+    WithTooltip(h, tips, {
+      id: "capture",
+      label: model.recording
+        ? m(msg("Stop recording"))
+        : m(msg("Screenshot · Shift-click to record")),
+      trigger: (tooltip) =>
+        Button(h, {
+          variant: model.recording ? "secondary" : "ghost",
+          size: "icon-xs",
+          disabled: unavailable && !model.recording,
+          element: tooltip
+            .trigger(h.button)
+            .on("click", ({ shift }) => PreviewSurfaceMessage.PressedCapture({ record: shift })),
+        })
+          .attr(
+            "aria-label",
+            model.recording ? m(msg("Stop recording")) : m(msg("Capture screenshot")),
+          )
+          .class("relative shrink-0")
+          .children(
+            icon(Camera, model.recording ? "text-destructive" : null),
+            model.recording
+              ? h.span.class("absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive")
+              : null,
+          ),
+    }),
+  ];
+}
+
+const revealLabel = (m: MFunctionType) => {
+  const platform = typeof navigator === "undefined" ? "" : navigator.platform.toLowerCase();
+  if (platform.includes("mac")) return m(msg("Reveal in Finder"));
+  if (platform.includes("win")) return m(msg("Reveal in File Explorer"));
+  return m(msg("Reveal in Files"));
+};
+
+/** apps/web's capture and annotation toasts, as a row under the page's chrome. */
+function CaptureStatus(
+  h: Html.H<PreviewSurfaceMessage>,
+  model: PreviewSurfaceModel,
+  m: MFunctionType,
+) {
+  const capture = model.capture;
+  if (capture === null && model.pickOutcome === null) return null;
+  const dismiss = Button(h, {
+    variant: "ghost-muted",
+    size: "icon-micro",
+    onPress: PreviewSurfaceMessage.DismissedCapture(),
+  })
+    .attr("aria-label", m(msg("Dismiss notification")))
+    .children(Icons.x(h, 10));
+  const row = (tone: "status" | "alert", title: string, description: string | null) =>
+    h.div
+      .attr("role", tone)
+      .class(
+        "flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 text-xs",
+      )
+      .children(
+        h.div
+          .class("flex min-w-0 flex-1 flex-col")
+          .children(
+            h.span
+              .class(tone === "alert" ? "font-medium text-error" : "font-medium")
+              .children(title),
+            description === null
+              ? null
+              : h.span.class("text-muted-foreground").children(description),
+          ),
+      );
+  if (capture === null) {
+    return model.pickOutcome === "cropDropped"
+      ? row(
+          "alert",
+          m(msg("Could not capture the picked element")),
+          m(msg("The annotation was kept without the screenshot.")),
+        ).children(dismiss)
+      : row(
+          "alert",
+          m(msg("Unable to add to chat")),
+          m(msg("Open the chat this capture came from and try again.")),
+        ).children(dismiss);
+  }
+  const failure = capture.attachFailure;
+  const failureText =
+    failure === null
+      ? null
+      : failure._tag === "WrongChat"
+        ? m(msg("Open the chat this capture came from and try again."))
+        : failure._tag === "TooLarge"
+          ? fileAttachmentTooLargeMessage(failure.name, failure.maxBytes, m)
+          : failure.message;
+  return row(
+    failure === null ? "status" : "alert",
+    failure !== null
+      ? m(msg("Unable to add to chat"))
+      : capture.kind === "screenshot"
+        ? m(msg("Screenshot saved"))
+        : m(msg("Recording saved")),
+    failureText,
+  ).children(
+    h.div.class("flex shrink-0 items-center gap-1.5").children(
+      Button(h, {
+        variant: "outline",
+        size: "xs",
+        disabled: capture.pathCopied,
+        onPress: PreviewSurfaceMessage.PressedCopyCapturePath(),
+      }).children(capture.pathCopied ? m(msg("Copied!")) : m(msg("Copy path"))),
+      Button(h, {
+        variant: "outline",
+        size: "xs",
+        onPress: PreviewSurfaceMessage.PressedRevealCapture(),
+      }).children(revealLabel(m)),
+      Button(h, {
+        size: "xs",
+        disabled: capture.attaching,
+        onPress: PreviewSurfaceMessage.PressedAttachCapture(),
+      }).children(m(msg("Attach to chat"))),
+      dismiss,
+    ),
+  );
+}
+
+const PreviewTarget = { threadId: ThreadId, tabId: Schema.String };
+const CommandResult = Schema.Union([PreviewSurfaceMessage, Component.Noop]);
+
+const savedArtifact = (artifact: SavedArtifact): SavedArtifact => ({
+  id: artifact.id,
+  path: artifact.path,
+  mimeType: artifact.mimeType,
+  sizeBytes: artifact.sizeBytes,
+});
+
+/** apps/web's handlePickElement: the annotation, and its cropped screenshot, go to the composer. */
+class PickElement extends Command.Service<PickElement>()("t3/preview/PickElement", {
+  args: PreviewTarget,
+  success: PreviewSurfaceMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopPreviewHost.DesktopPreviewHost;
+      const inbox = yield* PreviewComposerInbox;
+      return ({ threadId, tabId }) =>
+        Effect.gen(function* () {
+          const result = yield* host.pickElement(threadId, tabId, yield* inbox.accepting(threadId));
+          if (result === null) return PreviewSurfaceMessage.FinishedPick({ outcome: "cancelled" });
+          // The annotation goes without its crop when that failed, so the prompt claims no image.
+          const screenshot = previewAnnotationScreenshot(result.annotation);
+          const delivered = yield* inbox.deliver(threadId, {
+            files: screenshot._tag === "Captured" ? [screenshot.file] : [],
+            annotation: previewAnnotationContextRecord(result.annotation),
+            send: result.submission === "send",
+          });
+          return PreviewSurfaceMessage.FinishedPick({
+            outcome: !delivered
+              ? "noComposer"
+              : result.screenshotFailed === true || screenshot._tag === "Failed"
+                ? "cropDropped"
+                : "done",
+          });
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(PreviewSurfaceMessage.FailedPick({ message: error.message })),
+          ),
+        );
+    }),
+  );
+}
+
+class CaptureScreenshot extends Command.Service<CaptureScreenshot>()(
+  "t3/preview/CaptureScreenshot",
+  { args: PreviewTarget, success: PreviewSurfaceMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopPreviewHost.DesktopPreviewHost;
+      return ({ threadId, tabId }) =>
+        host.captureScreenshot(threadId, tabId).pipe(
+          Effect.match({
+            onSuccess: (artifact) =>
+              PreviewSurfaceMessage.SavedCapture({
+                kind: "screenshot",
+                artifact: savedArtifact(artifact),
+              }),
+            onFailure: (error) =>
+              PreviewSurfaceMessage.FailedCapture({ step: "screenshot", message: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+class StartRecording extends Command.Service<StartRecording>()("t3/preview/StartRecording", {
+  args: PreviewTarget,
+  success: CommandResult,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopPreviewHost.DesktopPreviewHost;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ threadId, tabId }) =>
+        Stream.runHead(core.clientSettings).pipe(
+          Effect.map(Option.getOrElse(() => DEFAULT_CLIENT_SETTINGS)),
+          Effect.flatMap((settings) =>
+            host.startRecording(threadId, tabId, {
+              frameRate: settings.browserRecordingFrameRate,
+              showKeyPresses: settings.browserRecordingShowKeyPresses,
+              showMousePresses: settings.browserRecordingShowMousePresses,
+            }),
+          ),
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              PreviewSurfaceMessage.FailedCapture({
+                step: "startRecording",
+                message: error.message,
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+class StopRecording extends Command.Service<StopRecording>()("t3/preview/StopRecording", {
+  args: PreviewTarget,
+  success: CommandResult,
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopPreviewHost.DesktopPreviewHost;
+      return ({ threadId, tabId }) =>
+        host.stopRecording(threadId, tabId).pipe(
+          Effect.match({
+            onSuccess: (artifact) =>
+              artifact === null
+                ? Component.noop
+                : PreviewSurfaceMessage.SavedCapture({
+                    kind: "recording",
+                    artifact: savedArtifact(artifact),
+                  }),
+            onFailure: (error) =>
+              PreviewSurfaceMessage.FailedCapture({
+                step: "stopRecording",
+                message: error.message,
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+/** apps/web's attachArtifactToChat: the saved file joins the draft of the chat it came from. */
+class AttachCapture extends Command.Service<AttachCapture>()("t3/preview/AttachCapture", {
+  args: { threadId: ThreadId, artifact: SavedArtifact },
+  success: PreviewSurfaceMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopPreviewHost.DesktopPreviewHost;
+      const inbox = yield* PreviewComposerInbox;
+      return ({ threadId, artifact }) =>
+        Effect.gen(function* () {
+          const name = artifact.path.split(/[\\/]/).pop() || "capture";
+          if (!(yield* inbox.accepting(threadId))) {
+            return PreviewSurfaceMessage.AttachedCapture({ failure: AttachFailure.WrongChat() });
+          }
+          // Checked before reading so an oversized recording never crosses IPC.
+          if (artifact.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+            return PreviewSurfaceMessage.AttachedCapture({
+              failure: AttachFailure.TooLarge({
+                name,
+                maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+              }),
+            });
+          }
+          const bytes = yield* host.readArtifact(artifact.id, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+          const file = new File([new Uint8Array(bytes)], name, { type: artifact.mimeType });
+          const delivered = yield* inbox.deliver(threadId, {
+            files: [file],
+            annotation: null,
+            send: false,
+          });
+          return PreviewSurfaceMessage.AttachedCapture({
+            failure: delivered ? null : AttachFailure.WrongChat(),
+          });
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(
+              PreviewSurfaceMessage.AttachedCapture({
+                failure: AttachFailure.Failed({ message: error.message }),
+              }),
+            ),
+          ),
+        );
+    }),
+  );
+}
+
+class RevealCapture extends Command.Service<RevealCapture>()("t3/preview/RevealCapture", {
+  args: { path: Schema.String },
+  success: CommandResult,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopPreviewHost.DesktopPreviewHost;
+      return ({ path }) =>
+        host.revealArtifact(path).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              PreviewSurfaceMessage.FailedPreviewCommand({ message: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+const WaitPathCopied = Command.make("WaitPathCopied", { mode: "switch" }, () =>
+  Effect.sleep("2 seconds").pipe(Effect.as(PreviewSurfaceMessage.ElapsedPathCopied())),
+);
+
 export const PreviewSurface = PreviewSurfaceNoDeps.pipe(
-  Component.provide(Layer.mergeAll(AdjustPreview.layer, OpenDevTools.layer)),
+  Component.provide(
+    Layer.mergeAll(
+      AdjustPreview.layer,
+      OpenDevTools.layer,
+      PickElement.layer,
+      CaptureScreenshot.layer,
+      StartRecording.layer,
+      StopRecording.layer,
+      AttachCapture.layer,
+      RevealCapture.layer,
+    ),
+  ),
 );

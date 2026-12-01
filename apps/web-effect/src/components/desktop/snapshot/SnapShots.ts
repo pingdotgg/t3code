@@ -1,7 +1,13 @@
 import type {
+  DesktopBridge,
+  DesktopCaptureConfigApplied,
+  DesktopCaptureConfigPreview,
+  DesktopCaptureConfigRequest,
   DesktopSnapShotEvent,
   DesktopSnapShotSetupAction,
+  DesktopSnapShotShortcutAvailability,
   DesktopSnapShotState,
+  SnapShotShortcut,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,6 +48,19 @@ export class SnapShots extends Context.Service<
     readonly requestPermissions: (
       includeAccessibility: boolean,
     ) => Effect.Effect<void, SnapShotError>;
+    /** Whether the desktop can register `shortcut`; the renderer cannot see other apps' keys. */
+    readonly checkShortcut: (
+      shortcut: SnapShotShortcut,
+    ) => Effect.Effect<DesktopSnapShotShortcutAvailability, SnapShotError>;
+    /** Pauses the registered shortcut while a new one is recorded, so pressing it records it. */
+    readonly suppressShortcut: (suppressed: boolean) => Effect.Effect<void, SnapShotError>;
+    /** Linux (Niri, Hyprland): the shortcut edit to the desktop's own config file, to review. */
+    readonly previewConfig: (
+      request: DesktopCaptureConfigRequest,
+    ) => Effect.Effect<DesktopCaptureConfigPreview | null, SnapShotError>;
+    readonly applyConfig: (
+      previewId: string,
+    ) => Effect.Effect<DesktopCaptureConfigApplied, SnapShotError>;
     /**
      * Pending captures as image files, then each new one; each is acknowledged once handed over.
      * Takers drain one at a time, so a capture reaches one draft.
@@ -72,12 +91,24 @@ const unavailable = SnapShots.of({
   ),
   setup: Effect.fn("SnapShots.setup")(function* () {}),
   requestPermissions: Effect.fn("SnapShots.requestPermissions")(function* () {}),
+  checkShortcut: Effect.fn("SnapShots.checkShortcut")(function* () {
+    return yield* Effect.succeed({ available: false, message: null });
+  }),
+  suppressShortcut: Effect.fn("SnapShots.suppressShortcut")(function* () {}),
+  previewConfig: Effect.fn("SnapShots.previewConfig")(function* () {
+    return yield* Effect.succeed(null);
+  }),
+  applyConfig: Effect.fn("SnapShots.applyConfig")(function* () {
+    return yield* new SnapShotError({
+      operation: "applySnapShotConfig",
+      cause: new Error("Only available in the desktop app."),
+    });
+  }),
   arrivals: Stream.empty,
 });
 
-const make = Effect.gen(function* () {
-  const bridge = desktopBridge;
-  if (!bridge || typeof window === "undefined") return unavailable;
+const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) {
+  if (!bridge) return unavailable;
   const draining = yield* Semaphore.make(1);
 
   const events = Stream.callback<DesktopSnapShotEvent>((queue) =>
@@ -86,16 +117,19 @@ const make = Effect.gen(function* () {
       (unsubscribe) => Effect.sync(unsubscribe),
     ),
   );
-  const focused = Stream.callback<void>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        const notify = () => Queue.offerUnsafe(queue, undefined);
-        window.addEventListener("focus", notify);
-        return () => window.removeEventListener("focus", notify);
-      }),
-      (stop) => Effect.sync(stop),
-    ),
-  );
+  const focused: Stream.Stream<void> =
+    typeof window === "undefined"
+      ? Stream.empty
+      : Stream.callback<void>((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const notify = () => Queue.offerUnsafe(queue, undefined);
+              window.addEventListener("focus", notify);
+              return () => window.removeEventListener("focus", notify);
+            }),
+            (stop) => Effect.sync(stop),
+          ),
+        );
 
   const state = Stream.merge(
     focused,
@@ -160,11 +194,28 @@ const make = Effect.gen(function* () {
         bridge.requestSnapShotPermissions(includeAccessibility),
       );
     }),
+    checkShortcut: Effect.fn("SnapShots.checkShortcut")(function* (shortcut) {
+      return yield* call("checkSnapShotShortcut", () => bridge.checkSnapShotShortcut(shortcut));
+    }),
+    suppressShortcut: Effect.fn("SnapShots.suppressShortcut")(function* (suppressed) {
+      yield* call("setSnapShotShortcutSuppressed", () =>
+        bridge.setSnapShotShortcutSuppressed(suppressed),
+      );
+    }),
+    previewConfig: Effect.fn("SnapShots.previewConfig")(function* (request) {
+      return yield* call("previewSnapShotConfig", () => bridge.previewSnapShotConfig(request));
+    }),
+    applyConfig: Effect.fn("SnapShots.applyConfig")(function* (previewId) {
+      return yield* call("applySnapShotConfig", () => bridge.applySnapShotConfig(previewId));
+    }),
     arrivals,
   });
 });
 
-export const layer = Layer.effect(SnapShots, make);
+export const layer = Layer.effect(SnapShots, makeFor(desktopBridge));
+
+/** For tests: a fake bridge. */
+export const layerFor = (bridge: DesktopBridge) => Layer.effect(SnapShots, makeFor(bridge));
 
 /** Browsers and tests: nothing captures. */
 export const layerUnavailable = Layer.succeed(SnapShots, unavailable);

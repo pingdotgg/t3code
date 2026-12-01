@@ -1,10 +1,27 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
+import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import {
   BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH,
+  BROWSER_RECORDING_FRAME_RATES,
+  BrowserLinkTarget,
+  BrowserRecordingFrameRate,
   BrowserSearchEngine,
+  ClientSettingsPatch,
+  DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+  DEFAULT_BROWSER_LINK_TARGET,
+  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
   DEFAULT_BROWSER_SEARCH_ENGINE,
+  DEFAULT_BROWSER_VIEWPORT,
+  DEFAULT_PREVIEW_APPEARANCE,
+  DEFAULT_PREVIEW_ZOOM_FACTOR,
+  FILL_PREVIEW_VIEWPORT,
+  PREVIEW_VIEWPORT_MAX_AREA,
+  PREVIEW_VIEWPORT_MAX_DIMENSION,
+  PREVIEW_VIEWPORT_MIN_DIMENSION,
+  PREVIEW_ZOOM_LEVELS,
+  PreviewAppearancePreference,
   PreviewViewportSetting,
+  PreviewZoomFactor,
   resolveBrowserProfiles,
 } from "@t3tools/contracts";
 import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
@@ -22,11 +39,23 @@ import { GetAgentsEnvironment } from "./AgentsQueries.ts";
 import { AgentsBanner, UnavailableGroup } from "./AgentsSettingsUi.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { BrowserProfiles } from "../desktop/browserImport/BrowserProfiles.ts";
 import { I18n } from "../../i18n/I18n.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Icons } from "../Icons.ts";
-import { Badge, Button, Input, inputClass, LucideIcon, Settings, Switch } from "../../ui/index.ts";
+import {
+  Badge,
+  Button,
+  Input,
+  inputClass,
+  LucideIcon,
+  NumberField,
+  Settings,
+  Switch,
+  Tooltip,
+} from "../../ui/index.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 
 const SEARCH_ENGINE_LABELS: Readonly<Record<BrowserSearchEngine, string>> = {
@@ -39,14 +68,11 @@ const SEARCH_ENGINE_LABELS: Readonly<Record<BrowserSearchEngine, string>> = {
   custom: msg("Custom", { $context: "custom search engine" }),
 };
 
-/** Search engine choices are a device preference, kept with apps/web's client settings. */
-class SaveSearchSettings extends Command.Service<SaveSearchSettings>()(
-  "settings-agents/SaveSearchSettings",
+/** Browser choices are device preferences, kept with apps/web's client settings. */
+class SaveClientSettings extends Command.Service<SaveClientSettings>()(
+  "settings-agents/SaveBrowserClientSettings",
   {
-    args: {
-      engine: Schema.optionalKey(BrowserSearchEngine),
-      customUrl: Schema.optionalKey(Schema.String),
-    },
+    args: { patch: ClientSettingsPatch },
     success: Component.Noop,
     mode: "queue",
   },
@@ -54,36 +80,30 @@ class SaveSearchSettings extends Command.Service<SaveSearchSettings>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ engine, customUrl }) =>
-        core
-          .updateClientSettings({
-            ...(engine === undefined ? {} : { browserSearchEngine: engine }),
-            ...(customUrl === undefined ? {} : { browserCustomSearchUrl: customUrl }),
-          })
-          .pipe(Effect.as(Component.noop));
+      return ({ patch }) => core.updateClientSettings(patch).pipe(Effect.as(Component.noop));
     }),
   );
 }
 
-const APPEARANCE_LABELS: Readonly<Record<string, string>> = {
+const APPEARANCE_LABELS: Readonly<Record<PreviewAppearancePreference, string>> = {
   system: msg("System", { $context: "appearance follows the system" }),
   light: msg("Light", { $context: "appearance" }),
   dark: msg("Dark", { $context: "appearance" }),
 };
 
-const LINK_TARGET_LABELS: Readonly<Record<string, string>> = {
+const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
   system: msg("Your default browser"),
   app: "T3 Code",
 };
 
 /** What the desktop-only rows show; web clients read them but cannot change them. */
 const DesktopValues = Schema.Struct({
-  linkTarget: Schema.String,
+  linkTarget: BrowserLinkTarget,
   autoShow: Schema.Boolean,
   viewport: PreviewViewportSetting,
-  zoom: Schema.Number,
-  appearance: Schema.String,
-  frameRate: Schema.Number,
+  zoom: PreviewZoomFactor,
+  appearance: PreviewAppearancePreference,
+  frameRate: BrowserRecordingFrameRate,
   showKeys: Schema.Boolean,
   showMouse: Schema.Boolean,
   profiles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
@@ -91,15 +111,82 @@ const DesktopValues = Schema.Struct({
 });
 type DesktopValues = typeof DesktopValues.Type;
 
+const FILL_VALUE = "fill";
+const RESPONSIVE_VALUE = "responsive";
+const RESPONSIVE_SEED_SIZE = { width: 1280, height: 800 } as const;
+
+const viewportSelectValue = (viewport: PreviewViewportSetting): string =>
+  viewport._tag === "fill"
+    ? FILL_VALUE
+    : viewport._tag === "preset" &&
+        PREVIEW_VIEWPORT_PRESETS.some((preset) => preset.id === viewport.presetId)
+      ? viewport.presetId
+      : RESPONSIVE_VALUE;
+
 function viewportLabel(viewport: PreviewViewportSetting, m: MFunctionType): string {
-  if (viewport._tag === "fill") return m(msg("Fill panel"));
-  if (viewport._tag === "preset") {
-    const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.id === viewport.presetId);
-    if (preset) return preset.label;
-  }
-  return m(msg("Responsive"));
+  const value = viewportSelectValue(viewport);
+  if (value === FILL_VALUE) return m(msg("Fill panel"));
+  if (value === RESPONSIVE_VALUE) return m(msg("Responsive"));
+  return PREVIEW_VIEWPORT_PRESETS.find((preset) => preset.id === value)?.label ?? "";
 }
 
+/** The viewport a pick in the viewport select stores; a size kept when switching to Responsive. */
+function pickedViewport(
+  value: string,
+  current: PreviewViewportSetting,
+): PreviewViewportSetting | undefined {
+  if (value === FILL_VALUE) return FILL_PREVIEW_VIEWPORT;
+  if (value === RESPONSIVE_VALUE) {
+    return current._tag === "fill"
+      ? { _tag: "freeform", ...RESPONSIVE_SEED_SIZE }
+      : { _tag: "freeform", width: current.width, height: current.height };
+  }
+  const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.id === value);
+  return preset === undefined
+    ? undefined
+    : { _tag: "preset", width: preset.width, height: preset.height, presetId: preset.id };
+}
+
+const isValidDimension = (value: number) =>
+  Number.isInteger(value) &&
+  value >= PREVIEW_VIEWPORT_MIN_DIMENSION &&
+  value <= PREVIEW_VIEWPORT_MAX_DIMENSION;
+
+const zoomLabel = (zoomFactor: number) => `${Math.round(zoomFactor * 100)}%`;
+
+/** apps/web's ScreenRotationIcon. */
+const ScreenRotationIcon = <M>(h: Html.H<M>) =>
+  h
+    .el("svg")
+    .attrs({
+      viewBox: "0 0 24 24",
+      width: "16",
+      height: "16",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    })
+    .children(
+      h.el("rect").attrs({
+        x: "7.25",
+        y: "7.25",
+        width: "9.5",
+        height: "9.5",
+        rx: "1.4",
+        transform: "rotate(-45 12 12)",
+      }),
+      ...[
+        "M12.5 2a10 10 0 0 1 8.4 5.4",
+        "M20.8 3.5v4h-4",
+        "M11.5 22a10 10 0 0 1-8.4-5.4",
+        "M3.2 20.5v-4h4",
+      ].map((d) => h.el("path").key(d).attrs({ d })),
+    );
+
+type BrowserSettingsMessage = typeof BrowserSettingsMessage.Type;
 const BrowserSettingsMessage = UiSchema.TaggedEnum({
   ToggledAgentBrowserAccess: { enabled: Schema.Boolean },
   CompletedSaveSettings: { error: Schema.NullOr(Schema.String) },
@@ -110,6 +197,11 @@ const BrowserSettingsMessage = UiSchema.TaggedEnum({
     desktop: DesktopValues,
   },
   ToggledAdvanced: {},
+  ChangedClientSettings: { patch: ClientSettingsPatch },
+  CommittedViewportSize: {
+    axis: Schema.Literals(["width", "height"]),
+    value: Schema.NullOr(Schema.Number),
+  },
   PickedSearchEngine: { engine: BrowserSearchEngine },
   UpdatedCustomSearchUrl: { value: Schema.String },
   BlurredCustomSearchUrl: {},
@@ -224,8 +316,25 @@ export const BrowserSettings = Html.component({
       DismissedError: ($) => $.evolve({ error: null }),
       ReceivedSearchSettings: ($, { engine, customUrl, desktop }) =>
         $.evolve({ engine, customUrl, desktop }),
+      ChangedClientSettings: ($, { patch }) => $.run(SaveClientSettings.make({ patch })),
+      // Commit on blur or Enter so valid intermediate sizes are not saved per keystroke.
+      CommittedViewportSize: ($, { axis, value }) => {
+        const current = $.model.desktop?.viewport ?? DEFAULT_BROWSER_VIEWPORT;
+        if (current._tag === "fill" || value === null || !isValidDimension(value)) return $.model;
+        const width = axis === "width" ? value : current.width;
+        const height = axis === "height" ? value : current.height;
+        if (width * height > PREVIEW_VIEWPORT_MAX_AREA) return $.model;
+        if (width === current.width && height === current.height) return $.model;
+        return $.run(
+          SaveClientSettings.make({
+            patch: { browserDefaultViewport: { _tag: "freeform", width, height } },
+          }),
+        );
+      },
       PickedSearchEngine: ($, { engine }) =>
-        $.evolve({ engine }).run(SaveSearchSettings.make({ engine })),
+        $.evolve({ engine }).run(
+          SaveClientSettings.make({ patch: { browserSearchEngine: engine } }),
+        ),
       UpdatedCustomSearchUrl: ($, { value }) =>
         $.evolve({ customUrlDraft: value.slice(0, BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH) }),
       BlurredCustomSearchUrl: ($) => {
@@ -233,7 +342,7 @@ export const BrowserSettings = Html.component({
         if (draft === null) return $.model;
         const customUrl = draft.trim();
         return $.evolve({ customUrl, customUrlDraft: null }).run(
-          SaveSearchSettings.make({ customUrl }),
+          SaveClientSettings.make({ patch: { browserCustomSearchUrl: customUrl } }),
         );
       },
       PressedResetSearchEngine: ($) =>
@@ -241,7 +350,14 @@ export const BrowserSettings = Html.component({
           engine: DEFAULT_BROWSER_SEARCH_ENGINE,
           customUrl: "",
           customUrlDraft: null,
-        }).run(SaveSearchSettings.make({ engine: DEFAULT_BROWSER_SEARCH_ENGINE, customUrl: "" })),
+        }).run(
+          SaveClientSettings.make({
+            patch: {
+              browserSearchEngine: DEFAULT_BROWSER_SEARCH_ENGINE,
+              browserCustomSearchUrl: "",
+            },
+          }),
+        ),
     },
     subscriptions: () => [
       Subscription.make(
@@ -276,6 +392,48 @@ export const BrowserSettings = Html.component({
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
+      const disabled = !isElectron;
+      const desktop = model.desktop;
+      const change = (patch: ClientSettingsPatch) =>
+        BrowserSettingsMessage.ChangedClientSettings({ patch });
+      /** apps/web's SettingsUnavailableGroup: the notice on the web, the bare rows in Electron. */
+      const desktopOnly = <C extends View.Children<BrowserSettingsMessage>>(rows: C) =>
+        disabled ? [UnavailableGroup(h, m(msg("Only available in the desktop app.")), rows)] : rows;
+      const reset = (show: boolean, label: string, patch: ClientSettingsPatch) =>
+        !disabled && show
+          ? Settings.ResetButton(h, { label, onPress: change(patch), resolve: m })
+          : null;
+      const linkTarget = desktop?.linkTarget ?? DEFAULT_BROWSER_LINK_TARGET;
+      const autoShow = desktop?.autoShow ?? DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW;
+      const viewport = desktop?.viewport ?? DEFAULT_BROWSER_VIEWPORT;
+      const zoom = desktop?.zoom ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
+      const appearance = desktop?.appearance ?? DEFAULT_PREVIEW_APPEARANCE;
+      const frameRate = desktop?.frameRate ?? DEFAULT_BROWSER_RECORDING_FRAME_RATE;
+      const dimensionField = (axis: "width" | "height", value: number, label: string) =>
+        NumberField.Root(h, {
+          key: `viewport-${axis}`,
+          props: {
+            value,
+            min: PREVIEW_VIEWPORT_MIN_DIMENSION,
+            max: PREVIEW_VIEWPORT_MAX_DIMENSION,
+            format: { useGrouping: false },
+            disabled,
+          },
+          onEmit: NumberField.events(h, {
+            onUpdate: () => undefined,
+            onCommit: (committed) =>
+              BrowserSettingsMessage.CommittedViewportSize({ axis, value: committed }),
+          }),
+          view: (numberField) =>
+            numberField.root(h.div.class("w-20")).children(
+              NumberField.Group(h, numberField, {
+                label,
+                size: "sm",
+                resolve: m,
+                steppers: false,
+              }),
+            ),
+        });
       return Settings.Page(h).children(
         Settings.Section(h, {
           id: "browser-agent-access",
@@ -312,8 +470,17 @@ export const BrowserSettings = Html.component({
           title: m(msg("Browsing")),
           headerAction: null,
           children: [
-            UnavailableGroup(h, m(msg("Only available in the desktop app.")), [
-              BrowserProfilesRow(h, model.desktop, m),
+            isElectron
+              ? BrowserProfiles(h, {
+                  props: {
+                    defaultProfileReadOnly:
+                      (h.props.projectScope ?? null) !== null ||
+                      (h.props.checkoutScope ?? null) !== null,
+                  },
+                })
+              : null,
+            ...desktopOnly([
+              isElectron ? null : BrowserProfilesRow(h, desktop, m),
               Settings.Row(h, {
                 id: "browser-link-target",
                 title: m(msg("Open links in")),
@@ -322,24 +489,43 @@ export const BrowserSettings = Html.component({
                     "Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.",
                   ),
                 ),
-                control: DisabledSelect(
-                  h,
-                  m(LINK_TARGET_LABELS[model.desktop?.linkTarget ?? "system"] ?? ""),
-                  m(msg("Open links in")),
+                reset: reset(
+                  linkTarget !== DEFAULT_BROWSER_LINK_TARGET,
+                  m(msg("Reset link target to default")),
+                  { browserLinkTarget: DEFAULT_BROWSER_LINK_TARGET },
                 ),
+                control: disabled
+                  ? DisabledSelect(h, m(LINK_TARGET_LABELS[linkTarget]), m(msg("Open links in")))
+                  : SettingsSelect(h, {
+                      key: "link-target",
+                      label: m(msg("Open links in")),
+                      width: "w-full sm:w-40",
+                      value: linkTarget,
+                      options: BrowserLinkTarget.literals.map((target) => ({
+                        value: target,
+                        label: m(LINK_TARGET_LABELS[target]),
+                      })),
+                      onChange: (target) => change({ browserLinkTarget: target }),
+                    }),
               }),
               Settings.Row(h, {
                 id: "browser-auto-show-floating-preview",
                 title: m(msg("Auto-show floating preview")),
                 description: m(
                   msg(
-                    "Show the floating preview when an agent opens a browser or device unless the agent says otherwise.",
+                    "Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the right panel.",
                   ),
                 ),
+                reset: reset(
+                  autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+                  m(msg("Reset auto-show floating preview to default")),
+                  { browserAutoShowFloatingPreview: DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW },
+                ),
                 control: Switch(h, {
-                  checked: model.desktop?.autoShow ?? true,
-                  disabled: true,
+                  checked: autoShow,
+                  disabled,
                   label: m(msg("Auto-show floating preview")),
+                  onToggle: change({ browserAutoShowFloatingPreview: !autoShow }),
                 }),
               }),
             ]),
@@ -397,44 +583,155 @@ export const BrowserSettings = Html.component({
               onToggle: BrowserSettingsMessage.ToggledAdvanced(),
               label: m(msg("Advanced")),
               children: [
-                UnavailableGroup(h, m(msg("Only available in the desktop app.")), [
+                ...desktopOnly([
                   Settings.Row(h, {
+                    id: "browser-default-viewport",
                     title: m(msg("Default browser viewport")),
                     description: m(
                       msg(
                         "Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar.",
                       ),
                     ),
-                    control: DisabledSelect(
-                      h,
-                      model.desktop
-                        ? viewportLabel(model.desktop.viewport, m)
-                        : m(msg("Fill panel")),
-                      m(msg("Default browser viewport")),
-                      "sm:w-44",
+                    reset: reset(
+                      viewport._tag !== DEFAULT_BROWSER_VIEWPORT._tag,
+                      m(msg("Reset default browser viewport to default")),
+                      { browserDefaultViewport: DEFAULT_BROWSER_VIEWPORT },
                     ),
+                    control: disabled
+                      ? DisabledSelect(
+                          h,
+                          viewportLabel(viewport, m),
+                          m(msg("Default browser viewport")),
+                          "sm:w-44",
+                        )
+                      : h.div
+                          .class("flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto")
+                          .children(
+                            SettingsSelect(h, {
+                              key: "viewport",
+                              label: m(msg("Default browser viewport")),
+                              width: "w-full min-w-0 sm:w-44",
+                              value: viewportSelectValue(viewport),
+                              options: [
+                                { value: FILL_VALUE, label: m(msg("Fill panel")) },
+                                { value: RESPONSIVE_VALUE, label: m(msg("Responsive")) },
+                                ...PREVIEW_VIEWPORT_PRESETS.map((preset) => ({
+                                  value: preset.id,
+                                  label: preset.label,
+                                  detail: preset.detail,
+                                  group: m(
+                                    msg("Standard", { $context: "standard viewport sizes" }),
+                                  ),
+                                })),
+                              ],
+                              onChange: (value) => {
+                                const next = pickedViewport(value, viewport);
+                                return next === undefined
+                                  ? undefined
+                                  : change({ browserDefaultViewport: next });
+                              },
+                            }),
+                            viewport._tag === "fill"
+                              ? null
+                              : h.div.class("flex min-w-0 items-center gap-1").children(
+                                  dimensionField(
+                                    "width",
+                                    viewport.width,
+                                    m(msg("Default viewport width")),
+                                  ),
+                                  h.span.class("text-xs text-muted-foreground").children("×"),
+                                  dimensionField(
+                                    "height",
+                                    viewport.height,
+                                    m(msg("Default viewport height")),
+                                  ),
+                                  Tooltip.Trigger(h, {
+                                    key: "viewport-rotate",
+                                    label: m(msg("Rotate")),
+                                    render: (trigger) =>
+                                      Button(h, {
+                                        element: trigger(h.button),
+                                        variant: "ghost-muted",
+                                        size: "icon-sm",
+                                        onPress: change({
+                                          browserDefaultViewport: {
+                                            ...viewport,
+                                            width: viewport.height,
+                                            height: viewport.width,
+                                          },
+                                        }),
+                                      })
+                                        .attr(
+                                          "aria-label",
+                                          viewport.height >= viewport.width
+                                            ? m(msg("Rotate to landscape"))
+                                            : m(msg("Rotate to portrait")),
+                                        )
+                                        .children(ScreenRotationIcon(h)),
+                                  }),
+                                ),
+                          ),
                   }),
                   Settings.Row(h, {
+                    id: "browser-default-zoom",
                     title: m(msg("Default browser zoom")),
                     description: m(msg("Page zoom applied to new browser tabs.")),
-                    control: DisabledSelect(
-                      h,
-                      `${Math.round((model.desktop?.zoom ?? 1) * 100)}%`,
-                      m(msg("Default browser zoom")),
+                    reset: reset(
+                      zoom !== DEFAULT_PREVIEW_ZOOM_FACTOR,
+                      m(msg("Reset default browser zoom to default")),
+                      { browserDefaultZoomFactor: DEFAULT_PREVIEW_ZOOM_FACTOR },
                     ),
+                    control: disabled
+                      ? DisabledSelect(h, zoomLabel(zoom), m(msg("Default browser zoom")))
+                      : SettingsSelect(h, {
+                          key: "zoom",
+                          label: m(msg("Default browser zoom")),
+                          width: "w-full sm:w-40",
+                          value: String(zoom),
+                          options: PREVIEW_ZOOM_LEVELS.map((level) => ({
+                            value: String(level),
+                            label: zoomLabel(level),
+                          })),
+                          onChange: (value) => {
+                            const next = PREVIEW_ZOOM_LEVELS.find(
+                              (level) => String(level) === value,
+                            );
+                            return next === undefined
+                              ? undefined
+                              : change({ browserDefaultZoomFactor: next });
+                          },
+                        }),
                   }),
                   Settings.Row(h, {
+                    id: "browser-default-appearance",
                     title: m(msg("Default browser appearance")),
                     description: m(
                       msg(
                         "The color scheme pages are told to prefer. System follows your OS setting.",
                       ),
                     ),
-                    control: DisabledSelect(
-                      h,
-                      m(APPEARANCE_LABELS[model.desktop?.appearance ?? "system"] ?? ""),
-                      m(msg("Default browser appearance")),
+                    reset: reset(
+                      appearance !== DEFAULT_PREVIEW_APPEARANCE,
+                      m(msg("Reset default browser appearance to default")),
+                      { browserDefaultAppearance: DEFAULT_PREVIEW_APPEARANCE },
                     ),
+                    control: disabled
+                      ? DisabledSelect(
+                          h,
+                          m(APPEARANCE_LABELS[appearance]),
+                          m(msg("Default browser appearance")),
+                        )
+                      : SettingsSelect(h, {
+                          key: "appearance",
+                          label: m(msg("Default browser appearance")),
+                          width: "w-full sm:w-40",
+                          value: appearance,
+                          options: PreviewAppearancePreference.literals.map((value) => ({
+                            value,
+                            label: m(APPEARANCE_LABELS[value]),
+                          })),
+                          onChange: (value) => change({ browserDefaultAppearance: value }),
+                        }),
                   }),
                 ]),
               ],
@@ -446,18 +743,38 @@ export const BrowserSettings = Html.component({
           title: m(msg("Recordings")),
           headerAction: null,
           children: [
-            UnavailableGroup(h, m(msg("Only available in the desktop app.")), [
+            ...desktopOnly([
               Settings.Row(h, {
                 id: "browser-recording-frame-rate",
                 title: m(msg("Browser recording frame rate")),
                 description: m(
                   msg("Maximum recording rate. 30 fps saves CPU and storage; 60 fps is smoother."),
                 ),
-                control: DisabledSelect(
-                  h,
-                  `${model.desktop?.frameRate ?? 30} fps`,
-                  m(msg("Browser recording frame rate")),
+                reset: reset(
+                  frameRate !== DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+                  m(msg("Reset browser recording frame rate to default")),
+                  { browserRecordingFrameRate: DEFAULT_BROWSER_RECORDING_FRAME_RATE },
                 ),
+                control: disabled
+                  ? DisabledSelect(h, `${frameRate} fps`, m(msg("Browser recording frame rate")))
+                  : SettingsSelect(h, {
+                      key: "frame-rate",
+                      label: m(msg("Browser recording frame rate")),
+                      width: "w-full sm:w-40",
+                      value: String(frameRate),
+                      options: BROWSER_RECORDING_FRAME_RATES.map((rate) => ({
+                        value: String(rate),
+                        label: `${rate} fps`,
+                      })),
+                      onChange: (value) => {
+                        const next = BROWSER_RECORDING_FRAME_RATES.find(
+                          (rate) => String(rate) === value,
+                        );
+                        return next === undefined
+                          ? undefined
+                          : change({ browserRecordingFrameRate: next });
+                      },
+                    }),
               }),
               Settings.Row(h, {
                 id: "browser-recording-key-presses",
@@ -468,9 +785,12 @@ export const BrowserSettings = Html.component({
                   ),
                 ),
                 control: Switch(h, {
-                  checked: model.desktop?.showKeys ?? true,
-                  disabled: true,
+                  checked: desktop?.showKeys ?? false,
+                  disabled,
                   label: m(msg("Show key presses in recordings")),
+                  onToggle: change({
+                    browserRecordingShowKeyPresses: !(desktop?.showKeys ?? false),
+                  }),
                 }),
               }),
               Settings.Row(h, {
@@ -478,9 +798,12 @@ export const BrowserSettings = Html.component({
                 title: m(msg("Show mouse presses in recordings")),
                 description: m(msg("Highlight mouse presses and held buttons in new recordings.")),
                 control: Switch(h, {
-                  checked: model.desktop?.showMouse ?? true,
-                  disabled: true,
+                  checked: desktop?.showMouse ?? false,
+                  disabled,
                   label: m(msg("Show mouse presses in recordings")),
+                  onToggle: change({
+                    browserRecordingShowMousePresses: !(desktop?.showMouse ?? false),
+                  }),
                 }),
               }),
             ]),
@@ -504,6 +827,6 @@ export const BrowserSettings = Html.component({
     Component.provide([
       GetAgentsEnvironment.layer,
       SaveAgentsSettings.layer,
-      SaveSearchSettings.layer,
+      SaveClientSettings.layer,
     ]),
   );

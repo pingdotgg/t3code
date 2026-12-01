@@ -55,6 +55,8 @@ export const Group = <M>(
      * `label` too.
      */
     readonly suffix?: string | undefined;
+    /** `false` leaves out the decrease and increase buttons, as apps/web's bare input groups. */
+    readonly steppers?: boolean | undefined;
   },
 ) =>
   numberField
@@ -66,13 +68,15 @@ export const Group = <M>(
       ),
     )
     .children(
-      numberField
-        .decrement({
-          element: h.button
-            .attr("aria-label", (options.resolve ?? mFallback)(msg("Decrease")))
-            .class(STEP),
-        })
-        .children(Icons.minus(h, 16)),
+      options.steppers === false
+        ? null
+        : numberField
+            .decrement({
+              element: h.button
+                .attr("aria-label", (options.resolve ?? mFallback)(msg("Decrease")))
+                .class(STEP),
+            })
+            .children(Icons.minus(h, 16)),
       numberField.input(
         withBaseClass(
           h.input
@@ -90,11 +94,13 @@ export const Group = <M>(
             .attr("data-slot", "number-field-suffix")
             .class("self-center pr-2 text-xs")
             .children(options.suffix),
-      numberField
-        .increment({
-          element: h.button
-            .attr("aria-label", (options.resolve ?? mFallback)(msg("Increase")))
-            .class(STEP),
-        })
-        .children(Icons.plus(h, 16)),
+      options.steppers === false
+        ? null
+        : numberField
+            .increment({
+              element: h.button
+                .attr("aria-label", (options.resolve ?? mFallback)(msg("Increase")))
+                .class(STEP),
+            })
+            .children(Icons.plus(h, 16)),
     );
