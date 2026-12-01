@@ -1738,26 +1738,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   syntax: "*";
   inherits: false;
 }
-@property --scroll-area-overflow-x-start {
-  syntax: "*";
-  inherits: false;
-}
-@property --scroll-area-overflow-x-end {
-  syntax: "*";
-  inherits: false;
-}
-@property --scroll-area-overflow-y-start {
-  syntax: "*";
-  inherits: false;
-}
-@property --scroll-area-overflow-y-end {
-  syntax: "*";
-  inherits: false;
-}
-@property --terminal-drawer-drag-height {
-  syntax: "*";
-  inherits: false;
-}
 
 /* Virtualizers own their native scroll element, so they cannot use ScrollArea's
    viewport fade. Keep the scrollbar lane opaque while sharing the same fade
