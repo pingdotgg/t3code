@@ -63,6 +63,7 @@ import {
   KinListId,
   KinOrgId,
   KinRecordKey,
+  kinIsBankList,
   type KinFieldValue,
   type KinFileRef,
   type KinListDefinition,
@@ -551,7 +552,7 @@ export function KinListEntryBody(
         <ListSection>
           <ListRowLayout icon="person.2" label={whoSees.line} />
         </ListSection>
-      ) : ownerLevel && item.list !== "bank_transactions" ? (
+      ) : ownerLevel && (def === null ? item.list !== "bank_transactions" : !kinIsBankList(def)) ? (
         <ListSection>
           <KinWorkShareRow
             environmentId={environmentId}

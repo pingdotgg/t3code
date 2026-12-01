@@ -1,4 +1,5 @@
 import {
+  kinIsBankList,
   kinWhenFormat,
   kinWhenParts,
   type KinBankRowMatch,
@@ -62,8 +63,6 @@ const KIN_MONEY_LISTS = {
   nothingOwed: "Nothing owed",
   every: (count: number | null) => (count === null ? "Every invoice" : `Every invoice · ${count}`),
 } as const;
-
-const BANK_LIST = "bank_transactions";
 
 /** A tab with the host's count of what it lists; null where the host gave none. */
 export interface KinListTab extends KinListChip {
@@ -185,8 +184,8 @@ function standing(
   const zone = context.names.zone ?? null;
   const today = dayOf(context.now.getTime(), zone);
   const plain = { status: null as string | null, late: null as string | null, look: false };
-  switch (def.list) {
-    case BANK_LIST: {
+  switch (kinIsBankList(def) ? "bank" : def.list) {
+    case "bank": {
       const [first] = match?.to ?? [];
       if (record.state === "open") return { ...plain, status: words.unexplained, look: true };
       if (record.state === "dropped") return { ...plain, status: words.ignored };
@@ -273,7 +272,7 @@ export function kinMoneyListRow(
     readonly rates?: KinRates | null;
   } = {},
 ): KinMoneyListRowView {
-  const bank = def.list === BANK_LIST;
+  const bank = kinIsBankList(def);
   const { status, late, look } = standing(record, def, context, options.match);
   const party =
     record.party === undefined || record.party.key === (options.party ?? null)
@@ -368,11 +367,8 @@ export type KinMoneyListItem =
   | { readonly kind: "every"; readonly id: string; readonly label: string };
 
 /** Whether this list is one Money words its own way on the phone. */
-export const kinMoneyListWorded = (def: Pick<KinListDefinition, "list">) =>
-  def.list === BANK_LIST ||
-  def.list === "expenses" ||
-  def.list === "invoices" ||
-  def.list === "quotes";
+export const kinMoneyListWorded = (def: Pick<KinListDefinition, "list" | "name" | "builtIn">) =>
+  kinIsBankList(def) || def.list === "expenses" || def.list === "invoices" || def.list === "quotes";
 
 /**
  * What the list shows, in order. Bank lines and expenses under a heading per day, as the host
@@ -416,7 +412,7 @@ export function kinMoneyListItems(input: {
   const party = filter.party?.key ?? null;
   const byDay =
     input.dayOrdered &&
-    (def.list === BANK_LIST || def.list === "expenses") &&
+    (kinIsBankList(def) || def.list === "expenses") &&
     filter.groupBy === "none";
   const items: Array<KinMoneyListItem> = [];
   let current: string | null = null;

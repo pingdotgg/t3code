@@ -137,6 +137,14 @@ export const KinListDefinition = Schema.Struct({
 });
 export type KinListDefinition = typeof KinListDefinition.Type;
 
+/**
+ * The company's bank list: Kin's own, or the owner's list by that name that the host adopted as
+ * it. Its rows are the owner's and co-owners' only, however the list came to be.
+ */
+export const kinIsBankList = (def: Pick<KinListDefinition, "list" | "name" | "builtIn">) =>
+  !def.builtIn &&
+  (def.list === "bank_transactions" || def.name.trim().toLowerCase() === "bank transactions");
+
 export const KinListsInput = Schema.Struct({
   orgId: KinOrgId,
   /** Also the archived ones. */

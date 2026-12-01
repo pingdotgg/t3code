@@ -77,6 +77,7 @@ import {
   EnvironmentId,
   KinListId,
   KinOrgId,
+  kinIsBankList,
   type KinListDefinition,
   type KinListUpdateInput,
   type KinRecordKey,
@@ -484,10 +485,8 @@ function KinListEntries(
       ? {
           stateCounts: true,
           ...(def.list === "invoices" ? { partyTotals: true } : {}),
-          ...(def.list === "bank_transactions" ? { matches: true } : {}),
-          ...(def.list === "bank_transactions" || def.list === "expenses"
-            ? { newestFirst: true }
-            : {}),
+          ...(kinIsBankList(def) ? { matches: true } : {}),
+          ...(kinIsBankList(def) || def.list === "expenses" ? { newestFirst: true } : {}),
         }
       : {},
   );

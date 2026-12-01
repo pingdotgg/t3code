@@ -14,6 +14,7 @@ import {
   kinListTabs,
   kinMoneyListItems,
   kinMoneyListRow,
+  kinMoneyListWorded,
 } from "./kinMoneyLists.ts";
 
 // Invented lists, people and amounts only.
@@ -148,6 +149,16 @@ describe("kinMoneyListRow", () => {
       line: "Ignored",
       closed: true,
     });
+  });
+
+  it("words the owner's own list named Bank transactions as the bank, as the host adopted it", () => {
+    const adopted = def("owner_bank", { name: "Bank transactions" as never });
+    const one = record({ key: "OB-1", amount: inr(10_000), fields: { direction: "debit" } });
+    expect(kinMoneyListRow(one, adopted, context)).toMatchObject({
+      line: "Unexplained",
+      amount: "−₹100.00",
+    });
+    expect(kinMoneyListWorded(adopted)).toBe(true);
   });
 
   it("words an invoice by how late it is or when it falls due, the number last", () => {
