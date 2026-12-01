@@ -3051,6 +3051,35 @@ describe("MessagesTimeline thread find", () => {
   });
 });
 
+describe("MessagesTimeline history controls", () => {
+  it("wraps a long history error inside the chat lane without scrolling the timeline sideways", async () => {
+    setup();
+    const cursor = "eyJ2IjoxLCJzZXEiOjEwMDAyMDEwLCJzdCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAw".repeat(6);
+    const error = `Remote environment endpoint http://127.0.0.1:3783/api/orchestration/threads/00000000-0000-4000-8000-000000000001/history?cursor=${cursor}&deferWork=1&compactIds=1 timed out after 6000ms.`;
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={[message("Latest turn")]}
+        historyControls={{
+          hasMoreHistory: true,
+          loading: false,
+          error,
+          onLoadEarlier: () => {},
+        }}
+      />,
+    );
+    const status = await vi.waitFor(() => {
+      const element = screen.container.querySelector<HTMLElement>("p[role=status]");
+      expect(element?.textContent).toBe(error);
+      return element!;
+    });
+    const lane = status.closest<HTMLElement>(".chat-content-lane")!;
+    const scroller = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    expect(status.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+    expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
+  });
+});
+
 describe("compact reasoning math", () => {
   it.each([
     [
