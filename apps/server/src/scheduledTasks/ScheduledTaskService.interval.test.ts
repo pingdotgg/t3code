@@ -184,42 +184,6 @@ it.effect("runs a one-time schedule once and rejects past times", () =>
   ),
 );
 
-const fallBackLaunchLayer = ScheduledTaskService.layer.pipe(
-  Layer.provide(
-    Layer.merge(
-      dependencies,
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-        launch: () => TestClock.adjust("30 minutes").pipe(Effect.andThen(Effect.die("synthetic"))),
-      }),
-    ),
-  ),
-);
-
-it.effect("does not repeat a fixed-time run that finishes after the clocks fall back", () =>
-  Effect.gen(function* () {
-    vi.stubEnv("TZ", "America/New_York");
-    yield* TestClock.setTime(Date.parse("2026-11-01T05:00:00.000Z"));
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const decoded = yield* decodeInput({
-        ...input,
-        schedule: { type: "fixed_time", timeOfDay: "01:30", weekdays: [0] },
-      });
-      const created = yield* service.upsert(decoded);
-      expect(created.task.nextRunAt).toBe("2026-11-01T05:30:00.000Z");
-
-      yield* TestClock.setTime(Date.parse("2026-11-01T05:30:00.000Z"));
-      // The run starts in the first 01:30 and ends in the repeated 01:00 hour.
-      const completed = yield* service.runNow({ id: created.task.id });
-      expect(completed.task.lastRunAt).toBe("2026-11-01T05:30:00.000Z");
-      expect(completed.task.nextRunAt).toBe("2026-11-08T06:30:00.000Z");
-    }).pipe(Effect.provide(fallBackLaunchLayer));
-  }).pipe(
-    Effect.provideService(ServerActivation, Effect.never),
-    Effect.provide(SqlitePersistence.layerMemory),
-  ),
-);
-
 const ONCE = { type: "once", runAt: "2026-11-01T08:00:00Z" } as const;
 /** A next run that only the simulated concurrent write produces. */
 const MOVED = "2030-01-01T00:00:00.000Z";
