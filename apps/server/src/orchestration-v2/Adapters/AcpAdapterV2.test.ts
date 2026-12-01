@@ -491,6 +491,7 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
   readonly environment: (runtimeOrdinal: number) => Readonly<Record<string, string>>;
   readonly runtimeMode?: "full-access" | "approval-required";
   readonly watchPromptOutcome?: AcpAdapterV2Flavor["watchPromptOutcome"];
+  readonly readPromptBackgroundActivity?: AcpAdapterV2Flavor["readPromptBackgroundActivity"];
   readonly wrapPrompt?: (
     prompt: AcpSessionRuntime.AcpSessionRuntime["Service"]["prompt"],
   ) => AcpSessionRuntime.AcpSessionRuntime["Service"]["prompt"];
@@ -500,6 +501,7 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
 }) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const natives: Array<AcpSessionRuntime.AcpSessionRuntime["Service"]> = [];
+  const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const instanceId = ProviderInstanceId.make("acp-prompt-inactivity");
   const adapter = yield* makeAcpAdapterV2({
     instanceId,
@@ -510,6 +512,9 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
       ...(input.watchPromptOutcome === undefined
         ? {}
         : { watchPromptOutcome: input.watchPromptOutcome }),
+      ...(input.readPromptBackgroundActivity === undefined
+        ? {}
+        : { readPromptBackgroundActivity: input.readPromptBackgroundActivity }),
       ...(input.followAgentWorkState === true ? { followAgentWorkState: true } : {}),
       makeRuntime: makeMockRuntime({
         childProcessSpawner,
@@ -532,6 +537,9 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
     ...(input.followAgentWorkState === true
       ? { continuationRequests: { offer: () => Effect.void } }
       : {}),
+    testHooks: {
+      onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
+    },
   });
   const threadId = ThreadId.make("thread-acp-prompt-inactivity");
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -561,6 +569,7 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
   return {
     runtime,
     natives,
+    inactivityChecks,
     providerThread,
     startTurn,
     /** A turn still running makes the next start fail, without waiting on time. */
@@ -5436,6 +5445,53 @@ describe("AcpAdapterV2", () => {
       assert.equal(next?.status, "completed");
       assert.lengthOf(harness.natives, 2);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "extends the prompt inactivity deadline while background activity progresses or holds the deadline, and retires once it stops or defects",
+    () =>
+      Effect.gen(function* () {
+        let activity:
+          | { readonly holdsDeadline: boolean; readonly progressToken: string }
+          | undefined = { holdsDeadline: false, progressToken: "worker-1:10:0" };
+        const harness = yield* makePromptInactivityHarness({
+          environment: () => ({ T3_ACP_HANG_PROMPT_FOREVER: "1" }),
+          readPromptBackgroundActivity: () => Effect.sync(() => activity),
+        });
+        yield* harness.startTurn(1);
+
+        // Changing progressToken extends the deadline past 15 minutes.
+        activity = { holdsDeadline: false, progressToken: "worker-1:40:1" };
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(harness.inactivityChecks), "rearm");
+        assert.isTrue(yield* harness.nextTurnRejected(2));
+
+        // holdsDeadline: true keeps the turn alive even with an unchanged progressToken.
+        activity = { holdsDeadline: true, progressToken: "worker-1:40:1" };
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(harness.inactivityChecks), "rearm");
+        assert.isTrue(yield* harness.nextTurnRejected(2));
+
+        // Clearing holdsDeadline with no further progress retires after 15 minutes.
+        activity = { holdsDeadline: false, progressToken: "worker-1:40:1" };
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(harness.inactivityChecks), "retired");
+        const [silent] = yield* harness.terminals(1);
+        assert.equal(silent?.status, "failed");
+        assert.include(silent?.failure?.message, "15 minutes");
+
+        // A defect in readPromptBackgroundActivity fails closed and still retires at 15 minutes.
+        const defectHarness = yield* makePromptInactivityHarness({
+          environment: () => ({ T3_ACP_HANG_PROMPT_FOREVER: "1" }),
+          readPromptBackgroundActivity: () => Effect.die("background probe crashed"),
+        });
+        yield* defectHarness.startTurn(1);
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(defectHarness.inactivityChecks), "retired");
+        const [defected] = yield* defectHarness.terminals(1);
+        assert.equal(defected?.status, "failed");
+        assert.include(defected?.failure?.message, "15 minutes");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   // regression: #34160 a turn failed as silent right after the computer woke from sleep

@@ -14,6 +14,7 @@ import {
   readAntigravityChildWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityPendingReply,
+  readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
@@ -1277,5 +1278,234 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       });
       expect(yield* childAtWork(revived)).toEqual(AT_WORK);
     }),
+  );
+
+  it.effect(
+    "reports active swarm worker transcript progress and open tools while failing closed on parked, killed, or linked records",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-activity-" });
+        const workerOne = "11111111-1111-4000-8000-111111111111";
+        const workerTwo = "22222222-2222-4000-8000-222222222222";
+        const brainFile = (segments: ReadonlyArray<string>) =>
+          path.join(profile, "antigravity-acp", "brain", ...segments);
+        const writeFile = (segments: ReadonlyArray<string>, body: string) => {
+          const file = brainFile(segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+        const writeMembers = (members: Record<string, unknown>) =>
+          writeFile(
+            [ROOT, ".system_generated", "swarm", "members.json"],
+            JSON.stringify({ title: "Swarm", members }),
+          );
+        const writeTranscript = (convId: string, steps: ReadonlyArray<Record<string, unknown>>) =>
+          writeFile(
+            [convId, ".system_generated", "logs", "transcript.jsonl"],
+            `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
+          );
+        const activity = (rootSessionId = ROOT) =>
+          readAntigravityPromptBackgroundActivity({ profileDirectory: profile, rootSessionId });
+
+        // Missing roster or invalid session id fails closed.
+        expect(yield* activity()).toBeUndefined();
+        expect(yield* activity("../escape")).toBeUndefined();
+
+        // Corrupt JSON fails closed.
+        yield* writeFile([ROOT, ".system_generated", "swarm", "members.json"], "{bad-json");
+        expect(yield* activity()).toBeUndefined();
+
+        // Oversized members.json (> 1 MiB) fails closed.
+        yield* writeFile(
+          [ROOT, ".system_generated", "swarm", "members.json"],
+          JSON.stringify({
+            members: {
+              worker: {
+                conversation_id: workerOne,
+                role: "worker",
+                wake_mode: "working",
+                padding: "x".repeat(1024 * 1024 + 64),
+              },
+            },
+          }),
+        );
+        expect(yield* activity()).toBeUndefined();
+
+        // Coordinator, self conversation_id, parked, killed, and stopped members do not count as working.
+        yield* writeMembers({
+          coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "working" },
+          selfImpostor: { conversation_id: ROOT, role: "worker", wake_mode: "working" },
+          parkedMentions: {
+            conversation_id: workerOne,
+            role: "worker",
+            desired_state: "RUNNING",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+          },
+          parkedAnything: {
+            conversation_id: workerTwo,
+            role: "worker",
+            desired_state: "RUNNING",
+            phase: "RUNNING",
+            wake_mode: "anything",
+          },
+          killedFlag: {
+            conversation_id: "33333333-3333-4000-8000-333333333333",
+            role: "worker",
+            killed: true,
+            wake_mode: "working",
+          },
+          killedPhase: {
+            conversation_id: "44444444-4444-4000-8000-444444444444",
+            role: "worker",
+            desired_state: "KILLED",
+            phase: "KILLED",
+            wake_mode: "working",
+          },
+          stopped: {
+            conversation_id: "55555555-5555-4000-8000-555555555555",
+            role: "worker",
+            desired_state: "STOPPED",
+            phase: "STOPPED",
+            wake_mode: "working",
+          },
+        });
+        expect(yield* activity()).toBeUndefined();
+
+        // A working worker without a transcript yet reports a deterministic baseline token.
+        yield* writeMembers({
+          coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+          worker: {
+            conversation_id: workerOne,
+            role: "worker",
+            desired_state: "RUNNING",
+            phase: "RUNNING",
+            wake_mode: "working",
+          },
+        });
+        const initial = yield* activity();
+        expect(initial).toEqual({
+          holdsDeadline: false,
+          progressToken: `${workerOne}:0:-1`,
+        });
+
+        // A worker marked SUBAGENT_STATE_KILLED in subagents/ is excluded even if members.json lags.
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${workerOne}.json`],
+          JSON.stringify({ conversationId: workerOne, state: "SUBAGENT_STATE_KILLED" }),
+        );
+        expect(yield* activity()).toBeUndefined();
+
+        // Mark worker alive again and verify transcript growth updates progressToken.
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${workerOne}.json`],
+          JSON.stringify({ conversationId: workerOne, state: "SUBAGENT_STATE_ALIVE" }),
+        );
+        yield* writeTranscript(workerOne, [
+          { step_index: 0, type: "PLANNER_RESPONSE", status: "DONE", content: "Investigating" },
+        ]);
+        const afterStep0 = yield* activity();
+        expect(afterStep0?.holdsDeadline).toBe(false);
+        expect(afterStep0?.progressToken).not.toBe(initial?.progressToken);
+
+        // Single open tool call sets holdsDeadline: true.
+        yield* writeTranscript(workerOne, [
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [{ name: "run_command", args: { CommandLine: '"vp test"' } }],
+          },
+        ]);
+        const withOpenTool = yield* activity();
+        expect(withOpenTool?.holdsDeadline).toBe(true);
+        expect(withOpenTool?.progressToken).not.toBe(afterStep0?.progressToken);
+
+        // Parallel [read_file, run_command] with one GENERIC DONE still has run_command open.
+        yield* writeTranscript(workerOne, [
+          {
+            step_index: 2,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [
+              { name: "read_file", args: { Path: '"/project/a.ts"' } },
+              { name: "run_command", args: { CommandLine: '"vp test"' } },
+            ],
+          },
+          { step_index: 3, type: "GENERIC", status: "DONE", content: "file contents" },
+        ]);
+        expect((yield* activity())?.holdsDeadline).toBe(true);
+
+        // A RUNNING tool result step also holds the deadline.
+        yield* writeTranscript(workerOne, [
+          {
+            step_index: 2,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [{ name: "run_command", args: { CommandLine: '"vp test"' } }],
+          },
+          { step_index: 3, type: "GENERIC", status: "RUNNING", content: "running..." },
+        ]);
+        expect((yield* activity())?.holdsDeadline).toBe(true);
+
+        // Completed tool calls and swarm_wait do not hold the deadline indefinitely.
+        yield* writeTranscript(workerOne, [
+          {
+            step_index: 2,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [
+              { name: "post_message", args: { text: '"@coordinator done"' } },
+              { name: "swarm_wait", args: { since: 5 } },
+            ],
+          },
+          { step_index: 3, type: "GENERIC", status: "DONE", content: "posted #6" },
+        ]);
+        expect((yield* activity())?.holdsDeadline).toBe(false);
+
+        yield* writeTranscript(workerOne, [
+          {
+            step_index: 4,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [{ name: "swarm_wait", args: { since: 6 } }],
+          },
+        ]);
+        expect((yield* activity())?.holdsDeadline).toBe(false);
+
+        // Symlinked worker transcript fails closed.
+        const outside = path.join(profile, "outside.jsonl");
+        yield* fs.writeFileString(
+          outside,
+          `${JSON.stringify({ step_index: 9, type: "PLANNER_RESPONSE", status: "DONE" })}\n`,
+        );
+        const workerTranscript = brainFile([
+          workerOne,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        ]);
+        yield* fs.remove(workerTranscript);
+        yield* fs.symlink(outside, workerTranscript);
+        expect(yield* activity()).toBeUndefined();
+
+        // Symlinked members.json fails closed.
+        const outsideMembers = path.join(profile, "outside-members.json");
+        yield* fs.writeFileString(
+          outsideMembers,
+          JSON.stringify({
+            members: {
+              worker: { conversation_id: workerTwo, role: "worker", wake_mode: "working" },
+            },
+          }),
+        );
+        const membersPath = brainFile([ROOT, ".system_generated", "swarm", "members.json"]);
+        yield* fs.remove(membersPath);
+        yield* fs.symlink(outsideMembers, membersPath);
+        expect(yield* activity()).toBeUndefined();
+      }),
   );
 });
