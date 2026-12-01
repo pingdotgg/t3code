@@ -4650,6 +4650,33 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "shows the root thread a form a background grandchild asks after its call completed",
+    () =>
+      Effect.gen(function* () {
+        const form = { ...colorForm, sessionID: DEEP };
+        const { runtime, thread } = yield* resumed([
+          ...nestedLaunch,
+          event("session.execution.succeeded", { sessionID: DEEP }),
+          deepReport("completed"),
+          // The grandchild of a foreground child starts a turn of its own.
+          event("session.execution.started", { sessionID: DEEP }),
+          event("form.created", { form }),
+        ]);
+        const requested = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "runtime_request.updated"),
+          Stream.runHead,
+          Effect.map(Option.getOrUndefined),
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(withLineage(thread));
+        const requestEvent = yield* Fiber.join(requested);
+        assert(requestEvent?.type === "runtime_request.updated");
+        assert.equal(requestEvent.runtimeRequest.nativeRequestRef?.nativeId, form.id);
+        assert.equal(requestEvent.threadId, threadId);
+      }),
+  );
+
   it.effect("keeps a background child's question open past its parent's turn end", () =>
     Effect.gen(function* () {
       const form = { ...colorForm, sessionID: CHILD };

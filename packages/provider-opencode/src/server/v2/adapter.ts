@@ -1044,16 +1044,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const requestTurn = (sessionId: string) => {
       const state = ownerOf(sessionId);
       if (state === undefined) return undefined;
-      const background = callsAbove(sessionId).findLast((call) => call.background);
+      const calls = callsAbove(sessionId);
+      const background = calls.findLast((call) => call.background);
       if (background !== undefined) {
         if (isOrchestrationV2WorkActive(background.status)) {
           return { state, turn: background.turn, detached: false };
         }
         // A finished background subagent can start turns of its own (a shell's end note). No run
-        // owns them, so its requests go to the parent thread outside any run.
+        // owns them, so its requests go to the root thread outside any run.
         return threads.get(sessionId)?.active === undefined
           ? undefined
-          : { state, turn: background.turn, detached: true };
+          : { state, turn: calls.at(-1)!.turn, detached: true };
       }
       return state.active === undefined
         ? undefined
