@@ -4,7 +4,7 @@ import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
-import { deriveLayout, fullScreenPadHasColumns } from "../../../lib/layout";
+import { deriveLayout, windowHasColumnsBeforeMetrics } from "../../../lib/layout";
 import {
   NATIVE_METRICS_TIMEOUT_MS,
   nativeWorkspaceColumnsSupportedFor,
@@ -172,13 +172,13 @@ export function readLaunchLink(): Promise<string | null> {
 /**
  * Where a cold start without a link opens. A window that starts with columns reopens the last
  * chat beside the list instead of an empty detail column; a compact window opens on the list.
- * It waits for the first layout metrics as long as the workspace itself does, except in a
- * full-screen iPad window, whose size alone says it has columns.
+ * It waits for the first layout metrics as long as the workspace itself does, except where the
+ * window's size alone answers, such as a phone's narrow window or a full-screen iPad.
  */
 export async function launchWorkspaceURL(): Promise<string | null> {
   if (!REMEMBERS) return null;
   // The navigation tree renders once this resolves, and the first metrics can take 250 ms:
-  // the native view waits that long for a hinge before it reports a window without one.
+  // the native view waits that long for a hinge on a model it has not seen before.
   const metrics = launchColumnsKnown() ? null : firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
@@ -208,11 +208,13 @@ export function launchURLNow(): string | null | undefined {
 }
 
 function launchColumnsKnown() {
-  return fullScreenPadHasColumns({
-    isPad: Platform.OS === "ios" && Platform.isPad,
-    window: Dimensions.get("window"),
-    screen: Dimensions.get("screen"),
-  });
+  return (
+    windowHasColumnsBeforeMetrics({
+      isPad: Platform.OS === "ios" && Platform.isPad,
+      window: Dimensions.get("window"),
+      screen: Dimensions.get("screen"),
+    }) !== undefined
+  );
 }
 
 function reopenedThreadURL() {

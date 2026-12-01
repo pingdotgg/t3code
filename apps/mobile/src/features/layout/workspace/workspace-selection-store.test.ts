@@ -54,7 +54,7 @@ vi.mock("../../../native/NativeWorkspaceColumns", () => ({
 }));
 vi.mock("../../../lib/layout", () => ({
   deriveLayout: () => ({ usesSplitView: true }),
-  fullScreenPadHasColumns: () => true,
+  windowHasColumnsBeforeMetrics: () => true,
 }));
 // The environment catalog and the chat's snapshot have not loaded yet, as on a cold start.
 vi.mock("../../../connection/catalog", () => ({

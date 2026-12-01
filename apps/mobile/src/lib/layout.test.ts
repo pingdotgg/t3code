@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   alignListPaneToHinge,
   deriveLayout,
-  fullScreenPadHasColumns,
+  windowHasColumnsBeforeMetrics,
   deriveThreadArrangementSizing,
   deriveThreadWorkLogSizing,
   deriveWorkspacePaneLayout,
@@ -132,7 +132,7 @@ describe("width classes", () => {
   });
 });
 
-describe("fullScreenPadHasColumns", () => {
+describe("windowHasColumnsBeforeMetrics", () => {
   const screen = { width: 820, height: 1180 };
   it.each([
     { name: "a full-screen iPad", isPad: true, window: screen, columns: true },
@@ -146,11 +146,45 @@ describe("fullScreenPadHasColumns", () => {
       name: "an iPad window that shares the screen",
       isPad: true,
       window: { width: 780, height: 820 },
+      columns: undefined,
+    },
+    {
+      name: "a narrow iPad window",
+      isPad: true,
+      window: { width: 375, height: 820 },
       columns: false,
     },
-    { name: "a phone", isPad: false, window: screen, columns: false },
-  ])("$name: $columns", ({ isPad, window, columns }) => {
-    expect(fullScreenPadHasColumns({ isPad, window, screen })).toBe(columns);
+    { name: "a wide phone window", isPad: false, window: screen, columns: undefined },
+    {
+      name: "a phone",
+      isPad: false,
+      window: { width: 440, height: 956 },
+      screen: { width: 440, height: 956 },
+      columns: false,
+    },
+  ])("$name: $columns", ({ isPad, window, columns, ...rest }) => {
+    expect(windowHasColumnsBeforeMetrics({ isPad, window, screen: rest.screen ?? screen })).toBe(
+      columns,
+    );
+  });
+
+  it("matches the layout that any first metrics give a narrow window", () => {
+    const window = { width: 599, height: 900 };
+    for (const hasHinge of [true, false]) {
+      const nativeMetrics = {
+        ...window,
+        hasHinge,
+        horizontalSizeClass: "regular" as const,
+        verticalBarEdge: "left" as const,
+        safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
+        reservedRegions: [],
+      };
+      for (const nativeWorkspace of [true, false]) {
+        expect(deriveLayout({ ...window, nativeMetrics, nativeWorkspace }).usesSplitView).toBe(
+          false,
+        );
+      }
+    }
   });
 
   it("agrees with the layout the first metrics give that window", () => {
