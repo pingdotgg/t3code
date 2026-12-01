@@ -1,7 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
-  continueIssuePage,
+  applyIssueContinuations,
   groupIssues,
   holdIssuePages,
   issueFilterScopes,
@@ -20,9 +20,9 @@ import type {
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -42,14 +42,17 @@ import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useProjects } from "../../state/entities";
 import { issueEnvironment, useIssueList } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentPresentations } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceState } from "../../state/workspace";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
-import { issueParamsKey } from "./issueParams";
+import {
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "../layout/workspace/WorkspaceTabsContext";
+import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
 import { issueListFiltersAtom, issueSearchQuery } from "./issueListFilters";
@@ -113,9 +116,11 @@ export function IssuesScreen(
   const gt = useGT();
   const messages = useMessages();
   const primaryColumn = use(NativePrimaryColumnContext);
-  const workspace = useWorkspaceTabs()!;
+  const workspace = useWorkspaceTabControls()!;
+  const tab = useWorkspaceTabsSelector((state) => state.tabs.issues)!;
   const { environments } = useWorkspaceState();
-  const configs = useAtomValue(environmentServerConfigsAtom);
+  // Without providers, so a provider status check does not re-render the list.
+  const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const projects = useProjects();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
@@ -124,7 +129,6 @@ export function IssuesScreen(
   const bottomSafeArea =
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
   const listRef = useRef<LegendListRef>(null);
-  const tab = workspace.state.tabs.issues;
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("issues"));
   useSearchScrollRestoration(tab.searchMode, () => {
     void listRef.current?.scrollToOffset({
@@ -159,8 +163,20 @@ export function IssuesScreen(
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
   const list = useIssueList(targets);
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages, JSON.stringify(targets));
+  const [pagesAtom] = useState(() =>
+    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  );
+  const [pages, setPages] = useAtom(pagesAtom);
+  const listKey = JSON.stringify(targets);
+  const held = holdIssuePages(list.answers, pages, listKey);
+  const activeListKey = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
+  useLayoutEffect(() => {
+    activeListKey.current = listKey;
+    return () => {
+      activeListKey.current = null;
+    };
+  }, [listKey]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const result = await loadPage({ environmentId, input: { ...listInput, cursors } });
@@ -183,23 +199,23 @@ export function IssuesScreen(
     ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
   );
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
+  const needsRetry = continuable.some(([, page]) => page.moreFailed);
   const loadMore = async (retry = false) => {
     // With nothing to continue, the spinner and new pages would only re-fire onEndReached forever.
-    if (loading.current || continuable.length === 0 || (moreFailure !== null && !retry)) return;
+    if (loading.current || continuable.length === 0 || (needsRetry && !retry)) return;
     loading.current = true;
     setLoadingMore(true);
     const loaded = await Promise.all(
-      continuable.map(
-        async ([environmentId, page]) =>
-          [
-            environmentId,
-            continueIssuePage(page, await readPage(environmentId, page.nextCursors)),
-          ] as const,
-      ),
+      continuable.map(async ([environmentId, page]) => ({
+        environmentId,
+        page,
+        result: await readPage(environmentId, page.nextCursors),
+      })),
     );
     loading.current = false;
     setLoadingMore(false);
-    setPages(new Map([...held, ...loaded]));
+    if (activeListKey.current !== listKey) return;
+    setPages((current) => applyIssueContinuations(current, list.readAnswers(), listKey, loaded));
   };
 
   const groups = groupIssues(held, query, projects, sort);
@@ -347,7 +363,7 @@ export function IssuesScreen(
           <IssueListRow
             item={item}
             onSelect={selectIssue}
-            selected={selectedKey === rowKey(item)}
+            selected={isSelectedIssueRow(selectedKey, item)}
             sidebar={sidebar}
           />
         )}
@@ -471,9 +487,11 @@ export function IssuesScreen(
                 accessibilityLabel={gt("Loading more issues")}
               />
             </View>
-          ) : moreFailure ? (
+          ) : needsRetry ? (
             <View className="items-center gap-2 px-8 py-4">
-              <Text className="text-xs text-foreground-muted">{moreFailure}</Text>
+              {moreFailure ? (
+                <Text className="text-xs text-foreground-muted">{moreFailure}</Text>
+              ) : null}
               <Button
                 label={gt("Try again")}
                 accessibilityLabel={gt("Retry loading more issues")}

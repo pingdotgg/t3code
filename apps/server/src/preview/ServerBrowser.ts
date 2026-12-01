@@ -47,6 +47,8 @@ import {
   ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   type PreviewAppearancePreference,
+  PREVIEW_TITLE_MAX_LENGTH,
+  truncatePreviewTitle,
 } from "@t3tools/contracts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -124,6 +126,12 @@ const AGENT_CURSOR_MOVE_MS = 160;
 const AGENT_CURSOR_CLICK_LEAD_MS = 40;
 /** A dialog blocks page script, so a desktop size read gives up after this. */
 const DESKTOP_VIEWPORT_READ_TIMEOUT = "1 second";
+/**
+ * A screencast that never acknowledges a pause or resume holds the capture lock no
+ * longer than this. Twice this plus the 10 second snapshot deadline fits the broker's
+ * 15 second budget.
+ */
+const SCREENCAST_SETTLE_TIMEOUT_MS = 2000;
 /** A desktop page that keeps its size draws nothing on a resize, so the wait gives up. */
 const DESKTOP_RESIZE_WAIT_MS = 1000;
 /** Answered only once the guest paints a frame; one pixel keeps it cheap. */
@@ -442,6 +450,7 @@ interface Recording {
   readonly session: CDPSession;
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
+  screencastParams: Promise<void>;
 }
 
 interface DialogResponse {
@@ -568,6 +577,9 @@ const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
+// Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
+const cutDialogText = (text: string) => text.slice(0, 4_000).replace(/[\uD800-\uDBFF]$/, "");
+
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
 const pushBounded = <A>(
@@ -620,11 +632,15 @@ const editingCommand = (key: string, modifiers: number) => {
   return command ? { commands: [command] } : null;
 };
 
-const TITLE_LIMIT = 512;
 const TITLE_WORLD = "t3-preview-title";
 // Observe root replacement without subscribing to body subtree mutations.
 const titleChange = (reported: string) => `new Promise((resolve) => {
-  const changed = () => document.title.slice(0, ${TITLE_LIMIT}) !== ${JSON.stringify(reported)};
+  const truncate = (title) => {
+    const cut = title.slice(0, ${PREVIEW_TITLE_MAX_LENGTH}).replace(/[\\uD800-\\uDBFF]$/u, '');
+    const indicators = /\\p{RI}+$/u.exec(cut)?.[0].length ?? 0;
+    return indicators % 4 === 2 && /^\\p{RI}/u.test(title.slice(cut.length)) ? cut.slice(0, -2) : cut;
+  };
+  const changed = () => truncate(document.title) !== ${JSON.stringify(reported)};
   if (changed()) return resolve();
   let head;
   let root;
@@ -818,8 +834,8 @@ const make = Effect.gen(function* () {
     tab.dialog
       ? {
           type: tab.dialog.type,
-          message: tab.dialog.message.slice(0, 4000),
-          defaultValue: tab.dialog.defaultValue.slice(0, 4000),
+          message: cutDialogText(tab.dialog.message),
+          defaultValue: cutDialogText(tab.dialog.defaultValue),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -958,7 +974,7 @@ const make = Effect.gen(function* () {
     // A navigation that starts and fails during the title read leaves the URL unchanged.
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
-    const title = (await tab.page.title().catch(() => "")).slice(0, TITLE_LIMIT);
+    const title = truncatePreviewTitle(await tab.page.title().catch(() => ""));
     if (
       tab.navigationGeneration !== generation ||
       tab.loadError !== loadError ||
@@ -2532,6 +2548,7 @@ const make = Effect.gen(function* () {
           session: opened,
           startedAt: new Date().toISOString(),
           framesInFlight,
+          screencastParams: Promise.resolve(),
         };
         tab.recording = recording;
         return recording;
@@ -2547,23 +2564,51 @@ const make = Effect.gen(function* () {
     return started;
   };
 
+  // Like viewers, recordings queue a restart behind any unanswered stop even
+  // after the snapshot stops waiting for that session.
+  const setRecordingScreencast = (tab: ServerTab, recording: Recording, paused: boolean) => {
+    recording.screencastParams = recording.screencastParams.then(async () => {
+      if (tab.recording !== recording || (!paused && tab.capturing > 0)) return;
+      await recording.session
+        .send(
+          paused ? "Page.stopScreencast" : "Page.startScreencast",
+          paused ? undefined : RECORDING_SCREENCAST,
+        )
+        .catch(constVoid);
+    });
+    return recording.screencastParams;
+  };
+
+  // A stalled viewer or recording keeps its own late answer; the capture goes on without it.
+  const settleScreencasts = async (pending: ReadonlyArray<Promise<unknown> | undefined>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settled = await Promise.race([
+      Promise.all(pending).then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), SCREENCAST_SETTLE_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return settled;
+  };
+
   const withScreencastsPaused = <A>(tab: ServerTab, capture: () => Promise<A>): Promise<A> =>
     withCaptureLock(tab, async () => {
       tab.capturing += 1;
       const recording = tab.recording;
       try {
-        await Promise.all([
+        await settleScreencasts([
           ...[...tab.viewers].map((viewer) => viewer.pause()),
-          recording?.session.send("Page.stopScreencast").catch(constVoid),
+          recording ? setRecordingScreencast(tab, recording, true) : undefined,
         ]);
         return await capture();
       } finally {
         tab.capturing -= 1;
 
-        await Promise.all([
+        await settleScreencasts([
           ...[...tab.viewers].map((viewer) => viewer.resume()),
           recording && tab.recording === recording
-            ? recording.session.send("Page.startScreencast", RECORDING_SCREENCAST).catch(constVoid)
+            ? setRecordingScreencast(tab, recording, false)
             : undefined,
         ]);
       }
@@ -2579,9 +2624,13 @@ const make = Effect.gen(function* () {
         });
       }
       try {
-        await recording.session.send("Page.stopScreencast").catch(constVoid);
+        if (!(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))) {
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message: "The recording's screencast stop timed out; the recording was discarded.",
+          });
+        }
         await Promise.all(recording.framesInFlight);
-        await recording.session.detach().catch(constVoid);
         // A screencast can miss the last paint when the page goes idle.
         if (!tab.closing && !tab.dialog) {
           const finalFrame = await ServerBrowserPage.captureFinalRecordingFrame(
@@ -2664,8 +2713,13 @@ const make = Effect.gen(function* () {
           uploadedAttachmentId: pendingId,
         };
       } finally {
-        await recording.encoder.close().catch(constVoid);
+        // Retire before cleanup so a late queued restart cannot revive this
+        // recording. Cleanup acknowledgements must not keep the capture lock.
         tab.recording = null;
+        await settleScreencasts([
+          recording.session.detach().catch(constVoid),
+          recording.encoder.close().catch(constVoid),
+        ]);
       }
     });
 
