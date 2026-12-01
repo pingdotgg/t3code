@@ -14,7 +14,19 @@ function promptForCard(
   if (card.parentCardId === null) return taskPrompt(card, null, []);
   const sameBoard = cards.filter((entry) => entry.environmentId === card.environmentId);
   const requirement = sameBoard.find((entry) => entry.id === card.parentCardId) ?? null;
-  const siblings = sameBoard.filter((entry) => entry.parentCardId === card.parentCardId);
+  // Its own requirement's tasks, and any other card it waits on, whose line goes in the brief.
+  const siblings = sameBoard
+    .filter(
+      (entry) => entry.parentCardId === card.parentCardId || card.blockedBy.includes(entry.id),
+    )
+    .map((entry) => {
+      if (entry.parentCardId === card.parentCardId || entry.summaryHeadline !== null) return entry;
+      // Another requirement not yet accepted has no line of its own: its tasks' lines say it.
+      const lines = sameBoard
+        .filter((part) => part.parentCardId === entry.id && part.archivedAt === null)
+        .flatMap((part) => (part.summaryHeadline === null ? [] : [part.summaryHeadline]));
+      return lines.length === 0 ? entry : { ...entry, summaryHeadline: lines.join("; ") };
+    });
   return taskPrompt(card, requirement, siblings);
 }
 

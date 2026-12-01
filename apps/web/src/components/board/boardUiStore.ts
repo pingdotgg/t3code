@@ -36,6 +36,8 @@ interface BoardUiState {
    * user closed it. A requirement not here opens on its task under way.
    */
   readonly expandedTasks: Readonly<Record<string, string | null>>;
+  /** How each requirement shows its tasks, by requirement key; a list unless the user chose. */
+  readonly taskViews: Readonly<Record<string, "list" | "graph">>;
   /** Opens a card from a list: its path starts over. Null closes it. */
   openCardDetail: (pathKey: string, key: BoardCardKey | null) => void;
   /** Opens a card from the open one, so back returns there. */
@@ -55,6 +57,7 @@ interface BoardUiState {
   setShowArchive: (show: boolean) => void;
   setShowOlderDone: (show: boolean) => void;
   setExpandedTask: (requirementKey: string, taskId: string | null) => void;
+  setTaskView: (requirementKey: string, view: "list" | "graph") => void;
 }
 
 export const useBoardUiStore = create<BoardUiState>((set) => ({
@@ -65,6 +68,7 @@ export const useBoardUiStore = create<BoardUiState>((set) => ({
   showArchive: false,
   showOlderDone: false,
   expandedTasks: {},
+  taskViews: {},
   openCardDetail: (pathKey, key) =>
     set((state) => ({ cardPaths: { ...state.cardPaths, [pathKey]: key === null ? [] : [key] } })),
   followCard: (pathKey, key, fallback = []) =>
@@ -88,6 +92,8 @@ export const useBoardUiStore = create<BoardUiState>((set) => ({
   setShowOlderDone: (show) => set({ showOlderDone: show }),
   setExpandedTask: (requirementKey, taskId) =>
     set((state) => ({ expandedTasks: { ...state.expandedTasks, [requirementKey]: taskId } })),
+  setTaskView: (requirementKey, view) =>
+    set((state) => ({ taskViews: { ...state.taskViews, [requirementKey]: view } })),
 }));
 
 export const sameCardKey = (a: BoardCardKey | null, b: BoardCardKey | null) =>

@@ -3,6 +3,7 @@ import {
   type BoardCardId,
   type BoardDecision,
   type BoardDecisionEntry,
+  blockerHolds,
   boardTaskPrompt,
   type BoardTaskStep,
   MAX_TASK_STEPS,
@@ -18,23 +19,21 @@ type TaskCard = Pick<
   "id" | "column" | "parentCardId" | "blockedBy" | "archivedAt" | "executor" | "threadIds"
 >;
 
+/** What a card needs for others to tell whether it still holds them back. */
+type BlockerCard = Pick<BoardCard, "id" | "column" | "archivedAt" | "parentCardId" | "draft">;
+
 /**
  * Where a card stands. done and doing follow its column (review counts as doing: someone still
  * has to act). A card not started is ready once everything it waits on is done, else waiting.
  */
 export type TaskState = "done" | "doing" | "ready" | "waiting";
 
-export function taskState(
-  card: TaskCard,
-  byId: ReadonlyMap<BoardCardId, Pick<BoardCard, "column" | "archivedAt">>,
-): TaskState {
+export function taskState(card: TaskCard, byId: ReadonlyMap<BoardCardId, BlockerCard>): TaskState {
   if (card.column === "done") return "done";
   if (card.column === "doing" || card.column === "review") return "doing";
-  // A blocker that was deleted or archived no longer holds the card back.
-  const blocked = card.blockedBy.some((id) => {
-    const blocker = byId.get(id);
-    return blocker !== undefined && blocker.archivedAt === null && blocker.column !== "done";
-  });
+  // A blocker deleted or archived no longer holds the card back; another requirement holds it
+  // until all its tasks are done.
+  const blocked = card.blockedBy.some((id) => blockerHolds(byId.get(id), byId.values()));
   return blocked ? "waiting" : "ready";
 }
 
@@ -66,7 +65,7 @@ export interface RequirementProgress {
 
 export function requirementProgress(
   tasks: ReadonlyArray<TaskCard>,
-  byId: ReadonlyMap<BoardCardId, Pick<BoardCard, "column" | "archivedAt">>,
+  byId: ReadonlyMap<BoardCardId, BlockerCard>,
 ): RequirementProgress {
   const counts = { done: 0, doing: 0, ready: 0, waiting: 0 };
   for (const task of tasks) counts[taskState(task, byId)] += 1;
@@ -74,7 +73,7 @@ export function requirementProgress(
 }
 
 /** Who finished a card, for the week's count: the user, or an agent in a thread. */
-function finishedBy(
+export function finishedBy(
   card: Pick<BoardCard, "executor" | "threadIds" | "parentCardId">,
 ): "agent" | "user" {
   if (card.executor === "human") return "user";
@@ -104,6 +103,7 @@ export interface TodayItem<T> {
 const TODAY_LIMIT = 5;
 
 type TodayCard = TaskCard &
+  BlockerCard &
   Pick<BoardCard, "dueDate" | "createdAt" | "title"> & { readonly key: string };
 
 /**
@@ -113,6 +113,8 @@ type TodayCard = TaskCard &
  */
 export function planToday<T extends TodayCard>(input: {
   readonly cards: ReadonlyArray<T>;
+  /** The whole board, for blockers outside `cards`; `cards` when absent. */
+  readonly context?: ReadonlyArray<T>;
   readonly today: string;
   readonly threadActivity: (card: T) => ReadonlyArray<ThreadActivity>;
 }): {
@@ -122,7 +124,7 @@ export function planToday<T extends TodayCard>(input: {
   readonly candidates: Array<TodayItem<T>>;
 } {
   const { cards, today } = input;
-  const byId = new Map(cards.map((card) => [card.id, card]));
+  const byId = new Map((input.context ?? cards).map((card) => [card.id, card]));
   const live = cards.filter((card) => card.archivedAt === null);
   const hasTasks = new Set(
     live.flatMap((card) => (card.parentCardId === null ? [] : [card.parentCardId])),

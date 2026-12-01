@@ -624,9 +624,17 @@ const make = Effect.gen(function* () {
     }
     for (const blockerId of wanted) {
       const blocker = yield* requireCard(blockerId);
-      if (blocker.parent_card_id !== row.parent_card_id) {
+      if (blocker.parent_card_id === row.parent_card_id) continue;
+      // A task may also wait on another top-level card, such as a requirement whose work must
+      // be done first, but not on its own requirement, which only finishes after it.
+      const otherTopLevel =
+        row.parent_card_id !== null &&
+        blocker.parent_card_id === null &&
+        blocker.card_id !== row.parent_card_id &&
+        blocker.draft === 0;
+      if (!otherTopLevel) {
         return yield* boardError(
-          "A task can only wait on tasks of its own requirement, and a top-level card on top-level cards.",
+          "A task can wait on tasks of its own requirement or on another top-level card; a top-level card only on top-level cards.",
           { cardId: row.card_id },
         );
       }
@@ -635,11 +643,18 @@ const make = Effect.gen(function* () {
       SELECT card_id, blocked_by_card_id FROM board_card_deps WHERE card_id <> ${row.card_id}
     `;
     const graph = new Map<string, Array<string>>();
-    for (const dep of others) {
-      const list = graph.get(dep.card_id) ?? [];
-      list.push(dep.blocked_by_card_id);
-      graph.set(dep.card_id, list);
-    }
+    const link = (from: string, to: string) => {
+      const list = graph.get(from) ?? [];
+      list.push(to);
+      graph.set(from, list);
+    };
+    for (const dep of others) link(dep.card_id, dep.blocked_by_card_id);
+    // A requirement finishes only after its tasks, so it waits on each of them: a task waiting
+    // on another requirement whose tasks wait back on it is a circle too.
+    const children = yield* sql<{ card_id: string; parent_card_id: string }>`
+      SELECT card_id, parent_card_id FROM board_cards WHERE parent_card_id IS NOT NULL
+    `;
+    for (const child of children) link(child.parent_card_id, child.card_id);
     if (wanted.some((blockerId) => dependsOn(graph, blockerId, row.card_id))) {
       return yield* boardError("That would make the cards wait on each other in a circle.", {
         cardId: row.card_id,
@@ -1154,13 +1169,29 @@ const make = Effect.gen(function* () {
       WHERE links.card_id = ${cardId} AND links.thread_id <> ${threadId ?? ""}
     `;
 
-  /** What a card still waits on: blockers neither done nor archived. */
+  /**
+   * What a card still waits on: blockers not archived and not finished. A blocker with tasks is
+   * finished when all its live tasks are done (`blockerHolds`).
+   */
   const waitingOn = (cardId: string) =>
     sql<{ title: string }>`
       SELECT blocker.title FROM board_card_deps AS dep
       JOIN board_cards AS blocker ON blocker.card_id = dep.blocked_by_card_id
       WHERE dep.card_id = ${cardId}
-        AND blocker.archived_at IS NULL AND blocker.column_key <> 'done'
+        AND blocker.archived_at IS NULL
+        AND CASE
+          WHEN EXISTS (
+            SELECT 1 FROM board_cards AS task
+            WHERE task.parent_card_id = blocker.card_id AND task.archived_at IS NULL
+              AND task.draft = 0
+          )
+          THEN EXISTS (
+            SELECT 1 FROM board_cards AS task
+            WHERE task.parent_card_id = blocker.card_id AND task.archived_at IS NULL
+              AND task.draft = 0 AND task.column_key <> 'done'
+          )
+          ELSE blocker.column_key <> 'done'
+        END
     `;
 
   const claimTask: BoardService["Service"]["claimTask"] = Effect.fn("BoardService.claimTask")(
@@ -1319,14 +1350,38 @@ const make = Effect.gen(function* () {
       const upstream = yield* Effect.forEach(
         cards.filter((card) => task.blockedBy.includes(card.id)),
         (card) =>
-          newestSummary(card.id).pipe(
-            Effect.map((summary) => ({
+          Effect.gen(function* () {
+            const summary = yield* newestSummary(card.id);
+            const parts = cards.filter(
+              (entry) =>
+                entry.parentCardId === card.id && entry.archivedAt === null && !entry.draft,
+            );
+            // Another requirement, finished but not yet accepted, has no summary of its own yet:
+            // its tasks' newest ones say what came of it.
+            const partSummaries =
+              summary === null && parts.length > 0
+                ? (yield* Effect.forEach(parts, (part) => newestSummary(part.id))).filter(
+                    (entry): entry is BoardCardSummary => entry !== null,
+                  )
+                : [];
+            return {
               title: card.title,
-              headline: summary?.headline ?? card.summaryHeadline,
-              decisions: summary?.decisions ?? [],
-              openItems: summary?.openItems ?? "",
+              headline:
+                summary?.headline ??
+                card.summaryHeadline ??
+                (partSummaries.length > 0
+                  ? partSummaries.map((entry) => entry.headline).join("; ")
+                  : null),
+              decisions: summary?.decisions ?? partSummaries.flatMap((entry) => entry.decisions),
+              openItems:
+                summary?.openItems ??
+                partSummaries
+                  .map((entry) => entry.openItems.trim())
+                  .filter((text) => text.length > 0)
+                  .join("\n"),
               branch: options.upstreamBranches?.get(card.id) ?? null,
-            })),
+            };
+          }).pipe(
             Effect.mapError((cause) => boardError("Could not read a summary.", { cardId, cause })),
           ),
       );
@@ -1552,7 +1607,7 @@ const make = Effect.gen(function* () {
                   cardId: mutation.cardId,
                 });
               }
-              if (row.column_key !== "todo" || threads.length > 0) {
+              if (row.column_key !== "todo" || threads.length > 0 || row.started_at !== null) {
                 return yield* boardError("That task has started; archive it instead.", {
                   cardId: mutation.cardId,
                 });

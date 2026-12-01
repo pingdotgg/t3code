@@ -661,9 +661,10 @@ export const layer = Layer.effectDiscard(
                   : "outputs",
               upstream: card.blockedBy.flatMap((id) => {
                 const upstream = byId.get(id);
-                return upstream === undefined
-                  ? []
-                  : [{ title: upstream.title, file: fileName(id) ?? null }];
+                if (upstream === undefined) return [];
+                // Another requirement lives in another folder: named, not linked.
+                const sibling = upstream.parentCardId === card.parentCardId;
+                return [{ title: upstream.title, file: sibling ? (fileName(id) ?? null) : null }];
               }),
               notes,
             }),

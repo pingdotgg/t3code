@@ -5,6 +5,7 @@ import {
   type BoardModuleTemplate,
   type BoardSummaryInput,
   type BoardTaskStep,
+  blockerHolds,
   MAX_TASK_STEPS,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -18,6 +19,7 @@ import {
   FlagIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
+  ListIcon,
   ListOrderedIcon,
   ListPlusIcon,
   MessageSquareIcon,
@@ -25,6 +27,7 @@ import {
   PlusIcon,
   Undo2Icon,
   UserIcon,
+  WorkflowIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -39,6 +42,8 @@ import { Input } from "../ui/input";
 import {
   Menu,
   MenuCheckboxItem,
+  MenuSeparator,
+  MenuGroupLabel,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
@@ -47,6 +52,7 @@ import {
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Textarea } from "../ui/textarea";
 import { TaskStateMark } from "./BoardCardItem";
+import { BoardTaskGraph } from "./BoardTaskGraph";
 import {
   expandedTaskOf,
   parseDecisionLines,
@@ -96,6 +102,9 @@ export function RequirementTasks({
   const byId = new Map(board.map((entry) => [entry.id, entry]));
   const progress = tasks.length > 0 ? requirementProgress(tasks, byId) : null;
   const expanded = expandedTaskOf(tasks, ui.expandedTasks[requirementKey]);
+  // The graph needs something to draw; without tasks the empty state shows either way.
+  const canGraph = tasks.length > 0 || plan.length > 0;
+  const graph = canGraph && ui.taskViews[requirementKey] === "graph";
 
   const add = async () => {
     const next = title.trim().slice(0, 200);
@@ -120,7 +129,7 @@ export function RequirementTasks({
         <h3 id="board-card-tasks-heading" className="text-xs font-medium text-muted-foreground">
           {gt("Tasks")}
         </h3>
-        {progress !== null ? (
+        {progress !== null && !graph ? (
           <>
             <ProgressBar progress={progress} className="max-w-32" />
             <span className="text-2xs text-muted-foreground tabular-nums">
@@ -128,8 +137,56 @@ export function RequirementTasks({
             </span>
           </>
         ) : null}
+        {canGraph ? (
+          <div
+            role="group"
+            aria-label={gt("Show tasks as")}
+            className="ml-auto flex shrink-0 rounded-md border border-border p-px"
+          >
+            {[
+              {
+                view: "list" as const,
+                icon: ListIcon,
+                label: gt("List", { $context: "show tasks as a list" }),
+              },
+              {
+                view: "graph" as const,
+                icon: WorkflowIcon,
+                label: gt("Graph", { $context: "show tasks as a graph of what waits on what" }),
+              },
+            ].map((option) => {
+              const on = (option.view === "graph") === graph;
+              return (
+                <button
+                  key={option.view}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => ui.setTaskView(requirementKey, option.view)}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                    on
+                      ? "bg-secondary text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <option.icon aria-hidden className="size-3" />
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
-      {tasks.length === 0 && plan.length === 0 ? (
+      {graph ? (
+        <BoardTaskGraph
+          requirement={card}
+          tasks={tasks}
+          drafts={plan}
+          cards={board}
+          onOpenCard={onOpenCard}
+          onOpenThread={onOpenThread}
+        />
+      ) : tasks.length === 0 && plan.length === 0 ? (
         <div className="mb-2 flex flex-col items-start gap-1.5">
           <p className="text-xs text-muted-foreground">
             {gt(
@@ -161,7 +218,7 @@ export function RequirementTasks({
             const state = taskState(task, byId);
             const waitingOn = task.blockedBy
               .map((id) => byId.get(id))
-              .filter((blocker) => blocker !== undefined && blocker.column !== "done");
+              .filter((blocker) => blockerHolds(blocker, board));
             // An agent's addition can be taken back until someone starts it.
             const undoable =
               task.addedByAgent && task.column === "todo" && task.threadIds.length === 0;
@@ -205,7 +262,11 @@ export function RequirementTasks({
                       ) : waitingOn.length > 0 ? (
                         <span className="block truncate text-2xs text-muted-foreground">
                           {gt("Waits on {titles}", {
-                            titles: waitingOn.map((blocker) => `“${blocker?.title}”`).join(", "),
+                            titles: waitingOn
+                              .map((blocker) =>
+                                blocker === undefined ? "" : waitLabel(blocker, board, gt),
+                              )
+                              .join(", "),
                           })}
                         </span>
                       ) : null}
@@ -249,6 +310,8 @@ export function RequirementTasks({
         <PlannedTasks
           requirement={card}
           tasks={plan}
+          // The graph draws the planned tasks; only the plan's decision stays below it.
+          barOnly={graph}
           onOpenCard={onOpenCard}
           onOpenThread={onOpenThread}
         />
@@ -360,14 +423,16 @@ export function TaskSteps({
 }
 
 /** A task opened in its requirement's list: how far it is, what done means, and what to do next. */
-function TaskInPlace({
+export function TaskInPlace({
   task,
   onOpenCard,
   onOpenThread,
+  className,
 }: {
   readonly task: EnvironmentBoardCard;
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
+  readonly className?: string;
 }) {
   const gt = useGT();
   const thread = task.threadIds.at(-1);
@@ -378,7 +443,12 @@ function TaskInPlace({
   const acceptance = task.acceptance.trim();
   const longCriteria = acceptance.length > 80 || acceptance.includes("\n");
   return (
-    <div className="mx-2 mb-1.5 ml-7 flex flex-col gap-2 rounded-md bg-secondary/60 px-3 py-2">
+    <div
+      className={cn(
+        "mx-2 mb-1.5 ml-7 flex flex-col gap-2 rounded-md bg-secondary/60 px-3 py-2",
+        className,
+      )}
+    >
       {editing ? (
         <StepsEditor task={task} onClose={() => setEditing(false)} />
       ) : task.steps.length > 0 ? (
@@ -444,11 +514,13 @@ function TaskInPlace({
 function PlannedTasks({
   requirement,
   tasks,
+  barOnly = false,
   onOpenCard,
   onOpenThread,
 }: {
   readonly requirement: EnvironmentBoardCard;
   readonly tasks: ReadonlyArray<EnvironmentBoardCard>;
+  readonly barOnly?: boolean;
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
 }) {
@@ -500,73 +572,75 @@ function PlannedTasks({
           {gt("Take {count} tasks", { count: tasks.length })}
         </Button>
       </div>
-      <div
-        className="flex flex-col rounded-md border border-dashed border-border py-0.5"
-        aria-label={gt("Planned tasks")}
-      >
-        {tasks.map((task) => {
-          const open = openId === task.id;
-          const waits = task.blockedBy.flatMap((id) => titleOf.get(id) ?? []);
-          return (
-            <div key={task.id} className="flex min-w-0 flex-col">
-              <div className="flex min-w-0 items-center hover:bg-accent/50">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  onClick={() => setOpenId(open ? null : task.id)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                >
-                  <ChevronRightIcon
-                    className={cn(
-                      "size-3.5 shrink-0 text-muted-foreground/60 transition-transform",
-                      open && "rotate-90",
-                    )}
-                    aria-hidden
-                  />
-                  <TaskStateMark state="waiting" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{task.title}</span>
-                    {waits.length > 0 ? (
-                      <span className="block truncate text-2xs text-muted-foreground">
-                        {gt("Waits on {titles}", {
-                          titles: waits.map((title) => `“${title}”`).join(", "),
-                        })}
+      {barOnly ? null : (
+        <div
+          className="flex flex-col rounded-md border border-dashed border-border py-0.5"
+          aria-label={gt("Planned tasks")}
+        >
+          {tasks.map((task) => {
+            const open = openId === task.id;
+            const waits = task.blockedBy.flatMap((id) => titleOf.get(id) ?? []);
+            return (
+              <div key={task.id} className="flex min-w-0 flex-col">
+                <div className="flex min-w-0 items-center hover:bg-accent/50">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => setOpenId(open ? null : task.id)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  >
+                    <ChevronRightIcon
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground/60 transition-transform",
+                        open && "rotate-90",
+                      )}
+                      aria-hidden
+                    />
+                    <TaskStateMark state="waiting" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{task.title}</span>
+                      {waits.length > 0 ? (
+                        <span className="block truncate text-2xs text-muted-foreground">
+                          {gt("Waits on {titles}", {
+                            titles: waits.map((title) => `“${title}”`).join(", "),
+                          })}
+                        </span>
+                      ) : null}
+                    </span>
+                    {task.steps.length > 0 ? (
+                      <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                        {gt("{count} steps", { count: task.steps.length })}
                       </span>
                     ) : null}
-                  </span>
-                  {task.steps.length > 0 ? (
-                    <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
-                      {gt("{count} steps", { count: task.steps.length })}
-                    </span>
+                    <ExecutorIcon executor={task.executor} />
+                  </button>
+                  {/* The last one stays: a plan goes whole, with "Not this". */}
+                  {tasks.length > 1 ? (
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      className="mr-1"
+                      aria-label={gt("Remove “{title}” from the plan", { title: task.title })}
+                      onClick={() =>
+                        void mutateBoard(
+                          task.environmentId,
+                          { type: "card.delete", cardId: task.id },
+                          gt("Could not remove the task"),
+                        )
+                      }
+                    >
+                      <XIcon />
+                    </Button>
                   ) : null}
-                  <ExecutorIcon executor={task.executor} />
-                </button>
-                {/* The last one stays: a plan goes whole, with "Not this". */}
-                {tasks.length > 1 ? (
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    className="mr-1"
-                    aria-label={gt("Remove “{title}” from the plan", { title: task.title })}
-                    onClick={() =>
-                      void mutateBoard(
-                        task.environmentId,
-                        { type: "card.delete", cardId: task.id },
-                        gt("Could not remove the task"),
-                      )
-                    }
-                  >
-                    <XIcon />
-                  </Button>
+                </div>
+                {open ? (
+                  <TaskInPlace task={task} onOpenCard={onOpenCard} onOpenThread={onOpenThread} />
                 ) : null}
               </div>
-              {open ? (
-                <TaskInPlace task={task} onOpenCard={onOpenCard} onOpenThread={onOpenThread} />
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -637,11 +711,22 @@ export function TaskFields({
   const gt = useGT();
   const board = sameBoard(cards, card);
   const requirement = board.find((entry) => entry.id === card.parentCardId) ?? null;
-  // A task waits on tasks of its own requirement; a plain card on other plain cards.
+  // A task waits on tasks of its own requirement, or on another top-level card (such as a
+  // requirement whose work must be done first); a plain card on other plain cards.
   const candidates = board.filter(
     (entry) =>
       entry.id !== card.id && entry.archivedAt === null && entry.parentCardId === card.parentCardId,
   );
+  const elsewhere =
+    card.parentCardId === null
+      ? []
+      : board.filter(
+          (entry) =>
+            entry.parentCardId === null &&
+            entry.id !== card.parentCardId &&
+            entry.archivedAt === null &&
+            !entry.draft,
+        );
   const failure = gt("Could not update the card");
   const setBlockedBy = (blockedBy: ReadonlyArray<BoardCardId>) =>
     mutateBoard(card.environmentId, { type: "card.setDeps", cardId: card.id, blockedBy }, failure);
@@ -698,17 +783,20 @@ export function TaskFields({
               size="xs"
               variant="outline"
               className="min-w-0 justify-self-start"
-              disabled={candidates.length === 0 && waitingOn.length === 0}
+              disabled={candidates.length === 0 && elsewhere.length === 0 && waitingOn.length === 0}
             />
           }
         >
           <span className="truncate">
             {waitingOn.length === 0
               ? gt("Nothing", { $context: "a card that waits on no other card" })
-              : waitingOn.map((entry) => entry.title).join(", ")}
+              : waitingOn.map((entry) => waitLabel(entry, board, gt)).join(", ")}
           </span>
         </MenuTrigger>
         <MenuPopup align="start" className="max-w-80">
+          {elsewhere.length > 0 && candidates.length > 0 ? (
+            <MenuGroupLabel>{gt("This requirement")}</MenuGroupLabel>
+          ) : null}
           {candidates.map((entry) => (
             <MenuCheckboxItem
               key={entry.id}
@@ -724,10 +812,49 @@ export function TaskFields({
               <span className="truncate">{entry.title}</span>
             </MenuCheckboxItem>
           ))}
+          {elsewhere.length > 0 ? (
+            <>
+              {candidates.length > 0 ? <MenuSeparator /> : null}
+              <MenuGroupLabel>{gt("Other requirements and cards")}</MenuGroupLabel>
+              {elsewhere.map((entry) => (
+                <MenuCheckboxItem
+                  key={entry.id}
+                  checked={card.blockedBy.includes(entry.id)}
+                  onCheckedChange={(checked) =>
+                    void setBlockedBy(
+                      checked
+                        ? [...card.blockedBy, entry.id]
+                        : card.blockedBy.filter((id) => id !== entry.id),
+                    )
+                  }
+                >
+                  <span className="truncate">{entry.title}</span>
+                </MenuCheckboxItem>
+              ))}
+            </>
+          ) : null}
         </MenuPopup>
       </Menu>
     </>
   );
+}
+
+/**
+ * What a card waits on, by name. Another requirement says so and how far its tasks are, since
+ * the wait ends when they are all done.
+ */
+function waitLabel(
+  blocker: EnvironmentBoardCard,
+  board: ReadonlyArray<EnvironmentBoardCard>,
+  gt: ReturnType<typeof useGT>,
+): string {
+  const parts = tasksOf(board, blocker.id);
+  if (blocker.parentCardId !== null || parts.length === 0) return `“${blocker.title}”`;
+  return gt("“{title}” (another requirement, {done}/{total})", {
+    title: blocker.title,
+    done: parts.filter((part) => part.column === "done").length,
+    total: parts.length,
+  });
 }
 
 /** What "done" means for the card; the agent that starts it reads this too. */

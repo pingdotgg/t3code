@@ -105,6 +105,17 @@ export function BoardCardDetail({
   const taskProgress = isRequirement
     ? requirementProgress(ownTasks, new Map(sameBoard.map((entry) => [entry.id, entry])))
     : null;
+  const waitedBy =
+    card.parentCardId === null
+      ? sameBoard.flatMap((task) =>
+          task.parentCardId !== null &&
+          task.parentCardId !== card.id &&
+          task.archivedAt === null &&
+          task.blockedBy.includes(card.id)
+            ? [{ task, requirement: sameBoard.find((entry) => entry.id === task.parentCardId) }]
+            : [],
+        )
+      : [];
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [detailsDraft, setDetailsDraft] = useState<string | null>(null);
   // A task's or a requirement's details are background to its steps or tasks, so they start
@@ -344,6 +355,22 @@ export function BoardCardDetail({
             </span>
           ) : null}
         </div>
+        {/* Tasks of other requirements that wait on this card start once its work is done. */}
+        {waitedBy.length > 0 ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+            <span>{gt("Waited on by")}</span>
+            {waitedBy.map(({ task, requirement }) => (
+              <button
+                key={task.id}
+                type="button"
+                onClick={() => onOpenCard(task)}
+                className="cursor-pointer rounded px-1 text-primary outline-none hover:underline focus-visible:underline"
+              >
+                {requirement === undefined ? task.title : `${requirement.title} › ${task.title}`}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {/* A requirement is accepted once its tasks are done, which puts it in review. */}
         {card.column !== "done" &&
         card.archivedAt === null &&

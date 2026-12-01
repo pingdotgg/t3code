@@ -503,6 +503,12 @@ it.layer(layer)("BoardService plans and upgrades", (it) => {
         .mutate({ type: "card.undoAdd", cardId: later })
         .pipe(Effect.flip);
       assert.include(started.message, "has started");
+      // Moved back, it still started once, and what it did stays.
+      yield* board.mutate({ type: "card.move", cardId: later, column: "todo" });
+      const movedBack = yield* board
+        .mutate({ type: "card.undoAdd", cardId: later })
+        .pipe(Effect.flip);
+      assert.include(movedBack.message, "has started");
       const mine = yield* board.mutate({ type: "card.undoAdd", cardId: first }).pipe(Effect.flip);
       assert.include(mine.message, "an agent added");
 
@@ -1030,6 +1036,44 @@ it("picks where an auto-started task works", () => {
   assert.deepStrictEqual(
     taskWorkspacePlan({ taskWorkspace: "shared" }, { branch: null, worktreePath: null }),
     { workspaceStrategy: { type: "root" }, startsFrom: null },
+  );
+});
+
+it.layer(layer)("BoardService waiting on another requirement", (it) => {
+  it.effect("lets a task wait on another requirement until all its tasks are done", () =>
+    Effect.gen(function* () {
+      yield* seedThreads;
+      const board = yield* BoardService.BoardService;
+      yield* board.mutate({ type: "card.create", cardId: cardId("ctl"), title: "Control" });
+      yield* board.mutate({ type: "card.create", cardId: cardId("wh"), title: "Warehouse" });
+      const [pixel] = (yield* board.addTasks({
+        requirementId: cardId("ctl"),
+        tasks: [{ title: "Pixel" }],
+      })) as [BoardCardId];
+      const [a, b] = (yield* board.addTasks({
+        requirementId: cardId("wh"),
+        tasks: [{ title: "A" }, { title: "B" }],
+      })) as [BoardCardId, BoardCardId];
+      // Its own requirement finishes only after it, so it cannot wait on it.
+      const own = yield* board
+        .mutate({ type: "card.setDeps", cardId: pixel, blockedBy: [cardId("ctl")] })
+        .pipe(Effect.flip);
+      assert.include(own.message, "top-level");
+      yield* board.mutate({ type: "card.setDeps", cardId: pixel, blockedBy: [cardId("wh")] });
+      // A warehouse task waiting back on the control requirement would be a circle.
+      const circle = yield* board
+        .mutate({ type: "card.setDeps", cardId: a, blockedBy: [cardId("ctl")] })
+        .pipe(Effect.flip);
+      assert.include(circle.message, "circle");
+
+      yield* board.mutate({ type: "card.update", cardId: cardId("ctl"), autoAdvance: true });
+      assert.isFalse(yield* board.claimTask(pixel));
+      yield* board.mutate({ type: "card.move", cardId: a, column: "done" });
+      assert.isFalse(yield* board.claimTask(pixel));
+      // The last task done: the warehouse awaits its own acceptance, and the task goes ahead.
+      yield* board.mutate({ type: "card.move", cardId: b, column: "done" });
+      assert.isTrue(yield* board.claimTask(pixel));
+    }),
   );
 });
 

@@ -1,4 +1,4 @@
-import type { BoardCard } from "@t3tools/contracts";
+import { type BoardCard, blockerHolds } from "@t3tools/contracts";
 
 const WEEK_MS = 7 * 86_400_000;
 
@@ -59,10 +59,7 @@ export function boardMobileSections(
   }));
   const ready = (card: BoardCard) =>
     card.column === "todo" &&
-    card.blockedBy.every((id) => {
-      const blocker = byId.get(id);
-      return blocker === undefined || blocker.column === "done";
-    });
+    card.blockedBy.every((id) => !blockerHolds(byId.get(id), byId.values()));
   const hasTasks = new Set(onBoard.flatMap((card) => card.parentCardId ?? []));
   const waiting = onBoard.filter(
     (card) =>

@@ -487,6 +487,28 @@ export interface BoardTaskPromptOptions {
  * The first message for a task's thread: the work, its requirement, what done means, what the
  * tasks before it concluded, and how to hand it back. Agent-facing, so it stays English.
  */
+/**
+ * Whether a card something waits on still holds it back. Archived or gone, it does not. A card
+ * with tasks (a requirement another requirement's task waits on) holds it until every live task is
+ * done, whichever column it sits in, so its own acceptance does not keep the next work waiting;
+ * a card without tasks holds it until it is done.
+ */
+export function blockerHolds(
+  blocker: Pick<BoardCard, "id" | "column" | "archivedAt" | "parentCardId"> | undefined,
+  cards: Iterable<Pick<BoardCard, "parentCardId" | "archivedAt" | "draft" | "column">>,
+): boolean {
+  if (blocker === undefined || blocker.archivedAt !== null) return false;
+  // A task has no tasks of its own: its column says it all.
+  if (blocker.parentCardId !== null) return blocker.column !== "done";
+  let tasks = 0;
+  for (const card of cards) {
+    if (card.parentCardId !== blocker.id || card.archivedAt !== null || card.draft) continue;
+    if (card.column !== "done") return true;
+    tasks += 1;
+  }
+  return tasks === 0 && blocker.column !== "done";
+}
+
 export function boardTaskPrompt(
   task: Pick<BoardCard, "title" | "details" | "acceptance"> & Partial<Pick<BoardCard, "steps">>,
   requirement: Pick<BoardCard, "title"> | null,

@@ -666,6 +666,7 @@ export function BoardView({
         <BoardCardItem
           card={card}
           tasks={tasksFor(card)}
+          board={board.cards}
           projectName={projectNameOf(card)}
           today={today}
           onOpen={() => openCardView(card)}
@@ -835,6 +836,7 @@ export function BoardView({
       briefEnabled={board.briefEnabled}
       modules={board.modules}
       cards={board.cards.filter(matchesProject)}
+      boardCards={board.cards}
       projects={projects}
       now={now}
       onOpenCard={openCardView}

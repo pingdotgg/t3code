@@ -1,3 +1,4 @@
+import { blockerHolds } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { useGT, useLocale } from "gt-react";
@@ -342,7 +343,7 @@ export function BoardTimelineView({
     const outside = state !== "done" && outsidePlan(task, requirement);
     const waitingOn = task.blockedBy
       .map((id) => byId.get(id))
-      .filter((entry) => entry !== undefined && entry.column !== "done")
+      .filter((entry) => blockerHolds(entry, board))
       .map((entry) => entry?.title ?? "");
     // What an unplanned task is waiting for, next to the mark that says it has no dates; after
     // today's column once work began, so the line of that work stays clear.

@@ -1,4 +1,9 @@
-import { type BoardCard, CommandId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import {
+  type BoardCard,
+  CommandId,
+  type OrchestrationV2ThreadShell,
+  blockerHolds,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -54,10 +59,7 @@ function readyTasks(
     ) {
       return false;
     }
-    return card.blockedBy.every((id) => {
-      const blocker = byId.get(id);
-      return blocker === undefined || blocker.archivedAt !== null || blocker.column === "done";
-    });
+    return card.blockedBy.every((id) => !blockerHolds(byId.get(id), cards));
   });
 }
 
@@ -70,7 +72,7 @@ function sourceThreadIds(
   cards: ReadonlyArray<BoardCard>,
 ): { readonly upstream: ReadonlyArray<string>; readonly requirement: ReadonlyArray<string> } {
   const upstream = cards
-    .filter((card) => task.blockedBy.includes(card.id))
+    .filter((card) => task.blockedBy.includes(card.id) && card.parentCardId === task.parentCardId)
     .flatMap((card) => card.threadIds);
   const requirement = cards
     .filter((card) => card.id === task.parentCardId || card.parentCardId === task.parentCardId)
@@ -147,8 +149,12 @@ export const layer = Layer.effectDiscard(
       const requirement = cards.find((card) => card.id === task.parentCardId);
       if (requirement === undefined) return;
       // Each upstream task's newest thread: where its work is, and what the task copies.
+      // Its own requirement's upstream: where its work is, and what it copies. Another
+      // requirement it waited on lends its summary to the brief, not its checkout.
       const upstream = yield* Effect.forEach(
-        cards.filter((card) => task.blockedBy.includes(card.id)),
+        cards.filter(
+          (card) => task.blockedBy.includes(card.id) && card.parentCardId === task.parentCardId,
+        ),
         (card) =>
           Effect.forEach(card.threadIds, shellOf).pipe(
             Effect.map((shells) => ({ cardId: card.id, shell: newest(shells) })),

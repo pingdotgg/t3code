@@ -15,6 +15,7 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  blockerHolds,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -209,12 +210,7 @@ function readyTasks(cards: ReadonlyArray<BoardCard>, requirementId: BoardCardId)
           !card.draft &&
           card.column === "todo" &&
           card.threadIds.length === 0 &&
-          card.blockedBy.every((id) => {
-            const blocker = byId.get(id);
-            return (
-              blocker === undefined || blocker.archivedAt !== null || blocker.column === "done"
-            );
-          }),
+          card.blockedBy.every((id) => !blockerHolds(byId.get(id), cards)),
       )
       // The board lists newest first; turned around, tasks planned together keep their plan order.
       .toReversed()
