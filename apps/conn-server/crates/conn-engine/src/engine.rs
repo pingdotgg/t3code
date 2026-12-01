@@ -380,6 +380,10 @@ pub(crate) struct Inner {
     /// Each running launch holds a read guard; shutdown takes the write side, so it waits
     /// (up to `launch_grace`) for admitted launches to commit or remove what they made.
     launches: tokio::sync::RwLock<()>,
+    /// Each running `provider-turn.start` effect holds a read guard until its outbox row
+    /// settles (or is left unsettled on shutdown); shutdown takes the write side after closing
+    /// sessions, so an accepted start finishes recording its acceptance before exit.
+    pub(crate) active_turn_starts: Arc<tokio::sync::RwLock<()>>,
     /// Points where a test holds a launch (`SqliteEngine::test_pause_at`).
     #[cfg(test)]
     pub(crate) pauses: Mutex<HashMap<&'static str, Arc<TestPause>>>,
@@ -624,6 +628,7 @@ impl SqliteEngine {
                 #[cfg(test)]
                 worker_hooks: Mutex::default(),
                 launches: tokio::sync::RwLock::new(()),
+                active_turn_starts: Arc::new(tokio::sync::RwLock::new(())),
                 #[cfg(test)]
                 pauses: Mutex::new(HashMap::new()),
             }),
@@ -1674,13 +1679,30 @@ impl Inner {
             let _ = pause.release.recv();
         }
     }
+}
 
+/// How `effect_worker::run_claimed` settles a row after [`Inner::run_effect`].
+pub(crate) enum EffectSettlement {
+    /// Settle the row with this outcome (`Ok(())` -> `succeeded`, `Err` -> `failed`).
+    Settle(Result<(), String>),
+    /// Leave the row unsettled: a rollback settles its own row in its result commit, and a
+    /// turn start cut off by shutdown before provider acceptance stays running so the next
+    /// process cancels it on recovery.
+    LeaveUnsettled,
+}
+
+impl Inner {
     /// Runs one effect. An error is the effect's own failure, which its row records; most
     /// effects record their failures on the thread and return `Ok`.
-    pub(crate) async fn run_effect(self: Arc<Self>, effect: Effect) -> Result<(), String> {
+    pub(crate) async fn run_effect(self: Arc<Self>, effect: Effect) -> EffectSettlement {
         match effect {
-            Effect::StartTurn { thread_id, run_id } => self.start_turn(thread_id, run_id).await,
-            Effect::Rollback(request) => self.rollback(request).await,
+            Effect::StartTurn { thread_id, run_id } => {
+                return self.start_turn(thread_id, run_id).await;
+            }
+            Effect::Rollback(request) => {
+                self.rollback(request).await;
+                return EffectSettlement::LeaveUnsettled;
+            }
             Effect::CaptureCheckpoint { thread_id, run_id } => {
                 self.capture_run(thread_id, run_id).await;
             }
@@ -1688,7 +1710,7 @@ impl Inner {
                 if let Some(live) = self.live_thread(&thread_id) {
                     match live.session().rename_thread(title).await {
                         Ok(()) | Err(conn_provider::ProviderError::Unsupported { .. }) => {}
-                        Err(e) => return Err(e.to_string()),
+                        Err(e) => return EffectSettlement::Settle(Err(e.to_string())),
                     }
                 }
             }
@@ -1698,22 +1720,27 @@ impl Inner {
                 provider_thread,
                 task_id,
             } => {
-                let live = self
-                    .live_thread(&thread_id)
-                    .filter(|live| {
-                        live.session().provider_session_id().as_str() == provider_session_id
-                    })
-                    .ok_or_else(|| {
-                        "The requested native subagent has no owning provider session.".to_owned()
-                    })?;
-                live.session()
+                let Some(live) = self.live_thread(&thread_id).filter(|live| {
+                    live.session().provider_session_id().as_str() == provider_session_id
+                }) else {
+                    return EffectSettlement::Settle(Err(
+                        "The requested native subagent has no owning provider session.".to_owned(),
+                    ));
+                };
+                let provider_thread = match serde_json::from_value(provider_thread) {
+                    Ok(provider_thread) => provider_thread,
+                    Err(e) => return EffectSettlement::Settle(Err(e.to_string())),
+                };
+                if let Err(e) = live
+                    .session()
                     .stop_task(conn_provider::StopTaskInput {
-                        provider_thread: serde_json::from_value(provider_thread)
-                            .map_err(|e| e.to_string())?,
+                        provider_thread,
                         task_id,
                     })
                     .await
-                    .map_err(|e| e.to_string())?;
+                {
+                    return EffectSettlement::Settle(Err(e.to_string()));
+                }
             }
             Effect::Steer {
                 thread_id,
@@ -1769,7 +1796,7 @@ impl Inner {
                 ) {
                     self.drop_kept_tools(|thread, _| thread == thread_id);
                 }
-                return self.close_on_host(&thread_id, reason).await;
+                return EffectSettlement::Settle(self.close_on_host(&thread_id, reason).await);
             }
             Effect::GenerateTitle {
                 thread_id,
@@ -1777,7 +1804,7 @@ impl Inner {
                 regenerate,
             } => self.generate_title(thread_id, request_id, regenerate).await,
         }
-        Ok(())
+        EffectSettlement::Settle(Ok(()))
     }
 
     /// The host's cleanup of a closed thread, tried again with T3's effect backoff (100 ms,
@@ -2819,6 +2846,7 @@ impl Engine for SqliteEngine {
             self.inner
                 .shutting_down
                 .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.inner.effects_wake.notify_one();
             // No launch starts after the flag. Admitted ones get their worktree setup
             // cancelled (conn-vcs removes what it made) and a grace to commit or clean up, as
             // T3 closes its preparation scope. A worktree a crash leaves stays on disk, as
@@ -2839,6 +2867,20 @@ impl Engine for SqliteEngine {
                 );
             }
             self.inner.close_all_sessions().await;
+            // Let any in-flight `provider-turn.start` whose provider already accepted the turn
+            // settle its outbox row before drop fences the store; otherwise the next start
+            // cancels that row and treats the accepted turn as unaccepted.
+            if tokio::time::timeout(
+                self.inner.launch_grace,
+                self.inner.active_turn_starts.write(),
+            )
+            .await
+            .is_err()
+            {
+                eprintln!(
+                    "conn-engine: a turn start was still settling when shutdown's grace ended"
+                );
+            }
         })
     }
 
@@ -2846,6 +2888,7 @@ impl Engine for SqliteEngine {
         self.inner
             .shutting_down
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.inner.effects_wake.notify_one();
     }
 
     fn await_background_tasks(

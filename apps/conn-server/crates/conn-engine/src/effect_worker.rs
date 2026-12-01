@@ -96,9 +96,11 @@ impl Inner {
         let wake = self.effects_wake.clone();
         tokio::spawn(async move {
             loop {
-                // The engine is gone: stop. Another engine may own the store now.
+                // The engine is gone or shutting down: stop claiming new effects.
                 let Some(inner) = weak.upgrade() else { return };
-                if inner.engine_dropped.load(Ordering::SeqCst) {
+                if inner.engine_dropped.load(Ordering::SeqCst)
+                    || inner.shutting_down.load(Ordering::SeqCst)
+                {
                     return;
                 }
                 let claimed = inner
@@ -108,13 +110,28 @@ impl Inner {
                         eprintln!("conn-engine: could not claim effects: {e}");
                         vec![]
                     });
-                // Dropped while the claim ran: leave the rows to the next engine's start.
-                if inner.engine_dropped.load(Ordering::SeqCst) {
+                // Dropped or shutting down while the claim ran: leave the rows to the next start.
+                if inner.engine_dropped.load(Ordering::SeqCst)
+                    || inner.shutting_down.load(Ordering::SeqCst)
+                {
                     return;
                 }
                 let worked = !claimed.is_empty();
                 for row in claimed {
-                    tokio::spawn(inner.clone().run_claimed(row));
+                    let start_guard =
+                        if matches!(row.effect, crate::commands::Effect::StartTurn { .. }) {
+                            let Ok(guard) = inner.active_turn_starts.clone().try_read_owned()
+                            else {
+                                return;
+                            };
+                            if inner.shutting_down.load(Ordering::SeqCst) {
+                                return;
+                            }
+                            Some(guard)
+                        } else {
+                            None
+                        };
+                    tokio::spawn(inner.clone().run_claimed(row, start_guard));
                 }
                 drop(inner);
                 if worked {
@@ -165,7 +182,11 @@ impl Inner {
     }
 
     /// Runs one claimed row and settles it; its thread's next row may then run.
-    async fn run_claimed(self: Arc<Self>, claimed: Claimed) {
+    async fn run_claimed(
+        self: Arc<Self>,
+        claimed: Claimed,
+        _turn_start_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
+    ) {
         let Claimed {
             id,
             mut effect,
@@ -186,28 +207,25 @@ impl Inner {
         }
         #[cfg(test)]
         let effect_type = effect.effect_type();
-        let owns_settlement = matches!(effect, crate::commands::Effect::Rollback(_));
-        let outcome = self.clone().run_effect(effect).await;
-        #[cfg(test)]
-        {
-            let pause = {
-                let mut hooks = crate::lock(&self.worker_hooks);
-                match hooks.settle_pause.take() {
-                    Some((ty, paused, release)) if ty == effect_type => Some((paused, release)),
-                    other => {
-                        hooks.settle_pause = other;
-                        None
+        let settlement = self.clone().run_effect(effect).await;
+        if let crate::engine::EffectSettlement::Settle(outcome) = settlement {
+            #[cfg(test)]
+            {
+                let pause = {
+                    let mut hooks = crate::lock(&self.worker_hooks);
+                    match hooks.settle_pause.take() {
+                        Some((ty, paused, release)) if ty == effect_type => Some((paused, release)),
+                        other => {
+                            hooks.settle_pause = other;
+                            None
+                        }
                     }
+                };
+                if let Some((paused, release)) = pause {
+                    let _ = paused.send(());
+                    let _ = release.await;
                 }
-            };
-            if let Some((paused, release)) = pause {
-                let _ = paused.send(());
-                let _ = release.await;
             }
-        }
-        // A rollback's own result write settles its row (`Tx::settle_rollback`): settling it
-        // here would mark a rollback whose result was never written as done.
-        if !owns_settlement {
             self.settle_ran(id, outcome.err()).await;
         }
         self.effects_wake.notify_one();

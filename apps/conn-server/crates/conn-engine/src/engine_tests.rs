@@ -2277,6 +2277,102 @@ async fn a_shutdown_leaves_the_running_turn_for_the_next_start() {
     assert_eq!(p["runs"][1]["restartContinuationOfRunId"], "run:t1:1");
 }
 
+/// Regression test: shutdown must wait for an in-flight `provider-turn.start` whose provider
+/// already accepted the turn to settle its outbox row before returning. Otherwise `drop` fences
+/// the settlement, the next start's `reconcile_after_process_loss` cancels the still-running
+/// start row, and `restart::recover` rewinds the accepted turn into the held queue instead of
+/// continuing it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_shutdown_waits_for_an_accepted_turn_start_to_settle() {
+    let db = TempDb::new("shutdown-start-settle");
+    {
+        let (engine, _) = open(&db);
+        dispatch(&engine, create("t1", "c1")).await;
+        let (paused_tx, paused_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        crate::lock(&engine.inner().worker_hooks).settle_pause =
+            Some(("provider-turn.start", paused_tx, release_rx));
+        let mut thread = engine
+            .subscribe_thread(from_json(json!({"threadId": "t1"})).unwrap())
+            .await
+            .unwrap();
+        next(&mut thread).await;
+        dispatch(&engine, message("t1", "c2", "hang")).await;
+        until_provider_turn(&mut thread).await;
+        timeout(Duration::from_secs(5), paused_rx)
+            .await
+            .expect("the turn start ran and paused before settlement")
+            .unwrap();
+        engine.begin_shutdown();
+        let mut shutdown = tokio::spawn(async move {
+            engine.shutdown().await;
+            engine
+        });
+        assert!(
+            timeout(Duration::from_millis(50), &mut shutdown)
+                .await
+                .is_err(),
+            "shutdown must wait for the accepted provider-turn.start row to settle"
+        );
+        assert_eq!(outbox_statuses(&db, "provider-turn.start"), ["running"]);
+        release_tx.send(()).unwrap();
+        let engine = timeout(Duration::from_secs(5), shutdown)
+            .await
+            .expect("shutdown finishes once the start settles")
+            .unwrap();
+        assert_eq!(outbox_statuses(&db, "provider-turn.start"), ["succeeded"]);
+        drop(engine);
+    }
+    let (engine, _) = open(&db);
+    let p = run_to_end(&engine, "t1", "run:t1:2").await;
+    assert_eq!(
+        run_statuses(&p),
+        [
+            ("run:t1:1".into(), "cancelled".into()),
+            ("run:t1:2".into(), "completed".into())
+        ]
+    );
+    assert_eq!(p["runs"][1]["restartContinuationOfRunId"], "run:t1:1");
+}
+
+/// Companion invariant: if shutdown interrupts a `provider-turn.start` before the provider
+/// accepts the prompt, shutdown must neither mark the run `failed` nor settle the start row as
+/// accepted; the next start holds the user's unaccepted prompt at the head of the queue.
+#[tokio::test(flavor = "current_thread")]
+async fn a_shutdown_during_an_unaccepted_turn_start_leaves_it_unaccepted() {
+    let db = TempDb::new("shutdown-start-unaccepted");
+    {
+        let (engine, provider) = open(&db);
+        dispatch(&engine, create("t1", "c1")).await;
+        dispatch(&engine, message("t1", "c2", "slowstart")).await;
+        timeout(Duration::from_secs(5), async {
+            while provider.prompts.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("slowstart entered the provider");
+        engine.begin_shutdown();
+        engine.shutdown().await;
+        assert_eq!(
+            outbox_statuses(&db, "provider-turn.start"),
+            ["running"],
+            "an unaccepted start interrupted by shutdown stays unsettled"
+        );
+        let p = projection(&engine, "t1").await;
+        assert_eq!(
+            run_statuses(&p),
+            [("run:t1:1".into(), "running".into())],
+            "shutdown does not fail an interrupted turn start"
+        );
+    }
+    let (engine, _) = open(&db);
+    let p = projection(&engine, "t1").await;
+    assert_eq!(run_statuses(&p), [("run:t1:1".into(), "queued".into())]);
+    assert_eq!(p["runs"][0]["queueHeld"], true);
+    assert_eq!(outbox_statuses(&db, "provider-turn.start"), ["cancelled"]);
+}
+
 /// Under systemd the stop signal reaches the provider processes too, and they exit while the
 /// server still drains its connections, before [`Engine::shutdown`]. Once shutdown began, that
 /// exit must not end the run: the next start continues it, as after any clean stop. Before

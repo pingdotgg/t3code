@@ -329,7 +329,14 @@ fn recovery_handoff_turn_item(
 }
 
 impl Inner {
-    pub(crate) async fn start_turn(self: Arc<Self>, thread_id: String, run_id: String) {
+    /// Runs a `provider-turn.start` effect. Returns [`EffectSettlement::LeaveUnsettled`] when
+    /// shutdown interrupted an unaccepted start so the next start's `reconcile_after_process_loss`
+    /// cancels the row and treats the prompt as unaccepted.
+    pub(crate) async fn start_turn(
+        self: Arc<Self>,
+        thread_id: String,
+        run_id: String,
+    ) -> crate::engine::EffectSettlement {
         let result = Box::pin(self.try_start_turn(&thread_id, &run_id)).await;
         // One write decides, under the store lock, whether Stop got here first: a Stop that
         // commits later sees the start accepted and interrupts the provider turn instead.
@@ -351,7 +358,12 @@ impl Inner {
         if abandoned {
             self.after_abandoned_start(&thread_id, &run_id, accepted)
                 .await;
-            return;
+            return crate::engine::EffectSettlement::Settle(Ok(()));
+        }
+        // Shutdown cut off a start before the provider accepted it: leave both the run and its
+        // outbox row for restart recovery without failing the run or falsely settling acceptance.
+        if !accepted && self.shutting_down() {
+            return crate::engine::EffectSettlement::LeaveUnsettled;
         }
         if let Err(StartError::Failed(message)) = result {
             if let Some(live) = self.live_thread(&thread_id) {
@@ -367,6 +379,7 @@ impl Inner {
             )
             .await;
         }
+        crate::engine::EffectSettlement::Settle(Ok(()))
     }
 
     /// `AbandonStart`: Stop ended the run before the provider accepted its turn. The live
@@ -1134,6 +1147,7 @@ impl Inner {
                         }
                         Err(err)
                             if !context.recover_history
+                                && !self.shutting_down()
                                 && native_history::native_session_load_failed(&err) =>
                         {
                             let old_json = to_json(&stored);
@@ -1638,7 +1652,7 @@ impl Inner {
             .db(move |store| store.tx().map(|mut tx| tx.start_abandoned(&rid, false)))
             .await
             .unwrap_or(false);
-        if abandoned {
+        if abandoned || self.shutting_down() {
             return Err(StartError::Abandoned);
         }
         // A run the provider asked for (`continuation.requested`) is an agent message with
@@ -1648,7 +1662,9 @@ impl Inner {
         let started = match live.session.start_turn(input.clone()).await {
             Ok(()) => Ok(()),
             Err(err)
-                if !context.recover_history && native_history::native_session_load_failed(&err) =>
+                if !context.recover_history
+                    && !self.shutting_down()
+                    && native_history::native_session_load_failed(&err) =>
             {
                 // Restore pending handoff markers for the lost native session before recovering.
                 if let Some(plan) = active_delivery.take()
