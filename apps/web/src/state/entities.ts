@@ -502,17 +502,18 @@ const liveRemoteTasksAtomFamily = Atom.family((key: string) => {
       const shell = get(environmentThreadShells.quietThreadShellAtom(child));
       if (task.completedAt === null || shell?.connectionPhase !== "connected") continue;
       const activity = resolveDelegatedChildActivity(shell.source);
-      if (activity === null) continue;
-      live.set(
-        task.id,
-        shell.hasPendingApprovals || shell.pendingSubagentRequest === "approval"
-          ? "approval"
-          : shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input"
-            ? "input"
-            : activity === "working"
-              ? "running"
-              : "waiting",
-      );
+      // The child's own requests end with its run; a live descendant can still ask.
+      const own = activity !== null;
+      if (shell.pendingSubagentRequest === "approval" || (own && shell.hasPendingApprovals)) {
+        live.set(task.id, "approval");
+      } else if (
+        shell.pendingSubagentRequest === "user_input" ||
+        (own && shell.hasPendingUserInput)
+      ) {
+        live.set(task.id, "input");
+      } else if (activity !== null) {
+        live.set(task.id, activity === "working" ? "running" : "waiting");
+      }
     }
     return live;
   }).pipe(Atom.withLabel(`web-live-remote-tasks:${key}`));
