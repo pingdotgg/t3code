@@ -2065,6 +2065,8 @@ unlisted:
   "web:?person": Starts Tasks narrowed to what one person holds, from their page's See all in Tasks; not a screen.
   "web:?section": Scrolls the open doc to a section; not a screen.
   "web:?from": The base version of the compare view (`?changes`); not a screen.
+  "web:?money": One of Money's own pages (In the bank, the month, the next 30 days, To look at, More, a partner's entries), opened from a row on Money's home; the money-pages feature is that place, and its web path stays Money so kin_place's answer is unchanged.
+  "web:?figure": Which partner figure Money's entries page (`?money=entries`) shows; not a screen.
   "web:?invalidLink": Keeps the one-line "doesn't exist or isn't shared with you" notice over the place after a link held a malformed key; not a screen.
   "rpc:kin.lead.access.list": Served; no client shows an agent's access grants yet.
   "rpc:kin.lead.access.grant": Served; no client grants an agent access yet.
