@@ -7,7 +7,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useEffect } from "react";
 import { useLayoutPane, useLayoutPaneOwnsThreadRef } from "../../layout/layoutPaneContext";
 import { registerLayoutOpenBesideAction, type LayoutBesideKind } from "../../layout/layoutActions";
-import { requestLayoutSurfacePlacement } from "../../layout/surfaceSync";
+import { openLayoutSurfaceAt } from "../../layout/surfaceSync";
 import { getLayoutBehavior } from "../../layout/layoutBehavior";
 import {
   toggleThreadSidePane,
@@ -282,20 +282,21 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   ) => {
     if (activeThreadRef === null) return;
     const targetPaneId = paneId === undefined ? layoutPane.paneId : paneId;
+    const open = () => {
+      if (kind === "diff") addDiffSurface();
+      else if (kind === "files") addFilesSurface();
+      else if (kind === "browser") createBrowserSurface(browserProfileId);
+      else if (kind === "pull-request") addPullRequestSurface();
+      else if (kind === "pull-requests") addPullRequestsSurface();
+      else if (kind === "device") addDeviceSurface();
+      else
+        startTerminal((threadRef, terminalId) =>
+          useRightPanelStore.getState().openTerminal(threadRef, terminalId),
+        );
+    };
     // The palette opens the surface as a tab of its pane.
-    if (targetPaneId !== null) {
-      requestLayoutSurfacePlacement(activeThreadRef, { kind: "pane", paneId: targetPaneId });
-    }
-    if (kind === "diff") addDiffSurface();
-    else if (kind === "files") addFilesSurface();
-    else if (kind === "browser") createBrowserSurface(browserProfileId);
-    else if (kind === "pull-request") addPullRequestSurface();
-    else if (kind === "pull-requests") addPullRequestsSurface();
-    else if (kind === "device") addDeviceSurface();
-    else
-      startTerminal((threadRef, terminalId) =>
-        useRightPanelStore.getState().openTerminal(threadRef, terminalId),
-      );
+    if (targetPaneId === null) open();
+    else openLayoutSurfaceAt(activeThreadRef, { kind: "pane", paneId: targetPaneId }, open);
   };
   const openBesideStable = useStableCallback(openBeside);
   const fillSidePaneStable = useStableCallback(() => {

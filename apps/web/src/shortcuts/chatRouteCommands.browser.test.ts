@@ -25,11 +25,7 @@ import {
 import { getLayoutBehavior, useLayoutBehaviorStore } from "../layout/layoutBehavior";
 import { useLayoutStore } from "../layout/layoutStore";
 import { toggleThreadSurfaceTab } from "../layout/openRules";
-import {
-  findThreadChat,
-  requestLayoutSurfacePlacement,
-  useLayoutSurfaceSync,
-} from "../layout/surfaceSync";
+import { findThreadChat, openLayoutSurfaceAt, useLayoutSurfaceSync } from "../layout/surfaceSync";
 import { isMacPlatform } from "../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -247,8 +243,9 @@ describe("chat route commands", () => {
     const otherPaneId = findLayoutChatForThread(useLayoutStore.getState().layout, other)!.pane.id;
     expect(surfacePane("diff")).not.toBe(otherPaneId);
     await act(() => {
-      requestLayoutSurfacePlacement(threadRef, { kind: "pane", paneId: otherPaneId });
-      useRightPanelStore.getState().open(threadRef, "diff");
+      openLayoutSurfaceAt(threadRef, { kind: "pane", paneId: otherPaneId }, () =>
+        useRightPanelStore.getState().open(threadRef, "diff"),
+      );
     });
     expect(surfacePane("diff")).not.toBe(otherPaneId);
     await act(() => useRightPanelStore.getState().open(threadRef, "files"));

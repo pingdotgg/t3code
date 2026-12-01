@@ -57,7 +57,7 @@ import {
   threadlessSurfacesProjectRef,
 } from "../threadlessSurfaces";
 import { followLayoutCompanions, toggleThreadTerminalPane } from "./openRules";
-import { requestLayoutSurfacePlacement } from "./surfaceSync";
+import { openLayoutSurfaceAt } from "./surfaceSync";
 import { LayoutLearningTips } from "./LayoutOnboarding";
 import { beginLayoutTabDrag } from "./layoutDrag";
 import { useLayoutPane } from "./layoutPaneContext";
@@ -212,13 +212,13 @@ function NewTabLauncherBody({
   // empty workspace, as its first column.
   const openSurface = (kind: LauncherSurfaceKind, browserProfileId?: string) => {
     if (contextThreadRef === null || !openers?.available[kind]) return;
-    requestLayoutSurfacePlacement(
+    openLayoutSurfaceAt(
       contextThreadRef,
       tabId !== null && paneId !== null
         ? { kind: "pane", paneId, replaceTabId: tabId }
         : { kind: "workspace", workspaceId: focusedWorkspaceId },
+      () => openers.open(kind, browserProfileId),
     );
-    openers.open(kind, browserProfileId);
   };
   const { actions, pullRequest } =
     openers === null

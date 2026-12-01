@@ -4,7 +4,12 @@ import {
   workflowReferencePullRequest,
   workflowReferenceThreadId,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, ThreadId, type WorkflowRunSubject } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type ScopedThreadRef,
+  type WorkflowRunSubject,
+} from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon, WorkflowIcon } from "lucide-react";
@@ -17,7 +22,7 @@ import { openThreadToTheSide } from "../../layout/layoutDrag";
 import { selectFocusedPane } from "../../layout/layoutModel";
 import { useLayoutStore } from "../../layout/layoutStore";
 import { useLayoutPageLocation } from "../../layout/pageNavigation";
-import { requestLayoutSurfacePlacement } from "../../layout/surfaceSync";
+import { openLayoutSurfaceAt } from "../../layout/surfaceSync";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
@@ -160,45 +165,44 @@ export function WorkflowsPage() {
       return;
     }
     const focusedPane = selectFocusedPane(useLayoutStore.getState().layout);
+    const openBeside = (surfaceOwner: ScopedThreadRef, open: () => void) => {
+      if (focusedPane === null) open();
+      else
+        openLayoutSurfaceAt(
+          surfaceOwner,
+          { kind: "split", paneId: focusedPane.id, side: "right" },
+          open,
+        );
+    };
     const issue = workflowReferenceIssue(reference);
     if (issue !== null) {
       const surfaceOwner = threadlessSurfacesRef(environmentId, issue.projectId);
-      if (focusedPane !== null) {
-        requestLayoutSurfacePlacement(surfaceOwner, {
-          kind: "split",
-          paneId: focusedPane.id,
-          side: "right",
-        });
-      }
-      useRightPanelStore.getState().openIssue(surfaceOwner, {
-        environmentId,
-        projectId: issue.projectId,
-        tracker: issue.tracker,
-        ...(issue.host === undefined ? {} : { host: issue.host }),
-        scope: issue.scope,
-        key: issue.key,
-        ...(reference.url === null ? {} : { url: reference.url }),
-      });
+      openBeside(surfaceOwner, () =>
+        useRightPanelStore.getState().openIssue(surfaceOwner, {
+          environmentId,
+          projectId: issue.projectId,
+          tracker: issue.tracker,
+          ...(issue.host === undefined ? {} : { host: issue.host }),
+          scope: issue.scope,
+          key: issue.key,
+          ...(reference.url === null ? {} : { url: reference.url }),
+        }),
+      );
       return;
     }
     const pullRequest = workflowReferencePullRequest(reference);
     if (pullRequest !== null) {
       const surfaceOwner = threadlessSurfacesRef(environmentId, pullRequest.projectId);
-      if (focusedPane !== null) {
-        requestLayoutSurfacePlacement(surfaceOwner, {
-          kind: "split",
-          paneId: focusedPane.id,
-          side: "right",
-        });
-      }
-      useRightPanelStore.getState().openPullRequest(surfaceOwner, {
-        environmentId,
-        projectId: pullRequest.projectId,
-        ...(pullRequest.host === undefined ? {} : { host: pullRequest.host }),
-        repository: pullRequest.repository,
-        number: pullRequest.number,
-        ...(reference.url === null ? {} : { url: reference.url }),
-      });
+      openBeside(surfaceOwner, () =>
+        useRightPanelStore.getState().openPullRequest(surfaceOwner, {
+          environmentId,
+          projectId: pullRequest.projectId,
+          ...(pullRequest.host === undefined ? {} : { host: pullRequest.host }),
+          repository: pullRequest.repository,
+          number: pullRequest.number,
+          ...(reference.url === null ? {} : { url: reference.url }),
+        }),
+      );
       return;
     }
     togglePane(runId, { kind: reference.kind, key: reference.key });
