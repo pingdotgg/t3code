@@ -62,7 +62,7 @@ export interface AppBarConfirm {
 export interface AppBarSearch {
   readonly value: string;
   readonly onChangeText: (value: string) => void;
-  readonly onSubmit?: () => void;
+  readonly onSubmit?: (value: string) => void;
   readonly placeholder: string;
   /** Defaults to the placeholder. */
   readonly accessibilityLabel?: string;
