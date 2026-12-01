@@ -12,7 +12,7 @@ const decodeReviewRepositories = Schema.decodeUnknownSync(ReviewRepositoriesResu
 const decodeReviewDiffPreview = Schema.decodeUnknownSync(ReviewDiffPreviewResult);
 
 describe("WebSocket RPC contracts", () => {
-  it("preserves a discovered repository path across review requests and responses", () => {
+  it("preserves a discovered repository path across review, status and ref RPCs", () => {
     const cwd = "/work/packages/auth ";
     const path = "packages/auth ";
     const discovered = decodeReviewRepositories({
@@ -23,6 +23,9 @@ describe("WebSocket RPC contracts", () => {
     expect(repository).toMatchObject({ cwd, path });
 
     for (const [method, fields] of [
+      [WS_METHODS.subscribeVcsBranch, {}],
+      [WS_METHODS.subscribeVcsStatus, { includeRemote: false }],
+      [WS_METHODS.vcsListRefs, { refKind: "local" }],
       [WS_METHODS.reviewGetRepositories, {}],
       [WS_METHODS.reviewGetBranchCommits, { requireRepositoryRoot: true }],
       [WS_METHODS.reviewGetDiffPreview, { requireRepositoryRoot: true }],

@@ -494,23 +494,41 @@ it("shows a repository discovery error and retry without a saved child", async (
   await expect.element(screen.getByLabelText("Comparing dev against main")).toBeVisible();
 });
 
-it("preserves a saved tracked repository when its folder list cannot load", async () => {
-  using context = setup(null);
-  state.project.trackedFolders = ["/tracked"];
-  state.taskFolder = Atom.make(AsyncResult.fail(new Error("task folder query failed")));
-  const key = scopedThreadKey(context.threadRef);
-  useDiffPanelStore.getState().selectRepository(context.threadRef, "/tracked/worktree");
-  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-    </RegistryContext.Provider>,
-  );
-  await expect.element(screen.getByText("task folder query failed", { exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-  expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBe("/tracked/worktree");
-  expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("main");
-});
+it.each([true, false])(
+  "preserves a saved tracked repository when its folder list cannot load (workspace is a Git repo: %s)",
+  async (isRepo) => {
+    using context = setup(null);
+    const status = AsyncResult.getOrThrow(context.registry.get(state.status));
+    state.status = Atom.make(AsyncResult.success({ ...status, isRepo }));
+    state.project.trackedFolders = ["/tracked"];
+    state.taskFolder = Atom.make(AsyncResult.fail(new Error("task folder query failed")));
+    const key = scopedThreadKey(context.threadRef);
+    useDiffPanelStore.getState().selectRepository(context.threadRef, "/tracked/worktree");
+    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </RegistryContext.Provider>,
+    );
+    await expect
+      .element(screen.getByText("task folder query failed", { exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBe("/tracked/worktree");
+    expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("main");
+    if (!isRepo) {
+      await userEvent.click(screen.getByRole("button", { name: "Review the thread's repository" }));
+      await expect
+        .element(
+          screen.getByText(
+            "Turn diffs are unavailable because this project is not a git repository.",
+          ),
+        )
+        .toBeVisible();
+      expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBeUndefined();
+    }
+  },
+);
 
 it("previews a changed image when its file row is expanded", async () => {
   using context = setup("origin/orphan");
