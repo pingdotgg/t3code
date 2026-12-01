@@ -104,6 +104,54 @@ it("closes a hovered tooltip when the combobox list scrolls under a stationary p
   await expect.element(tooltip).toBeVisible();
 });
 
+it("keeps a fading shared tooltip in place when the combobox list scrolls", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <Combobox>
+        <ComboboxTrigger>Projects</ComboboxTrigger>
+        <ComboboxPopup render={<TooltipScrollDismissArea holdPositionOnExit />}>
+          <ComboboxList>
+            <div className="h-20" />
+            <ComboboxItem value="project">
+              <SharedTooltipTrigger render={<span />} label="Project path">
+                Project
+              </SharedTooltipTrigger>
+            </ComboboxItem>
+            <div className="h-160" />
+          </ComboboxList>
+        </ComboboxPopup>
+      </Combobox>
+    </SharedTooltipProvider>,
+  );
+  await userEvent.click(screen.getByText("Projects"));
+  const trigger = page.getByText("Project", { exact: true });
+  await userEvent.hover(trigger);
+  const tooltip = page.getByText("Project path");
+  await expect.element(tooltip).toBeVisible();
+  const popup = tooltip.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  const opened = popup.getBoundingClientRect().top;
+
+  // A few pixels keep the pointer over the trigger, so only the scroll closes the tooltip.
+  const viewport = trigger.element().closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  viewport.scrollTop = 4;
+  expect(viewport.scrollTop).toBe(4);
+  let fadingSamples = 0;
+  let movement = 0;
+  await vi.waitFor(
+    () => {
+      if (popup.isConnected && Number(getComputedStyle(popup).opacity) > 0.05) {
+        if (popup.hasAttribute("data-ending-style")) fadingSamples++;
+        movement = Math.max(movement, Math.abs(popup.getBoundingClientRect().top - opened));
+      }
+      expect(popup.isConnected).toBe(false);
+    },
+    { interval: 5 },
+  );
+
+  expect(fadingSamples, "The tooltip faded out visibly").toBeGreaterThan(0);
+  expect(movement, "The fading tooltip stays where it opened").toBeLessThan(1);
+});
+
 it("refreshes an open shared tooltip's label and links aria-describedby on focus", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
