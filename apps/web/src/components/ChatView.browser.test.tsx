@@ -1505,8 +1505,6 @@ it("keeps an edited queued message open when moving it to the stash fails", asyn
   await vi.waitFor(() =>
     expect(dispatchedCommands().some((command) => command.type === "queued-run.cancel")).toBe(true),
   );
-  // Restorable, here or from another tab, only once the queued message is gone.
-  expect(page.getByRole("button", { name: /^Stashed prompts/ }).elements().length).toBe(0);
   await act(() => rejectPendingCommand("The queued message could not be canceled."));
 
   expect(page.getByRole("button", { name: /^Stashed prompts/ }).elements().length).toBe(0);

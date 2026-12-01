@@ -469,7 +469,7 @@ describe("useQueuedRunEdit", () => {
       await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
       await beginChangedEdit(hook);
       const editTarget = requireHook(hook).draftTarget;
-      const move = { stash: vi.fn(() => true), clearComposer: vi.fn() };
+      const move = { unstash: vi.fn(), clearComposer: vi.fn() };
 
       let removal: Promise<boolean> | undefined;
       await act(() => {
@@ -485,7 +485,7 @@ describe("useQueuedRunEdit", () => {
       await act(() => settleCancel({ _tag: result }));
 
       expect(await removal).toBe(moved);
-      expect(move.stash).toHaveBeenCalledTimes(moved ? 1 : 0);
+      expect(move.unstash).toHaveBeenCalledTimes(moved ? 0 : 1);
       expect(move.clearComposer).toHaveBeenCalledTimes(cleared);
       expect(requireHook(hook).isEditing).toBe(prompt !== undefined);
       expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(prompt);

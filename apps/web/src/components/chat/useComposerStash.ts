@@ -82,16 +82,15 @@ const OPEN_MODAL_DIALOG_SELECTOR =
   ':is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
 const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
 
+export interface QueuedMessageStashMove {
+  readonly unstash: () => void;
+  readonly clearComposer: () => void;
+}
+
 /**
  * The prompt stash: saving the draft aside, restoring or deleting an entry, the badge pulse,
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
  */
-export interface QueuedMessageStashMove {
-  /** Writes the stash entry; false when nothing was stashed. */
-  readonly stash: () => boolean;
-  readonly clearComposer: () => void;
-}
-
 export function useComposerStash(input: {
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
@@ -126,8 +125,8 @@ export function useComposerStash(input: {
     /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
     /**
-     * Removes the queued message, then calls `stash` to write the entry and `clearComposer`
-     * while the edit is still open. False when nothing was stashed.
+     * Called once the entry is written: removes the queued message, then calls `clearComposer`,
+     * or `unstash` when the message stays queued. False when the message stays queued.
      */
     readonly onMovedToStash: (move: QueuedMessageStashMove) => Promise<boolean>;
   } | null;
@@ -687,7 +686,24 @@ export function useComposerStash(input: {
     const movedQueuedMessage = editingQueuedMessage ?? null;
     const entryId = randomUUID();
     const stashAndEncode = async () => {
-      const toastStashFull = () =>
+      // Ordering matters in both directions: writing before clearing means a
+      // crash or closed tab mid-encode still leaves the prompt recoverable,
+      // while clearing before the async image work means edits typed during
+      // encoding are not wiped.
+      const { full, written, durable } = stashEntryToQueue({
+        id: entryId,
+        createdAt: new Date().toISOString(),
+        prompt,
+        attachments: [],
+        ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
+        droppedImageNames: [],
+        unreadableImageNames: [],
+        pendingImageCount: images.length,
+        ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
+      });
+
+      // A full or rejected write kept nothing, so leave the composer untouched.
+      if (full) {
         toastManager.add({
           type: "warning",
           title: m(msg("Stash is full")),
@@ -699,52 +715,34 @@ export function useComposerStash(input: {
           ),
           data: { hideCopyButton: true },
         });
-      let durable = false;
-      const writeEntry = () => {
-        const result = stashEntryToQueue({
-          id: entryId,
-          createdAt: new Date().toISOString(),
-          prompt,
-          attachments: [],
-          ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
-          droppedImageNames: [],
-          unreadableImageNames: [],
-          pendingImageCount: images.length,
-          ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
+        return;
+      }
+      if (!written) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not stash this prompt")),
+          description: m(
+            msg(
+              "Browser storage rejected the write, so the composer was left as-is. Free up site data and try again.",
+            ),
+          ),
+          data: { hideCopyButton: true },
         });
-        // A full or rejected write kept nothing, so leave the composer untouched.
-        if (result.full) {
-          toastStashFull();
-          return false;
-        }
-        if (!result.written) {
-          toastManager.add({
-            type: "error",
-            title: m(msg("Could not stash this prompt")),
-            description: m(
-              msg(
-                "Browser storage rejected the write, so the composer was left as-is. Free up site data and try again.",
-              ),
+        return;
+      }
+      if (!durable) {
+        toastManager.add({
+          type: "warning",
+          title: m(msg("Stashed prompt will not survive a reload")),
+          description: m(
+            msg(
+              "Browser storage is unavailable, so this stash is kept in memory only for this session.",
             ),
-            data: { hideCopyButton: true },
-          });
-          return false;
-        }
-        durable = result.durable;
-        if (!durable) {
-          toastManager.add({
-            type: "warning",
-            title: m(msg("Stashed prompt will not survive a reload")),
-            description: m(
-              msg(
-                "Browser storage is unavailable, so this stash is kept in memory only for this session.",
-              ),
-            ),
-            data: { hideCopyButton: true },
-          });
-        }
-        return true;
-      };
+          ),
+          data: { hideCopyButton: true },
+        });
+      }
+
       const clearComposer = () => {
         promptRef.current = "";
         clearComposerDraftPromptAndImages(stashTarget);
@@ -766,25 +764,15 @@ export function useComposerStash(input: {
         setComposerCursor(0);
         setComposerTrigger(null);
       };
-
-      // Ordering matters in both directions: writing before clearing means a
-      // crash or closed tab mid-encode still leaves the prompt recoverable,
-      // while clearing before the async image work means edits typed during
-      // encoding are not wiped.
       if (movedQueuedMessage) {
-        // The entry is written only once the queued message is gone, so it is never both
-        // restorable and still queued to send.
-        if (usePromptStashStore.getState().entries.length >= MAX_STASH_ENTRIES) {
-          toastStashFull();
-          return;
-        }
+        // Written before the cancel so a failed write leaves the message queued; a refused
+        // cancel takes the entry back out.
         const moved = await movedQueuedMessage.onMovedToStash({
-          stash: writeEntry,
+          unstash: () => takeStashEntry(entryId),
           clearComposer,
         });
         if (!moved) return;
       } else {
-        if (!writeEntry()) return;
         clearComposer();
       }
       pulseStashBadge();
