@@ -13231,7 +13231,6 @@
   "fe58cbefbe807434": "このプロンプトを一時保存する前に、失敗したファイルのアップロードを再試行するか削除してください",
   "987dc6b9898eff50": "ワークフローの実行",
   "cc33fdbe7deb587e": "先に実行を選択してください",
-  "9b22a0cdb22fb695": "Language files must be 2 MB or smaller.",
   "b75213a0e4b8bb8b": "This file needs a new locale, a name, and matching translations.",
   "7a515088dd3a16ac": "The language file is not valid JSON.",
   "cb46f86ee2725cd2": "Could not import the language file.",
@@ -13239,7 +13238,18 @@
   "2773fb04f9df182d": "Custom languages",
   "65bcd931c33eb2b0": "Import a JSON language file for this client. Missing translations use English.",
   "8d60e6ffea40c10b": "Import language file",
-  "793230ba34a27fd0": "{locale} · {count} of {total} messages translated",
   "3e80bb497e8060be": "Remove {language}",
-  "2c5674665579a329": "Remove"
+  "2c5674665579a329": "Remove",
+  "93d1ba02383c739b": "Web and desktop interface",
+  "bdffb2fceb93f41a": "Mobile interface",
+  "439d290515cb6136": "Desktop menus and dialogs",
+  "d4a74631504b69b4": "{added} added · {updated} updated · {removed} removed · {missing} missing",
+  "7da0295956ba93d8": "{missing} missing",
+  "8478942fa16c2c6a": "{review} outdated",
+  "c9b22cdb35581391": "Language files must be 4 MB or smaller.",
+  "c3c5842fe5688304": "{locale} · {missing} missing in this interface",
+  "8c11a098be3eba38": "Could not download the updated language file.",
+  "45fcd018b95b0fb5": "Download updated file",
+  "8aacbc277907cfce": "Review language file",
+  "3df48e02ef041dac": "Apply language file"
 }

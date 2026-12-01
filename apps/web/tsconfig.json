@@ -34,6 +34,8 @@
     "vite.config.ts",
     "vercel.ts",
     "gt.config.json",
+    "../mobile/src/i18n/translations/en.json",
+    "../desktop/src/i18n/translations/en.json",
     "test",
     "scripts/verify-built-boot.ts",
     "scripts/warm-dep-cache.ts",

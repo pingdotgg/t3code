@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseCustomLanguage } from "./customLanguages.ts";
+import { makeLanguageUpdate, parseCustomLanguage, summarizeLanguage } from "./customLanguages.ts";
 
 const source = {
   "0000000000000001": "Settings",
   "0000000000000002": ["Open ", { t: "code", i: 1, c: "file" }],
   "0000000000000003": "Projects",
+};
+const sources = {
+  messages: source,
+  mobileMessages: source,
+  desktopMessages: { "0000000000000001": "Settings" },
 };
 
 describe("parseCustomLanguage", () => {
@@ -23,7 +28,7 @@ describe("parseCustomLanguage", () => {
       desktopMessages: { "0000000000000001": "Instellingen" },
     });
 
-    expect(parseCustomLanguage(pack, source, ["en"], "web")).toMatchObject({
+    expect(parseCustomLanguage(pack, sources, ["en"], "web")).toMatchObject({
       locale: "nl-NL",
       messages: {
         "0000000000000001": "Instellingen",
@@ -32,7 +37,7 @@ describe("parseCustomLanguage", () => {
       total: 3,
       desktopMessages: { "0000000000000001": "Instellingen" },
     });
-    expect(parseCustomLanguage(pack, source, ["en"], "mobile")?.messages).toEqual({
+    expect(parseCustomLanguage(pack, sources, ["en"], "mobile")?.messages).toEqual({
       "0000000000000001": "Mobiele instellingen",
     });
   });
@@ -42,7 +47,7 @@ describe("parseCustomLanguage", () => {
     expect(
       parseCustomLanguage(
         JSON.stringify({ locale: "nl", name: "Nederlands", messages }),
-        source,
+        sources,
         ["en"],
         "web",
       ),
@@ -54,10 +59,56 @@ describe("parseCustomLanguage", () => {
           name: "French",
           messages: { "0000000000000001": "Réglages" },
         }),
-        source,
+        sources,
         ["en", "fr"],
         "web",
       ),
     ).toBeUndefined();
+  });
+
+  it("round-trips an update between clients with English placeholders, edits, and outdated entries", () => {
+    const installed = parseCustomLanguage(
+      JSON.stringify({
+        locale: "nl",
+        name: "Nederlands",
+        messages: {
+          "0000000000000001": "Instellingen",
+          "0000000000000004": "An old translation",
+        },
+        mobileMessages: { "0000000000000001": "Mobiele instellingen" },
+        desktopMessages: { "0000000000000001": "Settings" },
+      }),
+      sources,
+      ["en"],
+      "web",
+    )!;
+    const file = makeLanguageUpdate(installed, sources, "web");
+    expect(file.messages["0000000000000003"]).toBe("Projects");
+    expect(file.needsTranslation.messages).toEqual(["0000000000000002", "0000000000000003"]);
+    expect(file.review.messages).toEqual({ "0000000000000004": "An old translation" });
+    file.messages["0000000000000003"] = "Projecten";
+    file.needsTranslation.mobileMessages = file.needsTranslation.mobileMessages.filter(
+      (id) => id !== "0000000000000003",
+    );
+    const mobile = parseCustomLanguage(JSON.stringify(file), sources, ["en"], "mobile")!;
+    const exportedAgain = makeLanguageUpdate(mobile, sources, "mobile");
+    const web = parseCustomLanguage(JSON.stringify(exportedAgain), sources, ["en"], "web")!;
+    expect(web.messages).toEqual({
+      "0000000000000001": "Instellingen",
+      "0000000000000003": "Projecten",
+    });
+    expect(web.companionMessages).toEqual({
+      "0000000000000001": "Mobiele instellingen",
+      "0000000000000003": "Projects",
+    });
+    expect(web.desktopMessages).toEqual(installed.desktopMessages);
+    expect(web.review).toEqual(file.review);
+    expect(summarizeLanguage(web, installed, sources, "web").messages).toEqual({
+      added: 1,
+      updated: 0,
+      removed: 0,
+      missing: 1,
+      review: 1,
+    });
   });
 });

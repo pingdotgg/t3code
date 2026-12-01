@@ -3,7 +3,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import {
   MAX_LANGUAGE_FILE_BYTES,
+  languageCatalogKeys,
+  makeLanguageUpdate,
   parseCustomLanguage,
+  summarizeLanguage,
+  type CustomLanguage,
 } from "@t3tools/client-runtime/customLanguages";
 import { useState } from "react";
 import { Alert } from "react-native";
@@ -13,6 +17,7 @@ import { useGT } from "gt-react-native";
 import { useLanguagePreference } from "../../i18n/I18nProvider";
 import { SYSTEM_LANGUAGE, nativeLanguageName } from "@t3tools/client-runtime/locales";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "../../i18n/locales";
+import { loadLanguageSources } from "../../i18n/languageSources";
 import {
   installCustomLanguage,
   removeCustomLanguage,
@@ -33,9 +38,25 @@ async function pickCustomLanguage() {
   const { File } = await import("expo-file-system");
   const file = new File(asset.uri);
   if (file.size > MAX_LANGUAGE_FILE_BYTES) return { status: "too-large" } as const;
-  const source: Record<string, unknown> = require("../../i18n/translations/en.json");
-  const entry = parseCustomLanguage(await file.text(), source, SUPPORTED_LOCALES, "mobile");
+  const entry = parseCustomLanguage(
+    await file.text(),
+    loadLanguageSources(),
+    SUPPORTED_LOCALES,
+    "mobile",
+  );
   return entry ? ({ status: "ready", entry } as const) : ({ status: "invalid" } as const);
+}
+
+async function shareLanguageUpdate(language: CustomLanguage) {
+  const { File, Paths } = await import("expo-file-system");
+  const { isAvailableAsync, shareAsync } = await import("expo-sharing");
+  if (!(await isAvailableAsync())) return false;
+  const update = makeLanguageUpdate(language, loadLanguageSources(), "mobile");
+  const file = new File(Paths.cache, `${language.locale}-updated.json`);
+  file.create({ overwrite: true });
+  await file.write(JSON.stringify(update, null, 2) + "\n");
+  await shareAsync(file.uri, { mimeType: "application/json", UTI: "public.json" });
+  return true;
 }
 
 /** General's row that opens the language picker, showing the current choice. */
@@ -69,6 +90,12 @@ export function SettingsLanguageRouteScreen() {
   const language = useLanguagePreference();
   const custom = useCustomLanguages();
   const [busy, setBusy] = useState(false);
+  const sources = custom.length > 0 ? loadLanguageSources() : undefined;
+  const labels = {
+    messages: gt("Web and desktop interface"),
+    mobileMessages: gt("Mobile interface"),
+    desktopMessages: gt("Desktop menus and dialogs"),
+  };
   const options = [
     { language: SYSTEM_LANGUAGE, label: gt("System default") },
     ...SUPPORTED_LOCALES.map((locale) => ({ language: locale, label: nativeLanguageName(locale) })),
@@ -80,12 +107,29 @@ export function SettingsLanguageRouteScreen() {
     try {
       const result = await pickCustomLanguage();
       if (result.status === "too-large") {
-        Alert.alert(gt("Language files must be 2 MB or smaller."));
+        Alert.alert(gt("Language files must be 4 MB or smaller."));
       } else if (result.status === "invalid") {
         Alert.alert(gt("This file needs a new locale, a name, and matching translations."));
       } else if (result.status === "ready") {
-        await installCustomLanguage(result.entry);
-        await savePreferences({ language: result.entry.locale });
+        const entry = result.entry;
+        const previous = custom.find(({ locale }) => locale === entry.locale);
+        const coverage = summarizeLanguage(entry, previous, loadLanguageSources(), "mobile");
+        const description = languageCatalogKeys
+          .map((key) => {
+            const stats = coverage[key];
+            return gt(
+              "{interface}: {added} added, {updated} updated, {removed} removed, {missing} missing, {review} outdated",
+              {
+                interface: labels[key],
+                ...stats,
+              },
+            );
+          })
+          .join("\n");
+        Alert.alert(gt("Review language file"), `${entry.name}\n\n${description}`, [
+          { text: gt("Cancel"), style: "cancel" },
+          { text: gt("Apply language file"), onPress: () => void applyImport(entry) },
+        ]);
       }
     } catch (error) {
       Alert.alert(
@@ -93,6 +137,29 @@ export function SettingsLanguageRouteScreen() {
           ? gt("The language file is not valid JSON.")
           : gt("Could not import the language file."),
       );
+    }
+    setBusy(false);
+  }
+
+  async function applyImport(entry: CustomLanguage) {
+    setBusy(true);
+    try {
+      await installCustomLanguage(entry);
+      await savePreferences({ language: entry.locale });
+    } catch {
+      Alert.alert(gt("Could not import the language file."));
+    }
+    setBusy(false);
+  }
+
+  async function download(entry: CustomLanguage) {
+    setBusy(true);
+    try {
+      if (!(await shareLanguageUpdate(entry))) {
+        Alert.alert(gt("File sharing is unavailable on this device."));
+      }
+    } catch {
+      Alert.alert(gt("Could not export the updated language file."));
     }
     setBusy(false);
   }
@@ -140,27 +207,58 @@ export function SettingsLanguageRouteScreen() {
             disabled={!preferencesReady || busy}
             onPress={() => void importLanguage()}
           />
-          {custom.map(({ locale, name, messages, total }) => (
-            <SettingsRow
-              key={locale}
-              icon="trash"
-              label={gt("Remove {language}", { language: name })}
-              value={gt("{locale} · {count} of {total} messages translated", {
-                locale,
-                count: Object.keys(messages).length,
-                total,
-              })}
-              valuePosition="below"
-              disabled={!preferencesReady || busy}
-              onPress={() => {
-                Alert.alert(gt("Remove {language}", { language: name }), undefined, [
-                  { text: gt("Cancel"), style: "cancel" },
-                  { text: gt("Remove"), style: "destructive", onPress: () => void remove(locale) },
-                ]);
-              }}
-            />
-          ))}
         </SettingsSection>
+        {custom.map((entry) => {
+          const { locale, name } = entry;
+          const coverage = sources
+            ? summarizeLanguage(entry, undefined, sources, "mobile")
+            : entry.coverage;
+          const description = coverage
+            ? languageCatalogKeys
+                .map((key) =>
+                  coverage[key].review > 0
+                    ? gt("{interface}: {missing} missing, {review} outdated", {
+                        interface: labels[key],
+                        ...coverage[key],
+                      })
+                    : gt("{interface}: {missing} missing", {
+                        interface: labels[key],
+                        ...coverage[key],
+                      }),
+                )
+                .join("\n")
+            : gt("{missing} missing in this interface", {
+                missing: Math.max(0, entry.total - Object.keys(entry.messages).length),
+              });
+          return (
+            <SettingsSection key={locale}>
+              <SettingsRow
+                icon="globe"
+                label={gt("Export updated file for {language}", { language: name })}
+                value={description}
+                valuePosition="below"
+                disabled={!preferencesReady || busy}
+                onPress={() => void download(entry)}
+              />
+              <SettingsRow
+                key={locale}
+                icon="trash"
+                label={gt("Remove {language}", { language: name })}
+                disabled={!preferencesReady || busy}
+                onPress={() => {
+                  Alert.alert(gt("Remove {language}", { language: name }), undefined, [
+                    { text: gt("Cancel"), style: "cancel" },
+                    {
+                      text: gt("Remove"),
+                      style: "destructive",
+                      onPress: () => void remove(locale),
+                    },
+                  ]);
+                }}
+              />
+            </SettingsSection>
+          );
+        })}
       </ScrollView>
     </SettingsScreen>
   );
