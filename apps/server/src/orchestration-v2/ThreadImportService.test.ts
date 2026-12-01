@@ -1,21 +1,29 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
-  type CommandId,
   EnvironmentId,
+  EventId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ServerCommand,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProviderInstanceId,
   RunId,
   ThreadId,
   threadMoveMessageId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
+import * as ServerConfig from "../config.ts";
+import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
+import * as ImportedHistory from "./importedHistory.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
@@ -59,7 +67,26 @@ const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
-const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuation = false) =>
+type Command = OrchestrationV2ServerCommand;
+
+const layerDeparture = (
+  departure:
+    | Effect.Success<ReturnType<HandoffImport.HandoffImport["Service"]["departure"]>>
+    | undefined,
+) =>
+  departure === undefined
+    ? Layer.empty
+    : Layer.mock(HandoffImport.HandoffImport)({ departure: () => Effect.succeed(departure) });
+
+const layerFor = (
+  dispatched: Ref.Ref<ReadonlyArray<Command>>,
+  options: {
+    readonly rejectContinuation?: boolean;
+    readonly departure?: Effect.Success<
+      ReturnType<HandoffImport.HandoffImport["Service"]["departure"]>
+    >;
+  } = {},
+) =>
   ThreadImportService.layer.pipe(
     Layer.provide(
       Layer.unwrap(
@@ -67,10 +94,11 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
           const projections = yield* ProjectionStore.ProjectionStoreV2;
           return Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (threadId) => projections.getThreadShell(threadId).pipe(Effect.orDie),
+            getShellSnapshot: (filter) => projections.getShellSnapshot(filter).pipe(Effect.orDie),
             dispatch: (command) =>
-              Ref.update(dispatched, (seen) => [...seen, command.commandId]).pipe(
+              Ref.update(dispatched, (seen) => [...seen, command]).pipe(
                 Effect.andThen(
-                  rejectContinuation
+                  options.rejectContinuation === true
                     ? Effect.fail(
                         new OrchestratorDispatchError({
                           commandId: command.commandId,
@@ -81,25 +109,49 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
                     : Effect.succeed({} as never),
                 ),
               ),
-            getThreadRecords: (threadId) =>
-              Effect.succeed({
-                runs: [
-                  { id: RunId.make("run:continued"), userMessageId: threadMoveMessageId(threadId) },
-                  { id: RunId.make("run:later"), userMessageId: "message:later" },
-                ],
-              } as never),
+            getThreadRecords: (threadId, fields, filter) =>
+              fields.includes("runs" as never)
+                ? Ref.get(dispatched).pipe(
+                    Effect.map(
+                      (commands) =>
+                        ({
+                          runs: [
+                            {
+                              id: RunId.make("run:continued"),
+                              userMessageId: threadMoveMessageId(threadId),
+                            },
+                            { id: RunId.make("run:later"), userMessageId: "message:later" },
+                            ...commands.flatMap((command) =>
+                              command.type === "message.dispatch" &&
+                              command.threadId === threadId &&
+                              command.messageId !== threadMoveMessageId(threadId)
+                                ? [
+                                    {
+                                      id: RunId.make("run:returned"),
+                                      userMessageId: command.messageId,
+                                    },
+                                  ]
+                                : [],
+                            ),
+                          ],
+                        }) as never,
+                    ),
+                  )
+                : projections.getThreadRecords(threadId, fields, filter).pipe(Effect.orDie),
           });
         }),
       ),
     ),
-    Layer.provide(EventSink.layer),
+    Layer.provideMerge(layerDeparture(options.departure)),
+    Layer.provideMerge(EventSink.layer),
     Layer.provideMerge(stores),
-    Layer.provide(NodeCrypto.layer),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-thread-import-" })),
+    Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
   );
 
 it.effect("an import writes the conversation as imported history, once", () =>
   Effect.gen(function* () {
-    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
     yield* Effect.gen(function* () {
       const imports = yield* ThreadImportService.ThreadImportService;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -122,7 +174,7 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.equal(after.messages.length, history.length);
       const commands = yield* Ref.get(dispatched);
       assert.equal(commands.length, 2);
-      assert.equal(commands[0], commands[1]);
+      assert.equal(commands[0]?.commandId, commands[1]?.commandId);
 
       // Landing in another project is refused, not silently moved.
       const moved = yield* imports
@@ -154,7 +206,7 @@ it.effect("an import writes the conversation as imported history, once", () =>
 
 it.effect("a continuation failure still confirms the imported thread", () =>
   Effect.gen(function* () {
-    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
     yield* Effect.gen(function* () {
       const imports = yield* ThreadImportService.ThreadImportService;
       const first = yield* imports.importThread(request);
@@ -162,6 +214,367 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       assert.isNull(first.runId);
       const retried = yield* imports.importThread(request);
       assert.deepEqual(retried, { ...first, created: false });
-    }).pipe(Effect.provide(layerFor(dispatched, true)));
+    }).pipe(Effect.provide(layerFor(dispatched, { rejectContinuation: true })));
   }),
+);
+
+// The laptop's thread moved to the box, where it became `boxThreadId`; the box now moves it back.
+const originalId = ThreadId.make("thread:laptop-original");
+const laptopProject = ProjectId.make("project:laptop");
+const box = EnvironmentId.make("environment:box");
+const boxThreadId = ThreadId.make("thread:import:on-the-box");
+const originalCheckout = "/home/user/app";
+const returnSource = { environmentId: box, threadId: boxThreadId, handoffId: "abcdef0123456789" };
+const bundle = {
+  attachmentId: "pending:bundle",
+  branch: "fix/login",
+  tip: "a".repeat(40),
+  snapshot: "b".repeat(40),
+};
+const boxWork = [
+  ...history,
+  {
+    role: "user" as const,
+    text: ThreadImportService.DEFAULT_CONTINUATION,
+    createdAt: "2026-10-06T10:02:00.000Z",
+  },
+  {
+    role: "user" as const,
+    text: "BOX_QUESTION: run the e2e suite.",
+    createdAt: "2026-10-06T10:03:00.000Z",
+  },
+  {
+    role: "assistant" as const,
+    text: "BOX_ANSWER: the suite passes.",
+    createdAt: "2026-10-06T10:04:00.000Z",
+  },
+];
+const returnRequest = {
+  ...request,
+  source: returnSource,
+  projectId: laptopProject,
+  linkOrigin: { sessionId: "session-box", label: "RuCode · Box" },
+  messages: boxWork,
+  continuationPrompt: "RETURN_PROMPT: finish up here.",
+};
+
+/** The laptop's thread as it is once it left: departed to the box, with its conversation. */
+const writeDepartedThread = (
+  input: {
+    readonly id?: ThreadId;
+    readonly departedTo?: ThreadId;
+    readonly messages?: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const id = input.id ?? originalId;
+    const now = yield* DateTime.now;
+    const thread: OrchestrationV2AppThread = {
+      createdBy: "user",
+      creationSource: "web",
+      id,
+      projectId: laptopProject,
+      title: "Flaky login test",
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: "fix/login",
+      worktreePath: originalCheckout,
+      linkedPullRequest: null,
+      branchPullRequest: null,
+      activeProviderThreadId: null,
+      handoff: {
+        state: "departed",
+        handoffId: "departure-1",
+        environmentId: box,
+        label: "Box",
+        threadId: input.departedTo ?? boxThreadId,
+      },
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      unsettledAt: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+      pinnedAt: null,
+      pinOrderKey: null,
+      activeOrderKey: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`test:thread:${id}:created`),
+          type: "thread.created",
+          threadId: id,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: thread,
+        },
+        ...(input.messages ?? history).flatMap((message, index) =>
+          ImportedHistory.importedMessageEvents({ prefix: "test", threadId: id, index, message }),
+        ),
+      ],
+    });
+  });
+
+type Returning = Effect.Success<typeof ThreadImportService.ReturningCheckout>;
+
+/** A checkout preparation that records where it was asked to land, and refuses in place when `changed`. */
+const recordingWorkspace = (seen: Ref.Ref<ReadonlyArray<Returning>>, changed = false) =>
+  Effect.gen(function* () {
+    const returning = yield* ThreadImportService.ReturningCheckout;
+    yield* Ref.update(seen, (all) => [...all, returning]);
+    if (returning?._tag === "InPlace") {
+      if (changed) {
+        return yield* new ThreadImportService.ReturningCheckoutChangedError({
+          reason: "HEAD moved",
+        });
+      }
+      return { worktreePath: returning.worktreePath, branch: "fix/login", undo: Effect.void };
+    }
+    return {
+      worktreePath: "/worktrees/app/fresh",
+      branch: returning?._tag === "FreshBranch" ? returning.branch : bundle.branch,
+      undo: Effect.void,
+    };
+  });
+
+const leftAsItWas = {
+  _tag: "Left" as const,
+  checkout: originalCheckout,
+  tip: bundle.tip,
+  snapshot: bundle.snapshot,
+};
+
+const returnMessages = (commands: ReadonlyArray<Command>, threadId: ThreadId) =>
+  commands.flatMap((command) =>
+    command.type === "message.dispatch" && command.threadId === threadId ? [command] : [],
+  );
+
+it.effect("a thread moved back by the thread it became continues as itself, once", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    const seen = yield* Ref.make<ReadonlyArray<Returning>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* writeDepartedThread();
+      const workspace = recordingWorkspace(seen);
+
+      const returned = yield* imports.importThread({ ...returnRequest, bundle, workspace });
+      assert.deepEqual(returned, {
+        threadId: originalId,
+        projectId: laptopProject,
+        created: true,
+        runId: RunId.make("run:returned"),
+      });
+      // The original thread, not a new one.
+      assert.deepEqual(
+        (yield* projections.getShellSnapshot({ projectId: laptopProject })).threads.map(
+          (shell) => shell.id,
+        ),
+        [originalId],
+      );
+      // Its checkout is updated where it is, against the snapshot it left.
+      assert.deepEqual(yield* Ref.get(seen), [
+        { _tag: "InPlace", worktreePath: originalCheckout, departureHandoffId: "departure-1" },
+      ]);
+      const commands = yield* Ref.get(dispatched);
+      const cleared = commands.filter((command) => command.type === "thread.handoff.update");
+      assert.equal(cleared.length, 1);
+      assert.deepInclude(cleared[0], {
+        threadId: originalId,
+        expected: "departed",
+        handoff: null,
+      });
+      const [message, ...more] = returnMessages(commands, originalId);
+      assert.equal(more.length, 0);
+      assert.deepEqual(message?.linkedSender, {
+        environmentId: box,
+        threadId: boxThreadId,
+        title: returnRequest.title,
+      });
+      assert.deepEqual(message?.dispatchMode, { type: "start_immediately" });
+      const text = message?.text ?? "";
+      // Only what was written on the box, oldest first, then what to do next.
+      assert.include(text, "Box");
+      assert.isBelow(text.indexOf("BOX_QUESTION"), text.indexOf("BOX_ANSWER"));
+      assert.isAbove(text.indexOf("BOX_QUESTION"), -1);
+      assert.notInclude(text, history[0]!.text);
+      assert.notInclude(text, history[1]!.text);
+      assert.notInclude(text, ThreadImportService.DEFAULT_CONTINUATION);
+      assert.isTrue(text.endsWith(returnRequest.continuationPrompt));
+      // The clear runs before the message, which a departed thread would refuse.
+      assert.isBelow(
+        commands.findIndex((command) => command.type === "thread.handoff.update"),
+        commands.findIndex((command) => command.type === "message.dispatch"),
+      );
+
+      const retried = yield* imports.importThread({ ...returnRequest, bundle, workspace });
+      assert.deepEqual(retried, { ...returned, created: false });
+      assert.equal((yield* Ref.get(seen)).length, 1);
+      const resent = returnMessages(yield* Ref.get(dispatched), originalId);
+      assert.equal(resent.length, 2);
+      assert.equal(resent[1]?.commandId, resent[0]?.commandId);
+      assert.equal(resent[1]?.messageId, resent[0]?.messageId);
+      assert.deepEqual(
+        (yield* projections.getShellSnapshot({ projectId: laptopProject })).threads.map(
+          (shell) => shell.id,
+        ),
+        [originalId],
+      );
+
+      // A retry continues the thread only as the return that brought it back.
+      const foreign = yield* imports
+        .importThread({
+          ...returnRequest,
+          linkOrigin: { sessionId: "session-other", label: "RuCode · Other" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(foreign._tag, "ThreadImportOtherLinkError");
+      const elsewhere = yield* imports
+        .importThread({ ...returnRequest, projectId: ProjectId.make("project:other") })
+        .pipe(Effect.flip);
+      assert.equal(elsewhere._tag, "ThreadImportProjectMismatchError");
+    }).pipe(Effect.provide(layerFor(dispatched, { departure: leftAsItWas })));
+  }),
+);
+
+it.effect.each([
+  {
+    from: "another thread of the same environment",
+    source: { ...returnSource, threadId: ThreadId.make("thread:import:unrelated") },
+  },
+  {
+    from: "the same thread id in another environment",
+    source: { ...returnSource, environmentId: EnvironmentId.make("environment:elsewhere") },
+  },
+])("an import from $from is not a return", ({ source: unrelatedSource }) =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      yield* writeDepartedThread();
+      const unrelated = yield* imports.importThread({
+        ...returnRequest,
+        source: unrelatedSource,
+      });
+      assert.notEqual(unrelated.threadId, originalId);
+      assert.isTrue(unrelated.created);
+      const commands = yield* Ref.get(dispatched);
+      assert.isFalse(commands.some((command) => command.type === "thread.handoff.update"));
+      assert.equal(returnMessages(commands, originalId).length, 0);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("without its newest message on the other side, only later messages come back", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      yield* writeDepartedThread();
+      yield* imports.importThread({
+        ...returnRequest,
+        messages: [
+          history[0]!,
+          { ...history[1]!, text: "AT_DEPARTURE_EDITED: the cookie races." },
+          {
+            role: "user",
+            text: "LATER_ON_BOX: keep going.",
+            createdAt: "2026-10-06T10:01:00.001Z",
+          },
+        ],
+      });
+      const [message] = returnMessages(yield* Ref.get(dispatched), originalId);
+      assert.include(message?.text ?? "", "LATER_ON_BOX");
+      assert.notInclude(message?.text ?? "", "AT_DEPARTURE_EDITED");
+      assert.notInclude(message?.text ?? "", history[0]!.text);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("a return message too long to send drops its oldest entries and says so", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      yield* writeDepartedThread();
+      const long = (marker: string, minute: number) => ({
+        role: "assistant" as const,
+        text: `${marker} ${"x".repeat(50_000)}`,
+        createdAt: `2026-10-06T10:1${minute}:00.000Z`,
+      });
+      yield* imports.importThread({
+        ...returnRequest,
+        messages: [...history, long("OLDEST", 1), long("MIDDLE", 2), long("NEWEST", 3)],
+      });
+      const [message] = returnMessages(yield* Ref.get(dispatched), originalId);
+      const text = message?.text ?? "";
+      assert.isAtMost(text.length, PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+      assert.notInclude(text, "OLDEST");
+      assert.include(text, "MIDDLE");
+      assert.include(text, "NEWEST");
+      assert.include(text, "1 earlier message was left out");
+      assert.isTrue(text.endsWith(returnRequest.continuationPrompt));
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect.each([
+  { checkout: "changed since it left", departure: leftAsItWas, why: "HEAD moved" },
+  {
+    checkout: "lost its departure snapshot",
+    departure: {
+      _tag: "Missing" as const,
+      checkout: originalCheckout,
+      reason: "the snapshot taken when the thread left is gone",
+    },
+    why: "the snapshot taken when the thread left is gone",
+  },
+])(
+  "a return whose checkout $checkout lands as a new thread on a fresh branch",
+  ({ departure, why }) =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+      const seen = yield* Ref.make<ReadonlyArray<Returning>>([]);
+      yield* Effect.gen(function* () {
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        yield* writeDepartedThread();
+        const workspace = recordingWorkspace(seen, true);
+
+        const landed = yield* imports.importThread({ ...returnRequest, bundle, workspace });
+        assert.notEqual(landed.threadId, originalId);
+        assert.isTrue(landed.created);
+        const fresh = (yield* Ref.get(seen)).at(-1);
+        assert.equal(fresh?._tag, "FreshBranch");
+        assert.equal(fresh?._tag === "FreshBranch" ? fresh.branch : "", "fix/login-abcdef01");
+        const projection = yield* projections.getThreadProjection(landed.threadId);
+        assert.equal(projection.thread.branch, "fix/login-abcdef01");
+        const reason = projection.messages.at(-1)?.text ?? "";
+        assert.include(reason, originalCheckout);
+        assert.include(reason, why);
+        assert.include(reason, "fix/login-abcdef01");
+        // The original stays where it was: departed, and sent nothing.
+        const original = yield* projections.getThreadShell(originalId);
+        assert.equal(original?.handoff?.state, "departed");
+        const commands = yield* Ref.get(dispatched);
+        assert.isFalse(commands.some((command) => command.type === "thread.handoff.update"));
+        assert.equal(returnMessages(commands, originalId).length, 0);
+
+        // A retry keeps the new thread and prepares nothing again.
+        const retried = yield* imports.importThread({ ...returnRequest, bundle, workspace });
+        assert.deepEqual(retried, { ...landed, created: false });
+        assert.equal((yield* Ref.get(seen)).length, departure._tag === "Left" ? 2 : 1);
+      }).pipe(Effect.provide(layerFor(dispatched, { departure })));
+    }),
 );

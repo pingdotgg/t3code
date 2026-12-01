@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
+
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -76,6 +79,16 @@ export class HandoffBranchDivergedError extends Schema.TaggedError<HandoffBranch
   }
 }
 
+/** The checkout a thread left is no longer as it was, so a return cannot update it in place. */
+export class HandoffCheckoutChangedError extends Schema.TaggedError<HandoffCheckoutChangedError>()(
+  "HandoffCheckoutChangedError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return `The checkout changed since the thread left it: ${this.reason}.`;
+  }
+}
+
 /**
  * A git step failed, or left something other than what the handoff needs.
  * `step` says which; the git failure, when there is one, is the cause.
@@ -116,6 +129,22 @@ export class HandoffGit extends Context.Service<
       readonly outDir: string;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
+     * What `pack` kept in `cwd`'s repository for this handoff: the snapshot of the checkout as
+     * the thread left it, and its parent, the branch tip. Null once forgotten or never packed.
+     */
+    readonly departedAt: (input: {
+      readonly cwd: string;
+      readonly handoffId: string;
+    }) => Effect.Effect<
+      { readonly tip: string; readonly snapshot: string } | null,
+      HandoffGitError
+    >;
+    /** Drops what `pack` kept for a handoff that will not return. */
+    readonly forgetDeparture: (input: {
+      readonly cwd: string;
+      readonly handoffId: string;
+    }) => Effect.Effect<void>;
+    /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
      * branch, with the working tree as it was. Nothing is left behind on failure.
      */
@@ -132,8 +161,47 @@ export class HandoffGit extends Context.Service<
       { readonly branch: string | null; readonly undo: Effect.Effect<void> },
       HandoffGitError
     >;
+    /**
+     * Applies a package that came back to the checkout it left, instead of a new worktree.
+     * Only a checkout still exactly as `pack` found it is updated; any other fails untouched.
+     * `departureHandoffId` names the departure `pack` kept, which this consumes.
+     */
+    readonly applyInPlace: (input: {
+      readonly worktreePath: string;
+      readonly departureHandoffId: string;
+      readonly handoffId: string;
+      readonly bundlePath: string;
+      readonly tip: string;
+      readonly snapshot: string;
+    }) => Effect.Effect<
+      { readonly branch: string | null; readonly undo: Effect.Effect<void> },
+      HandoffGitError | HandoffCheckoutChangedError
+    >;
   }
 >()("t3/peer/handoff/HandoffGit") {}
+
+const CARRIED_DIRECTORIES: ReadonlyArray<string> = [
+  ".claude/plans",
+  ".claude/brainstorms",
+  ".claude/docs",
+];
+const CARRIED_FILES: ReadonlyArray<string> = [".claude/work/CURRENT.md"];
+
+/**
+ * Git-ignored paths that travel with a thread: the dispatch documents its agent works from.
+ * Everything else under `.claude/` is machine-local (sessions, locks, grants) and stays.
+ * @public
+ */
+export const CARRIED_DOCUMENT_PATHS: ReadonlyArray<string> = [
+  ...CARRIED_DIRECTORIES,
+  ...CARRIED_FILES,
+];
+
+// Anchored, so a tracked `.claude/skills/` on the other side does not lose its new files.
+const excludeLine = (carried: string) =>
+  CARRIED_DIRECTORIES.includes(carried) ? `/${carried}/` : `/${carried}`;
+
+const digest = (id: string) => NodeCrypto.createHash("sha256").update(id).digest("hex");
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "RuCode",
@@ -246,6 +314,48 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /**
+   * The working tree as a tree object, built in a private index so the user's staging is
+   * untouched. Ignored files stay behind, except the carried documents.
+   */
+  const workingTree = Effect.fn("HandoffGit.workingTree")(function* (
+    cwd: string,
+    handoffId: string,
+    options: { readonly requirePortable: boolean },
+  ) {
+    const gitDir = yield* out(cwd, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+    const indexPath = path.join(gitDir, `t3-handoff-index-${digest(handoffId)}`);
+    return yield* Effect.gen(function* () {
+      const env = { GIT_INDEX_FILE: indexPath, ...IDENTITY };
+      yield* git(cwd, ["read-tree", "HEAD"], { env });
+      // `:/` is the whole working tree, wherever in it the thread's checkout sits.
+      yield* git(cwd, ["add", "--all", "--", ":/"], { env });
+      const carried: Array<string> = [];
+      for (const document of CARRIED_DOCUMENT_PATHS) {
+        // Not `check-ignore`: it calls a directory that holds a tracked file not ignored.
+        const ignored = yield* out(cwd, [
+          "ls-files",
+          "--others",
+          "--ignored",
+          "--exclude-standard",
+          "--",
+          `:/${document}`,
+        ]);
+        if (ignored !== "") carried.push(`:/${document}`);
+      }
+      if (carried.length > 0) yield* git(cwd, ["add", "--force", "--", ...carried], { env });
+      const tree = (yield* git(cwd, ["write-tree"], { env })).stdout.trim();
+      if (options.requirePortable) yield* requirePortableTree(cwd, tree);
+      return tree;
+    }).pipe(
+      Effect.ensuring(
+        Effect.forEach([indexPath, `${indexPath}.lock`], (file) =>
+          fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
+        ),
+      ),
+    );
+  });
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
@@ -256,29 +366,12 @@ const make = Effect.gen(function* () {
       allowNonZeroExit: true,
     });
     const branch = branchName.exitCode === 0 ? branchName.stdout.trim() : null;
-    const gitDir = yield* out(input.cwd, ["rev-parse", "--path-format=absolute", "--git-dir"]);
-    const indexPath = path.join(gitDir, `t3-handoff-index-${input.handoffId}`);
-    // The working tree as a commit on top of the tip, in a private index so
-    // the user's staging is untouched. Ignored files stay behind.
-    const snapshot = yield* Effect.gen(function* () {
-      const env = { GIT_INDEX_FILE: indexPath, ...IDENTITY };
-      yield* git(input.cwd, ["read-tree", "HEAD"], { env });
-      // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(input.cwd, ["add", "--all", "--", ":/"], { env });
-      const tree = (yield* git(input.cwd, ["write-tree"], { env })).stdout.trim();
-      yield* requirePortableTree(input.cwd, tree);
-      return (yield* git(
-        input.cwd,
-        ["commit-tree", tree, "-p", tip, "-m", `RuCode handoff ${input.handoffId}`],
-        { env },
-      )).stdout.trim();
-    }).pipe(
-      Effect.ensuring(
-        Effect.forEach([indexPath, `${indexPath}.lock`], (file) =>
-          fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
-        ),
-      ),
-    );
+    const tree = yield* workingTree(input.cwd, input.handoffId, { requirePortable: true });
+    const snapshot = (yield* git(
+      input.cwd,
+      ["commit-tree", tree, "-p", tip, "-m", `RuCode handoff ${input.handoffId}`],
+      { env: IDENTITY },
+    )).stdout.trim();
     const snapshotRef = handoffRef(input.handoffId, "snapshot");
     yield* git(input.cwd, ["update-ref", snapshotRef, snapshot]);
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
@@ -307,6 +400,9 @@ const make = Effect.gen(function* () {
       yield* fileSystem.remove(bundlePath, { force: true }).pipe(Effect.ignore);
       return yield* new HandoffTooLargeError({ bundleBytes });
     }
+    // Kept for a return, which compares the checkout against it. Written only once the move
+    // is certain to go: a failed repack must not replace the departure an earlier try left.
+    yield* git(input.cwd, ["update-ref", handoffRef(input.handoffId, "left"), snapshot]);
     const remote = yield* git(input.cwd, ["remote", "get-url", "origin"], {
       allowNonZeroExit: true,
     });
@@ -320,47 +416,104 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /** Fetches the bundle's snapshot into a temporary ref and checks it is what was sent. */
+  const fetchSnapshot = Effect.fn("HandoffGit.fetchSnapshot")(function* (
+    repoRoot: string,
+    input: {
+      readonly handoffId: string;
+      readonly bundlePath: string;
+      readonly tip: string;
+      readonly snapshot: string;
+    },
+    undo: Array<Effect.Effect<void>>,
+  ) {
+    const fetched = handoffRef(input.handoffId, "snapshot");
+    // The bundle builds on commits the remote has; fetch them if missing.
+    if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
+      yield* git(repoRoot, ["fetch", "--quiet", "origin"], { allowNonZeroExit: true });
+      if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
+        return yield* new HandoffMissingBaseError();
+      }
+    }
+    yield* git(repoRoot, [
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      input.bundlePath,
+      `${fetched}:${fetched}`,
+    ]);
+    undo.push(git(repoRoot, ["update-ref", "-d", fetched]).pipe(Effect.ignore));
+    if ((yield* out(repoRoot, ["rev-parse", fetched])) !== input.snapshot) {
+      return yield* new HandoffGitStepError({
+        step: "fetch",
+        detail: "The bundle does not hold the snapshot it was sent with.",
+      });
+    }
+    // The snapshot is the working tree on top of the tip, and of nothing else.
+    const lineage = yield* out(repoRoot, ["rev-list", "--parents", "-n", "1", fetched]);
+    if (lineage !== `${input.snapshot} ${input.tip}`) {
+      return yield* new HandoffGitStepError({
+        step: "fetch",
+        detail: "The snapshot was not made on the commit it was sent with.",
+      });
+    }
+    yield* requirePortableTree(repoRoot, input.snapshot);
+    return fetched;
+  });
+
+  const stepError = (step: string, detail: string) => (cause: unknown) =>
+    new HandoffGitStepError({ step, detail, cause });
+
+  /**
+   * Hides the carried documents the arriving tip does not track, so they stay uncommitted
+   * without showing as untracked. An extra exclude line loses nothing, so nothing undoes it.
+   */
+  const excludeCarried = Effect.fn("HandoffGit.excludeCarried")(function* (
+    cwd: string,
+    snapshot: string,
+    tip: string,
+  ) {
+    const tracked = (tree: string, carried: string) =>
+      out(cwd, ["ls-tree", "--full-tree", "--name-only", tree, "--", carried]).pipe(
+        Effect.map((listed) => listed !== ""),
+      );
+    const wanted: Array<string> = [];
+    for (const carried of CARRIED_DOCUMENT_PATHS) {
+      if ((yield* tracked(snapshot, carried)) && !(yield* tracked(tip, carried))) {
+        wanted.push(excludeLine(carried));
+      }
+    }
+    if (wanted.length === 0) return;
+    const commonDir = yield* out(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    const file = path.join(commonDir, "info", "exclude");
+    const existing = yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+    const present = new Set(existing.split("\n"));
+    const missing = wanted.filter((line) => !present.has(line));
+    if (missing.length === 0) return;
+    yield* fileSystem
+      .makeDirectory(path.dirname(file), { recursive: true })
+      .pipe(Effect.mapError(stepError("exclude", "The carried documents could not be hidden.")));
+    // Appended, never rewritten: a file that could not be read must not be replaced.
+    yield* fileSystem
+      .writeFileString(
+        file,
+        `${existing === "" || existing.endsWith("\n") ? "" : "\n"}${missing.join("\n")}\n`,
+        { flag: "a" },
+      )
+      .pipe(Effect.mapError(stepError("exclude", "The carried documents could not be hidden.")));
+  });
+
   // One apply at a time: two racing for a path would each see it free, and the loser's
   // forced cleanup would take the winner's checkout.
   const applying = yield* Semaphore.make(1);
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
-    const fetched = handoffRef(input.handoffId, "snapshot");
     const undo: Array<Effect.Effect<void>> = [];
     // Read when it runs: the steps are pushed as the apply goes.
     const rollback = Effect.suspend(() =>
       Effect.forEach(undo.toReversed(), (step) => step, { discard: true }),
     );
     return yield* Effect.gen(function* () {
-      // The bundle builds on commits the remote has; fetch them if missing.
-      if (!(yield* ok(input.repoRoot, ["bundle", "verify", input.bundlePath]))) {
-        yield* git(input.repoRoot, ["fetch", "--quiet", "origin"], { allowNonZeroExit: true });
-        if (!(yield* ok(input.repoRoot, ["bundle", "verify", input.bundlePath]))) {
-          return yield* new HandoffMissingBaseError();
-        }
-      }
-      yield* git(input.repoRoot, [
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        input.bundlePath,
-        `${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
-      ]);
-      undo.push(git(input.repoRoot, ["update-ref", "-d", fetched]).pipe(Effect.ignore));
-      if ((yield* out(input.repoRoot, ["rev-parse", fetched])) !== input.snapshot) {
-        return yield* new HandoffGitStepError({
-          step: "fetch",
-          detail: "The bundle does not hold the snapshot it was sent with.",
-        });
-      }
-      // The snapshot is the working tree on top of the tip, and of nothing else.
-      const lineage = yield* out(input.repoRoot, ["rev-list", "--parents", "-n", "1", fetched]);
-      if (lineage !== `${input.snapshot} ${input.tip}`) {
-        return yield* new HandoffGitStepError({
-          step: "fetch",
-          detail: "The snapshot was not made on the commit it was sent with.",
-        });
-      }
-      yield* requirePortableTree(input.repoRoot, input.snapshot);
+      const fetched = yield* fetchSnapshot(input.repoRoot, input, undo);
       // The branch here may only move forward to the tip, and only when no
       // checkout has it, so nobody's work is overwritten.
       let branch = input.branch;
@@ -434,6 +587,7 @@ const make = Effect.gen(function* () {
       ]);
       // By path, so the index is reset without writing the branch someone may have moved since.
       yield* git(input.worktreePath, [...NO_HOOKS, "reset", "--quiet", input.tip, "--", "."]);
+      yield* excludeCarried(input.worktreePath, input.snapshot, input.tip);
       yield* git(input.repoRoot, ["update-ref", "-d", fetched]).pipe(Effect.ignore);
       return { branch, undo: rollback };
       // An interrupted apply is taken back like a failed one.
@@ -443,7 +597,127 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ pack, apply });
+  const departedAt: HandoffGit["Service"]["departedAt"] = Effect.fn("HandoffGit.departedAt")(
+    function* (input) {
+      const ref = handoffRef(input.handoffId, "left");
+      if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "--quiet", ref]))) return null;
+      const [snapshot, tip] = (yield* out(input.cwd, [
+        "rev-list",
+        "--parents",
+        "-n",
+        "1",
+        ref,
+      ])).split(" ");
+      return snapshot === undefined || tip === undefined ? null : { tip, snapshot };
+    },
+  );
+
+  const forgetDeparture: HandoffGit["Service"]["forgetDeparture"] = Effect.fn(
+    "HandoffGit.forgetDeparture",
+  )(function* (input) {
+    yield* git(input.cwd, ["update-ref", "-d", handoffRef(input.handoffId, "left")]).pipe(
+      Effect.ignore,
+    );
+  });
+
+  const applyInPlace: HandoffGit["Service"]["applyInPlace"] = Effect.fn("HandoffGit.applyInPlace")(
+    function* (input) {
+      const checkout = input.worktreePath;
+      const undo: Array<Effect.Effect<void>> = [];
+      const rollback = Effect.suspend(() =>
+        Effect.forEach(undo.toReversed(), (step) => step, { discard: true }),
+      );
+      return yield* Effect.gen(function* () {
+        if (!(yield* fileSystem.exists(checkout).pipe(Effect.orElseSucceed(() => false)))) {
+          return yield* new HandoffCheckoutChangedError({ reason: "the checkout is gone" });
+        }
+        const departure = yield* departedAt({
+          cwd: checkout,
+          handoffId: input.departureHandoffId,
+        });
+        if (departure === null) {
+          return yield* new HandoffCheckoutChangedError({
+            reason: "the snapshot taken when the thread left is gone",
+          });
+        }
+        if ((yield* out(checkout, ["rev-parse", "HEAD"])) !== departure.tip) {
+          return yield* new HandoffCheckoutChangedError({ reason: "HEAD moved" });
+        }
+        // The trees, not the commits: a retried departure packs again with a new commit time.
+        const leftTree = yield* out(checkout, ["rev-parse", `${departure.snapshot}^{tree}`]);
+        const nowTree = yield* workingTree(checkout, input.handoffId, { requirePortable: false });
+        if (nowTree !== leftTree) {
+          return yield* new HandoffCheckoutChangedError({
+            reason: "uncommitted changes since the thread left",
+          });
+        }
+        const fetched = yield* fetchSnapshot(checkout, input, undo);
+        const head = yield* git(checkout, ["symbolic-ref", "--quiet", "HEAD"], {
+          allowNonZeroExit: true,
+        });
+        const branchRef = head.exitCode === 0 ? head.stdout.trim() : null;
+        const branch = branchRef?.replace(/^refs\/heads\//, "") ?? null;
+        if (!(yield* ok(checkout, ["merge-base", "--is-ancestor", departure.tip, input.tip]))) {
+          return yield* new HandoffBranchDivergedError({ branch: branch ?? "HEAD" });
+        }
+        // Registered before the first write; run last on a failure, once the ref is back.
+        undo.push(
+          git(checkout, [...NO_HOOKS, "read-tree", "--reset", "-u", departure.snapshot]).pipe(
+            Effect.andThen(
+              git(checkout, [...NO_HOOKS, "reset", "--quiet", departure.tip, "--", ":/"]),
+            ),
+            Effect.ignore,
+          ),
+        );
+        // The first brings the index to what is on disk, which the trees matching makes a no-op
+        // there; the second then carries the departure snapshot to the arriving one.
+        yield* git(checkout, [...NO_HOOKS, "read-tree", "--reset", "-u", departure.snapshot]);
+        yield* git(checkout, [
+          ...NO_HOOKS,
+          "read-tree",
+          "-u",
+          "-m",
+          departure.snapshot,
+          input.snapshot,
+        ]);
+        const moveHead = (to: string, from: string) =>
+          git(checkout, [
+            "update-ref",
+            ...(branchRef === null ? ["--no-deref"] : []),
+            branchRef ?? "HEAD",
+            to,
+            from,
+          ]);
+        if (input.tip !== departure.tip) {
+          // Compare-and-swap: fails if the branch moved since it was read.
+          yield* moveHead(input.tip, departure.tip);
+          undo.push(moveHead(departure.tip, input.tip).pipe(Effect.ignore));
+        }
+        // Untracked once the index is back on the tip, and so out of reach of the restore above.
+        undo.push(
+          git(checkout, [...NO_HOOKS, "read-tree", "--reset", input.snapshot]).pipe(Effect.ignore),
+        );
+        // By path, so the index is reset without writing the branch someone may have moved since.
+        yield* git(checkout, [...NO_HOOKS, "reset", "--quiet", input.tip, "--", ":/"]);
+        yield* excludeCarried(checkout, input.snapshot, input.tip);
+        yield* git(checkout, ["update-ref", "-d", fetched]).pipe(Effect.ignore);
+        yield* forgetDeparture({ cwd: checkout, handoffId: input.departureHandoffId });
+        undo.push(
+          git(checkout, [
+            "update-ref",
+            handoffRef(input.departureHandoffId, "left"),
+            departure.snapshot,
+          ]).pipe(Effect.ignore),
+        );
+        return { branch, undo: rollback };
+      }).pipe(
+        Effect.onError(() => rollback),
+        applying.withPermits(1),
+      );
+    },
+  );
+
+  return HandoffGit.of({ pack, departedAt, forgetDeparture, apply, applyInPlace });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

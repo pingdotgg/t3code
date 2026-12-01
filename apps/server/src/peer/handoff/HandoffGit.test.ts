@@ -80,6 +80,8 @@ const repos = Effect.gen(function* () {
   const box = path.join(root, "box");
   yield* sh(root, ["clone", "--quiet", origin, laptop]);
   yield* sh(root, ["clone", "--quiet", origin, box]);
+  // A global ignore file on the machine running the tests must not decide what is ignored.
+  for (const clone of [laptop, box]) yield* sh(clone, ["config", "core.excludesFile", "/dev/null"]);
   const outDir = path.join(root, "out");
   yield* fileSystem.makeDirectory(outDir);
   return { root, origin, laptop, box, outDir };
@@ -100,6 +102,144 @@ const workOnLaptop = (laptop: string) =>
     yield* fileSystem.writeFileString(path.join(laptop, ".gitignore"), ".env\n");
     yield* sh(laptop, ["add", "new.ts"]);
   });
+
+/** Every ref the handoff keeps, one per line. */
+const refs = (cwd: string) => sh(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3code"]);
+
+const writeAt = (root: string, file: string, text: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const full = path.join(root, file);
+    yield* fileSystem.makeDirectory(path.dirname(full), { recursive: true });
+    yield* fileSystem.writeFileString(full, text);
+  });
+
+const readAt = (root: string, file: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    return yield* fileSystem
+      .readFileString(path.join(root, file))
+      .pipe(Effect.orElseSucceed(() => "<missing>"));
+  });
+
+const IGNORED_DOCUMENTS = [
+  [".claude/plans/p.md", "plan v1\n"],
+  [".claude/brainstorms/b.md", "brainstorm\n"],
+  [".claude/docs/d.md", "doc\n"],
+  [".claude/work/CURRENT.md", "now: laptop\n"],
+  [".claude/work/session.json", '{"s":1}\n'],
+  [".claude/work/wave-run-1.json.alive", "123\n"],
+  [".env", "SECRET=1\n"],
+] as const;
+
+/** Ignored through the repository's own exclude file, which never travels. */
+const writeIgnoredDocuments = (repo: string) =>
+  Effect.gen(function* () {
+    yield* writeAt(repo, ".git/info/exclude", ".claude/\n.env\n");
+    for (const [file, text] of IGNORED_DOCUMENTS) yield* writeAt(repo, file, text);
+  });
+
+/** Everything a refused or rolled-back return must leave as it found it. */
+const fingerprint = (repo: string) =>
+  Effect.gen(function* () {
+    return JSON.stringify([
+      yield* sh(repo, ["status", "--porcelain"]),
+      yield* sh(repo, [
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        "refs/heads",
+        "refs/t3code",
+      ]),
+      yield* sh(repo, ["rev-parse", "HEAD"]),
+      yield* sh(repo, ["ls-files", "--stage"]),
+      yield* readAt(repo, ".git/info/exclude"),
+      yield* readAt(repo, "app.ts"),
+      yield* readAt(repo, "new.ts"),
+      yield* readAt(repo, ".claude/plans/p.md"),
+      yield* readAt(repo, ".claude/work/CURRENT.md"),
+    ]);
+  });
+
+const changedReason = (
+  error: HandoffGit.HandoffGitError | HandoffGit.HandoffCheckoutChangedError,
+) => (error._tag === "HandoffCheckoutChangedError" ? error.reason : error._tag);
+
+/**
+ * The laptop's thread, packed as it leaves: an unpushed commit, then edits, a deleted file, a
+ * new file, and ignored dispatch documents beside machine-local ignored files.
+ */
+const leave = (options: { readonly detach?: boolean } = {}) =>
+  Effect.gen(function* () {
+    const handoff = yield* HandoffGit.HandoffGit;
+    const dirs = yield* repos;
+    const { laptop, outDir } = dirs;
+    yield* sh(laptop, ["checkout", "--quiet", "-b", "fix/login"]);
+    yield* writeAt(laptop, "app.ts", "export const version = 2;\n");
+    yield* sh(laptop, ["commit", "--quiet", "-am", "unpushed: bump version"]);
+    if (options.detach === true) yield* sh(laptop, ["checkout", "--quiet", "--detach"]);
+    yield* writeAt(laptop, "app.ts", "export const version = 3;\n");
+    yield* sh(laptop, ["rm", "--quiet", "--", "old.ts"]);
+    yield* sh(laptop, ["reset", "--quiet"]);
+    yield* writeAt(laptop, "new.ts", "export const fresh = true;\n");
+    yield* writeIgnoredDocuments(laptop);
+    const left = yield* handoff.pack({ cwd: laptop, handoffId: "d1", outDir });
+    return { ...dirs, left };
+  });
+
+/** The other machine takes the package, works on it, and packs it back as `a1`. */
+const workAway = (input: {
+  readonly box: string;
+  readonly root: string;
+  readonly outDir: string;
+  readonly left: HandoffGit.HandoffPackage;
+  readonly commit: boolean;
+}) =>
+  Effect.gen(function* () {
+    const handoff = yield* HandoffGit.HandoffGit;
+    const path = yield* Path.Path;
+    const away = path.join(input.root, "away");
+    yield* handoff.apply({
+      repoRoot: input.box,
+      worktreePath: away,
+      handoffId: "d1",
+      bundlePath: input.left.bundlePath,
+      branch: input.left.branch,
+      tip: input.left.tip,
+      snapshot: input.left.snapshot,
+    });
+    if (input.commit) {
+      yield* writeAt(away, "away.ts", "export const away = 1;\n");
+      yield* sh(away, ["add", "away.ts"]);
+      yield* sh(away, ["commit", "--quiet", "-m", "away: add file"]);
+    }
+    yield* writeAt(away, "app.ts", "export const version = 4;\n");
+    yield* (yield* FileSystem.FileSystem).remove(path.join(away, "new.ts"));
+    yield* writeAt(away, "extra.ts", "export const extra = true;\n");
+    yield* writeAt(away, ".claude/plans/p.md", "plan v2\n");
+    yield* writeAt(away, ".claude/plans/more.md", "more\n");
+    yield* writeAt(away, ".claude/work/CURRENT.md", "now: away\n");
+    return yield* handoff.pack({ cwd: away, handoffId: "a1", outDir: input.outDir });
+  });
+
+const inPlace = (
+  worktreePath: string,
+  back: HandoffGit.HandoffPackage,
+  departureHandoffId = "d1",
+) =>
+  HandoffGit.HandoffGit.pipe(
+    Effect.flatMap((handoff) =>
+      handoff.applyInPlace({
+        worktreePath,
+        departureHandoffId,
+        handoffId: "a1",
+        bundlePath: back.bundlePath,
+        tip: back.tip,
+        snapshot: back.snapshot,
+      }),
+    ),
+  );
 
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
   it.effect("refuses to move a checkout containing Git submodules", () =>
@@ -203,9 +343,9 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
 
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h1", outDir });
         assert.equal(packed.branch, "fix/login");
-        // Packing leaves the laptop's own staging and refs as they were.
+        // Packing leaves the laptop's own staging as it was, and keeps only the departure ref.
         assert.equal(yield* sh(laptop, ["diff", "--cached", "--name-only"]), stagedBefore);
-        assert.equal(yield* sh(laptop, ["for-each-ref", "refs/t3code"]), "");
+        assert.equal(yield* refs(laptop), "refs/t3code/handoff/h1/left");
 
         const worktree = path.join(root, "box-worktree");
         const applied = yield* handoff.apply({
@@ -521,6 +661,328 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           .pipe(Effect.flip);
         assert.equal(tooLarge._tag, "HandoffTooLargeError");
         assert.isFalse(yield* fileSystem.exists(path.join(outDir, "h5.bundle")));
+        // The refused pack kept no departure; only the earlier one is there.
+        assert.equal(yield* refs(laptop), "refs/t3code/handoff/h4/left");
+      }),
+    ),
+  );
+  it.effect("packs exactly the ignored dispatch documents, and keeps the departure", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, left } = yield* leave();
+        // Machine-local files under `.claude/` and `.env` stay behind.
+        assert.equal(
+          yield* sh(laptop, ["ls-tree", "-r", "--name-only", left.snapshot]),
+          [
+            ".claude/brainstorms/b.md",
+            ".claude/docs/d.md",
+            ".claude/plans/p.md",
+            ".claude/work/CURRENT.md",
+            "app.ts",
+            "new.ts",
+          ].join("\n"),
+        );
+        // The bundle carries the snapshot ref alone; the departure ref stays in the repository.
+        assert.equal(
+          yield* sh(laptop, ["bundle", "list-heads", left.bundlePath]),
+          `${left.snapshot} refs/t3code/handoff/d1/snapshot`,
+        );
+        assert.equal(yield* refs(laptop), "refs/t3code/handoff/d1/left");
+        assert.deepEqual(yield* handoff.departedAt({ cwd: laptop, handoffId: "d1" }), {
+          tip: left.tip,
+          snapshot: left.snapshot,
+        });
+        assert.isNull(yield* handoff.departedAt({ cwd: laptop, handoffId: "never-packed" }));
+
+        yield* handoff.forgetDeparture({ cwd: laptop, handoffId: "d1" });
+        assert.isNull(yield* handoff.departedAt({ cwd: laptop, handoffId: "d1" }));
+        assert.equal(yield* refs(laptop), "");
+        // Forgetting what is already gone is not a failure.
+        yield* handoff.forgetDeparture({ cwd: laptop, handoffId: "d1" });
+      }),
+    ),
+  );
+
+  it.effect("carries only the documents that exist, from a subdirectory of the checkout", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const path = yield* Path.Path;
+        const { laptop, outDir } = yield* repos;
+        yield* writeAt(laptop, ".git/info/exclude", ".claude/\n");
+        yield* writeAt(laptop, ".claude/work/CURRENT.md", "now\n");
+        yield* writeAt(laptop, ".claude/work/session.json", "{}\n");
+        yield* writeAt(laptop, "packages/lib.ts", "export const lib = 1;\n");
+
+        const packed = yield* handoff.pack({
+          cwd: path.join(laptop, "packages"),
+          handoffId: "sub",
+          outDir,
+        });
+        assert.equal(
+          yield* sh(laptop, ["ls-tree", "-r", "--name-only", packed.snapshot]),
+          [".claude/work/CURRENT.md", "app.ts", "old.ts", "packages/lib.ts"].join("\n"),
+        );
+      }),
+    ),
+  );
+
+  it.effect("arrives with the documents uncommitted, hidden once by anchored exclude lines", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { box, root, left } = yield* leave();
+        // No exclude file at all on this side yet.
+        yield* fileSystem.remove(path.join(box, ".git", "info"), { recursive: true, force: true });
+        const apply = (name: string) =>
+          handoff.apply({
+            repoRoot: box,
+            worktreePath: path.join(root, name),
+            handoffId: "d1",
+            bundlePath: left.bundlePath,
+            branch: left.branch,
+            tip: left.tip,
+            snapshot: left.snapshot,
+          });
+
+        yield* apply("first");
+        yield* apply("second");
+
+        for (const name of ["first", "second"]) {
+          const worktree = path.join(root, name);
+          assert.equal(yield* readAt(worktree, ".claude/plans/p.md"), "plan v1\n");
+          assert.equal(yield* readAt(worktree, ".claude/brainstorms/b.md"), "brainstorm\n");
+          assert.equal(yield* readAt(worktree, ".claude/docs/d.md"), "doc\n");
+          assert.equal(yield* readAt(worktree, ".claude/work/CURRENT.md"), "now: laptop\n");
+          assert.equal(yield* readAt(worktree, ".claude/work/session.json"), "<missing>");
+          assert.equal(yield* readAt(worktree, ".claude/work/wave-run-1.json.alive"), "<missing>");
+          assert.equal(yield* readAt(worktree, ".env"), "<missing>");
+          assert.deepEqual(yield* status(worktree), [" D old.ts", " M app.ts", "?? new.ts"]);
+        }
+        assert.equal(
+          yield* readAt(box, ".git/info/exclude"),
+          "/.claude/plans/\n/.claude/brainstorms/\n/.claude/docs/\n/.claude/work/CURRENT.md\n",
+        );
+      }),
+    ),
+  );
+
+  it.effect("keeps new files visible under a carried path the tip tracks", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        yield* writeAt(laptop, ".git/info/exclude", ".claude/\n");
+        yield* writeAt(laptop, ".claude/docs/tracked.md", "tracked\n");
+        yield* sh(laptop, ["add", "--force", ".claude/docs/tracked.md"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "track a doc"]);
+        yield* writeAt(laptop, ".claude/docs/new.md", "new\n");
+        yield* writeAt(laptop, ".claude/work/CURRENT.md", "now\n");
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "tr", outDir });
+        // A hand-kept exclude file without a final newline keeps its own last line intact.
+        yield* writeAt(box, ".git/info/exclude", "# mine\n/scratch");
+
+        const worktree = path.join(root, "box-worktree");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "tr",
+          bundlePath: packed.bundlePath,
+          branch: null,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.deepEqual(yield* status(worktree), ["?? .claude/docs/new.md"]);
+        assert.equal(
+          yield* readAt(box, ".git/info/exclude"),
+          "# mine\n/scratch\n/.claude/work/CURRENT.md\n",
+        );
+      }),
+    ),
+  );
+
+  it.effect("returns to the checkout it left, with the other side's work uncommitted", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, root, outDir, left } = yield* leave();
+        const back = yield* workAway({ box, root, outDir, left, commit: true });
+        const before = yield* sh(laptop, ["status", "--porcelain"]);
+        // Machine-local files may change while the thread is away; they never travelled.
+        yield* writeAt(laptop, ".claude/work/session.json", '{"s":"later"}\n');
+
+        const applied = yield* inPlace(laptop, back);
+
+        assert.equal(applied.branch, "fix/login");
+        assert.equal(yield* sh(laptop, ["rev-parse", "HEAD"]), back.tip);
+        assert.equal(yield* sh(laptop, ["rev-parse", "fix/login"]), back.tip);
+        assert.equal(yield* sh(laptop, ["log", "-1", "--format=%s"]), "away: add file");
+        assert.equal(yield* readAt(laptop, "app.ts"), "export const version = 4;\n");
+        assert.equal(yield* readAt(laptop, "away.ts"), "export const away = 1;\n");
+        assert.equal(yield* readAt(laptop, "extra.ts"), "export const extra = true;\n");
+        assert.equal(yield* readAt(laptop, "new.ts"), "<missing>");
+        assert.equal(yield* readAt(laptop, "old.ts"), "<missing>");
+        assert.equal(yield* readAt(laptop, ".claude/plans/p.md"), "plan v2\n");
+        assert.equal(yield* readAt(laptop, ".claude/plans/more.md"), "more\n");
+        assert.equal(yield* readAt(laptop, ".claude/work/CURRENT.md"), "now: away\n");
+        assert.equal(yield* readAt(laptop, ".claude/work/session.json"), '{"s":"later"}\n');
+        assert.equal(yield* readAt(laptop, ".env"), "SECRET=1\n");
+        // The other side's changes show as uncommitted, none of them staged.
+        assert.deepEqual(yield* status(laptop), [" D old.ts", " M app.ts", "?? extra.ts"]);
+        assert.equal(yield* sh(laptop, ["diff", "--cached", "--name-only"]), "");
+        // The departure and the temporary ref are both spent.
+        assert.equal(yield* refs(laptop), "");
+        assert.isNull(yield* handoff.departedAt({ cwd: laptop, handoffId: "d1" }));
+        assert.equal(
+          yield* readAt(laptop, ".git/info/exclude"),
+          ".claude/\n.env\n/.claude/plans/\n/.claude/brainstorms/\n/.claude/docs/\n/.claude/work/CURRENT.md\n",
+        );
+
+        // A caller whose own next step fails takes it all back out.
+        yield* applied.undo;
+        assert.equal(yield* sh(laptop, ["rev-parse", "HEAD"]), left.tip);
+        assert.equal(yield* sh(laptop, ["rev-parse", "fix/login"]), left.tip);
+        assert.equal(yield* readAt(laptop, "app.ts"), "export const version = 3;\n");
+        assert.equal(yield* readAt(laptop, "away.ts"), "<missing>");
+        assert.equal(yield* readAt(laptop, "new.ts"), "export const fresh = true;\n");
+        assert.equal(yield* readAt(laptop, ".claude/plans/p.md"), "plan v1\n");
+        assert.equal(yield* readAt(laptop, ".claude/plans/more.md"), "<missing>");
+        assert.equal(yield* sh(laptop, ["status", "--porcelain"]), before);
+        assert.equal(yield* refs(laptop), "refs/t3code/handoff/d1/left");
+      }),
+    ),
+  );
+
+  it.effect("moves a detached checkout's HEAD and leaves the branch where it was", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { laptop, box, root, outDir, left } = yield* leave({ detach: true });
+        assert.isNull(left.branch);
+        const back = yield* workAway({ box, root, outDir, left, commit: true });
+
+        const applied = yield* inPlace(laptop, back);
+
+        assert.isNull(applied.branch);
+        assert.equal(yield* sh(laptop, ["rev-parse", "HEAD"]), back.tip);
+        assert.equal(yield* sh(laptop, ["branch", "--show-current"]), "");
+        assert.equal(yield* sh(laptop, ["rev-parse", "fix/login"]), left.tip);
+        assert.equal(yield* readAt(laptop, "app.ts"), "export const version = 4;\n");
+      }),
+    ),
+  );
+
+  it.effect("updates the working tree alone when the other side made no commit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { laptop, box, root, outDir, left } = yield* leave();
+        const back = yield* workAway({ box, root, outDir, left, commit: false });
+        assert.equal(back.tip, left.tip);
+
+        yield* inPlace(laptop, back);
+
+        assert.equal(yield* sh(laptop, ["rev-parse", "fix/login"]), left.tip);
+        assert.equal(yield* readAt(laptop, "app.ts"), "export const version = 4;\n");
+        assert.equal(yield* readAt(laptop, "extra.ts"), "export const extra = true;\n");
+        assert.deepEqual(yield* status(laptop), [" D old.ts", " M app.ts", "?? extra.ts"]);
+      }),
+    ),
+  );
+
+  it.effect("refuses a checkout that changed after the thread left, and touches nothing", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const path = yield* Path.Path;
+        const { laptop, box, root, outDir, left } = yield* leave();
+        const back = yield* workAway({ box, root, outDir, left, commit: true });
+        const refusing = (reason: string) =>
+          Effect.gen(function* () {
+            const before = yield* fingerprint(laptop);
+            const refused = yield* Effect.flip(inPlace(laptop, back));
+            assert.equal(changedReason(refused), reason);
+            assert.equal(yield* fingerprint(laptop), before);
+          });
+
+        yield* writeAt(laptop, "app.ts", "export const version = 9;\n");
+        yield* refusing("uncommitted changes since the thread left");
+        yield* writeAt(laptop, "app.ts", "export const version = 3;\n");
+
+        yield* writeAt(laptop, "late.ts", "export const late = true;\n");
+        yield* refusing("uncommitted changes since the thread left");
+        yield* sh(laptop, ["clean", "--quiet", "--force", "late.ts"]);
+
+        yield* writeAt(laptop, ".claude/work/CURRENT.md", "now: edited since\n");
+        yield* refusing("uncommitted changes since the thread left");
+        yield* writeAt(laptop, ".claude/work/CURRENT.md", "now: laptop\n");
+
+        // Untouched again, so it would have been accepted: the refusals were about the edits.
+        yield* sh(laptop, ["commit", "--quiet", "-am", "committed after leaving"]);
+        yield* refusing("HEAD moved");
+        yield* sh(laptop, ["reset", "--quiet", "--hard", left.tip]);
+        // The reset undid the working edits too, so the tree no longer matches the departure.
+        yield* refusing("uncommitted changes since the thread left");
+
+        yield* sh(laptop, ["checkout", "--quiet", "--", "."]);
+        yield* handoff.forgetDeparture({ cwd: laptop, handoffId: "d1" });
+        const before = yield* fingerprint(laptop);
+        const forgotten = yield* Effect.flip(inPlace(laptop, back));
+        assert.equal(forgotten._tag, "HandoffCheckoutChangedError");
+        assert.equal(yield* fingerprint(laptop), before);
+
+        const gone = yield* Effect.flip(inPlace(path.join(root, "no-such-checkout"), back));
+        assert.equal(gone._tag, "HandoffCheckoutChangedError");
+      }),
+    ),
+  );
+
+  it.effect("refuses a package that does not descend from the departure tip", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir } = yield* leave();
+        const before = yield* fingerprint(laptop);
+        // Another line of work on the box, unrelated to the laptop's branch.
+        yield* writeAt(box, "other.ts", "export const other = 1;\n");
+        yield* sh(box, ["add", "other.ts"]);
+        yield* sh(box, ["commit", "--quiet", "-m", "unrelated"]);
+        const stray = yield* handoff.pack({ cwd: box, handoffId: "a1", outDir });
+
+        const refused = yield* Effect.flip(inPlace(laptop, stray));
+
+        assert.equal(refused._tag, "HandoffBranchDivergedError");
+        assert.equal(yield* fingerprint(laptop), before);
+      }),
+    ),
+  );
+
+  it.effect("restores the departure when a step fails after the tree was written", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { laptop, box, root, outDir, left } = yield* leave();
+        const back = yield* workAway({ box, root, outDir, left, commit: true });
+        const before = yield* fingerprint(laptop);
+        // The branch cannot move while its lock is held, which happens after the tree changed.
+        const lock = path.join(laptop, ".git", "refs", "heads", "fix", "login.lock");
+        yield* fileSystem.writeFileString(lock, "");
+
+        const failed = yield* Effect.flip(inPlace(laptop, back));
+
+        assert.equal(failed._tag, "HandoffGitStepError");
+        assert.equal(yield* fingerprint(laptop), before);
+        assert.equal(yield* readAt(laptop, "away.ts"), "<missing>");
+        assert.equal(yield* readAt(laptop, "extra.ts"), "<missing>");
+        assert.equal(yield* refs(laptop), "refs/t3code/handoff/d1/left");
+
+        // The departure is intact, so the same return goes through once the lock is gone.
+        yield* fileSystem.remove(lock);
+        yield* inPlace(laptop, back);
+        assert.equal(yield* sh(laptop, ["rev-parse", "fix/login"]), back.tip);
       }),
     ),
   );
