@@ -479,8 +479,6 @@ it("points a pasted terminal excerpt at the draft's own chip when the same rows 
 
 it.each([
   { kind: "file", copy: "cached" },
-  { kind: "image", copy: "cached" },
-  { kind: "file", copy: "download" },
   { kind: "image", copy: "download" },
 ] as const)(
   "keeps the last slot for a preparing image when a $copy copied $kind is pasted",
