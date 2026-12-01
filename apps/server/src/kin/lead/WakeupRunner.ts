@@ -1835,9 +1835,10 @@ const make = Effect.gen(function* () {
     agentId: KinAgentId,
     wakeupId: KinWakeupId,
     threadId: ThreadId,
-    nativeSessionId: string | undefined,
+    clean: { readonly nativeSessionId?: string; readonly summary: string | null } | undefined,
   ) {
-    if (!nativeSessionId) return false;
+    // Today the summary goes once, then the outside read resets the chat; a copy would keep it.
+    if (!clean?.nativeSessionId || clean.summary !== null) return false;
     const [last] = yield* sql<{ contextTokens: number | null }>`SELECT
       context_tokens AS "contextTokens" FROM kin_wakeups
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND thread_id = ${threadId}
@@ -2499,13 +2500,7 @@ const make = Effect.gen(function* () {
             const forkCandidate =
               forkWanted &&
               candidateThread !== undefined &&
-              (yield* forkUsable(
-                orgId,
-                agentId,
-                wakeupId,
-                candidateThread,
-                previous?.nativeSessionId,
-              ))
+              (yield* forkUsable(orgId, agentId, wakeupId, candidateThread, previous))
                 ? candidateThread
                 : undefined;
             if (forkWanted && forkCandidate === undefined)

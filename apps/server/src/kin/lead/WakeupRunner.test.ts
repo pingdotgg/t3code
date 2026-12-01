@@ -504,7 +504,11 @@ const carryHarness = (
   present?: typeof presentFixtureSession,
 ) =>
   harnessWith(
-    { ...options, settings: { kinSessionCarry: true, ...options.settings } },
+    {
+      ...options,
+      // The host turns copying on in its own settings; carry tests run with it on.
+      settings: { kinSessionCarry: true, kinSessionFork: true, ...options.settings },
+    },
     carryServices(boot, recipes, present),
   );
 const seedCarryRoom = Effect.gen(function* () {
@@ -4335,7 +4339,7 @@ describe("WakeupRunner", () => {
           Effect.provide(
             harnessWith(
               {
-                settings: { kinSessionCarry: true },
+                settings: { kinSessionCarry: true, kinSessionFork: true },
                 beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
                 holdRunning: (ordinal) => (ordinal === 3 ? hold : undefined),
                 includeRulebook: true,
@@ -4674,6 +4678,63 @@ describe("WakeupRunner", () => {
     });
   });
 
+  it.effect("two outside wakes after a saved summary send it no more often than today", () => {
+    const fixture = outsideFixture();
+    const road = (fork: boolean) =>
+      Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        yield* wake("clean-with-summary");
+        yield* sql`UPDATE kin_session_seen SET summary = 'Invented safe same-chat summary', summary_at = 1`;
+        const sends = [];
+        for (const id of ["outside-one", "outside-two"]) {
+          yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent(id));
+          yield* Fiber.join(yield* run());
+          const row = (yield* carryRows).at(-1)!;
+          const send = carriedSend(yield* carryProjection);
+          sends.push({ sent: row.sent, reason: row.reason, text: send.text });
+        }
+        return sends;
+      }).pipe(
+        Effect.provide(
+          carryHarness({ prepare: fixture.prepare, settings: { kinSessionFork: fork } }),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    return Effect.gen(function* () {
+      const today = yield* road(false);
+      assert.deepStrictEqual(yield* road(true), today);
+      assert.include(today[0]?.text, "Invented safe same-chat summary");
+      assert.notInclude(today[1]?.text, "Invented safe same-chat summary");
+    });
+  });
+
+  it.effect("with the host's own defaults, an outside wake takes today's road", () => {
+    const fixture = outsideFixture();
+    return Effect.gen(function* () {
+      const sql = yield* seedCarry;
+      fixture.use(sql);
+      yield* wake("clean");
+      const [clean] = yield* carryRows;
+      yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
+      yield* Fiber.join(yield* run());
+      // Copying needs evidence that a copy reads the parent's cache; until then the host keeps it off.
+      assert.include((yield* carryRows).at(-1), {
+        sent: "carried",
+        threadId: clean!.threadId,
+        throwaway: null,
+      });
+    }).pipe(
+      Effect.provide(
+        harnessWith(
+          { prepare: fixture.prepare, settings: { kinSessionCarry: true } },
+          carryServices(),
+        ),
+      ),
+      provideDeterministicTestRuntime,
+    );
+  });
+
   it.effect.each([false, true])(
     "a same-chat compaction summary survives an outside wake (fork %s)",
     (enabled) => {
@@ -4687,10 +4748,8 @@ describe("WakeupRunner", () => {
         yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-after-summary"));
         yield* Fiber.join(yield* run());
         const turn = (yield* carryRows).at(-1)!;
-        assert.include(turn, { sent: "fresh", reason: "summary" });
-        assert.strictEqual(turn.threadId.startsWith(forkPrefix), enabled);
-        if (enabled) assert.include(turn, { throwaway: 1 });
-        else assert.strictEqual(turn.threadId, clean!.threadId);
+        // A chat holding a summary takes today's road either way: the summary goes once.
+        assert.include(turn, { sent: "fresh", reason: "summary", threadId: clean!.threadId });
         assert.include(carriedSend(yield* carryProjection).text, "Invented safe same-chat summary");
       }).pipe(
         Effect.provide(
@@ -4925,7 +4984,7 @@ describe("WakeupRunner", () => {
           harnessWith(
             {
               prepare: fixture.prepare,
-              settings: { kinSessionCarry: true },
+              settings: { kinSessionCarry: true, kinSessionFork: true },
               beforeTurn: ({ threadId }) => readCarryHook(threadId, context).pipe(Effect.asVoid),
             },
             Layer.merge(
@@ -5015,7 +5074,7 @@ describe("WakeupRunner", () => {
           harnessWith(
             {
               prepare: fixture.prepare,
-              settings: { kinSessionCarry: true },
+              settings: { kinSessionCarry: true, kinSessionFork: true },
               beforeTurn: ({ threadId }) => readCarryHook(threadId, context).pipe(Effect.asVoid),
             },
             Layer.merge(
@@ -5184,6 +5243,7 @@ describe("WakeupRunner", () => {
               {
                 settings: {
                   kinSessionCarry: true,
+                  kinSessionFork: true,
                   kinBackgroundModelSelection: null,
                   kinTriggerSendOnly: false,
                 },
@@ -5626,7 +5686,7 @@ describe("WakeupRunner", () => {
     }).pipe(
       Effect.provide(
         carryHarness({
-          settings: { kinSessionCarry: true },
+          settings: { kinSessionCarry: true, kinSessionFork: true },
           beforeTurn: ({ threadId }) => readCarryHook(threadId, current).pipe(Effect.asVoid),
         }),
       ),
