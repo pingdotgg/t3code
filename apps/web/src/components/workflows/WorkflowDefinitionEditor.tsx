@@ -133,17 +133,17 @@ function Surface({
   const [shown, setShown] = useState(() => fileOf(path, draft ?? source, revision));
   const [edited, setEdited] = useState<string | null>(draft ?? null);
   const [problems, setProblems] = useState<ReadonlyArray<WorkflowDefinitionProblem>>([]);
-  const [detachedRefusal, setDetachedRefusal] = useState<ReadonlyArray<WorkflowDefinitionProblem>>(
-    [],
-  );
-  // The last save wrote the file, so its problems are why it does not run, not why it was refused.
-  const [written, setWritten] = useState(false);
+  const [refusal, setRefusal] = useState<{
+    readonly source: string;
+    readonly problems: ReadonlyArray<WorkflowDefinitionProblem>;
+  } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   // The text a save in flight is writing, so its own echo from disk is told from a real change.
   const [savingText, setSavingText] = useState<string | null>(null);
   const saving = savingText !== null;
-  // An apparent save echo can be another writer's update if our save did not write.
-  const [recheckAfterSave, setRecheckAfterSave] = useState<"failed" | "refused" | null>(null);
+  const [observedSaveEcho, setObservedSaveEcho] = useState(false);
+  const [undoWhileSaving, setUndoWhileSaving] = useState(false);
+  const [saveDidNotWrite, setSaveDidNotWrite] = useState(false);
   const [savedOnce, setSavedOnce] = useState(false);
   const [deleting, setDeleting] = useState(false);
   // Set once the file is deleted, so leaving it does not ask about a draft of a file that is gone.
@@ -169,30 +169,30 @@ function Surface({
     setShown(fileOf(path, source, revision));
     setEdited(null);
     setProblems([]);
-    setDetachedRefusal([]);
+    setSavedOnce(false);
     setStaleAt(null);
   };
-  if (source !== seen || recheckAfterSave) {
+  // A save that did not write cannot explain a disk update observed as its echo.
+  const recheckEcho = saveDidNotWrite && observedSaveEcho;
+  const settleUndo = saveDidNotWrite && undoWhileSaving && backToBaseline;
+  if (saveDidNotWrite) setSaveDidNotWrite(false);
+  if (source !== seen || recheckEcho || (settleUndo && stale)) {
     setSeen(source);
-    setRecheckAfterSave(null);
-    // With nothing of the person's own in the editor, it follows the file.
+    if (saving) setObservedSaveEcho(source === savingText);
     const change = diskChange({
       source,
       baseline,
-      dirty: dirty && !(recheckAfterSave && backToBaseline),
+      dirty: dirty && !settleUndo,
       saving: savingText,
     });
     if (change === "stale") setStaleAt({ source });
-    else if (change === "settle" || (change === "ignore" && !saving)) setStaleAt(null);
-    else if (change === "follow") {
-      adopt();
-      if (recheckAfterSave === "refused") setDetachedRefusal(problems);
-    }
+    else if (change === "settle" || (recheckEcho && change === "ignore")) setStaleAt(null);
+    else if (change === "follow") adopt();
   }
   // Why a saved file did not run is old news once the server loads it cleanly.
   if (revision !== seenRevision) {
     setSeenRevision(revision);
-    if (written && onDisk.length === 0) setProblems([]);
+    if (savedOnce && onDisk.length === 0) setProblems([]);
   }
   const { ready: editable, onPostRender } = useEditableAfterHighlight(shown);
 
@@ -203,20 +203,22 @@ function Surface({
     const overwrote = staleAt;
     setSavingText(edited);
     setFailure(null);
-    setDetachedRefusal([]);
+    setRefusal(null);
+    setObservedSaveEcho(false);
+    setUndoWhileSaving(false);
     const result = await save({ environmentId, input: { name, source: edited } });
     setSavingText(null);
     if (result._tag === "Failure") {
-      setRecheckAfterSave("failed");
+      setSaveDidNotWrite(true);
       if (!isAtomCommandInterrupted(result)) setFailure(String(squashAtomCommandFailure(result)));
       return;
     }
-    setProblems(result.value.problems);
-    setWritten(result.value.changed);
     if (!result.value.changed) {
-      setRecheckAfterSave("refused");
+      setRefusal({ source: edited, problems: result.value.problems });
+      setSaveDidNotWrite(true);
       return;
     }
+    setProblems(result.value.problems);
     setBaseline(edited);
     setStaleAt((now) => staleAfterSave(now, overwrote));
     setSavedOnce(true);
@@ -251,15 +253,18 @@ function Surface({
     enableBeforeUnload: () => dirty && !released.current,
   });
 
+  const refusalProblems = refusal !== null && edited === refusal.source ? refusal.problems : null;
+  const editorProblems = refusalProblems ?? problems;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor draws markers itself and takes them only through its own method
   useEffect(() => {
-    editorRef.current?.setMarkers(markersOf(problems));
-  }, [problems]);
+    editorRef.current?.setMarkers(markersOf(editorProblems));
+  }, [editorProblems]);
 
   const editorOptions: EditorOptions<"file", undefined, undefined> = {
     onAttach: (editor) => {
       editorRef.current = editor;
-      editor.setMarkers(markersOf(problems));
+      editor.setMarkers(markersOf(editorProblems));
     },
     onComplete: () => {
       editorRef.current = null;
@@ -271,7 +276,7 @@ function Surface({
       ? gt("Checking…")
       : dirty
         ? gt("Unsaved changes")
-        : savedOnce && problems.length === 0
+        : savedOnce && problems.length === 0 && onDisk.length === 0
           ? gt("Saved and running")
           : null;
 
@@ -323,19 +328,12 @@ function Surface({
         />
       ) : null}
       {problems.length > 0 ? (
-        <ProblemList
-          title={
-            written
-              ? gt("Saved, but it does not run yet.")
-              : gt("Not saved. Nothing changed on the server.")
-          }
-          problems={problems}
-        />
+        <ProblemList title={gt("Saved, but it does not run yet.")} problems={problems} />
       ) : null}
-      {detachedRefusal.length > 0 ? (
+      {refusal !== null && refusal.problems.length > 0 ? (
         <ProblemList
           title={gt("Not saved. Nothing changed on the server.")}
-          problems={detachedRefusal}
+          problems={refusalProblems ?? []}
         />
       ) : null}
       {failure === null ? null : (
@@ -352,12 +350,12 @@ function Surface({
             edit={editable && (canSave || dirty)}
             editorOptions={editorOptions}
             onEditChange={({ file }) => {
-              if (
-                stale &&
-                !saving &&
-                !backToBaseline &&
-                normalizeLineBreaks(file.contents) === undoBaseline
-              ) {
+              const returnsToBaseline = normalizeLineBreaks(file.contents) === undoBaseline;
+              const undidEdits = !backToBaseline && returnsToBaseline;
+              if (saving && returnsToBaseline !== backToBaseline) {
+                setUndoWhileSaving(undidEdits);
+              }
+              if (stale && !saving && undidEdits && source !== baseline) {
                 adopt();
               } else {
                 setEdited(file.contents);
