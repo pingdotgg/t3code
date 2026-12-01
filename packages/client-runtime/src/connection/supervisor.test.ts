@@ -747,11 +747,15 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("keeps retries short for a while after losing a live session", () =>
+  it.effect.each([
+    { label: "its socket closes", probeFails: false },
+    { label: "a foreground probe fails", probeFails: true },
+  ])("keeps retries short for a while after losing a live session when $label", ({ probeFails }) =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         prepare: (attempt) =>
           attempt === 1 ? Effect.succeed(PREPARED_CONNECTION) : Effect.fail(transient()),
+        probe: () => (probeFails ? Effect.fail(transient("Probe failed.")) : Effect.void),
       });
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
@@ -759,7 +763,11 @@ describe("EnvironmentSupervisor", () => {
 
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* TestClock.adjust("1 minute");
-      yield* harness.closeLatestSession(Exit.fail(transient("Session closed.")));
+      if (probeFails) {
+        yield* harness.wake("application-active");
+      } else {
+        yield* harness.closeLatestSession(Exit.fail(transient("Session closed.")));
+      }
       const lostAt = yield* Clock.currentTimeMillis;
 
       let attempt = 0;

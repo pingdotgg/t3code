@@ -1325,6 +1325,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         // a socket the OS killed while the app was suspended: its replacement
         // reports no failure until it fails itself.
         latestFailure = null;
+        sessionLostAtMs = yield* Clock.currentTimeMillis;
         if (outcome.stable) {
           resetRetryLadder();
         }
@@ -1376,10 +1377,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
-      const failedAtMs = yield* Clock.currentTimeMillis;
-      if (outcome.established) sessionLostAtMs = failedAtMs;
       const maxDelayMs =
-        failedAtMs - sessionLostAtMs < SESSION_LOSS_RETRY_WINDOW_MS
+        (yield* Clock.currentTimeMillis) - sessionLostAtMs < SESSION_LOSS_RETRY_WINDOW_MS
           ? SESSION_LOSS_RETRY_MAX_DELAY_MS
           : RETRY_MAX_DELAY_MS;
       const delayMs = awaitingApproval
