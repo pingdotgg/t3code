@@ -20,7 +20,10 @@ function sourcePattern(selector: string): RegExp {
 }
 
 // Theme CSS and the agent guide rely on these selectors. Rename one in the guide too.
-it.each(THEME_CSS_HOOKS.map((hook) => hook.selector))(
+// CSS and the terminal drawer also name the chat header's hook, so source text can't prove it
+// renders; components/ChatView.browser.test.tsx checks the rendered header instead.
+const renderChecked = "[data-chat-header]";
+it.each(THEME_CSS_HOOKS.map((hook) => hook.selector).filter((s) => s !== renderChecked))(
   "%s is still in the web source",
   (selector) => {
     expect(source).toMatch(sourcePattern(selector));

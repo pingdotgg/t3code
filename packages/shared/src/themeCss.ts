@@ -53,7 +53,7 @@ export function themeCssLoadsRemoteFiles(css: string): boolean {
 
 /**
  * Selectors that theme CSS may rely on. Other class names are Tailwind utilities and change
- * between releases. themeCss.test.ts in apps/web fails when one of these leaves the source.
+ * between releases.
  */
 export const THEME_CSS_HOOKS = [
   { selector: '[data-slot="sidebar"]', styles: "app sidebar" },
