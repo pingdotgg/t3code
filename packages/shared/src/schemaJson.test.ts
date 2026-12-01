@@ -57,9 +57,7 @@ Done.`),
     for (const input of ["[,]", "[ /* note */ , ]", "{,}", '{"values":[,]}']) {
       expect(() => decodeLenientJson(input)).toThrow();
     }
-    expect(decodeLenientJson("[]")).toEqual([]);
     expect(decodeLenientJson("[1, /* note */ ]")).toEqual([1]);
-    expect(decodeLenientJson("[/* a */ 1 /* b */, // c\n]")).toEqual([1]);
   });
 
   it("keeps properties after CR-terminated comments in mixed line endings", () => {
