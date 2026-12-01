@@ -23,31 +23,33 @@ T3 Connect could not reach the host's tunnel. This means one of these:
 
 - The host is asleep, turned off, or offline.
 - T3 Code is not running on the host.
-- The host’s network blocks the relay. For a self-hosted Cove deployment, check that the host and the client can reach the relay address configured by the operator. For a Cloudflare tunnel, see [Port 7844 is blocked on the host](#port-7844-is-blocked-on-the-host).
+- The host’s network blocks the relay. Check that the host and client can
+  reach the relay addresses configured by the operator.
 
 Fix:
 
 1. Make sure the host is awake and T3 Code runs on it.
 2. On the host, run `t3 connect status`. It names the problem on the host's side.
-3. If the host was offline for a long time, T3 Connect removes its tunnel. Start
-   T3 Code on the host and update it to the latest version. It gets a new tunnel.
+3. Restart T3 Code on the host and update it to the latest version. It
+   registers again and renews its relay reservations without needing a new link.
 
 ## Port 7844 is blocked on the host
 
-This section applies to deployments using Cloudflare. Their host connects out on port 7844, with TCP and
-UDP. Both tunnel protocols (QUIC and HTTP/2) use this port. When the host's
-network blocks it, the tunnel cannot start, but normal web traffic still works.
-The host looks online, so this problem is easy to miss.
+An older host may report this error. Current Cove deployments use libp2p
+relays, not Cloudflare tunnels, so port 7844 is not required. Check access to
+the configured relay addresses instead.
+
+The host and client need access to the deployment's advertised relay
+addresses. Normal web traffic can work while a firewall or VPN blocks the
+relay's TCP or WebSocket listener. Ask the deployment operator which addresses
+and ports to allow; Cove does not require Cloudflare's port 7844.
 
 Common causes:
 
-- **A Tailscale exit node on the host.** All of the host's internet traffic goes
-  through the exit node, and that network blocks port 7844. Turn off the exit
-  node on the host with `tailscale set --exit-node=`, or allow outbound port
-  7844 on the exit node's network.
-- **A VPN on the host.** Work VPNs often block unknown ports. Ask for port 7844
-  to be allowed, or use a direct route instead (see below).
-- **A firewall or strict network.** Allow outbound TCP and UDP port 7844.
+- **A Tailscale exit node or VPN.** Test without it, or allow the configured
+  relay addresses through that network.
+- **A firewall or strict network.** Allow the advertised TCP and WebSocket
+  listeners. Browser clients need a secure WebSocket relay.
 
 If you cannot unblock the port, you can connect without T3 Connect. When the
 host and this device are on the same Tailscale network, add the host's
@@ -143,13 +145,13 @@ This app needs a newer T3 Code on the host. Update T3 Code on the host. See
 
 ## T3 Connect returned an error
 
-| Error                                                     | Fix                                                                                                                                                                                                  |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` or managed tunnel limit | Remove an unused environment or link a paid T3 Chat account, then restart T3 Code on the host.                                                                                                       |
-| `auth_invalid` or `invalid_bearer`                        | Run `t3 connect login`. If credentials were revoked, run `t3 connect logout`, then `t3 connect` again. Restart the server after signing in.                                                          |
-| Expired or invalid link proof                             | Check the host's date and time, update T3 Code, then restart it.                                                                                                                                     |
-| HTTP 403 without a recognized error                       | If the host requires approval for new devices, update T3 Code on this device and approve it. Otherwise check relay access, proxies, and firewall rules. Keep any Cloudflare Ray ID for a bug report. |
-| HTTP 408, 429, or 5xx                                     | Wait a few minutes. T3 Code retries temporary failures on its own.                                                                                                                                   |
+| Error                                                     | Fix                                                                                                                                                                                                    |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `environment_link_limit_exceeded` or managed tunnel limit | Remove an unused environment or link a paid T3 Chat account, then restart T3 Code on the host.                                                                                                         |
+| `auth_invalid` or `invalid_bearer`                        | Run `t3 connect login`. If credentials were revoked, run `t3 connect logout`, then `t3 connect` again. Restart the server after signing in.                                                            |
+| Expired or invalid link proof                             | Check the host's date and time, update T3 Code, then restart it.                                                                                                                                       |
+| HTTP 403 without a recognized error                       | If the host requires approval for new devices, update T3 Code on this device and approve it. Otherwise check relay access, proxies, and firewall rules. Keep the trace ID, if shown, for a bug report. |
+| HTTP 408, 429, or 5xx                                     | Wait a few minutes. T3 Code retries temporary failures on its own.                                                                                                                                     |
 
 After you fix a permanent rejection, restart the host's server with
 `t3 service restart`. For a foreground server, stop it and run `t3 serve` again.

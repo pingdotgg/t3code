@@ -45,6 +45,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -52,6 +53,8 @@ import {
   DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS,
   type PreparedHttpAuthorization,
 } from "../connection/model.ts";
+
+const isConnectionBlockedError = Schema.is(ConnectionBlockedError);
 
 export interface AuthorizedRemoteEnvironment {
   readonly environmentId: EnvironmentId;
@@ -388,11 +391,13 @@ export const make = Effect.gen(function* () {
       });
     const route = yield* Effect.tryPromise({
       try: () => tunnels.prepare(id, endpoint),
-      catch: () =>
-        new ConnectionTransientError({
-          reason: "network",
-          ...translatableDetail(msg("Could not open the encrypted environment connection.")),
-        }),
+      catch: (cause) =>
+        isConnectionBlockedError(cause)
+          ? cause
+          : new ConnectionTransientError({
+              reason: "network",
+              ...translatableDetail(msg("Could not open the encrypted environment connection.")),
+            }),
     });
     return { ...endpoint, httpBaseUrl: route.httpBaseUrl, wsBaseUrl: route.wsBaseUrl };
   });

@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { randomUUID } from "../lib/utils";
 import type { EnvironmentTunnelDial } from "@t3tools/client-runtime/relay";
 import type { peerHttpClient } from "@covecode/libp2p-tunnel/http-client";
+import { assertBrowserTunnelAvailable } from "./browserTunnelAvailability";
 
 type EnvironmentPeer = ReturnType<typeof peerHttpClient> & {
   close: () => Promise<void>;
@@ -106,8 +107,7 @@ export async function openWebPeer(
   input: EnvironmentTunnelDial,
   open: (input: EnvironmentTunnelDial) => Promise<EnvironmentPeer> = openBrowserPeer,
 ) {
-  if (!navigator.serviceWorker)
-    throw new Error("Encrypted environment access requires a secure Web origin");
+  assertBrowserTunnelAvailable(!!navigator.serviceWorker);
   if (!installed) {
     if (!handlersInstalled) {
       install();

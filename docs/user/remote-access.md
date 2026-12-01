@@ -132,6 +132,12 @@ A web client can refresh the connection through the original host address if
 the browser can still reach it. If that address changes, the mobile and
 desktop apps can find the host by its saved identity on the LAN.
 
+Encrypted pairing in a browser requires the web app to run over HTTPS or
+localhost with Service Worker support. Opening the web app at an ordinary
+HTTP LAN address does not meet that requirement. Use an HTTPS web app, or
+pair in the Cove desktop or mobile app instead. The HTTP address in a LAN
+pairing link is used for discovery; it does not replace the encrypted connection.
+
 On a computer with the desktop app, you can open the printed `covecode://pair`
 app link instead. The desktop app asks you to confirm the server address, then
 adds it.
@@ -252,9 +258,10 @@ If that port is already in use, choose another with
 to your server; a hosted pairing link does not make an unreachable backend
 reachable or convert HTTP to HTTPS.
 
-For a plain HTTP LAN endpoint, use the direct pairing URL in a browser that can
-open it, or pair from the desktop app. On mobile, an IP address entered without a
-scheme uses HTTP, so include `https://` when your server uses HTTPS.
+For a plain HTTP LAN endpoint, pair from the desktop or mobile app. Opening
+its direct pairing URL in a plain HTTP browser app cannot provide the Service
+Worker required for encrypted pairing. On mobile, an IP address entered
+without a scheme uses HTTP, so include `https://` when your server uses HTTPS.
 
 ## Desktop-managed SSH
 

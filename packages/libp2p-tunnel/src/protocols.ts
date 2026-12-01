@@ -303,22 +303,24 @@ export async function readBoundedJsonLine<T>(
       settled = true;
       detach();
       reject(error);
+      stream.abort(error);
     };
 
     const finishDecode = () => {
       if (settled) return;
-      settled = true;
-      detach();
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       const firstLine = raw.split(/\r?\n/u, 1)[0] ?? "";
       if (firstLine.length === 0) {
-        reject(new Error("Empty tunnel control message"));
+        finishError(new Error("Empty tunnel control message"));
         return;
       }
       try {
-        resolve(JSON.parse(firstLine) as T);
+        const value = JSON.parse(firstLine) as T;
+        settled = true;
+        detach();
+        resolve(value);
       } catch (error) {
-        reject(new Error(`Invalid tunnel control JSON: ${toError(error).message}`));
+        finishError(new Error(`Invalid tunnel control JSON: ${toError(error).message}`));
       }
     };
 
@@ -328,7 +330,6 @@ export async function readBoundedJsonLine<T>(
       totalBytes += bytes.byteLength;
       if (totalBytes > maxBytes) {
         const error = new Error(`Tunnel control message exceeded ${maxBytes} bytes`);
-        stream.abort(error);
         finishError(error);
         return;
       }

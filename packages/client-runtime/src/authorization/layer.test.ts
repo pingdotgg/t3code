@@ -27,7 +27,7 @@ import {
   DpopConnectionCredential,
 } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
-import { BearerConnectionTarget } from "../connection/model.ts";
+import { BearerConnectionTarget, ConnectionBlockedError } from "../connection/model.ts";
 import * as ConnectionProfileStore from "../connection/profileStore.ts";
 import * as ConnectionResolver from "../connection/resolver.ts";
 
@@ -660,6 +660,26 @@ describe("RemoteEnvironmentAuthorization", () => {
           harness.fetch.calls.every(([url]) => String(url).startsWith(route.httpBaseUrl)),
         ).toBe(true);
         expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)?.endpoint).toEqual(endpoint);
+        const unavailable = new ConnectionBlockedError({
+          reason: "unsupported",
+          hop: "device",
+          detail: "Open the app over HTTPS or use a native client.",
+        });
+        const blockedHarness = yield* makeHarness({
+          initialToken: persistedToken(),
+          responses: [],
+          bootstrap: { ...BOOTSTRAP, endpoint },
+          tunnels: {
+            prepare: () => Promise.reject(unavailable),
+            clear: () => {},
+          },
+        });
+        const blocked = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          return yield* remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
+        }).pipe(Effect.provide(blockedHarness.layer), Effect.flip);
+        expect(blocked).toBe(unavailable);
+        expect(blockedHarness.fetch.calls).toHaveLength(0);
       }),
   );
 

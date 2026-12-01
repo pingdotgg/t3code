@@ -327,6 +327,21 @@ describe("connection onboarding", () => {
           Effect.flip,
         );
         expect(refused._tag).toBe("ConnectionBlockedError");
+        const unavailable = new ConnectionBlockedError({
+          reason: "unsupported",
+          hop: "device",
+          detail: "Open the app over HTTPS or use a native client.",
+        });
+        const blocked = yield* preparePairingRegistration({ pairingUrl }).pipe(
+          Effect.provide(layerPairingOnboarding(undefined, calls)),
+          Effect.provideService(LanPeerTransport, {
+            openPairing: () => Promise.reject(unavailable),
+            prepare: () => Promise.reject(new Error("unused")),
+            release: () => {},
+          }),
+          Effect.flip,
+        );
+        expect(blocked).toBe(unavailable);
         expect(calls).toHaveLength(2);
       }),
   );
