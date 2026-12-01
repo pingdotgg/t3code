@@ -1,27 +1,27 @@
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { liveDispatchRunIn } from "./checkoutInUse.ts";
 
 // Liveness is read from /proc; without it every marker counts as alive.
-const hasProc = NodeFS.existsSync("/proc/self/stat");
+const hasProc = await Effect.runPromise(
+  FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.exists("/proc/self/stat")),
+    Effect.provide(NodeServices.layer),
+  ),
+);
 
 /** The pid of a process that has already exited, so nothing can be running under it. */
-const exitedPid = Effect.promise(
-  () =>
-    new Promise<number>((resolve, reject) => {
-      const child = NodeChildProcess.spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
-      const pid = child.pid;
-      child.once("error", reject);
-      child.once("exit", () => (pid === undefined ? reject(new Error("no pid")) : resolve(pid)));
-    }),
-);
+const exitedPid = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner.spawn(ChildProcess.make(process.execPath, ["-e", ""]));
+  yield* child.exitCode;
+  return Number(child.pid);
+}).pipe(Effect.scoped);
 
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
