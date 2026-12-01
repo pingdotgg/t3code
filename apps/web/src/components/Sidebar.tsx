@@ -69,7 +69,6 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
-  isListedThreadLineage,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -179,7 +178,6 @@ import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import {
   readProjectThreadCount,
-  readUnloadedThreadCount,
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
 } from "../state/olderSettledShelf";
@@ -1620,15 +1618,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const { removeProjectMembers } = useProjectRemoval();
   const projectFolderMenu: ProjectFolderMenuActions = {
-    readThreadCount: useStableCallback((member: SidebarProjectGroupMember) => {
-      const memberThreads = threads.filter(
-        (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
-      );
-      return (
-        memberThreads.filter((thread) => isListedThreadLineage(thread.lineage)).length +
-        readUnloadedThreadCount([member], memberThreads)
-      );
-    }),
+    readThreadCount: useStableCallback((member: SidebarProjectGroupMember) =>
+      readProjectThreadCount([member], readThreadShells()),
+    ),
     canPin: useStableCallback((group: SidebarProjectSnapshot) => canPinProject(group)),
     setPinned: useStableCallback((group: SidebarProjectSnapshot, pinned: boolean) =>
       setProjectGroupPinned(group, pinned),
@@ -3340,8 +3332,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
-      // The folder sidebar's header button always opens the picker.
-      scopedProjectGroups: projectFoldersEnabled ? [] : scopedProjectGroups,
+      scopedProjectGroups,
       viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
     });
     if (scopedProjectRef) {

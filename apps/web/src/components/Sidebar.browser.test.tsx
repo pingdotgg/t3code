@@ -34,6 +34,8 @@ import { metaProjectEnvironment, useMetaProjectTree } from "../state/metaProject
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useUiStateStore } from "../uiStateStore";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
@@ -92,53 +94,75 @@ function project(id: string): Project {
 
 describe("sidebar header new thread", () => {
   it.each([
-    { mode: "list", count: 2, shift: false, picker: true },
-    { mode: "projects", count: 2, shift: false, picker: true },
-    { mode: "projects", count: 2, shift: true, picker: false },
-    { mode: "projects", count: 1, shift: false, picker: false },
-  ] as const)("$mode sidebar, $count projects, shift=$shift: picker=$picker", async (scenario) => {
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      sidebarLayout: scenario.mode,
-    });
-    const projects = [project("active"), project("idle")].slice(0, scenario.count);
-    const currentProjectRef = {
-      environmentId: projects[0]!.environmentId,
-      projectId: projects[0]!.id,
-    };
-    const startThread = vi.fn().mockResolvedValue(null);
-    vi.mocked(useProjects).mockReturnValue(projects);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: currentProjectRef,
-      defaultProjectFallbackReady: true,
-      handleNewThread: startThread,
-      routeDraftId: null,
-      routeThreadRef: null,
-    });
-    vi.mocked(openCommandPalette).mockClear();
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
+    { mode: "list", count: 2, shift: false, scoped: false, picker: true },
+    { mode: "projects", count: 2, shift: false, scoped: false, picker: true },
+    { mode: "projects", count: 2, shift: true, scoped: false, picker: false },
+    { mode: "projects", count: 1, shift: false, scoped: false, picker: false },
+    // A filter to one of several projects starts there, whatever the layout.
+    { mode: "list", count: 2, shift: false, scoped: true, picker: false },
+    { mode: "projects", count: 2, shift: false, scoped: true, picker: false },
+  ] as const)(
+    "$mode sidebar, $count projects, shift=$shift, filtered=$scoped: picker=$picker",
+    async (scenario) => {
+      using stack = new DisposableStack();
+      const initialUiState = useUiStateStore.getState();
+      stack.defer(() => useUiStateStore.setState(initialUiState, true));
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        sidebarLayout: scenario.mode,
+      });
+      const projects = [project("active"), project("idle")].slice(0, scenario.count);
+      const currentProjectRef = {
+        environmentId: projects[0]!.environmentId,
+        projectId: projects[0]!.id,
+      };
+      const scopedProject = projects[1];
+      if (scenario.scoped && scopedProject) {
+        const scopeKey = buildSidebarProjectSnapshots({
+          projects,
+          settings: DEFAULT_CLIENT_SETTINGS,
+          primaryEnvironmentId: null,
+          resolveEnvironmentLabel: () => null,
+        }).find((group) => group.id === scopedProject.id)!.projectKey;
+        useUiStateStore.setState({ sidebarProjectScopeKeys: [scopeKey] });
+      }
+      const startThread = vi.fn().mockResolvedValue(null);
+      vi.mocked(useProjects).mockReturnValue(projects);
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: currentProjectRef,
+        defaultProjectFallbackReady: true,
+        handleNewThread: startThread,
+        routeDraftId: null,
+        routeThreadRef: null,
+      });
+      vi.mocked(openCommandPalette).mockClear();
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
 
-    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
-      modifiers: scenario.shift ? ["Shift"] : [],
-    });
+      await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
+        modifiers: scenario.shift ? ["Shift"] : [],
+      });
 
-    if (scenario.picker) {
-      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
-      expect(startThread).not.toHaveBeenCalled();
-    } else {
-      expect(openCommandPalette).not.toHaveBeenCalled();
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
-    }
-  });
+      if (scenario.picker) {
+        expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
+        expect(startThread).not.toHaveBeenCalled();
+      } else {
+        expect(openCommandPalette).not.toHaveBeenCalled();
+        expect(startThread).toHaveBeenCalledExactlyOnceWith(
+          scenario.scoped && scopedProject
+            ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
+            : currentProjectRef,
+        );
+      }
+    },
+  );
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them

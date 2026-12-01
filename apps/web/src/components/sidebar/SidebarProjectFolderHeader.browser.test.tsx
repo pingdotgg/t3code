@@ -51,7 +51,7 @@ function setup() {
   });
   const menu = {
     readThreadCount: vi.fn((member: SidebarProjectGroupMember) =>
-      member.environmentId === local ? 2 : 0,
+      member.environmentId === local ? { count: 2, complete: true } : { count: 0, complete: true },
     ),
     canPin: vi.fn(() => true),
     setPinned: vi.fn(),

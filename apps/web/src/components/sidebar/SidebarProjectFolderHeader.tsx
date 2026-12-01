@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { ProjectThreadCount } from "@t3tools/client-runtime/state/threads";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ChevronDownIcon,
@@ -45,7 +46,8 @@ const FOLDER_DOT_LABEL = {
  * environments: path, count, and removal name a checkout; pin and settings act on the project.
  */
 export interface ProjectFolderMenuActions {
-  readonly readThreadCount: (member: SidebarProjectGroupMember) => number;
+  /** The same count a removal confirm uses. */
+  readonly readThreadCount: (member: SidebarProjectGroupMember) => ProjectThreadCount;
   readonly canPin: (group: SidebarProjectSnapshot) => boolean;
   readonly setPinned: (group: SidebarProjectSnapshot, pinned: boolean) => void;
   readonly copyPath: (path: string) => void;
@@ -247,9 +249,14 @@ function ProjectFolderMenu(props: {
           {members.map((member, index) => (
             <span key={member.physicalProjectKey} className="flex flex-col">
               <span className="text-muted-foreground">
-                {gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-                  count: threadCounts[index] ?? 0,
-                })}
+                {threadCounts[index] === undefined || threadCounts[index].complete
+                  ? gt("{count, plural, one {{count} thread} other {{count} threads}}", {
+                      count: threadCounts[index]?.count ?? 0,
+                    })
+                  : gt(
+                      "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
+                      { count: threadCounts[index].count },
+                    )}
                 {member.environmentLabel !== null ? ` · ${member.environmentLabel}` : null}
               </span>
               <span className="break-all font-mono text-2xs text-muted-foreground">
