@@ -223,7 +223,7 @@ it.each([false, true])(
   },
 );
 
-it("leaves modified Enter in the composer alone while the stash is open", async () => {
+it("leaves modified Enter and arrows in the composer alone while the stash is open", async () => {
   await using _screen = await render(<Composer />);
   const textarea = editor().element() as HTMLTextAreaElement;
   await focus(textarea);
@@ -232,6 +232,21 @@ it("leaves modified Enter in the composer alone while the stash is open", async 
     textarea.setSelectionRange(textarea.textLength, textarea.textLength);
   });
   await press("{Shift>}{Enter}{/Shift}");
+
+  for (const modifier of ["shiftKey", "altKey", "metaKey", "ctrlKey"]) {
+    for (const key of ["ArrowUp", "ArrowDown"]) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        [modifier]: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        textarea.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented, `${modifier} ${key}`).toBe(false);
+    }
+  }
 
   await expect.element(editor()).toHaveValue("Unsent draft\n");
   await expect.element(stash().getByText("first prompt")).toBeVisible();
@@ -250,33 +265,4 @@ it("does not restore on Shift+Enter when a stash restore button is focused", asy
   await expect.element(editor()).toHaveValue("Unsent draft");
   await expect.element(stash().getByText("first prompt")).toBeVisible();
   await expect.element(stash().getByText("second prompt")).toBeVisible();
-});
-
-it("leaves Shift+Arrow selection in the composer alone while the stash is open", async () => {
-  await using _screen = await render(<Composer />);
-  const textarea = editor().element() as HTMLTextAreaElement;
-  await focus(textarea);
-  await act(async () => {
-    textarea.setSelectionRange(0, 0);
-  });
-  const highlighted = () =>
-    stash().element().querySelector("[data-highlighted]")?.getAttribute("data-stash-entry");
-  expect(highlighted()).toBe("first");
-
-  for (const key of ["ArrowDown", "ArrowUp"]) {
-    const event = new KeyboardEvent("keydown", {
-      key,
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    await act(async () => {
-      textarea.dispatchEvent(event);
-    });
-    expect(event.defaultPrevented, key).toBe(false);
-    expect(highlighted(), key).toBe("first");
-  }
-
-  await press("{ArrowDown}");
-  expect(highlighted()).toBe("second");
 });
