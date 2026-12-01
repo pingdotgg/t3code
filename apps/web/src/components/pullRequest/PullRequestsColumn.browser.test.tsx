@@ -386,7 +386,7 @@ describe("PullRequestFiltersMenu keyboard focus", () => {
         unavailable={new Map()}
         onProject={() => {}}
       />,
-      { router: false /* filter menu keyboard focus does not involve routing */ },
+      { router: false },
     );
 
     const filtersButton = screen.getByRole("button", { name: "Filters" });
