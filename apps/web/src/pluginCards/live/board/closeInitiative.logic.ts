@@ -56,7 +56,7 @@ export function closeCommandLines(
   ];
 }
 
-export type CloseDialogPhase =
+type CloseDialogPhase =
   | { readonly tag: "editing" }
   | { readonly tag: "submitting" }
   | { readonly tag: "refused-consult"; readonly message: string }
@@ -167,7 +167,7 @@ export function canConfirm(target: CloseDialogTarget, state: CloseDialogState): 
   return !state.skipRevealed || consultSkipReasonIsValid(state.skipReason);
 }
 
-export type CloseNotice =
+type CloseNotice =
   | { readonly kind: "verbatim"; readonly text: string }
   | { readonly kind: "message"; readonly message: string };
 
