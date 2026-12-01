@@ -219,6 +219,26 @@ describe("parseElicitationForm", () => {
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
   });
+
+  it("omits a skipped optional text field that cannot be empty", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          nickname: { type: "string", minLength: 1, default: "guest" },
+          note: { type: "string" },
+        },
+      },
+      "Who are you?",
+    );
+    assert(form !== undefined);
+    // The shared client answers an untouched optional text question with "".
+    assert.deepStrictEqual(form.content({ nickname: "", note: "" }), { note: "" });
+    assert.deepStrictEqual(form.content({ nickname: "sam", note: "" }), {
+      nickname: "sam",
+      note: "",
+    });
+  });
 });
 
 describe("withOptionalChoices", () => {

@@ -7,7 +7,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { unknownRecord } from "./clientPolicy.ts";
 
 type Field =
-  | { readonly kind: "text" }
+  | { readonly kind: "text"; readonly allowsEmpty: boolean }
   | { readonly kind: "number"; readonly integer: boolean }
   | { readonly kind: "boolean" }
   | { readonly kind: "choice"; readonly values: ReadonlySet<string> }
@@ -93,7 +93,8 @@ function parseField(
     case "string": {
       // ACP treats a null `enum` or `oneOf` like an omitted one.
       if ((property.enum ?? property.oneOf ?? undefined) === undefined) {
-        return { field: { kind: "text" }, options: [] };
+        const allowsEmpty = !(typeof property.minLength === "number" && property.minLength > 0);
+        return { field: { kind: "text", allowsEmpty }, options: [] };
       }
       const options = Array.isArray(property.oneOf)
         ? choiceOptions(property.oneOf, titledOption)
@@ -149,7 +150,10 @@ function typedAnswer(
 ): EffectAcpSchema.ElicitationContentValue | undefined {
   switch (field.kind) {
     case "text":
-      return typeof answer === "string" ? answer : undefined;
+      // The client answers a skipped optional text question with "".
+      return typeof answer === "string" && (answer !== "" || field.allowsEmpty)
+        ? answer
+        : undefined;
     case "boolean":
       if (typeof answer === "boolean") return answer;
       return answer === "true" ? true : answer === "false" ? false : undefined;
