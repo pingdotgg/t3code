@@ -13228,5 +13228,6 @@
   "3379636fc2e96f55": "Reset per-turn token usage to default",
   "2526bec275dbba8b": "Show per-turn token usage",
   "25508aec30caee26": "Per-turn token usage",
-  "b04d48e4d7c67ecf": "tokens output badge assistant message breakdown"
+  "b04d48e4d7c67ecf": "tokens output badge assistant message breakdown",
+  "30d15166e8765e4e": "Input"
 }

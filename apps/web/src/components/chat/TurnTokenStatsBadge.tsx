@@ -28,7 +28,7 @@ const TONE_CLASS: Record<TurnTokenSegmentTone, string> = {
 const SEGMENT_LABELS: Record<TurnTokenSegmentTone, string> = {
   cached: msg("Cached"),
   cacheWrite: msg("Cache write"),
-  input: msg("Input"),
+  input: msg("Input", { $context: "token usage segment label" }),
   reasoning: msg("Reasoning"),
   output: msg("Output"),
   subagent: msg("Subagents"),
