@@ -51,6 +51,7 @@ import { personQuietUntil } from "../triggers/quietHold.ts";
 import { changesIn } from "../lead/undoSection.ts";
 import { discussionDecision } from "../memory/decisions.ts";
 import { KinMemoryChanges } from "../memory/MemoryChanges.ts";
+import { KinAsks } from "../questions/KinAsks.ts";
 import { stakeholders } from "./stakes.ts";
 import { TEAM_ROOM_MUTED, TEAM_ROOM_TITLE, namedAgents, teamRoomOf } from "./teamRoom.ts";
 import * as Turns from "./turns.ts";
@@ -239,6 +240,7 @@ const make = Effect.gen(function* () {
   const identity = yield* KinIdentity;
   const repo = yield* KinChatRepository;
   const chat = yield* KinChatService;
+  const asks = yield* KinAsks;
   const memory = yield* Effect.serviceOption(KinMemoryChanges);
   const hub = yield* KinChatHub;
   const queue = yield* KinEventQueue;
@@ -539,25 +541,27 @@ const make = Effect.gen(function* () {
     if (d.final) yield* tell(orgId, row.discussionId);
   });
 
-  /** Posts a disagreement card in the bringer's chat with the owner: two taps. */
-  const postCard = (orgId: KinOrgId, discussionId: string, card: HeldCard) =>
-    chat.ask(
-      {
-        _tag: "agent",
+  /**
+   * Asks the owner on a disagreement card in the bringer's chat with him: two taps. The Team room,
+   * where it was brought, shows a line by reference; his answer wakes the bringer in his chat.
+   */
+  const postCard = (orgId: KinOrgId, row: Pick<Row, "chatId" | "discussionId">, card: HeldCard) =>
+    asks
+      .open({
         orgId,
         agentId: card.agentId,
-        ownerPersonId: card.ownerPersonId,
-        threadId: card.threadId,
-        hostPosted: true,
-      },
-      {
-        chatId: card.chatId,
-        clientMessageId: `kin-team-bring:${discussionId}`,
-        question: card.question,
-        detail: card.detail,
-        options: card.options.map((label) => ({ label, kind: undefined })),
-      },
-    );
+        askerChatId: row.chatId,
+        to: card.ownerPersonId,
+        about: [],
+        clientId: `kin-team-bring:${row.discussionId}`,
+        source: "host",
+        render: () => ({
+          question: card.question,
+          detail: card.detail,
+          options: card.options.map((label) => ({ label, kind: undefined })),
+        }),
+      })
+      .pipe(Effect.provideService(KinChatService, chat));
 
   /**
    * The owner hears an ended discussion once. His own request hears it at once and rings, as one
@@ -581,7 +585,7 @@ const make = Effect.gen(function* () {
     if (claimed.length === 0) return;
     // His own request's card went out when it was brought; only a held one is stored.
     if (row.d.state === "escalated") {
-      if (row.card !== null) yield* postCard(orgId, discussionId, row.card);
+      if (row.card !== null) yield* postCard(orgId, row, row.card);
       return;
     }
     const last = yield* latest(orgId, row);
@@ -1080,8 +1084,7 @@ const make = Effect.gen(function* () {
                   options: input.options,
                 };
           // His own request asks him now; one the agents started waits for his next note.
-          if (card !== undefined && row.origin === "owner")
-            yield* postCard(ctx.orgId, row.discussionId, card);
+          if (card !== undefined && row.origin === "owner") yield* postCard(ctx.orgId, row, card);
           else if (card !== undefined)
             yield* sql`UPDATE kin_discussions SET card_json = ${encodeCard(card)}
               WHERE org_id = ${ctx.orgId} AND discussion_id = ${row.discussionId}`;

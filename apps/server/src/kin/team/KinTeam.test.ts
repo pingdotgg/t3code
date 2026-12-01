@@ -884,6 +884,104 @@ it.effect("an agent-started discussion is capped, held, and told at the owner's 
   ),
 );
 
+// The owner's disagreement card is an ask to him in the bringer's chat: it waits on him until he
+// answers, it expires or it is moot, and the Team room draws it only as a line, never a card.
+it.effect("team: its card is an ask that lives until answered, expiry or moot", () =>
+  Effect.andThen(
+    TestClock.setTime(Date.UTC(2026, 10, 16, 6)),
+    Effect.gen(function* () {
+      const { sql, chats, owner, orgId, chatOf, wake } = yield* ambermill;
+      yield* sql`INSERT INTO kin_trigger_settings VALUES (${orgId}, 'Asia/Kolkata', '08:00', '18:00',
+          '02:00', 0, 1, '09:00', '{}')
+        ON CONFLICT (org_id) DO UPDATE SET time_zone = 'Asia/Kolkata'`;
+      yield* wake("growth");
+      const terms = yield* callAs("growth", "team_open", {
+        topic: "Tidewater Freight terms",
+        question: "Net 30 or net 60 for Tidewater Freight?",
+        decider: "Finance",
+        text: "Tidewater asks for net 60; I'd give it to win the lane.",
+      });
+      assert.isTrue(terms.ok, JSON.stringify(terms.value));
+      yield* wake("finance");
+      const brought = yield* callAs("finance", "team_say", {
+        discussion: terms.value.discussion,
+        text: "Payment terms are Rhea's to set.",
+        intent: "decision",
+        end: "bring",
+        outcome: "Growth and Finance split on Tidewater Freight's payment terms.",
+        positions: [
+          { agent: "Growth", position: "Net 60 wins the lane." },
+          { agent: "Finance", position: "Net 30 keeps cash in hand." },
+        ],
+        lean: "Net 30; the lane is new.",
+        options: ["Net 30", "Net 60"],
+      });
+      assert.isTrue(brought.ok, JSON.stringify(brought.value));
+      const team = yield* Team.KinTeam;
+      yield* team.sweep();
+      yield* team.sweep();
+
+      const cards = sql<{
+        widgetId: string;
+        revision: number;
+        state: string;
+        closedAt: string | null;
+      }>`SELECT widget_id AS "widgetId", revision, state_json AS state, closed_at AS "closedAt"
+        FROM kin_widgets WHERE org_id = ${orgId} AND chat_id = ${chatOf("finance")}
+          AND type = 'choice'`;
+      const [card] = yield* cards;
+      const askId = (JSON.parse(card!.state) as { askId?: string }).askId;
+      assert.match(askId ?? "", /^ASK-\d+$/);
+      assert.deepStrictEqual(
+        yield* sql`SELECT (SELECT a.ask_id FROM kin_asks a WHERE a.org_id = w.org_id
+            AND a.widget_id = w.widget_id) AS "askId"
+          FROM kin_waiting w WHERE w.org_id = ${orgId} AND w.widget_id = ${card!.widgetId}
+            AND w.person_id = ${owner.personId} AND w.resolved_at IS NULL`,
+        [{ askId }],
+      );
+      // The Team room holds one line naming the ask, and no card.
+      const room = yield* sql<{ type: string | null; ref: string | null }>`SELECT
+          w.type, json_extract(m.ask_ref_json, '$.askId') AS ref FROM kin_messages m
+        JOIN kin_chats c ON c.org_id = m.org_id AND c.chat_id = m.chat_id AND c.team_id = 'team-room'
+        LEFT JOIN kin_widgets w ON w.org_id = m.org_id AND w.message_id = m.message_id
+        WHERE m.org_id = ${orgId} AND (m.ask_ref_json IS NOT NULL OR w.widget_id IS NOT NULL)`;
+      assert.deepStrictEqual(room, [{ type: null, ref: askId! }]);
+
+      // A day on, nothing has answered it for him.
+      yield* TestClock.adjust("25 hours");
+      yield* chats.sweepAsks(orgId, Date.UTC(2026, 10, 17, 7));
+      const ending = sql<{ ending: string | null }>`SELECT ending FROM kin_asks
+        WHERE org_id = ${orgId} AND ask_id = ${askId!}`;
+      assert.deepStrictEqual(yield* ending, [{ ending: null }]);
+      assert.isNull((yield* cards)[0]!.closedAt);
+
+      // His tap ends it once; Finance hears it in its chat, the Team room only receipts.
+      const open = (yield* cards)[0]!;
+      const tap = {
+        widgetId: open.widgetId as never,
+        revision: open.revision,
+        actionId: "choose",
+        value: "option-1",
+        clientActionId: "rhea-net-30",
+      };
+      yield* chats.act(owner, tap);
+      yield* chats.act(owner, tap);
+      yield* chats.sweepAsks(orgId, Date.UTC(2026, 10, 30, 7));
+      assert.deepStrictEqual(yield* ending, [{ ending: "answered" }]);
+      const told = yield* sql<{ key: string; chatId: string }>`SELECT dedupe_key AS key,
+          json_extract(json, '$.chatId') AS "chatId" FROM kin_events
+        WHERE org_id = ${orgId} AND dedupe_key LIKE ${`ask:${askId}:%`} ORDER BY rowid`;
+      const roomId = (yield* team.ensureRoom(orgId as never)).chatId;
+      assert.deepStrictEqual(told, [
+        { key: `ask:${askId}:due`, chatId: chatOf("finance") },
+        { key: `ask:${askId}:due:receipt`, chatId: roomId },
+        { key: `ask:${askId}:answered`, chatId: chatOf("finance") },
+        { key: `ask:${askId}:answered:receipt`, chatId: roomId },
+      ]);
+    }).pipe(Effect.provide(layer)),
+  ),
+);
+
 // An agent's words outside the Team room still wake no other agent: the group-chat rule.
 it.effect("an agent's message outside the Team room wakes no other agent", () =>
   Effect.andThen(
