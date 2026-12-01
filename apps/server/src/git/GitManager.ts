@@ -6430,11 +6430,11 @@ export const make = Effect.gen(function* () {
           (input.action === "create_pr" &&
             (!initialStatus.hasUpstream || (yield* createPrNeedsPush(input.cwd, initialStatus))));
 
-        if (input.forceWithLease && input.action !== "push") {
+        if (input.forceWithLease && input.action !== "push" && input.action !== "commit_push") {
           return yield* new GitManagerError({
             operation: "runStackedAction",
             cwd: input.cwd,
-            detail: "Force push with lease is only supported for push actions.",
+            detail: "Force push with lease is only supported for push and commit & push actions.",
           });
         }
 
