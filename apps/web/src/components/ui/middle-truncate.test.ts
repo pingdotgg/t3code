@@ -54,4 +54,11 @@ describe("splitForMiddleTruncate", () => {
       tail: "b".repeat(10),
     });
   });
+
+  it("keeps the branch suffix in the tail when a joined emoji exceeds the tail budget", () => {
+    const head = `feature/abcdefghijklmnop${"👩‍".repeat(30)}💻`;
+    const tail = "abcdefghi";
+
+    expect(splitForMiddleTruncate(head + tail)).toEqual({ head, tail });
+  });
 });
