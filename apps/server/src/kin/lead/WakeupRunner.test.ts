@@ -4692,7 +4692,10 @@ describe("WakeupRunner", () => {
       assert.include(last, { sent: "fork", outsideAtBuild: 1, carriedFrom: clean!.threadId });
       assert.isTrue(last.threadId.startsWith(forkPrefix));
       const threads = yield* ThreadManagement.ThreadManagementService;
-      assert.deepEqual((yield* threads.getThreadProjection(clean!.threadId)).runs, parent.runs);
+      // The parent's own first run may get its checkpoint from T3's effect worker meanwhile.
+      const runs = (projection: typeof parent) =>
+        projection.runs.map(({ checkpointId: _checkpointId, ...run }) => run);
+      assert.deepEqual(runs(yield* threads.getThreadProjection(clean!.threadId)), runs(parent));
     }).pipe(
       Effect.provide(carryHarness({ prepare: fixture.prepare })),
       provideDeterministicTestRuntime,
