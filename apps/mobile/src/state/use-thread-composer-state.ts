@@ -641,11 +641,6 @@ export function useThreadComposerState(input: {
     if (!selectedThreadShell) {
       return null;
     }
-    // Before thread creation succeeds, follow-ups could become orphaned and be dropped by the drain.
-    if (selectedThreadCreation !== null) {
-      return null;
-    }
-
     const editKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     if (getQueuedRunEdit(editKey) !== null) {
       await saveQueuedRunEdit();
@@ -907,7 +902,8 @@ export function useThreadComposerState(input: {
         ...(freshContext ? { freshContext: true } : {}),
         createdAt: metadata.createdAt,
       },
-      { serviceMaySend: !changesThreadSettings },
+      // A thread still starting does not exist on the server, so the service could not send there.
+      { serviceMaySend: !changesThreadSettings && selectedThreadCreation === null },
     );
     // A transcript landing right now must be read from the draft before it is cleared.
     if (waitsForVoice) await enqueuePromise.catch(() => {});

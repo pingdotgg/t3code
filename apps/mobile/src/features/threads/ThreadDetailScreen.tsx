@@ -1949,14 +1949,13 @@ function ThreadDetailBody(
                         canStopThread={props.canStopThread}
                         environmentId={props.environmentId}
                         projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
-                        // Keep follow-ups in the draft until server creation succeeds, or rejection strands them in the outbox.
+                        // Follow-ups queue behind the first message; a failed start hands them back to the draft.
                         sendBlockedReason={
-                          props.draftMode
-                            ? props.draftMode.sendBlockedReason
-                            : props.creationState?.kind === "preparing" &&
-                                !props.creationState.serverOwned
-                              ? gt("Starting the task…")
-                              : null
+                          props.draftMode ? props.draftMode.sendBlockedReason : null
+                        }
+                        threadStarting={
+                          props.creationState?.kind === "preparing" &&
+                          !props.creationState.serverOwned
                         }
                         interactionLocked={props.draftMode?.interactionLocked}
                         draftKey={props.composerDraftKey ?? undefined}

@@ -167,6 +167,8 @@ export interface ThreadComposerProps {
   readonly environmentId: EnvironmentId;
   readonly projectCwd: string | null;
   readonly sendBlockedReason?: string | null;
+  /** The thread's first message is still on this phone, so the voice service cannot reach it yet. */
+  readonly threadStarting?: boolean;
   readonly interactionLocked?: boolean;
   readonly draftKey?: string;
   readonly queuedEdit?: {
@@ -463,7 +465,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       environmentId: props.environmentId,
       threadId: props.isDraft ? null : props.selectedThread.id,
       canSendText: queuedEdit === null,
-      sendsThroughDraft: () => getComposerDraftSnapshot(composerDraftKey).attachments.length > 0,
+      sendsThroughDraft: () =>
+        props.threadStarting === true ||
+        getComposerDraftSnapshot(composerDraftKey).attachments.length > 0,
       clearDraftText: () => setComposerDraftText(composerDraftKey, ""),
       steersActiveTurn: () =>
         props.activeThreadBusy && props.canSteerActiveTurn && props.followUpBehavior === "steer",

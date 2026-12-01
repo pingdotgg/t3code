@@ -7,7 +7,9 @@ import {
   newChatVoiceItem,
   threadVoiceStatus,
   voiceDeliveryNotice,
+  voiceFailureDetail,
   voiceItemLabel,
+  voiceItemWords,
   voiceProgressDisplay,
   voiceQueueItems,
   VOICE_MESSAGE_LABEL,
@@ -219,9 +221,31 @@ describe("the label of a failed recording", () => {
       "Your computer could not transcribe it. The audio is kept, retry later.",
     );
     expect(failed("Could not deliver to the chat: Error: exit 1")).toBe(
-      "Could not reach the chat. Retry, or put the words in the draft.",
+      "Transcribed, but not delivered to the chat. Retry, or copy the words.",
+    );
+    expect(failed("This phone could not queue the words: storage full")).toBe(
+      "Transcribed, but not delivered to the chat. Retry, or copy the words.",
     );
     expect(failed("The recording could not be saved.")).toBe("The recording could not be saved.");
+  });
+
+  it("never shows the service's raw error as the label, only in the details", () => {
+    const failed = item({ phase: "failed", error: "Error: aborted", errorFromService: true });
+    const label = voiceItemLabel(failed);
+    expect(label).toBe("Your computer could not transcribe it. The audio is kept, retry later.");
+    expect(voiceFailureDetail(failed, label)).toBe("Error: aborted");
+    const own = item({ phase: "failed", error: "The recording could not be saved." });
+    expect(voiceFailureDetail(own, voiceItemLabel(own))).toBeNull();
+  });
+});
+
+describe("voiceItemWords", () => {
+  it("gives the typed text and the best words known, for copying", () => {
+    expect(voiceItemWords(item({ prefixText: "Link: x", transcript: "hallo" }))).toBe(
+      "Link: x\n\nhallo",
+    );
+    expect(voiceItemWords(item({ previewText: "hal " }))).toBe("hal");
+    expect(voiceItemWords(item({}))).toBe("");
   });
 });
 

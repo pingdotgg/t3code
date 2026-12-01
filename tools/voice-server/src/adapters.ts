@@ -7,7 +7,12 @@ import type { Job, JobStore } from "./jobStore.ts";
 import type { ProgressTracker } from "./progress.ts";
 import { correctTranscript, readVocabulary } from "./vocabulary.ts";
 import type { SpeechSegment } from "./whisperServer.ts";
-import { type ThreadSender, type Transcriber, UnclearRecordingError } from "./worker.ts";
+import {
+  type ThreadSender,
+  type Transcriber,
+  UnclearRecordingError,
+  UndeliverableError,
+} from "./worker.ts";
 
 type RunOptions = {
   readonly timeoutMillis: number;
@@ -258,6 +263,8 @@ export class T3CliSender implements ThreadSender {
   }
 
   private assertThreadId(threadId: string): void {
-    if (!isSendableThreadId(threadId)) throw new Error("Invalid thread id.");
+    if (!isSendableThreadId(threadId)) {
+      throw new UndeliverableError("This service cannot address the chat's thread id.");
+    }
   }
 }
