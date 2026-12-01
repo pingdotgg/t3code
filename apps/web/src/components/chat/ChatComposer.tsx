@@ -339,8 +339,11 @@ export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
-  /** Stages files only when this composer belongs to `threadRef`; returns whether it does. */
-  attachFilesToThread: (threadRef: ScopedThreadRef, files: File[]) => boolean;
+  /**
+   * Stages files only when this composer belongs to `threadRef`: null for another thread, else
+   * whether intake staged any of them (it reports its own rejections).
+   */
+  attachFilesToThread: (threadRef: ScopedThreadRef, files: File[]) => Promise<boolean> | null;
   /** The largest such file `threadRef`'s composer stages, or why it can't; null for another thread. */
   attachmentLimitFor: (
     threadRef: ScopedThreadRef,
@@ -3007,7 +3010,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
 
-  const { addComposerAttachments, removeComposerImage, foldPastedText } =
+  const { addComposerAttachments, stageComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
       activeThreadId,
       activePendingProgress,
@@ -3475,11 +3478,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       attachFilesToThread: (threadRef, files) => {
-        if (!composerBelongsToThread(threadRef)) return false;
-        void addComposerAttachments(files).then((inserted) => {
+        if (!composerBelongsToThread(threadRef)) return null;
+        return stageComposerAttachments(files).then(({ inserted, staged }) => {
           if (!inserted) focusComposer();
+          return staged > 0;
         });
-        return true;
       },
       attachmentLimitFor: (threadRef, file) => {
         if (!composerBelongsToThread(threadRef)) return null;
@@ -3714,6 +3717,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeThread,
       activeThreadId,
       addComposerAttachments,
+      stageComposerAttachments,
       fileStagingLimit,
       gt,
       addComposerFoldersStable,

@@ -581,7 +581,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   // readArtifact will open.
   const savedArtifacts = new Map<
     string,
-    { readonly path: string; readonly dev: bigint; readonly ino: bigint }
+    { readonly path: string; readonly dev: bigint; readonly ino: bigint; readonly size: bigint }
   >();
   // Creates the capture exclusively and takes its identity from the writing handle, so a file
   // swapped in after the write is never registered. It registers only once that handle closed.
@@ -608,6 +608,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             path: errorContext.artifactPath,
             dev: info.dev,
             ino: info.ino.value,
+            size: info.size,
           });
         }
       }),
@@ -3642,6 +3643,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (saved === undefined) return yield* new PreviewArtifactUnavailableError({ artifactId });
     const maxReadBytes = Math.min(maxBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
     const errorContext = { operation: "readArtifact", artifactPath: saved.path };
+    // Windows has no no-follow open, so a symlink at the path is refused here; it can still be
+    // swapped in before the open, where the identity check below keeps the read to the saved file.
+    const linkStat = yield* attemptPromise(errorContext, () => NodeFSP.lstat(saved.path));
+    if (linkStat.isSymbolicLink()) {
+      return yield* new PreviewArtifactUnavailableError({ artifactId });
+    }
     return yield* Effect.acquireUseRelease(
       attemptPromise(errorContext, () =>
         NodeFSP.open(
@@ -3671,16 +3678,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               maxBytes: maxReadBytes,
             });
           }
+          // A capture changed since it was saved is not the capture any more.
+          if (stat.size !== saved.size) {
+            return yield* new PreviewArtifactUnavailableError({ artifactId });
+          }
           const bytes = new Uint8Array(size);
           let offset = 0;
           while (offset < bytes.length) {
             const { bytesRead } = yield* attemptPromise(errorContext, () =>
               handle.read(bytes, offset, bytes.length - offset, offset),
             );
-            if (bytesRead === 0) break;
+            if (bytesRead === 0) return yield* new PreviewArtifactUnavailableError({ artifactId });
             offset += bytesRead;
           }
-          return bytes.subarray(0, offset);
+          return bytes;
         }),
       (handle) => Effect.promise(() => handle.close().catch(() => undefined)),
     );

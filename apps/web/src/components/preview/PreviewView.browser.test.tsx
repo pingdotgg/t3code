@@ -317,7 +317,7 @@ describe("PreviewView", () => {
   ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
     setup();
     const artifact = savedCapture(capture.kind);
-    const attachFilesToThread = vi.fn((_threadRef: unknown, _files: File[]) => true);
+    const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
     const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
     await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
     await userEvent.click(page.getByRole("button", { name: capture.capture }));
@@ -344,10 +344,34 @@ describe("PreviewView", () => {
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
   });
 
+  it("reports a capture the chat's intake declines, and keeps that result past Copy path", async () => {
+    setup();
+    savedCapture("recording");
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await using _screen = await renderWithComposer({
+      attachFilesToThread: async () => false,
+      attachmentLimitFor: () => ({ maxBytes: 1024 }),
+    });
+    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+
+    await expect
+      .element(page.getByText("The chat isn't ready to accept input right now."))
+      .toBeVisible();
+    await expect
+      .element(page.getByText("Open the chat this capture came from and try again."))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Copy path" }));
+    await expect.element(page.getByRole("button", { name: "Copied!" })).toBeVisible();
+    await expect.element(page.getByText("Unable to add to chat")).toBeVisible();
+    expect(writeText).toHaveBeenCalledWith("/artifacts/clip.webm");
+    writeText.mockRestore();
+  });
+
   it("rejects a recording over the chat's file limit without reading it", async () => {
     setup();
     savedCapture("recording", 2 * 1024 * 1024);
-    const attachFilesToThread = vi.fn(() => true);
+    const attachFilesToThread = vi.fn(async () => true);
     await using _screen = await renderWithComposer({
       attachFilesToThread,
       attachmentLimitFor: () => ({ maxBytes: 1024 * 1024 }),
@@ -358,7 +382,8 @@ describe("PreviewView", () => {
     await expect.element(page.getByText("Unable to add to chat")).toBeVisible();
     await expect.element(page.getByText(/clip\.webm.*1 MB/)).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Copy path" })).toBeEnabled();
-    await expect.element(page.getByRole("button", { name: "Reveal in Finder" })).toBeEnabled();
+    // The label names the platform's file manager ("Reveal in Finder", "Reveal in Files", ...).
+    await expect.element(page.getByRole("button", { name: /^Reveal in / })).toBeEnabled();
     expect(mocks.readArtifact).not.toHaveBeenCalled();
     expect(attachFilesToThread).not.toHaveBeenCalled();
   });

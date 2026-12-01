@@ -579,7 +579,7 @@ export function PreviewView({
     });
   };
 
-  /** Resolves with why the capture could not be staged, or null once the composer has it. */
+  /** Resolves with null once the composer has the capture, or why it could not be staged. */
   const attachArtifactToChat = async (
     bridge: NonNullable<typeof previewBridge>,
     captureThreadRef: ScopedThreadRef,
@@ -599,7 +599,10 @@ export function PreviewView({
     }
     const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
     const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
-    return composerRef?.current?.attachFilesToThread(captureThreadRef, [file]) ? null : wrongChat;
+    const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file]);
+    if (!staging) return wrongChat;
+    // The composer reports why its intake declined the file; this only keeps the toast honest.
+    return (await staging) ? null : gt("The chat isn't ready to accept input right now.");
   };
 
   const showSavedCaptureToast = (
@@ -611,17 +614,18 @@ export function PreviewView({
     const savedTitle = kind === "screenshot" ? gt("Screenshot saved") : gt("Recording saved");
     let attaching = false;
     let pathCopied = false;
+    // Changed only by an outcome; the Copy path label resets without touching it.
+    let status: { type: "success" | "error"; title: string; description?: string } = {
+      type: "success",
+      title: savedTitle,
+    };
     let toastId: ReturnType<typeof toastManager.add>;
 
-    const captureToast = (
-      type: "success" | "error" = "success",
-      title = savedTitle,
-      description?: string,
-    ) =>
+    const captureToast = () =>
       stackedThreadToast({
-        type,
-        title,
-        description,
+        type: status.type,
+        title: status.title,
+        description: status.description,
         actionProps: {
           children: gt("Attach to chat"),
           disabled: attaching,
@@ -646,24 +650,31 @@ export function PreviewView({
           secondaryActionVariant: "outline",
         },
       });
-    const updateCaptureToast = (...args: Parameters<typeof captureToast>) =>
-      toastManager.update(toastId, captureToast(...args));
+    const renderCaptureToast = () => toastManager.update(toastId, captureToast());
+    const setCaptureStatus = (
+      type: "success" | "error",
+      title = savedTitle,
+      description?: string,
+    ) => {
+      status = description === undefined ? { type, title } : { type, title, description };
+      renderCaptureToast();
+    };
     const failureDescription = (error: unknown) =>
       thrownErrorMessage(error, m) ?? gt("An error occurred.");
 
     function attachToChat() {
       if (attaching) return;
       attaching = true;
-      updateCaptureToast();
+      renderCaptureToast();
       void attachArtifactToChat(bridge, captureThreadRef, artifact).then(
         (failure) => {
           attaching = false;
-          if (failure === null) updateCaptureToast();
-          else updateCaptureToast("error", gt("Unable to add to chat"), failure);
+          if (failure === null) setCaptureStatus("success");
+          else setCaptureStatus("error", gt("Unable to add to chat"), failure);
         },
         (error) => {
           attaching = false;
-          updateCaptureToast("error", gt("Unable to add to chat"), failureDescription(error));
+          setCaptureStatus("error", gt("Unable to add to chat"), failureDescription(error));
         },
       );
     }
@@ -674,19 +685,19 @@ export function PreviewView({
           ? gt("Unable to copy screenshot path")
           : gt("Unable to copy recording path");
       if (!navigator.clipboard?.writeText) {
-        updateCaptureToast("error", copyPathErrorTitle, gt("Clipboard API unavailable."));
+        setCaptureStatus("error", copyPathErrorTitle, gt("Clipboard API unavailable."));
         return;
       }
       void navigator.clipboard.writeText(artifact.path).then(
         () => {
           pathCopied = true;
-          updateCaptureToast();
+          renderCaptureToast();
           window.setTimeout(() => {
             pathCopied = false;
-            updateCaptureToast();
+            renderCaptureToast();
           }, 2_000);
         },
-        (error) => updateCaptureToast("error", copyPathErrorTitle, failureDescription(error)),
+        (error) => setCaptureStatus("error", copyPathErrorTitle, failureDescription(error)),
       );
     }
 

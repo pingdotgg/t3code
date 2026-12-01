@@ -3907,11 +3907,13 @@ describe("PreviewManager", () => {
         Effect.gen(function* () {
           const outside = `${dir}/outside`;
           yield* fs.makeDirectory(outside);
-          yield* fs.writeFileString(`${dir}/secret.txt`, "secret");
+          // The link points at the saved file itself, so only refusing the link can reject it.
           const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
-          yield* fs.remove(linked.path);
-          yield* fs.symlink(`${dir}/secret.txt`, linked.path);
-          expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toBeDefined();
+          yield* fs.rename(linked.path, `${dir}/saved-capture`);
+          yield* fs.symlink(`${dir}/saved-capture`, linked.path);
+          expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
 
           const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
           const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
@@ -3919,6 +3921,22 @@ describe("PreviewManager", () => {
           yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
           yield* fs.symlink(outside, `${dir}/artifacts`);
           expect(yield* failureOf(manager.readArtifact(moved.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect("refuses a saved capture that was truncated after saving", () =>
+      withArtifactManager((manager, _dir, fs) =>
+        Effect.gen(function* () {
+          const recording = yield* manager.saveRecording(
+            "tab_recording",
+            "video/webm",
+            new Uint8Array(10),
+          );
+          yield* fs.truncate(recording.path, 4);
+          expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
             _tag: "PreviewArtifactUnavailableError",
           });
         }),
