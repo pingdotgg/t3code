@@ -23,12 +23,10 @@ export function MiddleTruncate({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fits the head span's DOM text and refits it through a ResizeObserver
   useLayoutEffect(() => {
     const element = headRef.current;
-    const label = element?.parentElement;
-    const suffix = element?.nextElementSibling;
     // A new head can keep the same box size, so refit here, not only on resize.
-    if (!element || !label || !suffix || head === undefined) return;
+    if (!element || head === undefined) return;
     scheduleFit(element);
-    return observeResize([element, label, suffix], () => scheduleFit(element));
+    return observeResize(element, () => scheduleFit(element));
   }, [head]);
   return (
     <span
