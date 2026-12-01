@@ -434,6 +434,8 @@ export interface ThreadFeedProps {
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   /** How far the list rests from its end, in points; 0 while it follows the end. */
   readonly onDistanceFromEndChange?: (distance: number) => void;
+  /** The list's height minus its content's: positive for a thread too short to fill the screen. */
+  readonly onContentSlackChange?: (slack: number) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -3203,8 +3205,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const gt = useGT();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
-  const { listRef, onIsAtEndChange, onDistanceFromEndChange, onHeaderMaterialVisibilityChange } =
-    props;
+  const {
+    listRef,
+    onIsAtEndChange,
+    onDistanceFromEndChange,
+    onContentSlackChange,
+    onHeaderMaterialVisibilityChange,
+  } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
@@ -3881,6 +3888,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The content's real height, as the scroll view lays it out, rows and padding included.
+  const nativeContentHeight = useRef<number | null>(null);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -3897,8 +3906,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onDistanceFromEndChange?.(
       settling || state.isFollowingEnd ? 0 : Math.max(0, state.distanceFromEnd),
     );
+    // How much taller the list is than its content; a short thread has the difference to spare.
+    const contentHeight = nativeContentHeight.current;
+    onContentSlackChange?.(
+      settling || contentHeight === null ? 0 : state.scrollLength - contentHeight,
+    );
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  const handleContentSizeChange = (_width: number, height: number) => {
+    nativeContentHeight.current = height;
+    handleMetricsChange();
+  };
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
@@ -4514,6 +4532,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
             }}
             onLayout={handleMetricsChange}
+            onContentSizeChange={handleContentSizeChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
             scrollEventThrottle={16}

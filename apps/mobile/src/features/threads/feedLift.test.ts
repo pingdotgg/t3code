@@ -25,6 +25,28 @@ describe("resolveFeedLift", () => {
     expect(resolveFeedLift(240, 5000)).toBeCloseTo(0);
   });
 
+  it("raises a short thread only by the part of the growth that reaches its messages", () => {
+    // 150 points of empty room under the last message take up a 60-point growth entirely.
+    expect(resolveFeedLift(60, 0, 150)).toBeCloseTo(0);
+    expect(resolveFeedLift(60, 0, 60)).toBeCloseTo(0);
+    expect(resolveFeedLift(60, 0, 40)).toBe(-20);
+    expect(resolveFeedLift(60, 0, 0)).toBe(-60);
+  });
+
+  it("treats a negative free space as none", () => {
+    expect(resolveFeedLift(60, 0, -30)).toBe(-60);
+  });
+
+  it("grows continuously with the editor, so a short thread does not jump when it runs out of room", () => {
+    let previous = resolveFeedLift(0, 0, 40);
+    for (let growth = 1; growth <= 120; growth += 1) {
+      const current = resolveFeedLift(growth, 0, 40);
+      expect(Math.abs(current - previous)).toBeLessThanOrEqual(1);
+      previous = current;
+    }
+    expect(previous).toBe(-80);
+  });
+
   it("changes continuously, never by more than the growth per scrolled point", () => {
     let previous = resolveFeedLift(60, 0);
     for (let distance = 1; distance <= 400; distance += 1) {

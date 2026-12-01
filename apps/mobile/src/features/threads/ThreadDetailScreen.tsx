@@ -380,6 +380,19 @@ function ColumnWidth(props: { readonly width: number | null; readonly children: 
     </WorkspaceSettledContentWidthContext>
   );
 }
+
+/** Android raises the feed with the composer's growing editor; other platforms leave it as is. */
+function FeedLift(props: {
+  readonly style: ReturnType<typeof useAnimatedStyle>;
+  readonly children: React.ReactNode;
+}) {
+  if (Platform.OS !== "android") return <>{props.children}</>;
+  return (
+    <View style={{ flex: 1, overflow: "hidden" }}>
+      <Animated.View style={[{ flex: 1 }, props.style]}>{props.children}</Animated.View>
+    </View>
+  );
+}
 const USAGE_LIMITS_PANEL_GAP = 12;
 const FEED_END_GAP = 12;
 const USAGE_LIMITS_PANEL_MIN_HEIGHT = 44;
@@ -1107,6 +1120,7 @@ function ThreadDetailBody(
   // out, so nothing is cut off at the top of a long thread.
   const composerOverlayRef = useAnimatedRef<Animated.View>();
   const feedDistanceFromEnd = useSharedValue(0);
+  const feedContentSlack = useSharedValue(0);
   const composerGrowth = useSharedValue(0);
   const composerResizing = useSharedValue(false);
   const composerResizingOnJs = useRef(false);
@@ -1119,9 +1133,6 @@ function ThreadDetailBody(
     const base = measured.height - composerGrowth.get();
     if (Math.abs(base - contentInsetEndAdjustment.get()) > 0.5) contentInsetEndAdjustment.set(base);
   };
-  const feedLiftStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: resolveFeedLift(composerGrowth.value, feedDistanceFromEnd.value) }],
-  }));
   const handleComposerResizingChange = (resizing: boolean) => {
     if (composerResizeSettle.current !== null) clearTimeout(composerResizeSettle.current);
     if (resizing) {
@@ -1138,6 +1149,13 @@ function ThreadDetailBody(
       if (state) setIsAtEnd(state.isAtEnd || state.isFollowingEnd);
     }, COMPOSER_HEIGHT_SETTLE_MS);
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the settle timer, which lives outside React, when the screen unmounts
+  useEffect(
+    () => () => {
+      if (composerResizeSettle.current !== null) clearTimeout(composerResizeSettle.current);
+    },
+    [],
+  );
   useAnimatedReaction(
     () => composerResizing.get(),
     (resizing, previous) => {
@@ -1285,6 +1303,18 @@ function ThreadDetailBody(
     },
     [questionInFlow, userInputCoverageApplies],
   );
+  // A short thread leaves room above the composer; the editor's growth only lifts the feed beyond it.
+  const feedLiftStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateY: resolveFeedLift(
+          composerGrowth.value,
+          feedDistanceFromEnd.value,
+          feedContentSlack.value - combinedContentInsetEndAdjustment.value,
+        ),
+      },
+    ],
+  }));
   const composerPopoverLift = useDerivedValue(() =>
     withTiming(
       !composerSlotHidden && composerPopoverHeight.value > 0 ? composerPopoverHeight.value + 8 : 0,
@@ -1629,70 +1659,67 @@ function ThreadDetailBody(
             )}
           >
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
-              <View style={{ flex: 1, overflow: "hidden" }}>
-                <Animated.View style={[{ flex: 1 }, feedLiftStyle]}>
-                  <ColumnWidth width={columnWidth}>
-                    <ThreadFeed
-                      toolCallVisibility={toolCallVisibility}
-                      environmentId={props.environmentId}
-                      threadId={props.selectedThread.id}
-                      detailRef={props.selectedThreadDetailRef}
-                      workspaceRoot={props.threadCwd}
-                      feed={props.selectedThreadFeed}
-                      pendingHandoff={props.pendingHandoff}
-                      statusLines={statusLines}
-                      worktreeSetup={props.worktreeSetup}
-                      preparingWorktree={
-                        props.creationState?.kind === "preparing" &&
-                        props.creationState.preparingWorktree &&
-                        !props.worktreeSetup
-                      }
-                      queuedMessages={props.queuedMessages}
-                      dispatchingMessageId={props.dispatchingMessageId}
-                      // A native subagent has no composer to edit a pending message in;
-                      // Cancel on the edit banner would discard it.
-                      onEditPendingMessage={
-                        isProviderSubagent || pendingMessageEditBlocked
-                          ? null
-                          : handleEditPendingMessage
-                      }
-                      contentPresentation={props.contentPresentation}
-                      threadTitle={props.selectedThread.title}
-                      latestRun={props.activityRun}
-                      activeWorkStartedAt={props.activeWorkStartedAt}
-                      runlessWorkActive={props.runlessWorkActive ?? false}
-                      listRef={listRef}
-                      freeze={freeze}
-                      anchorMessageId={anchorMessageId}
-                      jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                      onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
-                      contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
-                      keyboardOffset={composerKeyboardOffset}
-                      sendingWithKeyboard={sendingWithKeyboard}
-                      fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
-                      contentBottomInset={
-                        questionInFlow
-                          ? 0
-                          : estimatedOverlayHeight +
-                            (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
-                      }
-                      contentMaxWidth={contentMaxWidth}
-                      historyControls={props.historyControls}
-                      contentSideInsets={deriveContentSideInsets(nativeMetrics)}
-                      layoutVariant={layoutVariant}
-                      usesAutomaticContentInsets={props.usesAutomaticContentInsets}
-                      onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                      onIsAtEndChange={handleIsAtEndChange}
-                      onDistanceFromEndChange={(distance) => feedDistanceFromEnd.set(distance)}
-                      skills={selectedProviderSkills}
-                      onCiteAssistantText={
-                        canCiteAssistantText ? handleCiteAssistantText : undefined
-                      }
-                      onUseArtifactTemplate={handleUseArtifactTemplate}
-                    />
-                  </ColumnWidth>
-                </Animated.View>
-              </View>
+              <FeedLift style={feedLiftStyle}>
+                <ColumnWidth width={columnWidth}>
+                  <ThreadFeed
+                    toolCallVisibility={toolCallVisibility}
+                    environmentId={props.environmentId}
+                    threadId={props.selectedThread.id}
+                    detailRef={props.selectedThreadDetailRef}
+                    workspaceRoot={props.threadCwd}
+                    feed={props.selectedThreadFeed}
+                    pendingHandoff={props.pendingHandoff}
+                    statusLines={statusLines}
+                    worktreeSetup={props.worktreeSetup}
+                    preparingWorktree={
+                      props.creationState?.kind === "preparing" &&
+                      props.creationState.preparingWorktree &&
+                      !props.worktreeSetup
+                    }
+                    queuedMessages={props.queuedMessages}
+                    dispatchingMessageId={props.dispatchingMessageId}
+                    // A native subagent has no composer to edit a pending message in;
+                    // Cancel on the edit banner would discard it.
+                    onEditPendingMessage={
+                      isProviderSubagent || pendingMessageEditBlocked
+                        ? null
+                        : handleEditPendingMessage
+                    }
+                    contentPresentation={props.contentPresentation}
+                    threadTitle={props.selectedThread.title}
+                    latestRun={props.activityRun}
+                    activeWorkStartedAt={props.activeWorkStartedAt}
+                    runlessWorkActive={props.runlessWorkActive ?? false}
+                    listRef={listRef}
+                    freeze={freeze}
+                    anchorMessageId={anchorMessageId}
+                    jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
+                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                    keyboardOffset={composerKeyboardOffset}
+                    sendingWithKeyboard={sendingWithKeyboard}
+                    fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                    contentBottomInset={
+                      questionInFlow
+                        ? 0
+                        : estimatedOverlayHeight +
+                          (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
+                    }
+                    contentMaxWidth={contentMaxWidth}
+                    historyControls={props.historyControls}
+                    contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                    layoutVariant={layoutVariant}
+                    usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                    onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
+                    onIsAtEndChange={handleIsAtEndChange}
+                    onDistanceFromEndChange={(distance) => feedDistanceFromEnd.set(distance)}
+                    onContentSlackChange={(slack) => feedContentSlack.set(slack)}
+                    skills={selectedProviderSkills}
+                    onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
+                    onUseArtifactTemplate={handleUseArtifactTemplate}
+                  />
+                </ColumnWidth>
+              </FeedLift>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
         </View>
@@ -1770,8 +1797,8 @@ function ThreadDetailBody(
                 list's bottom inset, so any padding above the pill/composer
                 pushes the resting content floor up by the same amount. */}
               <Animated.View
-                ref={composerOverlayRef}
-                collapsable={false}
+                ref={Platform.OS === "android" ? composerOverlayRef : undefined}
+                collapsable={Platform.OS === "android" ? false : undefined}
                 onLayout={handleComposerOverlayLayout}
                 className="w-full"
               >
