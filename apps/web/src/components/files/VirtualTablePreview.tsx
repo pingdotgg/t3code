@@ -666,7 +666,12 @@ function ScaledRows(
                 ? node.clientHeight
                 : event.key === "PageUp"
                   ? -node.clientHeight
-                  : null;
+                  : event.key === " " &&
+                      event.target === node &&
+                      !event.defaultPrevented &&
+                      !(event.altKey || event.ctrlKey || event.metaKey)
+                    ? (event.shiftKey ? -1 : 1) * node.clientHeight
+                    : null;
         if (delta !== null) {
           pendingEnd.current = null;
           if (pendingReveal.current?.expectedTop !== undefined) pendingReveal.current = null;

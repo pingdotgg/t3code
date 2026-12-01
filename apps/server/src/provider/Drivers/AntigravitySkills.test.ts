@@ -578,4 +578,34 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         ]);
       }),
   );
+
+  it.effect("reads skills.json from the instance's GEMINI_HOME when ~/.gemini does not exist", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const customSkills = path.join(input.userHome, "my-skills");
+      const skillPath = yield* writeSkill(
+        path.join(customSkills, "review"),
+        "---\nname: review\ndescription: Review changes.\n---\n",
+      );
+      // agy runs with GEMINI_HOME=<profileDirectory> and loads this file.
+      const profileConfigDir = path.join(input.profileDirectory, "config");
+      yield* fileSystem.makeDirectory(profileConfigDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(profileConfigDir, "skills.json"),
+        JSON.stringify({ entries: [{ path: customSkills }] }),
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        {
+          name: "review",
+          description: "Review changes.",
+          path: skillPath,
+          scope: "user",
+          enabled: true,
+        },
+      ]);
+    }),
+  );
 });

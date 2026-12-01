@@ -8,6 +8,7 @@ import {
   decodePullRequestPageJson,
   decodeRepositoryPermissionJson,
   decodeStatusesJson,
+  decodeViewerAccountJson,
   decodeViewerJson,
 } from "./bitbucketPullRequestJson.ts";
 
@@ -149,6 +150,14 @@ describe("decodeViewerJson", () => {
     const decoded = decodeViewerJson(JSON.stringify({ display_name: "Release Bot" }));
 
     expect(expectSuccess(decoded)).toBe("Release Bot");
+  });
+
+  it("identifies the account by account_id or UUID, never the shared nickname", () => {
+    const account = (body: object) => expectSuccess(decodeViewerAccountJson(JSON.stringify(body)));
+
+    expect(account({ nickname: "bilal", account_id: "557058:a", uuid: "{a}" })).toBe("557058:a");
+    expect(account({ nickname: "bilal", uuid: "{b}" })).toBe("{b}");
+    expect(account({ nickname: "bilal" })).toBeNull();
   });
 });
 
