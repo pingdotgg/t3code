@@ -287,6 +287,11 @@ import {
   estimateThreadFeedMessageSize,
   resolveThreadFeedFixedItemSize,
 } from "./thread-feed-item-size";
+import {
+  estimateThreadFeedRowHeight,
+  rememberThreadFeedRowHeight,
+  type ThreadFeedRowLayout,
+} from "./thread-feed-row-heights";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
@@ -4037,6 +4042,29 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     return new Set(terminalIdsByTurn.values());
   })();
+  const feedItemType = (entry: ThreadFeedRow): string => {
+    // Same container as the live fold that replaces it.
+    if (entry.type === "pending-fold") return "run-fold";
+    if (entry.type !== "message") return entry.type;
+    if (isCompactionCommandFeedEntry(entry)) return "message:compaction";
+    if (entry.message.role === "assistant" && !terminalAssistantMessageIds.has(entry.message.id)) {
+      return "message:assistant-progress";
+    }
+    const { attribution } = resolveUserMessagePresentation(entry.message);
+    return attribution === "automation" || attribution === "agent"
+      ? `message:${attribution}`
+      : `message:${entry.message.role}`;
+  };
+  const rowLayout: ThreadFeedRowLayout = {
+    textKey: [
+      workRowSizing.textSizeKey,
+      appearance.codeFontSize,
+      appearance.codeWordBreak,
+      props.toolCallVisibility,
+    ].join(":"),
+    width: contentWidth,
+    windowWidth,
+  };
   // An interrupted run unfolds; a run that is no longer latest folds back.
   const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
   if (previousLatestRun !== props.latestRun) {
@@ -4147,9 +4175,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
 
-  const handleItemSizeChanged = () => {
+  const handleItemSizeChanged = (info: { itemData: GroupedThreadFeedRow; size: number }) => {
     if (disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
+    }
+    // A reopened feed starts with everything folded, so only folded heights are worth remembering.
+    const unfolded =
+      Object.values(expandedWorkRows).some(Boolean) ||
+      Object.values(expandedWorkGroups).some(Boolean);
+    if (!unfolded) {
+      rememberThreadFeedRowHeight(
+        feedThreadKey,
+        rowLayout,
+        { id: info.itemData.id, type: feedItemType(info.itemData) },
+        info.size,
+      );
     }
   };
 
@@ -4292,16 +4332,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // LegendList keeps the first estimate per row, so a split pane that has not measured yet
   // estimates at window width rather than not at all.
   const estimateWidth = contentWidth > 0 ? contentWidth : windowWidth - horizontalPadding * 2;
-  const getEstimatedItemSize = (entry: ThreadFeedRow) => {
-    if (entry.type !== "message") return undefined;
-    return estimateThreadFeedMessageSize(entry.message, {
-      ...messageTextSize,
-      textWidth:
-        entry.message.role === "user"
-          ? estimateWidth * 0.85 - USER_BUBBLE_HORIZONTAL_PADDING * 2
-          : estimateWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2 - 8,
-    });
-  };
+  const getEstimatedItemSize = (entry: ThreadFeedRow, _index: number, type: string | undefined) =>
+    estimateThreadFeedRowHeight(feedThreadKey, rowLayout, { id: entry.id, type: type ?? "" }, () =>
+      entry.type === "message"
+        ? estimateThreadFeedMessageSize(entry.message, {
+            ...messageTextSize,
+            textWidth:
+              entry.message.role === "user"
+                ? estimateWidth * 0.85 - USER_BUBBLE_HORIZONTAL_PADDING * 2
+                : estimateWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2 - 8,
+          })
+        : undefined,
+    );
   // Row geometry inputs mostly arrive as props with no handler here. LegendList
   // reads getFixedItemSize only when it renders, so its size cache is cleared
   // after the commit that hands it rows at the new geometry; clearing earlier
@@ -4480,22 +4522,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
             keyExtractor={(entry) => entry.id}
-            getItemType={(entry) => {
-              // Same container as the live fold that replaces it.
-              if (entry.type === "pending-fold") return "run-fold";
-              if (entry.type !== "message") return entry.type;
-              if (isCompactionCommandFeedEntry(entry)) return "message:compaction";
-              if (
-                entry.message.role === "assistant" &&
-                !terminalAssistantMessageIds.has(entry.message.id)
-              ) {
-                return "message:assistant-progress";
-              }
-              const { attribution } = resolveUserMessagePresentation(entry.message);
-              return attribution === "automation" || attribution === "agent"
-                ? `message:${attribution}`
-                : `message:${entry.message.role}`;
-            }}
+            getItemType={feedItemType}
             getFixedItemSize={getFixedItemSize}
             getEstimatedItemSize={getEstimatedItemSize}
             drawDistance={500}
