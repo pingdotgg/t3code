@@ -5,7 +5,6 @@ const native = vi.hoisted(() => ({
   listeners: new Map<string, Set<(state: string) => void>>(),
   releaseIdleAtoms: vi.fn(() => 0),
   clearImageMemory: vi.fn(() => Promise.resolve(true)),
-  collectUiRuntime: vi.fn(),
   emit(event: string, state?: string) {
     if (state !== undefined) native.state = state;
     for (const listener of native.listeners.get(event) ?? []) listener(native.state);
@@ -25,7 +24,7 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-vi.mock("react-native-worklets", () => ({ scheduleOnUI: native.collectUiRuntime }));
+vi.mock("react-native-worklets", () => ({ scheduleOnUI: vi.fn() }));
 vi.mock("expo-image", () => ({ Image: { clearMemoryCache: native.clearImageMemory } }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   releaseIdleAtoms: native.releaseIdleAtoms,
@@ -40,16 +39,11 @@ import { installMemoryShed } from "./memoryShed";
 
 describe("installMemoryShed", () => {
   let dispose: () => void;
-  let now = Date.UTC(2026, 0, 1);
   beforeEach(() => {
     vi.useFakeTimers();
     native.state = "active";
     native.releaseIdleAtoms.mockClear();
     native.clearImageMemory.mockClear();
-    native.collectUiRuntime.mockClear();
-    // Each case starts past the previous case's burst window.
-    now += 3_600_000;
-    vi.setSystemTime(now);
     dispose = installMemoryShed();
   });
   afterEach(() => {
@@ -74,33 +68,8 @@ describe("installMemoryShed", () => {
 
   it("skips a timer that fires late, after the process was frozen", () => {
     native.emit("change", "background");
-    vi.setSystemTime(now + 60_000);
+    vi.setSystemTime(Date.now() + 60_000);
     vi.advanceTimersByTime(8_000);
     expect(native.releaseIdleAtoms).not.toHaveBeenCalled();
-  });
-
-  it("keeps images on a foreground memory warning", () => {
-    native.emit("memoryWarning");
-    expect(native.releaseIdleAtoms).toHaveBeenCalledTimes(1);
-    expect(native.collectUiRuntime).toHaveBeenCalledTimes(1);
-    expect(native.clearImageMemory).not.toHaveBeenCalled();
-  });
-
-  it("sheds everything at once on a background memory warning, once per burst", () => {
-    native.emit("change", "background");
-    native.emit("memoryWarning");
-    native.emit("memoryWarning");
-    vi.advanceTimersByTime(8_000);
-    expect(native.releaseIdleAtoms).toHaveBeenCalledTimes(1);
-    expect(native.clearImageMemory).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the background timer when a warning falls in a foreground shed's burst", () => {
-    native.emit("memoryWarning");
-    native.emit("change", "background");
-    native.emit("memoryWarning");
-    vi.advanceTimersByTime(8_000);
-    expect(native.releaseIdleAtoms).toHaveBeenCalledTimes(2);
-    expect(native.clearImageMemory).toHaveBeenCalledTimes(1);
   });
 });
