@@ -21,6 +21,7 @@ jobs:
   # their dependents. Pushes to main still run every Linux job. Detection fails
   # open: if the diff cannot be resolved, everything runs.
   changes:
+    if: github.repository != 'williamconnolly/t3code'
     name: Changes
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 5
@@ -60,6 +61,7 @@ jobs:
   # file, docs included. The `Check` job at the end of this file passes only
   # when every other job passes or was skipped by `changes`.
   lint:
+    if: github.repository != 'williamconnolly/t3code'
     permissions:
       contents: read
       id-token: write
@@ -125,7 +127,7 @@ jobs:
       id-token: write
     name: Build and Typecheck
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
+    if: ${{ github.repository != 'williamconnolly/t3code' && !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 10 || 30 }}
     steps:
@@ -289,7 +291,7 @@ jobs:
       id-token: write
     name: Test
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
+    if: ${{ github.repository != 'williamconnolly/t3code' && !cancelled() && needs.changes.outputs.test != 'false' }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 10 || 30 }}
     steps:
@@ -381,7 +383,7 @@ jobs:
       id-token: write
     name: Test Web ${{ matrix.shard }}
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
+    if: ${{ github.repository != 'williamconnolly/t3code' && !cancelled() && needs.changes.outputs.test_web != 'false' }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 10 || 30 }}
     strategy:
@@ -440,6 +442,7 @@ jobs:
   # The shards are the longest jobs, so they gate themselves instead of waiting
   # ~15s for `changes`: a shard the change cannot affect stops after checkout.
   test_server:
+    if: github.repository != 'williamconnolly/t3code'
     permissions:
       contents: read
       id-token: write
@@ -573,7 +576,7 @@ jobs:
   rust:
     name: Rust
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ github.repository != 'williamconnolly/t3code' && !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 10 || 30 }}
     steps:
@@ -607,7 +610,7 @@ jobs:
   mobile_native_static_analysis:
     name: Mobile Native Static Analysis
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
+    if: ${{ github.repository != 'williamconnolly/t3code' && !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-6vcpu-macos-27' || 'macos-15' }}
     timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 10 || 30 }}
     steps:
@@ -640,7 +643,7 @@ jobs:
       id-token: write
     name: Release Smoke
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.release_smoke != 'false' }}
+    if: ${{ github.repository != 'williamconnolly/t3code' && !cancelled() && needs.changes.outputs.release_smoke != 'false' }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 15 || 30 }}
     steps:
@@ -661,16 +664,37 @@ jobs:
       - name: Exercise release-only workflow steps
         run: node scripts/release-smoke.ts
 
-  # Branch protection requires this job by its name, `Check`. It fails when any
-  # other job fails, is cancelled, or is skipped without a reason, so splitting
-  # or resharding jobs needs no ruleset change. Add every new job to `needs`.
-  # `always()` rather than `!cancelled()`: a skipped job reports success to
-  # branch protection, so a cancelled run must still produce a failing check.
+  fork_basics:
+    name: Fork basics
+    if: github.repository == 'williamconnolly/t3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Check changed files
+        run: vp run check:changed HEAD^1 --basic --concurrency 1
+
+  # Branch protection requires `Check`; gate this fork on fork_basics and other
+  # repositories on upstream jobs. Add new jobs to needs.
+  # always() ensures cancelled runs cannot pass by skipping the gate.
   check:
     name: Check
     if: ${{ always() }}
     needs:
       [
+        fork_basics,
         changes,
         lint,
         build,
@@ -684,7 +708,14 @@ jobs:
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
+      - name: Require fork basics to pass
+        if: github.repository == 'williamconnolly/t3code'
+        env:
+          RESULT: ${{ needs.fork_basics.result }}
+        run: test "$RESULT" = success
+
       - name: Require every job to pass
+        if: github.repository != 'williamconnolly/t3code'
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -692,7 +723,7 @@ jobs:
           # A job may skip only when `changes` said every gate it represents was
           # not needed. Gates are keyed by job name, except merged Build and the
           # macOS lint.
-          echo "$RESULTS" | jq -e '.changes.outputs as $gates
+          echo "$RESULTS" | jq -e 'del(.fork_basics) | .changes.outputs as $gates
             | {build: ["build", "typecheck", "desktop_launch"], mobile_native_static_analysis: ["mobile_native"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"

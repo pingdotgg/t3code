@@ -100,6 +100,24 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly rule: KeybindingRule;
 }> = [
   {
+    id: "navigation.back:ctrl+q",
+    alongside: { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
+    rule: {
+      key: "ctrl+q",
+      command: "navigation.back",
+      when: "!terminalFocus && (isMac || isWeb)",
+    },
+  },
+  {
+    id: "navigation.forward:ctrl+shift+q",
+    alongside: { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
+    rule: {
+      key: "ctrl+shift+q",
+      command: "navigation.forward",
+      when: "!terminalFocus && (isMac || isWeb)",
+    },
+  },
+  {
     id: "composer.sendBackground:mod+enter",
     alongside: {
       key: "mod+alt+enter",

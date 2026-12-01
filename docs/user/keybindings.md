@@ -87,7 +87,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.stop`: Interrupts the running turn (unbound by default).
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
-- `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
+- `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages, including threads across projects and environments. On macOS and web, `Ctrl+Q` goes back and `Ctrl+Shift+Q` goes forward outside terminals. Going back preserves the forward path; opening a new destination replaces it. Windows/Linux desktop keeps `Ctrl+Q` for quitting. Remap either command in **Settings → Keybindings**.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
 
 ## Reserved and platform shortcuts

@@ -302,21 +302,31 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       const keybindings = yield* Keybindings.Keybindings;
       const when = "composerFocus && draftThreadRoute";
-      const existing = { key: "mod+alt+enter", command: "composer.sendBackground", when } as const;
-      const backgroundRules = Effect.map(readKeybindingsConfig(keybindingsConfigPath), (rules) =>
-        rules.filter((entry) => entry.command === "composer.sendBackground"),
+      const existing = [
+        { key: "mod+alt+enter", command: "composer.sendBackground", when },
+        { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
+        { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
+      ] as const;
+      const migratedRules = Effect.map(readKeybindingsConfig(keybindingsConfigPath), (rules) =>
+        rules.filter((entry) => existing.some((rule) => rule.command === entry.command)),
       );
-      yield* writeKeybindingsConfig(keybindingsConfigPath, [existing]);
+      yield* writeKeybindingsConfig(keybindingsConfigPath, existing);
 
       yield* keybindings.syncDefaultKeybindingsOnStartup;
-      assert.deepStrictEqual(yield* backgroundRules, [
+      assert.deepStrictEqual(yield* migratedRules, [
+        { key: "ctrl+q", command: "navigation.back", when: "!terminalFocus && (isMac || isWeb)" },
+        {
+          key: "ctrl+shift+q",
+          command: "navigation.forward",
+          when: "!terminalFocus && (isMac || isWeb)",
+        },
         { key: "mod+enter", command: "composer.sendBackground", when },
-        existing,
+        ...existing,
       ]);
 
-      yield* writeKeybindingsConfig(keybindingsConfigPath, [existing]);
+      yield* writeKeybindingsConfig(keybindingsConfigPath, existing);
       yield* keybindings.syncDefaultKeybindingsOnStartup;
-      assert.deepStrictEqual(yield* backgroundRules, [existing]);
+      assert.deepStrictEqual(yield* migratedRules, [...existing]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
@@ -324,18 +334,22 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       const keybindings = yield* Keybindings.Keybindings;
-      const custom = {
-        key: "alt+b",
-        command: "composer.sendBackground",
-        when: "composerFocus && draftThreadRoute",
-      } as const;
-      yield* writeKeybindingsConfig(keybindingsConfigPath, [custom]);
+      const custom = [
+        {
+          key: "alt+b",
+          command: "composer.sendBackground",
+          when: "composerFocus && draftThreadRoute",
+        },
+        { key: "alt+arrowleft", command: "navigation.back" },
+        { key: "alt+arrowright", command: "navigation.forward" },
+      ] as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, custom);
 
       yield* keybindings.syncDefaultKeybindingsOnStartup;
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
       assert.deepStrictEqual(
-        persisted.filter((entry) => entry.command === "composer.sendBackground"),
-        [custom],
+        persisted.filter((entry) => custom.some((rule) => rule.command === entry.command)),
+        [...custom],
       );
     }).pipe(Effect.provide(layerKeybindings())),
   );

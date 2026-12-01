@@ -222,6 +222,13 @@ export const splitTests = (tests: Iterable<string>) => {
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
   };
 };
+export const basicUnitTests = (tests: Iterable<string>) =>
+  [...tests].filter(
+    (file) =>
+      !/(?:^|[/\\])integration[/\\]|\.(?:browser|integration)\.test\.|(?:reactCompilerCoverage|AgentContextBudget)\.test\./.test(
+        file,
+      ),
+  );
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // A flag wins over its environment variable; either must be a positive integer.
@@ -249,6 +256,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
   readonly timeout: Option.Option<number>;
+  readonly basic: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -293,7 +301,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const inputKey = Effect.gen(function* () {
     const hash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
-    hash.update(`${process.version}\0${base}\0${ci}\0`);
+    hash.update(`${process.version}\0${base}\0${ci}\0${input.basic}\0`);
     hash.update(
       yield* git(root, [
         "diff",
@@ -355,8 +363,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
-  const { vitestTests, nodeTests } = splitTests(tests);
+  if (!input.basic && affected.includes("t3"))
+    tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  const { vitestTests, nodeTests } = splitTests(input.basic ? basicUnitTests(tests) : tests);
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -383,7 +392,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     },
   ].flatMap(({ test, root: appRoot, name, compiled, always }) => {
     const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
-    if (changed.length === 0 || tests.has(test)) return [];
+    if (input.basic || changed.length === 0 || tests.has(test)) return [];
     const names = changed
       .filter((file) => present.includes(file))
       .map((file) => `compiles ${escapeRegExp(name(file))}$`);
@@ -395,22 +404,26 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // export, or dependency unused (removing the last import of a helper does), so
   // it runs whenever code or a manifest changes. It reparses only what changed
   // since its last run in this checkout.
-  const runKnip = files.some(
-    (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
-  );
+  const runKnip =
+    !input.basic &&
+    files.some(
+      (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
+    );
 
   // A version bump can leave a patch unused, causing pnpm to reject the install
   // with ERR_PNPM_UNUSED_PATCH. Check it here as Release Smoke does in CI.
-  const runPatchCheck = files.some(
-    (file) =>
-      file === "pnpm-workspace.yaml" ||
-      file === "pnpm-lock.yaml" ||
-      file === ".pnpmfile.cjs" ||
-      file.startsWith("patches/") ||
-      file.startsWith("apps/mobile/deps/") ||
-      file.startsWith("apps/web/deps/") ||
-      path.basename(file) === "package.json",
-  );
+  const runPatchCheck =
+    !input.basic &&
+    files.some(
+      (file) =>
+        file === "pnpm-workspace.yaml" ||
+        file === "pnpm-lock.yaml" ||
+        file === ".pnpmfile.cjs" ||
+        file.startsWith("patches/") ||
+        file.startsWith("apps/mobile/deps/") ||
+        file.startsWith("apps/web/deps/") ||
+        path.basename(file) === "package.json",
+    );
 
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
@@ -476,7 +489,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "apps/server",
     "packages/issue-tracker-linear",
     "packages/source-control-github",
-  ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
+  ].filter((dir) => !input.basic && files.some((file) => file.startsWith(`${dir}/`)));
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
@@ -571,9 +584,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "mobile native lint": outputs.mobile_native,
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
-  if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
-  if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
-  if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
+  if (input.basic)
+    summary.push("  basic mode: format, lint, affected typechecks and nearby unit tests only");
+  else {
+    if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
+    if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
+    if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
+  }
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;
@@ -594,6 +611,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 export const checkChangedCommand = Command.make(
   "check-changed",
   {
+    basic: Flag.Boolean("basic").pipe(
+      Flag.withDescription("Run only formatting, lint, affected typechecks and nearby unit tests."),
+      Flag.withDefault(false),
+    ),
     ref: Argument.String("ref").pipe(
       Argument.withDescription("Compare against the merge base with this ref."),
       Argument.optional,

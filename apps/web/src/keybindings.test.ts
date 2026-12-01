@@ -705,6 +705,33 @@ describe("resolveShortcutCommand", () => {
       "navigation.forward",
     );
     for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      for (const isDesktop of [true, false]) {
+        for (const shiftKey of [false, true]) {
+          const shortcut = event({
+            key: shiftKey ? "Q" : "q",
+            code: "KeyQ",
+            ctrlKey: true,
+            shiftKey,
+          });
+          const context = { isDesktop, isWeb: !isDesktop, terminalFocus: false };
+          assert.strictEqual(
+            resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, { platform, context }),
+            platform === "MacIntel" || !isDesktop
+              ? shiftKey
+                ? "navigation.forward"
+                : "navigation.back"
+              : null,
+          );
+          assert.isNull(
+            resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
+              platform,
+              context: { ...context, terminalFocus: true },
+            }),
+          );
+        }
+      }
+    }
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
       const mac = platform === "MacIntel";
       for (const [key, shiftedKey, code, direction] of [
         ["[", "{", "BracketLeft", "previous"],

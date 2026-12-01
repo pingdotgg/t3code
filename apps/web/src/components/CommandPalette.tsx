@@ -61,8 +61,10 @@ import {
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { navigateHistory } from "../navigationHistory";
 import {
   ArrowLeftIcon,
+  ArrowRightIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -1871,6 +1873,22 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  for (const direction of ["back", "forward"] as const) {
+    const title = direction === "back" ? gt("Go back") : gt("Go forward");
+    const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
+    actionItems.push({
+      kind: "action",
+      value: `action:navigation:${direction}`,
+      title,
+      searchTerms: [title, "history", "navigation", direction],
+      icon: <Icon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: direction === "back" ? "navigation.back" : "navigation.forward",
+      run: async () => {
+        navigateHistory(direction);
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title =

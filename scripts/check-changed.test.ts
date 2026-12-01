@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   comparisonBase,
+  basicUnitTests,
   defaultConcurrency,
   docReaderTests,
   gitLines,
@@ -30,6 +31,25 @@ import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 const GiB = 1024 ** 3;
 
 describe("check:changed", () => {
+  it("keeps nearby unit tests while excluding browser, integration and maintenance coverage in basic mode", () => {
+    assert.deepStrictEqual(
+      basicUnitTests([
+        "apps/web/src/keybindings.test.ts",
+        "apps/server/src/keybindings.test.ts",
+        ".github/scripts/ci-changes.test.cjs",
+        "apps/web/src/Sidebar.browser.test.tsx",
+        "apps/server/src/integration/transferBudgetV2.integration.test.ts",
+        "apps/server/src/integration/rpc.test.ts",
+        "apps/web/src/reactCompilerCoverage.test.ts",
+        "apps/server/src/provider/AgentContextBudget.test.ts",
+      ]),
+      [
+        "apps/web/src/keybindings.test.ts",
+        "apps/server/src/keybindings.test.ts",
+        ".github/scripts/ci-changes.test.cjs",
+      ],
+    );
+  });
   it("bounds the default concurrency by the scarcer of cores and available memory", () => {
     assert.strictEqual(defaultConcurrency(32, 128 * GiB), 16);
     assert.strictEqual(defaultConcurrency(32, 20 * GiB), 3);
