@@ -3959,6 +3959,42 @@ describe("PreviewManager", () => {
       ),
     );
 
+    effectIt.effect.each(["screenshot", "recording"] as const)(
+      "fails a %s save whose file does not close, without registering it",
+      (kind) =>
+        withArtifactManager(
+          (manager, dir, fs) =>
+            Effect.gen(function* () {
+              const save =
+                kind === "recording"
+                  ? manager.saveRecording("tab_recording", "video/webm", new Uint8Array([1]))
+                  : Effect.flatMap(setupStill(manager), (still) => still.capture);
+              expect(yield* failureOf(save)).toMatchObject({
+                _tag: "PreviewOperationError",
+                operation:
+                  kind === "recording" ? "saveRecording.writeFile" : "captureScreenshot.writeFile",
+              });
+              const [name] = yield* fs.readDirectory(`${dir}/artifacts`);
+              const artifactId = name!.slice(0, name!.lastIndexOf("."));
+              expect(yield* failureOf(manager.readArtifact(artifactId, 1024))).toMatchObject({
+                _tag: "PreviewArtifactUnavailableError",
+              });
+            }),
+          // Runs before the real close and fails the scope the way a failed close does.
+          (fs) => ({
+            ...fs,
+            open: (path, options) =>
+              fs
+                .open(path, options)
+                .pipe(
+                  Effect.tap(() =>
+                    Effect.addFinalizer(() => Effect.die(new Error("close failed"))),
+                  ),
+                ),
+          }),
+        ),
+    );
+
     effectIt.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       "refuses a FIFO put in place of a saved capture without blocking",
       () =>

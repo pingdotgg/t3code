@@ -583,16 +583,32 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     string,
     { readonly path: string; readonly dev: bigint; readonly ino: bigint }
   >();
-  // Creates the capture exclusively and records the identity of that open handle, so a file
-  // swapped in after the write is never registered.
-  const writeSavedArtifact = (id: string, artifactPath: string, data: Uint8Array) =>
+  // Creates the capture exclusively and takes its identity from the writing handle, so a file
+  // swapped in after the write is never registered. It registers only once that handle closed.
+  const writeSavedArtifact = (
+    id: string,
+    data: Uint8Array,
+    errorContext: PreviewOperationContext & { readonly artifactPath: string },
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const file = yield* fileSystem.open(artifactPath, { flag: "wx" });
+        const file = yield* fileSystem.open(errorContext.artifactPath, { flag: "wx" });
         yield* file.writeAll(data);
-        const info = yield* file.stat;
+        return yield* file.stat;
+      }),
+    ).pipe(
+      Effect.mapError((cause) => new PreviewOperationError({ ...errorContext, cause })),
+      // The platform reports a failed close as a defect; the capture may be incomplete.
+      Effect.catchDefect((cause) =>
+        Effect.fail(new PreviewOperationError({ ...errorContext, cause })),
+      ),
+      Effect.map((info) => {
         if (info.type === "File" && Option.isSome(info.ino)) {
-          savedArtifacts.set(id, { path: artifactPath, dev: info.dev, ino: info.ino.value });
+          savedArtifacts.set(id, {
+            path: errorContext.artifactPath,
+            dev: info.dev,
+            ino: info.ino.value,
+          });
         }
       }),
     );
@@ -2762,18 +2778,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* writeSavedArtifact(id, artifactPath, data).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PreviewOperationError({
-            operation: "captureScreenshot.writeFile",
-            tabId,
-            webContentsId: wc.id,
-            artifactPath,
-            cause,
-          }),
-      ),
-    );
+    yield* writeSavedArtifact(id, data, {
+      operation: "captureScreenshot.writeFile",
+      tabId,
+      webContentsId: wc.id,
+      artifactPath,
+    });
     return {
       id,
       tabId,
@@ -3578,17 +3588,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* writeSavedArtifact(id, artifactPath, data).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PreviewOperationError({
-            operation: "saveRecording.writeFile",
-            tabId,
-            artifactPath,
-            cause,
-          }),
-      ),
-    );
+    yield* writeSavedArtifact(id, data, {
+      operation: "saveRecording.writeFile",
+      tabId,
+      artifactPath,
+    });
     return {
       id,
       tabId,
