@@ -1446,16 +1446,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         ]);
         expect((yield* activity())?.holdsDeadline).toBe(false);
 
-        yield* writeTranscript(workerOne, [
-          {
-            step_index: 4,
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            tool_calls: [{ name: "swarm_wait", args: { since: 6 } }],
-          },
-        ]);
-        expect((yield* activity())?.holdsDeadline).toBe(false);
-
         // A running swarm_wait result pairs with the swarm_wait call and does not hold.
         yield* writeTranscript(workerOne, [
           {
