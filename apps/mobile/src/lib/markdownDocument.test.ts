@@ -81,6 +81,9 @@ describe("bare URLs next to CJK text", () => {
     "$参考：https://example.com$",
     "$$\n参考：https://example.com\n$$",
     "| 价格 |\n| - |\n| $参考：https://example.com$ |",
+    "\\(\\text{参考：https://example.com } + x\\)",
+    "\\[\\text{参考：https://example.com } + x\\]",
+    "\\[\n\\text{参考：https://example.com } + x\n\\]",
   ])("are left alone when md4c already decides them: %s", (markdown) => {
     expect(render(markdown)).toBe(markdown);
   });
