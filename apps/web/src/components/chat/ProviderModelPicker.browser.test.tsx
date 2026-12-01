@@ -163,6 +163,58 @@ it("shows a JCode route's provider and API method in full", async () => {
   }
 });
 
+it("lists a JCode model's serving variants as provider choices under its plain name", async () => {
+  const instanceId = ProviderInstanceId.make("jcode");
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "JCode",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const name = "zai-org/GLM-5.2-TEE (chutes, openai-compatible:chutes)";
+  const options = new Map([
+    [
+      instanceId,
+      [
+        { slug: "jcode-route:tee", name },
+        { slug: "jcode-route:zai", name: "glm-5.2 (zai, openai-compatible:zai)" },
+        { slug: "jcode-route:fast", name: "glm-5.2-fast (zai, openai-compatible:zai)" },
+      ],
+    ],
+  ]);
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model="jcode-route:zai"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={options}
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await screen
+    .getByRole("button", { name: "glm-5.2 (zai, openai-compatible:zai)", exact: true })
+    .click();
+  await expect.element(page.getByRole("option", { name: /GLM-5\.2-TEE/ })).not.toBeInTheDocument();
+  await page.getByRole("option", { name: /glm-5\.2.*Choose provider/ }).click();
+  await expect.element(page.getByRole("option")).toHaveLength(3);
+  const tee = page.getByRole("option", { name: /chutes/ });
+  await expect
+    .element(tee.getByText("zai-org/GLM-5.2-TEE · openai-compatible:chutes"))
+    .toBeVisible();
+});
+
 it("keeps each registry image when adding a model from another ACP agent", async () => {
   const icons = [
     "https://cdn.agentclientprotocol.com/registry/icons/picker-explicit.svg",
