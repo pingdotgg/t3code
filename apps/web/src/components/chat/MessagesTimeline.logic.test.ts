@@ -3679,6 +3679,84 @@ describe("v2 run and attempt history", () => {
           workEntryDisplayLabel(stoppedRow.groupedEntries[0]!, undefined)),
     ).toBe("sleep 90 && echo slept");
   });
+  it("folds a stopped turn once a newer turn follows it", () => {
+    const stoppedRunId = "turn-1" as never;
+    const work = (id: string, runId: string, second: number) => ({
+      id: `${id}-entry`,
+      kind: "work" as const,
+      createdAt: `2026-01-01T00:00:0${second}Z`,
+      entry: {
+        id,
+        createdAt: `2026-01-01T00:00:0${second}Z`,
+        runId: runId as never,
+        label: "Ran command",
+        tone: "tool" as const,
+      },
+    });
+    const interruptResult = {
+      id: "interrupt-result",
+      kind: "event" as const,
+      createdAt: "2026-01-01T00:00:04Z",
+      projectedItem: {
+        position: 2,
+        visibility: "local" as const,
+        sourceThreadId: "thread-1" as never,
+        sourceItemId: "item-interrupt-result" as never,
+        item: {
+          id: "item-interrupt-result",
+          threadId: "thread-1",
+          runId: stoppedRunId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: null,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: {},
+          type: "run_interrupt_result",
+          message: "Stopped",
+        },
+      } as never,
+    };
+    const stoppedTurn = [work("work-1", "turn-1", 1), work("work-2", "turn-1", 3), interruptResult];
+    const rowsWithLatest = (latestRunId: string, status: "interrupted" | "completed") =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [...stoppedTurn, work("work-3", "turn-2", 6)],
+        latestRun: {
+          runId: latestRunId as never,
+          status,
+          startedAt: "2026-01-01T00:00:05Z",
+          completedAt: "2026-01-01T00:00:07Z",
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+
+    // While the stopped turn is the latest, its work stays itemized.
+    const whileLatest = rowsWithLatest("turn-1", "interrupted");
+    expect(whileLatest.some((row) => row.kind === "turn-fold" && row.runId === "turn-1")).toBe(
+      false,
+    );
+    expect(whileLatest.some((row) => row.id.includes("work-1-entry"))).toBe(true);
+
+    // Once a newer turn follows, the stopped turn folds and keeps its divider.
+    const afterNewerTurn = rowsWithLatest("turn-2", "completed");
+    expect(afterNewerTurn).toContainEqual(
+      expect.objectContaining({
+        kind: "turn-fold",
+        runId: "turn-1",
+        label: "You stopped after 2s",
+        expanded: false,
+      }),
+    );
+    expect(afterNewerTurn.some((row) => row.id.includes("work-1-entry"))).toBe(false);
+    expect(afterNewerTurn.map((row) => row.id)).toContain("interrupt-result");
+  });
 });
 
 it("shows a lone read relative to the workspace", () => {

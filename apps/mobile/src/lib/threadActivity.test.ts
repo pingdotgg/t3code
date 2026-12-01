@@ -959,6 +959,69 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
+  it("folds a stopped turn once a newer turn follows it", () => {
+    const nextRunId = RunId.make("run-2");
+    const stopped = projected(
+      {
+        ...base("interrupt-result", "2026-06-20T00:00:03.000Z", 2),
+        type: "run_interrupt_result",
+        status: "interrupted",
+        message: "Stopped",
+      },
+      2,
+    );
+    const nextPrompt = {
+      ...userMessage("2026-06-20T00:00:05.000Z"),
+      id: TurnItemId.make("item-user-2"),
+      messageId: MessageId.make("message-user-2"),
+      runId: nextRunId,
+    };
+    const nextCommand = {
+      ...command("2026-06-20T00:00:06.000Z"),
+      id: TurnItemId.make("item-command-2"),
+      runId: nextRunId,
+    };
+    const nextAnswer = { ...assistantMessage("2026-06-20T00:00:07.000Z"), runId: nextRunId };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      stopped,
+      projected(nextPrompt, 3),
+      projected(nextCommand, 4),
+      projected(nextAnswer, 5),
+    ]);
+
+    // While the stopped turn is the latest, its work stays itemized.
+    const whileLatest = deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), projected(command(), 1), stopped]),
+      {
+        runId,
+        status: "interrupted",
+        startedAt: "2026-06-20T00:00:01.000Z",
+        completedAt: "2026-06-20T00:00:03.000Z",
+      },
+      new Set(),
+    );
+    expect(whileLatest.some((entry) => entry.type === "run-fold")).toBe(false);
+
+    // Once a newer turn follows, the stopped turn folds under a stopped label.
+    const afterNewerTurn = deriveThreadFeedPresentation(
+      feed,
+      {
+        runId: nextRunId,
+        status: "completed",
+        startedAt: "2026-06-20T00:00:05.000Z",
+        completedAt: "2026-06-20T00:00:07.000Z",
+      },
+      new Set(),
+    );
+    expect(afterNewerTurn.find((entry) => entry.id === "run-fold:run-1")).toMatchObject({
+      type: "run-fold",
+      label: "You stopped after 1s",
+      expanded: false,
+    });
+  });
+
   // regression: #21393 show plans and fold settled progress notes
   it("folds progress even when a response has no tool calls", () => {
     const feed = buildThreadFeed([
