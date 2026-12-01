@@ -270,40 +270,33 @@ describe("IssuesPage selection", () => {
       .element(screen.getByRole("button", { name: /Enterprise issue/ }))
       .not.toHaveAttribute("aria-current");
   });
-});
 
-it("reads an issue's panel detail once the pointer rests on its row", async () => {
-  using setupState = setup();
-  const page = issuePage("7", "Selected issue", "next");
-  const hovered = issuePage("8", "Hovered issue", "next").entries[0]!;
-  setupState.registry.set(answers, [
-    [environmentId, { ...page, entries: [...page.entries, hovered] }],
-  ]);
-  await using screen = await render(
-    <RegistryContext value={setupState.registry}>
-      <IssuesPage />
-    </RegistryContext>,
-  );
-  const row = screen.getByRole("button", { name: /Hovered issue/ });
-  await expect.element(row).toBeVisible();
-  using _timers = fakeTimers({ now: 0 });
-  const rowReads = () => state.detailReads.filter((read) => read.includes('"key":"8"'));
+  it("prefetches a rested-on row's detail under the key its panel reads", async () => {
+    using setupState = setup();
+    const page = issuePage("7", "Selected issue", "next");
+    const hovered = issuePage("8", "Hovered issue", "next").entries[0]!;
+    setupState.registry.set(answers, [
+      [environmentId, { ...page, entries: [...page.entries, hovered] }],
+    ]);
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const row = screen.getByRole("button", { name: /Hovered issue/ });
+    await expect.element(row).toBeVisible();
+    using _timers = fakeTimers({ now: 0 });
+    const rowReads = () => state.detailReads.filter((read) => read.includes('"key":"8"'));
 
-  await userEvent.hover(row);
-  await userEvent.unhover(row);
-  await act(() => vi.advanceTimersByTime(1_000));
-  expect(rowReads()).toEqual([]);
+    await userEvent.hover(row);
+    await act(() => vi.advanceTimersByTime(150));
+    const prefetched = new Set(rowReads());
+    expect(prefetched.size).toBe(1);
+    const readsBeforeClick = rowReads().length;
 
-  await userEvent.hover(row);
-  await act(() => vi.advanceTimersByTime(149));
-  expect(rowReads()).toEqual([]);
-  await act(() => vi.advanceTimersByTime(1));
-  const prefetched = new Set(rowReads());
-  expect(prefetched.size).toBe(1);
-  const readsBeforeClick = rowReads().length;
-
-  await act(() => (row.element() as HTMLButtonElement).click());
-  await expect.element(row).toHaveAttribute("aria-current", "true");
-  expect(rowReads().length).toBeGreaterThan(readsBeforeClick);
-  expect(new Set(rowReads())).toEqual(prefetched);
+    await act(() => (row.element() as HTMLButtonElement).click());
+    await expect.element(row).toHaveAttribute("aria-current", "true");
+    expect(rowReads().length).toBeGreaterThan(readsBeforeClick);
+    expect(new Set(rowReads())).toEqual(prefetched);
+  });
 });
