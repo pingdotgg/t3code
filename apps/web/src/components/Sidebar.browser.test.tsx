@@ -47,7 +47,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
-import { SidebarProvider, useSidebar } from "./ui/sidebar";
+import { Sidebar as UiSidebar, SidebarProvider, useSidebar } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -627,6 +627,80 @@ describe("sidebar thread menu on a phone", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sheet closed" }));
     await userEvent.click(screen.getByRole("button", { name: "Add project" }));
     expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "add-project" });
+    await expect.element(screen.getByRole("button", { name: "Sheet closed" })).toBeInTheDocument();
+  });
+
+  it("keeps the mobile sheet open on IME Escape, clearing spaces, and a held Escape in thread search", async () => {
+    await using _viewport = await usePhoneViewport();
+    const activeProject = project("active");
+    const thread = threadShell(activeProject.id, 0);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: { environmentId: activeProject.environmentId, threadId: thread.id },
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: { environmentId: activeProject.environmentId, threadId: thread.id },
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <MobileSheetProbe />
+        <UiSidebar>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </UiSidebar>
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Sheet closed" }));
+    const sheet = page.getByRole("dialog", { name: "Sidebar" });
+    await expect.element(sheet).toHaveAttribute("data-open");
+
+    const search = page.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(search, "Thread");
+
+    for (const composition of [
+      { key: "Escape", isComposing: true, keyCode: 27 },
+      { key: "Escape", isComposing: false, keyCode: 229 },
+    ]) {
+      const event = new KeyboardEvent("keydown", {
+        ...composition,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(() => search.element().dispatchEvent(event));
+      expect(event.defaultPrevented, JSON.stringify(composition)).toBe(false);
+      await expect.element(search).toHaveValue("Thread");
+      await expect.element(sheet).toHaveAttribute("data-open");
+    }
+
+    for (const text of ["Thread", "   "]) {
+      await userEvent.fill(search, text);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(search).toHaveValue("");
+      await expect.element(search).toHaveFocus();
+      await act(() =>
+        search.element().dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            repeat: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+      await expect.element(sheet).toHaveAttribute("data-open");
+    }
+
+    await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByRole("button", { name: "Sheet closed" })).toBeInTheDocument();
   });
 });
