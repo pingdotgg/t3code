@@ -26,8 +26,8 @@ function Probe(props: {
   onCommit?: (images: ReadonlyArray<string>) => void;
   blocked?: boolean;
 }) {
-  const queue = useSubmitAfterPreparingImages(props.targetKey, props.blocked);
   const draftImages = useStore(props.draftImagesStore, (state) => state.ids);
+  const queue = useSubmitAfterPreparingImages(props.targetKey, props.blocked, "", draftImages);
   const { onCommit } = props;
   useEffect(() => {
     onCommit?.(draftImages);
@@ -171,5 +171,43 @@ it("keeps the draft unsent when image preparation fails", async () => {
   await act(() =>
     removePreparingComposerImages(target, new Set(["failed"]), { cancelSubmission: true }),
   );
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("drops a waiting send when an attachment is added or a ready one removed", async () => {
+  const target = "submit-after-preparing-attachments";
+  using _store = { [Symbol.dispose]: () => cancelPreparingComposerImages(target) };
+  const draftImagesStore = createDraftImagesStore();
+  draftImagesStore.setState({ ids: ["ready"] });
+  let queueSubmit: QueueSubmit | undefined;
+  await using _screen = await render(
+    <Probe
+      targetKey={target}
+      draftImagesStore={draftImagesStore}
+      onReady={(queue) => {
+        queueSubmit = queue;
+      }}
+    />,
+    // A bare hook probe; nothing here navigates.
+    { router: false },
+  );
+  const submit = vi.fn();
+
+  await act(() => addPreparingComposerImages(target, [preparingImage("first")]));
+  expect(queueSubmit?.(submit)).toBe(true);
+  await act(() => addPreparingComposerImages(target, [preparingImage("second")]));
+  await act(() => {
+    removePreparingComposerImages(target, new Set(["first", "second"]));
+    draftImagesStore.setState({ ids: ["ready", "first", "second"] });
+  });
+  expect(submit).not.toHaveBeenCalled();
+
+  await act(() => addPreparingComposerImages(target, [preparingImage("third")]));
+  expect(queueSubmit?.(submit)).toBe(true);
+  await act(() => draftImagesStore.setState({ ids: ["first", "second"] }));
+  await act(() => {
+    removePreparingComposerImages(target, new Set(["third"]));
+    draftImagesStore.setState({ ids: ["first", "second", "third"] });
+  });
   expect(submit).not.toHaveBeenCalled();
 });
