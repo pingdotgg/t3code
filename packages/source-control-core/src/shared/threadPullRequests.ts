@@ -289,11 +289,16 @@ export function makeThreadPullRequests(
 
   function resolveThreadPullRequestBadge(
     pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
+    status: (link: ThreadPullRequestLink) => {
+      readonly state: NonNullable<ThreadPullRequestLink["snapshot"]>["state"];
+      readonly isDraft?: boolean | undefined;
+    } | null = (link) => link.snapshot,
   ): ThreadPullRequestBadge | null {
     const visible = visibleThreadPullRequests(pullRequests ?? []);
     if (visible.length === 0) return null;
-    const states = visible.map((link) => link.snapshot?.state ?? "open");
-    const state = visible.every((link) => link.snapshot?.state === "open" && link.snapshot.isDraft)
+    const statuses = visible.map(status);
+    const states = statuses.map((entry) => entry?.state ?? "open");
+    const state = statuses.every((entry) => entry?.state === "open" && entry.isDraft)
       ? "draft"
       : states.includes("open")
         ? "open"
@@ -328,6 +333,22 @@ export function makeThreadPullRequests(
         ];
   }
 
+  /** Unlinking the branch's own pull request leaves a tombstone, so it no longer stands in. */
+  function isThreadPullRequestDismissed(
+    links: ReadonlyArray<ThreadPullRequestLink>,
+    url: string,
+  ): boolean {
+    const tombstones = links.filter((link) => link.source === "stack-dismissed");
+    if (tombstones.length === 0) return false;
+    const parsed = parse(url);
+    const target = url.toLowerCase();
+    return tombstones.some(
+      (link) =>
+        link.url.toLowerCase() === target ||
+        (parsed !== null && threadPullRequestKeysEqual(link, parsed)),
+    );
+  }
+
   function applyThreadPullRequestLinkUpdate(
     thread: OrchestrationV2AppThread,
     updated: ThreadPullRequestLink,
@@ -350,6 +371,7 @@ export function makeThreadPullRequests(
     resolveThreadPullRequestChains,
     resolveThreadPullRequestBadge,
     threadPullRequestsOf,
+    isThreadPullRequestDismissed,
     applyThreadPullRequestLinkUpdate,
   };
 }
