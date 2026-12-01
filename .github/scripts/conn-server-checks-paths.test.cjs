@@ -41,12 +41,11 @@ test("the workflows tools/check.sh reads the toolchain pin from are selected", (
   }
 });
 
-test("the TypeScript tree and the native apps do not start the checks", () => {
+test("client and tooling changes do not start server checks", () => {
   for (const file of [
-    "apps/server/src/bin.ts",
-    "apps/web/src/main.tsx",
-    "packages/contracts/src/environment.ts",
-    "pnpm-lock.yaml",
+    "apps/ios/project.yml",
+    "apps/conn-gpui/panels/api/package.json",
+    "tools/orbit-task-check.sh",
     "crates/conn-state/src/lib.rs",
     "apps/conn-gpui/Cargo.toml",
     "Cargo.lock",

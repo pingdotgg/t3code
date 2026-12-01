@@ -165,6 +165,7 @@ fn binding() -> DesktopTabBinding {
         thread_id: "thread".to_owned(),
         tab_id: "tab".to_owned(),
         device_name: "Test Mac".to_owned(),
+        panel: None,
         snapshot: PreviewSessionSnapshot {
             thread_id: "thread".to_owned(),
             tab_id: "tab".to_owned(),

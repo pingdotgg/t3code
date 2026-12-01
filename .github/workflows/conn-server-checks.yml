@@ -56,6 +56,14 @@ jobs:
             /apps/conn-server/tools/check.sh
           sparse-checkout-cone-mode: false
 
+      - name: Check app layout
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          if ! diff -u <(printf '%s\n' conn-gpui conn-server ios) <(git ls-tree --name-only HEAD:apps); then
+            echo "::error::Keep desktop panels in apps/conn-gpui/panels and design labs in tools/design-labs."
+            exit 1
+          fi
       - name: Test the selector
         if: github.event_name == 'pull_request'
         run: node --test .github/scripts/conn-server-checks-paths.test.cjs
