@@ -188,13 +188,12 @@ function StopGenerationButton({
   );
 }
 
-/** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
+/** The collapsed mobile composer's controls. While a turn can be stopped, Send sits next to Stop instead of replacing it. */
 export function CollapsedComposerStopAction({
   children,
   canOperateThread,
   canInterrupt,
   runId,
-  hasSendableContent,
   isEditingQueuedMessage,
   onInterrupt,
 }: {
@@ -202,14 +201,12 @@ export function CollapsedComposerStopAction({
   canOperateThread: boolean;
   canInterrupt: boolean;
   runId: string | null;
-  hasSendableContent: boolean;
   isEditingQueuedMessage: boolean;
   onInterrupt: () => void;
 }) {
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
-    hasSendableContent ||
     isEditingQueuedMessage
   ) {
     return children;
@@ -218,16 +215,19 @@ export function CollapsedComposerStopAction({
     <span
       data-chat-composer-transition-actions="true"
       data-chat-composer-collapsed-controls="true"
-      className="flex shrink-0"
+      className="flex shrink-0 items-center gap-2"
     >
-      <StopGenerationButton
-        stopPhase={stopPhase}
-        canOperateThread={canOperateThread}
-        insidePendingAction={false}
-        preserveComposerFocusOnPointerDown
-        onStopRequested={() => setStopPhase("pending")}
-        onInterrupt={onInterrupt}
-      />
+      {children}
+      {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut" ? (
+        <StopGenerationButton
+          stopPhase={stopPhase}
+          canOperateThread={canOperateThread}
+          insidePendingAction={false}
+          preserveComposerFocusOnPointerDown
+          onStopRequested={() => setStopPhase("pending")}
+          onInterrupt={onInterrupt}
+        />
+      ) : null}
     </span>
   );
 }
@@ -300,7 +300,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const withStopButton = (action: ReactNode) => (
     <>
       {action}
-      {stopPhase === "pending" || stopPhase === "timedOut"
+      {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut"
         ? renderStopGenerationButton(false)
         : null}
     </>

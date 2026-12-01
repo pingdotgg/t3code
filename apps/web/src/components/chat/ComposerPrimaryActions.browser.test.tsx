@@ -165,21 +165,20 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
   expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
 });
 
-it("swaps the collapsed composer's send button for Stop while a turn can be stopped", async () => {
+it("keeps the collapsed composer's send button next to Stop while a turn can be stopped", async () => {
   const onInterrupt = vi.fn();
-  const collapsed = (overrides: { canInterrupt?: boolean; hasSendableContent?: boolean } = {}) => (
+  const collapsed = (overrides: { canInterrupt?: boolean } = {}) => (
     <CollapsedComposerStopAction
       canOperateThread
       canInterrupt={overrides.canInterrupt ?? true}
       runId="run"
-      hasSendableContent={overrides.hasSendableContent ?? false}
       isEditingQueuedMessage={false}
       onInterrupt={onInterrupt}
     >
       <button type="button">Send message</button>
     </CollapsedComposerStopAction>
   );
-  await using screen = await render(collapsed({ hasSendableContent: true }));
+  await using screen = await render(collapsed());
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
   await screen.rerender(collapsed());
   await act(() =>
@@ -193,6 +192,13 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
     .toBeDisabled();
   await screen.rerender(collapsed({ canInterrupt: false }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
+});
+
+it("keeps Stop next to Send while a turn streams and the composer has a draft", async () => {
+  const props = { ...setup(), isRunning: true, canInterrupt: true, hasSendableContent: true };
+  await using screen = await render(<ComposerPrimaryActions {...props} />);
+  await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
 });
 
 it("previews Steer only for the modifier that sends the alternate action on macOS", async () => {
