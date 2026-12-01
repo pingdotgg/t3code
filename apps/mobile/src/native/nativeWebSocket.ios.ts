@@ -290,6 +290,9 @@ export function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSoc
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
 
+// The global socket reports nothing to the launch, so the UI modules do not wait for it.
+if (native === null) launchSocketSettled();
+
 // A dev client built before this module shipped still has SocketRocket.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
   native === null ? Socket.layerWebSocketConstructorGlobal : layerFromModule(native);

@@ -4,10 +4,13 @@
 // milliseconds; a slow route runs into this limit and connects as it did before.
 const SOCKET_WAIT_MS = 200;
 
+let settled = false;
 let settle: (() => void) | null = null;
+let limit: ReturnType<typeof setTimeout> | undefined;
 
-/** The launch's first socket opened or failed, or the launch has none to open. */
+/** The launch's first socket opened or failed, or the launch will open none soon. */
 export function launchSocketSettled(): void {
+  settled = true;
   settle?.();
 }
 
@@ -26,6 +29,9 @@ export function afterLaunchSocket(run: () => void): void {
     // A later task: the requests the open socket releases go out first.
     setTimeout(run, 0);
   };
-  const limit = setTimeout(start, SOCKET_WAIT_MS);
+  // Fast Refresh arms this again; the timer of the run before must not load the UI twice.
+  clearTimeout(limit);
+  if (settled) return start();
+  limit = setTimeout(start, SOCKET_WAIT_MS);
   settle = start;
 }

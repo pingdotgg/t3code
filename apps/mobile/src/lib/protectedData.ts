@@ -1,3 +1,4 @@
+import { launchSocketSettled } from "../connection/launch-dial";
 import { requireOptionalNativeModule } from "expo";
 import { AppState, Platform } from "react-native";
 
@@ -26,6 +27,8 @@ export function whenProtectedDataAvailable(): Promise<void> {
     isAvailable?.().then(
       (available) => {
         if (available) done();
+        // A locked launch dials nothing until the device unlocks.
+        else launchSocketSettled();
       },
       () => {
         // A failed check does not establish readiness; activation still can.

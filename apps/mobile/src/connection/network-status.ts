@@ -5,6 +5,8 @@ import * as Stream from "effect/Stream";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
+import { launchSocketSettled } from "./launch-dial";
+
 function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
   if (state.isConnected === false) {
     return "offline";
@@ -24,6 +26,8 @@ const readNetworkStatus = () =>
 let bootStatus: "unknown" | "offline" | "online" | undefined;
 const bootStatusRead = readNetworkStatus().then((status) => {
   bootStatus = status;
+  // Nothing dials while offline, so the UI modules do not wait for a socket.
+  if (status === "offline") launchSocketSettled();
   return status;
 });
 
