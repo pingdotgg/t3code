@@ -4,6 +4,7 @@ The Welcome page runs on a fresh local installation to help you verify an agent,
 
 - Reopen it anytime from **Settings → About → Welcome page → Open**.
 - To import more projects later, open **Settings → Projects → Import projects and their threads**. It scans the environment shown there and opens the full project list; pick another environment in Settings to import from it.
+- You can also open a connected environment's **⋯** menu in **Settings → Environments** and select **Import sessions…**, which opens the same list for that environment.
 - Hosted `app.t3.codes` skips this page and prompts you to sign in to T3 Connect and run `t3 connect` on your computer instead.
 
 ## Agents
