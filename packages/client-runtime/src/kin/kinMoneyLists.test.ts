@@ -254,6 +254,11 @@ describe("kinMoneyListRow", () => {
       about: "about ₹8,257",
     });
     expect(kinMoneyListRow(usd, expenses, context).about).toBeNull();
+    // Nobody set a rate: the host's reference rate still gives the row its "about".
+    const reference = { home: "INR", rates: [], reference: rates.rates };
+    expect(kinMoneyListRow(usd, expenses, context, { rates: reference }).about).toBe(
+      "about ₹8,257",
+    );
     const toPay = record({ key: "EXP-3", dueAt: "2026-11-10T18:29:59.999Z" });
     expect(kinMoneyListRow(toPay, expenses, context)).toMatchObject({
       line: "To pay · EXP-3",

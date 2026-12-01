@@ -9,6 +9,7 @@ import {
   kinRateInput,
   kinRateMicros,
   kinRatesOf,
+  kinRowEstimate,
   kinSettled,
   kinSettledPayment,
   kinOwedAbout,
@@ -48,7 +49,9 @@ describe("kinCurrency", () => {
     expect(kinEstimate(inr(100), rates)).toBeNull();
     expect(kinEstimate({ minor: 100, currency: "EUR" }, rates)).toBeNull();
     expect(kinEstimate(usd(100), null)).toBeNull();
-    // As the host does: a rate a person set wins, and the reference rate covers the rest.
+  });
+
+  it("lets the host's reference rate estimate a row alone, never a total or a settlement", () => {
     const both = kinRatesOf({
       homeCurrency: "INR",
       rates: rates.rates,
@@ -57,8 +60,14 @@ describe("kinCurrency", () => {
         { currency: "EUR", rate: "90", day: "2026-11-30", source: "ECB" },
       ],
     });
-    expect(kinEstimate(usd(100), both)?.text).toBe("about ₹8,425");
-    expect(kinEstimate({ minor: 10_000, currency: "EUR" }, both)?.text).toBe("about ₹9,000");
+    const eur = { minor: 10_000, currency: "EUR" };
+    // Nobody set a euro rate: what adds up or says "your rate" stays as it was.
+    expect(kinEstimate(eur, both)).toBeNull();
+    expect(kinTotalsEstimate([inr(100), eur], both)?.all).toBeNull();
+    expect(kinSettled(eur, inr(900_000), "2026-11-30", both)?.difference).toBeNull();
+    // One row's "about": a rate a person set wins, and the reference rate covers the rest.
+    expect(kinRowEstimate(usd(100), both)?.text).toBe("about ₹8,425");
+    expect(kinRowEstimate(eur, both)?.text).toBe("about ₹9,000");
   });
 
   it("adds currencies only into an estimate, and only when every one has a rate", () => {

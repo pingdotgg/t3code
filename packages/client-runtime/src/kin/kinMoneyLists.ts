@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 
 import { kinCount } from "./kinCount.ts";
-import { kinEstimate, type KinRates } from "./kinCurrency.ts";
+import { kinRowEstimate, type KinRates } from "./kinCurrency.ts";
 import {
   kinCategoryLabel,
   kinListChips,
@@ -299,7 +299,7 @@ export function kinMoneyListRow(
   const about =
     bank || record.amount === undefined
       ? null
-      : (kinEstimate(record.amount, options.rates ?? null)?.text ?? null);
+      : (kinRowEstimate(record.amount, options.rates ?? null)?.text ?? null);
   const line = joined([
     status,
     party,
