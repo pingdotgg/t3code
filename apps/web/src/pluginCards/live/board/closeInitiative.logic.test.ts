@@ -87,6 +87,15 @@ describe("closeCommandLines", () => {
     ]);
   });
 
+  it("leaves --reason off the pair close while the note is blank and adds it once typed", () => {
+    const pairLine = (note: string) => closeCommandLines({ ...baseInput, note }, true)[0];
+    const bare =
+      "dp pair close checkout-retries --abandon --operator=rucode '--confirm=pair close --abandon checkout-retries' --json";
+    expect(pairLine("")).toBe(bare);
+    expect(pairLine("   ")).toBe(bare);
+    expect(pairLine("tests green")).toContain("'--reason=tests green'");
+  });
+
   it("shows only the initiative close when no pair is open", () => {
     expect(closeCommandLines(baseInput, false)).toEqual([
       "dp initiative close checkout-retries '--verified=tests green' --dir=/repo/checkout",

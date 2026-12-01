@@ -685,4 +685,55 @@ describe("ordering", () => {
       "dropped",
     ]);
   });
+
+  describe("waiting decisions", () => {
+    const waiting = (id: string, slug: string) =>
+      decision({ cardId: PluginCardId.make(id), initiative: slug, waitsOnPerson: true });
+
+    it("puts initiatives with waiting decisions first within a section, most waiting first, then newest", () => {
+      const cards = boardWith(
+        [
+          initiative({ slug: "fresh", title: "Fresh", lastLedgerEventAt: ago(0) }),
+          initiative({ slug: "one", title: "One", lastLedgerEventAt: ago(3) }),
+          initiative({ slug: "two", title: "Two", lastLedgerEventAt: ago(4) }),
+          initiative({ slug: "one-newer", title: "One newer", lastLedgerEventAt: ago(2) }),
+        ],
+        {
+          decisions: [
+            waiting("d1", "one"),
+            waiting("d2", "two"),
+            waiting("d3", "two"),
+            waiting("d4", "one-newer"),
+          ],
+        },
+      );
+      expect(cards.map((card) => card.slug)).toEqual(["two", "one-newer", "one", "fresh"]);
+    });
+
+    it("does not lift a waiting card out of its own section", () => {
+      const cards = boardWith(
+        [
+          initiative({ slug: "later", lastLedgerEventAt: ago(5) }),
+          initiative({ slug: "next", lastLedgerEventAt: ago(0) }),
+          initiative({ slug: "parked", lastLedgerEventAt: ago(0) }),
+        ],
+        {
+          decisions: [waiting("d1", "later")],
+          board: {
+            revision: 1,
+            placements: [
+              { slug: "later", column: "later", movedAt: ago(0) },
+              { slug: "parked", column: "parked", movedAt: ago(0) },
+            ],
+            quietAfterDays: 7,
+          },
+        },
+      );
+      expect(cards.map((card) => [card.slug, card.section])).toEqual([
+        ["next", "next"],
+        ["later", "later"],
+        ["parked", "parked"],
+      ]);
+    });
+  });
 });

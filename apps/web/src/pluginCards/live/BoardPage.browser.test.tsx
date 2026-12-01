@@ -35,6 +35,7 @@ import * as environments from "~/state/environments";
 import { act, clickWithFakeTimers, fakeTimers, render } from "../../../test/render";
 import { BoardPage } from "./BoardPage";
 import { InitiativeDetailsSection } from "./InitiativeDetailsSection";
+import { CloseInitiativeDialog, type CloseDialogTarget } from "./board/CloseInitiativeDialog";
 import { InitiativeBoard } from "./board/InitiativeBoard";
 import { boardSearchFromUrl } from "./boardSearch";
 import * as liveAtoms from "./liveAtoms";
@@ -418,6 +419,8 @@ it("opens the close dialog when a row is dragged onto Done, and leaves the row i
   await mouse("mouseMoved", from.x, from.y + 6);
   await mouse("mouseMoved", (from.x + to.x) / 2, (from.y + to.y) / 2);
   await mouse("mouseMoved", to.x, to.y);
+  // A release that beats the drag's collision update drops on the section the pointer crossed last.
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Alpha is over Done.");
   await mouse("mouseReleased", to.x, to.y);
 
   await expect.element(screen.getByRole("dialog", { name: "Close Alpha?" })).toBeVisible();
@@ -695,6 +698,120 @@ it.each([
     const group = screen.getByRole("group", { name: `part-a, ${label}` });
     expect(group.element().querySelector(`svg.lucide-${iconName}`)).toBeVisible();
     expect(group.getByText(label, { exact: true }).element()).toBeVisible();
+  },
+);
+
+it.each([
+  ["a failed gate", { status: "gate-fail" }, "Gate failed"],
+  [
+    "a failed phase",
+    {
+      status: "running",
+      phases: [{ id: "phase-a", name: "Account access", state: "failed", attempt: 1 }],
+    },
+    "Phase 1 of 1 · Account access",
+  ],
+] satisfies ReadonlyArray<readonly [string, Partial<PluginInitiativePart>, string]>)(
+  "shows %s as an error badge carrying the status words",
+  async (_name, overrides, label) => {
+    await page.viewport(1000, 700);
+    await using screen = await render(
+      screenFor(
+        board({ waves: [wave(1, "Account access", "active", [part("part-a", overrides)])] }),
+      ),
+    );
+    const badge = screen
+      .getByRole("group", { name: `part-a, ${label}` })
+      .getByText(label, { exact: true });
+    await expect.element(badge).toBeVisible();
+    const element = badge.element().closest('[data-slot="badge"]');
+    expect(element).not.toBeNull();
+    expect(element).toHaveClass("text-destructive-foreground");
+  },
+);
+
+it.each(["planned", "running", "merged"] as const)(
+  "shows a %s part with no failure as plain text, not a badge",
+  async (status) => {
+    await page.viewport(1000, 700);
+    await using screen = await render(
+      screenFor(
+        board({
+          waves: [
+            wave(1, "Account access", "active", [
+              part("part-a", {
+                status,
+                phases: [{ id: "phase-a", name: "Account access", state: "done", attempt: 1 }],
+              }),
+            ]),
+          ],
+        }),
+      ),
+    );
+    const group = screen.getByRole("group", { name: /^part-a, / });
+    await expect.element(group).toBeVisible();
+    expect(group.element().querySelector('[data-slot="badge"]')).toBeNull();
+  },
+);
+
+const closeTarget = (overrides: Partial<CloseDialogTarget> = {}): CloseDialogTarget => ({
+  environmentLabel: null,
+  slug: "alpha",
+  title: "Alpha",
+  kind: "done",
+  suggested: null,
+  checkout: "/repo/alpha",
+  pairOpen: true,
+  interactive: true,
+  ...overrides,
+});
+
+async function renderCloseDialog(target: CloseDialogTarget) {
+  return render(
+    <CloseInitiativeDialog
+      target={target}
+      onOpenChange={() => undefined}
+      submit={() => Promise.resolve({ type: "unknown" })}
+    />,
+  );
+}
+
+it("explains each outcome under its radio in the close dialog", async () => {
+  await using _screen = await renderCloseDialog(closeTarget());
+  const dialog = page.getByRole("dialog", { name: "Close Alpha?" });
+  await expect
+    .element(dialog.getByRole("radio", { name: /^Verified\s*The review check ran and passed\.$/ }))
+    .toBeVisible();
+  await expect
+    .element(
+      dialog.getByRole("radio", { name: /^Unverified\s*Closing without the review check\.$/ }),
+    )
+    .toBeVisible();
+});
+
+it("explains a drop in the drop dialog, which offers no outcome choice", async () => {
+  await using _screen = await renderCloseDialog(closeTarget({ kind: "dropped" }));
+  const dialog = page.getByRole("dialog", { name: "Drop Alpha?" });
+  await expect
+    .element(dialog.getByText("Dropped: abandoned, nothing merged to keep.", { exact: true }))
+    .toBeVisible();
+  await expect.element(dialog.getByRole("radio")).not.toBeInTheDocument();
+});
+
+it.each(["done", "dropped"] as const)(
+  "leaves --reason out of the %s dialog's command preview until a note is typed",
+  async (kind) => {
+    await using _screen = await renderCloseDialog(closeTarget({ kind }));
+    const dialog = page.getByRole("dialog", {
+      name: kind === "done" ? "Close Alpha?" : "Drop Alpha?",
+    });
+    const preview = dialog.getByText(/dp pair close alpha --abandon/);
+    await expect.element(preview).toBeVisible();
+    await expect.element(dialog.getByText(/--reason/)).not.toBeInTheDocument();
+    await dialog.getByRole("textbox").fill("superseded by beta");
+    await expect.element(dialog.getByText(/--reason=superseded by beta/)).toBeVisible();
+    await dialog.getByRole("textbox").fill("   ");
+    await expect.element(dialog.getByText(/--reason/)).not.toBeInTheDocument();
   },
 );
 
