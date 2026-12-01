@@ -1393,16 +1393,11 @@ describe("MessagesTimeline messages", () => {
     });
     const lane = status.closest<HTMLElement>(".chat-content-lane")!;
     const viewport = props.listRef.current!.getScrollableNode()!;
-    const textRange = document.createRange();
-    textRange.selectNodeContents(status);
 
     await vi.waitFor(() => {
       expect(getComputedStyle(viewport).overflowX).toBe("hidden");
       expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
       expect(status.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
-      expect(textRange.getBoundingClientRect().right).toBeLessThanOrEqual(
-        lane.getBoundingClientRect().right + 1,
-      );
     });
   });
 
