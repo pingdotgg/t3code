@@ -1,11 +1,11 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { AnchoredToastProvider } from "../ui/toast";
 import { MessageCopyButton } from "./MessageCopyButton";
 
-it("explains a denied clipboard write and lets the same message be copied again", async () => {
+it("explains a denied clipboard write and keeps focus when copied again", async () => {
   await using screen = await render(
     <AnchoredToastProvider timeout={0}>
       <MessageCopyButton text="A message to copy" />
@@ -21,10 +21,16 @@ it("explains a denied clipboard write and lets the same message be copied again"
   await copy.click();
 
   await expect.element(page.getByText("Failed to copy text to the clipboard.")).toBeVisible();
-  await expect.element(copy).toBeEnabled();
+  await expect.element(copy).not.toHaveAttribute("aria-disabled");
   await page.getByRole("button", { name: "Dismiss notification" }).click();
-  await copy.click();
+  await expect
+    .element(page.getByRole("button", { name: "Dismiss notification" }))
+    .not.toBeInTheDocument();
+  await userEvent.tab();
+  await expect.element(copy).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
 
   await expect.element(page.getByText("Copied!", { exact: true })).not.toBeInTheDocument();
-  await expect.element(copy).toBeDisabled();
+  await expect.element(copy).toHaveAttribute("aria-disabled", "true");
+  await expect.element(copy).toHaveFocus();
 });
