@@ -18,7 +18,14 @@ import type { KinMessage } from "@t3tools/contracts";
 import { useKinFaceDozing, useKinShownFace } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { blobatar, type Expression } from "blobatar";
 import { happy, idle, sad, sleepy, smug, surprised, thinking, unsure } from "blobatar/expression";
-import { type CSSProperties, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import "./kinFace.css";
 
@@ -70,6 +77,38 @@ export function KinAgentFace(props: {
     props.face.landing?.turn ?? null,
     props.face.landing?.messages ?? NO_MESSAGES,
   );
+  return (
+    <KinFitted seed={props.seed} size={props.size}>
+      {(frame) =>
+        props.face.live ? (
+          <LiveFace
+            seed={props.seed}
+            frame={frame}
+            shown={shown}
+            quietSince={props.face.quietSince ?? null}
+          />
+        ) : (
+          <Blobatar name={props.seed} size={frame.drawn} expression={POSE[shown]} alt="" />
+        )
+      }
+    </KinFitted>
+  );
+}
+
+/** A still blobatar whose body, not its square, fills `size`: a header's group or agent. */
+export function KinFittedBlobatar(props: { readonly seed: string; readonly size: number }) {
+  return (
+    <KinFitted seed={props.seed} size={props.size}>
+      {(frame) => <Blobatar name={props.seed} size={frame.drawn} alt="" draggable={false} />}
+    </KinFitted>
+  );
+}
+
+function KinFitted(props: {
+  readonly seed: string;
+  readonly size: number;
+  readonly children: (frame: KinFaceFrame) => ReactNode;
+}) {
   const frame = kinFaceFrame(blobatar(props.seed, { size: 100 }), props.size);
   return (
     <span
@@ -80,16 +119,7 @@ export function KinAgentFace(props: {
         className="absolute"
         style={{ left: frame.left, top: frame.top, width: frame.drawn, height: frame.drawn }}
       >
-        {props.face.live ? (
-          <LiveFace
-            seed={props.seed}
-            frame={frame}
-            shown={shown}
-            quietSince={props.face.quietSince ?? null}
-          />
-        ) : (
-          <Blobatar name={props.seed} size={frame.drawn} expression={POSE[shown]} alt="" />
-        )}
+        {props.children(frame)}
       </span>
     </span>
   );

@@ -18,7 +18,7 @@ import type { KinMessage } from "@t3tools/contracts";
 import { useKinFaceDozing, useKinShownFace } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { blobatar, type Expression } from "blobatar";
 import { happy, idle, sad, sleepy, smug, surprised, thinking, unsure } from "blobatar/expression";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -93,6 +93,33 @@ export function KinAgentFace(props: {
     canMove,
   );
   const pose: KinFacePose = resting && dozing ? "dozing" : shown;
+  return (
+    <KinFitted seed={props.seed} size={props.size}>
+      {(frame) =>
+        canMove ? (
+          <LiveFace seed={props.seed} frame={frame} pose={pose} />
+        ) : (
+          <Blobatar name={props.seed} size={frame.drawn} expression={POSE[pose]} />
+        )
+      }
+    </KinFitted>
+  );
+}
+
+/** A still blobatar whose body, not its square, fills `size`: a header's group or agent. */
+export function KinFittedBlobatar(props: { readonly seed: string; readonly size: number }) {
+  return (
+    <KinFitted seed={props.seed} size={props.size}>
+      {(frame) => <Blobatar name={props.seed} size={frame.drawn} />}
+    </KinFitted>
+  );
+}
+
+function KinFitted(props: {
+  readonly seed: string;
+  readonly size: number;
+  readonly children: (frame: KinFaceFrame) => ReactNode;
+}) {
   const frame = useMemo(
     () => kinFaceFrame(blobatar(props.seed, { size: 100 }), props.size),
     [props.seed, props.size],
@@ -108,11 +135,7 @@ export function KinAgentFace(props: {
           height: frame.drawn,
         }}
       >
-        {canMove ? (
-          <LiveFace seed={props.seed} frame={frame} pose={pose} />
-        ) : (
-          <Blobatar name={props.seed} size={frame.drawn} expression={POSE[pose]} />
-        )}
+        {props.children(frame)}
       </View>
     </View>
   );

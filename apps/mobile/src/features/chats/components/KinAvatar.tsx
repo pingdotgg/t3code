@@ -12,7 +12,7 @@ import { View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { useAssetUrl } from "../../../state/assets";
 import { useKinHostProfiles } from "../state/useKinProfiles";
-import { KinAgentFace, type KinFace } from "./KinAgentFace";
+import { KinAgentFace, KinFittedBlobatar, type KinFace } from "./KinAgentFace";
 
 // `bar` matches the navigation bar's round back button, so a chat's face reads beside it.
 const SIZE = { mini: 18, small: 28, bar: 44, regular: 40, large: 48, profile: 88 } as const;
@@ -36,6 +36,8 @@ export function KinAvatar(props: {
         <KinPersonAvatar avatar={avatar} size={size} />
       ) : avatar.kind === "agent" && props.face !== undefined ? (
         <KinAgentFace seed={avatar.seed} size={size} face={props.face} />
+      ) : props.size === "bar" ? (
+        <KinFittedBlobatar seed={avatar.seed} size={size} />
       ) : (
         <Blobatar name={avatar.seed} size={size} />
       )}
