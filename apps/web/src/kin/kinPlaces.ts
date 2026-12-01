@@ -102,7 +102,13 @@ export type KinRecordWhere =
   | { readonly dates: true }
   | { readonly subscriptions: true }
   | { readonly bills: KinBillBatchId | null }
+  | KinMoneyWhere
   | KinDocWhere;
+
+/** A page Money's home opens, as the phone's; `entries` names the partner figure it shows. */
+const KIN_MONEY_PAGES = ["bank", "month", "outlook", "look", "more", "entries"] as const;
+export type KinMoneyPageName = (typeof KIN_MONEY_PAGES)[number];
+export type KinMoneyWhere = { readonly money: KinMoneyPageName; readonly figure?: string };
 
 /** A link param whose value wasn't a valid key, flagged once by `validateSearch`. */
 export type KinInvalidLink = "doc" | "task" | "client" | "project";
@@ -117,6 +123,9 @@ export interface KinPlaceSearch {
   subscriptions?: true;
   /** Bills added in bulk: one batch's list, or `true` for every batch. */
   bills?: KinBillBatchId | true;
+  /** One of Money's own pages, and the partner figure an `entries` page shows. */
+  money?: KinMoneyPageName;
+  figure?: string;
   /** The open doc: the version read, the section arrived at, or the versions compared. */
   doc?: KinRecordKey;
   v?: number;
@@ -176,6 +185,10 @@ const isList = Schema.is(KinListId);
 const isSection = Schema.is(KinDocSectionId);
 const isCard = Schema.is(KinWidgetId);
 const isBatch = Schema.is(KinBillBatchId);
+const isMoneyPage = (raw: unknown): raw is KinMoneyPageName =>
+  KIN_MONEY_PAGES.some((page) => page === raw);
+const isFigure = (raw: unknown): raw is string =>
+  typeof raw === "string" && raw.trim() !== "" && raw.length <= 400;
 const isEmptyParam = (raw: unknown) =>
   raw === undefined || raw === "" || (typeof raw === "string" && raw.trim() === "");
 const versionOf = (raw: unknown) => {
@@ -193,6 +206,8 @@ const PLACE_SEARCH_KEYS: ReadonlyArray<keyof KinPlaceSearch> = [
   "dates",
   "subscriptions",
   "bills",
+  "money",
+  "figure",
   "doc",
   "v",
   "card",
@@ -236,6 +251,10 @@ export function validateKinPlaceSearch(raw: Record<string, unknown>): KinPlaceSe
       : isBatch(raw.bills)
         ? { bills: raw.bills }
         : {}),
+    ...(isMoneyPage(raw.money) ? { money: raw.money } : {}),
+    ...(isMoneyPage(raw.money) && raw.money === "entries" && isFigure(raw.figure)
+      ? { figure: raw.figure }
+      : {}),
     ...(isKey(raw.doc) ? { doc: raw.doc } : {}),
     ...(v === undefined ? {} : { v }),
     ...(isCard(raw.card) ? { card: raw.card } : {}),
@@ -278,6 +297,12 @@ export function kinRecordOf(search: KinPlaceSearch): KinRecordWhere | null {
   // The router lays the raw search under the validated one: a value it dropped is still here.
   if (search.bills === true) return { bills: null };
   if (isBatch(search.bills)) return { bills: search.bills };
+  if (isMoneyPage(search.money))
+    return search.money === "entries" && isFigure(search.figure)
+      ? { money: "entries", figure: search.figure }
+      : search.money === "entries"
+        ? null
+        : { money: search.money };
   return null;
 }
 
@@ -289,6 +314,10 @@ export function kinSearchOf(record: KinRecordWhere | null): KinPlaceSearch {
   if ("dates" in record) return { dates: true };
   if ("subscriptions" in record) return { subscriptions: true };
   if ("bills" in record) return { bills: record.bills ?? true };
+  if ("money" in record)
+    return record.figure === undefined
+      ? { money: record.money }
+      : { money: record.money, figure: record.figure };
   return {
     doc: record.doc,
     ...(record.version === undefined ? {} : { v: record.version }),
@@ -320,7 +349,8 @@ export function kinTaskAddress(place: KinPlace, search: KinPlaceSearch, task: Ki
 export function kinPlaceOfRecord(record: KinRecordWhere | null): KinPlace {
   if (record === null) return "tasks";
   if ("party" in record || "project" in record) return "clients";
-  if ("dates" in record || "subscriptions" in record || "bills" in record) return "money";
+  if ("dates" in record || "subscriptions" in record || "bills" in record || "money" in record)
+    return "money";
   if ("list" in record) return kinInMoney(record) ? "money" : "docs";
   return "docs";
 }

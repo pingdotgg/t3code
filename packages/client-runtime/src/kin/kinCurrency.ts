@@ -141,19 +141,6 @@ export function kinEstimate(money: KinMoney, rates: KinRates | null): KinEstimat
   };
 }
 
-/** Each foreign amount's estimate, by its exact text as a figure shows it. */
-export function kinEstimatesByLine(
-  amounts: ReadonlyArray<KinMoney>,
-  rates: KinRates | null,
-): ReadonlyMap<string, KinEstimate> {
-  const held = new Map<string, KinEstimate>();
-  for (const money of amounts) {
-    const estimate = kinEstimate(money, rates);
-    if (estimate !== null) held.set(kinMoneyText(money), estimate);
-  }
-  return held;
-}
-
 export interface KinTotalsEstimate {
   /** "about ₹14,60,000 in all": every currency counted, so the line is only there when it can be. */
   readonly all: string | null;

@@ -43,7 +43,7 @@ import { kinWorkDueLabel, type KinWorkRef } from "./kinWork.ts";
  * host's own, one per currency; this only words them, and adds a foreign one's "about ₹x".
  */
 
-export const KIN_CASH = {
+const KIN_CASH = {
   title: "Cash in the bank",
   loadFailed: "Couldn't load cash",
   none: "No confirmed bank statement yet. Send one in a chat and confirm it on its card.",

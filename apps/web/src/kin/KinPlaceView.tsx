@@ -103,7 +103,8 @@ import { KinClientDialog, KinProjectDialog } from "./KinWorkForms";
 import { useKinOwnerLevel, useKinSeesClients } from "./useKinOwnerLevel";
 import { KinWorkItemSheet, useKinOpenedKind } from "./KinWorkItemSheet";
 import { KinWorkListPage } from "./KinWorkLists";
-import { KinWorkMoney } from "./KinWorkMoney";
+import { KinMoneyPage, KinSendStatementButton, useKinMoneyPageTitle } from "./KinMoneyPages";
+import { KinMoneyActions, KinWorkMoney } from "./KinWorkMoney";
 import { KinWorkNewDialog } from "./KinWorkNewDialog";
 import { KinWorkNotice, KinWorkRowSkeletons, KinLoadFailed } from "./KinWorkParts";
 import { KinWorkProjectPage } from "./KinWorkProjects";
@@ -584,6 +585,8 @@ export function KinPlaceView({
   const opening = record !== null || taskPage;
   // Money's lists and places open as their own full-width page, never squeezed beside Money.
   const moneyPage = place === "money" && record !== null && !taskPage;
+  const moneyWhere = moneyPage && record !== null && "money" in record ? record : null;
+  const moneyPageTitle = useKinMoneyPageTitle(props, moneyWhere);
   // The map stands in for the list only with nothing open over it; a record opens from the list.
   const mapShown = place === "docs" && view === "map" && !opening;
 
@@ -643,7 +646,7 @@ export function KinPlaceView({
                   : moneyPage && record !== null && "list" in record
                     ? (kinListsOf(moneyLists).find((one) => one.list === record.list)?.name ??
                       title)
-                    : title}
+                    : (moneyPageTitle ?? title)}
           </h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
@@ -689,7 +692,17 @@ export function KinPlaceView({
           >
             <SearchIcon />
           </Button>
-          {place === "tasks" && addTask !== null ? (
+          {place === "money" && !opening && state._tag === "ready" ? (
+            <KinMoneyActions
+              {...props}
+              live={state.live}
+              stale={state.stale}
+              lists={moneyLists}
+              onOpenKey={setOpenKey}
+            />
+          ) : moneyWhere?.money === "bank" ? (
+            <KinSendStatementButton {...props} />
+          ) : place === "tasks" && addTask !== null ? (
             // Nothing can be saved without the host, so it waits greyed.
             <Button size="sm" disabled={!hostLinked} onClick={() => addTask(KIN_WORK_NO_DRAFT)}>
               <PlusIcon />
@@ -764,10 +777,8 @@ export function KinPlaceView({
           lists={moneyLists}
           onOpenList={openList}
           onOpenKey={setOpenKey}
+          onOpenPage={(money, figure) => open(figure === undefined ? { money } : { money, figure })}
           onDates={() => open({ dates: true })}
-          onSubscriptions={() => open({ subscriptions: true })}
-          onBills={(batchId) => open({ bills: batchId })}
-          onOpenDoc={openDoc}
         />
       );
     if (mapShown)
@@ -941,6 +952,23 @@ export function KinPlaceView({
           batchId={shown.bills}
           onOpenKey={fromRecord.task}
           onOpenBatch={(batchId) => fromRecord.open({ bills: batchId })}
+        />
+      );
+    if ("money" in shown)
+      return (
+        <KinMoneyPage
+          key={JSON.stringify(shown)}
+          {...props}
+          where={shown}
+          live={state.live}
+          stale={state.stale}
+          directory={directory}
+          lists={moneyLists}
+          onOpenList={fromRecord.list}
+          onOpenKey={fromRecord.task}
+          onOpenDoc={(doc) => fromRecord.doc(doc)}
+          onDates={() => fromRecord.open({ dates: true })}
+          onSubscriptions={() => fromRecord.open({ subscriptions: true })}
         />
       );
     if ("dates" in shown)
