@@ -406,17 +406,20 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-export function terminalSelectionLineRange(position: {
-  start: { y: number };
-  end: { y: number };
-}): {
+/** Rows of a selection that hold text: a drag over blank rows selects them but adds only newlines. */
+export function terminalSelectionLineRange(
+  position: { start: { y: number }; end: { y: number } },
+  selectionText: string,
+): {
   lineStart: number;
   lineEnd: number;
 } {
-  const lineStart = position.start.y + 1;
+  const text = selectionText.replace(/\r\n/g, "\n");
+  const lineStart = position.start.y + 1 + (/^\n*/.exec(text)?.[0].length ?? 0);
+  const trailing = /\n*$/.exec(text)?.[0].length ?? 0;
   return {
     lineStart,
-    lineEnd: Math.max(lineStart, position.end.y + 1),
+    lineEnd: Math.max(lineStart, position.end.y + 1 - trailing),
   };
 }
 
@@ -862,7 +865,7 @@ function TerminalSessionViewport({
         if (!selectionPosition || normalizedText.length === 0) {
           return null;
         }
-        const { lineStart, lineEnd } = terminalSelectionLineRange(selectionPosition);
+        const { lineStart, lineEnd } = terminalSelectionLineRange(selectionPosition, selectionText);
         return {
           clipboardText: selectionText,
           selection: {
