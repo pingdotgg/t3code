@@ -931,7 +931,9 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                 );
               }
               // Electron consults this for every File System Access grant, overriding the read grant the native picker gives.
-              if (permission === "fileSystem") return details?.fileAccessType === "readable";
+              // Directories stay denied: Chrome confirms before a site reads one, and this handler cannot prompt.
+              if (permission === "fileSystem")
+                return details?.fileAccessType === "readable" && details.isDirectory === false;
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
             },
           );

@@ -492,6 +492,15 @@ describe("BrowserSession", () => {
           isMainFrame: true,
         }) as boolean,
       );
+      assert.isFalse(
+        checkHandler(null, "fileSystem", "http://127.0.0.1:8000", {
+          filePath: "/tmp",
+          isDirectory: true,
+          fileAccessType: "readable",
+          requestingUrl: "http://127.0.0.1:8000/",
+          isMainFrame: true,
+        }) as boolean,
+      );
     }).pipe(Effect.provide(layer)),
   );
 
