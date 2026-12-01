@@ -40,6 +40,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
+const CODEX_MAX_OUTPUT_CHARS = 128_000;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
 // Codex also reads the legacy connectors key for apps.
 const CODEX_NO_PLUGIN_ARGS = [
@@ -116,7 +117,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       Stream.decodeText(),
       Stream.runFold(
         () => "",
-        (acc, chunk) => acc + chunk,
+        (acc, chunk) =>
+          acc.length >= CODEX_MAX_OUTPUT_CHARS
+            ? acc
+            : acc + chunk.slice(0, CODEX_MAX_OUTPUT_CHARS - acc.length),
       ),
       Effect.mapError((cause) =>
         normalizeCliError("codex", operation, cause, "Failed to collect process output"),
@@ -218,7 +222,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
       const [stdout, , exitCode] = yield* Effect.all(
         [
-          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          readStreamAsString("mcp list", child.stdout),
           child.stderr.pipe(Stream.runDrain),
           child.exitCode,
         ],

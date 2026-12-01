@@ -589,6 +589,28 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
+  it.effect("caps Codex CLI error output", () =>
+    withFakeCodexEnv(
+      { output: "", stderr: "x".repeat(130_000), exitCode: 1 },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const exit = yield* textGeneration
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this thread",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.exit);
+          expect(Exit.isFailure(exit)).toBe(true);
+          if (Exit.isFailure(exit)) {
+            expect(Cause.squash(exit.cause)).toMatchObject({
+              detail: `Codex CLI command failed: ${"x".repeat(128_000)}`,
+            });
+          }
+        }),
+    ),
+  );
+
   it.effect("passes exec-safe launch args into codex exec", () =>
     withFakeCodexEnv(
       {
