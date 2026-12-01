@@ -182,9 +182,12 @@ describe("terminal shell integration", () => {
           const { stderr } = runBash({ paths, home, login: false, commands: `PS1='${prompt}'\n` });
           const drawnAt = stderr.indexOf("sub\r\nst> ");
           expect.soft(drawnAt, prompt).toBeGreaterThan(0);
-          const drawn = stderr.slice(stderr.lastIndexOf("\n", drawnAt - 1));
-          expect.soft(drawn, prompt).not.toContain(PROMPT_LINE_START);
-          expect.soft(drawn, prompt).not.toContain(INPUT_START);
+          // The host's first prompt can end on the same line, so check only the
+          // marks right around the prompt drawn after PS1 changes.
+          const before = stderr.slice(0, drawnAt).replace(/q$/, "");
+          const after = stderr.slice(drawnAt + "sub\r\nst> ".length);
+          expect.soft(before.endsWith(PROMPT_LINE_START), prompt).toBe(false);
+          expect.soft(after.startsWith(INPUT_START), prompt).toBe(false);
         }
         // A substitution that closes before the last \n still gets the marks, even
         // when the last line has a parenthesis of its own.
