@@ -2908,37 +2908,52 @@ describe("MessagesTimeline thread find", () => {
     const firstText = "Needle in the loaded turn";
     const skippedText = "Needle in the skipped turn";
     const first = message(firstText, {}, "loaded");
-    const skipped = message(skippedText, {}, "skipped");
+    const failing = message("Needle that fails to load", { role: "assistant" }, "failing");
+    const skipped = message(
+      `${"line\n\n".repeat(60)}${skippedText}`,
+      { role: "assistant" },
+      "skipped",
+    );
     const latest = message("Latest turn", {}, "latest");
+    const onLoadEarlier = vi.fn<(target?: string) => void>();
 
     function Timeline() {
       const [error, setError] = useState<string | null>(null);
+      const [loading, setLoading] = useState(false);
       const [loaded, setLoaded] = useState(false);
       const [match, setMatch] = useState(first);
       return (
         <>
+          <button type="button" onClick={() => setMatch(failing)}>
+            Failing match
+          </button>
           <button type="button" onClick={() => setMatch(skipped)}>
             Next match
           </button>
           <MessagesTimeline
             {...base}
-            timelineEntries={loaded ? [first, skipped, latest] : [first, latest]}
+            timelineEntries={loaded ? [first, failing, skipped, latest] : [first, latest]}
             liveFollowEnabled={false}
             findOpen
             findExpanded
             findQuery="Needle"
-            findNavigationId={match === first ? 1 : 2}
+            findNavigationId={match === first ? 1 : match === failing ? 2 : 3}
             activeFindMatch={{ entryId: match.id, runId: null, occurrence: 0 }}
             historyControls={{
               hasMoreHistory: false,
-              loading: false,
+              loading,
               error,
               gaps: loaded ? [] : [{ seamItemId: "latest", ordinal: 9 }],
               onLoadGap: async () => setError("Could not load skipped turns"),
               onLoadEarlier: (target) => {
-                if (target !== skipped.id) return;
-                setError(null);
-                setLoaded(true);
+                onLoadEarlier(target);
+                setLoading(true);
+                void Promise.resolve().then(() => {
+                  setLoading(false);
+                  if (target === failing.id) return setError("Could not load the match");
+                  setError(null);
+                  setLoaded(true);
+                });
               },
             }}
           />
@@ -2950,6 +2965,9 @@ describe("MessagesTimeline thread find", () => {
     await expect.element(screen.getByText(firstText, { exact: true })).toBeVisible();
     await click(screen.button("Load skipped turns"));
     await expect.element(screen.getByText("Could not load skipped turns")).toBeVisible();
+    // The failed request settles inside the click; staying selected must not retry it.
+    await click(screen.button("Failing match"));
+    await click(screen.button("Failing match"));
     await click(screen.button("Next match"));
 
     await vi.waitFor(() =>
@@ -2957,6 +2975,17 @@ describe("MessagesTimeline thread find", () => {
         skippedText,
       ),
     );
+    expect(onLoadEarlier.mock.calls).toEqual([[failing.id], [skipped.id]]);
+    const viewport = base.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const bounds = viewport.getBoundingClientRect();
+      const top = screen
+        .getByText(skippedText, { exact: true })
+        .element()
+        .getBoundingClientRect().top;
+      expect(top).toBeGreaterThanOrEqual(bounds.top);
+      expect(top).toBeLessThan(bounds.bottom);
+    });
   });
 
   it("reveals the previous match in a table without scrolling a sibling table", async () => {
