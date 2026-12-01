@@ -2646,7 +2646,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const activation = goalActivations.get(nativeThreadId);
           if (
             activation !== undefined &&
-            (goal?.status !== "paused" || goal.objective !== activation.wakeObjective)
+            (goal === null ||
+              goal.objective !== activation.wakeObjective ||
+              goal.status === "active" ||
+              goal.status === "complete")
           ) {
             activation.wakeObjective = undefined;
           }
