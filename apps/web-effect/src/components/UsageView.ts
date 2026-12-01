@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
 import { RefreshCw, X } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
@@ -58,17 +59,18 @@ import {
   UsageModel,
   UsageProps,
   UsageWindowDays,
+  PriceTarget,
   type PriceDialog,
-  type UsageEnvironment,
 } from "./usage/usageModel.ts";
 import { UsageModelDialog } from "./usage/UsageModelDialog.ts";
 import { SEGMENTED_CLASS, UsageOverview, UsageSkeleton } from "./usage/UsageOverview.ts";
 import { UsagePriceDialog } from "./usage/UsagePriceDialog.ts";
 import {
   emptyPriceRow,
+  mergedPriceRows,
+  rowsForSource,
   USAGE_PRICE_FIELDS,
   usagePricePatch,
-  usagePriceRows,
   usagePriceRowsChanged,
 } from "./usage/usagePrices.ts";
 import {
@@ -106,26 +108,80 @@ class FetchUsageEnvironment extends Command.Service<FetchUsageEnvironment>()(
   );
 }
 
+/** Runs `effect` against `environmentId`'s services; the primary's are the component's own. */
+const inEnvironmentEffect =
+  (environmentId: EnvironmentId) =>
+  <A, E>(effect: Effect.Effect<A, E, WorkflowsApi.WorkflowsApi>) =>
+    Effect.gen(function* () {
+      const services = yield* EnvironmentServices.EnvironmentServices;
+      return environmentId === (yield* services.primaryId)
+        ? yield* effect
+        : yield* effect.pipe(Effect.provide(services.get(environmentId)));
+    });
+
 class SaveUsagePrices extends Command.Service<SaveUsagePrices>()("usage/SaveUsagePrices", {
   args: {
+    environmentId: EnvironmentId,
     usagePriceOverrides: Schema.Record(Schema.String, Schema.NullOr(UsageModelPriceOverride)),
     usageModelAliases: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   },
   success: UsageMessage,
+  mode: "concurrent",
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      WorkflowsApi.WorkflowsApi,
-      (api) =>
-        ({ usagePriceOverrides, usageModelAliases }) =>
-          api.usage.savePrices({ usagePriceOverrides, usageModelAliases }).pipe(
-            Effect.match({
-              onSuccess: () => UsageMessage.SucceededSavePrices(),
-              onFailure: (error) =>
-                UsageMessage.FailedSavePrices({ message: usageErrorText(error) }),
-            }),
-          ),
-    ),
+    Effect.gen(function* () {
+      const context = yield* Effect.context<
+        WorkflowsApi.WorkflowsApi | EnvironmentServices.EnvironmentServices
+      >();
+      return ({ environmentId, usagePriceOverrides, usageModelAliases }) =>
+        WorkflowsApi.WorkflowsApi.pipe(
+          Effect.flatMap((api) => api.usage.savePrices({ usagePriceOverrides, usageModelAliases })),
+          inEnvironmentEffect(environmentId),
+          Effect.provideContext(context),
+          Effect.match({
+            onSuccess: () => UsageMessage.SucceededSavePrices({ environmentId }),
+            onFailure: (error) =>
+              UsageMessage.FailedSavePrices({ environmentId, message: usageErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** One environment's saved prices for the prices dialog. */
+class LoadPriceTarget extends Command.Service<LoadPriceTarget>()("usage/LoadPriceTarget", {
+  args: { environmentId: EnvironmentId, label: Schema.String, unavailable: Schema.String },
+  success: UsageMessage,
+  mode: "concurrent",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<
+        WorkflowsApi.WorkflowsApi | EnvironmentServices.EnvironmentServices
+      >();
+      return ({ environmentId, label, unavailable }) =>
+        WorkflowsApi.WorkflowsApi.pipe(
+          Effect.flatMap((api) => api.usage.environment),
+          inEnvironmentEffect(environmentId),
+          Effect.provideContext(context),
+          Effect.match({
+            onSuccess: (environment) =>
+              UsageMessage.LoadedPriceTarget({
+                target: {
+                  environmentId,
+                  label,
+                  prices: environment.prices,
+                  aliases: environment.aliases,
+                  unavailable: null,
+                },
+              }),
+            onFailure: () =>
+              UsageMessage.LoadedPriceTarget({
+                target: { environmentId, label, prices: null, aliases: {}, unavailable },
+              }),
+          }),
+        );
+    }),
   );
 }
 
@@ -258,19 +314,74 @@ const PRICE_FIELD_KEYS = new Set<string>([
   ...USAGE_PRICE_FIELDS.map((field) => field.key),
 ]);
 
-const savedPriceRows = (environment: UsageEnvironment | null) =>
-  environment === null ? [] : usagePriceRows(environment.prices, environment.aliases);
+const pricedTargets = (dialog: PriceDialog) =>
+  dialog.selectedIds === null
+    ? dialog.targets
+    : dialog.targets.filter((target) => dialog.selectedIds!.includes(target.environmentId));
 
-const openPriceDialog = (environment: UsageEnvironment | null, model?: string): PriceDialog => {
-  const rows = savedPriceRows(environment);
+const savedDialogRows = (dialog: PriceDialog) => mergedPriceRows(pricedTargets(dialog));
+
+const priceDialogChanged = (dialog: PriceDialog) =>
+  usagePriceRowsChanged(dialog.rows, savedDialogRows(dialog));
+
+/** The rows the selected environments hold, plus a new row for the model it opened for. */
+const withSavedRows = (dialog: PriceDialog): PriceDialog => {
+  const rows = savedDialogRows(dialog);
+  const model = dialog.initialModel;
   return {
+    ...dialog,
+    error: null,
     rows:
-      model === undefined || rows.some((row) => row.model === model)
+      model === null || rows.some((row) => row.model === model)
         ? rows
         : [...rows, emptyPriceRow("new-0", model)],
+  };
+};
+
+/** apps/web's UsagePriceOverrides opens on the page's environments and loads each one's prices. */
+const openPriceDialog = (
+  props: UsageProps,
+  model: UsageModel,
+  resolve: MFunctionType,
+  initialModel?: string,
+) => {
+  const choices =
+    (props.environments ?? []).length > 0
+      ? (props.environments ?? [])
+      : [
+          {
+            environmentId: props.primaryEnvironmentId,
+            label: model.environment?.label ?? resolve(msg("This environment")),
+          },
+        ];
+  const unavailable = resolve(msg("Prices not loaded"));
+  const targets: ReadonlyArray<PriceTarget> = choices.map((choice) =>
+    model.environment?.environmentId === choice.environmentId
+      ? {
+          ...choice,
+          prices: model.environment.prices,
+          aliases: model.environment.aliases,
+          unavailable: null,
+        }
+      : { ...choice, prices: null, aliases: {}, unavailable },
+  );
+  const chosen = props.selectedEnvironmentIds;
+  const dialog = withSavedRows({
+    rows: [],
     error: null,
     nextId: 1,
-    saved: false,
+    initialModel: initialModel ?? null,
+    targets,
+    selectedIds:
+      chosen == null
+        ? null
+        : chosen.filter((id) => targets.some((target) => target.environmentId === id)),
+    applyMenuOpen: false,
+    results: [],
+  });
+  return {
+    dialog,
+    loads: choices.map((choice) => LoadPriceTarget.make({ ...choice, unavailable })),
   };
 };
 
@@ -377,10 +488,12 @@ const UsageViewBase = Html.component({
       RequestedCloseEnvironmentMenu: ($) => $.evolve({ environmentMenuOpen: false }),
       PickedEnvironmentMenuItem: ($, { value }) => {
         if (value === MODEL_PRICES) {
-          return $.evolve({
-            environmentMenuOpen: false,
-            priceDialog: openPriceDialog($.model.environment),
-          });
+          const { dialog, loads } = openPriceDialog(
+            $.props,
+            $.model,
+            messagesFor($.reads.i18n?.locale),
+          );
+          return $.evolve({ environmentMenuOpen: false, priceDialog: dialog }).run(...loads);
         }
         if (value === ALL_ENVIRONMENTS) {
           return $.emit(
@@ -443,13 +556,7 @@ const UsageViewBase = Html.component({
             );
       },
       ChangedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
-      SucceededFetchEnvironment: ($, { environment }) =>
-        $.evolve({
-          environment,
-          // After a save the dialog shows what the server now holds.
-          priceDialog: (dialog) =>
-            dialog?.saved === true ? { ...openPriceDialog(environment), saved: true } : dialog,
-        }),
+      SucceededFetchEnvironment: ($, { environment }) => $.evolve({ environment }),
       LoadedSummary: ($, { key, summary, window }) =>
         $.evolve({
           window,
@@ -500,11 +607,65 @@ const UsageViewBase = Html.component({
         }),
       RequestedOpenSegment: ($, { key }) => $.evolve({ openSegment: key }),
       RequestedCloseSegment: ($) => $.evolve({ openSegment: null }),
-      PressedSetModelPrice: ($, { model }) =>
-        $.evolve({ selectedModel: null, priceDialog: openPriceDialog($.model.environment, model) }),
+      PressedSetModelPrice: ($, { model }) => {
+        const { dialog, loads } = openPriceDialog(
+          $.props,
+          $.model,
+          messagesFor($.reads.i18n?.locale),
+          model,
+        );
+        return $.evolve({ selectedModel: null, priceDialog: dialog }).run(...loads);
+      },
       RequestedClosePriceDialog: ($) => $.evolve({ priceDialog: null }),
       PressedDiscardPriceChanges: ($) =>
-        $.evolve({ priceDialog: openPriceDialog($.model.environment) }),
+        $.evolve({
+          priceDialog: (dialog) =>
+            dialog === null ? null : withSavedRows({ ...dialog, results: [] }),
+        }),
+      RequestedOpenApplyMenu: ($) =>
+        $.evolve({
+          priceDialog: (dialog) => (dialog === null ? null : { ...dialog, applyMenuOpen: true }),
+        }),
+      RequestedCloseApplyMenu: ($) =>
+        $.evolve({
+          priceDialog: (dialog) => (dialog === null ? null : { ...dialog, applyMenuOpen: false }),
+        }),
+      PickedApplyTo: ($, { value }) => {
+        const dialog = $.model.priceDialog;
+        if (dialog === null || priceDialogChanged(dialog)) return $.model;
+        const all = dialog.targets.map((target) => target.environmentId);
+        const current = pricedTargets(dialog).map((target) => target.environmentId);
+        let selectedIds: ReadonlyArray<EnvironmentId> | null;
+        if (value === ALL_ENVIRONMENTS) {
+          selectedIds = dialog.selectedIds === null ? [] : null;
+        } else {
+          const picked = all.find((id) => id === value);
+          if (picked === undefined) return $.model;
+          const next = current.includes(picked)
+            ? current.filter((id) => id !== picked)
+            : [...current, picked];
+          // Ticking every environment is "All environments" again, as in apps/web.
+          selectedIds = next.length === all.length ? null : next;
+        }
+        return $.evolve({ priceDialog: withSavedRows({ ...dialog, selectedIds, results: [] }) });
+      },
+      LoadedPriceTarget: ($, { target }) =>
+        $.evolve({
+          priceDialog: (dialog) => {
+            if (dialog === null) return null;
+            const next = {
+              ...dialog,
+              targets: dialog.targets.map((entry) =>
+                entry.environmentId === target.environmentId ? target : entry,
+              ),
+            };
+            // Unedited rows follow what the server holds, as after a save that went through.
+            const settled = dialog.results.every((result) => result.status === "saved");
+            return !priceDialogChanged(dialog) || (dialog.results.length > 0 && settled)
+              ? withSavedRows(next)
+              : next;
+          },
+        }),
       PressedAddPriceRow: ($) =>
         $.evolve({
           priceDialog: (dialog) =>
@@ -512,7 +673,7 @@ const UsageViewBase = Html.component({
               ? null
               : {
                   ...dialog,
-                  saved: false,
+                  results: [],
                   rows: [...dialog.rows, emptyPriceRow(`new-${dialog.nextId}`)],
                   nextId: dialog.nextId + 1,
                 },
@@ -524,7 +685,7 @@ const UsageViewBase = Html.component({
               ? null
               : {
                   ...dialog,
-                  saved: false,
+                  results: [],
                   error: null,
                   rows: dialog.rows.flatMap((row) =>
                     row.id !== id
@@ -544,42 +705,114 @@ const UsageViewBase = Html.component({
                   ? null
                   : {
                       ...dialog,
-                      saved: false,
+                      results: [],
                       error: null,
                       rows: dialog.rows.map((row) =>
-                        row.id === id ? { ...row, [field]: value } : row,
+                        row.id === id
+                          ? {
+                              ...row,
+                              [field]: value,
+                              mixed: row.mixed.filter((key) => key !== field),
+                            }
+                          : row,
                       ),
                     },
             }),
       SubmittedPrices: ($) => {
         const dialog = $.model.priceDialog;
-        const environment = $.model.environment;
-        if (dialog === null || environment === null) return $.model;
-        const patch = usagePricePatch(dialog.rows, environment, messagesFor($.reads.i18n?.locale));
-        if (patch._tag === "invalid") {
-          return $.evolve({ priceDialog: { ...dialog, error: patch.message } });
+        if (dialog === null) return $.model;
+        const resolve = messagesFor($.reads.i18n?.locale);
+        const failed = dialog.results.filter((result) => result.status === "failed");
+        const destinations =
+          failed.length > 0
+            ? dialog.targets.filter((target) =>
+                failed.some((result) => result.environmentId === target.environmentId),
+              )
+            : pricedTargets(dialog);
+        if (destinations.length === 0) return $.model;
+        const plans = destinations.map((target) => ({
+          target,
+          patch:
+            target.unavailable === null
+              ? usagePricePatch(
+                  rowsForSource(dialog.rows, target),
+                  { label: target.label, prices: target.prices ?? {}, aliases: target.aliases },
+                  resolve,
+                )
+              : null,
+        }));
+        const invalid = plans.find((plan) => plan.patch?._tag === "invalid")?.patch;
+        if (invalid?._tag === "invalid") {
+          return $.evolve({ priceDialog: { ...dialog, error: invalid.message } });
         }
-        return $.run(
-          SaveUsagePrices.make({
-            usagePriceOverrides: patch.usagePriceOverrides,
-            usageModelAliases: patch.usageModelAliases,
-          }),
+        const results = plans.map(({ target, patch }) => ({
+          environmentId: target.environmentId,
+          label: target.label,
+          status: patch === null ? ("failed" as const) : ("saving" as const),
+          error: patch === null ? target.unavailable : null,
+        }));
+        const kept = dialog.results.filter(
+          (result) => !results.some((next) => next.environmentId === result.environmentId),
+        );
+        return $.evolve({
+          priceDialog: { ...dialog, error: null, results: [...kept, ...results] },
+        }).run(
+          ...plans.flatMap(({ target, patch }) =>
+            patch?._tag === "patch"
+              ? [
+                  SaveUsagePrices.make({
+                    environmentId: target.environmentId,
+                    usagePriceOverrides: patch.usagePriceOverrides,
+                    usageModelAliases: patch.usageModelAliases,
+                  }),
+                ]
+              : [],
+          ),
         );
       },
-      SucceededSavePrices: ($) =>
-        $.evolve({
-          priceDialog: (dialog) => (dialog === null ? null : { ...dialog, saved: true }),
+      SucceededSavePrices: ($, { environmentId }) => {
+        const target = $.model.priceDialog?.targets.find(
+          (entry) => entry.environmentId === environmentId,
+        );
+        return $.evolve({
+          priceDialog: (dialog) =>
+            dialog === null
+              ? null
+              : {
+                  ...dialog,
+                  results: dialog.results.map((result) =>
+                    result.environmentId === environmentId
+                      ? { ...result, status: "saved" as const, error: null }
+                      : result,
+                  ),
+                },
           refreshes: (count) => count + 1,
-        }).run(FetchUsageEnvironment.make({})),
-      FailedSavePrices: ($, { message }) =>
+        }).run(
+          ...(target === undefined
+            ? []
+            : [
+                LoadPriceTarget.make({
+                  environmentId,
+                  label: target.label,
+                  unavailable: messagesFor($.reads.i18n?.locale)(msg("Prices not loaded")),
+                }),
+              ]),
+          ...(environmentId === $.model.environment?.environmentId
+            ? [FetchUsageEnvironment.make({})]
+            : []),
+        );
+      },
+      FailedSavePrices: ($, { environmentId, message }) =>
         $.evolve({
           priceDialog: (dialog) =>
             dialog === null
               ? null
               : {
                   ...dialog,
-                  error: messagesFor($.reads.i18n?.locale)(
-                    msg("Not saved · {error}", { error: message }),
+                  results: dialog.results.map((result) =>
+                    result.environmentId === environmentId
+                      ? { ...result, status: "failed" as const, error: message }
+                      : result,
                   ),
                 },
         }),
@@ -1099,7 +1332,6 @@ const UsageViewBase = Html.component({
           : (merged.models.find(
               (entry) => `${entry.provider}:${entry.model}` === model.selectedModel,
             ) ?? null);
-      const savedRows = savedPriceRows(model.environment);
 
       // apps/web's AppRouteModal: a press on the backdrop closes the page, as Esc does.
       return h.div
@@ -1157,9 +1389,8 @@ const UsageViewBase = Html.component({
                 : UsagePriceDialog(h, {
                     m,
                     dialog: model.priceDialog,
-                    selection: selectedLabel,
-                    destination: primaryLabel,
-                    changed: usagePriceRowsChanged(model.priceDialog.rows, savedRows),
+                    selected: pricedTargets(model.priceDialog),
+                    changed: priceDialogChanged(model.priceDialog),
                     saving: h.isRunning(SaveUsagePrices),
                   }),
               model.confirmingCredit === null
@@ -1172,9 +1403,10 @@ const UsageViewBase = Html.component({
   .pipe(
     Component.provide(FetchUsageEnvironment.layer),
     Component.provide(SaveUsagePrices.layer),
+    Component.provide(LoadPriceTarget.layer),
     Component.provide(RedeemResetCredit.layer),
     Component.provide(SaveUsageAccess.layer),
   );
 
-/** Summaries and limits come from every selected environment; prices and credits are the primary's. */
+/** Summaries, limits and prices come from every selected environment; credits are the primary's. */
 export const UsageView = UsageViewBase;

@@ -228,6 +228,8 @@ export default defineConfig({
       ]),
     ),
   },
+  // Preview workers import their engines on demand, which classic (IIFE) workers cannot split.
+  worker: { format: "es" },
   build: {
     outDir: "dist",
     emptyOutDir: true,

@@ -56,6 +56,7 @@ import { Icons } from "../Icons.ts";
 import * as DesktopPreviewHost from "../desktop/preview/DesktopPreviewHost.ts";
 import { hostsNatively } from "../desktop/preview/DesktopPreviewHost.ts";
 import { HostedBrowserPage } from "../desktop/preview/hostedBrowserPage.ts";
+import { makeAnnotationVoice } from "../desktop/speech/annotationVoice.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { PanelIcons } from "../panel/panelIcons.ts";
 import { CopyText } from "../panel/clipboard.ts";
@@ -449,7 +450,9 @@ export const PreviewSurfaceNoDeps = Html.component({
       // An interrupted pick asks the page to cancel its picker.
       return $.model.picking
         ? $.evolve({ picking: false }).run(Command.interrupt(PickElement))
-        : $.evolve({ picking: true, pickOutcome: null, error: null }).run(PickElement.make(target));
+        : $.evolve({ picking: true, pickOutcome: null, error: null }).run(
+            PickElement.make({ ...target, locale: $.reads.i18n.locale }),
+          );
     },
     FinishedPick: ($, { outcome }) =>
       $.evolve({
@@ -1232,7 +1235,7 @@ const savedArtifact = (artifact: SavedArtifact): SavedArtifact => ({
 
 /** apps/web's handlePickElement: the annotation, and its cropped screenshot, go to the composer. */
 class PickElement extends Command.Service<PickElement>()("t3/preview/PickElement", {
-  args: PreviewTarget,
+  args: { ...PreviewTarget, locale: Schema.String },
   success: PreviewSurfaceMessage,
   mode: "switch",
 }) {
@@ -1240,9 +1243,15 @@ class PickElement extends Command.Service<PickElement>()("t3/preview/PickElement
     Effect.gen(function* () {
       const host = yield* DesktopPreviewHost.DesktopPreviewHost;
       const inbox = yield* PreviewComposerInbox;
-      return ({ threadId, tabId }) =>
+      const annotationVoice = yield* makeAnnotationVoice;
+      return ({ threadId, tabId, locale }) =>
         Effect.gen(function* () {
-          const result = yield* host.pickElement(threadId, tabId, yield* inbox.accepting(threadId));
+          const result = yield* host.pickElement(
+            threadId,
+            tabId,
+            yield* inbox.accepting(threadId),
+            yield* annotationVoice(locale),
+          );
           if (result === null) return PreviewSurfaceMessage.FinishedPick({ outcome: "cancelled" });
           // The annotation goes without its crop when that failed, so the prompt claims no image.
           const screenshot = previewAnnotationScreenshot(result.annotation);

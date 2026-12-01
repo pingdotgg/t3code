@@ -233,6 +233,7 @@ const faviconTargets = (model: ProjectsSettingsModel) =>
     id: project.id,
     environmentId: project.environmentId,
     cwd: project.workspaceRoot,
+    faviconPath: project.faviconPath,
   }));
 
 /** apps/web's SettingsScopeNotice row: a project group, its state and its folder. */

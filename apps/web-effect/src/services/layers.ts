@@ -31,6 +31,8 @@ import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 import * as DesktopPreviewHost from "../components/desktop/preview/DesktopPreviewHost.ts";
 import * as PortForwards from "../components/desktop/preview/PortForwards.ts";
 import * as SnapShots from "../components/desktop/snapshot/SnapShots.ts";
+import * as UpdateEverything from "../components/desktop/updates/UpdateEverything.ts";
+import * as UpdateFleet from "../components/desktop/updates/UpdateFleet.ts";
 import * as UpdateTracks from "../components/desktop/updates/UpdateTracks.ts";
 
 /**
@@ -60,6 +62,10 @@ export const layer = Layer.mergeAll(
   PortForwards.layer,
   SnapShots.layer,
   UpdateTracks.layer,
+  UpdateEverything.layer.pipe(
+    Layer.provideMerge(UpdateFleet.layer),
+    Layer.provide(DesktopHost.layer),
+  ),
 ).pipe(
   Layer.provideMerge(ServerConfig.layer),
   Layer.provideMerge(T3Rpc.layerForEnvironment(null)),
@@ -114,6 +120,7 @@ export const makeMemory = (
     PortForwards.layerUnavailable,
     SnapShots.layerUnavailable,
     UpdateTracks.layerUnavailable,
+    UpdateEverything.layerFor(UpdateFleet.layerEmpty, DesktopHost.layerUnavailable),
     RelayClientInstall.layer,
     T3Rpc.layerUnavailable,
   ).pipe(

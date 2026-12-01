@@ -75,6 +75,8 @@ const annotation: PreviewAnnotationPayload = {
   createdAt: "2026-11-30T00:00:00.000Z",
 };
 
+const pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = [];
+
 // The desktop bridge's preview calls, for a tab this window draws in a webview.
 const fakeHost = Layer.succeed(
   DesktopPreviewHost.DesktopPreviewHost,
@@ -85,7 +87,11 @@ const fakeHost = Layer.succeed(
     present: () => Effect.void,
     run: () => Effect.void,
     openDevTools: () => Effect.void,
-    pickElement: () => Effect.succeed({ annotation, submission: "attach" }),
+    pickElement: (_threadId, _tabId, _sendEnabled, voice) =>
+      Effect.sync(() => {
+        pickVoices.push(voice);
+        return { annotation, submission: "attach" } as const;
+      }),
     captureScreenshot: (_threadId, tabId) =>
       Effect.succeed({
         id: "shot-1",
@@ -154,6 +160,8 @@ it.effect("annotating and capturing a desktop preview hand both to that thread's
     assert.deepStrictEqual(deliveries[0]?.annotation?.elementIds, ["element-1"]);
     assert.strictEqual(deliveries[0]?.files[0]?.name, "preview-annotation-annotation-1.png");
     assert.strictEqual(deliveries[0]?.send, false);
+    // The annotation editor gets dictation, keyed by its own session.
+    assert.match(pickVoices[0]?.config.sessionId ?? "", /^[0-9a-f-]{36}$/);
 
     yield* play.click(HtmlLocator.role("button", { name: "Capture screenshot" }));
     yield* play.expect(Locator.text("Screenshot saved")).toExist();
@@ -168,6 +176,7 @@ it.effect("annotating and capturing a desktop preview hand both to that thread's
         fakeHost,
         PreviewApi.layerMemory,
         SettingsCoreApi.layerMemory,
+        ComposerApi.layerMemory,
         Router.memory({ routes: AppRoute, url: "/" }),
         TestHost.layer(),
       ),

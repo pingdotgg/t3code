@@ -85,6 +85,8 @@ export const ProjectItem = Schema.Struct({
   /** The repository the server resolved; the sidebar groups clones on several machines by it. */
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
   workspaceRoot: Schema.String,
+  /** The icon file the project names, relative to its folder; absent finds one automatically. */
+  faviconPath: Schema.optional(Schema.NullOr(Schema.String)),
   /** Null when the project names none; callers then take the first provider's first model. */
   defaultProvider: Schema.NullOr(ProviderInstanceId),
   defaultModel: Schema.NullOr(Schema.String),
@@ -381,6 +383,7 @@ const projectShellProject = (environmentId: EnvironmentId, project: ShellProject
   repoName: project.repositoryIdentity?.displayName ?? null,
   repositoryIdentity: project.repositoryIdentity ?? null,
   workspaceRoot: project.workspaceRoot,
+  ...(project.faviconPath ? { faviconPath: project.faviconPath } : {}),
   defaultProvider: project.defaultModelSelection?.instanceId ?? null,
   defaultModel: project.defaultModelSelection?.model ?? null,
   scripts: project.scripts.map((s) => ({

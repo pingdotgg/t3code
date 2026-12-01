@@ -69,6 +69,14 @@ import { ThreadIcons } from "./threadIcons.ts";
 import { ThreadRow, workEntryLabel, workGroupSummary, type WorkEntry } from "./timeline.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import {
+  CITATION_CARD_CLASS,
+  citationCardLabel,
+  citationPath,
+  citationPreview,
+  OpenCitationSource,
+  splitCitations,
+} from "../../lib/markdown/citations.ts";
 
 // Opened only from a plan card; it loads on first use.
 const SavePlanToWorkspace = Component.lazy("SavePlanToWorkspace", () =>
@@ -113,6 +121,7 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   },
   DismissedQuestion: { requestId: RuntimeRequestId },
   PressedOpenThread: { threadId: ThreadId },
+  PressedCitation: { path: Schema.String },
   PressedStatusAction: { action: Schema.Literals(["unsettle", "unsnooze"]) },
   EmittedMarkdown: { event: ChatMarkdownEvents },
   LoadedEntryDetail: {
@@ -346,6 +355,54 @@ const hoverActions =
 const timestamp = (h: H, time: string) =>
   time && h.p.class("text-xs tabular-nums text-muted-foreground").children(time);
 
+/** The message's text with apps/web's quote cards in place of its citation links. */
+function userMessageText(h: H, m: MFunctionType, text: string) {
+  const segments = splitCitations(text);
+  if (segments.every((segment) => segment._tag === "text")) return text;
+  return segments.map((segment, index) => {
+    if (segment._tag === "text") {
+      // The card is a block, so the line breaks beside it would add blank lines.
+      return segment.text.replace(/^\n/, "").replace(/\n$/, "");
+    }
+    const { citation, leading, trailing } = segment;
+    const preview = citationPreview(citation);
+    return h.span
+      .key(`citation:${index}`)
+      .class(
+        CITATION_CARD_CLASS.outer,
+        leading ? "" : CITATION_CARD_CLASS.leadingGap,
+        trailing ? "" : CITATION_CARD_CLASS.trailingGap,
+      )
+      .children(
+        h.a
+          .attr("href", citationPath(citation))
+          .attr("aria-label", citationCardLabel(citation, m))
+          .attr("data-thread-find-ignore", "")
+          .class(CITATION_CARD_CLASS.link)
+          .on("click", () => TimelineRowMessage.PressedCitation({ path: citationPath(citation) }), {
+            preventDefault: true,
+          })
+          .children(
+            h.span
+              .attr("dir", "auto")
+              .class(CITATION_CARD_CLASS.preview)
+              .children(
+                preview.whole
+                  ? preview.text
+                  : [
+                      preview.before,
+                      h.mark.class(CITATION_CARD_CLASS.mark).children(preview.text),
+                      preview.after,
+                    ],
+              ),
+          ),
+        citation.comment
+          ? h.span.attr("dir", "auto").class(CITATION_CARD_CLASS.comment).children(citation.comment)
+          : null,
+      );
+  });
+}
+
 function renderUserMessage(
   h: H,
   m: MFunctionType,
@@ -443,7 +500,7 @@ function renderUserMessage(
                     ? "mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent);-webkit-mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)"
                     : "",
                 )
-                .children(row.text),
+                .children(userMessageText(h, m, row.text)),
               (row.attachments.length > 0 || row.context.length > 0) &&
                 h.div.class("mt-2 flex flex-wrap gap-1.5").children(
                   row.attachments.map((attachment, index) =>
@@ -1582,6 +1639,7 @@ export const TimelineRow = Html.component({
         $.emit(TimelineRowEvents.AnsweredQuestion({ requestId, answers })),
       DismissedQuestion: ($, { requestId }) =>
         $.emit(TimelineRowEvents.DismissedQuestion({ requestId })),
+      PressedCitation: ($, { path }) => $.run(OpenCitationSource.make({ path })),
       PressedOpenThread: ($, { threadId }) =>
         $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
       PressedStatusAction: ($, { action }) =>

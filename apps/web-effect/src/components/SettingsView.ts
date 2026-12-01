@@ -525,6 +525,7 @@ const SettingsViewBase = SettingsDef.make({
             id: projectKey(projectRefOf(project)),
             environmentId: project.environmentId,
             cwd: project.workspaceRoot,
+            faviconPath: project.faviconPath ?? null,
           }));
           return targets.length === 0
             ? []

@@ -103,6 +103,13 @@ export const ComposerModel = Schema.Struct({
   previews: Schema.Record(Schema.String, Schema.String),
   uploading: Schema.Number,
   uploadError: Schema.NullOr(Schema.String),
+  /**
+   * Desktop captures flying into the attachment row: each tile is the flight's destination, and
+   * shows the capture once it arrives, until its upload settles.
+   */
+  snapShotLandings: Schema.Array(
+    Schema.Struct({ id: Schema.String, previewUrl: Schema.NullOr(Schema.String) }),
+  ),
   dismissedTrigger: Schema.NullOr(Schema.String),
   menuIndex: Schema.Number,
   fileQuery: Schema.NullOr(Schema.String),
@@ -193,10 +200,23 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     send: Schema.Boolean,
   },
   PastedLongText: { text: Schema.String },
-  SucceededUploadFile: { attachment: UploadedAttachment, previewUrl: Schema.NullOr(Schema.String) },
-  FailedUploadFile: { message: Schema.String },
+  SucceededUploadFile: {
+    attachment: UploadedAttachment,
+    previewUrl: Schema.NullOr(Schema.String),
+    snapShotId: Schema.optional(Schema.String),
+  },
+  FailedUploadFile: { message: Schema.String, snapShotId: Schema.optional(Schema.String) },
+  /** The desktop app began a window capture, which can fly into the attachment row. */
+  StartedSnapShot: { id: Schema.String },
+  ReceivedSnapShot: {
+    id: Schema.String,
+    file: Schema.instanceOf(File),
+    previewUrl: Schema.NullOr(Schema.String),
+  },
+  /** A capture's tile waited out the desktop's flight without the capture arriving. */
+  ExpiredSnapShotLanding: { id: Schema.String },
   /** The desktop app lost a window capture; empty when it gave no reason. */
-  FailedSnapShot: { message: Schema.String },
+  FailedSnapShot: { message: Schema.String, id: Schema.NullOr(Schema.String) },
   RemovedAttachment: { id: ChatAttachmentId },
   EnteredDropZone: {},
   LeftDropZone: {},

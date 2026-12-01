@@ -21,6 +21,8 @@ export const THEME_STORAGE_KEY = "t3code:theme";
 export const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
 export const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
 export const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
+/** apps/web's copy of the themes the environment last published, for the first paint. */
+export const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
 export const THEME_FILE_VERSION = 1;
 
 export const CoreAppearanceMode = Schema.Literals(["system", "light", "dark"]);
@@ -56,6 +58,8 @@ export const CoreThemeState = Schema.Struct({
   appearanceMode: CoreAppearanceMode,
   halves: CoreThemeHalves,
   customThemes: Schema.Array(CoreThemeDefinition),
+  /** Themes the environment publishes; read-only, and installed themes win their ids. */
+  environmentThemes: Schema.Array(CoreThemeDefinition),
 });
 export type CoreThemeState = typeof CoreThemeState.Type;
 
@@ -72,6 +76,7 @@ export const DEFAULT_CORE_THEME_STATE: CoreThemeState = {
   appearanceMode: "system",
   halves: { light: null, dark: null },
   customThemes: [],
+  environmentThemes: [],
 };
 
 export const STANDARD_THEME_ID = "t3-code";
@@ -101,6 +106,9 @@ export function themeDefinitions(state: CoreThemeState): ReadonlyArray<CoreTheme
       ...(theme.variants ? { variants: theme.variants } : {}),
     })),
     ...state.customThemes,
+    ...state.environmentThemes.filter(
+      (theme) => !state.customThemes.some((custom) => custom.id === theme.id),
+    ),
   ];
 }
 

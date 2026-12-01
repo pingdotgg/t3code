@@ -3,7 +3,7 @@ import { Router } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
 import { Locator, TestHost } from "@effect/ui/testing";
-import { it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
 
 import { DiffView, DiffViewProps } from "./components/DiffView.ts";
+import { previewKindOf } from "./components/files/FilePreview.ts";
 import { TerminalDrawer, TerminalDrawerProps } from "./components/TerminalDrawer.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
@@ -402,3 +403,12 @@ it.effect("narrows a multi-repository turn diff to one repository", () =>
     yield* play.expect(HtmlLocator.role("region", { name: "server/src/server.ts" })).toExist();
   }).pipe(Effect.provide(Layer.provideMerge(multiRepositoryFiles, testLayer))),
 );
+
+it("routes Office documents, archives and databases to apps/web's worker previews", () => {
+  expect(
+    ["a.docx", "b.XLSX", "c.pptx", "d.odt", "e.rtf", "f.epub", "g.zip", "h.tgz", "i.db"].map(
+      previewKindOf,
+    ),
+  ).toEqual(["docx", "xlsx", "pptx", "odt", "rtf", "epub", "archive", "archive", "sqlite"]);
+  expect(["n.ipynb", "r.pdf", "s.ts"].map(previewKindOf)).toEqual(["text", "pdf", "text"]);
+});

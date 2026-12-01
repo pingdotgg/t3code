@@ -260,7 +260,11 @@ export class ThreadApi extends Context.Service<
     /** A thread's title from the environment's shell, or looked up once when the shell omits it. */
     readonly threadTitle: (threadId: ThreadId) => Stream.Stream<string>;
     /** The project's own icon file, shared with the sidebar's; null when it has none. */
-    readonly projectFavicon: (cwd: string) => Stream.Stream<string | null>;
+    /** The folder's icon: `faviconPath` when the project names one, else the one the server finds. */
+    readonly projectFavicon: (
+      cwd: string,
+      faviconPath?: string | null,
+    ) => Stream.Stream<string | null>;
     /** Starts syncing a thread the user is about to open; the shared cache keeps it a while. */
     readonly prefetch: (threadId: ThreadId) => Effect.Effect<void>;
     /** Local branch names, current first as git lists them. */
@@ -716,11 +720,11 @@ const make = Effect.gen(function* () {
         Stream.filter((title) => title.length > 0),
         Stream.changes,
       ),
-    projectFavicon: (cwd) =>
+    projectFavicon: (cwd, faviconPath) =>
       Stream.unwrap(
         Effect.map(environmentId, (environment) =>
           faviconUrls
-            .changes({ environmentId: environment, cwd, faviconPath: null })
+            .changes({ environmentId: environment, cwd, faviconPath: faviconPath ?? null })
             // The server's "no icon file" placeholder 404s; apps/web shows the monogram instead.
             .pipe(
               Stream.map((url) => (url !== null && isProjectFaviconFallbackUrl(url) ? null : url)),

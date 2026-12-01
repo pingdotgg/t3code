@@ -53,6 +53,8 @@ export const TabStrip = <M>(
     readonly onClose?: ((id: string) => M | undefined) | undefined;
     /** `toIndex` is the tab's index in the new order. */
     readonly onReorder?: ((fromId: string, toIndex: number) => M | undefined) | undefined;
+    /** A right-click on a tab, at the pointer. */
+    readonly onContextMenu?: ((id: string, x: number, y: number) => M | undefined) | undefined;
     /** Give each strip its own type so tabs can't be dropped into another strip. */
     readonly dragType?: string | undefined;
     readonly size?: TabStripSize | undefined;
@@ -68,7 +70,7 @@ export const TabStrip = <M>(
   const resolve = options.resolve ?? mFallback;
   const dragType = options.dragType ?? DEFAULT_DRAG_TYPE;
   const ids = options.tabs.map((tab) => tab.id);
-  const { onClose, onReorder } = options;
+  const { onClose, onReorder, onContextMenu } = options;
   return KitTabs(h, {
     key: options.key,
     props: {
@@ -97,10 +99,16 @@ export const TabStrip = <M>(
                     : "group/tab inline-flex shrink-0 items-center gap-1 rounded-md pr-1 pl-2 text-muted-foreground transition-colors hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-foreground",
                   panel ? "" : TAB_SIZES[options.size ?? "sm"],
                 );
+              const menuWrapper =
+                onContextMenu === undefined
+                  ? wrapper
+                  : wrapper.on("contextmenu", ({ x, y }) => onContextMenu(tab.id, x, y), {
+                      preventDefault: true,
+                    });
               const draggable =
                 onReorder === undefined
-                  ? wrapper
-                  : wrapper
+                  ? menuWrapper
+                  : menuWrapper
                       .draggable({ [dragType]: tab.id }, { effectAllowed: "move" })
                       .dropTarget({ accepts: [dragType], dropEffect: "move" })
                       .on("drop", ({ data, x, width }) => {

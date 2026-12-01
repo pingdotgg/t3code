@@ -825,6 +825,7 @@ export const NewThreadViewNoDeps = Html.component({
                       id: p.id,
                       environmentId: p.environmentId,
                       cwd: p.workspaceRoot,
+                      faviconPath: p.faviconPath ?? null,
                     })),
                   )
                   .pipe(

@@ -4,10 +4,13 @@ import {
   type DesktopUpdateChannel,
   DesktopUpdateChannelSchema,
   DesktopUpdateStateSchema,
+  EnvironmentId,
 } from "@t3tools/contracts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
 import { TriangleAlert } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
@@ -30,7 +33,6 @@ import {
   InstallDesktopUpdate,
   OpenReleaseNotes,
   outcomeToast,
-  SwitchUpdateTrack,
   UpdateOutcome,
   updateCommandLayers,
   updateStateSubscription,
@@ -46,13 +48,30 @@ import {
   updateDisabledReason,
   updateTooltip,
 } from "./updateLogic.ts";
+import {
+  CountRunningThreads,
+  everythingCommandLayers,
+  machinesSubscription,
+  PlanTrackSwitch,
+  runSubscription,
+  StartTrackSwitch,
+  TrackSwitchPlan,
+} from "./everythingCommands.ts";
+import { awaitsTrackSwitch, nothingToMove } from "./updateEverything.logic.ts";
+import { UpdateEverythingDialog } from "./UpdateEverythingDialog.ts";
+import { FleetMachinesSchema, planUpdateEverything } from "./updatePlan.ts";
 
 // Settings → About in the desktop app: apps/web's AboutVersionSection version row (check,
-// download, install), the update track switch, and the Rosetta warning. A switch moves this app
-// only; connected machines keep their track (apps/web moves them in its update-everything run).
+// download, install), the update track switch with apps/web's UpdateTrackSwitchDialog (this app
+// and every connected machine whose database allows it), and the Rosetta warning.
 
 /** apps/web shows the app's own build version; a dev shell's updater reports Electron's. */
 const BUILD_VERSION = import.meta.env.APP_VERSION as string | undefined;
+
+const RestartIds = Schema.Struct({
+  stopped: Schema.Array(EnvironmentId),
+  continuing: Schema.Array(EnvironmentId),
+});
 
 export const DesktopUpdateSettingsRowsProps = Schema.Struct({
   /** The version the page reports before the updater does. */
@@ -65,7 +84,84 @@ const DesktopUpdateSettingsRowsMessage = UiSchema.TaggedEnum({
   PressedReleaseNotes: { url: Schema.String },
   PickedUpdateTrack: { channel: DesktopUpdateChannelSchema },
   CompletedUpdateAction: { outcome: UpdateOutcome },
+  ReceivedMachines: { machines: FleetMachinesSchema },
+  ChangedRunActive: { active: Schema.Boolean },
+  PlannedTrackSwitch: { plan: TrackSwitchPlan, restarting: RestartIds },
+  FailedTrackSwitch: { title: Schema.String, reason: Schema.String },
+  CountedRunningThreads: { stopped: Schema.Number, continuing: Schema.Number },
+  PressedConfirmSwitch: {},
+  PressedCancelSwitch: {},
+  StartedTrackSwitch: {
+    failure: Schema.NullOr(Schema.Struct({ title: Schema.String, description: Schema.String })),
+  },
 });
+
+type RowsModel = {
+  readonly state: typeof DesktopUpdateStateSchema.Type | null;
+  readonly machines: typeof FleetMachinesSchema.Type;
+  readonly switching: {
+    readonly plan: TrackSwitchPlan;
+    readonly running: { readonly stopped: number; readonly continuing: number } | null;
+    readonly busy: boolean;
+  } | null;
+};
+
+/** apps/web's UpdateTrackSwitchDialog: what moves, what is skipped and why, then confirm. */
+function TrackSwitchDialog(
+  h: Html.H<typeof DesktopUpdateSettingsRowsMessage.Type>,
+  model: RowsModel,
+  m: MFunctionType,
+  appVersion: string,
+) {
+  const switching = model.switching;
+  if (switching === null) return null;
+  const { plan, running, busy } = switching;
+  const { release, switchesLocal, crossesLocal, updatesOff, localBlocked } = plan;
+  const label = channelLabel(release.channel, m);
+  const everything = planUpdateEverything({
+    machines: model.machines,
+    localUpdateVersion: switchesLocal ? release.version : null,
+    appVersion,
+    channelSwitch: release,
+    m,
+  });
+  const idle = nothingToMove(
+    {
+      label,
+      channel: release.channel,
+      savedChannel: model.state?.channel ?? null,
+      switchesLocal,
+      crossesLocal,
+      rows: everything.rows,
+      hasTargets: everything.hasUpdates,
+    },
+    m,
+  );
+  return UpdateEverythingDialog(h, {
+    key: "track-switch",
+    open: true,
+    m,
+    title: m(msg("Switch to {label}?", { label })),
+    version: release.version,
+    providerCount: 0,
+    rows: everything.rows,
+    running,
+    notes: [
+      ...(idle.note === null ? [] : [idle.note]),
+      ...(crossesLocal && updatesOff
+        ? [m(msg("This app's updates are off here, so reinstall it yourself to switch."))]
+        : []),
+      ...(switchesLocal && isMacPlatform(navigator.platform)
+        ? [m(msg("If T3 Code does not reopen after it restarts, open it again."))]
+        : []),
+    ],
+    confirmLabel: busy ? m(msg("Checking…")) : m(msg("Switch to {label}", { label })),
+    busy,
+    disabledReason: switchesLocal && localBlocked !== null ? localBlocked : idle.disabledReason,
+    onConfirm: DesktopUpdateSettingsRowsMessage.PressedConfirmSwitch(),
+    onClose: DesktopUpdateSettingsRowsMessage.PressedCancelSwitch(),
+  });
+}
 
 export const DesktopUpdateSettingsRows = Html.component({
   name: "DesktopUpdateSettingsRows",
@@ -73,15 +169,35 @@ export const DesktopUpdateSettingsRows = Html.component({
   model: Schema.Struct({
     state: Schema.NullOr(DesktopUpdateStateSchema),
     pending: Schema.Boolean,
+    machines: FleetMachinesSchema,
+    /** A run is moving machines; a second one would replace its progress. */
+    runActive: Schema.Boolean,
+    switching: Schema.NullOr(
+      Schema.Struct({
+        plan: TrackSwitchPlan,
+        running: Schema.NullOr(
+          Schema.Struct({ stopped: Schema.Number, continuing: Schema.Number }),
+        ),
+        busy: Schema.Boolean,
+      }),
+    ),
   }),
   message: DesktopUpdateSettingsRowsMessage,
   reads: { i18n: I18n },
+  // Fleet machines hold live configs; they come back from the subscription.
+  restore: false,
 })
   .make({
-    init: () => ({ state: null, pending: false }),
+    init: () => ({ state: null, pending: false, machines: [], runActive: false, switching: null }),
     subscriptions: () => [
       updateStateSubscription("desktop-update-state", (state) =>
         DesktopUpdateSettingsRowsMessage.ReceivedUpdateState({ state }),
+      ),
+      machinesSubscription("update-machines", (machines) =>
+        DesktopUpdateSettingsRowsMessage.ReceivedMachines({ machines }),
+      ),
+      runSubscription("update-run", (run) =>
+        DesktopUpdateSettingsRowsMessage.ChangedRunActive({ active: run !== null }),
       ),
     ],
     update: {
@@ -120,19 +236,82 @@ export const DesktopUpdateSettingsRows = Html.component({
         ),
       PickedUpdateTrack: ($, { channel }) => {
         const { state, pending } = $.model;
-        if (pending || state === null) return $.model;
+        if (pending || state === null || $.model.runActive) return $.model;
+        const locale = $.reads.i18n.locale;
+        const appVersion = BUILD_VERSION ?? state.currentVersion;
+        const machines = $.model.machines;
         return $.evolve({ pending: true }).run(
-          SwitchUpdateTrack.make({
-            locale: $.reads.i18n.locale,
-            channel,
-            state,
-            appVersion: BUILD_VERSION ?? state.currentVersion,
-          }).pipe(
-            Command.map((outcome) =>
-              DesktopUpdateSettingsRowsMessage.CompletedUpdateAction({ outcome }),
+          PlanTrackSwitch.make({ locale, channel, state, appVersion }).pipe(
+            Command.map((result) => {
+              if (result._tag === "Failed") {
+                return DesktopUpdateSettingsRowsMessage.FailedTrackSwitch(result);
+              }
+              const everything = planUpdateEverything({
+                machines,
+                localUpdateVersion: result.plan.switchesLocal ? result.plan.release.version : null,
+                appVersion,
+                channelSwitch: result.plan.release,
+                m: messagesFor(locale),
+              });
+              return DesktopUpdateSettingsRowsMessage.PlannedTrackSwitch({
+                plan: result.plan,
+                restarting: {
+                  stopped: everything.restarts
+                    .filter((machine) => !machine.continuesThreads)
+                    .map((machine) => machine.environmentId),
+                  continuing: everything.restarts
+                    .filter((machine) => machine.continuesThreads)
+                    .map((machine) => machine.environmentId),
+                },
+              });
+            }),
+          ),
+        );
+      },
+      ReceivedMachines: ($, { machines }) => $.evolve({ machines }),
+      ChangedRunActive: ($, { active }) => $.evolve({ runActive: active }),
+      PlannedTrackSwitch: ($, { plan, restarting }) =>
+        $.evolve({ pending: false, switching: { plan, running: null, busy: false } }).run(
+          CountRunningThreads.make(restarting).pipe(
+            Command.map((counts) => DesktopUpdateSettingsRowsMessage.CountedRunningThreads(counts)),
+          ),
+        ),
+      FailedTrackSwitch: ($, { title, reason }) =>
+        $.evolve({ pending: false }).send(
+          Toast.Owner,
+          Toast.add({ id: "desktop-update", variant: "error", title, description: reason }),
+        ),
+      CountedRunningThreads: ($, counts) =>
+        $.evolve({
+          switching: (switching) => switching && { ...switching, running: counts },
+        }),
+      PressedConfirmSwitch: ($) => {
+        const switching = $.model.switching;
+        if (switching === null || switching.busy) return $.model;
+        // Stays open while the feed is checked; the run's own progress takes over after.
+        return $.evolve({ switching: { ...switching, busy: true } }).run(
+          StartTrackSwitch.make({ locale: $.reads.i18n.locale, plan: switching.plan }).pipe(
+            Command.map((failure) =>
+              DesktopUpdateSettingsRowsMessage.StartedTrackSwitch({ failure }),
             ),
           ),
         );
+      },
+      PressedCancelSwitch: ($) =>
+        $.model.switching?.busy === true ? $.model : $.evolve({ switching: null }),
+      StartedTrackSwitch: ($, { failure }) => {
+        const step = $.evolve({ switching: null });
+        return failure === null
+          ? step
+          : step.send(
+              Toast.Owner,
+              Toast.add({
+                id: "desktop-update",
+                variant: "error",
+                title: failure.title,
+                description: failure.description,
+              }),
+            );
       },
       CompletedUpdateAction: ($, { outcome }) => {
         const toast = outcomeToast(outcome, messagesFor($.reads.i18n.locale));
@@ -150,6 +329,14 @@ export const DesktopUpdateSettingsRows = Html.component({
         state !== null &&
         state.enabled !== false &&
         desktopUpdateChannelOf(BUILD_VERSION ?? state.currentVersion) !== state.channel;
+      const savedChannel = state?.channel ?? "latest";
+      // A switch that failed part way also leaves connected machines on the other track.
+      const unswitchedMachines =
+        (appOffTrack ? 1 : 0) +
+        model.machines.filter(
+          (machine) =>
+            machine.connected && machine.canMaintain && awaitsTrackSwitch(machine, savedChannel, m),
+        ).length;
       const action = state === null ? "none" : resolveUpdateAction(state);
       const buttonLabel =
         action === "download"
@@ -228,37 +415,42 @@ export const DesktopUpdateSettingsRows = Html.component({
           : Settings.Row(h, {
               id: "update-track",
               title: m(msg("Update track")),
-              description: appOffTrack
-                ? h.span.children(
-                    m(
+              description:
+                unswitchedMachines > 0
+                  ? h.span.children(
+                      m(
+                        msg(
+                          "{count, plural, one {{count} machine still runs {track}.} other {{count} machines still run {track}.}}",
+                          {
+                            count: unswitchedMachines,
+                            track: channelLabel(
+                              state.channel === "nightly" ? "latest" : "nightly",
+                              m,
+                            ),
+                          },
+                        ),
+                      ),
+                      " ",
+                      Button(h, {
+                        size: "xs",
+                        variant: "link",
+                        disabled: pending || model.runActive,
+                        onPress: DesktopUpdateSettingsRowsMessage.PickedUpdateTrack({
+                          channel: state.channel,
+                        }),
+                      }).children(m(msg("Review"))),
+                    )
+                  : m(
                       msg(
-                        "{count, plural, one {{count} machine still runs {track}.} other {{count} machines still run {track}.}}",
-                        {
-                          count: 1,
-                          track: channelLabel(
-                            state.channel === "nightly" ? "latest" : "nightly",
-                            m,
-                          ),
-                        },
+                        "Switches this app and every connected machine whose database the target release supports.",
                       ),
                     ),
-                    " ",
-                    Button(h, {
-                      size: "xs",
-                      variant: "link",
-                      disabled: pending,
-                      onPress: DesktopUpdateSettingsRowsMessage.PickedUpdateTrack({
-                        channel: state.channel,
-                      }),
-                    }).children(m(msg("Review"))),
-                  )
-                : m(msg("Switches this app when its database supports the target release.")),
               control: NativeSelect(h, {
                 label: m(msg("Update track")),
                 value: state.channel as DesktopUpdateChannel,
                 size: "sm",
                 width: "w-full sm:w-40",
-                disabled: pending,
+                disabled: pending || model.runActive,
                 options: [
                   { value: "latest", label: channelLabel("latest", m) },
                   { value: "nightly", label: channelLabel("nightly", m) },
@@ -280,7 +472,8 @@ export const DesktopUpdateSettingsRows = Html.component({
                 ),
               )
           : null,
+        TrackSwitchDialog(h, model, m, BUILD_VERSION ?? state?.currentVersion ?? ""),
       );
     },
   })
-  .pipe(Component.provide([...updateCommandLayers]));
+  .pipe(Component.provide([...updateCommandLayers, ...everythingCommandLayers]));

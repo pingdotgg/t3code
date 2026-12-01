@@ -692,7 +692,11 @@ const make = Effect.gen(function* () {
 });
 
 // The sessions' config subscription options; the server config state reuses that subscription.
-const serverConfigOptions = { usageLimitSources: true, usageLimitsCommand: true };
+const serverConfigOptions = {
+  environmentThemes: true,
+  usageLimitSources: true,
+  usageLimitsCommand: true,
+};
 
 export const layer = Layer.merge(
   Layer.effect(Environments, make),

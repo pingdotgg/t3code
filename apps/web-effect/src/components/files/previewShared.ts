@@ -1,0 +1,282 @@
+import { UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { ZIP_ERROR_MESSAGES } from "@t3tools/client-runtime/zip/error-messages";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import * as Schema from "effect/Schema";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { Button, Input, Spinner } from "../../ui/index.ts";
+
+// apps/web's preview chrome and failure text, shared by the worker-backed previews. The workers
+// themselves are apps/web's (`apps/web/src/components/files/*.worker.ts`), loaded by URL so their
+// engines stay one copy and out of this app's boot bundle.
+
+/** A failure a preview worker reports: a code translated here, or a library's own text. */
+export const PreviewFailure = Schema.Struct({
+  message: Schema.String,
+  code: Schema.optional(Schema.String),
+});
+export type PreviewFailure = typeof PreviewFailure.Type;
+
+const PREVIEW_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
+  ...ZIP_ERROR_MESSAGES,
+  "file-load-failed": msg("The file could not be loaded. Close it and try again."),
+  "file-unavailable": msg("The file is unavailable."),
+  "document-unavailable": msg("This file is unavailable."),
+  "document-unavailable-or-too-large": msg("This file is unavailable or too large to preview."),
+  "document-too-large": msg("This file is too large to preview."),
+  "preview-failed": msg("Could not preview this file."),
+  "read-failed": msg("Could not read this file."),
+  "parse-failed": msg("Could not parse this file."),
+  "tar-numeric-format": msg("This TAR uses an unsupported numeric format."),
+  "tar-header-damaged": msg("The TAR header is damaged."),
+  "archive-entry-damaged": msg("An archive entry is too large or damaged."),
+  "archive-metadata-too-large": msg("Archive metadata is too large."),
+  "tar-metadata-damaged": msg("The TAR metadata is damaged."),
+  "archive-empty": msg("This archive has no readable entries."),
+  "archive-entry-unavailable": msg("This archive entry is unavailable."),
+  "archive-entry-too-large": msg("Entry previews are limited to 10 MB."),
+  "table-unavailable": msg("This table is unavailable."),
+  "database-too-many-tables": msg("Database previews are limited to 100 tables."),
+  "text-too-large": msg("Text previews support files up to 256 MB."),
+  "text-binary": msg("This file contains binary data."),
+  "text-line-too-long": msg("A line or record exceeds the 1 MB preview limit."),
+  "text-too-many-rows": msg("Text previews support up to 5 million rows."),
+  "text-download-incomplete": msg("The file download was incomplete. Close it and try again."),
+  "text-copy-before-loaded": msg("Wait for the file to finish loading before copying."),
+  "sheet-unavailable": msg("This sheet is unavailable."),
+  "xml-invalid": msg("This document contains invalid or unsupported XML."),
+  "xml-too-deep": msg("This document is nested too deeply to preview."),
+  "xml-too-much-content": msg("This document has too much content to preview."),
+  "rendered-too-large": msg("The rendered document is too large to preview."),
+  "repeated-content-invalid": msg("This document contains invalid repeated content."),
+  "odf-no-content": msg("This OpenDocument file has no readable content."),
+  "ods-sheet-count": msg("This workbook has no sheets or too many sheets to preview."),
+  "ods-cell-too-large": msg("A spreadsheet cell is too large to preview."),
+  "ods-too-much-text": msg("This spreadsheet has too much text to preview."),
+  "odf-page-count": msg("This document has no pages or too many pages to preview."),
+  "epub-no-package": msg("This EPUB has no readable package."),
+  "epub-chapter-count": msg("This EPUB has no chapters or too many chapters to preview."),
+  "epub-no-chapters": msg("This EPUB has no readable chapters or image pages."),
+  "notebook-cell-too-large": msg("A notebook cell is too large to preview."),
+  "notebook-too-large": msg("Notebook preview limited to files under 8 MB."),
+  "notebook-unsupported": msg("Preview supports version 4 notebooks with up to 500 cells."),
+  "notebook-too-many-outputs": msg("A notebook cell has too many outputs to preview."),
+  "rtf-too-large": msg("Rich text preview limited to files under 8 MB."),
+  "rtf-invalid": msg("This is not a valid rich text document."),
+  "rtf-too-many-pages": msg("Rich text preview limited to 500 pages."),
+  "rtf-too-much-content": msg("This rich text document has too much content to preview."),
+  "rtf-too-deep": msg("This rich text document is nested too deeply."),
+  "rtf-damaged": msg("This rich text document is damaged."),
+  "rtf-byte-escape": msg("Invalid rich text byte escape."),
+  "rtf-binary-data": msg("Invalid rich text binary data."),
+  "rtf-code-page": msg("This rich text code page is not supported."),
+  "office-xml-declarations": msg("This document contains unsupported XML declarations."),
+  "word-xml-nesting": msg("This Word document has excessive XML nesting."),
+  "word-section-markup": msg("This Word document has too much section markup."),
+  "word-limited-section-markup": msg(
+    "Preview limited: this Word document has too much section markup.",
+  ),
+  "word-no-body": msg("This Word document has no readable body."),
+  "word-limited-aliased-part": msg(
+    "Preview limited: this Word document has an aliased document part.",
+  ),
+  "word-limited-relationship": msg(
+    "Preview limited: this Word document has an unsupported document relationship.",
+  ),
+  "word-limited-xml-nesting": msg("Preview limited: this Word document has excessive XML nesting."),
+  "word-limited-archive-paths": msg(
+    "Preview limited: this Word document has unsupported archive paths.",
+  ),
+  "word-limited-auxiliary-markup": msg(
+    "Preview limited: this Word document has too much auxiliary markup.",
+  ),
+  "word-limited-expanded-markup": msg(
+    "Preview limited: this Word document has too much expanded markup.",
+  ),
+  "word-fonts-unprepared": msg("The document's fonts could not be prepared"),
+  "word-no-pages": msg("The document produced no pages"),
+  "workbook-cell-coordinates": msg("This workbook contains invalid cell coordinates."),
+  "workbook-dimensions": msg("This workbook contains invalid worksheet dimensions."),
+  "workbook-xml-nesting": msg("This workbook contains excessive XML nesting."),
+  "workbook-structure": msg("This workbook contains invalid worksheet structure."),
+  "workbook-row-coordinates": msg("This workbook contains invalid row coordinates."),
+  "workbook-too-many-rows": msg("This workbook exceeds the preview limit: 250,000 rows."),
+  "workbook-inconsistent-rows": msg("This workbook contains inconsistent cell rows."),
+  "workbook-too-many-cells": msg(
+    "This workbook exceeds the preview limit: 2 million cells or 8 million grid positions.",
+  ),
+  "workbook-cell-metadata": msg("This workbook contains invalid cell metadata."),
+  "workbook-no-data": msg("This workbook has no worksheet data."),
+  "workbook-duplicate-styles": msg("This workbook contains duplicate stylesheet blocks."),
+  "workbook-sheet-count": msg("This workbook has invalid or too many sheets."),
+  "workbook-missing-sheet": msg("This workbook has a missing worksheet."),
+  "office-too-large-expanded": msg("The expanded document is too large to preview safely."),
+  "office-decryption-limit": msg("This document requires too much work to decrypt in the preview."),
+  "office-invalid": msg("This file is damaged or is not a valid Office document."),
+  "epub-drm": msg("This ebook requires a reader that supports its DRM."),
+  "office-too-many-entries": msg("This file contains too many archive entries to preview."),
+  "office-not-open-xml": msg("This is not a valid Office Open XML file."),
+  "office-timeout": msg("This document took too long to preview. Open it in another app."),
+  "office-engine-stopped": msg("The Office engine stopped"),
+  "office-engine-unreadable": msg("The Office engine sent an unreadable reply"),
+  "presentation-no-worker-fonts": msg("This browser has no fonts in workers"),
+};
+
+/** apps/web's `previewFailureText`: a worker's code in the reader's language, else its text. */
+export const previewFailureText = (m: MFunctionType, failure: PreviewFailure): string => {
+  const message = failure.code === undefined ? undefined : PREVIEW_FAILURE_MESSAGES[failure.code];
+  return message === undefined ? failure.message : m(message);
+};
+
+/** A thrown worker error (`PreviewError`/`ZipError` carry a `code`) as preview text. */
+export const previewErrorText = (m: MFunctionType, cause: unknown, fallback: string): string => {
+  if (typeof cause === "object" && cause !== null && "code" in cause) {
+    const code = cause.code;
+    const message = typeof code === "string" ? PREVIEW_FAILURE_MESSAGES[code] : undefined;
+    if (message !== undefined) return m(message);
+  }
+  return cause instanceof Error && cause.message.length > 0 ? cause.message : fallback;
+};
+
+/** apps/web's `FileSurfaceNotice`: a one-line caveat above a preview. */
+export const SurfaceNotice = <M>(h: Html.H<M>, text: string) =>
+  h.div
+    .attr("role", "status")
+    .class(
+      "shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground",
+    )
+    .children(text);
+
+/** apps/web's `FileSurfaceLoading`. */
+export const SurfaceLoading = <M>(h: Html.H<M>, m: MFunctionType) =>
+  h.div
+    .attr("role", "status")
+    .attr("aria-label", m(msg("Loading file")))
+    .class("flex min-h-0 flex-1 items-center justify-center text-muted-foreground")
+    .children(Spinner(h, { size: 20, resolve: m }));
+
+/** apps/web's `FileSurfaceFailure`. */
+export const SurfaceFailure = <M>(h: Html.H<M>, m: MFunctionType, message: string, onRetry?: M) =>
+  h.div
+    .attr("role", "alert")
+    .class(
+      "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs leading-relaxed",
+    )
+    .children(
+      h.p.class("text-destructive").children(message),
+      onRetry === undefined
+        ? null
+        : Button(h, { variant: "outline", size: "xs", onPress: onRetry }).children(
+            m(msg("Try again")),
+          ),
+    );
+
+/** apps/web's Office "No preview for this file" state. */
+export const NoPreview = <M>(h: Html.H<M>, m: MFunctionType, error: string) =>
+  h.div
+    .attr("role", "alert")
+    .class("flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center")
+    .children(
+      h.p.class("text-sm font-medium").children(m(msg("No preview for this file"))),
+      h.p
+        .class("max-w-sm text-xs leading-relaxed text-muted-foreground")
+        .children(m(msg("{error} Save it or open it in another app.", { error }))),
+    );
+
+/**
+ * Reads a preview's bytes, failing past `maxBytes` before or while downloading, with apps/web's
+ * Office reader messages.
+ */
+export async function readPreviewBytes(
+  url: string,
+  maxBytes: number,
+  tooLarge: string,
+  m: MFunctionType,
+  signal: AbortSignal,
+): Promise<ArrayBuffer> {
+  const response = await fetch(url, { signal });
+  if (!response.ok)
+    throw new Error(m(msg("The file could not be loaded. Close it and try again.")));
+  if (Number(response.headers.get("content-length")) > maxBytes) throw new Error(tooLarge);
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error(m(msg("The file is unavailable.")));
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maxBytes) throw new Error(tooLarge);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel();
+  }
+  return new Blob(chunks).arrayBuffer();
+}
+
+const PasswordPromptMessage = UiSchema.TaggedEnum({
+  UpdatedPassword: { value: Schema.String },
+  SubmittedPassword: {},
+});
+
+export const PasswordPromptEvents = UiSchema.TaggedEnum({
+  Unlocked: { password: Schema.String },
+});
+
+/** apps/web's `FilePasswordPrompt`: the field clears on each attempt. */
+export const PasswordPrompt = Html.component({
+  name: "FilePasswordPrompt",
+  props: Schema.Struct({ incorrect: Schema.Boolean }),
+  model: Schema.Struct({ password: Schema.String }),
+  message: PasswordPromptMessage,
+  events: PasswordPromptEvents,
+  reads: { i18n: I18n },
+}).make({
+  init: ($) => $.set({ password: "" }),
+  update: {
+    UpdatedPassword: ($, { value }) => $.evolve({ password: value }),
+    SubmittedPassword: ($) =>
+      $.model.password.length === 0
+        ? $
+        : $.evolve({ password: "" }).emit(
+            PasswordPromptEvents.Unlocked({ password: $.model.password }),
+          ),
+  },
+  view: (h, model) => {
+    const m = messagesFor(h.reads.i18n.locale);
+    const incorrect = h.props.incorrect;
+    return h.form
+      .class("flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4")
+      .on("submit", () => PasswordPromptMessage.SubmittedPassword(), { preventDefault: true })
+      .children(
+        h.p
+          .attr("id", "file-password-status")
+          .attr("role", incorrect ? "alert" : "status")
+          .class("text-sm")
+          .children(
+            incorrect
+              ? m(msg("Incorrect password. Try again."))
+              : m(msg("This file requires a password.")),
+          ),
+        h.div.class("flex w-full max-w-xs gap-2").children(
+          h.div.class("min-w-0 flex-1").children(
+            Input(h, {
+              value: model.password,
+              onUpdate: (value) => PasswordPromptMessage.UpdatedPassword({ value }),
+            })
+              .attr("type", "password")
+              .attr("aria-label", m(msg("File password")))
+              .attr("aria-describedby", "file-password-status")
+              .attr("autocomplete", "off")
+              .attr("required", ""),
+          ),
+          Button(h, { type: "submit" }).children(m(msg("Unlock"))),
+        ),
+      );
+  },
+});

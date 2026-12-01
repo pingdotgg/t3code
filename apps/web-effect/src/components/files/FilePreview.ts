@@ -1,6 +1,8 @@
 import { Command, Component, Mount, Query, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlCommand } from "@effect/ui/html";
 import { DEFAULT_CLIENT_SETTINGS, EDITORS, EditorId, ThreadId } from "@t3tools/contracts";
+import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
+import { binaryPreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -55,6 +57,7 @@ import {
   renderedKindOf,
   renderedToggleLabel as renderedToggleLabelOf,
 } from "./richPreview.ts";
+import { SurfaceLoading } from "./previewShared.ts";
 
 export const FilePreviewProps = Schema.Struct({
   cwd: Schema.String,
@@ -165,10 +168,52 @@ export type FilePreviewEvents = typeof FilePreviewEvents.Type;
 
 const FindInput = Html.ref("FilePreviewFind", "input");
 
-type PreviewKind = "text" | "image" | "video" | "audio" | "pdf" | "font";
+// apps/web loads its archive, Office and large-text viewers on first use.
+const BinaryPreview = Component.lazy("BinaryPreview", () =>
+  import("./BinaryPreview.ts").then((module) => module.BinaryPreview),
+);
+const OpenXmlPreview = Component.lazy("OpenXmlPreview", () =>
+  import("./OpenXmlPreview.ts").then((module) => module.OpenXmlPreview),
+);
+const OfficePreview = Component.lazy("OfficePreview", () =>
+  import("./OfficePreview.ts").then((module) => module.OfficePreview),
+);
+const LargeTextPreview = Component.lazy("LargeTextPreview", () =>
+  import("./LargeTextPreview.ts").then((module) => module.LargeTextPreview),
+);
+
+type PreviewKind =
+  | "text"
+  | "image"
+  | "video"
+  | "audio"
+  | "pdf"
+  | "font"
+  | "archive"
+  | "sqlite"
+  | "docx"
+  | "xlsx"
+  | "pptx"
+  | "odt"
+  | "ods"
+  | "odp"
+  | "rtf"
+  | "epub";
+
+// Notebooks keep the text preview's rendered notebook view rather than apps/web's worker one.
+const documentKindOf = (path: string) => {
+  const kind = officePreviewKind({ name: path });
+  return kind === "ipynb" ? null : kind;
+};
 
 export const previewKindOf = (path: string): PreviewKind =>
-  /\.pdf$/i.test(path) ? "pdf" : isFontPath(path) ? "font" : (mediaKindFromPath(path) ?? "text");
+  documentKindOf(path) ??
+  binaryPreviewKind({ name: path }) ??
+  (/\.pdf$/i.test(path) ? "pdf" : isFontPath(path) ? "font" : (mediaKindFromPath(path) ?? "text"));
+
+/** A text file past the 1 MB read limit, which apps/web loads in full from its URL. */
+const isLargeText = (path: string, file: FilesApi.WorkspaceFileContents | null) =>
+  file !== null && file.truncated && !file.binary && previewKindOf(path) === "text";
 
 class ReadFile extends Command.Service<ReadFile>()("t3/files/ReadFile", {
   args: { cwd: Schema.String, relativePath: Schema.String },
@@ -197,7 +242,12 @@ class ReadFile extends Command.Service<ReadFile>()("t3/files/ReadFile", {
 }
 
 class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/CreateFileUrl", {
-  args: { threadId: Schema.NullOr(ThreadId), cwd: Schema.String, relativePath: Schema.String },
+  args: {
+    threadId: Schema.NullOr(ThreadId),
+    cwd: Schema.String,
+    relativePath: Schema.String,
+    download: Schema.optional(Schema.Boolean),
+  },
   success: FilePreviewMessage,
   mode: "switch",
 }) {
@@ -333,11 +383,24 @@ export const FilePreviewNoDeps = Html.component({
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
     }).run(loadCommand($.props)),
   update: {
-    SucceededReadFile: ($, { file }) => $.evolve({ file, loading: false, error: null }),
+    SucceededReadFile: ($, { file }) => {
+      const next = $.evolve({ file, loading: false, error: null });
+      return isLargeText($.props.relativePath, file) && $.model.mediaUrl === null
+        ? next.run(
+            CreateFileUrl.make({
+              threadId: $.props.threadId ?? null,
+              cwd: $.props.cwd,
+              relativePath: $.props.relativePath,
+              download: true,
+            }),
+          )
+        : next;
+    },
     SucceededCreateFileUrl: ($, { url }) =>
       $.evolve({ mediaUrl: url, loading: false, error: null }),
     FailedReadFile: ($, { message }) => $.evolve({ loading: false, error: message }),
-    PressedRetry: ($) => $.evolve({ loading: true, error: null }).run(loadCommand($.props)),
+    PressedRetry: ($) =>
+      $.evolve({ loading: true, error: null, mediaUrl: null }).run(loadCommand($.props)),
     ToggledWrap: ($) => $.evolve({ wrapOverride: !wrapOf($.model) }),
     ChangedWordWrap: ($, { wordWrap }) => $.evolve({ wordWrap }),
     ToggledSource: ($) =>
@@ -501,6 +564,7 @@ export const FilePreviewNoDeps = Html.component({
     const editing = model.editing;
     const dirty = editing !== null && editing.draft !== file?.contents;
     const textReady = file !== null && !file.binary;
+    const largeText = isLargeText(props.relativePath, file);
     const notebook =
       rendered === "notebook" && textReady && !model.showSource
         ? parseNotebook(file.contents)
@@ -621,7 +685,7 @@ export const FilePreviewNoDeps = Html.component({
             )
           : null,
         editorPicker,
-        rendered !== null && textReady && editing === null
+        rendered !== null && textReady && editing === null && !(largeText && rendered !== "table")
           ? IconToggle(h, tips, {
               id: "rendered",
               label: renderedToggleLabel,
@@ -647,7 +711,7 @@ export const FilePreviewNoDeps = Html.component({
               children: icon(TextWrap),
             })
           : null,
-        textReady
+        textReady && !file.truncated
           ? IconButton(h, tips, {
               id: "copy",
               label: model.copied ? m(msg("Copied")) : m(msg("Copy contents")),
@@ -775,46 +839,99 @@ export const FilePreviewNoDeps = Html.component({
           )
       : null;
 
+    const mediaOf = (url: string) => {
+      const viewer = { url, name: props.relativePath, theme: props.theme };
+      const fallback = () => SurfaceLoading(h, m);
+      switch (kind) {
+        case "text":
+          return null;
+        case "archive":
+        case "sqlite":
+          return BinaryPreview(h, {
+            fallback,
+            key: `binary:${url}`,
+            props: { ...viewer, kind },
+          });
+        case "docx":
+        case "xlsx":
+        case "pptx":
+          return OpenXmlPreview(h, {
+            fallback,
+            key: `openxml:${url}`,
+            props: { ...viewer, kind },
+          });
+        case "odt":
+        case "ods":
+        case "odp":
+        case "rtf":
+        case "epub":
+          return OfficePreview(h, {
+            fallback,
+            key: `office:${url}`,
+            props: { ...viewer, kind },
+          });
+        case "image":
+          return h.div
+            .class(
+              "flex min-h-0 flex-1 items-center justify-center overflow-auto bg-background p-4 bg-checkerboard",
+            )
+            .children(
+              h.img
+                .attr("src", url)
+                .attr("alt", props.relativePath)
+                .class("max-h-full max-w-full object-contain"),
+            );
+        case "font":
+          return FontSpecimen(h, m, url);
+        case "video":
+          return h.div
+            .class("flex min-h-0 flex-1 items-center justify-center bg-background p-4")
+            .children(
+              h.video
+                .attr("src", url)
+                .attr("controls", "")
+                .attr("aria-label", props.relativePath)
+                .class("max-h-full max-w-full"),
+            );
+        case "audio":
+          return h.div
+            .class("flex min-h-0 flex-1 items-center justify-center bg-background p-4")
+            .children(
+              h.audio
+                .attr("src", url)
+                .attr("controls", "")
+                .attr("aria-label", props.relativePath)
+                .class("w-full max-w-md"),
+            );
+        case "pdf":
+          return h.iframe
+            .attr("src", url)
+            .attr("title", props.relativePath)
+            .class("min-h-0 flex-1 border-0 bg-background");
+      }
+    };
+    // A truncated text file is never editable, so its full view replaces the source view.
     const media =
       model.mediaUrl === null
         ? null
-        : kind === "image"
-          ? h.div
-              .class(
-                "flex min-h-0 flex-1 items-center justify-center overflow-auto bg-background p-4 bg-checkerboard",
-              )
-              .children(
-                h.img
-                  .attr("src", model.mediaUrl)
-                  .attr("alt", props.relativePath)
-                  .class("max-h-full max-w-full object-contain"),
-              )
-          : kind === "font"
-            ? FontSpecimen(h, m, model.mediaUrl)
-            : kind === "video"
-              ? h.div
-                  .class("flex min-h-0 flex-1 items-center justify-center bg-background p-4")
-                  .children(
-                    h.video
-                      .attr("src", model.mediaUrl)
-                      .attr("controls", "")
-                      .attr("aria-label", props.relativePath)
-                      .class("max-h-full max-w-full"),
-                  )
-              : kind === "audio"
-                ? h.div
-                    .class("flex min-h-0 flex-1 items-center justify-center bg-background p-4")
-                    .children(
-                      h.audio
-                        .attr("src", model.mediaUrl)
-                        .attr("controls", "")
-                        .attr("aria-label", props.relativePath)
-                        .class("w-full max-w-md"),
-                    )
-                : h.iframe
-                    .attr("src", model.mediaUrl)
-                    .attr("title", props.relativePath)
-                    .class("min-h-0 flex-1 border-0 bg-background");
+        : largeText && file !== null
+          ? LargeTextPreview(h, {
+              fallback: () => SurfaceLoading(h, m),
+              key: `large:${model.mediaUrl}:${rendered === "table" && !model.showSource}`,
+              props: {
+                url: model.mediaUrl,
+                name: props.relativePath,
+                preview: file.contents,
+                sizeBytes: file.byteLength,
+                theme: props.theme,
+                wrap,
+                delimiter:
+                  rendered === "table" && !model.showSource
+                    ? filePreviewDelimiter({ name: props.relativePath })
+                    : null,
+              },
+            })
+          : mediaOf(model.mediaUrl);
 
     const body =
       model.error !== null
@@ -904,7 +1021,7 @@ export const FilePreviewNoDeps = Html.component({
           if (!(meta || ctrl) || alt || shift) return undefined;
           const lower = key.toLowerCase();
           if (lower === "s" && editing !== null) return FilePreviewMessage.PressedSave();
-          if (lower === "f" && textReady && editing === null) {
+          if (lower === "f" && textReady && !largeText && editing === null) {
             return FilePreviewMessage.PressedFindShortcut();
           }
           return undefined;
@@ -929,7 +1046,7 @@ export const FilePreviewNoDeps = Html.component({
                 AlertDescription(h).children(`${m(msg("Could not save file"))}. ${editing.error}`),
               )
           : null,
-        file?.truncated === true
+        file?.truncated === true && !(largeText && model.mediaUrl !== null)
           ? h.div
               .class(
                 "border-b border-border bg-warning-surface px-3 py-1.5 text-[11px] text-warning-foreground",

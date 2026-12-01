@@ -259,6 +259,7 @@ export const ArchivedSettings = Html.component({
             id: project.id,
             environmentId: project.environmentId,
             cwd: project.workspaceRoot,
+            faviconPath: project.faviconPath,
           }));
         return targets.length === 0 ? step : step.run(FetchFavicons.make({ targets }));
       },

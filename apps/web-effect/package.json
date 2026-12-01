@@ -28,6 +28,7 @@
     "dompurify": "^3.4.17",
     "effect": "catalog:",
     "gt-i18n": "1.0.40",
+    "heic-to": "^1.5.2",
     "lucide": "catalog:",
     "pele": "catalog:",
     "tailwind-merge": "catalog:"

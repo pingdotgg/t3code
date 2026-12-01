@@ -1,6 +1,12 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { DEFAULT_CODE_FONT_SIZE, DEFAULT_TERMINAL_ID, ThreadId } from "@t3tools/contracts";
+import {
+  type ContextMenuItem,
+  ContextMenuSource,
+  DEFAULT_CODE_FONT_SIZE,
+  DEFAULT_TERMINAL_ID,
+  ThreadId,
+} from "@t3tools/contracts";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg } from "gt-i18n";
@@ -23,12 +29,18 @@ import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
-import { Button, Confirm, LucideIcon, type LucideIconNode } from "../ui/index.ts";
+import { isElectron } from "../lib/desktop.ts";
+import { Button, Confirm, LucideIcon, type LucideIconNode, Menu } from "../ui/index.ts";
+import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "./panel/chrome.ts";
 import { ResizeHandle } from "./panel/resize.ts";
 import { resolveHandledCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
 import { storedJson } from "../lib/storage.ts";
-import { GhosttyTerminalEvent, MountGhosttyTerminal } from "./terminal/GhosttyTerminal.ts";
+import {
+  GhosttyTerminalEvent,
+  MountGhosttyTerminal,
+  TerminalMenuAction,
+} from "./terminal/GhosttyTerminal.ts";
 import { workspacePathFor } from "./terminal/workspacePath.ts";
 
 export const TerminalDrawerProps = Schema.Struct({
@@ -106,6 +118,24 @@ export const TerminalDrawerModel = Schema.Struct({
   fontFamily: Schema.String,
   fontSize: Schema.Number,
   tooltip: OpenTooltip,
+  /** The open context menu: the in-page one on the web, the OS one in the desktop app. */
+  menu: Schema.NullOr(
+    Schema.Struct({
+      terminalId: Schema.String,
+      x: Schema.Number,
+      y: Schema.Number,
+      source: ContextMenuSource,
+      hasSelection: Schema.Boolean,
+    }),
+  ),
+  /** The last picked menu item, which the terminal's mount runs once per `nonce`. */
+  menuAction: Schema.NullOr(
+    Schema.Struct({
+      terminalId: Schema.String,
+      action: TerminalMenuAction,
+      nonce: Schema.Number,
+    }),
+  ),
 });
 export type TerminalDrawerModel = typeof TerminalDrawerModel.Type;
 
@@ -127,6 +157,8 @@ export const TerminalDrawerMessage = UiSchema.TaggedEnum({
   FailedTerminalCommand: { message: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
+  PickedMenuItem: { value: Schema.String },
+  DismissedMenu: {},
 });
 export type TerminalDrawerMessage = typeof TerminalDrawerMessage.Type;
 
@@ -214,6 +246,19 @@ const terminalLabel = (terminalId: string, session: SessionState | undefined, m:
   return session && session.label.length > 0 ? `${base} · ${session.label}` : base;
 };
 
+const isMenuAction = Schema.is(TerminalMenuAction);
+
+/** apps/web's terminalContextMenuItems; web-effect's composer takes no terminal context yet. */
+const terminalMenuItems = (
+  hasSelection: boolean,
+  m: MFunctionType,
+): ReadonlyArray<ContextMenuItem<TerminalMenuAction>> => [
+  { id: "copy", label: m(msg("Copy")), disabled: !hasSelection },
+  { id: "paste", label: m(msg("Paste")) },
+  { id: "select-all", label: m(msg("Select all", { $context: "select all terminal text" })) },
+  { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
+];
+
 const single = (terminalId: string): TerminalGroup => ({
   terminalIds: [terminalId],
   splitDirection: "horizontal",
@@ -247,6 +292,8 @@ export const TerminalDrawer = Html.component({
         fontFamily: "",
         fontSize: DEFAULT_CODE_FONT_SIZE,
         tooltip: null,
+        menu: null,
+        menuAction: null,
       };
     },
     update: {
@@ -271,6 +318,30 @@ export const TerminalDrawer = Html.component({
               }),
             ),
           FailedTerminal: ({ message }) => $.evolve({ error: message }),
+          RequestedContextMenu: ({ x, y, source, hasSelection }) =>
+            $.evolve({ menu: { terminalId, x, y, source, hasSelection } }).run(
+              ...nativeMenu(
+                terminalMenuItems(hasSelection, messagesFor($.reads.i18n.locale)),
+                { x, y, source },
+                (value) =>
+                  value === null
+                    ? TerminalDrawerMessage.DismissedMenu()
+                    : TerminalDrawerMessage.PickedMenuItem({ value }),
+              ),
+            ),
+        });
+      },
+      DismissedMenu: ($) => $.evolve({ menu: null }),
+      PickedMenuItem: ($, { value }) => {
+        const menu = $.model.menu;
+        if (menu === null || !isMenuAction(value)) return $.evolve({ menu: null });
+        return $.evolve({
+          menu: null,
+          menuAction: {
+            terminalId: menu.terminalId,
+            action: value,
+            nonce: ($.model.menuAction?.nonce ?? 0) + 1,
+          },
         });
       },
       FocusedPane: ($, { terminalId }) =>
@@ -684,6 +755,10 @@ export const TerminalDrawer = Html.component({
                     locale: h.reads.i18n.locale,
                     fontFamily: model.fontFamily,
                     fontSize: model.fontSize,
+                    menuAction:
+                      model.menuAction?.terminalId === terminalId
+                        ? { action: model.menuAction.action, nonce: model.menuAction.nonce }
+                        : null,
                   }).pipe(
                     Mount.map((event) =>
                       TerminalDrawerMessage.ReportedTerminal({ terminalId, event }),
@@ -715,6 +790,36 @@ export const TerminalDrawer = Html.component({
       };
 
       const count = activeGroup.terminalIds.length;
+      // apps/web's DOM fallback menu on the web; the desktop app shows the OS menu instead.
+      const menu = model.menu;
+      const menuItems = menu === null ? [] : terminalMenuItems(menu.hasSelection, m);
+      const contextMenu =
+        menu === null || isElectron
+          ? null
+          : Menu.Root(h, {
+              key: `terminal-menu:${menu.terminalId}:${menu.x}:${menu.y}`,
+              props: {
+                open: true,
+                items: menuItems.map((item) => ({
+                  value: item.id,
+                  label: item.label,
+                  disabled: item.disabled === true,
+                })),
+                anchor: { x: menu.x, y: menu.y, width: 0, height: 0 },
+                side: "bottom",
+                align: "start",
+              },
+              onEmit: Menu.events(h, {
+                onClose: () => TerminalDrawerMessage.DismissedMenu(),
+                onPick: (value) => TerminalDrawerMessage.PickedMenuItem({ value }),
+              }),
+              view: (popup) =>
+                Menu.Popup(h, popup, { width: "context" }).children(
+                  menuItems.map((item) =>
+                    Menu.Item(h, popup, { value: item.id }).key(item.id).children(item.label),
+                  ),
+                ),
+            });
       return (
         h.aside
           .attr("role", "region")
@@ -764,8 +869,9 @@ export const TerminalDrawer = Html.component({
                   hasSidebar ? sidebar : null,
                 ),
             ),
+            contextMenu,
           )
       );
     },
   })
-  .pipe(Component.provide(ControlTerminal.layer));
+  .pipe(Component.provide([ControlTerminal.layer, ShowNativeMenu.layer]));

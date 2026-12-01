@@ -226,6 +226,11 @@ export class FilesApi extends Context.Service<
       readonly threadId: ThreadId | null;
       readonly cwd: string;
       readonly relativePath: string;
+      /**
+       * A download URL, which serves any file type; the default preview URL serves only browser
+       * documents and images (apps/web fetches large text this way).
+       */
+      readonly download?: boolean | undefined;
     }) => Effect.Effect<string, FilesRequestError>;
     /** Checkpoint diff between two turn counts of a thread. */
     readonly getTurnDiff: (input: {
@@ -516,13 +521,20 @@ const make = Effect.gen(function* () {
   );
 
   const createFileUrl: FilesApi["Service"]["createFileUrl"] = Effect.fn("FilesApi.createFileUrl")(
-    function* ({ threadId, cwd, relativePath }) {
+    function* ({ threadId, cwd, relativePath, download }) {
       const result = yield* request("createFileUrl", relativePath, (c) =>
         c[WS_METHODS.assetsCreateUrl]({
           resource:
-            threadId !== null
-              ? { _tag: "workspace-file", threadId, path: relativePath }
-              : { _tag: "draft-workspace-file", cwd, path: relativePath },
+            threadId === null
+              ? {
+                  _tag: "draft-workspace-file",
+                  cwd,
+                  path: relativePath,
+                  ...(download === true ? { disposition: "attachment" as const } : {}),
+                }
+              : download === true
+                ? { _tag: "media-file", threadId, path: relativePath, disposition: "attachment" }
+                : { _tag: "workspace-file", threadId, path: relativePath },
         }),
       );
       return result.relativeUrl;

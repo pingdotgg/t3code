@@ -1,15 +1,18 @@
-import { Command, Component, UiSchema } from "@effect/ui";
+import { Command, Component, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { DesktopUpdateStateSchema, type DesktopUpdateState } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
-import { Check, Download, RefreshCw, RotateCw } from "lucide";
+import { Check, CircleArrowUp, Download, RefreshCw, RotateCw } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import { isElectron } from "../../../lib/desktop.ts";
-import { LucideIcon, PlainButton, Tooltip } from "../../../ui/index.ts";
+import { Button, LucideIcon, PlainButton, Tooltip } from "../../../ui/index.ts";
 import * as Toast from "../../../ui/Toast.ts";
 import {
   CheckForDesktopUpdate,
@@ -22,20 +25,61 @@ import {
 } from "./updateCommands.ts";
 import {
   canCheckForUpdate,
+  downloadedVersionOf,
   releaseAgeText,
   resolveUpdateAction,
   updateDisabledReason,
   updateTooltip,
 } from "./updateLogic.ts";
+import {
+  CountRunningThreads,
+  DismissSettledUpdates,
+  everythingCommandLayers,
+  machinesSubscription,
+  noticesSubscription,
+  PostponeRestart,
+  RefreshProviderUpdates,
+  RestartToInstall,
+  RetryFailedUpdates,
+  runSubscription,
+  StartUpdateEverything,
+} from "./everythingCommands.ts";
+import {
+  describeUpdateCapsule,
+  formatUpdateElapsed,
+  resolveRestoredRetry,
+  resolveUpdateRunMachineStatus,
+  runStatusLabel,
+  type UpdateEverythingRun,
+  type UpdateRunLocalState,
+} from "./updateEverything.logic.ts";
+import type { FleetMachine } from "./UpdateFleet.ts";
+import { UpdateEverythingDialog } from "./UpdateEverythingDialog.ts";
+import { FleetMachinesSchema, planUpdateEverything, UpdateRunSchema } from "./updatePlan.ts";
 
-// Port of apps/web's SidebarUpdatePill for this app's own updater: check, download, then
-// restart to install, with the release notes in the tooltip. apps/web's "update everything"
-// run (servers and providers) is not part of it. Render it only when `isElectron`.
+// Port of apps/web's SidebarUpdatePill: this app's updater (check, download, restart to install,
+// release notes in the tooltip) and, when connected machines or providers are behind, the
+// "update everything" dialog and its run capsule. In a browser it shows only for the latter.
 
 const SidebarUpdatePillMessage = UiSchema.TaggedEnum({
   ReceivedUpdateState: { state: DesktopUpdateStateSchema },
   PressedUpdate: {},
   CompletedUpdateAction: { outcome: UpdateOutcome },
+  ReceivedMachines: { machines: FleetMachinesSchema },
+  ReceivedRun: { run: UpdateRunSchema },
+  ReceivedNotice: {
+    type: Schema.Literals(["success", "error"]),
+    title: Schema.String,
+    description: Schema.optional(Schema.String),
+  },
+  Ticked: { now: Schema.Number },
+  FinishedProviderCheck: {},
+  CountedRunningThreads: { stopped: Schema.Number, continuing: Schema.Number },
+  PressedConfirmEverything: {},
+  PressedCancelEverything: {},
+  PressedRunAction: {},
+  PressedRestartToInstall: {},
+  Settled: {},
 });
 type Msg = typeof SidebarUpdatePillMessage.Type;
 type H = Html.H<Msg>;
@@ -43,7 +87,7 @@ type H = Html.H<Msg>;
 const RING_RADIUS = 14;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-type IconStatus = "idle" | "checking" | "available" | "downloading" | "downloaded";
+type IconStatus = "idle" | "checking" | "available" | "downloading" | "downloaded" | "everything";
 
 function iconStatusOf(state: DesktopUpdateState | null, pending: boolean): IconStatus {
   if (state?.status === "checking") return "checking";
@@ -109,6 +153,8 @@ function StatusIcon(h: H, status: IconStatus, percent: number | null) {
             )
             .children(LucideIcon(h, Check, { size: 10 })),
         );
+    case "everything":
+      return LucideIcon(h, CircleArrowUp, { size: 16 });
     default:
       // Spins only while a check runs, so nothing repaints at rest.
       return LucideIcon(h, RefreshCw, { size: 16 }).attr(
@@ -193,31 +239,275 @@ function ReleaseNotes(h: H, state: DesktopUpdateState, tooltip: string, m: MFunc
     );
 }
 
+const APP_VERSION = import.meta.env.APP_VERSION as string | undefined;
+
+const PillModel = Schema.Struct({
+  state: Schema.NullOr(DesktopUpdateStateSchema),
+  pending: Schema.Boolean,
+  machines: FleetMachinesSchema,
+  run: UpdateRunSchema,
+  confirming: Schema.Boolean,
+  checkingProviders: Schema.Boolean,
+  running: Schema.NullOr(Schema.Struct({ stopped: Schema.Number, continuing: Schema.Number })),
+  now: Schema.Number,
+  /** The language when the first machines arrived, for the notices that report a run after this app relaunched. */
+  locale: Schema.String,
+});
+type PillModel = typeof PillModel.Type;
+
+/** What "update everything" would do now, with this app's own update folded in. */
+function everythingOf(model: PillModel, m: MFunctionType) {
+  const state = model.state;
+  const action = state === null ? "none" : resolveUpdateAction(state);
+  const localUpdateVersion =
+    state !== null && action !== "none" ? downloadedVersionOf(state) : null;
+  const plan = planUpdateEverything({
+    machines: model.machines,
+    localUpdateVersion,
+    appVersion: APP_VERSION ?? state?.currentVersion ?? "",
+    m,
+  });
+  return {
+    action,
+    localUpdateVersion,
+    plan,
+    runsEverything: plan.hasUpdates && state?.status !== "downloading",
+  };
+}
+
+const restartIds = (plan: ReturnType<typeof planUpdateEverything>) => ({
+  stopped: plan.restarts.filter((machine) => !machine.continuesThreads).map((m) => m.environmentId),
+  continuing: plan.restarts
+    .filter((machine) => machine.continuesThreads)
+    .map((m) => m.environmentId),
+});
+
+function runMachineViews(
+  run: UpdateEverythingRun,
+  machines: ReadonlyArray<FleetMachine>,
+  m: MFunctionType,
+) {
+  return run.machines.map((machine) => ({
+    machine,
+    status: resolveUpdateRunMachineStatus(
+      machine,
+      run.phase,
+      machines.find((entry) => entry.environmentId === machine.environmentId)?.updateState ?? {
+        status: "idle",
+      },
+    ),
+    restoredRetry: resolveRestoredRetry(machine, machines, m),
+  }));
+}
+
+/** apps/web's SidebarUpdateCapsule: the run's progress, its next action, and each machine. */
+function Capsule(
+  h: H,
+  model: PillModel,
+  run: UpdateEverythingRun,
+  icon: ReturnType<typeof StatusIcon>,
+  m: MFunctionType,
+) {
+  const state = model.state;
+  const views = runMachineViews(run, model.machines, m);
+  const local: UpdateRunLocalState =
+    run.localVersion === null
+      ? null
+      : state?.status === "downloading"
+        ? { status: "downloading", percent: state.downloadPercent }
+        : { status: "waiting" };
+  const view = describeUpdateCapsule(run, views, local, model.now, m);
+  const restartSeconds =
+    run.phase === "countdown" && run.restartAt !== null
+      ? Math.max(0, Math.ceil((run.restartAt - model.now) / 1000))
+      : null;
+  const actionLabel =
+    view.action === "later"
+      ? m(msg("Later"))
+      : view.action === "retry"
+        ? m(msg("Retry"))
+        : m(msg("Dismiss"));
+  const canRestart =
+    run.localVersion === null && state !== null && resolveUpdateAction(state) === "install";
+  const details = h.div.class("flex min-w-56 flex-col gap-1 text-left text-xs").children(
+    run.localVersion !== null
+      ? h.div
+          .class("flex items-center justify-between gap-3")
+          .children(
+            h.span.children(m(msg("This app"))),
+            h.span
+              .class("text-muted-foreground tabular-nums")
+              .children(
+                restartSeconds !== null
+                  ? m(msg("Restart in {seconds}s", { seconds: restartSeconds }))
+                  : local?.status === "downloading"
+                    ? m(msg("downloading"))
+                    : m(msg("waiting")),
+              ),
+          )
+      : null,
+    views.map(({ machine, status }) =>
+      h.div
+        .key(machine.environmentId)
+        .class("flex min-w-0 flex-col")
+        .children(
+          h.div
+            .class("flex items-center justify-between gap-3")
+            .children(
+              h.span.class("truncate").children(machine.label),
+              h.span
+                .class(
+                  "shrink-0 tabular-nums",
+                  status === "failed" ? "text-destructive" : "text-muted-foreground",
+                )
+                .children(
+                  runStatusLabel(status, m),
+                  status !== "done" && status !== "failed" && status !== "waiting"
+                    ? ` ${formatUpdateElapsed(model.now - machine.startedAt, m)}`
+                    : "",
+                ),
+            ),
+          machine.failure === null
+            ? null
+            : h.span.class("break-words text-muted-foreground").children(machine.failure),
+        ),
+    ),
+  );
+  return h.div
+    .class(
+      "ml-auto flex h-8 min-w-8 flex-1 items-center justify-end gap-1 rounded-full bg-sidebar-control-surface pl-3 text-sidebar-foreground",
+      view.tone === "slow" ? "ring-1 ring-warning/40 ring-inset" : "",
+      view.tone === "failed" ? "ring-1 ring-destructive/40 ring-inset" : "",
+    )
+    .attr("data-update-capsule", view.tone)
+    .children(
+      Tooltip.Trigger(h, {
+        key: "update-run",
+        label: details,
+        side: "top",
+        render: (trigger) =>
+          trigger(h.span)
+            .class("min-w-0 flex-1 truncate text-xs")
+            .attr("tabindex", "0")
+            .children(
+              h.span.class(view.tone === "failed" ? "text-destructive" : "").children(view.label),
+              view.slow
+                ? h.span.class("text-warning tabular-nums").children(` ${view.slow.elapsed}`)
+                : null,
+            ),
+      }),
+      canRestart
+        ? Button(h, {
+            size: "xs",
+            variant: "outline",
+            onPress: SidebarUpdatePillMessage.PressedRestartToInstall(),
+          }).children(m(msg("Restart to update")))
+        : null,
+      view.action === null
+        ? null
+        : PlainButton(h, { onPress: SidebarUpdatePillMessage.PressedRunAction() })
+            .class(
+              "shrink-0 cursor-pointer px-1.5 text-xs underline decoration-muted-foreground/60 underline-offset-3 hover:decoration-current",
+            )
+            .children(actionLabel),
+      h.span.class("grid size-8 shrink-0 place-items-center").children(icon),
+    );
+}
+
 export const SidebarUpdatePill = Html.component({
   name: "SidebarUpdatePill",
-  model: Schema.Struct({
-    state: Schema.NullOr(DesktopUpdateStateSchema),
-    pending: Schema.Boolean,
-  }),
+  model: PillModel,
   message: SidebarUpdatePillMessage,
   reads: { i18n: I18n },
+  // Fleet machines and the run hold live state; they come back from the subscriptions.
+  restore: false,
 })
   .make({
-    init: () => ({ state: null, pending: false }),
-    subscriptions: () =>
-      isElectron
+    init: () => ({
+      locale: "",
+      state: null,
+      pending: false,
+      machines: [],
+      run: null,
+      confirming: false,
+      checkingProviders: false,
+      running: null,
+      now: 0,
+    }),
+    subscriptions: ({ model }) => [
+      ...(isElectron
         ? [
             updateStateSubscription("desktop-update-state", (state) =>
               SidebarUpdatePillMessage.ReceivedUpdateState({ state }),
             ),
           ]
-        : [],
+        : []),
+      machinesSubscription("update-machines", (machines) =>
+        SidebarUpdatePillMessage.ReceivedMachines({ machines }),
+      ),
+      runSubscription("update-run", (run) => SidebarUpdatePillMessage.ReceivedRun({ run })),
+      ...(model.locale === ""
+        ? []
+        : [
+            noticesSubscription("update-notices", model.locale, (notice) =>
+              SidebarUpdatePillMessage.ReceivedNotice(notice),
+            ),
+          ]),
+      // Ticks only while a run shows its countdown or elapsed times.
+      ...(model.run !== null
+        ? [
+            Subscription.make(
+              "update-run-clock",
+              Stream.fromSchedule(
+                Schedule.spaced(model.run.phase === "countdown" ? "1 second" : "30 seconds"),
+              ).pipe(
+                Stream.mapEffect(() => Clock.currentTimeMillis),
+                Stream.map((now) => SidebarUpdatePillMessage.Ticked({ now })),
+              ),
+            ),
+          ]
+        : []),
+    ],
     update: {
       ReceivedUpdateState: ($, { state }) => $.evolve({ state }),
+      ReceivedMachines: ($, { machines }) =>
+        $.evolve({ machines, locale: (locale) => locale || $.reads.i18n.locale }),
+      ReceivedRun: ($, { run }) =>
+        $.evolve({
+          run,
+          now: (now) => ((run?.restartAt ?? null) !== null ? Date.now() : now || Date.now()),
+        }),
+      Ticked: ($, { now }) => $.evolve({ now }),
+      ReceivedNotice: ($, notice) =>
+        $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "update-everything",
+            variant: notice.type,
+            title: notice.title,
+            description: notice.description,
+          }),
+        ),
       PressedUpdate: ($) => {
         const { state, pending } = $.model;
-        if (pending || state === null) return $.model;
+        if (pending || $.model.run !== null) return $.model;
         const locale = $.reads.i18n.locale;
+        const everything = everythingOf($.model, messagesFor(locale));
+        if (everything.runsEverything) {
+          // Machines that still cache an older latest version add their rows while it is open.
+          return $.evolve({ confirming: true, checkingProviders: true, running: null })
+            .run(
+              RefreshProviderUpdates.make({}).pipe(
+                Command.map(() => SidebarUpdatePillMessage.FinishedProviderCheck()),
+              ),
+            )
+            .run(
+              CountRunningThreads.make(restartIds(everything.plan)).pipe(
+                Command.map((counts) => SidebarUpdatePillMessage.CountedRunningThreads(counts)),
+              ),
+            );
+        }
+        if (state === null) return $.model;
         const action = resolveUpdateAction(state);
         if (action === "none" && !canCheckForUpdate(state)) return $.model;
         const completed = (outcome: UpdateOutcome) =>
@@ -231,28 +521,110 @@ export const SidebarUpdatePill = Html.component({
             InstallDesktopUpdate.make({ locale, state }).pipe(Command.map(completed)),
           );
         }
-        return started.run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(completed)));
+        // A check also looks for provider updates, as apps/web's does.
+        return started
+          .run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(completed)))
+          .run(RefreshProviderUpdates.make({}).pipe(Command.asNoop));
       },
       CompletedUpdateAction: ($, { outcome }) => {
         const toast = outcomeToast(outcome, messagesFor($.reads.i18n.locale));
         const step = $.evolve({ pending: false });
         return toast === null ? step : step.send(Toast.Owner, toast);
       },
+      FinishedProviderCheck: ($) => $.evolve({ checkingProviders: false }),
+      CountedRunningThreads: ($, counts) => $.evolve({ running: counts }),
+      PressedCancelEverything: ($) => $.evolve({ confirming: false }),
+      PressedConfirmEverything: ($) => {
+        if (!$.model.confirming) return $.model;
+        const locale = $.reads.i18n.locale;
+        const everything = everythingOf($.model, messagesFor(locale));
+        return $.evolve({ confirming: false }).run(
+          StartUpdateEverything.make({
+            locale,
+            local:
+              !isElectron || everything.action === "none"
+                ? "none"
+                : everything.action === "download"
+                  ? "download"
+                  : "install",
+            localUpdateVersion: everything.localUpdateVersion,
+          }).pipe(Command.map(() => SidebarUpdatePillMessage.Settled())),
+        );
+      },
+      PressedRunAction: ($) => {
+        const run = $.model.run;
+        if (run === null) return $.model;
+        const locale = $.reads.i18n.locale;
+        const m = messagesFor(locale);
+        const view = describeUpdateCapsule(
+          run,
+          runMachineViews(run, $.model.machines, m),
+          null,
+          $.model.now,
+          m,
+        );
+        const done = Command.map(() => SidebarUpdatePillMessage.Settled());
+        if (view.action === "later") return $.run(PostponeRestart.make({}).pipe(done));
+        if (view.action === "retry") return $.run(RetryFailedUpdates.make({ locale }).pipe(done));
+        return $.run(DismissSettledUpdates.make({}).pipe(done));
+      },
+      PressedRestartToInstall: ($) =>
+        $.run(
+          RestartToInstall.make({ locale: $.reads.i18n.locale }).pipe(
+            Command.map(() => SidebarUpdatePillMessage.Settled()),
+          ),
+        ),
+      Settled: ($) => $.model,
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const { state, pending } = model;
-      const status = iconStatusOf(state, pending);
+      const everything = everythingOf(model, m);
+      const { runsEverything } = everything;
+      if (!isElectron && !runsEverything && model.run === null) return h.span.class("hidden");
+      const appStatus = iconStatusOf(state, pending);
+      const status: IconStatus =
+        appStatus === "checking" || appStatus === "downloading"
+          ? appStatus
+          : model.run !== null
+            ? model.run.localVersion !== null && everything.action === "install"
+              ? "downloaded"
+              : "everything"
+            : runsEverything
+              ? "everything"
+              : appStatus;
+      const dialog = UpdateEverythingDialog(h, {
+        key: "update-everything",
+        open: model.confirming,
+        m,
+        version: everything.plan.version,
+        providerCount: everything.plan.providerCount,
+        rows: everything.plan.rows,
+        running: model.running,
+        checking: model.checkingProviders,
+        onConfirm: SidebarUpdatePillMessage.PressedConfirmEverything(),
+        onClose: SidebarUpdatePillMessage.PressedCancelEverything(),
+      });
+      if (model.run !== null) {
+        return h.div
+          .class("ml-auto flex min-w-8 flex-1")
+          .children(
+            Capsule(h, model, model.run, StatusIcon(h, status, state?.downloadPercent ?? null), m),
+            dialog,
+          );
+      }
       const action = state === null ? "none" : resolveUpdateAction(state);
-      const showsUpdate = action !== "none" || status === "downloading";
+      const showsUpdate = action !== "none" || status === "downloading" || runsEverything;
       const disabledReason = showsUpdate ? null : updateDisabledReason(state, m);
-      const disabled =
-        pending ||
-        status === "checking" ||
-        status === "downloading" ||
-        (!showsUpdate && !canCheckForUpdate(state));
-      const tooltip =
-        showsUpdate && state !== null
+      const disabled = runsEverything
+        ? pending
+        : pending ||
+          status === "checking" ||
+          status === "downloading" ||
+          (!showsUpdate && !canCheckForUpdate(state));
+      const tooltip = runsEverything
+        ? everything.plan.summary
+        : showsUpdate && state !== null
           ? updateTooltip(state, m)
           : status === "checking"
             ? m(msg("Checking for updates…"))
@@ -264,7 +636,7 @@ export const SidebarUpdatePill = Html.component({
           ? tooltip
           : m(msg("{tooltip}: {detail}", { tooltip, detail: disabledReason }));
       const tipContent =
-        showsUpdate && state !== null && state.releaseNotes.length > 0
+        !runsEverything && showsUpdate && state !== null && state.releaseNotes.length > 0
           ? ReleaseNotes(h, state, tooltip, m)
           : disabledReason !== null
             ? h.div
@@ -297,7 +669,8 @@ export const SidebarUpdatePill = Html.component({
                 .children(StatusIcon(h, status, state?.downloadPercent ?? null)),
             ),
         }),
+        dialog,
       );
     },
   })
-  .pipe(Component.provide([...updateCommandLayers]));
+  .pipe(Component.provide([...updateCommandLayers, ...everythingCommandLayers]));

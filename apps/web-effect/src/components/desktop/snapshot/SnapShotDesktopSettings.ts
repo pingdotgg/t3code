@@ -72,6 +72,7 @@ const Message = UiSchema.TaggedEnum({
   ReceivedSettings: {
     enabled: Schema.Boolean,
     includeAccessibility: Schema.Boolean,
+    animations: Schema.Boolean,
     shortcut: SnapShotShortcut,
   },
   ReceivedKeybindings: {
@@ -82,6 +83,7 @@ const Message = UiSchema.TaggedEnum({
   ReceivedState: { state: DesktopSnapShotState },
   ToggledEnabled: {},
   ToggledAccessibility: {},
+  ToggledAnimations: {},
   PressedSetup: { action: DesktopSnapShotSetupAction },
   PressedCheckAgain: {},
   Settled: { state: Schema.NullOr(DesktopSnapShotState) },
@@ -126,6 +128,7 @@ class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSett
   args: {
     enabled: Schema.optional(Schema.Boolean),
     includeAccessibility: Schema.optional(Schema.Boolean),
+    animations: Schema.optional(Schema.Boolean),
     shortcut: Schema.optional(SnapShotShortcut),
     /** Asks the OS for the permissions the capture needs before turning it on. */
     requestPermissions: Schema.Boolean,
@@ -136,7 +139,7 @@ class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSett
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const snapShots = yield* SnapShots.SnapShots;
-      return ({ enabled, includeAccessibility, shortcut, requestPermissions }) =>
+      return ({ enabled, includeAccessibility, animations, shortcut, requestPermissions }) =>
         Effect.gen(function* () {
           if (requestPermissions) {
             yield* snapShots.requestPermissions(includeAccessibility === true);
@@ -146,6 +149,7 @@ class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSett
             ...(includeAccessibility === undefined
               ? {}
               : { snapShotIncludeAccessibility: includeAccessibility }),
+            ...(animations === undefined ? {} : { snapShotAnimations: animations }),
             ...(shortcut === undefined ? {} : { snapShotShortcut: shortcut }),
           };
           yield* core.updateClientSettings(patch);
@@ -378,6 +382,7 @@ const GNOME_ACCESS_COPY = {
 const MODEL = Schema.Struct({
   enabled: Schema.Boolean,
   includeAccessibility: Schema.Boolean,
+  animations: Schema.Boolean,
   savedShortcut: Schema.NullOr(SnapShotShortcut),
   keybindings: Schema.Array(
     Schema.Struct({ command: Schema.String, shortcut: KeybindingShortcut }),
@@ -503,6 +508,7 @@ export const SnapShotDesktopSettings = Html.component({
     init: () => ({
       enabled: false,
       includeAccessibility: false,
+      animations: true,
       savedShortcut: null,
       keybindings: [],
       state: null,
@@ -515,13 +521,14 @@ export const SnapShotDesktopSettings = Html.component({
       config: CLOSED_CONFIG,
     }),
     update: {
-      ReceivedSettings: ($, { enabled, includeAccessibility, shortcut }) => {
+      ReceivedSettings: ($, { enabled, includeAccessibility, animations, shortcut }) => {
         const saved = $.model.savedShortcut;
         // Hydration can hand back an equal shortcut; only a different one resets the edit.
         const moved = saved === null || !sameSnapShotShortcut(saved, shortcut, currentPlatform());
         return $.evolve({
           enabled,
           includeAccessibility,
+          animations,
           savedShortcut: shortcut,
           ...(moved ? { candidate: null, check: null } : {}),
         });
@@ -548,6 +555,10 @@ export const SnapShotDesktopSettings = Html.component({
           }),
         );
       },
+      ToggledAnimations: ($) =>
+        $.evolve({ busy: true, error: null }).run(
+          SaveSettings.make({ animations: !$.model.animations, requestPermissions: false }),
+        ),
       PressedSetup: ($, { action }) =>
         $.evolve({ busy: true, error: null }).run(RunSetup.make({ action })),
       PressedCheckAgain: ($) =>
@@ -731,6 +742,7 @@ export const SnapShotDesktopSettings = Html.component({
                 Message.ReceivedSettings({
                   enabled: settings.snapShotEnabled,
                   includeAccessibility: settings.snapShotIncludeAccessibility,
+                  animations: settings.snapShotAnimations,
                   shortcut: settings.snapShotShortcut,
                 }),
               ),
@@ -774,6 +786,8 @@ export const SnapShotDesktopSettings = Html.component({
       const state = model.state;
       const available = state !== null && state.mode !== "unavailable";
       const permissions = state?.macPermissions;
+      // Linux portals without the capture helper draw no overlay to animate.
+      const feedbackUnavailable = state?.mode === "portal" && !state.linuxFeedbackAvailable;
 
       const permissionRow = (
         id: string,
@@ -1058,6 +1072,22 @@ export const SnapShotDesktopSettings = Html.component({
                 })
               : null,
             model.enabled && available && state ? shortcutRow(state) : null,
+            model.enabled && available
+              ? Settings.Row(h, {
+                  id: "snap-shot-animations",
+                  title: m(msg("Capture animations")),
+                  description: m(msg("Animate captured windows into your draft.")),
+                  status: feedbackUnavailable
+                    ? m(msg("Capture effects aren't available on this desktop."))
+                    : undefined,
+                  control: Switch(h, {
+                    checked: model.animations && !feedbackUnavailable,
+                    disabled: model.busy || feedbackUnavailable,
+                    label: m(msg("Animate snapshots")),
+                    onToggle: Message.ToggledAnimations(),
+                  }),
+                })
+              : null,
           ],
         }),
       );

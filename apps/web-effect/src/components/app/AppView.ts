@@ -450,6 +450,9 @@ export function AppView(h: AppH, model: AppModel) {
                     cwd:
                       shownProject?.workspaceRoot ??
                       (shownResolved ? (model.serverSummary?.cwd ?? "") : ""),
+                    ...(shownProject?.faviconPath
+                      ? { projectFaviconPath: shownProject.faviconPath }
+                      : {}),
                     scripts: shownProject?.scripts,
                     modelOptions: modelOptionsFor(shownThread.environmentId),
                     diffPanelOpen: rightPanelOpen(model),

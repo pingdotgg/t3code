@@ -66,6 +66,7 @@ import { isFontFamilyAvailable, isMonospaceFamily } from "../components/settings
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   DEFAULT_CORE_THEME_STATE,
+  ENVIRONMENT_THEMES_STORAGE_KEY,
   findTheme,
   parseStoredThemes,
   resolveCoreTheme,
@@ -77,6 +78,7 @@ import {
   type CoreThemeState,
   type CoreThemeStatePatch,
 } from "../components/settings/CoreThemes.ts";
+import * as ServerConfig from "./ServerConfig.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
@@ -298,6 +300,7 @@ const storedVoiceCleanupGrant = storedJson(VOICE_CLEANUP_GRANT_KEY, Schema.Unkno
 const storedThemePreference = storedString(THEME_STORAGE_KEY, Schema.String);
 const storedThemeHalves = storedJson(THEME_HALVES_STORAGE_KEY, Schema.Unknown);
 const storedCustomThemes = storedJson(CUSTOM_THEMES_STORAGE_KEY, Schema.Unknown);
+const storedEnvironmentThemes = storedJson(ENVIRONMENT_THEMES_STORAGE_KEY, Schema.Unknown);
 const storedAppearanceMode = storedString(THEME_APPEARANCE_MODE_STORAGE_KEY, Schema.String);
 const storedThemeFollowSystem = storedString("t3code:theme-follow-system", Schema.String);
 
@@ -475,7 +478,15 @@ function readThemeState(): CoreThemeState {
   const customThemes = parseStoredThemes(readUnknown(storedCustomThemes));
   const storedMode = storedAppearanceMode.readOr("");
   const followSystem = storedThemeFollowSystem.readOr("");
-  const base: CoreThemeState = { preference, appearanceMode: "system", halves, customThemes };
+  // The last published set paints the first frame; the environment's own arrives on connect.
+  const environmentThemes = parseStoredThemes(readUnknown(storedEnvironmentThemes));
+  const base: CoreThemeState = {
+    preference,
+    appearanceMode: "system",
+    halves,
+    customThemes,
+    environmentThemes,
+  };
   const appearanceMode: CoreAppearanceMode =
     storedMode === "system" || storedMode === "light" || storedMode === "dark"
       ? storedMode
@@ -674,13 +685,49 @@ const makeDeviceStores = Effect.gen(function* () {
       yield* writeThemeState(current, next);
       yield* SubscriptionRef.set(theme, next);
     }),
+    themeRef: theme,
   };
+});
+
+/**
+ * apps/web's useEnvironmentTheme: the themes the primary environment publishes join the library
+ * and are stored for the next launch. A server that can publish has none until its theme event.
+ */
+const followEnvironmentThemes = Effect.fn("SettingsCoreApi.followEnvironmentThemes")(function* (
+  theme: SubscriptionRef.SubscriptionRef<CoreThemeState>,
+) {
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  yield* serverConfig.config.pipe(
+    ServerConfig.selectConfig(["environmentThemes", "environment"], (config) =>
+      config.environmentThemes !== undefined
+        ? config.environmentThemes
+        : config.environment.capabilities.environmentThemes === true
+          ? null
+          : [],
+    ),
+    Stream.filter((themes) => themes !== null),
+    Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+    Stream.runForEach((published) =>
+      Effect.gen(function* () {
+        const environmentThemes =
+          published.length === 0
+            ? []
+            : (yield* Effect.promise(
+                () => import("../components/settings/environmentThemes.ts"),
+              )).publishedThemeDefinitions(published);
+        yield* storedEnvironmentThemes.set(environmentThemes);
+        yield* SubscriptionRef.update(theme, (current) => ({ ...current, environmentThemes }));
+      }),
+    ),
+    Effect.forkScoped,
+  );
 });
 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
-  const stores = yield* makeDeviceStores;
+  const { themeRef, ...stores } = yield* makeDeviceStores;
+  yield* followEnvironmentThemes(themeRef);
 
   const serverState = server.serverState.pipe(
     Stream.mapError((cause) => new SettingsServerStateError({ cause })),

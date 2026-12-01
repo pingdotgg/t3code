@@ -24,6 +24,8 @@ export const UsagePriceRow = Schema.Struct({
   cacheWriteCostPerMillionTokens: Schema.String,
   /** A saved row the user reset to automatic pricing; saving removes its price and mapping. */
   removed: Schema.Boolean,
+  /** Cells the selected environments disagree on; each keeps its own value until edited. */
+  mixed: Schema.Array(Schema.String),
 });
 export type UsagePriceRow = typeof UsagePriceRow.Type;
 
@@ -44,7 +46,61 @@ export function usagePriceRows(
       cacheReadCostPerMillionTokens: price?.cacheReadCostPerMillionTokens?.toString() ?? "",
       cacheWriteCostPerMillionTokens: price?.cacheWriteCostPerMillionTokens?.toString() ?? "",
       removed: false,
+      mixed: [],
     };
+  });
+}
+
+type CellKey = "alias" | UsagePriceField;
+const CELL_KEYS: ReadonlyArray<CellKey> = [
+  "alias",
+  ...USAGE_PRICE_FIELDS.map((field) => field.key),
+];
+
+/** Where prices are saved: one environment's saved prices, or null while they are unknown. */
+export interface UsagePriceSource {
+  readonly prices: Readonly<Record<string, UsageModelPriceOverride>> | null;
+  readonly aliases: Readonly<Record<string, string>>;
+}
+
+/**
+ * apps/web's merged price table: every model any of the environments prices or maps, with a cell
+ * blank and listed in `mixed` where they disagree.
+ */
+export function mergedPriceRows(
+  sources: ReadonlyArray<UsagePriceSource>,
+): ReadonlyArray<UsagePriceRow> {
+  const loaded = sources.flatMap((source) =>
+    source.prices === null ? [] : [usagePriceRows(source.prices, source.aliases)],
+  );
+  if (loaded.length === 1) return loaded[0]!;
+  const models = [...new Set(loaded.flatMap((rows) => rows.map((row) => row.model)))].toSorted();
+  return models.map((model) => {
+    const each = loaded.map((rows) => rows.find((row) => row.model === model) ?? null);
+    const cells: Partial<Record<CellKey, string>> = {};
+    const mixed: Array<string> = [];
+    for (const key of CELL_KEYS) {
+      const values = new Set(each.map((entry) => entry?.[key] ?? ""));
+      if (values.size === 1) cells[key] = [...values][0]!;
+      else mixed.push(key);
+    }
+    return { ...emptyPriceRow(model, model), ...cells, original: model, mixed };
+  });
+}
+
+/** The rows as one environment saves them: its own values in the cells still mixed. */
+export function rowsForSource(
+  rows: ReadonlyArray<UsagePriceRow>,
+  source: UsagePriceSource,
+): ReadonlyArray<UsagePriceRow> {
+  const own = usagePriceRows(source.prices ?? {}, source.aliases);
+  return rows.map((row) => {
+    if (row.mixed.length === 0 || row.original === null) return row;
+    const saved = own.find((entry) => entry.model === row.original) ?? emptyPriceRow(row.id);
+    const ownCells = Object.fromEntries(
+      CELL_KEYS.filter((key) => row.mixed.includes(key)).map((key) => [key, saved[key]]),
+    );
+    return { ...row, ...ownCells, mixed: [] };
   });
 }
 
@@ -58,6 +114,7 @@ export const emptyPriceRow = (id: string, model = ""): UsagePriceRow => ({
   cacheReadCostPerMillionTokens: "",
   cacheWriteCostPerMillionTokens: "",
   removed: false,
+  mixed: [],
 });
 
 const isBlankNewRow = (row: UsagePriceRow) =>
@@ -76,6 +133,7 @@ export function usagePriceRowsChanged(
     return (
       before === undefined ||
       row.removed ||
+      row.mixed.length !== before.mixed.length ||
       row.alias !== before.alias ||
       USAGE_PRICE_FIELDS.some((field) => row[field.key] !== before[field.key])
     );

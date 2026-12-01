@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ContextMenuSource, ThreadId } from "@t3tools/contracts";
 import { Mount, UiSchema } from "@effect/ui";
 import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
@@ -47,8 +47,30 @@ export const GhosttyTerminalEvent = UiSchema.TaggedEnum({
   ChangedActivity: { label: Schema.String },
   ActivatedPath: { path: Schema.String, line: Schema.Number },
   FailedTerminal: { message: Schema.String },
+  /** A right-click or the menu key; the drawer shows the menu and answers with `menuAction`. */
+  RequestedContextMenu: {
+    x: Schema.Number,
+    y: Schema.Number,
+    source: ContextMenuSource,
+    hasSelection: Schema.Boolean,
+  },
 });
 export type GhosttyTerminalEvent = typeof GhosttyTerminalEvent.Type;
+
+/** apps/web's terminal context menu actions, less Add to chat. */
+export const TerminalMenuAction = Schema.Literals([
+  "copy",
+  "paste",
+  "select-all",
+  "scroll-to-bottom",
+]);
+export type TerminalMenuAction = typeof TerminalMenuAction.Type;
+
+const writeSystemMessage = (surface: GhosttyTerminalSurface, message: string) =>
+  surface.write(`\r\n[terminal] ${message}\r\n`);
+
+const clipboardAvailable = (method: "readText" | "writeText") =>
+  typeof navigator !== "undefined" && typeof navigator.clipboard?.[method] === "function";
 
 const parseColor = (value: string, fallback: GhosttyColor): GhosttyColor => {
   const canvas = document.createElement("canvas");
@@ -101,6 +123,10 @@ export const MountGhosttyTerminal = Mount.makeStream(
       locale: Schema.String,
       fontFamily: Schema.String,
       fontSize: Schema.Number,
+      /** The menu item last picked for this terminal; a new `nonce` runs it once. */
+      menuAction: Schema.NullOr(
+        Schema.Struct({ action: TerminalMenuAction, nonce: Schema.Number }),
+      ),
     },
   },
   (node: HTMLDivElement, initial, changes) =>
@@ -120,6 +146,14 @@ export const MountGhosttyTerminal = Mount.makeStream(
             // A session that failed to start has no PTY, so keystrokes into it fail with a
             // lookup error that would hide why it failed (a missing folder, say).
             let attachFailed = false;
+            // Listeners start before the surface finishes loading; the menu waits for it.
+            let ready: GhosttyTerminalSurface | null = null;
+            // The selection when the menu opened, which Copy copies even if output moved it.
+            let menuSelection: string | null = null;
+            // Each menu supersedes the last one's pending actions; an action already given
+            // when the terminal mounts belongs to an earlier surface.
+            let menuGeneration = 0;
+            let appliedNonce = initial.menuAction?.nonce ?? 0;
 
             // Keystrokes, pastes and terminal replies reach the PTY in the order they were made.
             yield* Stream.fromQueue(input).pipe(
@@ -157,6 +191,23 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   onReply: (data) => Queue.offerUnsafe(input, data),
                   onResize: (cols, rows) => Queue.offerUnsafe(resizes, { cols, rows }),
                   onSelectionChange: () => {},
+                  onContextMenu: (event) => {
+                    // Prevent before anything else; native menus offer a disabled Paste over the canvas.
+                    event.preventDefault();
+                    if (ready === null) return;
+                    const text = ready.hasSelection() ? ready.getSelection() : "";
+                    const trimmed = text.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+                    menuSelection = trimmed.length > 0 ? text : null;
+                    menuGeneration += 1;
+                    report(
+                      GhosttyTerminalEvent.RequestedContextMenu({
+                        x: event.clientX,
+                        y: event.clientY,
+                        source: event.button === -1 ? "keyboard" : "mouse",
+                        hasSelection: menuSelection !== null,
+                      }),
+                    );
+                  },
                   beforeKey: () => true,
                   onLinkActivate: (text) => {
                     if (URL_LINK.test(text)) {
@@ -241,6 +292,89 @@ export const MountGhosttyTerminal = Mount.makeStream(
                 );
             });
 
+            ready = surface;
+
+            const runMenuAction = (action: TerminalMenuAction, generation: number) => {
+              const current = () => generation === menuGeneration;
+              const focus = () => {
+                if (current()) surface.focus();
+              };
+              switch (action) {
+                case "copy": {
+                  const text = menuSelection;
+                  if (text === null) return Effect.void;
+                  if (!clipboardAvailable("writeText")) {
+                    writeSystemMessage(
+                      surface,
+                      messagesFor(labelsLocale)(
+                        msg("Clipboard API is unavailable while copying terminal selection."),
+                      ),
+                    );
+                    return Effect.sync(focus);
+                  }
+                  return Effect.promise(() =>
+                    navigator.clipboard.writeText(text).then(
+                      () => true,
+                      () => false,
+                    ),
+                  ).pipe(
+                    Effect.map((copied) => {
+                      if (!copied && current()) {
+                        writeSystemMessage(
+                          surface,
+                          messagesFor(labelsLocale)(
+                            msg("Failed to copy terminal selection to the clipboard."),
+                          ),
+                        );
+                      }
+                      focus();
+                    }),
+                  );
+                }
+                case "paste": {
+                  if (!clipboardAvailable("readText")) {
+                    writeSystemMessage(
+                      surface,
+                      messagesFor(labelsLocale)(
+                        msg("Clipboard API is unavailable while reading terminal input."),
+                      ),
+                    );
+                    return Effect.void;
+                  }
+                  // The surface owns the read, so a paste shortcut supersedes this one.
+                  return Effect.promise(() =>
+                    surface
+                      .pasteFromClipboard(() => navigator.clipboard.readText(), current)
+                      .then(
+                        () => true,
+                        () => false,
+                      ),
+                  ).pipe(
+                    Effect.map((pasted) => {
+                      if (pasted) return focus();
+                      if (!current()) return;
+                      writeSystemMessage(
+                        surface,
+                        messagesFor(labelsLocale)(
+                          msg("Failed to read terminal input from the clipboard."),
+                        ),
+                      );
+                    }),
+                  );
+                }
+                case "select-all":
+                  return Effect.sync(() => {
+                    surface.selectAll();
+                    focus();
+                  });
+                case "scroll-to-bottom":
+                  return Effect.sync(() => {
+                    surface.scrollToBottom();
+                    focus();
+                  });
+              }
+            };
+
             let attempt = initial.attempt;
             let scheme = initial.theme;
             let font = `${initial.fontFamily}:${initial.fontSize}`;
@@ -258,6 +392,11 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   yield* Effect.promise(() =>
                     surface.setFont({ family: next.fontFamily, size: next.fontSize }),
                   );
+                }
+                const menuAction = next.menuAction;
+                if (menuAction !== null && menuAction.nonce !== appliedNonce) {
+                  appliedNonce = menuAction.nonce;
+                  yield* Effect.forkScoped(runMenuAction(menuAction.action, menuGeneration));
                 }
                 if (next.attempt !== attempt) {
                   attempt = next.attempt;

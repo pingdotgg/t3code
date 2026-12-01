@@ -143,6 +143,7 @@ export interface FoundFileChip {
 export function findFileChips(node: ParentNode, cwd: string | undefined): Array<FoundFileChip> {
   const found: Array<FoundFileChip> = [];
   for (const anchor of node.querySelectorAll("a[href]")) {
+    if (anchor.closest("[data-assistant-citation]") !== null) continue;
     const raw = anchor.getAttribute("href") ?? "";
     const fileUrl = parseFileUrlHref(normalizeMarkdownLinkDestination(raw));
     const chip = resolveFileChip(fileUrl ? `${fileUrl.path}${fileUrl.hash}` : raw, cwd);

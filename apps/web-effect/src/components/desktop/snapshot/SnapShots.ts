@@ -30,10 +30,14 @@ export class SnapShotError extends Schema.TaggedError<SnapShotError>()("SnapShot
   }
 }
 
-/** A capture the desktop took, ready for the composer to attach; `failed` reports a lost one. */
+/**
+ * A capture the desktop took, ready for the composer to attach; `Started` comes first, while the
+ * desktop can still fly it into the composer, and `Failed` reports a lost one.
+ */
 export type SnapShotArrival =
-  | { readonly _tag: "Captured"; readonly file: File }
-  | { readonly _tag: "Failed"; readonly message: string | null };
+  | { readonly _tag: "Started"; readonly id: string }
+  | { readonly _tag: "Captured"; readonly id: string; readonly file: File }
+  | { readonly _tag: "Failed"; readonly id: string | null; readonly message: string | null };
 
 /** apps/web's desktop SnapShot bridge: window captures the desktop app hands to the draft. */
 export class SnapShots extends Context.Service<
@@ -66,6 +70,11 @@ export class SnapShots extends Context.Service<
      * Takers drain one at a time, so a capture reaches one draft.
      */
     readonly arrivals: Stream.Stream<SnapShotArrival>;
+    /**
+     * apps/web's setSnapShotAnimationDestination: the desktop flies capture `id` into `target`'s
+     * frame. Without one, the capture's overlay goes as soon as it is handed over.
+     */
+    readonly setAnimationDestination: (id: string, target: HTMLElement) => Effect.Effect<void>;
   }
 >()("@t3tools/web-effect/components/desktop/snapshot/SnapShots") {}
 
@@ -105,11 +114,27 @@ const unavailable = SnapShots.of({
     });
   }),
   arrivals: Stream.empty,
+  setAnimationDestination: Effect.fn("SnapShots.setAnimationDestination")(function* () {}),
 });
+
+const DESTINATION_TIMEOUT = "2 seconds";
+
+const afterNextPaint = Effect.callback<void>((resume) => {
+  if (typeof requestAnimationFrame !== "function") return resume(Effect.void);
+  requestAnimationFrame(() => requestAnimationFrame(() => resume(Effect.void)));
+}).pipe(Effect.timeoutOrElse({ duration: "100 millis", orElse: () => Effect.void }));
+
+/** Captures skip the fly-in when the OS asks for less motion, as apps/web does. */
+export const prefersReducedMotion = () =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) {
   if (!bridge) return unavailable;
   const draining = yield* Semaphore.make(1);
+  // Each capture's flight to its composer tile, settled once it lands.
+  const destinations = new Map<string, Promise<void>>();
 
   const events = Stream.callback<DesktopSnapShotEvent>((queue) =>
     Effect.acquireRelease(
@@ -147,10 +172,22 @@ const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) 
           const capture = yield* call("readSnapShot", () => bridge.readSnapShot(item.id));
           offer({
             _tag: "Captured",
+            id: item.id,
             file: toFile(capture.dataUrl, capture.name, capture.mimeType),
           });
-          // Nothing here flies the capture into the composer, so its overlay goes now.
-          yield* call("dismissSnapShotAnimation", () => bridge.dismissSnapShotAnimation(item.id));
+          const landing = destinations.get(item.id);
+          destinations.delete(item.id);
+          if (landing) {
+            // The overlay holds the capture over its tile until acknowledged, so the composer
+            // paints the attachment first.
+            yield* afterNextPaint;
+            yield* Effect.promise(() => landing).pipe(
+              Effect.timeoutOrElse({ duration: DESTINATION_TIMEOUT, orElse: () => Effect.void }),
+            );
+            yield* afterNextPaint;
+          } else {
+            yield* call("dismissSnapShotAnimation", () => bridge.dismissSnapShotAnimation(item.id));
+          }
           yield* call("acknowledgeSnapShot", () => bridge.acknowledgeSnapShot(item.id));
         }
       }),
@@ -160,21 +197,25 @@ const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) 
     Effect.gen(function* () {
       const offer = (arrival: SnapShotArrival) => Queue.offerUnsafe(queue, arrival);
       const report = (error: SnapShotError) =>
-        Effect.sync(() => offer({ _tag: "Failed", message: error.message || null }));
+        Effect.sync(() => offer({ _tag: "Failed", id: null, message: error.message || null }));
       yield* Stream.merge(focused, events).pipe(
         Stream.prepend([undefined]),
         Stream.runForEach((event) => {
           if (event === undefined || event.type === "ready") {
             return drain(offer).pipe(Effect.catch(report));
           }
+          if (event.type === "started") {
+            return Effect.sync(() => offer({ _tag: "Started", id: event.id }));
+          }
           if (event.type !== "failed") return Effect.void;
           return Effect.gen(function* () {
             if (event.id !== undefined) {
               const id = event.id;
+              destinations.delete(id);
               yield* call("dismissSnapShotAnimation", () => bridge.dismissSnapShotAnimation(id));
             }
             const current = yield* call("getSnapShotState", () => bridge.getSnapShotState());
-            offer({ _tag: "Failed", message: current.message });
+            offer({ _tag: "Failed", id: event.id ?? null, message: current.message });
           }).pipe(Effect.catch(report));
         }),
         Effect.forkScoped,
@@ -209,6 +250,27 @@ const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) 
       return yield* call("applySnapShotConfig", () => bridge.applySnapShotConfig(previewId));
     }),
     arrivals,
+    setAnimationDestination: Effect.fn("SnapShots.setAnimationDestination")((id, target) =>
+      Effect.sync(() => {
+        if (!target.isConnected || prefersReducedMotion()) return;
+        const frame = target.getBoundingClientRect();
+        if (frame.width <= 0 || frame.height <= 0) return;
+        const style = window.getComputedStyle(target);
+        const cornerRadius = Number.parseFloat(style.borderTopLeftRadius);
+        const borderWidth = Number.parseFloat(style.borderTopWidth);
+        const flight = bridge
+          .setSnapShotAnimationDestination({
+            id,
+            viewportFrame: { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+            backgroundColor: style.backgroundColor,
+            borderColor: style.borderTopColor,
+            borderWidth: Number.isFinite(borderWidth) ? borderWidth : 0,
+            cornerRadius: Number.isFinite(cornerRadius) ? cornerRadius : 0,
+          })
+          .catch(() => undefined);
+        destinations.set(id, flight);
+      }),
+    ),
   });
 });
 

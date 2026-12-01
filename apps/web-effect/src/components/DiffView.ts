@@ -1,6 +1,7 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
 import {
+  type ContextMenuItem,
   DEFAULT_TERMINAL_ID,
   EditorId,
   PreviewEvent,
@@ -39,7 +40,10 @@ import {
 } from "lucide";
 
 import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip } from "../ui/index.ts";
+import { isElectron } from "../lib/desktop.ts";
+import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { FileBrowser } from "./files/FileBrowser.ts";
+import { CopyText } from "./panel/clipboard.ts";
 import { fileBaseName } from "./files/fileActions.ts";
 import { FilePreview } from "./files/FilePreview.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
@@ -207,6 +211,8 @@ export const DiffViewModel = Schema.Struct({
   filesReveal: Schema.String,
   /** Whether the folder is a git repository; apps/web offers Diff only there. True until known. */
   gitRepository: Schema.Boolean,
+  /** The tab whose context menu is open: in-page on the web, the OS menu in the desktop app. */
+  tabMenu: Schema.NullOr(Schema.Struct({ id: Schema.String, x: Schema.Number, y: Schema.Number })),
 });
 export type DiffViewModel = typeof DiffViewModel.Type;
 
@@ -214,6 +220,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   PressedTab: { id: Schema.String },
   PressedCloseTab: { id: Schema.String },
   ReorderedTab: { id: Schema.String, toIndex: Schema.Number },
+  RightClickedTab: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  PickedTabMenuItem: { value: Schema.String },
+  DismissedTabMenu: {},
   OpenedAddMenu: {},
   DismissedAddMenu: {},
   PickedAddSurface: { kind: SurfaceKind },
@@ -261,7 +270,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedAddSideChatToChat: { threadId: ThreadId, title: Schema.String },
   PressedShortcut: { command: Schema.String },
   RequestedOpenSideChat: { threadId: ThreadId },
-  FinishedTabClose: {},
+  FinishedTabClose: { closePanel: Schema.Boolean },
   ReceivedReopenClosed: {},
   ReceivedRelations: { relations: ThreadRelations },
   RequestedRevealFolder: { path: Schema.String },
@@ -479,26 +488,50 @@ class StartSideChat extends Command.Service<StartSideChat>()("t3/panel/StartSide
  * did), detached so it outlives the panel.
  */
 class FinishTabClose extends Command.Service<FinishTabClose>()("t3/panel/FinishTabClose", {
-  args: { discardSideChat: Schema.NullOr(ThreadId) },
+  args: { discardSideChats: Schema.Array(ThreadId), closePanel: Schema.Boolean },
   success: DiffViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const context = yield* Effect.context<T3Rpc.T3Rpc>();
-      return ({ discardSideChat }) =>
-        (discardSideChat === null
-          ? Effect.void
-          : discardUnusedSideChat(discardSideChat).pipe(
-              Effect.ignore,
-              Effect.provideContext(context),
-              Effect.forkDetach,
-            )
-        ).pipe(Effect.as(DiffViewMessage.FinishedTabClose()));
+      return ({ discardSideChats, closePanel }) =>
+        Effect.forEach(discardSideChats, (threadId) =>
+          discardUnusedSideChat(threadId).pipe(
+            Effect.ignore,
+            Effect.provideContext(context),
+            Effect.forkDetach,
+          ),
+        ).pipe(Effect.as(DiffViewMessage.FinishedTabClose({ closePanel })));
     }),
   );
 }
 
 const CLOSED_LIMIT = 20;
+
+/** apps/web's right-panel tab menu, less what web-effect's tabs can't do (rename, duplicate, mute). */
+const tabMenuItems = (
+  surfaces: ReadonlyArray<Surface>,
+  id: string,
+  m: MFunctionType,
+): ReadonlyArray<ContextMenuItem> => {
+  const index = surfaces.findIndex((surface) => surface.id === id);
+  const surface = surfaces[index];
+  if (surface === undefined) return [];
+  return [
+    ...(surface.kind === "thread"
+      ? [{ id: "open-in-main-view", label: m(msg("Open in main view")) }]
+      : []),
+    ...(surface.kind === "file" ? [{ id: "copy-path", label: m(msg("Copy path")) }] : []),
+    { id: "close", label: m(msg("Close")) },
+    { id: "close-others", label: m(msg("Close others")), disabled: surfaces.length <= 1 },
+    {
+      id: "close-to-right",
+      label: m(msg("Close to the right")),
+      disabled: index >= surfaces.length - 1,
+    },
+    { id: "close-all", label: m(msg("Close all")) },
+  ];
+};
 // `rightPanel.toggle` and `view.reopenClosed` also work while the panel is closed, so App owns
 // them; `reopenClosedRequest` brings the latter here.
 const PANEL_SHORTCUTS: ReadonlySet<string> = new Set(["rightPanel.new", "rightPanel.close"]);
@@ -526,46 +559,65 @@ const activeAfter = (surfaces: ReadonlyArray<Surface>, activeId: string, fallbac
 
 type Update = Component.Update<DiffViewModel, DiffViewMessage, DiffViewEvents, DiffViewProps>;
 
-/** Closes a tab; a side chat that never ran is deleted with it, unless its pane already did. */
-function closeSurface($: Update, id: string, deleted = false) {
-  const index = $.model.surfaces.findIndex((surface) => surface.id === id);
-  const closing = $.model.surfaces[index];
-  if (closing === undefined) return $.evolve({});
-  const surfaces = $.model.surfaces.filter((surface) => surface.id !== id);
-  const activeId = $.model.activeId === id ? activeAfter(surfaces, "", index) : $.model.activeId;
+/** Closes tabs; a side chat that never ran is deleted with its tab, unless its pane already did. */
+function closeSurfaces($: Update, ids: ReadonlyArray<string>, deleted = false) {
+  const closing = $.model.surfaces.filter((surface) => ids.includes(surface.id));
+  if (closing.length === 0) return $.evolve({});
+  const surfaces = $.model.surfaces.filter((surface) => !ids.includes(surface.id));
+  const activeIndex = $.model.surfaces
+    .slice(
+      0,
+      Math.max(
+        0,
+        $.model.surfaces.findIndex((surface) => surface.id === $.model.activeId),
+      ),
+    )
+    .filter((surface) => !ids.includes(surface.id)).length;
+  const activeId = ids.includes($.model.activeId)
+    ? activeAfter(surfaces, "", activeIndex)
+    : $.model.activeId;
   // A browser tab's server tab closes with it, and an unused side chat is deleted with its tab:
   // neither reopens.
-  const discardSideChat =
-    closing.kind === "thread" && !deleted && $.model.sideChatTabs[id]?.used !== true
-      ? closing.path
-      : null;
-  const reopenable =
-    closing.kind !== "preview" &&
-    closing.kind !== "browser-new" &&
-    !deleted &&
-    discardSideChat === null;
-  const closed = reopenable
-    ? [...$.model.closed.filter((surface) => surface.id !== id), closing].slice(-CLOSED_LIMIT)
-    : $.model.closed.filter((surface) => surface.id !== id);
+  const discardSideChats = closing.flatMap((surface) =>
+    surface.kind === "thread" && !deleted && $.model.sideChatTabs[surface.id]?.used !== true
+      ? [surface.path]
+      : [],
+  );
+  const reopenable = closing.filter(
+    (surface) =>
+      surface.kind !== "preview" &&
+      surface.kind !== "browser-new" &&
+      !deleted &&
+      !(surface.kind === "thread" && discardSideChats.includes(surface.path)),
+  );
+  const closed = [
+    ...$.model.closed.filter((surface) => !ids.includes(surface.id)),
+    ...reopenable,
+  ].slice(-CLOSED_LIMIT);
   const persisted = $.evolve({ surfaces, activeId, closed }).run(
     persistPanel($.props, { surfaces, activeId, closed }),
   );
   // Closing a browser tab closes the server's tab, as in apps/web. The panel stays mounted
   // until that close lands, since unmounting would cancel it.
-  if (closing.kind === "preview" && $.props.threadId) {
-    return persisted.run(
+  const threadId = $.props.threadId;
+  const previews = threadId ? closing.filter((surface) => surface.kind === "preview") : [];
+  const withPreviews = persisted.run(
+    ...previews.map((surface, index) =>
       ClosePreview.make({
-        threadId: $.props.threadId,
-        tabId: closing.path,
-        lastTab: surfaces.length === 0,
+        threadId,
+        tabId: surface.path,
+        lastTab: surfaces.length === 0 && index === previews.length - 1,
       }),
-    );
-  }
+    ),
+  );
   // Closing the last tab closes the panel, as in apps/web, once FinishTabClose answers.
-  return discardSideChat === null && surfaces.length > 0
-    ? persisted
-    : persisted.run(FinishTabClose.make({ discardSideChat }));
+  const closePanel = surfaces.length === 0 && previews.length === 0;
+  return discardSideChats.length === 0 && !closePanel
+    ? withPreviews
+    : withPreviews.run(FinishTabClose.make({ discardSideChats, closePanel }));
 }
+
+const closeSurface = ($: Update, id: string, deleted = false) => closeSurfaces($, [id], deleted);
 
 function openSurface($: Update, surface: Surface) {
   const surfaces = $.model.surfaces.some((entry) => entry.id === surface.id)
@@ -657,6 +709,7 @@ export const DiffViewNoDeps = Html.component({
       linkDialogOpen: false,
       filesReveal: "",
       gitRepository: true,
+      tabMenu: null,
     };
   },
   update: {
@@ -780,8 +833,55 @@ export const DiffViewNoDeps = Html.component({
         ? handled
         : openSurface($, last).emit(DiffViewEvents.HandledReopenClosed());
     },
-    FinishedTabClose: ($) =>
-      $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
+    FinishedTabClose: ($, { closePanel }) =>
+      closePanel && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
+    RightClickedTab: ($, { id, x, y }) => {
+      const items = tabMenuItems($.model.surfaces, id, messagesFor($.reads.i18n.locale));
+      if (items.length === 0) return $;
+      return $.evolve({ tabMenu: { id, x, y } }).run(
+        ...nativeMenu(items, { x, y }, (value) =>
+          value === null
+            ? DiffViewMessage.DismissedTabMenu()
+            : DiffViewMessage.PickedTabMenuItem({ value }),
+        ),
+      );
+    },
+    DismissedTabMenu: ($) => $.evolve({ tabMenu: null }),
+    PickedTabMenuItem: ($, { value }) => {
+      const menu = $.model.tabMenu;
+      const surfaces = $.model.surfaces;
+      const index = menu === null ? -1 : surfaces.findIndex((entry) => entry.id === menu.id);
+      const surface = surfaces[index];
+      if (surface === undefined) return $.evolve({ tabMenu: null });
+      const step = $.evolve({ tabMenu: null });
+      const closeAllBut = (keep: (entry: Surface, at: number) => boolean) =>
+        closeSurfaces(
+          $,
+          surfaces.filter((entry, at) => !keep(entry, at)).map((entry) => entry.id),
+        ).evolve({ tabMenu: null });
+      switch (value) {
+        case "open-in-main-view":
+          return surface.kind === "thread"
+            ? step.emit(
+                DiffViewEvents.RequestedOpenThread({
+                  thread: { environmentId: $.props.environmentId, threadId: surface.path },
+                }),
+              )
+            : step;
+        case "copy-path":
+          return surface.kind === "file" ? step.run(CopyText.make({ text: surface.path })) : step;
+        case "close":
+          return closeAllBut((entry) => entry.id !== surface.id);
+        case "close-others":
+          return closeAllBut((entry) => entry.id === surface.id);
+        case "close-to-right":
+          return closeAllBut((_, at) => at <= index);
+        case "close-all":
+          return closeAllBut(() => false);
+        default:
+          return step;
+      }
+    },
     RequestedOpenSideChat: ($, { threadId }) => openSurface($, sideChatSurface(threadId)),
     RequestedAddSideChatToChat: ($, { threadId, title }) =>
       $.emit(DiffViewEvents.RequestedAddThreadToChat({ threadId, title })),
@@ -1256,6 +1356,36 @@ export const DiffViewNoDeps = Html.component({
           "pointer-events-none size-4",
         ),
       });
+    // apps/web's DOM fallback menu on the web; the desktop app shows the OS menu instead.
+    const tabMenu = model.tabMenu;
+    const tabMenuEntries = tabMenu === null ? [] : tabMenuItems(model.surfaces, tabMenu.id, m);
+    const tabContextMenu =
+      tabMenu === null || isElectron || tabMenuEntries.length === 0
+        ? null
+        : Menu.Root(h, {
+            key: `tab-menu:${tabMenu.id}:${tabMenu.x}:${tabMenu.y}`,
+            props: {
+              open: true,
+              items: tabMenuEntries.map((item) => ({
+                value: item.id,
+                label: item.label,
+                disabled: item.disabled === true,
+              })),
+              anchor: { x: tabMenu.x, y: tabMenu.y, width: 0, height: 0 },
+              side: "bottom",
+              align: "start",
+            },
+            onEmit: Menu.events(h, {
+              onClose: () => DiffViewMessage.DismissedTabMenu(),
+              onPick: (value) => DiffViewMessage.PickedTabMenuItem({ value }),
+            }),
+            view: (menu) =>
+              Menu.Popup(h, menu, { width: "context" }).children(
+                tabMenuEntries.map((item) =>
+                  Menu.Item(h, menu, { value: item.id }).key(item.id).children(item.label),
+                ),
+              ),
+          });
     const maximizeLabel = model.maximized ? m(msg("Restore panel size")) : m(msg("Maximize panel"));
     const tabBar = h.div
       .attr("data-right-panel-tabbar", "")
@@ -1276,11 +1406,13 @@ export const DiffViewNoDeps = Html.component({
               onSelect: (id) => DiffViewMessage.PressedTab({ id }),
               onClose: (id) => DiffViewMessage.PressedCloseTab({ id }),
               onReorder: (id, toIndex) => DiffViewMessage.ReorderedTab({ id, toIndex }),
+              onContextMenu: (id, x, y) => DiffViewMessage.RightClickedTab({ id, x, y }),
               dragType: TAB_DRAG_TYPE,
               variant: "panel",
               resolve: m,
             }),
             addMenu,
+            tabContextMenu,
           ),
         ),
         h.div.class("flex shrink-0 items-center gap-1").children(
@@ -1667,4 +1799,5 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(ClosePreview.layer),
   Component.provide(StartSideChat.layer),
   Component.provide(FinishTabClose.layer),
+  Component.provide(ShowNativeMenu.layer),
 );

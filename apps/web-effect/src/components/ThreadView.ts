@@ -137,6 +137,8 @@ export const ThreadViewProps = Schema.Struct({
   projectTitle: Schema.String,
   /** The project's icon override; without one the header shows its icon file or a monogram. */
   projectIcon: ProjectItem.fields.icon,
+  /** The project's chosen icon file, relative to `cwd`. */
+  projectFaviconPath: Schema.optional(Schema.NullOr(Schema.String)),
   /** The thread's environment; everything below talks to it. */
   environmentId: EnvironmentId,
   environmentLabel: Schema.optional(Schema.String),
@@ -1344,11 +1346,11 @@ const ThreadViewBase = Html.component({
         ),
       ),
       props.cwd.length > 0 &&
-        Subscription.make("favicon", props.cwd, (cwd) =>
+        Subscription.make("favicon", [props.cwd, props.projectFaviconPath ?? ""], ([cwd, path]) =>
           Stream.unwrap(
             Effect.map(ThreadApi.ThreadApi, (api) =>
               api
-                .projectFavicon(cwd)
+                .projectFavicon(cwd, path || null)
                 .pipe(Stream.map((url) => ThreadViewMessage.ReceivedFavicon({ url }))),
             ),
           ),

@@ -12,6 +12,8 @@ export const FaviconTarget = Schema.Struct({
   id: Schema.String,
   environmentId: EnvironmentId,
   cwd: Schema.String,
+  /** The project's chosen icon file; absent or null lets the server find one. */
+  faviconPath: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type FaviconTarget = typeof FaviconTarget.Type;
 
@@ -34,9 +36,9 @@ const make = Effect.gen(function* () {
   const faviconUrls = yield* ProjectFaviconUrls.ProjectFaviconUrls;
   const stream = (targets: ReadonlyArray<FaviconTarget>): Stream.Stream<Favicons> => {
     if (targets.length === 0) return Stream.empty;
-    const urls = targets.map(({ id, environmentId, cwd }) =>
+    const urls = targets.map(({ id, environmentId, cwd, faviconPath }) =>
       faviconUrls
-        .changes({ environmentId, cwd, faviconPath: null })
+        .changes({ environmentId, cwd, faviconPath: faviconPath ?? null })
         // The server's "no icon file" placeholder 404s; apps/web shows the monogram instead.
         .pipe(Stream.map((url) => [id, isProjectFaviconFallbackUrl(url) ? null : url] as const)),
     );

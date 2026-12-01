@@ -30,6 +30,7 @@ import {
 import type { MFunctionType } from "gt-i18n/types";
 
 import { FileManagerRevealKind, ThreadId } from "@t3tools/contracts";
+import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 
 import { LINK_HERE } from "../model.ts";
@@ -53,6 +54,7 @@ import {
   isFileChipMenuAction,
   type FileChipGesture,
 } from "./markdown/fileLinks.ts";
+import { replaceWithCitationCard } from "./markdown/citations.ts";
 import { applyImages, imageGallery, prepareImages, type ImageRequest } from "./markdown/images.ts";
 import type { LightboxItem } from "./markdown/lightbox.ts";
 import "./chatMarkdown.css";
@@ -129,9 +131,10 @@ function renderUncachedWordsHtml(markdown: string): string {
     return DOMPurify.sanitize(rawHtml, {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       ADD_ATTR: ["target", "rel", "class"],
-      // DOMPurify's own list plus `t3-thread:`, the links agents write to other threads.
+      // DOMPurify's own list plus `t3-thread:`, the links agents write to other threads, and
+      // `t3-citation:`, a quoted response.
       ALLOWED_URI_REGEXP:
-        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|t3-thread):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|t3-thread|t3-citation):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
     });
   } catch {
     return `<p>${markdown
@@ -1025,6 +1028,11 @@ function renderMarkdown(
     node.replaceChildren(template.content);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
+    // Ahead of file chips, which would read a citation's path as a file.
+    for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href^='t3-citation:']")) {
+      const citation = parseAssistantCitationHref(anchor.getAttribute("href") ?? "");
+      if (citation !== null) replaceWithCitationCard(anchor, citation, resolve);
+    }
     fileChips(node, input.cwd, handlers.chips, resolve);
     decorateLinks(node, input, resolve);
     taskLists(node);

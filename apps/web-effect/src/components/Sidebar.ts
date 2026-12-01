@@ -432,12 +432,32 @@ const prefetchThread = ({
   return prefetch.pipe(EnvironmentServices.streamInEnvironment(environmentId));
 };
 
-/** Each project's own icon from the shared favicon atoms; the key is `projectKey=cwd` pairs. */
+/** The projects to scan, as `[projectKey, cwd, faviconPath]` entries in JSON. */
+const faviconScanKey = (
+  projects: ReadonlyArray<{
+    readonly ref: ScopedProjectRef;
+    readonly workspaceRoot: string;
+    readonly faviconPath?: string | null | undefined;
+  }>,
+) => {
+  const entries = projects
+    .map((project) =>
+      JSON.stringify([projectKey(project.ref), project.workspaceRoot, project.faviconPath ?? null]),
+    )
+    .filter((entry, index, all) => all.indexOf(entry) === index);
+  return entries.length === 0 ? "" : `[${entries.join(",")}]`;
+};
+
+/** Each project's own icon from the shared favicon atoms; the key is `faviconScanKey`'s. */
 const scanProjectFavicons = (key: string) => {
-  const targets = (key.length === 0 ? [] : key.split("|")).map((pair) => {
-    const [id = "", cwd = ""] = pair.split("=");
-    return { id, environmentId: parseProjectKey(id).environmentId, cwd };
-  });
+  const entries: ReadonlyArray<readonly [string, string, string | null]> =
+    key.length === 0 ? [] : JSON.parse(key);
+  const targets = entries.map(([id, cwd, faviconPath]) => ({
+    id,
+    environmentId: parseProjectKey(id).environmentId,
+    cwd,
+    faviconPath,
+  }));
   // One stream per project: a folder whose icon never resolves must not hold back the rest.
   return Stream.unwrap(
     Effect.map(ProjectFavicons.ProjectFavicons, (favicons) =>
@@ -1060,16 +1080,13 @@ export const SidebarNoDeps = SidebarDef.make({
       // Drafts are saved as the user types, so a new route or thread list is when they change here.
       Subscription.make(
         "projectFavicons",
-        [
+        faviconScanKey([
           // A project's own icon setting wins over its folder's icon file, as in apps/web.
           ...props.projects.filter((project) => project.icon == null),
           ...props.threads.flatMap((thread) =>
             thread.memberProject && thread.memberProject.icon == null ? [thread.memberProject] : [],
           ),
-        ]
-          .map((project) => `${projectKey(project.ref)}=${project.workspaceRoot}`)
-          .filter((pair, index, all) => all.indexOf(pair) === index)
-          .join("|"),
+        ]),
         (key) => scanProjectFavicons(key),
       ),
       Subscription.make(
@@ -1624,7 +1641,8 @@ export const SidebarNoDeps = SidebarDef.make({
                   }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
                 }),
                 model.undo !== null ? UndoNotice(h, m, model.undo, undoShortcut) : null,
-                isElectron ? SidebarUpdatePill(h, {}) : null,
+                // In a browser it shows only while connected machines or providers can update.
+                SidebarUpdatePill(h, {}),
               ),
           }),
         ),

@@ -5,7 +5,7 @@ import type { MFunctionType } from "gt-i18n/types";
 
 import { channelLabel } from "./updateLogic.ts";
 
-// Port of the local half of apps/web's updateEverything.logic.ts track-switch checks.
+// Port of apps/web's updateEverything.logic.ts track-switch database checks.
 
 /** The latest release on the track a switch moves to, as npm reports it. */
 export interface ChannelSwitchRelease {
@@ -33,6 +33,35 @@ function channelSwitchBlock(
   if (currentMigration === undefined) return "server-predates-checks";
   if (release.databaseMigration === undefined) return "release-predates-checks";
   return currentMigration > release.databaseMigration ? "unsupported" : null;
+}
+
+/** Why a connected machine on `fromVersion` cannot switch to `release`, or null. */
+export function channelSwitchBlockReason(
+  fromVersion: string,
+  release: ChannelSwitchRelease,
+  currentMigration: number | undefined,
+  m: MFunctionType,
+): string | null {
+  const block = channelSwitchBlock(fromVersion, release, currentMigration);
+  if (block === null) return null;
+  const from = channelLabel(desktopUpdateChannelOf(fromVersion), m);
+  const to = channelLabel(release.channel, m);
+  const version = release.version;
+  switch (block) {
+    case "server-predates-checks":
+      return m(msg("its server predates database checks; update it on {from} first", { from }));
+    case "release-predates-checks":
+      return m(
+        msg("{version} predates database checks; wait for a newer {to} release", { version, to }),
+      );
+    case "unsupported":
+      return m(
+        msg(
+          "its database has changes {version} does not support yet; stay on {from} until {to} has them",
+          { version, from, to },
+        ),
+      );
+  }
 }
 
 /** This app's reinstall restarts every server it hosts, so each of their databases must allow the

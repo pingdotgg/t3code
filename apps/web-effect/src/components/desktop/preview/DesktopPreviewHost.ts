@@ -1,6 +1,9 @@
 import {
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   type DesktopPreviewAnnotationTheme,
+  type DesktopPreviewAnnotationVoiceConfig,
+  type DesktopPreviewAnnotationVoiceEvent,
+  type DesktopPreviewAnnotationVoiceState,
   type DesktopPreviewBridge,
   type DesktopPreviewColorScheme,
   type DesktopPreviewRecordingArtifact,
@@ -40,6 +43,21 @@ export class DesktopPreviewError extends Schema.TaggedError<DesktopPreviewError>
     const text = raw.replace(/^Error invoking remote method '[^']*':\s*(\w+Error:\s*)?/u, "");
     return text || `Desktop preview '${this.operation}' failed.`;
   }
+}
+
+/**
+ * Dictation in the annotation editor the page draws: the page relays its gestures and mirrors
+ * the state this window publishes, while recording and transcription stay here.
+ */
+export interface AnnotationVoice {
+  readonly config: DesktopPreviewAnnotationVoiceConfig;
+  /** Runs while the pick lasts, then is interrupted. */
+  readonly run: (channel: {
+    readonly events: Stream.Stream<DesktopPreviewAnnotationVoiceEvent>;
+    readonly publish: (
+      state: Omit<DesktopPreviewAnnotationVoiceState, "tabId">,
+    ) => Effect.Effect<void, DesktopPreviewError>;
+  }) => Effect.Effect<void>;
 }
 
 /** The page decorations apps/web's recordings draw, from the Browser settings. */
@@ -199,6 +217,7 @@ export class DesktopPreviewHost extends Context.Service<
       threadId: string,
       tabId: string,
       sendEnabled: boolean,
+      voice?: AnnotationVoice,
     ) => Effect.Effect<PreviewAnnotationSubmissionResult | null, DesktopPreviewError>;
     readonly captureScreenshot: (
       threadId: string,
@@ -863,16 +882,40 @@ const make = Effect.gen(function* () {
       yield* call("openDevTools", threadId, tabId, (id) => bridge.openDevTools(id));
     }),
     pickElement: Effect.fn("DesktopPreviewHost.pickElement")(
-      function* (threadId, tabId, sendEnabled) {
+      function* (threadId, tabId, sendEnabled, voice) {
         const tab = yield* hostedTab("pickElement", threadId, tabId);
+        const runtimeTabId = tab.runtimeTabId;
+        if (voice) {
+          const { sessionId } = voice.config;
+          yield* voice
+            .run({
+              events: Stream.callback<DesktopPreviewAnnotationVoiceEvent>((queue) =>
+                Effect.acquireRelease(
+                  Effect.sync(() =>
+                    bridge.annotationVoice.onEvent((eventTabId, event) => {
+                      if (eventTabId === runtimeTabId && event.sessionId === sessionId) {
+                        Queue.offerUnsafe(queue, event);
+                      }
+                    }),
+                  ),
+                  (unsubscribe) => Effect.sync(unsubscribe),
+                ),
+              ),
+              publish: (state) =>
+                attempt("annotationVoice.update", () =>
+                  bridge.annotationVoice.update({ ...state, tabId: runtimeTabId }),
+                ),
+            })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+        }
         // Main moves focus into the guest, so the app's own focus comes back once the pick ends.
         const previous =
           document.activeElement instanceof HTMLElement ? document.activeElement : null;
         return yield* attempt("pickElement", async () => {
-          await bridge.setAnnotationSendEnabled(tab.runtimeTabId, sendEnabled);
+          await bridge.setAnnotationSendEnabled(runtimeTabId, sendEnabled);
           // Main cannot move the embedder's DOM focus into a guest; focusing the element can.
           tab.webview.focus();
-          return bridge.pickElement(tab.runtimeTabId);
+          return bridge.pickElement(runtimeTabId, voice?.config);
         }).pipe(
           Effect.onInterrupt(() =>
             Effect.promise(() => bridge.cancelPickElement(tab.runtimeTabId).catch(() => undefined)),
@@ -884,6 +927,8 @@ const make = Effect.gen(function* () {
           ),
         );
       },
+      // The voice session ends with the pick.
+      Effect.scoped,
     ),
     captureScreenshot: Effect.fn("DesktopPreviewHost.captureScreenshot")(
       function* (threadId, tabId) {

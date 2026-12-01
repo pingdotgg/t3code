@@ -1,11 +1,12 @@
 import type { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
-import { Plus, RotateCcw, X } from "lucide";
+import { ChevronDown, Plus, RotateCcw, X } from "lucide";
 
-import { Button, Dialog, Input, Label, LucideIcon, Table, Tooltip } from "../../ui/index.ts";
+import { Button, Dialog, Input, Label, LucideIcon, Menu, Table, Tooltip } from "../../ui/index.ts";
 import { interleave, part } from "../workflows/workflowUi.ts";
-import { UsageMessage, type PriceDialog } from "./usageModel.ts";
+import { ALL_ENVIRONMENTS } from "./UsageFilters.ts";
+import { UsageMessage, type PriceDialog, type PriceTarget } from "./usageModel.ts";
 import { USAGE_PRICE_FIELDS, type UsagePriceRow } from "./usagePrices.ts";
 
 type H = Html.H<UsageMessage>;
@@ -26,24 +27,102 @@ const priceInput = (
     .attr("autocomplete", "off")
     .attr("spellcheck", "false");
 
+/** apps/web's "Apply to" menu: every environment, or the ones ticked. */
+const ApplyToMenu = (
+  h: H,
+  m: MFunctionType,
+  dialog: PriceDialog,
+  selection: string,
+  disabled: boolean,
+) =>
+  Menu.Root(h, {
+    key: "apply-to",
+    props: {
+      open: dialog.applyMenuOpen,
+      align: "start",
+      items: [
+        {
+          value: ALL_ENVIRONMENTS,
+          label: m(msg("All environments")),
+          checked: dialog.selectedIds === null,
+        },
+        ...dialog.targets.map((target) => ({
+          value: target.environmentId,
+          label: target.label,
+          checked: dialog.selectedIds === null || dialog.selectedIds.includes(target.environmentId),
+        })),
+      ],
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => UsageMessage.RequestedOpenApplyMenu(),
+      onClose: () => UsageMessage.RequestedCloseApplyMenu(),
+      onPick: (value) => UsageMessage.PickedApplyTo({ value }),
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, {
+          variant: "outline",
+          size: "sm",
+          disabled,
+          element: menu.trigger({ element: h.button }),
+        })
+          .attr("aria-label", `${m(msg("Apply to"))} ${selection}`)
+          .class("min-w-0")
+          .children(
+            h.span.class("truncate").children(selection),
+            LucideIcon(h, ChevronDown, { size: 14 }).attr("class", "size-3.5 shrink-0"),
+          ),
+        Menu.Popup(h, menu).children(
+          Menu.CheckboxItem(h, menu, { value: ALL_ENVIRONMENTS, closeOnClick: false }).children(
+            m(msg("All environments")),
+          ),
+          Menu.Separator(h, menu),
+          dialog.targets.map((target) =>
+            Menu.CheckboxItem(h, menu, { value: target.environmentId, closeOnClick: false })
+              .key(target.environmentId)
+              .children(
+                h.span
+                  .class("flex min-w-0 items-center gap-3")
+                  .children(
+                    h.span.class("min-w-0 flex-1 truncate").children(target.label),
+                    target.unavailable === null
+                      ? null
+                      : h.span.class("text-xs text-muted-foreground").children(target.unavailable),
+                  ),
+              ),
+          ),
+        ),
+      ),
+  });
+
 /**
- * apps/web's UsagePriceOverrides for the primary environment: saved custom models are rows by
- * their ID, new rows take an ID, and a mapped model shows what it counts as instead of rates.
+ * apps/web's UsagePriceOverrides: saved custom models are rows by their ID, new rows take an ID,
+ * and a mapped model shows what it counts as instead of rates. With several environments
+ * selected, a cell they disagree on shows "Mixed" and keeps each one's value until edited.
  */
 export const UsagePriceDialog = (
   h: H,
   options: {
     readonly m: MFunctionType;
     readonly dialog: PriceDialog;
-    /** The "Apply to" button's label. */
-    readonly selection: string;
-    /** Where the changes go, for the footer and the save status. */
-    readonly destination: string;
+    /** The environments "Apply to" picked. */
+    readonly selected: ReadonlyArray<PriceTarget>;
     readonly changed: boolean;
     readonly saving: boolean;
   },
 ) => {
-  const { m, dialog, saving } = options;
+  const { m, dialog, saving, selected } = options;
+  const failed = dialog.results.filter((result) => result.status === "failed");
+  const locked = saving || failed.length > 0;
+  const destination =
+    selected.length === 1
+      ? selected[0]!.label
+      : m(
+          msg("{count, plural, one {{count} environments} other {{count} environments}}", {
+            count: selected.length,
+          }),
+        );
+  const selection = dialog.selectedIds === null ? m(msg("All environments")) : destination;
   return Dialog.Root(h, {
     key: "prices",
     props: { open: true },
@@ -71,114 +150,156 @@ export const UsagePriceDialog = (
                 Label(h)
                   .class("shrink-0")
                   .children(m(msg("Apply to"))),
-                Button(h, { variant: "outline", size: "sm", disabled: true })
-                  .class("min-w-0")
-                  .children(h.span.class("truncate").children(options.selection)),
+                ApplyToMenu(h, m, dialog, selection, saving || options.changed),
               ),
               h.span
                 .class("text-xs text-muted-foreground")
                 .children(m(msg("USD / million tokens"))),
             ),
-            h.div.class("min-w-0 overflow-hidden rounded-lg border border-border").children(
-              Table.Root(h)
-                .attr("aria-label", m(msg("Custom model prices")))
-                .class("min-w-180 table-fixed")
-                .children(
-                  h.colgroup.children(
-                    h.col.class("w-[22%]"),
-                    h.col.class("w-[18%]"),
-                    USAGE_PRICE_FIELDS.map((field) => h.col.key(field.key)),
-                    h.col.class("w-10"),
-                  ),
-                  Table.Header(h).children(
-                    Table.Row(h).children(
-                      Table.Head(h).children(m(msg("Model ID"))),
-                      Table.Head(h).children(m(msg("Map to"))),
-                      USAGE_PRICE_FIELDS.map((field) =>
-                        Table.Head(h).key(field.key).children(m(field.label)),
+            selected.length === 0
+              ? h.p
+                  .class("text-sm text-muted-foreground")
+                  .children(
+                    dialog.targets.length === 0
+                      ? m(msg("Connect an environment to set model prices."))
+                      : m(msg("Select an environment to see and change its model prices.")),
+                  )
+              : null,
+            selected.length === 0
+              ? null
+              : h.div.class("min-w-0 overflow-hidden rounded-lg border border-border").children(
+                  Table.Root(h)
+                    .attr("aria-label", m(msg("Custom model prices")))
+                    .class("min-w-180 table-fixed")
+                    .children(
+                      h.colgroup.children(
+                        h.col.class("w-[22%]"),
+                        h.col.class("w-[18%]"),
+                        USAGE_PRICE_FIELDS.map((field) => h.col.key(field.key)),
+                        h.col.class("w-10"),
                       ),
-                      Table.Head(h).children(
-                        Button(h, {
-                          variant: "ghost",
-                          size: "icon-xs",
-                          disabled: saving,
-                          onPress: UsageMessage.PressedAddPriceRow(),
-                        })
-                          .attr("aria-label", m(msg("Add model price")))
-                          .children(LucideIcon(h, Plus)),
+                      Table.Header(h).children(
+                        Table.Row(h).children(
+                          Table.Head(h).children(m(msg("Model ID"))),
+                          Table.Head(h).children(m(msg("Map to"))),
+                          USAGE_PRICE_FIELDS.map((field) =>
+                            Table.Head(h).key(field.key).children(m(field.label)),
+                          ),
+                          Table.Head(h).children(
+                            Button(h, {
+                              variant: "ghost",
+                              size: "icon-xs",
+                              disabled: locked,
+                              onPress: UsageMessage.PressedAddPriceRow(),
+                            })
+                              .attr("aria-label", m(msg("Add model price")))
+                              .children(LucideIcon(h, Plus)),
+                          ),
+                        ),
+                      ),
+                      Table.Body(h).children(
+                        dialog.rows.length === 0
+                          ? Table.Row(h).children(
+                              Table.Cell(h)
+                                .attr("colspan", "7")
+                                .class("text-center whitespace-normal")
+                                .children(
+                                  h.p
+                                    .class("py-6 text-muted-foreground")
+                                    .children(
+                                      selected.some((target) => target.prices === null)
+                                        ? m(msg("Some environment prices are unavailable."))
+                                        : m(
+                                            msg(
+                                              "No custom prices or mappings. Add a row to set one.",
+                                            ),
+                                          ),
+                                    ),
+                                ),
+                            )
+                          : dialog.rows.map((row) => PriceRow(h, m, row, locked)),
                       ),
                     ),
-                  ),
-                  Table.Body(h).children(
-                    dialog.rows.length === 0
-                      ? Table.Row(h).children(
-                          Table.Cell(h)
-                            .attr("colspan", "7")
-                            .class("text-center whitespace-normal")
-                            .children(
-                              h.p
-                                .class("py-6 text-muted-foreground")
-                                .children(
-                                  m(msg("No custom prices or mappings. Add a row to set one.")),
-                                ),
-                            ),
-                        )
-                      : dialog.rows.map((row) => PriceRow(h, m, row, saving)),
-                  ),
                 ),
-            ),
-            h.p
-              .class("text-xs text-muted-foreground")
-              .children(
-                m(
-                  msg(
-                    "Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage counts as the model it maps to.",
+            selected.length === 0
+              ? null
+              : h.p
+                  .class("text-xs text-muted-foreground")
+                  .children(
+                    m(
+                      msg(
+                        "Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage counts as the model it maps to.",
+                      ),
+                    ),
+                    selected.length > 1
+                      ? ` ${m(msg("Mixed cells keep each environment’s rate until you edit them."))}`
+                      : "",
                   ),
-                ),
-              ),
             dialog.error === null
               ? null
               : h.p.attr("role", "alert").class("text-xs text-destructive").children(dialog.error),
-            dialog.saved
+            dialog.results.length > 0
               ? h.div
                   .attr("role", "status")
                   .class("grid gap-1 text-xs")
                   .children(
-                    h.div
-                      .class("flex justify-between gap-3")
-                      .children(
-                        h.span
-                          .class("truncate text-muted-foreground")
-                          .children(options.destination),
-                        h.span.class("text-muted-foreground").children(m(msg("Saved"))),
-                      ),
+                    dialog.results.map((result) =>
+                      h.div
+                        .key(result.environmentId)
+                        .class("flex justify-between gap-3")
+                        .children(
+                          h.span.class("truncate text-muted-foreground").children(result.label),
+                          h.span
+                            .class(
+                              result.status === "failed"
+                                ? "text-right text-destructive"
+                                : "text-muted-foreground",
+                            )
+                            .children(
+                              result.status === "failed"
+                                ? m(msg("Not saved · {error}", { error: result.error ?? "" }))
+                                : result.status === "saved"
+                                  ? m(msg("Saved"))
+                                  : m(msg("Saving…")),
+                            ),
+                        ),
+                    ),
                   )
               : null,
           ),
           Dialog.Footer(h, { variant: "bare" })
             .class("items-center sm:justify-between")
             .children(
-              h.span.class("text-xs text-muted-foreground").children(
-                options.changed
-                  ? m(
-                      msg("Changes apply to {destination}", {
-                        destination: options.destination,
-                      }),
-                    )
-                  : "",
-              ),
+              h.span
+                .class("text-xs text-muted-foreground")
+                .children(
+                  options.changed ? m(msg("Changes apply to {destination}", { destination })) : "",
+                ),
               h.div.class("flex w-full flex-wrap justify-end gap-2 sm:w-auto").children(
                 options.changed
                   ? Button(h, {
                       variant: "ghost",
                       disabled: saving,
                       onPress: UsageMessage.PressedDiscardPriceChanges(),
-                    }).children(m(msg("Discard changes")))
+                    }).children(
+                      failed.length > 0
+                        ? m(msg("Discard pending changes"))
+                        : m(msg("Discard changes")),
+                    )
                   : null,
                 Button(h, {
-                  disabled: saving || !options.changed,
+                  disabled:
+                    saving ||
+                    (!options.changed && failed.length === 0) ||
+                    (failed.length === 0 && selected.length === 0),
                   onPress: UsageMessage.SubmittedPrices(),
-                }).children(saving ? m(msg("Saving…")) : m(msg("Save changes"))),
+                }).children(
+                  saving
+                    ? m(msg("Saving…"))
+                    : failed.length > 0
+                      ? m(msg("Retry failed saves"))
+                      : m(msg("Save changes")),
+                ),
               ),
             ),
         ],
@@ -217,7 +338,14 @@ const PriceRow = (h: H, m: MFunctionType, row: UsagePriceRow, saving: boolean) =
             .children(
               priceInput(h, row, "alias", { disabled: saving })
                 .attr("aria-label", m(msg("Map {model} to model", { model: modelName })))
-                .attr("placeholder", isNew ? m(msg("Optional")) : m(msg("None"))),
+                .attr(
+                  "placeholder",
+                  isNew
+                    ? m(msg("Optional"))
+                    : row.mixed.includes("alias")
+                      ? m(msg("Mixed"))
+                      : m(msg("None")),
+                ),
             ),
       row.removed
         ? null
@@ -252,11 +380,13 @@ const PriceRow = (h: H, m: MFunctionType, row: UsagePriceRow, saving: boolean) =
                     .attr("inputmode", "decimal")
                     .attr(
                       "placeholder",
-                      field.optional
-                        ? m(msg("Input rate"))
-                        : isNew || row.inputCostPerMillionTokens !== ""
-                          ? "0.00"
-                          : m(msg("Automatic")),
+                      row.mixed.includes(field.key)
+                        ? m(msg("Mixed"))
+                        : field.optional
+                          ? m(msg("Input rate"))
+                          : isNew || row.inputCostPerMillionTokens !== ""
+                            ? "0.00"
+                            : m(msg("Automatic")),
                     )
                     .class("font-mono tabular-nums"),
                 ),

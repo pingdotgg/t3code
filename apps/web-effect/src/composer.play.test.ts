@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Router } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
@@ -152,6 +158,52 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
     ),
   );
 });
+
+it.effect("composer fits images to the provider's byte limit before uploading them", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      threadId: ThreadId.make("thread-1"),
+      environmentId: memoryEnvironmentId,
+      cwd: "/workspace/codething-mvp",
+      isRunning: false,
+      isSending: false,
+      provider: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      interactionMode: "default",
+      modelOptions,
+      sendsDirectly: true,
+      projectId: ProjectId.make("proj-1"),
+    });
+    // Without a canvas to re-encode on, an image over the limit must stay off the server.
+    const oversized = new File(
+      [new Uint8Array(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1)],
+      "big.png",
+      {
+        type: "image/png",
+      },
+    );
+    yield* play.change(Locator.attr("type", "file"), { files: [oversized] });
+    yield* play
+      .expect(Locator.text("'big.png' is too large to attach, even after compression."))
+      .toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove big.png" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        T3Server.makeMemory(),
+        SettingsCoreApi.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApi.makeMemory()),
+        ),
+        ComposerApi.layerMemory,
+        SourceControlApi.layerMemory,
+        Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
+        SnapShots.layerUnavailable,
+        PortForwards.layerUnavailable,
+        TestHost.layer(),
+      ),
+    ),
+  ),
+);
 
 it.effect("new thread starts one worktree thread per chosen model and opens the first", () => {
   const launched: Array<LaunchThreadInput> = [];

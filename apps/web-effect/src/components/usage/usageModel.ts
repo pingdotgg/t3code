@@ -100,12 +100,36 @@ export const DEFAULT_USAGE_PREFERENCES: typeof UsagePreferences.Type = {
   windowDays: 30,
 };
 
+/** An environment the prices dialog can write to; `unavailable` says why it can't yet. */
+export const PriceTarget = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  prices: Schema.NullOr(Schema.Record(Schema.String, UsageModelPriceOverride)),
+  aliases: Schema.Record(Schema.String, Schema.String),
+  unavailable: Schema.NullOr(Schema.String),
+});
+export type PriceTarget = typeof PriceTarget.Type;
+
+export const PriceSaveResult = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  status: Schema.Literals(["saving", "saved", "failed"]),
+  error: Schema.NullOr(Schema.String),
+});
+export type PriceSaveResult = typeof PriceSaveResult.Type;
+
 export const PriceDialog = Schema.Struct({
   rows: Schema.Array(UsagePriceRow),
   error: Schema.NullOr(Schema.String),
   nextId: Schema.Number,
-  /** The last save went through; the rows are the saved prices again. */
-  saved: Schema.Boolean,
+  /** The model the dialog opened for, which gets a new row until some environment prices it. */
+  initialModel: Schema.NullOr(Schema.String),
+  targets: Schema.Array(PriceTarget),
+  /** apps/web's "Apply to" choice; null is every environment. */
+  selectedIds: Schema.NullOr(Schema.Array(EnvironmentId)),
+  applyMenuOpen: Schema.Boolean,
+  /** The last save's outcome in each environment it went to. */
+  results: Schema.Array(PriceSaveResult),
 });
 export type PriceDialog = typeof PriceDialog.Type;
 
@@ -189,8 +213,12 @@ export const UsageMessage = UiSchema.TaggedEnum({
   UpdatedPriceField: { id: Schema.String, field: Schema.String, value: Schema.String },
   PressedDiscardPriceChanges: {},
   SubmittedPrices: {},
-  SucceededSavePrices: {},
-  FailedSavePrices: { message: Schema.String },
+  SucceededSavePrices: { environmentId: EnvironmentId },
+  FailedSavePrices: { environmentId: EnvironmentId, message: Schema.String },
+  LoadedPriceTarget: { target: PriceTarget },
+  RequestedOpenApplyMenu: {},
+  RequestedCloseApplyMenu: {},
+  PickedApplyTo: { value: Schema.String },
   PressedUseCredit: { account: Schema.String, choice: ResetCreditChoiceView },
   RequestedCloseCreditDialog: {},
   PressedConfirmCredit: {},

@@ -79,6 +79,18 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
 
     yield* play.click(HtmlLocator.role("button", { name: /All environments/ }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "Model prices", hidden: true }));
+    const applyTo = HtmlLocator.role("button", { name: /^Apply to/, hidden: true });
+    const allEnvironments = HtmlLocator.role("menuitemcheckbox", {
+      name: "All environments",
+      hidden: true,
+    });
+    yield* play.click(applyTo);
+    yield* play.click(allEnvironments);
+    yield* play
+      .expect(Locator.text("Select an environment to see and change its model prices."))
+      .toExist();
+    yield* play.click(allEnvironments);
+    yield* play.keydown(allEnvironments, "Escape");
     yield* play.click(HtmlLocator.role("button", { name: "Add model price", hidden: true }));
     yield* play.type(HtmlLocator.label("New model ID"), "gpt-x");
     yield* play.type(HtmlLocator.label("Input price for gpt-x"), "abc");

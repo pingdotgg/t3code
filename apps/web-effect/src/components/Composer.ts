@@ -16,6 +16,7 @@ import {
   OrchestrationV2LimitRecoveryUpdate,
   type PreviewAnnotationContextRecord,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProviderInstanceId,
   type PullRequestListEntry,
   RuntimeMode,
@@ -56,6 +57,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { messagesFor } from "../i18n/messages.ts";
+import { prepareImageForAttachment } from "../lib/imageCompression.ts";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../lib/pasteAsText.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
@@ -65,7 +67,7 @@ import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import * as SnapShots from "./desktop/snapshot/SnapShots.ts";
 import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
-import { appleSpeechBridge, transcribeWithAppleSpeech } from "./desktop/speech/appleSpeech.ts";
+import { dictationAvailable, finishDictation } from "./desktop/speech/dictation.ts";
 import { resolveStageLabel, resolveStageVariant, StageBackdrop } from "./sidebar/StageBackdrop.ts";
 import {
   ListMentionablePullRequests,
@@ -119,6 +121,7 @@ import {
   StoredDraft,
   type ThreadMention,
 } from "./composer/composerSchemas.ts";
+import { composerImageFile } from "./composer/attachmentFiles.ts";
 import {
   ComposerEvents,
   ComposerMessage,
@@ -185,60 +188,91 @@ class SearchThreads extends Command.Service<SearchThreads>()("t3/ComposerSearchT
   );
 }
 
+/** apps/web's attachment intake: an image becomes one providers accept (HEIC to JPEG, then size). */
+const fitImageForUpload = (file: File) => {
+  const image = composerImageFile(file);
+  return image === null
+    ? Effect.succeed(file)
+    : Effect.promise(() =>
+        prepareImageForAttachment(image, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES).catch(
+          () => ({ ok: false, reason: "unreadable" }) as const,
+        ),
+      ).pipe(
+        Effect.flatMap((result) =>
+          result.ok
+            ? Effect.succeed(result.file)
+            : Effect.fail(
+                result.reason === "unreadable"
+                  ? msg("''{name}'' could not be read as an image.", { name: file.name })
+                  : msg("''{name}'' is too large to attach, even after compression.", {
+                      name: file.name,
+                    }),
+              ),
+        ),
+      );
+};
+
 class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", {
-  args: { file: Schema.instanceOf(File) },
+  args: {
+    file: Schema.instanceOf(File),
+    /** A desktop capture's id, whose tile already shows `previewUrl`. */
+    snapShotId: Schema.optional(Schema.String),
+    previewUrl: Schema.optional(Schema.String),
+  },
   success: ComposerMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const server = yield* T3Server.T3Server;
-      return ({ file }) =>
-        HtmlFiles.readAsBytes(file).pipe(
-          Effect.mapError(() =>
-            file.name
-              ? msg("Could not read {name}.", { name: file.name })
-              : msg("Could not read the file."),
-          ),
-          Effect.flatMap((bytes) =>
-            server.uploadAttachment({
-              name: file.name || "pasted-image.png",
-              mimeType: file.type || "application/octet-stream",
-              bytes,
-            }),
-          ),
-          Effect.flatMap((attachment) =>
-            Effect.sync(() =>
-              ComposerMessage.SucceededUploadFile({
-                attachment,
-                previewUrl:
-                  attachment.type === "image" && typeof URL.createObjectURL === "function"
-                    ? URL.createObjectURL(file)
-                    : null,
-              }),
+      return ({ file: source, snapShotId, previewUrl }) =>
+        fitImageForUpload(source).pipe(
+          Effect.flatMap((file) =>
+            HtmlFiles.readAsBytes(file).pipe(
+              Effect.mapError(() =>
+                file.name
+                  ? msg("Could not read {name}.", { name: file.name })
+                  : msg("Could not read the file."),
+              ),
+              Effect.flatMap((bytes) =>
+                server.uploadAttachment({
+                  name: file.name || "pasted-image.png",
+                  mimeType: file.type || "application/octet-stream",
+                  bytes,
+                }),
+              ),
+              Effect.flatMap((attachment) =>
+                Effect.sync(() =>
+                  ComposerMessage.SucceededUploadFile({
+                    attachment,
+                    previewUrl:
+                      attachment.type !== "image"
+                        ? null
+                        : (previewUrl ??
+                          (typeof URL.createObjectURL === "function"
+                            ? URL.createObjectURL(file)
+                            : null)),
+                    ...(snapShotId === undefined ? {} : { snapShotId }),
+                  }),
+                ),
+              ),
             ),
           ),
           Effect.catch((error) =>
-            Effect.succeed(
-              ComposerMessage.FailedUploadFile({
+            Effect.sync(() => {
+              // Only a successful upload hands the capture's preview to its attachment.
+              if (previewUrl !== undefined && typeof URL.revokeObjectURL === "function") {
+                URL.revokeObjectURL(previewUrl);
+              }
+              return ComposerMessage.FailedUploadFile({
                 message: typeof error === "string" ? error : T3Server.t3ServerErrorText(error),
-              }),
-            ),
+                ...(snapShotId === undefined ? {} : { snapShotId }),
+              });
+            }),
           ),
         );
     }),
   );
 }
-
-/** Whether this device chose Apple Speech, which only the macOS desktop app offers. */
-const dictatesOnDevice = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
-  appleSpeechBridge
-    ? Stream.runHead(core.devicePreferences).pipe(
-        Effect.map(
-          (preferences) =>
-            Option.isSome(preferences) && preferences.value.voiceDestination === "device",
-        ),
-      )
-    : Effect.succeed(false);
 
 class LoadComposerState extends Command.Service<LoadComposerState>()("t3/ComposerLoadState", {
   args: { draftKey: Schema.NullOr(Schema.String) },
@@ -252,8 +286,7 @@ class LoadComposerState extends Command.Service<LoadComposerState>()("t3/Compose
         Effect.gen(function* () {
           const draft = draftKey === null ? Option.none() : yield* api.loadDraft(draftKey);
           const stash = yield* api.listStash;
-          // Apple Speech dictates on this Mac without the environment's transcriber.
-          const voiceAvailable = (yield* dictatesOnDevice(core)) || (yield* api.voice.available);
+          const voiceAvailable = yield* dictationAvailable(api, core);
           return ComposerMessage.CompletedLoadComposerState({
             draft: Option.getOrNull(draft),
             stash: [...stash],
@@ -432,19 +465,8 @@ class StopVoice extends Command.Service<StopVoice>()("t3/ComposerStopVoice", {
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      const transcribe = Effect.gen(function* () {
-        if (!(yield* dictatesOnDevice(core))) return yield* api.voice.stop;
-        const pcm = yield* api.voice.stopRecording;
-        if (pcm === null) return "";
-        const settings = yield* Stream.runHead(core.clientSettings);
-        const language = Option.match(settings, {
-          onNone: () => "auto",
-          onSome: (value) => value.speechLanguage,
-        });
-        return yield* transcribeWithAppleSpeech(pcm, language);
-      });
       return () =>
-        transcribe.pipe(
+        finishDictation(api, core).pipe(
           Effect.match({
             onSuccess: (text) => ComposerMessage.SucceededStopVoice({ text }),
             onFailure: (error) => ComposerMessage.FailedVoice({ message: error.message }),
@@ -629,6 +651,18 @@ const RevokePreview = Command.make(
   ({ url }) =>
     Effect.sync(() => {
       if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+      return Component.noop;
+    }),
+);
+
+/** apps/web's SnapShotAttachmentFrame: the tile a desktop capture flies into. */
+const LandSnapShot = Mount.make(
+  "t3/ComposerLandSnapShot",
+  { args: { id: Schema.String } },
+  (node: HTMLElement, { id }) =>
+    Effect.gen(function* () {
+      const snapShots = yield* SnapShots.SnapShots;
+      yield* snapShots.setAnimationDestination(id, node);
       return Component.noop;
     }),
 );
@@ -1290,14 +1324,41 @@ const snapShotMessages = Stream.unwrap(
     const snapShots = yield* SnapShots.SnapShots;
     if (!snapShots.available) return Stream.empty;
     return core.clientSettings.pipe(
-      Stream.map((settings) => settings.snapShotEnabled),
-      Stream.changes,
-      Stream.switchMap((enabled) => (enabled ? snapShots.arrivals : Stream.empty)),
-      Stream.map((arrival) =>
-        arrival._tag === "Captured"
-          ? ComposerMessage.ChoseFiles({ files: [arrival.file] })
-          : ComposerMessage.FailedSnapShot({ message: arrival.message ?? "" }),
+      Stream.map((settings) =>
+        !settings.snapShotEnabled ? "off" : settings.snapShotAnimations ? "animated" : "on",
       ),
+      Stream.changes,
+      Stream.switchMap((mode) =>
+        mode === "off"
+          ? Stream.empty
+          : snapShots.arrivals.pipe(
+              Stream.filter(
+                (arrival) =>
+                  arrival._tag !== "Started" ||
+                  (mode === "animated" && !SnapShots.prefersReducedMotion()),
+              ),
+            ),
+      ),
+      Stream.map((arrival) => {
+        switch (arrival._tag) {
+          case "Started":
+            return ComposerMessage.StartedSnapShot({ id: arrival.id });
+          case "Captured":
+            return ComposerMessage.ReceivedSnapShot({
+              id: arrival.id,
+              file: arrival.file,
+              previewUrl:
+                typeof URL.createObjectURL === "function"
+                  ? URL.createObjectURL(arrival.file)
+                  : null,
+            });
+          case "Failed":
+            return ComposerMessage.FailedSnapShot({
+              id: arrival.id,
+              message: arrival.message ?? "",
+            });
+        }
+      }),
     );
   }),
 );
@@ -1518,6 +1579,11 @@ const succeededUpload = (
   const persist = persistAttachments($, attachments, inserted.text);
   return persist ? step.run(persist) : step;
 };
+
+const endSnapShotLanding = ($: ComposerStep, id: string | undefined) =>
+  id === undefined || !$.model.snapShotLandings.some((landing) => landing.id === id)
+    ? $.model
+    : $.evolve({ snapShotLandings: (list) => list.filter((landing) => landing.id !== id) });
 
 const sendArmed = ($: ComposerStep) => $.model.sendAfterUpload && $.model.uploading === 0;
 
@@ -1859,6 +1925,7 @@ export const ComposerNoDeps = ComposerDef.make({
       previews: {},
       uploading: 0,
       uploadError: null,
+      snapShotLandings: [],
       dismissedTrigger: null,
       menuIndex: 0,
       fileQuery: null,
@@ -2014,18 +2081,40 @@ export const ComposerNoDeps = ComposerDef.make({
     SucceededUploadFile: ($, payload) =>
       $.combine(
         ($) => succeededUpload($, payload),
+        ($) => endSnapShotLanding($, payload.snapShotId),
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       ),
-    FailedUploadFile: ($, { message }) =>
+    FailedUploadFile: ($, { message, snapShotId }) =>
       $.combine(
         ($) => $.evolve({ uploadError: message, uploading: (n) => Math.max(0, n - 1) }),
+        ($) => endSnapShotLanding($, snapShotId),
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       ),
-    FailedSnapShot: ($, { message }) => {
+    StartedSnapShot: ($, { id }) =>
+      $.model.snapShotLandings.some((landing) => landing.id === id)
+        ? $.model
+        : $.evolve({ snapShotLandings: (list) => [...list, { id, previewUrl: null }] }),
+    ReceivedSnapShot: ($, { id, file, previewUrl }) =>
+      $.evolve({
+        uploading: (n) => n + 1,
+        uploadError: null,
+        snapShotLandings: (list) =>
+          list.map((entry) => (entry.id === id ? { id, previewUrl } : entry)),
+      }).run(
+        UploadFile.make({ file, snapShotId: id, ...(previewUrl === null ? {} : { previewUrl }) }),
+      ),
+    ExpiredSnapShotLanding: ($, { id }) =>
+      $.model.snapShotLandings.some((landing) => landing.id === id && landing.previewUrl === null)
+        ? endSnapShotLanding($, id)
+        : $.model,
+    FailedSnapShot: ($, { message, id }) => {
       const m = messagesFor($.reads.i18n?.locale);
       return $.evolve({
+        // Without an id the desktop dropped every capture still in flight.
+        snapShotLandings: (list) =>
+          list.filter((landing) => (id === null ? landing.previewUrl !== null : landing.id !== id)),
         uploadError: `${m(msg("Snapshot failed"))}: ${message || m(msg("Try the capture again."))}`,
       });
     },
@@ -2355,6 +2444,19 @@ export const ComposerNoDeps = ComposerDef.make({
         ),
       ),
     Subscription.make("composer-catalog", catalogMessages),
+    // The desktop drops a capture's overlay after 6 s, so its tile stops waiting then too.
+    ...model.snapShotLandings.map(
+      ({ id, previewUrl }) =>
+        previewUrl === null &&
+        Subscription.make(
+          `snap-shot-landing:${id}`,
+          Stream.fromEffect(
+            Effect.sleep("6 seconds").pipe(
+              Effect.as(ComposerMessage.ExpiredSnapShotLanding({ id })),
+            ),
+          ),
+        ),
+    ),
     // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat's.
     props.sideChatDisabledReason === undefined && Subscription.make("snap-shots", snapShotMessages),
     props.threadId !== undefined &&
@@ -2486,6 +2588,10 @@ export const ComposerNoDeps = ComposerDef.make({
         ? model.suggestion
         : null;
     const tokens = promptTokens(model.draft, catalogProvider?.skills ?? []);
+    // A capture's own tile already shows its upload.
+    const uploadingCount =
+      model.uploading -
+      model.snapShotLandings.filter(({ previewUrl }) => previewUrl !== null).length;
 
     const keydown = (p: Html.KeyPayload): ComposerMessage | undefined => {
       if (p.composing) return undefined;
@@ -2590,7 +2696,9 @@ export const ComposerNoDeps = ComposerDef.make({
                   Alert(h, { variant: "error", size: "sm" })
                     .class("mb-2")
                     .children(m(model.uploadError ?? model.runtimeError ?? "")),
-                (model.attachments.length > 0 || model.uploading > 0) &&
+                (model.attachments.length > 0 ||
+                  model.uploading > 0 ||
+                  model.snapShotLandings.length > 0) &&
                   h.div
                     .attr("aria-label", m(msg("Attachments")))
                     .class("mb-3 flex flex-wrap gap-2")
@@ -2638,7 +2746,23 @@ export const ComposerNoDeps = ComposerDef.make({
                                 remove,
                               );
                       }),
-                      model.uploading > 0 &&
+                      model.snapShotLandings.map((landing) =>
+                        h.div
+                          .key(`snap-shot-${landing.id}`)
+                          .attr("aria-hidden", "true")
+                          .class(
+                            `relative size-16 overflow-hidden rounded-lg border border-border bg-background${landing.previewUrl === null ? " invisible" : ""}`,
+                          )
+                          .onMount(LandSnapShot({ id: landing.id }))
+                          .children(
+                            landing.previewUrl !== null &&
+                              h.img
+                                .attr("src", landing.previewUrl)
+                                .attr("alt", "")
+                                .class("size-full object-cover"),
+                          ),
+                      ),
+                      uploadingCount > 0 &&
                         h.span
                           .key("uploading")
                           .class(
@@ -2648,7 +2772,7 @@ export const ComposerNoDeps = ComposerDef.make({
                             m(
                               msg(
                                 "{count, plural, one {Uploading {count} file...} other {Uploading {count} files...}}",
-                                { count: model.uploading },
+                                { count: uploadingCount },
                               ),
                             ),
                           ),

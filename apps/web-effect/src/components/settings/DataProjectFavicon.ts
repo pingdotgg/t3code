@@ -30,4 +30,9 @@ export function projectFavicon<M>(
 
 /** A stable key for a target list, so a subscription restarts only when the list changes. */
 export const faviconTargetsKey = (targets: ReadonlyArray<ProjectFavicons.FaviconTarget>) =>
-  targets.map(({ id, environmentId, cwd }) => `${environmentId}:${id}=${cwd}`).join("|");
+  targets
+    .map(
+      ({ id, environmentId, cwd, faviconPath }) =>
+        `${environmentId}:${id}=${cwd}${faviconPath ? `#${faviconPath}` : ""}`,
+    )
+    .join("|");
