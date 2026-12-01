@@ -1,34 +1,18 @@
 import { Component, Mount } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts";
-import {
-  assistantCitationLabel,
-  collectAssistantCitations,
-} from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
-import { Pencil, Quote } from "lucide";
 
-import { citationPath } from "../../lib/markdown/citations.ts";
-import { Button, LucideIcon, Popover } from "../../ui/index.ts";
+import { Button, Popover } from "../../ui/index.ts";
+import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
 import type { ComposerModel } from "./composerState.ts";
 import { ComposerMessage } from "./composerState.ts";
 
-// apps/web's AssistantCitationChip and AssistantCitationCommentEditor. The prompt is a textarea,
-// so each quote's chip sits above it, where its comment opens; the link text stays in the draft.
+// apps/web's AssistantCitationCommentEditor. The quote's chip is drawn inline by the prompt editor.
 
 type H = Html.H<ComposerMessage>;
-
-// apps/web's ContextChip (kind "citation"), ContextChipLabel and ContextChipAction.
-const CHIP =
-  "inline-flex max-w-full items-center gap-[0.2em] font-medium leading-[normal] text-(--context-chip-ink) [--context-chip-ink:var(--context-chip-message-ink,var(--context-chip-accent))] [--context-chip-accent:var(--context-chip-citation)] [&_svg]:block [&_svg]:size-[1em] [&_svg]:shrink-0 [&_svg]:self-center rounded-sm";
-const CHIP_LINK =
-  "inline-flex min-w-0 items-center gap-[0.2em] self-baseline text-inherit no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current rounded-sm";
-const CHIP_LABEL =
-  "block min-w-0 max-w-[16em] self-baseline overflow-x-clip text-ellipsis whitespace-nowrap underline decoration-transparent decoration-1 underline-offset-[0.2em] transition-colors motion-reduce:transition-none [:is(button:enabled,a):hover>&]:decoration-current";
-const CHIP_ACTION =
-  "ml-[0.17em] inline-flex size-[1em] shrink-0 cursor-pointer items-center justify-center rounded-sm text-current transition-colors hover:bg-(--context-chip-accent,var(--color-foreground))/17 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [&_svg]:size-[0.85em]";
 
 /** Focuses the comment with the caret at its end, scrolled to it, as apps/web's initialFocus. */
 const FocusCommentField = Mount.make("FocusCitationComment", { args: {} }, (node: HTMLElement) =>
@@ -116,77 +100,40 @@ const commentEditor = (h: H, m: MFunctionType, draft: string) => {
   );
 };
 
-/** The draft's quotes as apps/web's composer chips: each links to its source and edits its comment. */
-export const CitationChips = (
+/**
+ * apps/web's AssistantCitationCommentEditor, over the quote's chip in the prompt. The chip is
+ * the editor's own DOM, which marks the open quote with the id the popover anchors to.
+ */
+export const CitationCommentPopover = (
   h: H,
   m: MFunctionType,
-  draft: string,
   open: ComposerModel["citationComment"],
-) => {
-  const citations = collectAssistantCitations(draft);
-  if (citations.length === 0) return null;
-  return h.div.class("mb-2 flex flex-wrap gap-x-3 gap-y-1 text-sm").children(
-    citations.map(({ citation, start }) => {
-      const label = assistantCitationLabel(citation);
-      const path = citationPath(citation);
-      const editing = open?.start === start;
-      return h.span
-        .key(`citation:${start}`)
-        .attr("data-assistant-citation-chip", "true")
-        .class(CHIP)
-        .children(
-          h.a
-            .attr("href", path)
-            .attr("aria-label", m(msg("View cited assistant text: {label}", { label })))
-            .class(CHIP_LINK)
-            .on("click", () => ComposerMessage.PressedCitationSource({ path }), {
-              preventDefault: true,
-            })
-            .children(
-              LucideIcon(h, Quote, { size: 14 }).attr("aria-hidden", "true"),
-              h.span.attr("dir", "auto").class(CHIP_LABEL).children(label),
-            ),
-          Popover.Root(h, {
-            key: `citation-comment:${start}`,
-            props: {
-              open: editing,
-              side: "top",
-              align: "end",
-              initialFocus: false,
-              finalFocus: false,
-            },
-            onEmit: (event) =>
-              event._tag === "RequestedOpen"
-                ? editing
-                  ? undefined
-                  : ComposerMessage.PressedCitationComment({ start })
-                : event._tag === "RequestedClose"
-                  ? event.reason === "escape-key"
-                    ? ComposerMessage.CancelledCitationComment()
-                    : ComposerMessage.DismissedCitationComment()
-                  : undefined,
-            view: (popover) =>
-              h.span.class("contents").children(
-                popover
-                  .trigger({ element: h.button.attr("type", "button").class(CHIP_ACTION) })
-                  .attr(
-                    "aria-label",
-                    citation.comment
-                      ? m(msg("Edit citation comment"))
-                      : m(msg("Add comment to citation")),
-                  )
-                  .attr("data-citation-comment-trigger", "true")
-                  .children(LucideIcon(h, Pencil, { size: 12 }).attr("aria-hidden", "true")),
-                editing &&
-                  open !== null &&
-                  Popover.Content(h, popover, {
-                    padding: "none",
-                    popupClass: "w-80 px-3 py-2",
-                    children: [commentEditor(h, m, open.draft)],
-                  }),
-              ),
-          }),
-        );
-    }),
-  );
-};
+  draftKey: string | null,
+) =>
+  open === null
+    ? null
+    : Popover.Root(h, {
+        key: `citation-comment:${open.start}`,
+        props: {
+          open: true,
+          side: "top",
+          align: "end",
+          initialFocus: false,
+          finalFocus: false,
+          anchor: citationCommentAnchorId(draftKey),
+        },
+        onEmit: (event) =>
+          event._tag === "RequestedClose"
+            ? event.reason === "escape-key"
+              ? ComposerMessage.CancelledCitationComment()
+              : ComposerMessage.DismissedCitationComment()
+            : undefined,
+        view: (popover) =>
+          h.span.class("contents").children(
+            Popover.Content(h, popover, {
+              padding: "none",
+              popupClass: "w-80 px-3 py-2",
+              children: [commentEditor(h, m, open.draft)],
+            }),
+          ),
+      });

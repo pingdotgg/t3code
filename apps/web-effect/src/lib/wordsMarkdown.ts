@@ -103,6 +103,45 @@ function ensureWordsInitialized(): boolean {
   }
 }
 
+/** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`, as apps/web's wordsHast. */
+function utf16Offsets(source: string): (byte: number) => number {
+  if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
+  const offsets: number[] = [];
+  for (let index = 0; index < source.length; index++) {
+    const code = source.codePointAt(index)!;
+    const bytes = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    for (let byte = 0; byte < bytes; byte++) offsets.push(index);
+    if (code >= 0x10000) index++;
+  }
+  offsets.push(source.length);
+  return (byte) => offsets[byte] ?? source.length;
+}
+
+/** apps/web's markdownMathRanges: the formulas Words reads in `text`, as source offsets. */
+export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
+  if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text) || !ensureWordsInitialized()) return [];
+  let html: string;
+  try {
+    html = decoder.decode(
+      wordsRenderToHtml(text, { math: true, texDelimiters: true, sourcePositions: true }),
+    );
+  } catch {
+    return [];
+  }
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const offsetOf = utf16Offsets(text);
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const svg of template.content.querySelectorAll("svg[data-sourcepos]")) {
+    if (svg.parentElement?.closest("svg")) continue;
+    const [start, end] = (svg.getAttribute("data-sourcepos") ?? "")
+      .split("-")
+      .map((byte) => offsetOf(Number(byte)));
+    if (start !== undefined && end !== undefined) ranges.push({ start, end });
+  }
+  return ranges;
+}
+
 // A virtualized row remounts as it scrolls back in; its markdown is parsed and sanitized once.
 const renderedHtmlCache = new Map<string, string>();
 const MAX_RENDERED_CACHE = 300;

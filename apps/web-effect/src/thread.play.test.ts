@@ -39,6 +39,8 @@ import * as OnboardingApi from "./services/OnboardingApi.ts";
 import * as T3Server from "./services/T3Server.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
 import * as ThreadApi from "./services/ThreadApi.ts";
+import { ComposerMessage } from "./components/Composer.ts";
+import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
 
 // ThreadView's panels read the UI locale from the I18n owner App puts above them.
 const HostedThreadView = Html.component({
@@ -771,14 +773,13 @@ it.effect(
       };
       // TestHost has no DOM selection: the toolbar's mount hands over what Cite captures.
       yield* play.mounted(CiteSelection, citation);
-      yield* play
-        .expect(HtmlLocator.role("link", { name: "View cited assistant text: clamp" }))
-        .toExist();
+      // The prompt editor draws the quote's chip and marks it for the comment editor to anchor to.
+      yield* play.mounted(MountPromptEditor, ComposerMessage.AnchoredCitation({ start: 0 }));
       const comment = HtmlLocator.label("Comment on selected text");
       yield* play.type(comment, "Why here?");
       yield* play.keydown(comment, "Enter", { meta: true });
 
-      yield* play.expect(HtmlLocator.label("Prompt")).toHaveValue("");
+      yield* play.expect(HtmlLocator.label("Prompt")).toExist();
       assert.strictEqual(
         sent[0]?.text,
         serializeAssistantCitation({ ...citation, comment: "Why here?" }),

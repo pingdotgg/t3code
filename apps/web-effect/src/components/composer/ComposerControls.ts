@@ -47,7 +47,6 @@ import {
   modelKey,
   RUNTIME_MODE_CONFIG,
   type ComposerMenuItem,
-  type PromptToken,
 } from "./composerLogic.ts";
 import type {
   ComposerCatalogProvider,
@@ -352,43 +351,6 @@ const SkillSourceBadge = (
       LucideIcon(h, SKILL_SOURCE_ICON[kind], { size: 12 }).attr("class", "text-current"),
       m(withSuffix ? SKILL_SOURCE_LABEL[kind].skillLabel : SKILL_SOURCE_LABEL[kind].label),
     );
-
-const CHIP_TONE: Record<PromptToken["kind"], string> = {
-  link: "bg-[#24a0dd]/20",
-  terminal: "bg-(--context-chip-terminal)/20",
-  citation: "bg-(--context-chip-citation)/20",
-  skill: "bg-[#ca78d7]/20",
-  model: "bg-[#a29a26]/20",
-  command: "bg-accent",
-};
-
-/** Draws the prompt's chips behind the transparent-background textarea, glyph for glyph. */
-export const PromptOverlay = (h: H, text: string, tokens: ReadonlyArray<PromptToken>) => {
-  const segments: Array<{ readonly text: string; readonly kind: PromptToken["kind"] | null }> = [];
-  let at = 0;
-  for (const token of tokens) {
-    if (token.start > at) segments.push({ text: text.slice(at, token.start), kind: null });
-    segments.push({ text: text.slice(token.start, token.end), kind: token.kind });
-    at = token.end;
-  }
-  if (at < text.length) segments.push({ text: text.slice(at), kind: null });
-  return h.div
-    .attr("aria-hidden", "true")
-    .attr("data-slot", "prompt-overlay")
-    .class(
-      "pointer-events-none absolute -inset-1 overflow-hidden whitespace-pre-wrap break-words p-1 text-transparent",
-    )
-    .children(
-      segments.map((segment, index) =>
-        h.span
-          .key(`s${index}`)
-          .attr("data-chip", segment.kind ?? undefined)
-          .class(segment.kind === null ? "" : `rounded-sm ${CHIP_TONE[segment.kind]}`)
-          .children(segment.text),
-      ),
-      "​",
-    );
-};
 
 /** apps/web's ComposerPermissionsSection: the modes as one segmented row, the shown one named below. */
 export const PermissionsSection = <M>(

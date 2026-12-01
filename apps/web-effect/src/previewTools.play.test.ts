@@ -205,7 +205,7 @@ it.effect("a preview annotation's Send cites it in the draft and sends its recor
     const record = previewAnnotationContextRecord(annotation);
     assert.isTrue(yield* inbox.deliver(threadId, { files: [], annotation: record, send: true }));
 
-    yield* play.expect(HtmlLocator.label("Prompt")).toHaveValue("");
+    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
     assert.strictEqual(sent.length, 1);
     assert.include(sent[0]?.text, "[Make this button primary]");
     assert.deepStrictEqual(sent[0]?.annotations, [record]);

@@ -176,6 +176,8 @@ export const ComposerModel = Schema.Struct({
       ),
     }),
   ),
+  /** The quote whose chip the prompt editor has marked for the comment editor to anchor to. */
+  citationAnchor: Schema.NullOr(Schema.Number),
   panel: ComposerPanel,
   modelQuery: Schema.String,
   /** The model picker's tab: "favorites" or a provider instance. */
@@ -238,8 +240,13 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { value: Schema.String },
   ReceivedInsert: { text: Schema.String, thread: Schema.optional(ThreadMention) },
   MovedCaret: { cursor: Schema.Number },
+  /** The prompt editor's text and caret after an edit or a caret move. */
+  EditedPrompt: { value: Schema.String, cursor: Schema.Number, textChanged: Schema.Boolean },
   PressedEditKey: { text: Schema.String, cursor: Schema.Number },
-  CompletedApplyPromptEdit: { text: Schema.String, cursor: Schema.Number },
+  /** A file mention chip in the prompt, pressed to preview the file. */
+  PressedMention: { path: Schema.String },
+  /** The prompt editor marked the open quote's chip, or none, for its comment editor. */
+  AnchoredCitation: { start: Schema.NullOr(Schema.Number) },
   PressedSendKey: {
     alternate: Schema.Boolean,
     /** `composer.sendBackground` (draft) or `composer.sendAndNewThread` (thread). */
@@ -450,5 +457,7 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   ToggledModelSelection: { provider: ProviderInstanceId, model: Schema.String },
   SelectedInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },
   SelectedRuntimeMode: { runtimeMode: RuntimeModeValue },
+  /** A file mention chip in the prompt, pressed to preview the file. */
+  RequestedOpenFile: { path: Schema.String },
 });
 export type ComposerEvents = typeof ComposerEvents.Type;

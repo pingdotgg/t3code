@@ -28,6 +28,12 @@ import * as Layers from "./services/layers.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import * as T3Server from "./services/T3Server.ts";
 import { memoryShell } from "./services/T3Server.test-fixtures.ts";
+import { ComposerMessage } from "./components/Composer.ts";
+import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
+
+// TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
+const edited = (value: string) =>
+  ComposerMessage.EditedPrompt({ value, cursor: value.length, textChanged: true });
 
 // Kit dialogs open with showModal, which TestHost does not model, so their content reads as hidden.
 const settingsButton = (name: string) => HtmlLocator.role("button", { name, hidden: true });
@@ -56,7 +62,7 @@ it.effect("renders projects, threads, routes to thread URL, and sends a prompt",
     yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
     assert.strictEqual(router.location().url, "/local/thread-1");
 
-    yield* play.type(HtmlLocator.label("Prompt"), "Build the sidebar");
+    yield* play.mounted(MountPromptEditor, edited("Build the sidebar"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
 
     yield* play
@@ -287,8 +293,7 @@ it.effect(
       yield* play.expect(HtmlLocator.role("tab", { name: "Diff" })).toExist();
 
       // Slash command popover + pin thread from its row menu
-      const prompt = HtmlLocator.label("Prompt");
-      yield* play.type(prompt, "/mo");
+      yield* play.mounted(MountPromptEditor, edited("/mo"));
       yield* play.expect(Locator.text("Switch response model for this thread")).toExist();
       yield* play.click(HtmlLocator.role("option", { name: /\/model/ }));
       yield* play.fire(HtmlLocator.role("button", { name: /^Try Effect UI/ }), "contextmenu", {
@@ -405,7 +410,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Environment: Local" }));
       yield* play.click(HtmlLocator.role("menuitemradio", { name: "Build box" }));
       yield* play.expect(Locator.text("build-box-app")).toExist();
-      yield* play.type(HtmlLocator.label("Prompt"), "Ship it remotely");
+      yield* play.mounted(MountPromptEditor, edited("Ship it remotely"));
       yield* play.keydown(HtmlLocator.label("Prompt"), "Enter");
       assert.match(router.location().url, /^\/remote-env\//);
     }).pipe(

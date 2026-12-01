@@ -31,17 +31,14 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
-import { formatProviderSkillDisplayName, matchInlineSkills } from "@t3tools/shared/inlineSkills";
+import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 
-import {
-  collectComposerModelMentions,
-  rankComposerModelMentions,
-} from "@t3tools/client-runtime/composer-model-mentions";
+import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
@@ -612,45 +609,7 @@ export function dispatchModeFor(input: {
 
 export const modelKey = (provider: string, model: string) => `${provider}::${model}`;
 
-export type PromptToken = {
-  readonly start: number;
-  readonly end: number;
-  readonly kind: "link" | "terminal" | "citation" | "skill" | "model" | "command";
-};
-
 const MARKDOWN_LINK = /!?\[[^\]\n]*\]\(([^)\s]*)\)/g;
-
-/** The spans the prompt overlay draws as chips: links, `$skills`, model mentions, a leading command. */
-export function promptTokens(
-  text: string,
-  skills: ReadonlyArray<{ readonly name: string }>,
-): ReadonlyArray<PromptToken> {
-  const tokens: Array<PromptToken> = [];
-  for (const match of text.matchAll(MARKDOWN_LINK)) {
-    tokens.push({
-      start: match.index,
-      end: match.index + match[0].length,
-      kind: atomicReferenceKind(match[1] ?? "") ?? "link",
-    });
-  }
-  for (const mention of collectComposerModelMentions(text)) {
-    tokens.push({ start: mention.start, end: mention.end, kind: "model" });
-  }
-  for (const match of matchInlineSkills(text, skills)) {
-    tokens.push({ start: match.start, end: match.end, kind: "skill" });
-  }
-  const command = /^\/[\w:-]+/.exec(text);
-  if (command && !/^\/[\w:-]+\//.test(text)) {
-    tokens.push({ start: 0, end: command[0].length, kind: "command" });
-  }
-  const sorted = tokens.toSorted((a, b) => a.start - b.start);
-  const kept: Array<PromptToken> = [];
-  for (const token of sorted) {
-    const last = kept[kept.length - 1];
-    if (!last || token.start >= last.end) kept.push(token);
-  }
-  return kept;
-}
 
 /** A markdown link to a pull request, which agents and the timeline read as one. */
 export const pullRequestLink = (pullRequest: PullRequestMention) =>

@@ -117,6 +117,8 @@ export const ComposerSettings = Schema.Struct({
   timestampFormat: TimestampFormat,
   /** The dictation chord's mode: toggle, hold to talk, or both by how long it is held. */
   voiceShortcutMode: Schema.Literals(["auto", "hold", "toggle"]),
+  /** Rich text styling in the prompt: Markdown shown as formatting, lists and code blocks. */
+  richText: Schema.Boolean,
 });
 export type ComposerSettings = typeof ComposerSettings.Type;
 
@@ -128,6 +130,7 @@ export const DEFAULT_COMPOSER_SETTINGS: ComposerSettings = {
   microphones: [],
   timestampFormat: "locale",
   voiceShortcutMode: "auto",
+  richText: true,
 };
 
 export const StoredDraft = Schema.Struct({

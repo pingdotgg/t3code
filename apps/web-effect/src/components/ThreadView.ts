@@ -1966,6 +1966,12 @@ const ThreadViewBase = Html.component({
                             return ThreadViewMessage.SelectedComposerInteractionMode({
                               interactionMode: event.interactionMode,
                             });
+                          case "RequestedOpenFile":
+                            return ThreadViewMessage.RequestedOpenFileInPanel({
+                              path: event.path,
+                              line: 1,
+                              requestId: "composer",
+                            });
                         }
                       },
                     }),

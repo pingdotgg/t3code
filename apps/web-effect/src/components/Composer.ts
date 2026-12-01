@@ -4,13 +4,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  isPasteAsTextShortcut,
-  nextPastedTextFileName,
-  pastedTextDisposition,
-} from "@t3tools/client-runtime/text-paste";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
+import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { getSpeechModelDownloadOutcome } from "@t3tools/client-runtime/voice-input";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
@@ -35,6 +29,8 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
@@ -64,7 +60,6 @@ import {
 } from "../lib/keybindings.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { prepareImageForAttachment } from "../lib/imageCompression.ts";
-import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../lib/pasteAsText.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -100,7 +95,6 @@ import {
   COMPOSER_ICON_BUTTON,
   ModelPicker,
   PermissionsChip,
-  PromptOverlay,
   StashPopover,
   SuggestionDrawer,
   WithTooltip,
@@ -116,13 +110,13 @@ import {
   isRuntimeModeValue,
   menuEmptyState,
   modelKey,
+  attachmentContextRecords,
   insertAttachmentReferences,
   insertContextReference,
   atomicReferenceDeletion,
   citationAt,
   citationCommentDismissal,
   insertCitation,
-  promptTokens,
   pullRequestLink,
   removeAttachmentReference,
   replaceRange,
@@ -132,9 +126,11 @@ import {
   withoutCitation,
   type ComposerMenuItem,
 } from "./composer/composerLogic.ts";
-import { CitationChips } from "./composer/ComposerCitations.ts";
+import { CitationCommentPopover } from "./composer/ComposerCitations.ts";
+import { MountPromptEditor, promptEditorOf } from "./composer/promptEditor/PromptEditor.ts";
 import { OpenCitationSource } from "../lib/markdown/citations.ts";
 import {
+  type ComposerCatalogProvider,
   DEFAULT_COMPOSER_SETTINGS,
   ModelFavorite,
   type PullRequestMention,
@@ -169,7 +165,7 @@ import {
 
 export { ComposerEvents, ComposerMessage, ComposerModel, ComposerProps };
 
-const PromptRef = Html.ref("ComposerPrompt", "textarea");
+const PromptRef = Html.ref("ComposerPrompt", "div");
 const FileInputRef = Html.ref("ComposerFileInput", "input");
 
 class SearchFiles extends Command.Service<SearchFiles>()("t3/ComposerSearchFiles", {
@@ -794,46 +790,11 @@ const PlaceCaret = Command.make(
       const refs = yield* Renderer.Refs;
       const node = yield* refs.lookup(PromptRef);
       // TestHost nodes are not DOM elements.
-      if (Option.isSome(node) && typeof node.value.setSelectionRange === "function") {
-        node.value.focus();
-        node.value.setSelectionRange(cursor, cursor);
+      if (Option.isSome(node) && typeof node.value.focus === "function") {
+        const editor = promptEditorOf(node.value);
+        if (editor) editor.focusAt(cursor);
+        else node.value.focus();
       }
-      return Component.noop;
-    }),
-);
-
-/**
- * Applies an edit through the browser's own text insertion, so native undo keeps each edit as a
- * step, and reports the resulting value as typing would. Hosts without it get the edit back.
- */
-const ApplyPromptEdit = Command.make(
-  "t3/ComposerApplyPromptEdit",
-  {
-    args: {
-      start: Schema.Number,
-      end: Schema.Number,
-      replacement: Schema.String,
-      text: Schema.String,
-      cursor: Schema.Number,
-    },
-  },
-  ({ start, end, replacement, text, cursor }) =>
-    Effect.gen(function* () {
-      const refs = yield* Renderer.Refs;
-      const node = yield* refs.lookup(PromptRef);
-      const fallback = ComposerMessage.CompletedApplyPromptEdit({ text, cursor });
-      if (Option.isNone(node) || typeof node.value.setSelectionRange !== "function") {
-        return fallback;
-      }
-      const textarea = node.value;
-      textarea.focus();
-      textarea.setSelectionRange(start, end);
-      const inserted =
-        replacement.length === 0
-          ? document.execCommand("delete", false)
-          : document.execCommand("insertText", false, replacement);
-      if (!inserted || textarea.value !== text) return fallback;
-      textarea.setSelectionRange(cursor, cursor);
       return Component.noop;
     }),
 );
@@ -867,92 +828,6 @@ const LandSnapShot = Mount.make(
       yield* snapShots.setAnimationDestination(id, node);
       return Component.noop;
     }),
-);
-
-/** Reports caret moves and pasted files, and keeps the chip overlay scrolled with the text. */
-const TrackPrompt = Mount.makeStream(
-  "TrackPrompt",
-  { args: { autoFocus: Schema.Boolean, draftKey: Schema.NullOr(Schema.String) } },
-  (textarea: HTMLTextAreaElement, { autoFocus, draftKey }) =>
-    Stream.callback<ComposerMessage>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const onSelection = () => {
-            if (document.activeElement !== textarea) return;
-            Queue.offerUnsafe(
-              queue,
-              ComposerMessage.MovedCaret({ cursor: textarea.selectionStart ?? 0 }),
-            );
-          };
-          const onScroll = () => {
-            const overlay = textarea.previousElementSibling;
-            if (overlay instanceof HTMLElement) overlay.scrollTop = textarea.scrollTop;
-          };
-          const onPaste = (event: ClipboardEvent) => {
-            const files: Array<File> = [];
-            for (const item of event.clipboardData?.items ?? []) {
-              const file = item.kind === "file" ? item.getAsFile() : null;
-              if (file) files.push(file);
-            }
-            if (files.length > 0) {
-              event.preventDefault();
-              Queue.offerUnsafe(queue, ComposerMessage.ChoseFiles({ files }));
-              return;
-            }
-            const asText = Date.now() <= pasteAsTextUntil;
-            pasteAsTextUntil = 0;
-            if (asText || !event.clipboardData) return;
-            const plain = event.clipboardData
-              .getData("text/plain")
-              .replace(/^\uFEFF/, "")
-              .replace(/\r\n?/g, "\n");
-            const text = restorePastedMarkdownLinks(
-              plain,
-              event.clipboardData.getData("text/html"),
-            );
-            if (pastedTextDisposition({ text, canAttach: true }) === "attachment") {
-              event.preventDefault();
-              Queue.offerUnsafe(queue, ComposerMessage.PastedLongText({ text }));
-              return;
-            }
-            if (text === plain) return;
-            // Inserted as typing would be, so native undo and the composer's input handling keep it.
-            event.preventDefault();
-            document.execCommand("insertText", false, text);
-          };
-          // Paste as text keeps a long paste inline. Electron's menu action can precede the
-          // paste and browsers deliver the shortcut's keydown first, so either arms it briefly.
-          let pasteAsTextUntil = 0;
-          const armPasteAsText = () => {
-            pasteAsTextUntil = Date.now() + 1_000;
-          };
-          const onKeyDown = (event: KeyboardEvent) => {
-            if (isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))) armPasteAsText();
-          };
-          // Keys typed within a frame of leaving have not reached `update` yet; the textarea has them.
-          const saveTyped = () => {
-            if (draftKey !== null) ComposerApi.writeDraftTextNow(draftKey, textarea.value);
-          };
-          document.addEventListener("selectionchange", onSelection);
-          textarea.addEventListener("paste", onPaste);
-          textarea.addEventListener("keydown", onKeyDown);
-          textarea.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, armPasteAsText);
-          textarea.addEventListener("scroll", onScroll);
-          window.addEventListener("pagehide", saveTyped);
-          if (autoFocus) textarea.focus();
-          return () => {
-            document.removeEventListener("selectionchange", onSelection);
-            textarea.removeEventListener("paste", onPaste);
-            textarea.removeEventListener("keydown", onKeyDown);
-            textarea.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, armPasteAsText);
-            textarea.removeEventListener("scroll", onScroll);
-            window.removeEventListener("pagehide", saveTyped);
-            saveTyped();
-          };
-        }),
-        (cleanup) => Effect.sync(cleanup),
-      ),
-    ),
 );
 
 // A thread's draft is keyed like the sidebar's row, so equal ids on two machines stay apart.
@@ -1112,6 +987,60 @@ const DOCUMENT_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 const composerFocusKey = (props: ComposerProps) => storageKeyOf(props) ?? "composer";
+
+/** What the prompt editor draws: the draft, and what its chips name. */
+const promptEditorArgs = (
+  model: ComposerModel,
+  props: ComposerProps,
+  provider: ComposerCatalogProvider | undefined,
+  locale: string | undefined,
+  attributes: Record<string, string>,
+) => ({
+  draftKey: storageKeyOf(props),
+  value: model.draft,
+  cursor: model.cursor,
+  disabled: false,
+  richText: model.settings.richText,
+  autoFocus: props.autoFocus === true,
+  skills: (provider?.skills ?? []).flatMap((skill) =>
+    isProviderSkillUserInvocable(skill)
+      ? [
+          {
+            name: skill.name,
+            label: formatProviderSkillDisplayName(skill),
+            description: skill.shortDescription?.trim() || skill.description?.trim() || null,
+          },
+        ]
+      : [],
+  ),
+  models: (model.catalog?.providers ?? []).flatMap((entry) =>
+    entry.models.map((option) => ({
+      instanceId: entry.instanceId,
+      model: option.slug,
+      label: option.name,
+    })),
+  ),
+  records: [
+    ...attachmentContextRecords(model.draft, model.attachments).map((record) => ({
+      contextId: record.contextId,
+      title: record.name,
+      previewUrl: model.previews[record.attachmentId] ?? null,
+    })),
+    ...model.annotations.map((record) => ({
+      contextId: record.contextId,
+      title:
+        record.kind === "terminal"
+          ? `${record.terminalLabel}\n${record.text.slice(0, 2_000)}`
+          : [record.pageTitle || record.pageUrl, record.comment.trim()]
+              .filter((line) => line.length > 0)
+              .join("\n\n"),
+      previewUrl: null,
+    })),
+  ],
+  openCitationStart: model.citationComment?.start ?? null,
+  locale: locale ?? null,
+  attributes,
+});
 
 const activeElementMatches = (selector: string) =>
   typeof document !== "undefined" && document.activeElement?.closest(selector) != null;
@@ -1631,6 +1560,7 @@ const clientSettingsMessages = Stream.unwrap(
             microphones: microphoneOrder(settings),
             timestampFormat: settings.timestampFormat,
             voiceShortcutMode: settings.voiceShortcutMode,
+            richText: settings.composerRichTextEnabled,
           },
           favorites: settings.favorites.map((fav) => ({
             provider: fav.provider,
@@ -1687,29 +1617,13 @@ type DraftCommand =
   | ReturnType<typeof RevokePreview.make>
   | ReturnType<typeof SaveStash.make>;
 
-/** Edits the prompt as typing would: the textarea reports the new value back. */
-const editPrompt = ($: ComposerStep, text: string, cursor: number) => {
-  const before = $.model.draft;
-  let start = 0;
-  while (start < before.length && start < text.length && before[start] === text[start]) start += 1;
-  let suffix = 0;
-  while (
-    suffix < before.length - start &&
-    suffix < text.length - start &&
-    before[before.length - 1 - suffix] === text[text.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  return $.evolve({ menuIndex: 0, dismissedTrigger: null, historyIndex: null }).run(
-    ApplyPromptEdit.make({
-      start,
-      end: before.length - suffix,
-      replacement: text.slice(start, text.length - suffix),
-      text,
-      cursor,
-    }),
-  );
-};
+/** Rewrites the prompt, as a picked mention or a key's edit does, with the caret after it. */
+const editPrompt = ($: ComposerStep, text: string, cursor: number) =>
+  writeDraft($, text, cursor, { placeCaret: true }).evolve({
+    menuIndex: 0,
+    dismissedTrigger: null,
+    historyIndex: null,
+  });
 
 /** The searches a trigger at the caret needs that have not run for its query yet. */
 const triggerSearches = ($: ComposerStep, text: string, cursor: number | null) => {
@@ -2269,6 +2183,7 @@ export const ComposerNoDeps = ComposerDef.make({
       annotations: [],
       sendAfterUpload: false,
       citationComment: null,
+      citationAnchor: null,
       panel: "none",
       modelQuery: "",
       pickerProvider: null,
@@ -2344,9 +2259,18 @@ export const ComposerNoDeps = ComposerDef.make({
       const { commands, fields } = triggerSearches($, $.model.draft, cursor);
       return $.evolve({ cursor, ...fields }).run(...commands);
     },
+    EditedPrompt: ($, { value, cursor, textChanged }) => {
+      if (!textChanged) {
+        if (cursor === $.model.cursor) return $.model;
+        const { commands, fields } = triggerSearches($, $.model.draft, cursor);
+        return $.evolve({ cursor, ...fields }).run(...commands);
+      }
+      // Typing in the prompt returns focus from any open panel.
+      return writeDraft($, value, cursor).evolve({ panel: "none" });
+    },
     PressedEditKey: ($, { text, cursor }) => editPrompt($, text, cursor),
-    CompletedApplyPromptEdit: ($, { text, cursor }) =>
-      writeDraft($, text, cursor, { placeCaret: true }),
+    PressedMention: ($, { path }) => $.emit(ComposerEvents.RequestedOpenFile({ path })),
+    AnchoredCitation: ($, { start }) => $.evolve({ citationAnchor: start }),
     PressedSendKey: ($, { alternate, variant }) =>
       sendOrWarn($, alternate, messagesFor($.reads.i18n?.locale), variant),
     PressedShortcut: ($, { command }) => runShortcut($, command),
@@ -3201,7 +3125,6 @@ export const ComposerNoDeps = ComposerDef.make({
       model.suggestion !== null && model.draft.length === 0 && !props.isRunning
         ? model.suggestion
         : null;
-    const tokens = promptTokens(model.draft, catalogProvider?.skills ?? []);
     // A capture's own tile already shows its upload.
     const uploadingCount =
       model.uploading -
@@ -3395,36 +3318,50 @@ export const ComposerNoDeps = ComposerDef.make({
                             ),
                           ),
                     ),
-                CitationChips(h, m, model.draft, model.citationComment)?.key("citations"),
                 h.div.class("relative grid text-sm leading-relaxed").children(
-                  tokens.length > 0 && PromptOverlay(h, model.draft, tokens).key("overlay"),
-                  h.textarea
-                    .key("prompt")
+                  h.div
+                    .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
                     .ref(PromptRef)
-                    .attr("rows", "2")
-                    .attr(
-                      "placeholder",
-                      suggestion !== null
-                        ? m(msg("{suggestion}  (Tab)", { suggestion }))
-                        : m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER),
-                    )
+                    // The editor takes these over once it loads; until then the host is the prompt.
+                    .attr("role", "textbox")
+                    .attr("aria-multiline", "true")
                     .attr("aria-label", m(PROMPT_LABEL))
                     .attr("data-composer-key", composerFocusKey(props))
-                    .attr("aria-expanded", menuOpen ? "true" : "false")
-                    .attr("aria-autocomplete", "list")
                     .class(
-                      "relative -m-1 block max-h-52 min-h-[calc(2lh+--spacing(2))] w-[calc(100%+--spacing(2))] resize-none overflow-y-auto bg-transparent p-1 text-sm leading-relaxed text-foreground outline-none [field-sizing:content] placeholder:text-placeholder",
+                      "peer col-start-1 row-start-1 min-h-[calc(2lh+--spacing(2))] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-m-1 [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:p-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
                     )
                     .onMount(
-                      TrackPrompt({
-                        autoFocus: props.autoFocus === true,
-                        draftKey: storageKeyOf(props),
-                      }),
+                      MountPromptEditor(
+                        promptEditorArgs(model, props, catalogProvider, h.reads.i18n?.locale, {
+                          "aria-label": m(PROMPT_LABEL),
+                          "data-composer-key": composerFocusKey(props),
+                          "aria-expanded": menuOpen ? "true" : "false",
+                          "aria-autocomplete": "list",
+                        }),
+                      ),
                     )
-                    .value(model.draft)
-                    .on("input", ({ value }) => ComposerMessage.UpdatedDraft({ value }))
                     .on("keydown", keydown, { preventDefault: true }),
+                  model.draft.length === 0 &&
+                    h.div
+                      .key("placeholder")
+                      .attr("aria-hidden", "true")
+                      .class(
+                        "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                      )
+                      .children(
+                        suggestion !== null
+                          ? m(msg("{suggestion}  (Tab)", { suggestion }))
+                          : m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER),
+                      ),
                 ),
+                model.citationComment !== null &&
+                  model.citationAnchor === model.citationComment.start &&
+                  h.span
+                    .key("citation-comment")
+                    .class("contents")
+                    .children(
+                      CitationCommentPopover(h, m, model.citationComment, storageKeyOf(props)),
+                    ),
               ),
               model.voicePreview !== null &&
                 (model.voice === "recording" || model.voice === "transcribing") &&

@@ -12,6 +12,7 @@ import { Locator, TestHost } from "@effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -21,7 +22,9 @@ import * as Environments from "./services/Environments.ts";
 import * as Layers from "./services/layers.ts";
 
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { Composer, ComposerProps } from "./components/Composer.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { Composer, ComposerMessage, ComposerProps } from "./components/Composer.ts";
+import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
 import { TrackHighlightedDescription } from "./components/composer/ComposerControls.ts";
 import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
 import { terminalContextRecord } from "./components/terminal/terminalContext.ts";
@@ -64,6 +67,28 @@ const HostedComposer = Html.component({
   update: ($) => $.model,
   view: (h) => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
 });
+
+// TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
+const edited = (value: string) =>
+  ComposerMessage.EditedPrompt({ value, cursor: value.length, textChanged: true });
+
+/** The draft the composer saved for thread-1, as the prompt editor shows it, once it settles. */
+const expectDraft = <E>(
+  play: {
+    readonly expect: (locator: Locator.Locator) => {
+      readonly toExist: () => Effect.Effect<void, E>;
+    };
+  },
+  text: string,
+) =>
+  Effect.gen(function* () {
+    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    const api = yield* ComposerApi.ComposerApi;
+    const draft = yield* api.loadDraft(
+      threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") }),
+    );
+    assert.strictEqual(Option.match(draft, { onNone: () => "", onSome: (d) => d.text }), text);
+  });
 
 const HostedNewThreadView = Html.component({
   name: "HostedNewThreadView",
@@ -113,33 +138,33 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
     });
     const prompt = HtmlLocator.label("Prompt");
 
-    yield* play.type(prompt, "Look at @Thread");
+    yield* play.mounted(MountPromptEditor, edited("Look at @Thread"));
     yield* play.expect(Locator.text("ThreadView.ts")).toExist();
     yield* play.keydown(prompt, "Enter");
-    yield* play
-      .expect(prompt)
-      .toHaveValue("Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) ");
+    yield* expectDraft(
+      play,
+      "Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) ",
+    );
 
-    yield* play.type(
-      prompt,
-      "Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) #14",
+    yield* play.mounted(
+      MountPromptEditor,
+      edited("Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) #14"),
     );
     // The `#` list waits out apps/web's 180 ms debounce before it reads the host.
     yield* TestClock.adjust("200 millis");
     yield* play.expect(Locator.text("#142")).toExist();
     yield* play.keydown(prompt, "Enter");
-    yield* play
-      .expect(prompt)
-      .toHaveValue(
-        "Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) [#142 feat(web-effect): port T3 Code web app to @effect/ui](https://github.com/pingdotgg/t3code/pull/142) ",
-      );
+    yield* expectDraft(
+      play,
+      "Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) [#142 feat(web-effect): port T3 Code web app to @effect/ui](https://github.com/pingdotgg/t3code/pull/142) ",
+    );
 
     yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
     yield* play.click(Locator.text("High"));
     yield* play.expect(HtmlLocator.role("button", { name: /^GPT-5/ })).toHaveText(/High/);
 
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    yield* play.expect(prompt).toHaveValue("");
+    yield* expectDraft(play, "");
     assert.strictEqual(sent.length, 1);
     assert.deepStrictEqual(
       sent[0]?.modelOptions.map(({ id, value }) => ({ id, value })),
@@ -196,8 +221,7 @@ it.effect("terminal Add to chat cites the selection at the caret and sends it as
   const sent: Array<SendPromptInput> = [];
   return Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    const prompt = HtmlLocator.label("Prompt");
-    yield* play.type(prompt, "Why did this fail?");
+    yield* play.mounted(MountPromptEditor, edited("Why did this fail?"));
     const record = terminalContextRecord({
       id: "selection-1",
       terminalId: "default",
@@ -208,12 +232,10 @@ it.effect("terminal Add to chat cites the selection at the caret and sends it as
     });
     const inbox = yield* PreviewComposerInbox;
     assert.isTrue(yield* inbox.deliverTerminal(ThreadId.make("thread-1"), record));
-    yield* play
-      .expect(prompt)
-      .toHaveValue(`Why did this fail? ${formatComposerContextReference(record)} `);
+    yield* expectDraft(play, `Why did this fail? ${formatComposerContextReference(record)} `);
 
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    yield* play.expect(prompt).toHaveValue("");
+    yield* expectDraft(play, "");
     assert.deepStrictEqual(sent[0]?.annotations, [record]);
     assert.strictEqual(record.label, "Terminal 1 lines 3-4");
     assert.strictEqual(record.text, "npm ERR! missing script: lint");
@@ -231,7 +253,7 @@ it.effect("dictation shows the live transcript, and Skip inserts it without clea
     yield* play.click(HtmlLocator.role("button", { name: "Finish voice input" }));
     yield* play.expect(Locator.text("Cleaning up…")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Skip" }));
-    yield* play.expect(HtmlLocator.label("Prompt")).toHaveValue("hello world");
+    yield* expectDraft(play, "hello world");
     yield* play.expect(HtmlLocator.label("Live transcription")).toBeAbsent();
   }).pipe(
     Effect.provide(
@@ -324,7 +346,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
     yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
     yield* play.click(HtmlLocator.role("menuitemradio", { name: "Supervised" }));
-    yield* play.type(HtmlLocator.label("Prompt"), "Ship the composer");
+    yield* play.mounted(MountPromptEditor, edited("Ship the composer"));
     yield* play.keydown(HtmlLocator.label("Prompt"), "Enter");
 
     assert.deepStrictEqual(
@@ -462,7 +484,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       const tooltip = Locator.attr("data-slot", "tooltip-popup");
-      yield* play.type(HtmlLocator.label("Prompt"), "/mo");
+      yield* play.mounted(MountPromptEditor, edited("/mo"));
       yield* play.expect(HtmlLocator.role("option", { name: /\/model/ })).toExist();
       yield* play.expect(tooltip).toBeAbsent();
 
@@ -482,13 +504,12 @@ it.effect(
 it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (#46623)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    const prompt = HtmlLocator.label("Prompt");
-    yield* play.type(prompt, "Draft in composer");
+    yield* play.mounted(MountPromptEditor, edited("Draft in composer"));
 
     yield* play.keydown("document", "s", { meta: true, modal: true });
-    yield* play.expect(prompt).toHaveValue("Draft in composer");
+    yield* expectDraft(play, "Draft in composer");
 
     yield* play.keydown("document", "s", { meta: true });
-    yield* play.expect(prompt).toHaveValue("");
+    yield* expectDraft(play, "");
   }).pipe(Effect.provide(composerLayers({}))),
 );
