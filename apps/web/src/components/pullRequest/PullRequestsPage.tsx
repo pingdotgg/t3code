@@ -100,6 +100,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
@@ -1584,6 +1585,7 @@ export function PullRequestsPage() {
       const command = resolveShortcutCommand(event, keybindings, {
         context: getShortcutContext(),
       });
+      if (isRightPanelShortcutBlockedByContextMenu(command)) return;
       const isCloseOrToggle = command === "rightPanel.close" || command === "rightPanel.toggle";
       if (isCloseOrToggle && document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return;
