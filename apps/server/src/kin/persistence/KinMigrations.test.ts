@@ -584,6 +584,8 @@ describe("Kin migrations", () => {
       yield* sql`ALTER TABLE kin_handoffs DROP COLUMN asked_message_id`;
       yield* sql`ALTER TABLE kin_handoffs DROP COLUMN route_widget_id`;
       yield* sql`ALTER TABLE kin_handoffs DROP COLUMN route_state`;
+      // K252 adds it again on the rerun, after the columns below.
+      yield* sql`ALTER TABLE kin_messages DROP COLUMN file_refs_json`;
       yield* undoLapsedTextQuestions;
       yield* sql`ALTER TABLE kin_messages DROP COLUMN withdrawn_json`;
       yield* sql`ALTER TABLE kin_messages DROP COLUMN origin_json`;
@@ -3081,7 +3083,7 @@ describe("Kin migrations", () => {
         { org: "archived", id: "old_ledger" },
         { org: "canonical", id: "bank_transactions" },
       ];
-      assert.deepStrictEqual(yield* runKinMigrations(), [[251, "BankRegister"]]);
+      assert.deepStrictEqual(yield* runKinMigrations(), kinMigrationsFrom(251));
       assert.deepStrictEqual(yield* marks, expected);
       // One marked list a company: a second is refused.
       const second = yield* Effect.exit(sql`UPDATE kin_registers SET bank_register = 1
@@ -3089,7 +3091,7 @@ describe("Kin migrations", () => {
       assert.isTrue(Exit.isFailure(second));
       // Run again, it marks nothing more.
       yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 251`;
-      assert.deepStrictEqual(yield* runKinMigrations(), [[251, "BankRegister"]]);
+      assert.deepStrictEqual(yield* runKinMigrations(), kinMigrationsFrom(251));
       assert.deepStrictEqual(yield* marks, expected);
     }).pipe(Effect.provide(layer)),
   );
@@ -3144,7 +3146,7 @@ describe("Kin migrations", () => {
           owner_id, created_by_kind, created_by_id, origin_key, created_at, updated_at)
           VALUES (${org}, ${`R${index}`}, ${id}, ${`R-${index}`}, 'Invented row', 'person',
             'fixture-owner', 'person', 'fixture-owner', ${origin}, ${at}, ${at})`;
-        assert.deepStrictEqual(yield* runKinMigrations(), [[251, "BankRegister"]]);
+        assert.deepStrictEqual(yield* runKinMigrations(), kinMigrationsFrom(251));
         assert.deepStrictEqual(
           yield* sql`SELECT org_id AS org, register_id AS id FROM kin_registers
           WHERE bank_register = 1 ORDER BY org_id`,
@@ -3226,10 +3228,7 @@ describe("Kin migrations", () => {
           'File it', 1, 1, 2, 2, 'open')`;
       const legacy = sql`SELECT * FROM kin_questions`;
       const before = yield* legacy;
-      assert.deepStrictEqual(yield* runKinMigrations(), [
-        [250, "Asks"],
-        [251, "BankRegister"],
-      ]);
+      assert.deepStrictEqual(yield* runKinMigrations(), kinMigrationsFrom(250));
       assert.deepStrictEqual(yield* legacy, before);
       assert.isEmpty(yield* sql`SELECT 1 FROM kin_asks`);
       assert.lengthOf(
@@ -3237,12 +3236,63 @@ describe("Kin migrations", () => {
         1,
       );
       yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 250`;
-      assert.deepStrictEqual(yield* runKinMigrations(), [
-        [250, "Asks"],
-        [251, "BankRegister"],
-      ]);
+      assert.deepStrictEqual(yield* runKinMigrations(), kinMigrationsFrom(250));
       assert.deepStrictEqual(yield* legacy, before);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "K252 adds Files' index beside a K251 database, and dropping it puts back exactly what was",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const dropFiles = Effect.gen(function* () {
+          for (const table of [
+            "kin_files",
+            "kin_file_changes",
+            "kin_file_copies",
+            "kin_file_plans",
+          ])
+            yield* sql`DROP TABLE ${sql(table)}`;
+          yield* sql`ALTER TABLE kin_messages DROP COLUMN file_refs_json`;
+          yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 252`;
+        });
+        yield* dropFiles;
+        yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES ('tidewater', 'Tidewater Freight', 1)`;
+        yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
+        VALUES ('tidewater', 'docs', 'Docs', 'D', 1)`;
+        yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title,
+          owner_kind, owner_id, created_by_kind, origin_key, created_at, updated_at)
+        VALUES ('tidewater', 'doc-1', 'docs', 'D-1', 'Launch plan', 'person', 'rhea', 'person',
+          'seed:doc-1', 1, 1)`;
+        yield* sql`INSERT INTO kin_doc_versions (org_id, record_id, version, body_kind, body, title,
+          kind, summary, operations_json, actor_kind, actor_id, via, origin_key, created_at)
+        VALUES ('tidewater', 'doc-1', 1, 'markdown', '# Launch', 'Launch plan', 'created', 'New',
+          '[]', 'person', 'rhea', 'owner', 'seed:doc-1', 1)`;
+        const schema = yield* kinSchema;
+        const columns = yield* kinColumns;
+        const docs = sql`SELECT * FROM kin_doc_versions ORDER BY version`;
+        const before = yield* docs;
+        assert.deepStrictEqual(yield* runKinMigrations(), [[252, "Files"]]);
+        // Add-only: every table that was there reads as it did, and the new ones start empty.
+        const after = yield* kinColumns;
+        for (const [table, held] of Object.entries(columns))
+          if (table !== "kin_messages") assert.deepStrictEqual(after[table], held, table);
+        assert.deepStrictEqual(
+          after["kin_messages"]!.slice(0, columns["kin_messages"]!.length),
+          columns["kin_messages"],
+        );
+        assert.deepStrictEqual(yield* docs, before);
+        for (const table of ["kin_files", "kin_file_changes", "kin_file_copies", "kin_file_plans"])
+          assert.isEmpty(yield* sql`SELECT 1 FROM ${sql(table)}`, table);
+        // Run twice, it changes nothing more.
+        yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 252`;
+        assert.deepStrictEqual(yield* runKinMigrations(), [[252, "Files"]]);
+        // Reversed by dropping what it added: the schema is the K251 one again, docs untouched.
+        yield* dropFiles;
+        assert.deepStrictEqual(yield* kinSchema, schema);
+        assert.deepStrictEqual(yield* docs, before);
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect(

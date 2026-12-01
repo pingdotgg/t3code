@@ -542,6 +542,14 @@ const samples = {
     { _tag: "record", key: "INV-1", kind: "entry" },
     { _tag: "settings" },
   ],
+  KinFileId: ["F-1", "F-1204"],
+  KinMessageFileRef: [{ id: "F-12" }],
+  KinMessageFileChip: [
+    { _tag: "open", id: "F-12", name: "Brief.md", path: "Clients › Harbourline", kind: "file" },
+    { _tag: "trashed", id: "F-12", name: "Brief.md", daysLeft: 29, restorable: true },
+    { _tag: "gone", id: "F-12" },
+    { _tag: "locked", id: "F-12" },
+  ],
   KinMessageLink: [
     { text: "W-1", to: { _tag: "record", key: "W-1", kind: "task" }, note: "Logo files · Open" },
     { text: "Finance", to: { _tag: "chat", chatId: "chat-finance" }, note: null },

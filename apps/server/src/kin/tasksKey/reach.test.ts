@@ -665,6 +665,36 @@ const reach: Readonly<Record<string, ReadonlyArray<string> | string>> = {
   "kin.docs.sendUp":
     "not reached yet: sending a draft doc up to an agent; ask_agent is the nearest",
   "kin.docs.delete": "stays in the app: 6 (deleting or archiving)",
+  "kin.files.list":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.get": "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.search":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.makeFolder":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.upload":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.move":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.copy":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.rename":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.trash":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.restore":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.undo":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.activity":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.subscribe": "not a person action (screens only: live Files stream)",
+  "kin.files.chips": "not a person action (screens only: drawing a mentioned file for its reader)",
+  "kin.files.reach": "not a person action (screens only: who can't open a file before sending it)",
+  "kin.files.emptyTrash": "stays in the app: 6 (deleting or archiving)",
+  "kin.files.setAudience": "stays in the app: 3 (access to documents)",
+  "kin.files.label": "stays in the app: 3 (access to documents)",
+  "kin.files.check": "stays in the app: 5 (host, company sections and settings)",
   "kin.work.lists": ["list_lists"],
   "kin.work.updateList":
     "stays in the app: 5 (host, company sections and settings) (a list's definition)",

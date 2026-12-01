@@ -172,6 +172,7 @@ import ReferenceRates from "./migrations/K248_ReferenceRates.ts";
 import ClientBuildLevel from "./migrations/K249_ClientBuildLevel.ts";
 import Asks from "./migrations/K250_Asks.ts";
 import BankRegister from "./migrations/K251_BankRegister.ts";
+import Files from "./migrations/K252_Files.ts";
 
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
@@ -425,6 +426,7 @@ const migrations = {
   "249_ClientBuildLevel": ClientBuildLevel,
   "250_Asks": Asks,
   "251_BankRegister": BankRegister,
+  "252_Files": Files,
 };
 const loader = Migrator.fromRecord(migrations);
 

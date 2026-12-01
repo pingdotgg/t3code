@@ -6,6 +6,8 @@ const withdrawnLine = (message: KinMessage): KinMessage => {
   const {
     attachments: _attachments,
     refs: _refs,
+    fileRefs: _fileRefs,
+    files: _files,
     links: _links,
     embeds: _embeds,
     turnChanges: _turnChanges,

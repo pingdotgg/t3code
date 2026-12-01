@@ -82,3 +82,16 @@ it.each(["kin.memory.readRules", "kin.memory.saveRules"])(
     ).toBe(false);
   },
 );
+
+it.each(["kin.files.emptyTrash", "kin.files.setAudience", "kin.files.label", "kin.files.check"])(
+  "requires the chat scope and the owner level for %s, never a tasks key",
+  (tag) => {
+    expect(clientRpcRequiredScopes(tag, {})).toEqual([AuthKinChatScope]);
+    const access = kinRpcAccess(tag);
+    expect(access).toBe("owner_level");
+    if (access === undefined) throw new Error("Missing Files access entry");
+    expect(kinAccessAllows("member", access)).toBe(false);
+    expect(kinAccessAllows(null, access)).toBe(false);
+    expect(KIN_RPC_AGGREGATES[tag as keyof typeof KIN_RPC_AGGREGATES]).toBe("kin-files");
+  },
+);

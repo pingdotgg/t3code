@@ -29,6 +29,7 @@ import {
   KinChatId,
   KinMessageId,
   KinChatAndBudgetRpcs,
+  KinFilesRpcs,
   KinOrgId,
   ProviderInstanceId,
   ThreadId,
@@ -50,6 +51,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcServer from "effect/rpc/RpcServer";
@@ -65,7 +67,7 @@ import { KinIdentity } from "./KinIdentity.ts";
 import { KinChatService } from "./KinChatService.ts";
 import * as Repository from "./KinChatRepository.ts";
 import * as Presence from "../reply/KinPresence.ts";
-import { decodeKinAfterAccess, makeKinHandlers } from "../rpcHandlers.ts";
+import { decodeKinAfterAccess, makeKinHandlers, servedGroup } from "../rpcHandlers.ts";
 
 const decodeTaskState = Schema.decodeEffect(KinTaskCardState);
 
@@ -151,6 +153,160 @@ const serveRaw = (
     );
     return yield* RpcClient.make(rawGroup).pipe(Effect.provide(transport));
   });
+
+// Files lands dark: off, its methods are not in the socket's group, so each answers as a method
+// no host has, with or without the chat grant, and whatever its payload.
+const nowhere = Rpc.make("kin.nowhere.here", { payload: Schema.Unknown });
+const withFiles = RpcGroup.make(
+  ...KinChatAndBudgetRpcs,
+  ...KinFilesRpcs,
+  ...probe.requests.values(),
+).middleware(RpcScopeAuthorization);
+it.effect(
+  "with Files dark, each Files method answers exactly as a method the host doesn't have",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const handlers = yield* makeKinHandlers(session);
+      const wire = servedGroup(decodeKinAfterAccess(withFiles), false);
+      const answers: Array<string> = [];
+      for (const scopes of [AuthStandardClientScopes, []]) {
+        const route = Layer.effectDiscard(
+          Effect.gen(function* () {
+            const router = yield* HttpRouter.HttpRouter;
+            yield* router.add("GET", "/ws", yield* RpcServer.toHttpEffectWebsocket(wire));
+          }),
+        ).pipe(
+          Layer.provide(wire.toLayer({ ...handlers, "server.probe": () => Effect.succeed({}) })),
+          Layer.provide(RpcSerialization.layerJson),
+          Layer.provide(RpcAuthorization.layer(scopes)),
+        );
+        const server = yield* Layer.build(
+          HttpRouter.serve(route, { disableListenLog: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const address = Context.get(server, HttpServer.HttpServer).address;
+        if (address._tag === "UnixPathAddress") return assert.fail("Expected an internet socket");
+        const transport = yield* Layer.build(
+          RpcClient.layerProtocolSocket({ retryTransientErrors: false }).pipe(
+            Layer.provide(NodeSocket.layerWebSocket(`ws://127.0.0.1:${address.port}/ws`)),
+            Layer.provide(RpcSerialization.layerJson),
+          ),
+        );
+        const client = yield* RpcClient.make(
+          RpcGroup.make(
+            ...Array.from(withFiles.requests.values(), (rpc) => rpc.setPayload(Schema.Unknown)),
+            nowhere,
+          ),
+        ).pipe(Effect.provide(transport));
+        const said = (tag: string, exit: Exit.Exit<unknown, unknown>) =>
+          Exit.isFailure(exit) && Exit.hasDies(exit)
+            ? String(Cause.squash(exit.cause)).replace(tag, "<tag>")
+            : `answered: ${tag}`;
+        answers.push(
+          said("kin.nowhere.here", yield* Effect.exit(client["kin.nowhere.here"]({}))),
+          said("kin.files.list", yield* Effect.exit(client["kin.files.list"]({ orgId: "org" }))),
+          said("kin.files.undo", yield* Effect.exit(client["kin.files.undo"](42))),
+          said(
+            "kin.files.subscribe",
+            yield* Effect.exit(Stream.runHead(client["kin.files.subscribe"]({ orgId: "org" }))),
+          ),
+        );
+      }
+      assert.deepStrictEqual(answers, Array(8).fill("Unknown request tag: <tag>"));
+    }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
+
+// With Files dark, a send reads exactly as on a host without Files, file mentions included.
+it.effect(
+  "P4-R1a. with Files dark, a send's file mentions are answered as on a host without Files",
+  () =>
+    Effect.gen(function* () {
+      const { direct } = yield* seed;
+      const owner = yield* serveRaw(yield* makeKinHandlers(session));
+      const sent = yield* Effect.exit(
+        owner["kin.messages.send"]({
+          chatId: direct.chatId,
+          clientMessageId: "dark-mention",
+          body: "Hello",
+          fileRefs: [{ id: "not-a-file" }],
+        }),
+      );
+      assert.strictEqual(
+        Exit.isSuccess(sent) ? sent.value.body : Cause.pretty(sent.cause),
+        "Hello",
+      );
+    }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
+it.effect(
+  "P4-R1b. with Files dark, a blank send is refused alike with or without a file mention",
+  () =>
+    Effect.gen(function* () {
+      const { direct } = yield* seed;
+      const owner = yield* serveRaw(yield* makeKinHandlers(session));
+      const refusalOf = (exit: Exit.Exit<unknown, unknown>) =>
+        Exit.isSuccess(exit) ? "sent" : Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+      const blank = refusalOf(
+        yield* Effect.exit(
+          owner["kin.messages.send"]({
+            chatId: direct.chatId,
+            clientMessageId: "dark-a",
+            body: " ",
+          }),
+        ),
+      );
+      const blankWithFile = refusalOf(
+        yield* Effect.exit(
+          owner["kin.messages.send"]({
+            chatId: direct.chatId,
+            clientMessageId: "dark-b",
+            body: " ",
+            fileRefs: [{ id: "F-1234567890" }],
+          }),
+        ),
+      );
+      assert.deepStrictEqual(blankWithFile, blank);
+    }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
+
+// The Mac's narrow check: with Files dark, a mention stored while it was on reads as none.
+it.effect(
+  "A2. dark history leaves out a mention stored while Files was on, and keeps it stored",
+  () =>
+    Effect.gen(function* () {
+      const { direct, person } = yield* seed;
+      const chat = yield* serveRaw(yield* makeKinHandlers(session));
+      const sql = yield* SqlClient.SqlClient;
+      const sent = yield* chat["kin.messages.send"]({
+        chatId: direct.chatId,
+        clientMessageId: "history-fixture",
+        body: "Review",
+      });
+      // Invented row in the form a previously enabled host leaves it.
+      yield* sql`UPDATE kin_messages SET file_refs_json = '[{"id":"F-1"}]'
+      WHERE message_id = ${sent.messageId}`;
+      yield* sql`INSERT INTO kin_files (org_id, file_id, serial, kind, parent_id, name, name_key,
+        disk_name, disk_key, audience, created_at, changed_at, changed_by_kind)
+      VALUES (${person.orgId}, 'F-2', 1, 'folder', NULL, '', '', '', '', 'team', 0, 0, 'system'),
+        (${person.orgId}, 'F-1', 2, 'file', 'F-2', 'Review.txt', 'review.txt', 'Review.txt',
+          'review.txt', NULL, 0, 0, 'system')`;
+      const page = yield* chat["kin.chat.history"]({
+        chatId: direct.chatId,
+        beforeSeq: sent.seq + 1,
+        limit: 10,
+      });
+      const observed = page.messages.find((message) => message.messageId === sent.messageId);
+      assert.isDefined(observed);
+      assert.deepStrictEqual(
+        { fileRefs: observed?.fileRefs, files: observed?.files },
+        { fileRefs: undefined, files: undefined },
+      );
+      const [stored] = yield* sql<{ refs: string | null }>`SELECT file_refs_json AS refs
+      FROM kin_messages WHERE message_id = ${sent.messageId}`;
+      assert.strictEqual(stored?.refs, '[{"id":"F-1"}]');
+    }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
 
 it.effect("refuses bad input plainly over the wire, and only after the access check", () =>
   Effect.gen(function* () {
