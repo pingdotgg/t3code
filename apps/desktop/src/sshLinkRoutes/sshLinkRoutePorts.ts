@@ -1,6 +1,7 @@
 import * as NetService from "@t3tools/shared/Net";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -25,9 +26,9 @@ const DocumentSchema = Schema.Struct({
 });
 type Document = typeof DocumentSchema.Type;
 
-const DocumentJson = fromLenientJson(DocumentSchema);
-const decodeDocument = Schema.decodeEffect(DocumentJson);
-const encodeDocument = Schema.encodeEffect(DocumentJson);
+const decodeJson = Schema.decodeEffect(fromLenientJson(Schema.Unknown));
+const decodeDocument = Schema.decodeUnknownEffect(DocumentSchema);
+const encodeDocument = Schema.encodeEffect(fromLenientJson(DocumentSchema));
 
 const EMPTY_ENABLED: Document = { enabled: true, routes: {} };
 const EMPTY_DISABLED: Document = { enabled: false, routes: {} };
@@ -52,16 +53,23 @@ const appendPrevious = (previous: ReadonlyArray<number>, port: number) =>
 const loadDocument = Effect.fn("SshLinkRoutes.loadPorts")(function* (filePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   // A file that exists but cannot be read or decoded fails closed, so routes stay off.
-  const failClosed = (cause: unknown) =>
-    Effect.logWarning("ssh.linkRoute.store.unreadable", { filePath, cause }).pipe(
+  // The cause stays out of the log: a decode error echoes the file's contents.
+  const failClosed = (reason: "unreadable" | "invalid-json" | "invalid-schema") =>
+    Effect.logWarning("ssh.linkRoute.store.unreadable", { filePath, reason }).pipe(
       Effect.as(EMPTY_DISABLED),
     );
   return yield* fileSystem.readFileString(filePath).pipe(
-    Effect.flatMap(decodeDocument),
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        cause.reason._tag === "NotFound" ? Effect.succeed(EMPTY_ENABLED) : failClosed(cause),
-      SchemaError: failClosed,
+    Effect.matchEffect({
+      onFailure: (cause) =>
+        cause.reason._tag === "NotFound" ? Effect.succeed(EMPTY_ENABLED) : failClosed("unreadable"),
+      onSuccess: (contents) =>
+        decodeJson(contents).pipe(
+          Effect.matchEffect({
+            onFailure: () => failClosed("invalid-json"),
+            onSuccess: (json) =>
+              decodeDocument(json).pipe(Effect.catch(() => failClosed("invalid-schema"))),
+          }),
+        ),
     }),
   );
 });
@@ -123,8 +131,12 @@ export const makeSshLinkRoutePortsStore = Effect.fn("SshLinkRoutes.makePortsStor
       routes: { ...current.routes, [routeKey]: ports },
     });
 
+    const write = (next: Document) =>
+      writeDocument(input.filePath, next).pipe(Effect.provide(context));
+
     // One in-memory copy behind one lock: concurrent moves and toggles never lose each other's write.
-    const update = <A>(
+    // A port that fails to persist is still used; a later write or the next allocation recovers it.
+    const updatePorts = <A>(
       change: (current: Document) => Effect.Effect<readonly [A, Document]>,
     ): Effect.Effect<A> =>
       lock.withPermit(
@@ -132,9 +144,7 @@ export const makeSshLinkRoutePortsStore = Effect.fn("SshLinkRoutes.makePortsStor
           Effect.gen(function* () {
             const [result, next] = yield* change(document);
             if (next !== document) {
-              document = next;
-              yield* writeDocument(input.filePath, next).pipe(
-                Effect.provide(context),
+              yield* write(next).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("ssh.linkRoute.store.writeFailed", {
                     filePath: input.filePath,
@@ -142,6 +152,7 @@ export const makeSshLinkRoutePortsStore = Effect.fn("SshLinkRoutes.makePortsStor
                   }),
                 ),
               );
+              document = next;
             }
             return result;
           }),
@@ -149,7 +160,7 @@ export const makeSshLinkRoutePortsStore = Effect.fn("SshLinkRoutes.makePortsStor
       );
 
     const movePort = (routeKey: string, side: "local" | "remote") =>
-      update((current) =>
+      updatePorts((current) =>
         existingOrAllocate(current, routeKey).pipe(
           Effect.flatMap((ports) =>
             side === "local"
@@ -172,15 +183,21 @@ export const makeSshLinkRoutePortsStore = Effect.fn("SshLinkRoutes.makePortsStor
 
     return {
       enabled: Effect.sync(() => document.enabled),
+      // Disabling fails closed: routes stop even when the flag cannot be saved.
       setEnabled: (enabled: boolean) =>
-        update((current) =>
-          Effect.succeed([
-            undefined,
-            current.enabled === enabled ? current : { ...current, enabled },
-          ] as const),
+        lock.withPermit(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (document.enabled === enabled) return;
+              const next = { ...document, enabled };
+              const written = yield* Effect.exit(write(next));
+              if (Exit.isSuccess(written) || !enabled) document = next;
+              return yield* written;
+            }),
+          ),
         ),
       ports: (routeKey: string) =>
-        update((current) => {
+        updatePorts((current) => {
           const existing: RoutePorts | undefined = current.routes[routeKey];
           return existing === undefined
             ? allocate(routeKey).pipe(

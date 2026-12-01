@@ -8,6 +8,7 @@ export const SshLinkRouteReason = Schema.Literals([
   "exited",
   "no-local-server",
   "disabled",
+  "exposed",
 ]);
 export type SshLinkRouteReason = typeof SshLinkRouteReason.Type;
 
@@ -47,3 +48,9 @@ export const SshLinkRoutesState = Schema.Struct({
   routes: Schema.Array(SshLinkRoute),
 });
 export type SshLinkRoutesState = typeof SshLinkRoutesState.Type;
+
+export interface SshLinkRoutesBridge {
+  getState: () => Promise<SshLinkRoutesState>;
+  setEnabled: (enabled: boolean) => Promise<SshLinkRoutesState>;
+  onState: (listener: (state: SshLinkRoutesState) => void) => () => void;
+}

@@ -46,6 +46,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (options: {
   const changes = yield* Queue.unbounded<SshLinkRoutesState>();
   const sent: Array<Sent> = [];
   const sends = yield* Queue.unbounded<Sent>();
+  const mainWindowQueries = yield* Queue.unbounded<void>();
   let hasMainWindow = options.hasMainWindow;
   let failNextSend = options.failFirstSend ?? false;
 
@@ -67,7 +68,11 @@ const makeHarness = Effect.fn("makeHarness")(function* (options: {
     changes: Stream.fromQueue(changes),
   });
   const windows = Layer.mock(ElectronWindow.ElectronWindow, {
-    main: Effect.sync(() => (hasMainWindow ? Option.some(mainWindow) : Option.none())),
+    main: Effect.sync(() => {
+      const main = hasMainWindow ? Option.some(mainWindow) : Option.none();
+      Queue.offerUnsafe(mainWindowQueries, undefined);
+      return main;
+    }),
   });
 
   return {
@@ -75,6 +80,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (options: {
     changes,
     sent,
     sends,
+    mainWindowQueries,
     openWindow: () => {
       hasMainWindow = true;
     },
@@ -108,7 +114,7 @@ describe("SshLinkRoutesPublisher", () => {
       yield* Layer.buildWithScope(harness.layer, scope);
 
       yield* Queue.offer(harness.changes, STARTING_STATE);
-      yield* Effect.yieldNow;
+      yield* Queue.take(harness.mainWindowQueries);
       assert.deepStrictEqual(harness.sent, []);
 
       harness.openWindow();

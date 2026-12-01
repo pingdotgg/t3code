@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { connectionRoutes, sshTargetKey } from "@t3tools/client-runtime/connection";
 import type {
-  DesktopBridge,
   EnvironmentId,
   PeerLinkSummary,
+  SshLinkRoute,
+  SshLinkRoutesBridge,
   SshLinkRoutesState,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -30,8 +31,6 @@ import {
 
 type SshLinkPlanInput = Parameters<typeof planSshLinks>[0];
 type SshLinkPlanEnvironment = SshLinkPlanInput["environments"][number];
-
-type SshLinkRoutesBridge = NonNullable<DesktopBridge["sshLinkRoutes"]>;
 
 /**
  * Subscribes before asking, so a push that lands while `getState` is in flight is never
@@ -142,15 +141,15 @@ const routeKeyOfPair = (key: string): string | null => {
  */
 export function pruneSshLinkFailures(
   failures: ReadonlyMap<string, string>,
-  previous: SshLinkPlanInput,
-  next: SshLinkPlanInput,
+  previous: ReadonlyArray<SshLinkRoute>,
+  next: ReadonlyArray<SshLinkRoute>,
 ): ReadonlyMap<string, string> {
   const kept = new Map<string, string>();
   for (const [key, message] of failures) {
     const routeKey = routeKeyOfPair(key);
     if (routeKey === null) continue;
-    const before = previous.routes.find((route) => route.key === routeKey);
-    const after = next.routes.find((route) => route.key === routeKey);
+    const before = previous.find((route) => route.key === routeKey);
+    const after = next.find((route) => route.key === routeKey);
     if (
       before === undefined ||
       after === undefined ||
@@ -174,6 +173,7 @@ const offersListAtom = environmentAtomList("ssh-link-routes:offers-links", (envi
 
 export function useSshLinkPlan(): {
   readonly state: SshLinkRoutesState | null;
+  readonly links: ReadonlyMap<EnvironmentId, ReadonlyArray<PeerLinkSummary> | "loading">;
   readonly actions: ReadonlyArray<SshLinkAction>;
   readonly machines: ReadonlyArray<SshMachineLinkStatus>;
 } {
@@ -230,5 +230,5 @@ export function useSshLinkPlan(): {
     inFlight: coordinator.inFlight,
     failures: coordinator.failures,
   });
-  return { state, ...plan };
+  return { state, links, ...plan };
 }

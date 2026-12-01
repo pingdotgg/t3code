@@ -1,7 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { SshLinkRoute } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { useContext, useEffect, useEffectEvent, useRef } from "react";
 
@@ -19,21 +18,9 @@ import { peerLinkEnvironment } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-type PruneInput = Parameters<typeof pruneSshLinkFailures>[1];
-
-const routesInput = (routes: ReadonlyArray<SshLinkRoute>): PruneInput => ({
-  enabled: true,
-  routes,
-  localEnvironmentId: null,
-  environments: [],
-  links: new Map(),
-  inFlight: new Set(),
-  failures: new Map(),
-});
-
 function SshLinkRouteLinker() {
   const registry = useContext(RegistryContext);
-  const { state, actions } = useSshLinkPlan();
+  const { state, links, actions } = useSshLinkPlan();
   // The failure cause holds the request, and with it the pairing code; keep it out of the console.
   const link = useAtomCommand(peerLinkEnvironment.link, {
     reportFailure: false,
@@ -48,8 +35,13 @@ function SshLinkRouteLinker() {
   const actionsKey = actions.map((action) => `${action._tag}${pairKey(action.pair)}`).join("\n");
 
   const run = async (action: SshLinkAction, ops: SshLinkOps) => {
+    const holderLinks = links.get(action.pair.holder);
+    const holderLinkedBefore =
+      holderLinks === undefined || holderLinks === "loading"
+        ? []
+        : holderLinks.map((holderLink) => holderLink.environmentId);
     const key = pairKey(action.pair);
-    const result = await runSshLinkAction(action, ops);
+    const result = await runSshLinkAction(action, ops, holderLinkedBefore);
     let settled: Parameters<typeof settleSshLinkAction>[2];
     if (result.ok) {
       settled = { ok: true };
@@ -68,8 +60,8 @@ function SshLinkRouteLinker() {
     const current = registry.get(sshLinkCoordinatorAtom);
     const failures = pruneSshLinkFailures(
       current.failures,
-      routesInput(previousRoutes.current ?? []),
-      routesInput(routes ?? []),
+      previousRoutes.current ?? [],
+      routes ?? [],
     );
     previousRoutes.current = routes;
     const { start, next } = scheduleSshLinkActions(actions, { ...current, failures });

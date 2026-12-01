@@ -1,3 +1,5 @@
+import * as NodeNet from "node:net";
+
 import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
@@ -5,13 +7,16 @@ import type {
   SshLinkRouteReason,
   SshLinkRoutesState,
 } from "@t3tools/contracts";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as SshAuth from "@t3tools/ssh/auth";
 import {
   baseSshArgs,
   buildSshHostSpecEffect,
+  parseSshResolveOutput,
   resolveSshCommand,
   targetConnectionKey,
 } from "@t3tools/ssh/command";
+import type { SshInvalidTargetError } from "@t3tools/ssh/errors";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -21,6 +26,7 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -47,6 +53,7 @@ const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_MAX_MS = 60_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 const KILL_GRACE = Duration.seconds(2);
+const HOST_RESOLVE_TIMEOUT = Duration.seconds(10);
 
 const EnvironmentIdentity = Schema.Struct({ environmentId: Schema.String });
 
@@ -59,9 +66,33 @@ export class SshLinkRoutes extends Context.Service<
     readonly stopAll: Effect.Effect<void>;
     readonly state: Effect.Effect<SshLinkRoutesState>;
     readonly changes: Stream.Stream<SshLinkRoutesState>;
-    readonly setEnabled: (enabled: boolean) => Effect.Effect<SshLinkRoutesState>;
+    readonly setEnabled: (
+      enabled: boolean,
+    ) => Effect.Effect<SshLinkRoutesState, PlatformError.PlatformError | Schema.SchemaError>;
   }
 >()("@t3tools/desktop/sshLinkRoutes/SshLinkRoutes") {}
+
+const connectedAddress = (host: string, port: number) =>
+  Effect.callback<string | null>((resume) => {
+    const socket = NodeNet.createConnection({ host, port });
+    socket.unref();
+    socket.once("connect", () => {
+      const address = socket.remoteAddress ?? null;
+      socket.destroy();
+      resume(Effect.succeed(address));
+    });
+    socket.once("error", () => {
+      resume(Effect.succeed(null));
+    });
+    return Effect.sync(() => {
+      socket.destroy();
+    });
+  });
+
+/** Opens a TCP connection and answers the peer address it reached, or null when none answered. */
+export const RemotePortConnect = Context.Reference<
+  (host: string, port: number) => Effect.Effect<string | null>
+>("@t3tools/desktop/sshLinkRoutes/RemotePortConnect", { defaultValue: () => connectedAddress });
 
 interface RoutePorts {
   readonly localPort: number;
@@ -76,7 +107,7 @@ type RouteStatus =
   | { readonly status: "unavailable"; readonly reason: SshLinkRouteReason };
 
 interface AttemptFailure {
-  readonly reason: Extract<SshLinkRouteReason, "auth" | "forward-failed" | "exited">;
+  readonly reason: Extract<SshLinkRouteReason, "auth" | "forward-failed" | "exited" | "exposed">;
   readonly move: "local" | "remote" | null;
   readonly exitCode: number | null;
   readonly line: string | null;
@@ -98,6 +129,11 @@ const stderrLines = (stderr: string) =>
     .filter((line) => line.length > 0);
 
 const loggedLine = (line: string) => line.slice(0, LOGGED_LINE_MAX_CHARS);
+
+const EXPOSED: AttemptFailure = { reason: "exposed", move: null, exitCode: null, line: null };
+
+const sshTargetArgs = (target: DesktopSshEnvironmentTarget) =>
+  baseSshArgs(target, { batchMode: "yes", forwardsPorts: true });
 
 // ExitOnForwardFailure=no keeps ssh up when one of its forwards fails; stderr is the only signal.
 function forwardFailure(stderr: string, ports: RoutePorts): AttemptFailure | null {
@@ -173,6 +209,7 @@ const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
   const serviceScope = yield* Scope.Scope;
+  const toggleLock = yield* Semaphore.make(1);
   const childEnvironmentContext = yield* Effect.context<
     ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
   >();
@@ -268,6 +305,61 @@ const make = Effect.gen(function* () {
     return Option.isSome(main) && main.value === local.value;
   });
 
+  const sshChildEnvironment = SshAuth.buildSshChildEnvironment({ interactiveAuth: false }).pipe(
+    Effect.provide(childEnvironmentContext),
+  );
+
+  const resolvedHostname = Effect.fnUntraced(function* (target: DesktopSshEnvironmentTarget) {
+    const hostSpec = yield* buildSshHostSpecEffect(target);
+    const childEnvironment = yield* sshChildEnvironment;
+    const sshCommand = yield* resolveSshCommand;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(sshCommand, [...sshTargetArgs(target), "-G", "--", hostSpec], {
+        env: childEnvironment,
+        extendEnv: true,
+        stdin: { stream: Stream.empty, endOnDone: true },
+      }),
+    );
+    const [stdout, exitCode] = yield* Effect.all(
+      [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+      { concurrency: "unbounded" },
+    );
+    return Number(exitCode) === 0 ? parseSshResolveOutput(target.alias, stdout).hostname : null;
+  }, Effect.scoped);
+
+  // A remote sshd with GatewayPorts yes binds the -R listener on every interface despite the
+  // 127.0.0.1 bind address, which would expose this Mac's server to the remote host's network.
+  const reverseForwardExposed = Effect.fn("SshLinkRoutes.reverseForwardExposed")(
+    function* (key: string, target: DesktopSshEnvironmentTarget, remotePort: number) {
+      const hostname = yield* resolvedHostname(target).pipe(
+        Effect.timeoutOrElse({
+          duration: HOST_RESOLVE_TIMEOUT,
+          orElse: () => Effect.succeed(null),
+        }),
+      );
+      if (hostname === null || isLocalLoopbackHost(hostname)) return false;
+      const connect = yield* RemotePortConnect;
+      const address = yield* connect(hostname, remotePort).pipe(
+        Effect.timeoutOrElse({ duration: PROBE_TIMEOUT, orElse: () => Effect.succeed(null) }),
+      );
+      if (address === null || isLocalLoopbackHost(address)) return false;
+      yield* Effect.logWarning("ssh.linkRoute.exposed", { routeKey: key, remotePort });
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  const logSetupFailure =
+    (key: string, category: "resolve-command" | "environment" | "spawn") =>
+    (error: SshInvalidTargetError | PlatformError.PlatformError) =>
+      Effect.logWarning("ssh.linkRoute.setupFailed", {
+        routeKey: key,
+        category,
+        error: error._tag,
+        code: error._tag === "PlatformError" ? error.reason._tag : null,
+        message: loggedLine(error.message),
+      });
+
   const runAttempt = Effect.fn("SshLinkRoutes.attempt")(
     function* (input: {
       readonly key: string;
@@ -279,13 +371,15 @@ const make = Effect.gen(function* () {
       readonly onHealthy: Effect.Effect<void>;
     }) {
       const { ports } = input;
-      const hostSpec = yield* buildSshHostSpecEffect(input.target);
-      const childEnvironment = yield* SshAuth.buildSshChildEnvironment({
-        interactiveAuth: false,
-      }).pipe(Effect.provide(childEnvironmentContext));
+      const hostSpec = yield* buildSshHostSpecEffect(input.target).pipe(
+        Effect.tapError(logSetupFailure(input.key, "resolve-command")),
+      );
+      const childEnvironment = yield* sshChildEnvironment.pipe(
+        Effect.tapError(logSetupFailure(input.key, "environment")),
+      );
       const sshCommand = yield* resolveSshCommand;
       const args = [
-        ...baseSshArgs(input.target, { batchMode: "yes", forwardsPorts: true }),
+        ...sshTargetArgs(input.target),
         "-o",
         "ControlMaster=no",
         "-o",
@@ -306,13 +400,15 @@ const make = Effect.gen(function* () {
         hostSpec,
       ];
       const child = yield* Effect.acquireRelease(
-        spawner.spawn(
-          ChildProcess.make(sshCommand, args, {
-            env: childEnvironment,
-            extendEnv: true,
-            stdin: { stream: Stream.empty, endOnDone: true },
-          }),
-        ),
+        spawner
+          .spawn(
+            ChildProcess.make(sshCommand, args, {
+              env: childEnvironment,
+              extendEnv: true,
+              stdin: { stream: Stream.empty, endOnDone: true },
+            }),
+          )
+          .pipe(Effect.tapError(logSetupFailure(input.key, "spawn"))),
         (handle) =>
           handle.kill({ killSignal: "SIGTERM", forceKillAfter: KILL_GRACE }).pipe(Effect.ignore),
       );
@@ -371,7 +467,11 @@ const make = Effect.gen(function* () {
         const failure = yield* verified;
         if (failure !== null) return failure;
         yield* Effect.sleep(SETTLE_WINDOW);
-        return forwardFailure(stderrTail, ports);
+        const settleFailure = forwardFailure(stderrTail, ports);
+        if (settleFailure !== null) return settleFailure;
+        return (yield* reverseForwardExposed(input.key, input.target, ports.remotePort))
+          ? EXPOSED
+          : null;
       });
       const startupFailure = yield* Effect.raceFirst(settled, Fiber.join(exited));
       if (startupFailure !== null) return startupFailure;
@@ -431,7 +531,11 @@ const make = Effect.gen(function* () {
           reason: failure.reason,
           line: failure.line,
         };
-        if (failure.reason === "auth" || failures >= MAX_CONSECUTIVE_FAILURES) {
+        if (
+          failure.reason === "auth" ||
+          failure.reason === "exposed" ||
+          failures >= MAX_CONSECUTIVE_FAILURES
+        ) {
           yield* Effect.logWarning("ssh.linkRoute.gaveUp", { ...logFields, nextDelayMs: null });
           yield* publish(nextPorts, { status: "unavailable", reason: failure.reason });
           return;
@@ -519,6 +623,25 @@ const make = Effect.gen(function* () {
       discard: true,
     });
 
+  const stopExposed = Effect.fn("SshLinkRoutes.stopExposed")(function* (
+    key: string,
+    generation: number,
+  ) {
+    const runtime = runtimeFor(key);
+    yield* runtime.lock.withPermit(
+      Effect.gen(function* () {
+        const bootstrap = wanted.get(key);
+        if (runtime.generation !== generation || bootstrap === undefined) return;
+        yield* halt(runtime);
+        const ports = yield* store.ports(key);
+        yield* publishRoute(
+          key,
+          routeView(key, bootstrap.target, ports, { status: "unavailable", reason: "exposed" }),
+        );
+      }),
+    );
+  });
+
   const revalidateRoute = Effect.fn("SshLinkRoutes.revalidateRoute")(function* (key: string) {
     const runtime = runtimeFor(key);
     const generation = runtime.generation;
@@ -531,6 +654,13 @@ const make = Effect.gen(function* () {
       (route?.status !== "ready" ||
         (httpBaseUrl !== undefined &&
           (yield* forwardServesEnvironment(route.localPort, httpBaseUrl))));
+    if (
+      healthy &&
+      route?.status === "ready" &&
+      (yield* reverseForwardExposed(key, route.target, route.remotePort))
+    ) {
+      return yield* stopExposed(key, generation);
+    }
     yield* reconcile(
       key,
       healthy ? { restart: false } : { restart: true, ifGeneration: generation },
@@ -572,12 +702,19 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.withSpan("SshLinkRoutes.stopAll")),
     state: SubscriptionRef.get(stateRef),
     changes: SubscriptionRef.changes(stateRef),
-    setEnabled: Effect.fn("SshLinkRoutes.setEnabled")(function* (enabled) {
-      yield* store.setEnabled(enabled);
-      yield* SubscriptionRef.update(stateRef, (state) => ({ ...state, enabled }));
-      yield* reconcileAll([...wanted.keys()], { restart: false });
-      return yield* SubscriptionRef.get(stateRef);
-    }),
+    setEnabled: Effect.fn("SshLinkRoutes.setEnabled")(
+      function* (enabled) {
+        if ((yield* store.enabled) === enabled) return yield* SubscriptionRef.get(stateRef);
+        const persisted = yield* Effect.exit(store.setEnabled(enabled));
+        if ((yield* store.enabled) === enabled) {
+          yield* SubscriptionRef.update(stateRef, (state) => ({ ...state, enabled }));
+          yield* reconcileAll([...wanted.keys()], { restart: false });
+        }
+        yield* persisted;
+        return yield* SubscriptionRef.get(stateRef);
+      },
+      (effect) => toggleLock.withPermit(effect),
+    ),
   });
 });
 

@@ -1,4 +1,3 @@
-import { sshTargetKey } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type SshLinkRoute, type SshLinkRoutesState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -9,16 +8,7 @@ import {
   settleSshLinkAction,
   type SshLinkCoordinatorState,
 } from "./sshLinkRoutesState";
-import {
-  pairKey,
-  type planSshLinks,
-  type SshLinkAction,
-  type SshLinkPair,
-} from "./sshLinkRoutes.logic";
-
-type SshLinkPlanInput = Parameters<typeof planSshLinks>[0];
-type LinkList = SshLinkPlanInput["links"] extends ReadonlyMap<EnvironmentId, infer V> ? V : never;
-type SshLinkPlanLink = Exclude<LinkList, "loading">[number];
+import { pairKey, type SshLinkAction, type SshLinkPair } from "./sshLinkRoutes.logic";
 
 const LOCAL = EnvironmentId.make("environment-local");
 const REMOTE = EnvironmentId.make("environment-remote");
@@ -106,130 +96,27 @@ const route = (overrides: Partial<SshLinkRoute> = {}): SshLinkRoute =>
     ...overrides,
   }) as SshLinkRoute;
 
-const link = (
-  environmentId: EnvironmentId,
-  urls: ReadonlyArray<string>,
-  status: SshLinkPlanLink["status"] = "reachable",
-): SshLinkPlanLink => ({ environmentId, urls, status });
-
-const planInput = (overrides: Partial<SshLinkPlanInput> = {}): SshLinkPlanInput => ({
-  enabled: true,
-  routes: [route()],
-  localEnvironmentId: LOCAL,
-  environments: [
-    {
-      environmentId: LOCAL,
-      label: "This Mac",
-      connected: true,
-      offersLinkedEnvironments: true,
-      sshTargetKey: null,
-      canLink: true,
-    },
-    {
-      environmentId: REMOTE,
-      label: "Box",
-      connected: true,
-      offersLinkedEnvironments: true,
-      sshTargetKey: sshTargetKey(TARGET),
-      canLink: true,
-    },
-  ],
-  links: new Map<EnvironmentId, ReadonlyArray<SshLinkPlanLink> | "loading">([
-    [LOCAL, [link(REMOTE, ["https://a.example"])]],
-    [REMOTE, []],
-  ]),
-  inFlight: new Set(),
-  failures: new Map(),
-  ...overrides,
-});
-
 describe("pruneSshLinkFailures", () => {
   const failures = new Map([[localKey, "refused"]]);
 
-  it("keeps a failure across an unchanged input, even when the link lists are new objects", () => {
-    const next = planInput({
-      links: new Map([
-        [LOCAL, [link(REMOTE, ["https://a.example"])]],
-        [REMOTE, []],
-      ]),
-    });
-    expect(pruneSshLinkFailures(failures, planInput(), next)).toEqual(failures);
+  it("keeps a failure while its route is unchanged", () => {
+    expect(pruneSshLinkFailures(failures, [route()], [route()])).toEqual(failures);
   });
 
   it("drops a failure when its route's status changes", () => {
-    const next = planInput({ routes: [route({ status: "starting" })] });
-    expect(pruneSshLinkFailures(failures, planInput(), next).size).toBe(0);
+    expect(pruneSshLinkFailures(failures, [route()], [route({ status: "starting" })]).size).toBe(0);
   });
 
   it("drops a failure when its route's local port changes", () => {
-    const next = planInput({ routes: [route({ localPort: 20002 })] });
-    expect(pruneSshLinkFailures(failures, planInput(), next).size).toBe(0);
+    expect(pruneSshLinkFailures(failures, [route()], [route({ localPort: 20002 })]).size).toBe(0);
   });
 
   it("drops a failure when its route's remote port changes", () => {
-    const next = planInput({ routes: [route({ remotePort: 30002 })] });
-    expect(pruneSshLinkFailures(failures, planInput(), next).size).toBe(0);
-  });
-
-  it("keeps a failure when its holder's link list changes", () => {
-    const next = planInput({
-      links: new Map([
-        [LOCAL, []],
-        [REMOTE, []],
-      ]),
-    });
-    expect(pruneSshLinkFailures(failures, planInput(), next)).toEqual(failures);
-  });
-
-  it("keeps a failure when its holder's link list starts loading again", () => {
-    const next = planInput({
-      links: new Map<EnvironmentId, ReadonlyArray<SshLinkPlanLink> | "loading">([
-        [LOCAL, "loading"],
-        [REMOTE, []],
-      ]),
-    });
-    expect(pruneSshLinkFailures(failures, planInput(), next)).toEqual(failures);
-  });
-
-  it("keeps a failure when its holder's list comes back from loading", () => {
-    const loading = planInput({
-      links: new Map<EnvironmentId, ReadonlyArray<SshLinkPlanLink> | "loading">([
-        [LOCAL, "loading"],
-        [REMOTE, []],
-      ]),
-    });
-    expect(pruneSshLinkFailures(failures, loading, planInput())).toEqual(failures);
-  });
-
-  it("keeps a failure when the cleanup unlink of a wrong-environment link changes the list", () => {
-    const wrongEnvironment = planInput({
-      links: new Map([
-        [LOCAL, [link(REMOTE, ["http://127.0.0.1:20001"])]],
-        [REMOTE, []],
-      ]),
-    });
-    const afterUnlink = planInput({
-      links: new Map([
-        [LOCAL, []],
-        [REMOTE, []],
-      ]),
-    });
-    expect(pruneSshLinkFailures(failures, wrongEnvironment, afterUnlink)).toEqual(failures);
-  });
-
-  it("keeps a failure when only the other holder's link list changes", () => {
-    const next = planInput({
-      links: new Map([
-        [LOCAL, [link(REMOTE, ["https://a.example"])]],
-        [REMOTE, [link(LOCAL, ["http://127.0.0.1:30001"])]],
-      ]),
-    });
-    expect(pruneSshLinkFailures(failures, planInput(), next)).toEqual(failures);
+    expect(pruneSshLinkFailures(failures, [route()], [route({ remotePort: 30002 })]).size).toBe(0);
   });
 
   it("drops a failure whose route is gone", () => {
-    const next = planInput({ routes: [] });
-    expect(pruneSshLinkFailures(failures, planInput(), next).size).toBe(0);
+    expect(pruneSshLinkFailures(failures, [route()], []).size).toBe(0);
   });
 
   it("drops only the failures whose route changed", () => {
@@ -239,10 +126,8 @@ describe("pruneSshLinkFailures", () => {
       [localKey, "a"],
       [otherKey, "b"],
     ]);
-    const previous = planInput({ routes: [route(), route({ key: "route-other" })] });
-    const next = planInput({
-      routes: [route(), route({ key: "route-other", status: "starting" })],
-    });
+    const previous = [route(), route({ key: "route-other" })];
+    const next = [route(), route({ key: "route-other", status: "starting" })];
     expect([...pruneSshLinkFailures(both, previous, next)]).toEqual([[localKey, "a"]]);
   });
 });

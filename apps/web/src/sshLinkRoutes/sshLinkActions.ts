@@ -13,11 +13,13 @@ export type SshLinkOps = {
 
 /**
  * Loopback links cannot carry `expectedEnvironmentId`, so a link that answers as someone else
- * (a different machine behind the same port) is detected here and removed again.
+ * (a different machine behind the same port) is detected here and removed again. Unlinking is by
+ * environment, so it is skipped when the holder already linked that environment before this action.
  */
 export async function runSshLinkAction(
   action: SshLinkAction,
   ops: SshLinkOps,
+  holderLinkedBefore: ReadonlyArray<EnvironmentId>,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly failure: unknown }> {
   const { pair } = action;
   try {
@@ -29,7 +31,9 @@ export async function runSshLinkAction(
       access: "approval-required",
     });
     if (linked.environmentId !== pair.peer) {
-      await ops.unlink(pair.holder, linked.environmentId);
+      if (!holderLinkedBefore.includes(linked.environmentId)) {
+        await ops.unlink(pair.holder, linked.environmentId);
+      }
       return {
         ok: false,
         failure: new Error(`${pair.url} answered as another environment.`),

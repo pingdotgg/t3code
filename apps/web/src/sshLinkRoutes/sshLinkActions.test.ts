@@ -36,7 +36,7 @@ function fakeOps(overrides: Partial<SshLinkOps> = {}) {
 describe("runSshLinkAction", () => {
   it("mints on the peer, then links on the holder at the planned url with supervised access", async () => {
     const { ops, calls } = fakeOps();
-    expect(await runSshLinkAction({ _tag: "Link", pair }, ops)).toEqual({ ok: true });
+    expect(await runSshLinkAction({ _tag: "Link", pair }, ops, [])).toEqual({ ok: true });
     expect(calls).toEqual([
       ["mint", PEER],
       [
@@ -49,7 +49,7 @@ describe("runSshLinkAction", () => {
 
   it("unlinks the old link before minting and linking on a replace", async () => {
     const { ops, calls } = fakeOps();
-    expect(await runSshLinkAction({ _tag: "Replace", pair }, ops)).toEqual({ ok: true });
+    expect(await runSshLinkAction({ _tag: "Replace", pair }, ops, [])).toEqual({ ok: true });
     expect(calls.map((call) => call[0])).toEqual(["unlink", "mint", "link"]);
     expect(calls[0]).toEqual(["unlink", HOLDER, PEER]);
   });
@@ -61,7 +61,7 @@ describe("runSshLinkAction", () => {
         throw failure;
       },
     });
-    expect(await runSshLinkAction({ _tag: "Link", pair }, ops)).toEqual({ ok: false, failure });
+    expect(await runSshLinkAction({ _tag: "Link", pair }, ops, [])).toEqual({ ok: false, failure });
     expect(calls).toEqual([]);
   });
 
@@ -72,7 +72,10 @@ describe("runSshLinkAction", () => {
         throw failure;
       },
     });
-    expect(await runSshLinkAction({ _tag: "Replace", pair }, ops)).toEqual({ ok: false, failure });
+    expect(await runSshLinkAction({ _tag: "Replace", pair }, ops, [])).toEqual({
+      ok: false,
+      failure,
+    });
     expect(calls).toEqual([]);
   });
 
@@ -83,7 +86,7 @@ describe("runSshLinkAction", () => {
         throw failure;
       },
     });
-    expect(await runSshLinkAction({ _tag: "Link", pair }, ops)).toEqual({ ok: false, failure });
+    expect(await runSshLinkAction({ _tag: "Link", pair }, ops, [])).toEqual({ ok: false, failure });
     expect(calls.map((call) => call[0])).toEqual(["mint"]);
   });
 
@@ -91,7 +94,7 @@ describe("runSshLinkAction", () => {
     const { ops, calls } = fakeOps({
       link: async () => ({ environmentId: OTHER }),
     });
-    const result = await runSshLinkAction({ _tag: "Link", pair }, ops);
+    const result = await runSshLinkAction({ _tag: "Link", pair }, ops, []);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.failure).toBeInstanceOf(Error);
@@ -103,6 +106,18 @@ describe("runSshLinkAction", () => {
     ]);
   });
 
+  it("keeps a link the holder already had to the answering environment and reports a failure", async () => {
+    const { ops, calls } = fakeOps({
+      link: async () => ({ environmentId: OTHER }),
+    });
+    const result = await runSshLinkAction({ _tag: "Link", pair }, ops, [OTHER]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(String((result.failure as Error).message)).toContain("another environment");
+    }
+    expect(calls).toEqual([["mint", PEER]]);
+  });
+
   it("reports a failure when removing the wrong link fails too", async () => {
     const failure = new Error("unlink failed");
     const { ops } = fakeOps({
@@ -111,6 +126,6 @@ describe("runSshLinkAction", () => {
         throw failure;
       },
     });
-    expect(await runSshLinkAction({ _tag: "Link", pair }, ops)).toEqual({ ok: false, failure });
+    expect(await runSshLinkAction({ _tag: "Link", pair }, ops, [])).toEqual({ ok: false, failure });
   });
 });

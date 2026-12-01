@@ -4,6 +4,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
+import * as PlatformError from "effect/PlatformError";
 
 import { candidatePort, makeSshLinkRoutePortsStore } from "./sshLinkRoutePorts.ts";
 
@@ -27,6 +28,33 @@ const openStore = (
     filePath,
     launcherId: Effect.succeed(options.launcherId ?? LAUNCHER_ID),
   }).pipe(Effect.provideService(NetService.NetService, netWith(options.taken)));
+
+const warningsLogger = (warnings: unknown[]) =>
+  Logger.layer(
+    [
+      Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(message);
+      }),
+    ],
+    { mergeWithExisting: false },
+  );
+
+const failing = (method: "writeFileString" | "rename") =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    return FileSystem.FileSystem.of({
+      ...fileSystem,
+      [method]: (path: string) =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method,
+            pathOrDescriptor: path,
+          }),
+        ),
+    });
+  });
 
 const withStateDir = <A, E, R>(use: (stateDir: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -91,25 +119,26 @@ describe("makeSshLinkRoutePortsStore", () => {
   );
 
   it.effect.each([
-    { name: "not JSON", contents: "{not json" },
-    { name: "the wrong shape", contents: '{"enabled":"yes","routes":{}}' },
-  ])("loads disabled and warns when the file is $name", ({ contents }) =>
-    withStateDir((stateDir) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const filePath = `${stateDir}/ssh-link-routes.json`;
-        yield* fileSystem.writeFileString(filePath, contents);
-        const warnings: unknown[] = [];
-        const logger = Logger.make(({ logLevel, message }) => {
-          if (logLevel === "Warn") warnings.push(message);
-        });
-        const store = yield* openStore(filePath).pipe(
-          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
-        );
-        assert.isFalse(yield* store.enabled);
-        assert.equal(warnings.length, 1);
-      }),
-    ),
+    { name: "not JSON", contents: '{"enabled":true,"secret-token-1', reason: "invalid-json" },
+    {
+      name: "the wrong shape",
+      contents: '{"enabled":"secret-token-1","routes":{}}',
+      reason: "invalid-schema",
+    },
+  ])(
+    "loads disabled and warns without the contents when the file is $name",
+    ({ contents, reason }) =>
+      withStateDir((stateDir) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const filePath = `${stateDir}/ssh-link-routes.json`;
+          yield* fileSystem.writeFileString(filePath, contents);
+          const warnings: unknown[] = [];
+          const store = yield* openStore(filePath).pipe(Effect.provide(warningsLogger(warnings)));
+          assert.isFalse(yield* store.enabled);
+          assert.deepEqual(warnings, [["ssh.linkRoute.store.unreadable", { filePath, reason }]]);
+        }),
+      ),
   );
 
   it.effect("keeps a route's ports across reloads instead of recomputing them", () =>
@@ -236,5 +265,62 @@ describe("makeSshLinkRoutePortsStore", () => {
         assert.isFalse(yield* (yield* openStore(filePath)).enabled);
       }),
     ),
+  );
+
+  it.effect.each(["writeFileString", "rename"] as const)(
+    "setEnabled fails when the %s of the flag fails; disabling still applies in memory",
+    (method) =>
+      withStateDir((stateDir) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const filePath = `${stateDir}/ssh-link-routes.json`;
+          const failingFileSystem = yield* failing(method);
+          for (const [enabledBefore, requested] of [
+            [true, false],
+            [false, true],
+          ] as const) {
+            yield* fileSystem.writeFileString(
+              filePath,
+              JSON.stringify({ enabled: enabledBefore, routes: {} }),
+            );
+            const store = yield* openStore(filePath).pipe(
+              Effect.provideService(FileSystem.FileSystem, failingFileSystem),
+            );
+            const error = yield* Effect.flip(store.setEnabled(requested));
+            assert.equal(error._tag, "PlatformError");
+            assert.isFalse(yield* store.enabled);
+            assert.equal(yield* (yield* openStore(filePath)).enabled, enabledBefore);
+          }
+        }),
+      ),
+  );
+
+  it.effect.each(["writeFileString", "rename"] as const)(
+    "a moved port is used and logged when the %s of the move fails",
+    (method) =>
+      withStateDir((stateDir) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const filePath = `${stateDir}/ssh-link-routes.json`;
+          yield* fileSystem.writeFileString(
+            filePath,
+            JSON.stringify({ enabled: true, routes: { devbox: seededRoute(45_001, 46_001) } }),
+          );
+          const warnings: unknown[] = [];
+          const store = yield* openStore(filePath).pipe(
+            Effect.provideService(FileSystem.FileSystem, yield* failing(method)),
+          );
+          const moved = yield* store
+            .moveLocalPort("devbox")
+            .pipe(Effect.provide(warningsLogger(warnings)));
+          assert.equal(moved.localPort, 45_002);
+          assert.equal((yield* store.ports("devbox")).localPort, 45_002);
+          assert.equal(
+            (warnings[0] as ReadonlyArray<unknown> | undefined)?.[0],
+            "ssh.linkRoute.store.writeFailed",
+          );
+          assert.equal((yield* (yield* openStore(filePath)).ports("devbox")).localPort, 45_001);
+        }),
+      ),
   );
 });
