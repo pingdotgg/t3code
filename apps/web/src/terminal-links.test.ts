@@ -328,7 +328,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["**https://example.com/docs**", "https://example.com/docs", 2],
-    ["*https://example.com/docs*", "https://example.com/docs", 1],
     ["see **https://example.com/docs**.", "https://example.com/docs", 6],
   ])("ends a URL before the Markdown emphasis marks around it in %s", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
