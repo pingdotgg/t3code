@@ -6055,6 +6055,7 @@
   "fd93f4720ff70aaf": "Ninguna",
   "b6a29fff7c7c0808": "Nadie",
   "54420465784bb1bd": "Cargar comentarios anteriores",
+  "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "b5ddadeb0810688c": "Estado",
   "93c1fc19d9bf1db0": "Participación",
@@ -6556,7 +6557,6 @@
   "849af2fa824fea55": "No se puede iniciar la grabación",
   "a271b4b0bc0bba8e": "Captura de pantalla guardada",
   "796eb1e3dbd2359e": "No se puede copiar la ruta de la captura de pantalla",
-  "ae32c462968b0f93": "No se puede copiar la captura de pantalla",
   "d96a16d699f1a6df": "No se puede capturar la pantalla",
   "b18dda39d9585f3e": "No se pudo capturar el elemento seleccionado",
   "cd312dae87fc794f": "La anotación se conservó sin la captura de pantalla.",
@@ -12214,7 +12214,6 @@
   "5c3e33c17a1c7cf2": "Reactivar",
   "f8fec76a8dea38d4": "Borrador sin enviar",
   "b0b811c800c8af57": "Desfijar hilo",
-  "461acc49f173eb0b": "Fijar hilo",
   "4fca00950ff1db87": "Regenerando título",
   "6bf3499c98fc67f2": "Reactivado",
   "4851fe12e61ec84b": "Descartar notificación de reactivación",
@@ -12755,6 +12754,7 @@
   "8eeb9cb07d7c59e1": "Tipo de pregunta",
   "e4d1316c85ed7066": "No hay preguntas de este tipo esperándote.",
   "e2131cbec8accfe3": "Todos los tipos",
+  "38705c4188d2be27": "Preguntas por tipo",
   "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo",
   "1c635faa2fb45b8b": "Aún no se ha ejecutado.",
   "156ff7b625287a1e": "Ocultar omitidos",
@@ -13275,5 +13275,8 @@
   "38785e57e9d383b9": "Añadir proyecto y mover",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
+  "0ab16faca23d31b4": "Adjuntar al chat",
+  "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
+  "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt"
 }

@@ -6057,6 +6057,7 @@
   "fd93f4720ff70aaf": "None",
   "b6a29fff7c7c0808": "None",
   "54420465784bb1bd": "Load older comments",
+  "a315f1af55e1949b": "Comments could not be loaded.",
   "9d82ebf35bfb4043": "Nothing has happened here yet.",
   "b5ddadeb0810688c": "State",
   "93c1fc19d9bf1db0": "Involvement",
@@ -6559,7 +6560,6 @@
   "849af2fa824fea55": "Unable to start recording",
   "a271b4b0bc0bba8e": "Screenshot saved",
   "796eb1e3dbd2359e": "Unable to copy screenshot path",
-  "ae32c462968b0f93": "Unable to copy screenshot",
   "d96a16d699f1a6df": "Unable to capture screenshot",
   "b18dda39d9585f3e": "Could not capture the picked element",
   "cd312dae87fc794f": "The annotation was kept without the screenshot.",
@@ -12228,7 +12228,6 @@
   "5c3e33c17a1c7cf2": "Wake",
   "f8fec76a8dea38d4": "Unsent draft",
   "b0b811c800c8af57": "Unpin thread",
-  "461acc49f173eb0b": "Pin thread",
   "4fca00950ff1db87": "Regenerating title",
   "6bf3499c98fc67f2": "Woke",
   "4851fe12e61ec84b": "Dismiss Woke notification",
@@ -12769,6 +12768,7 @@
   "8eeb9cb07d7c59e1": "Kind of question",
   "e4d1316c85ed7066": "No questions of this kind wait on you.",
   "e2131cbec8accfe3": "All kinds",
+  "38705c4188d2be27": "Questions by kind",
   "46d614fa7b4bf1e5": "Workflow runs",
   "1c635faa2fb45b8b": "Has not run yet.",
   "156ff7b625287a1e": "Hide skipped",
@@ -13288,5 +13288,8 @@
   "38785e57e9d383b9": "Add project and move",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
+  "0ab16faca23d31b4": "Attach to chat",
+  "5fa1bf9356566f49": "Open the chat this capture came from and try again.",
+  "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt"
 }

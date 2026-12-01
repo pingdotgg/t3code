@@ -163,6 +163,22 @@ describe("normalizePreviewUrl", () => {
     expect(normalizePreviewUrl(input)).toBe(expected);
   });
 
+  it.each([
+    ["0.0.0.0.:44605/health", "http://0.0.0.0:44605/health"],
+    ["0.0.0.0?debug=1", "http://0.0.0.0/?debug=1"],
+    ["[::]#health", "http://[::]/#health"],
+    ["[::0]:443/health", "http://[::]:443/health"],
+  ])("infers http for wildcard address %s", (input, expected) => {
+    expect(normalizePreviewUrl(input)).toBe(expected);
+  });
+
+  it.each([
+    ["http:/127.0.0.1:44605/health?probe=1", "http://127.0.0.1:44605/health?probe=1"],
+    ["https:/example.com/path", "https://example.com/path"],
+  ])("keeps the host of single-slash %s", (input, expected) => {
+    expect(normalizePreviewUrl(input)).toBe(expected);
+  });
+
   it("tells agents how to open a blank tab and which URLs are accepted", () => {
     expect(() => normalizePreviewUrl("about:blank")).toThrow(
       /preview_open, omit url when creating a new tab[^.]*blank tab/i,
