@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
   EnvironmentId,
+  CheckpointId,
   MessageId,
   NodeId,
   ProjectId,
@@ -57,6 +58,8 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import {
   type AntigravityAdapterV2Options,
   type AntigravityAdapterV2RuntimeInput,
+  antigravitySuggestionPrompt,
+  antigravitySuggestionText,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapterV2,
 } from "./AntigravityAdapterV2.ts";
@@ -85,6 +88,23 @@ function permissionRequest(
 }
 
 describe("AntigravityAdapterV2 flavor", () => {
+  it("builds a bounded isolated Gemini suggestion prompt", () => {
+    const prompt = antigravitySuggestionPrompt({
+      userText: "Explain the retry policy.",
+      assistantText: "Retries use exponential backoff.",
+    });
+    assert.isDefined(prompt);
+    assert.include(prompt, "Explain the retry policy.");
+    assert.include(prompt, "Retries use exponential backoff.");
+    assert.isUndefined(antigravitySuggestionPrompt({ userText: "", assistantText: "ok" }));
+  });
+
+  it("rejects multiline and protocol-noise suggestion output", () => {
+    assert.equal(antigravitySuggestionText("  Show a worked example.  "), "Show a worked example.");
+    assert.isUndefined(antigravitySuggestionText("first line\nsecond line"));
+    assert.isUndefined(antigravitySuggestionText("Delegated task: inspect logs"));
+  });
+
   it("keeps a successful subagent launch running until the parent turn becomes idle", () => {
     const batch = flavor.extractSubagentUpdate?.({
       toolCallId: "trajectory:4",
@@ -1646,6 +1666,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   steering?: { readonly agentVersion: string; readonly holdsFirstPrompt: boolean },
   options?: {
     readonly profileDirectory?: string;
+    readonly samplePromptSuggestion?: AntigravityAdapterV2Options["samplePromptSuggestion"];
+    readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly steerDispatchGate?: {
       readonly reached: Deferred.Deferred<void>;
@@ -1694,6 +1716,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const profileDirectory = options?.profileDirectory ?? detachedChildProfile;
   const adapterOptions: AntigravityAdapterV2Options = {
     instanceId,
+    ...(options?.samplePromptSuggestion && {
+      samplePromptSuggestion: options.samplePromptSuggestion,
+    }),
     selfInvocation,
     continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
     makeRuntime: (input) => {
@@ -1813,6 +1838,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const modelSelection = { instanceId, model: "gemini-test-low" } as const;
   const session = yield* adapter.openSession({
     threadId,
+    ...(options?.promptSuggestions && { promptSuggestions: options.promptSuggestions }),
     providerSessionId: ProviderSessionId.make("provider-session-antigravity-wake"),
     modelSelection,
     runtimePolicy,
@@ -1917,6 +1943,95 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
 });
 
 describe("AntigravityAdapterV2 work after the prompt ends", () => {
+  it.effect("publishes an isolated suggestion after a successful foreground turn", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const harness = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        initialToolCalls: [],
+        promptSuggestions: Effect.succeed(true),
+        samplePromptSuggestion: (input) =>
+          Effect.gen(function* () {
+            assert.equal(input.userText, "chart the throughput");
+            assert.include(input.assistantText, "fetch finishes");
+            assert.equal(input.modelSelection.model, "gemini-test-low");
+            yield* Deferred.await(release);
+            return "Show the chart.";
+          }),
+      });
+      yield* harness.startTurn(1, false);
+      yield* harness.throughTerminal;
+      yield* Deferred.succeed(release, undefined);
+      const event = (yield* harness.until(
+        (event) => event.type === "prompt_suggestion.updated",
+      )).at(-1);
+      assert.equal(event?.type === "prompt_suggestion.updated" && event.text, "Show the chart.");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each(["continuation", "rollback", "runtime termination", "scope close"] as const)(
+    "retires a delayed suggestion on %s",
+    (transition) =>
+      Effect.gen(function* () {
+        const sampling = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const harness = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+              initialToolCalls: [],
+              promptSuggestions: Effect.succeed(true),
+              samplePromptSuggestion: () =>
+                Deferred.succeed(sampling, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+                ),
+            });
+            yield* harness.startTurn(1, false);
+            yield* harness.throughTerminal;
+            yield* Deferred.await(sampling);
+            if (transition === "scope close") return;
+            if (transition === "runtime termination") {
+              yield* harness.runtimeDies;
+              return yield* Deferred.await(interrupted);
+            }
+            if (transition === "rollback") {
+              yield* harness.session.rollbackThread({
+                providerThread: harness.providerThread,
+                providerThreadTurns: [],
+                target: {
+                  type: "thread_start",
+                  checkpointId: CheckpointId.make("ag-suggestion-rollback"),
+                  appRunOrdinal: 0,
+                },
+              });
+              return yield* Deferred.await(interrupted);
+            }
+            yield* harness.startTurn(2, true);
+            yield* Deferred.await(interrupted);
+            yield* harness.releaseSteer;
+            const events = yield* harness.throughTerminal;
+            assert.isFalse(events.some((event) => event.type === "prompt_suggestion.updated"));
+          }),
+        );
+        yield* Deferred.await(interrupted);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("skips sampling while suggestions are disabled", () =>
+    Effect.gen(function* () {
+      const checked = yield* Deferred.make<void>();
+      let calls = 0;
+      const harness = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        initialToolCalls: [],
+        promptSuggestions: Deferred.succeed(checked, undefined).pipe(Effect.as(false)),
+        samplePromptSuggestion: () => Effect.sync(() => String(++calls)),
+      });
+      yield* harness.startTurn(1, false);
+      yield* harness.throughTerminal;
+      yield* Deferred.await(checked);
+      assert.equal(calls, 0);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy sets `IsDaemon` on a command it does not wait for. When it exits, the agent replies
   // with no prompt open.
   it.effect("continues in one run when a finished daemon wakes the agent", () =>

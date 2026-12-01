@@ -293,6 +293,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
     makeRuntime,
+    makeSuggestionRuntime: makeRuntime,
     withProcess,
   });
   const titleInput = { cwd: projectDirectory, message: "Repair Google login", modelSelection };
@@ -327,6 +328,20 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 });
 
 it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
+  it.effect("skips the suggestion prompt when its requested thinking level is rejected", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({ rejectThinkingUpdate: true });
+      const result = yield* Effect.flip(
+        fixture.textGeneration.samplePromptSuggestion(
+          { ...modelSelection, options: [{ id: "thinking_level", value: "low" }] },
+          "Predict the next message.",
+        ),
+      );
+      expect(result.detail).toContain("foreground model and thinking level");
+      expect(fixture.state.prompts).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([false, true])(
     "generates all helper types and cleans up with startupSkills=%s",
     (startupSkills) =>

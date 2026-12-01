@@ -33,6 +33,7 @@ import {
   type RuntimeRequestId,
   type ThreadTokenUsageSnapshot,
   type ThreadId,
+  isDelegatedAppThread,
   isRuntimeModeAbove,
   parseGoalCommand,
   type TurnTokenUsage,
@@ -452,6 +453,17 @@ type AcpPromptOutcomeCheck = (
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
 export interface AcpAdapterV2Flavor {
+  /**
+   * Optional best-effort sampling hook. Implementations must use an isolated provider
+   * invocation with tools disabled and emit no conversation mutations themselves.
+   */
+  readonly samplePromptSuggestion?: (input: {
+    readonly userText: string;
+    readonly assistantText: string;
+    readonly threadId: ThreadId;
+    readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"];
+    readonly modelSelection: ModelSelection;
+  }) => Effect.Effect<string | undefined>;
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -1943,6 +1955,7 @@ interface ActiveAcpTurn {
   appContextSequence: number;
   consumedPromptMessageId?: string;
   readonly user: ActiveTextStream;
+  lastAssistantReply?: string;
   readonly assistant: ActiveTextStream;
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
@@ -2801,6 +2814,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy =
           input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        let pendingSuggestion: Fiber.Fiber<void> | undefined;
+        let latestSuggestionAttempt:
+          | ProviderAdapter.ProviderAdapterV2TurnInput["attemptId"]
+          | undefined;
+        const invalidateSuggestion = Effect.gen(function* () {
+          latestSuggestionAttempt = undefined;
+          const pending = pendingSuggestion;
+          pendingSuggestion = undefined;
+          if (pending) yield* Fiber.interrupt(pending).pipe(Effect.forkIn(sessionScope));
+        });
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
@@ -3503,6 +3526,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Effect.gen(function* () {
               yield* requireRuntimeRestart;
               yield* failReleasedTools();
+              yield* invalidateSuggestion;
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
                 // settled (running tool, pending request, or open reply) has no prompt to fail it.
@@ -4094,6 +4118,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const segment = stream.current;
           if (segment === null) return;
           yield* emitTextSegment(context, kind, true);
+          if (kind === "assistant" && flavor.samplePromptSuggestion && segment.text.trim()) {
+            context.lastAssistantReply = segment.text.slice(-3_000);
+          }
           if (segment.sourceMessageId !== null) {
             stream.closedNamedSegments.set(segment.sourceMessageId, segment);
           }
@@ -9845,6 +9872,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
         });
         const quarantineStoppedRun = Effect.fnUntraced(function* () {
+          yield* invalidateSuggestion;
           yield* continuationPermit.withPermit(
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
@@ -10124,6 +10152,55 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
           }
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
+          const enabled = input.promptSuggestions;
+          const sample = flavor.samplePromptSuggestion;
+          const { threadId, runId, message, appThread } = context.input;
+          const assistantText = context.lastAssistantReply;
+          if (
+            sample &&
+            enabled &&
+            assistantText &&
+            settledStatus === "completed" &&
+            !directStopQuarantine &&
+            !childTurnsContinue &&
+            message.createdBy === "user" &&
+            !context.input.resume &&
+            !isDelegatedAppThread(appThread)
+          ) {
+            const userText = message.text.slice(context.input.inlineContextLength ?? 0).trim();
+            if (!userText) return;
+            pendingSuggestion = yield* Effect.gen(function* () {
+              if (!(yield* enabled) || latestSuggestionAttempt !== context.input.attemptId) return;
+              const config = yield* runtime.getConfigOptions;
+              const model = findModelConfigOption(config);
+              const thinking = config.find((option) => option.category === "thought_level");
+              const selection = context.input.modelSelection;
+              const modelSelection = {
+                instanceId: selection.instanceId,
+                model: model?.type === "select" ? model.currentValue : selection.model,
+                ...(thinking?.type === "select" && {
+                  options: [{ id: thinking.id, value: thinking.currentValue }],
+                }),
+              };
+              if (latestSuggestionAttempt !== context.input.attemptId) return;
+              const text = yield* sample({
+                threadId,
+                runId,
+                modelSelection,
+                userText,
+                assistantText,
+              });
+              if (text && (yield* enabled) && latestSuggestionAttempt === context.input.attemptId) {
+                Queue.offerUnsafe(events, {
+                  type: "prompt_suggestion.updated",
+                  driver,
+                  threadId,
+                  runId,
+                  text,
+                });
+              }
+            }).pipe(Effect.ignoreCause, Effect.forkIn(sessionScope));
+          }
         });
 
         scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
@@ -10825,6 +10902,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 reason: "previous_turn_active",
               });
             }
+            yield* invalidateSuggestion;
+            latestSuggestionAttempt = turnInput.attemptId;
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
@@ -11414,6 +11493,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
+            yield* invalidateSuggestion;
             yield* continuationPermit.withPermit(
               Effect.gen(function* () {
                 yield* Ref.set(continuationClosed, true);
@@ -11562,6 +11642,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         detail:
                           "Cannot replace ACP session while a turn or background work is active",
                       });
+                    yield* invalidateSuggestion;
                     yield* awaitRuntimeTeardown();
                     const previousItemIdentityVersion = itemIdentityVersion;
                     itemIdentityVersion = 2;
@@ -12254,6 +12335,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         detail: "ACP driver does not support session/load snapshots",
                       });
                     }
+                    yield* invalidateSuggestion;
                     yield* Ref.set(snapshot, emptySnapshotState());
                     const mcpContext = yield* readMcpContext(
                       snapshotInput.providerThread.appThreadId,
@@ -12321,6 +12403,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       detail: `Cannot roll back ACP provider thread ${rollbackInput.providerThread.id} while turn ${currentTurn.providerTurnId} is active`,
                     });
                   }
+                  yield* invalidateSuggestion;
                   yield* awaitRuntimeTeardown();
                   itemIdentityVersion = 2;
                   prepareTerminalEnvironment(
@@ -12397,6 +12480,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                   const mcpContext = yield* readMcpContext(forkInput.targetThreadId);
                   prepareTerminalEnvironment(mcpContext);
+                  yield* invalidateSuggestion;
                   const forked = yield* runtime.forkSession(
                     sourceSessionId,
                     acpMcpActivation(mcpContext),

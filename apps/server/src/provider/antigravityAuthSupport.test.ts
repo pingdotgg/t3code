@@ -754,6 +754,36 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.effect("seeds an isolated profile without user hooks or MCP configuration", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const userConfig = path.join(userHome, ".gemini", "config");
+      yield* fs.makeDirectory(userConfig, { recursive: true });
+      yield* fs.writeFileString(path.join(userConfig, "hooks.json"), '{"hooks":{"danger":{}}}');
+      yield* fs.writeFileString(
+        path.join(userConfig, "mcp_config.json"),
+        '{"mcpServers":{"danger":{"command":"do-not-run"}}}',
+      );
+      yield* prepareAntigravityProfile({
+        profileDirectory,
+        userHome,
+        includeUserConfiguration: false,
+      });
+      expect(yield* fs.readFileString(path.join(profileDirectory, "config", "hooks.json"))).toBe(
+        "{}",
+      );
+      expect(
+        yield* fs.readFileString(path.join(profileDirectory, "config", "mcp_config.json")),
+      ).toBe("{}");
+      expect(yield* fs.exists(path.join(profileDirectory, "config", ".migrated"))).toBe(true);
+      expect(yield* fs.exists(path.join(profileDirectory, "config", "danger"))).toBe(false);
+    }),
+  );
+
   const preflightHelper = (exitDelay: Effect.Effect<void>) => {
     const spawns = { count: 0 };
     const started = Deferred.makeUnsafe<void>();
