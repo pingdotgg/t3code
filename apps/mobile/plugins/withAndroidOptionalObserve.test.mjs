@@ -1,18 +1,17 @@
-import * as NodeAssert from "node:assert/strict";
-import * as NodeTest from "node:test";
+import { expect, it } from "vite-plus/test";
 import plugin from "./withAndroidOptionalObserve.cjs";
 
 const { configureObserve } = plugin;
 const settings = "expoAutolinking.useExpoModules()\n";
 
-NodeTest.test("self-hosted APKs exclude Observe before Expo registers native modules", () => {
+it("self-hosted APKs exclude Observe before Expo registers native modules", () => {
   const disabled = configureObserve(settings, false);
-  NodeAssert.match(disabled, /\["expo-observe"\]\nexpoAutolinking.useExpoModules\(\)/);
-  NodeAssert.equal(configureObserve(disabled, false), disabled);
-  NodeAssert.equal(configureObserve(disabled, true), settings);
-  NodeAssert.throws(() => configureObserve("", false), /autolinking anchor changed/);
+  expect(disabled).toMatch(/\["expo-observe"\]\nexpoAutolinking.useExpoModules\(\)/);
+  expect(configureObserve(disabled, false)).toBe(disabled);
+  expect(configureObserve(disabled, true)).toBe(settings);
+  expect(() => configureObserve("", false)).toThrow(/autolinking anchor changed/);
 });
 
-NodeTest.test("configured diagnostics leave Expo's native module selection intact", () => {
-  NodeAssert.equal(configureObserve(settings, true), settings);
+it("configured diagnostics leave Expo's native module selection intact", () => {
+  expect(configureObserve(settings, true)).toBe(settings);
 });
