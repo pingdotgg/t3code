@@ -2238,6 +2238,34 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("places a review comment on a file past the tenth diff page", () =>
+    Effect.gen(function* () {
+      const reviews: Array<PullRequestSubmitReviewInput> = [];
+      // GitHub pages a PR's diff 30 files at a time, so page 11 starts at the 301st file.
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          diff: (input) => {
+            const page = input.cursor === undefined ? 1 : Number(input.cursor);
+            return Effect.succeed({
+              patch: `diff --git a/f${page}.ts b/f${page}.ts\n--- a/f${page}.ts\n+++ b/f${page}.ts\n@@ -1,1 +1,2 @@\n same\n+added\n`,
+              truncated: false,
+              nextCursor: page < 12 ? String(page + 1) : null,
+            });
+          },
+          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
+        },
+      });
+      yield* harness.call("pull_request_review", {
+        verdict: "comment",
+        comments: [{ path: "f11.ts", line: 2, body: "Here." }],
+      });
+      expect(reviews).toMatchObject([
+        { comments: [{ path: "f11.ts", position: { kind: "added", newLine: 2 } }] },
+      ]);
+    }),
+  );
+
   it.effect("pins a review to the head the caller read, and approves only with one", () =>
     Effect.gen(function* () {
       const reviews: Array<PullRequestSubmitReviewInput> = [];
