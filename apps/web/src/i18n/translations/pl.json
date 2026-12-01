@@ -8018,15 +8018,6 @@
     " z dostępem do dyktowania, aby kontynuować."
   ],
   "1d33877ef8ea3559": "Ponów ładowanie klucza API",
-  "be805c1729dc0726": [
-    "Zaktualizuj ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " aby korzystać z dyktowania OpenRouter."
-  ],
   "d7acad5dde4c1d1b": "Sprawdzanie klucza API…",
   "8257030da7a4ad4e": "Model",
   "418d9b293a8983a9": [
@@ -13296,5 +13287,29 @@
   "5fa1bf9356566f49": "Otwórz czat, z którego pochodzi ten zrzut ekranu lub nagranie, i spróbuj ponownie.",
   "fe58cbefbe807434": "Ponów albo usuń nieudane przesyłanie plików przed odłożeniem tego promptu",
   "987dc6b9898eff50": "Uruchomienie przepływu pracy",
-  "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie"
+  "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie",
+  "532ba611f4afacb8": "Podaj klucz ponownie dla nowego adresu URL.",
+  "5ffb239a74670f75": "Usunąć niestandardowe dyktowanie?",
+  "60dcc46f4e796a5b": "Usuwa adres URL punktu końcowego i klucz w {environment}. Wszyscy, którzy używają go do dyktowania, stracą dostęp.",
+  "e12429ce0cec3dc3": "Bazowy adres URL serwera zgodnego z OpenAI, wraz ze ścieżką wersji. Dźwięk jest wysyłany do jego ścieżki /audio/transcriptions. Używaj https, chyba że punkt końcowy znajduje się w sieci, której ufasz.",
+  "242717485ad57422": "Podaj adres URL http lub https.",
+  "fb6adc43377d4ca0": "Po zatrzymaniu {environment} wysyła Twoje nagranie do Twojego punktu końcowego pod adresem {host}.",
+  "1391f283f6ea713c": "Po zatrzymaniu {environment} wysyła Twoje nagranie do skonfigurowanego na nim niestandardowego punktu końcowego.",
+  "719eaff335f3245d": "Zarządzaj niestandardowym dyktowaniem",
+  "2b5b356019c6857b": [
+    "Zaktualizuj ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", aby korzystać z dyktowania ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "."
+  ],
+  "2ce113aa171d3337": "Zarządzaj punktem końcowym"
 }
