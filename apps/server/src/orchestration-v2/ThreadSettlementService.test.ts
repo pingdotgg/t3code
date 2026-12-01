@@ -875,6 +875,67 @@ const settledEvent = (thread: OrchestrationV2AppThread): OrchestrationV2DomainEv
 });
 
 describe("ThreadSettlementServiceV2 worker", () => {
+  it.effect("stamps automatic command ids on quiet, merged, and delegated settlements", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const quiet = makeThread("quiet");
+      const recent = DateTime.subtract(DateTime.makeUnsafe(NOW), { days: 1 });
+      const merged = makeThread("merged", {
+        updatedAt: DateTime.makeUnsafe(NOW),
+        latestUserMessageAt: recent,
+        branch: "merged",
+        pullRequests: [
+          {
+            ...persistedLink("open", recent),
+            snapshot: {
+              state: "merged",
+              title: "Pull request",
+              headBranch: "merged",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: NOW,
+              syncedAt: NOW,
+              mergedAt: NOW,
+            },
+          },
+        ],
+      });
+      const delegated = makeThread("delegated", {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("linked-environment"),
+          threadId: ThreadId.make("linked-parent"),
+          title: "Linked parent",
+        },
+      });
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([quiet, merged, delegated]),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: 3,
+          sidebarAutoSettleOnMerge: true,
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        const commands = yield* Ref.get(fixture.commands);
+        expect(commands.map((command) => command.threadId).toSorted()).toEqual([
+          delegated.id,
+          merged.id,
+          quiet.id,
+        ]);
+        for (const command of commands) {
+          expect(command.commandId).toBe(
+            `server:auto-settle:${command.threadId}:01010101-0101-4101-8101-010101010101`,
+          );
+          expect(ThreadSettlementService.isAutomaticSettlementCommandId(command.commandId)).toBe(
+            true,
+          );
+        }
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("skips settings and PR decisions for recent branchless threads", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
