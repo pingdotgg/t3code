@@ -103,6 +103,7 @@ describe("V2 preview upgrade", () => {
         [121, "AgentFeedbackErrorCode"],
         [122, "WorkflowOpenedRunReceipts"],
         [123, "WorkflowRunTagIndex"],
+        [124, "PullRequestThreadIndex"],
         [125, "WorkflowStages"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -250,6 +251,7 @@ describe("V2 preview upgrade", () => {
         [121, "AgentFeedbackErrorCode"],
         [122, "WorkflowOpenedRunReceipts"],
         [123, "WorkflowRunTagIndex"],
+        [124, "PullRequestThreadIndex"],
         [125, "WorkflowStages"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
