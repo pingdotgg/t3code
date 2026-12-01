@@ -9903,6 +9903,58 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   cause: `Cannot roll back Codex thread ${threadId}: no recorded native turn IDs are available for the turns being removed.`,
                 });
               }
+              // Subagents can outlive the parent turn that spawned them; reverting only the
+              // parent would leave them running commands against the restored workspace.
+              const runningSubagentTurns = Array.from(
+                (yield* Ref.get(activeTurns)).values(),
+              ).filter(
+                (context) =>
+                  context.subagent !== null &&
+                  approvalOwnerCodexTurn(context).owner.providerThread.id ===
+                    threadInput.providerThread.id,
+              );
+              if (runningSubagentTurns.length > 0) {
+                const interrupted = yield* Effect.forEach(
+                  runningSubagentTurns,
+                  (context) =>
+                    Effect.flatMap(getNativeThreadId(context.providerThread), (subagentThreadId) =>
+                      client.request("turn/interrupt", {
+                        threadId: subagentThreadId,
+                        turnId: context.nativeTurnId,
+                      }),
+                    ).pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning(
+                          "orchestration-v2.codex-rollback-subagent-interrupt-failed",
+                          {
+                            nativeTurnId: context.nativeTurnId,
+                            providerSessionId: input.providerSessionId,
+                            cause,
+                          },
+                        ),
+                      ),
+                    ),
+                  { concurrency: "unbounded", discard: true },
+                ).pipe(Effect.timeoutOption("10 seconds"));
+                if (Option.isNone(interrupted)) {
+                  yield* Effect.logWarning(
+                    "orchestration-v2.codex-rollback-subagent-interrupt-timeout",
+                    {
+                      nativeTurnIds: runningSubagentTurns.map((context) => context.nativeTurnId),
+                      providerSessionId: input.providerSessionId,
+                    },
+                  );
+                }
+                const completedAt = yield* DateTime.now;
+                for (const context of runningSubagentTurns) {
+                  yield* finalizeCodexTurn({
+                    context,
+                    nativeTurnId: context.nativeTurnId,
+                    status: "interrupted",
+                    completedAt,
+                  });
+                }
+              }
               const { historyMode, loaded } = yield* ensureInitialized.pipe(
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
               );
