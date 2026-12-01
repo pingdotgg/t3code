@@ -8,11 +8,15 @@ import {
   layoutThreadFolders,
   readThreadFolderMembers,
   resolveFolderReorder,
+  resolveThreadFolderBlockPlacement,
   resolveThreadFolderPlacement,
+  threadFolderBlockThreads,
   threadFolderCollect,
   type ThreadFolderCollectChoice,
   threadFolderCollectChoices,
   threadFolderCollectUpdate,
+  threadFolderDestinations,
+  withSubfolderThreads,
 } from "./threadFolders.ts";
 
 const local = EnvironmentId.make("local");
@@ -35,10 +39,16 @@ const folder = (
   ruleSetAt: null,
   workspaceRoot: null,
   pinnedAt: null,
+  parentFolderId: null,
   threadIds: threadIds.map((id) => ThreadId.make(id)),
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 });
+const subfolder = (parent: string, id: string, threadIds: ReadonlyArray<string>) => ({
+  ...folder(local, id, threadIds),
+  parentFolderId: ThreadFolderId.make(parent),
+});
+const pinnedAt = "2026-01-02T00:00:00.000Z";
 
 describe("layoutThreadFolders", () => {
   it("keeps thread order inside folders, keeps empty folders, and scopes membership by environment", () => {
@@ -73,6 +83,105 @@ describe("layoutThreadFolders", () => {
       ],
     });
     expect(layout.blocks.map((block) => block.folder.id)).toEqual(["later", "earlier", "plain"]);
+  });
+
+  it("nests subfolders under their parent and pins them only among siblings", () => {
+    const layout = layoutThreadFolders({
+      threads: [thread(local, "a"), thread(local, "b"), thread(local, "c")],
+      folders: [
+        subfolder("pay", "api", ["b"]),
+        folder(local, "ops", []),
+        folder(local, "pay", ["a"]),
+        { ...subfolder("pay", "client", ["c"]), pinnedAt },
+        { ...folder(local, "late", []), pinnedAt },
+        // Bad data never makes a third level or loses a folder.
+        subfolder("missing", "orphan", []),
+        subfolder("api", "third", []),
+      ],
+    });
+    expect(
+      layout.blocks.map((block) => [block.folder.id, block.children.map((c) => c.folder.id)]),
+    ).toEqual([
+      ["late", []],
+      ["ops", []],
+      ["pay", ["client", "api"]],
+      ["orphan", []],
+      ["third", []],
+    ]);
+    const pay = layout.blocks[2]!;
+    expect(pay.threads.map((t) => t.id)).toEqual(["a"]);
+    expect(pay.children.map((child) => child.threads.map((t) => t.id))).toEqual([["c"], ["b"]]);
+    // A collapsed parent counts its subfolders' threads too.
+    expect(threadFolderBlockThreads(pay).map((t) => t.id)).toEqual(["a", "c", "b"]);
+    expect(layout.unfiled).toEqual([]);
+  });
+});
+
+describe("resolveThreadFolderBlockPlacement", () => {
+  it("places a parent by every thread in it, subfolders included", () => {
+    const [pay] = layoutThreadFolders({
+      threads: [thread(local, "a"), thread(local, "b")],
+      folders: [folder(local, "pay", ["a"]), subfolder("pay", "api", ["b"])],
+    }).blocks;
+    const sections =
+      (own: "active" | "snoozed" | "settled", sub: "active" | "snoozed" | "settled") =>
+      (t: { readonly id: ThreadId }) =>
+        t.id === "a" ? own : sub;
+    expect(resolveThreadFolderBlockPlacement(pay!, sections("snoozed", "snoozed"))).toBe("snoozed");
+    // One open thread in a subfolder keeps the whole parent, subfolder and all, on top.
+    expect(resolveThreadFolderBlockPlacement(pay!, sections("settled", "active"))).toBe("open");
+    expect(resolveThreadFolderBlockPlacement(pay!, sections("active", "settled"))).toBe("open");
+    expect(
+      resolveThreadFolderBlockPlacement(
+        { ...pay!, folder: { ...pay!.folder, pinnedAt } },
+        sections("settled", "settled"),
+      ),
+    ).toBe("open");
+  });
+});
+
+describe("threadFolderDestinations", () => {
+  const folders = [
+    folder(local, "pay", ["t"]),
+    subfolder("pay", "api", []),
+    folder(local, "ops", []),
+    folder(remote, "far", []),
+  ];
+  const destinations = (subject: Parameters<typeof threadFolderDestinations>[1]) =>
+    threadFolderDestinations(folders, subject).map((entry) => [
+      entry.path,
+      entry.current,
+      entry.disabled,
+    ]);
+
+  it("lists a thread's environment's folders with subfolders by full path", () => {
+    expect(destinations({ thread: thread(local, "t") })).toEqual([
+      ["pay", true, false],
+      ["pay / api", false, false],
+      ["ops", false, false],
+    ]);
+  });
+
+  it("lets a folder go only where it keeps two levels at most", () => {
+    expect(destinations({ folder: folders[1]! })).toEqual([
+      ["pay", true, false],
+      ["pay / api", false, true],
+      ["ops", false, false],
+    ]);
+    expect(destinations({ folder: folders[2]! })).toEqual([
+      ["pay", false, false],
+      ["pay / api", false, true],
+      ["ops", false, true],
+    ]);
+    // A folder with subfolders stays at the top level.
+    expect(destinations({ folder: folders[0]! }).every(([, , disabled]) => disabled)).toBe(true);
+  });
+
+  it("adds subfolder threads for actions on the whole folder", () => {
+    expect(withSubfolderThreads(folders, folders[0]!).threadIds).toEqual(["t"]);
+    const filled = [...folders, subfolder("pay", "client", ["u", "v"])];
+    expect(withSubfolderThreads(filled, filled[0]!).threadIds).toEqual(["t", "u", "v"]);
+    expect(withSubfolderThreads(filled, filled[2]!)).toBe(filled[2]);
   });
 });
 

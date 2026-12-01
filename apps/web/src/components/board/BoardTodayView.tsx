@@ -1,35 +1,63 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import {
+  BoardCardId,
+  type BoardCardSummary,
+  EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { boardWeeklyReport } from "@t3tools/contracts";
 import {
   BotIcon,
+  CalendarClockIcon,
   CheckIcon,
+  ChevronRightIcon,
   ClipboardCheckIcon,
   CopyIcon,
   ListOrderedIcon,
+  ListTodoIcon,
   MessageSquareIcon,
   PlayIcon,
   RefreshCwIcon,
   ReplyIcon,
   StepForwardIcon,
+  TriangleAlertIcon,
+  Undo2Icon,
+  UserRoundIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { displayThreadTitle } from "../../lib/threadTitle";
 import { cn } from "../../lib/utils";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
-import type { EnvironmentBoardCard, EnvironmentBoardModule } from "../../state/board";
+import {
+  type EnvironmentBoardCard,
+  type EnvironmentBoardModule,
+  mutateBoard,
+} from "../../state/board";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { dayKey, daysUntil } from "./board.logic";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { dayKey, daysUntil, parseDayKey } from "./board.logic";
+import {
+  agentAddedTasks,
+  finishedDelta,
+  followUpsOf,
+  pastDays,
+  staleMinutes,
+  summaryOfCompletion,
+  unlockLeaders,
+} from "./boardOverview.logic";
+import { finishedBy } from "./boardTasks.logic";
 import {
   type TodayAction,
   type TodayItem,
@@ -72,6 +100,29 @@ const TodayMemorySchema = Schema.NullOr(
   }),
 );
 
+/**
+ * The summaries of the cards delivered in the look back, by card key; null while one loads. The
+ * server answers one card at a time, so this gathers those answers. A family needs a primitive
+ * key: the cards as JSON pairs of environment and card id.
+ */
+const deliverySummariesAtom = Atom.family((cardsJson: string) =>
+  Atom.make((get) => {
+    const pairs = JSON.parse(cardsJson) as ReadonlyArray<readonly [string, string]>;
+    return new Map(
+      pairs.map(([environment, card]) => {
+        const environmentId = EnvironmentId.make(environment);
+        const cardId = BoardCardId.make(card);
+        const result = get(
+          serverEnvironment.boardCardSummaries({ environmentId, input: { cardId } }),
+        );
+        const summaries: ReadonlyArray<BoardCardSummary> | null =
+          AsyncResult.getOrElse(result, () => null)?.summaries ?? null;
+        return [cardKeyString({ environmentId, cardId }), summaries] as const;
+      }),
+    );
+  }).pipe(Atom.withLabel("board:overview:delivery-summaries")),
+);
+
 /** What a thread is doing, read for the list: asking the user, working, or neither. */
 function threadActivityOf(shell: EnvironmentThreadShell | undefined): ThreadActivity {
   if (shell === undefined) return "idle";
@@ -84,17 +135,29 @@ function Section({
   title,
   count,
   hint,
+  ref,
+  className,
   children,
 }: {
   readonly title: string;
   readonly count?: number | undefined;
   readonly hint?: ReactNode;
+  /** A section a number above leads to: it takes focus when the number is clicked. */
+  readonly ref?: Ref<HTMLElement>;
+  readonly className?: string;
   readonly children: ReactNode;
 }) {
   return (
-    <section className="flex min-w-0 flex-col gap-2">
+    <section
+      ref={ref}
+      tabIndex={ref === undefined ? undefined : -1}
+      className={cn(
+        "flex min-w-0 flex-col gap-2 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        className,
+      )}
+    >
       <div className="flex min-w-0 items-center gap-2 px-0.5 text-xs">
-        <h3 className="font-medium text-foreground">{title}</h3>
+        <h3 className="min-w-0 truncate font-medium text-foreground">{title}</h3>
         {count !== undefined ? (
           <span className="rounded-full bg-secondary px-1.5 text-2xs text-muted-foreground tabular-nums">
             {count}
@@ -102,7 +165,7 @@ function Section({
         ) : null}
         <span className="flex-1" />
         {hint !== undefined ? (
-          <span className="truncate text-2xs text-muted-foreground">{hint}</span>
+          <span className="min-w-0 truncate text-2xs text-muted-foreground">{hint}</span>
         ) : null}
       </div>
       {children}
@@ -111,15 +174,16 @@ function Section({
 }
 
 /**
- * The board's first page: what to do today. The list on the left is the day's work in order, each
- * with its own button, ticked off as it gets done; agents at work sit under it. Requirements and
- * due dates are on the right. Looking back (the week's count and what got finished) is one switch
- * away.
+ * The board's first page: what to do today. Four numbers lead to the cards under them: the day's
+ * work in order, each with its own button and ticked off as it gets done, agents at work,
+ * requirements, due dates, what to do first, and what agents added. Looking back (the last seven
+ * days' deliveries and what they left open) is one switch away.
  */
 export function BoardTodayView({
   briefEnabled,
   modules,
   cards,
+  boardCards,
   projects,
   onOpenCard,
   onOpenThread,
@@ -130,6 +194,8 @@ export function BoardTodayView({
   readonly briefEnabled: boolean;
   readonly modules: ReadonlyArray<EnvironmentBoardModule>;
   readonly cards: ReadonlyArray<EnvironmentBoardCard>;
+  /** Every card, filter or not: what a shown task waits on may sit outside the filter. */
+  readonly boardCards?: ReadonlyArray<EnvironmentBoardCard>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
@@ -140,10 +206,21 @@ export function BoardTodayView({
   const messages = useMessages();
   const locale = useLocale();
   const shells = useThreadShells();
-  const startCardThread = useStartCardThread();
+  const startCardThread = useStartCardThread(onOpenThread);
   const today = dayKey(now);
-  // Opened from the "done today" count, the look back lists today's only.
-  const [onlyToday, setOnlyToday] = useState(false);
+  // The look back's filters: a day picked on the chart (today, coming from "Done today") and who
+  // finished the work.
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [who, setWho] = useState<"agent" | "user" | null>(null);
+  const [openUnlock, setOpenUnlock] = useState<string | null>(null);
+  const todayRef = useRef<HTMLElement>(null);
+  const runningRef = useRef<HTMLElement>(null);
+  const dueRef = useRef<HTMLElement>(null);
+  const followUpsRef = useRef<HTMLElement>(null);
+  const reveal = (section: HTMLElement | null) => {
+    section?.scrollIntoView({ block: "start" });
+    section?.focus({ preventScroll: true });
+  };
   const [view, setView] = useLocalStorage<"today" | "week", "today" | "week">(
     "t3code:board:today-view",
     "today",
@@ -155,6 +232,10 @@ export function BoardTodayView({
     TodayMemorySchema as Schema.Codec<TodayMemory | null, unknown>,
   );
 
+  const everyKeyed: Array<KeyedCard> = (boardCards ?? cards).map((card) => ({
+    ...card,
+    key: cardKeyString({ environmentId: card.environmentId, cardId: card.id }),
+  }));
   const keyed: Array<KeyedCard> = cards.map((card) => ({
     ...card,
     key: cardKeyString({ environmentId: card.environmentId, cardId: card.id }),
@@ -172,6 +253,21 @@ export function BoardTodayView({
       : (keyed.find(
           (entry) => entry.environmentId === card.environmentId && entry.id === card.parentCardId,
         ) ?? null);
+  // A sub-requirement counts as a requirement; its name says which one it is part of.
+  const partOf = (card: EnvironmentBoardCard) => {
+    const whole =
+      card.partOfCardId === null
+        ? undefined
+        : everyKeyed.find(
+            (entry) => entry.environmentId === card.environmentId && entry.id === card.partOfCardId,
+          );
+    return whole === undefined ? null : (
+      <span className="font-normal text-muted-foreground">
+        {" · "}
+        {gt("part of {title}", { title: whole.title })}
+      </span>
+    );
+  };
   const projectOf = (card: EnvironmentBoardCard) =>
     card.projectId === null
       ? null
@@ -185,6 +281,7 @@ export function BoardTodayView({
   const plans = environmentIds.map((environmentId) =>
     planToday({
       cards: keyed.filter((card) => card.environmentId === environmentId),
+      context: everyKeyed.filter((card) => card.environmentId === environmentId),
       today,
       threadActivity: activitiesOf,
     }),
@@ -262,6 +359,9 @@ export function BoardTodayView({
       card.completedAt !== null &&
       dayKey(new Date(card.completedAt)) === today,
   ).length;
+  const overdue = due.filter((card) => daysUntil(card.dueDate ?? today, today) < 0).length;
+  const leaders = unlockLeaders(live, 3, everyKeyed);
+  const added = agentAddedTasks(live);
 
   const handledLabel = (action: TodayAction, card: EnvironmentBoardCard) => {
     // However it got handled, a finished card reads as done.
@@ -402,11 +502,7 @@ export function BoardTodayView({
       </span>
     );
   const todayList = (
-    <Section
-      title={gt("Today", { $context: "heading of the list of today's work" })}
-      count={leftCount}
-      hint={briefLine}
-    >
+    <Section ref={todayRef} title={gt("My turn today")} count={leftCount} hint={briefLine}>
       <div className="rounded-xl border border-primary/25 bg-linear-to-br from-primary/8 to-card to-70% px-1.5 py-1">
         {merged.entries.length === 0 ? (
           <p className="px-2.5 py-3 text-sm text-muted-foreground">
@@ -459,6 +555,7 @@ export function BoardTodayView({
                       )}
                     >
                       {card.title}
+                      {entry.handled ? null : partOf(card)}
                     </span>
                     {entry.handled ? null : parent !== null || reason !== null ? (
                       <span className="block truncate text-xs text-muted-foreground">
@@ -513,7 +610,8 @@ export function BoardTodayView({
 
   const runningList = (
     <Section
-      title={gt("Running")}
+      ref={runningRef}
+      title={gt("AI at work")}
       count={running.length}
       hint={gt("Agents at work; nothing to do")}
     >
@@ -531,6 +629,15 @@ export function BoardTodayView({
               (id) => threadActivityOf(shellByKey.get(`${card.environmentId}|${id}`)) === "working",
             );
             const threadIds = working.length > 0 ? working : card.threadIds.slice(0, 1);
+            // Quiet only when no working thread has moved lately; one busy thread is enough.
+            const quiet = working.map((id) => {
+              const updatedAt = shellByKey.get(`${card.environmentId}|${id}`)?.updatedAt;
+              return updatedAt === undefined ? null : staleMinutes(updatedAt, now);
+            });
+            const quietFor =
+              quiet.length > 0 && quiet.every((minutes) => minutes !== null)
+                ? Math.min(...quiet.filter((minutes) => minutes !== null))
+                : null;
             return (
               <div key={card.key} className="flex min-w-0 items-center gap-2.5 px-3 py-2">
                 <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-info/14 text-info-foreground">
@@ -550,6 +657,14 @@ export function BoardTodayView({
                   {current !== null ? (
                     <span className="block truncate text-xs text-info-foreground">
                       {gt("Now: {step}", { step: current })}
+                    </span>
+                  ) : null}
+                  {quietFor !== null ? (
+                    <span className="flex min-w-0 items-center gap-1 text-xs text-warning-foreground">
+                      <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
+                      <span className="truncate">
+                        {gt("No activity for {count} minutes", { count: quietFor })}
+                      </span>
                     </span>
                   ) : null}
                 </button>
@@ -579,7 +694,7 @@ export function BoardTodayView({
   );
 
   const requirementList = (
-    <Section title={gt("Requirements")} hint={gt("tasks done / all")}>
+    <Section title={gt("Requirement progress")} hint={gt("tasks done / all")}>
       {requirements.length === 0 ? (
         <p className="px-0.5 text-xs text-muted-foreground">
           {gt("No requirement with tasks yet. Open a card and add tasks to it.")}
@@ -597,25 +712,44 @@ export function BoardTodayView({
                 .map((entry) => [entry.id, entry]),
             );
             const progress = requirementProgress(tasks, byId);
+            // Every task done but the requirement still open: what is left is the user's look.
+            const readyToClose = progress.total > 0 && progress.done === progress.total;
             return (
-              <button
-                key={card.key}
-                type="button"
-                onClick={() => onOpenCard(card)}
-                className="flex min-w-0 cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-              >
-                <span className="flex min-w-0 items-center gap-1.5 text-sm">
-                  <ProjectDot name={projectOf(card)?.title ?? null} className="size-2" />
-                  <span className="min-w-0 flex-1 truncate font-medium">{card.title}</span>
-                  {card.dueDate !== null ? <DueChip dueDate={card.dueDate} today={today} /> : null}
-                </span>
-                <span className="flex items-center gap-2">
-                  <ProgressBar progress={progress} />
-                  <span className="text-2xs text-muted-foreground tabular-nums">
-                    {progress.done}/{progress.total}
+              <div key={card.key} className="flex min-w-0 items-center hover:bg-accent/50">
+                <button
+                  type="button"
+                  onClick={() => onOpenCard(card)}
+                  className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                    <ProjectDot name={projectOf(card)?.title ?? null} className="size-2" />
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {card.title}
+                      {partOf(card)}
+                    </span>
+                    {card.dueDate !== null ? (
+                      <DueChip dueDate={card.dueDate} today={today} />
+                    ) : null}
                   </span>
-                </span>
-              </button>
+                  <span className="flex items-center gap-2">
+                    <ProgressBar progress={progress} />
+                    <span className="text-2xs text-muted-foreground tabular-nums">
+                      {progress.done}/{progress.total}
+                    </span>
+                  </span>
+                </button>
+                {readyToClose ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="mr-3 shrink-0"
+                    onClick={() => onOpenCard(card)}
+                  >
+                    <ClipboardCheckIcon />
+                    {gt("Review and close")}
+                  </Button>
+                ) : null}
+              </div>
             );
           })}
           <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-2xs text-muted-foreground">
@@ -637,14 +771,15 @@ export function BoardTodayView({
 
   const dueList = (
     <Section
-      title={gt("Due soon")}
+      ref={dueRef}
+      title={gt("Due dates")}
       hint={
         <button
           type="button"
           onClick={onShowBoard}
           className="cursor-pointer text-primary outline-none hover:underline focus-visible:underline"
         >
-          {gt("Calendar")}
+          {gt("Open the board")}
         </button>
       }
     >
@@ -665,7 +800,10 @@ export function BoardTodayView({
                   name={projectOf(card)?.title ?? null}
                   className={cn("size-2", days < 0 && "bg-destructive text-destructive")}
                 />
-                <span className="min-w-0 flex-1 truncate">{card.title}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {card.title}
+                  {partOf(card)}
+                </span>
                 <DueChip dueDate={card.dueDate ?? today} today={today} />
               </button>
             );
@@ -675,162 +813,57 @@ export function BoardTodayView({
     </Section>
   );
 
-  const weekDays = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(now);
-    date.setDate(date.getDate() - (6 - index));
-    return dayKey(date);
-  });
-  const week = lastSevenDays(
-    keyed.filter((card) => !requirementKeys.has(card.key)),
-    (iso) => dayKey(new Date(iso)),
-    weekDays,
-  );
-  const weekAgent = week.reduce((sum, day) => sum + day.agent, 0);
-  const weekUser = week.reduce((sum, day) => sum + day.user, 0);
-  const tallest = Math.max(1, ...week.map((day) => day.agent + day.user));
-  const weekdayFormat = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
-  const finished = keyed
-    .filter(
-      (card) =>
-        !requirementKeys.has(card.key) &&
-        card.column === "done" &&
-        card.completedAt !== null &&
-        (onlyToday ? [today] : weekDays).includes(dayKey(new Date(card.completedAt))),
-    )
-    .toSorted((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""));
-
-  const weekChart = (
-    <Section title={gt("Finished in the last 7 days")}>
-      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3">
-        <div className="flex items-end gap-3">
-          <span className="text-3xl leading-none font-semibold tabular-nums">
-            {weekAgent + weekUser}
-          </span>
-          <span className="pb-0.5 text-xs text-muted-foreground">{gt("cards and tasks")}</span>
-          <span className="flex-1" />
-          <span className="flex flex-col items-end gap-0.5 text-xs text-muted-foreground">
-            <LegendSwatch className="bg-info">
-              {gt("Agents {count}", { count: weekAgent })}
-            </LegendSwatch>
-            <LegendSwatch className="bg-warning">
-              {gt("You {count}", { count: weekUser })}
-            </LegendSwatch>
-          </span>
-        </div>
-        <div
-          role="img"
-          aria-label={gt("Cards finished each of the last 7 days, by agents and by you")}
-          className="grid grid-cols-7 gap-1.5"
-        >
-          {week.map((day) => {
-            const date = new Date(`${day.day}T12:00:00`);
-            const isToday = day.day === today;
-            const label = gt("{day}: agents {agent}, you {user}", {
-              day: day.day,
-              agent: day.agent,
-              user: day.user,
-            });
-            return (
-              <Tooltip key={day.day}>
-                <TooltipTrigger
-                  render={
-                    <div
-                      tabIndex={0}
-                      aria-label={label}
-                      className="flex flex-col items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                    />
-                  }
-                >
-                  <div className="flex h-16 w-full flex-col items-center justify-end gap-0.5">
-                    {day.user > 0 ? (
-                      <span
-                        className="w-full max-w-6 rounded-t-xs bg-warning"
-                        style={{ height: `${(day.user / tallest) * 100}%` }}
-                      />
-                    ) : null}
-                    {day.agent > 0 ? (
-                      <span
-                        className={cn("w-full max-w-6 bg-info", day.user === 0 && "rounded-t-xs")}
-                        style={{ height: `${(day.agent / tallest) * 100}%` }}
-                      />
-                    ) : null}
-                  </div>
-                  <span
-                    className={cn(
-                      "text-2xs text-muted-foreground",
-                      isToday && "font-semibold text-foreground",
-                    )}
-                  >
-                    {isToday
-                      ? gt("Today", { $context: "chart day label" })
-                      : weekdayFormat.format(date)}
-                  </span>
-                </TooltipTrigger>
-                <TooltipPopup side="top">{label}</TooltipPopup>
-              </Tooltip>
-            );
-          })}
-        </div>
-      </div>
-    </Section>
-  );
-
-  const finishedList = (
-    <Section
-      title={
-        onlyToday ? gt("Done today", { $context: "count of cards finished today" }) : gt("Finished")
-      }
-      count={finished.length}
-      hint={
-        onlyToday ? (
-          <button
-            type="button"
-            onClick={() => setOnlyToday(false)}
-            className="cursor-pointer text-primary outline-none hover:underline focus-visible:underline"
-          >
-            {gt("Show the last 7 days")}
-          </button>
-        ) : undefined
-      }
-    >
-      {finished.length === 0 ? (
+  const unlockList = (
+    <Section title={gt("Do this first: unlocks the most")}>
+      {leaders.length === 0 ? (
         <p className="px-0.5 text-xs text-muted-foreground">
-          {onlyToday ? gt("Nothing finished today yet.") : gt("Nothing finished this week yet.")}
+          {gt("No task is waiting on another one.")}
         </p>
       ) : (
         <div className="flex flex-col divide-y divide-border rounded-xl border border-border bg-card">
-          {finished.map((card) => {
-            const parent = parentOf(card);
+          {leaders.map(({ card, unlocks }) => {
+            const open = openUnlock === card.key;
             return (
-              <button
-                key={card.key}
-                type="button"
-                onClick={() => onOpenCard(card)}
-                className="flex min-w-0 cursor-pointer items-start gap-2.5 px-3 py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-              >
-                <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-success/15 text-success">
-                  <CheckIcon className="size-3" strokeWidth={3} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">
-                    {card.title}
-                    {parent !== null ? (
-                      <span className="font-normal text-muted-foreground"> · {parent.title}</span>
-                    ) : null}
-                  </span>
-                  {card.summaryHeadline !== null ? (
-                    <span className="block truncate text-xs text-muted-foreground">
-                      “{card.summaryHeadline}”
+              <div key={card.key} className="flex min-w-0 flex-col">
+                <div className="flex min-w-0 items-center gap-1 pr-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenCard(card)}
+                    className="min-w-0 flex-1 cursor-pointer truncate px-3 py-2 text-left text-sm outline-none hover:underline focus-visible:underline"
+                  >
+                    <span className="font-medium">{card.title}</span>
+                    <span className="text-muted-foreground">
+                      {" · "}
+                      {gt("unlocks {count}", { count: unlocks.length })}
                     </span>
-                  ) : null}
-                </span>
-                <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
-                  {new Date(card.completedAt ?? "").toLocaleDateString(locale, {
-                    month: "numeric",
-                    day: "numeric",
-                  })}
-                </span>
-              </button>
+                  </button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-expanded={open}
+                    aria-label={gt("Show the {count} tasks it unlocks", { count: unlocks.length })}
+                    onClick={() => setOpenUnlock(open ? null : card.key)}
+                  >
+                    <span className="tabular-nums">{unlocks.length}</span>
+                    <ChevronRightIcon className={cn("transition-transform", open && "rotate-90")} />
+                  </Button>
+                </div>
+                {open ? (
+                  <ul className="flex flex-col gap-0.5 pr-3 pb-2 pl-6">
+                    {unlocks.map((task) => (
+                      <li key={task.key} className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenCard(task)}
+                          className="block max-w-full cursor-pointer truncate text-left text-xs text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:underline"
+                        >
+                          {task.title}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
             );
           })}
         </div>
@@ -838,26 +871,362 @@ export function BoardTodayView({
     </Section>
   );
 
+  const addedList =
+    added.length === 0 ? null : (
+      <Section title={gt("Tasks the AI added")} count={added.length}>
+        <div className="flex flex-col divide-y divide-border rounded-xl border border-border bg-card">
+          {added.map(({ card, foundIn, undoable }) => (
+            <div key={card.key} className="flex min-w-0 items-center gap-1 pr-2 hover:bg-accent/50">
+              <button
+                type="button"
+                onClick={() => onOpenCard(card)}
+                className="min-w-0 flex-1 cursor-pointer px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                <span className="block truncate text-sm font-medium">{card.title}</span>
+                {foundIn !== null ? (
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {gt("Found while doing “{title}”", { title: foundIn.title })}
+                  </span>
+                ) : null}
+              </button>
+              {/* An agent's addition can be taken back until someone starts it. */}
+              {undoable ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={gt("Take back “{title}”", { title: card.title })}
+                  onClick={() =>
+                    void mutateBoard(
+                      card.environmentId,
+                      { type: "card.undoAdd", cardId: card.id },
+                      gt("Could not take the task back"),
+                    )
+                  }
+                >
+                  <Undo2Icon />
+                  {gt("Undo")}
+                </Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </Section>
+    );
+
+  const dayOf = (iso: string) => dayKey(new Date(iso));
+  const weekDays = pastDays(now, 7);
+  const delivered = keyed.filter((card) => !requirementKeys.has(card.key));
+  const week = lastSevenDays(delivered, dayOf, weekDays);
+  const weekAgent = week.reduce((sum, day) => sum + day.agent, 0);
+  const weekUser = week.reduce((sum, day) => sum + day.user, 0);
+  const change = finishedDelta(delivered, dayOf, weekDays, pastDays(now, 7, 7));
+  const tallest = Math.max(1, ...week.map((day) => day.agent + day.user));
+  const weekdayFormat = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
+  const shortDate = (date: Date) =>
+    date.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
+  const finished = delivered
+    .filter(
+      (card) =>
+        card.column === "done" &&
+        card.completedAt !== null &&
+        weekDays.includes(dayOf(card.completedAt)),
+    )
+    .toSorted((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""));
+  // One request per delivered card, so they are read only while the look back shows.
+  const summariesByKey = useAtomValue(
+    deliverySummariesAtom(
+      JSON.stringify(view === "week" ? finished.map((card) => [card.environmentId, card.id]) : []),
+    ),
+  );
+  const deliveries = finished.map((card) => ({
+    card,
+    by: finishedBy(card),
+    summary: summaryOfCompletion(card, summariesByKey.get(card.key) ?? null),
+  }));
+  const followUps = followUpsOf(deliveries);
+  const filtered = selectedDay !== null || who !== null;
+  const shown = deliveries.filter(
+    (entry) =>
+      (selectedDay === null || dayOf(entry.card.completedAt ?? "") === selectedDay) &&
+      (who === null || entry.by === who),
+  );
+  const shownDays = [...new Set(shown.map((entry) => dayOf(entry.card.completedAt ?? "")))];
+  const dayLabel = (day: string) =>
+    day === today
+      ? gt("Today", { $context: "chart day label" })
+      : (parseDayKey(day) ?? now).toLocaleDateString(locale, {
+          weekday: "long",
+          month: "numeric",
+          day: "numeric",
+        });
+
+  const weekChart = (
+    <Section
+      title={gt("Finished each day")}
+      className="@2xl:col-span-7"
+      hint={
+        <span className="flex items-center gap-3">
+          <LegendSwatch className="bg-info">
+            {gt("Agents {count}", { count: weekAgent })}
+          </LegendSwatch>
+          <LegendSwatch className="bg-warning">
+            {gt("You {count}", { count: weekUser })}
+          </LegendSwatch>
+        </span>
+      }
+    >
+      <div
+        role="group"
+        aria-label={gt("Cards finished each of the last 7 days, by agents and by you")}
+        className="grid grid-cols-7 gap-1.5 rounded-xl border border-border bg-card p-3"
+      >
+        {week.map((day) => {
+          const date = new Date(`${day.day}T12:00:00`);
+          const isToday = day.day === today;
+          const selected = selectedDay === day.day;
+          const label = gt("{day}: agents {agent}, you {user}", {
+            day: day.day,
+            agent: day.agent,
+            user: day.user,
+          });
+          return (
+            <Tooltip key={day.day}>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={selected}
+                    onClick={() => setSelectedDay(selected ? null : day.day)}
+                    className={cn(
+                      "flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-md py-1 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                      selected && "bg-accent",
+                    )}
+                  />
+                }
+              >
+                <span className="flex h-16 w-full flex-col items-center justify-end gap-0.5 px-0.5">
+                  {day.user > 0 ? (
+                    <span
+                      className="w-full max-w-6 rounded-t-xs bg-warning"
+                      style={{ height: `${(day.user / tallest) * 100}%` }}
+                    />
+                  ) : null}
+                  {day.agent > 0 ? (
+                    <span
+                      className={cn("w-full max-w-6 bg-info", day.user === 0 && "rounded-t-xs")}
+                      style={{ height: `${(day.agent / tallest) * 100}%` }}
+                    />
+                  ) : null}
+                </span>
+                <span
+                  className={cn(
+                    "text-2xs text-muted-foreground",
+                    isToday && "font-semibold text-foreground",
+                  )}
+                >
+                  {isToday
+                    ? gt("Today", { $context: "chart day label" })
+                    : weekdayFormat.format(date)}
+                </span>
+              </TooltipTrigger>
+              <TooltipPopup side="top">{label}</TooltipPopup>
+            </Tooltip>
+          );
+        })}
+      </div>
+    </Section>
+  );
+
+  const followUpList = (
+    <Section
+      ref={followUpsRef}
+      title={gt("Follow-ups left at delivery")}
+      count={followUps.length}
+      className="@2xl:col-span-5"
+    >
+      {followUps.length === 0 ? (
+        <p className="px-0.5 text-xs text-muted-foreground">
+          {gt("No delivery left anything open.")}
+        </p>
+      ) : (
+        <div className="flex flex-col divide-y divide-border rounded-xl border border-border bg-card">
+          {followUps.map(({ card, openItems }) => (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => onOpenCard(card)}
+              className="flex min-w-0 cursor-pointer flex-col gap-0.5 px-3 py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              <span className="truncate text-sm font-medium">{card.title}</span>
+              <span className="line-clamp-2 text-xs break-words text-muted-foreground">
+                {openItems.replace(/\s+/g, " ")}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+
+  const deliveryList = (
+    <Section
+      title={gt("Deliveries")}
+      count={shown.length}
+      className="@2xl:col-span-12"
+      hint={
+        filtered ? (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDay(null);
+              setWho(null);
+            }}
+            className="cursor-pointer text-primary outline-none hover:underline focus-visible:underline"
+          >
+            {gt("Show the last 7 days")}
+          </button>
+        ) : undefined
+      }
+    >
+      {shown.length === 0 ? (
+        <p className="px-0.5 text-xs text-muted-foreground">
+          {selectedDay === today
+            ? gt("Nothing finished today yet.")
+            : filtered
+              ? gt("Nothing finished matches this filter.")
+              : gt("Nothing finished this week yet.")}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {shownDays.map((day) => (
+            <div key={day} className="flex min-w-0 flex-col gap-1">
+              <h4 className="px-0.5 text-2xs font-medium text-muted-foreground">{dayLabel(day)}</h4>
+              <ul className="flex flex-col divide-y divide-border rounded-xl border border-border bg-card">
+                {shown
+                  .filter((entry) => dayOf(entry.card.completedAt ?? "") === day)
+                  .map(({ card, by, summary }) => {
+                    const parent = parentOf(card);
+                    const facts = summary?.facts ?? null;
+                    return (
+                      <li key={card.key} className="flex min-w-0 items-start gap-2.5 px-3 py-2">
+                        <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-success/15 text-success">
+                          <CheckIcon className="size-3" strokeWidth={3} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenCard(card)}
+                            className="block w-full min-w-0 cursor-pointer text-left outline-none hover:underline focus-visible:underline"
+                          >
+                            <span className="block truncate text-sm font-medium">
+                              {card.title}
+                              {parent !== null ? (
+                                <span className="font-normal text-muted-foreground">
+                                  {" "}
+                                  · {parent.title}
+                                </span>
+                              ) : null}
+                            </span>
+                            {(() => {
+                              // Until summaries load, the card's own line; then only this
+                              // completion's, never one left from an earlier time.
+                              const headline =
+                                summary?.headline ??
+                                (summariesByKey.get(card.key) == null
+                                  ? card.summaryHeadline
+                                  : null);
+                              return headline === null ? null : (
+                                <span className="block truncate text-xs text-muted-foreground">
+                                  “{headline}”
+                                </span>
+                              );
+                            })()}
+                          </button>
+                          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center gap-1 rounded px-1 text-2xs",
+                                by === "agent"
+                                  ? "bg-info/14 text-info-foreground"
+                                  : "bg-warning/16 text-warning-foreground",
+                              )}
+                            >
+                              {by === "agent" ? (
+                                <BotIcon aria-hidden className="size-3" />
+                              ) : (
+                                <UserRoundIcon aria-hidden className="size-3" />
+                              )}
+                              {by === "agent"
+                                ? gt("AI", { $context: "a task an agent does" })
+                                : gt("You", { $context: "a task the user does themselves" })}
+                            </span>
+                            {facts?.branch != null ? (
+                              <span className="max-w-full truncate rounded bg-secondary px-1 font-mono text-2xs text-muted-foreground">
+                                {facts.branch}
+                              </span>
+                            ) : null}
+                            {facts?.pullRequests.map((pr) => (
+                              <a
+                                key={pr.url}
+                                href={pr.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded px-0.5 text-2xs text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                              >
+                                <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
+                                {gt("PR #{number}", { number: pr.number })}
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+
+  const weekFrom = new Date(now);
+  weekFrom.setDate(weekFrom.getDate() - 6);
+  const reportFrom = parseDayKey(weekStartOf(today)) ?? now;
+
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 pb-6">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h2 className="flex items-baseline gap-2 text-2xl font-semibold tracking-tight">
-            {now.toLocaleDateString(locale, { month: "long", day: "numeric" })}
-            <span className="text-sm font-normal text-muted-foreground">
-              {now.toLocaleDateString(locale, { weekday: "long" })}
-            </span>
-          </h2>
+          {view === "week" ? (
+            <h2 className="min-w-0 text-xl font-semibold tracking-tight">
+              {gt("Last 7 days · {range}", {
+                range: new Intl.DateTimeFormat(locale, {
+                  month: "numeric",
+                  day: "numeric",
+                }).formatRange(weekFrom, now),
+              })}
+            </h2>
+          ) : (
+            <h2 className="flex items-baseline gap-2 text-2xl font-semibold tracking-tight">
+              {now.toLocaleDateString(locale, { month: "long", day: "numeric" })}
+              <span className="text-sm font-normal text-muted-foreground">
+                {now.toLocaleDateString(locale, { weekday: "long" })}
+              </span>
+            </h2>
+          )}
           <span className="flex-1" />
           {view === "week" ? (
             <Button
               size="xs"
               variant="outline"
+              className="max-w-full"
               onClick={() => {
                 const report = boardWeeklyReport({
                   cards: live,
                   weekStart: weekStartOf(today),
-                  dayOf: (iso) => dayKey(new Date(iso)),
+                  dayOf,
                   groupOf: (card) =>
                     modules.find(
                       (module) =>
@@ -874,7 +1243,11 @@ export function BoardTodayView({
               }}
             >
               {copied ? <CheckIcon /> : <CopyIcon />}
-              {copied ? gt("Copied") : gt("Copy this week's report")}
+              <span className="truncate">
+                {copied
+                  ? gt("Copied")
+                  : gt("Copy the week's report (from {date})", { date: shortDate(reportFrom) })}
+              </span>
             </Button>
           ) : null}
           <div className="flex rounded-lg bg-secondary p-0.5" role="tablist">
@@ -886,7 +1259,8 @@ export function BoardTodayView({
                 aria-selected={view === entry}
                 onClick={() => {
                   setView(entry);
-                  setOnlyToday(false);
+                  setSelectedDay(null);
+                  setWho(null);
                 }}
                 className={cn(
                   "cursor-pointer rounded-md px-3 py-0.5 text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
@@ -901,49 +1275,107 @@ export function BoardTodayView({
           </div>
         </div>
         {view === "today" ? (
-          // Where the day stands, in three numbers: what waits on the user, what agents are on,
-          // and what got done.
-          <div className="grid grid-cols-3 gap-2">
-            <StatTile
-              icon={<ClipboardCheckIcon />}
-              tint="bg-warning/16 text-warning-foreground"
-              count={leftCount}
-              label={gt("To do today")}
-            />
-            <StatTile
-              icon={<BotIcon />}
-              tint="bg-info/14 text-info-foreground"
-              count={running.length}
-              label={gt("AI at work")}
-            />
-            <StatTile
-              icon={<CheckIcon />}
-              tint="bg-success/15 text-success"
-              count={doneToday}
-              label={gt("Done today", { $context: "count of cards finished today" })}
-              onClick={() => {
-                setOnlyToday(true);
-                setView("week");
-              }}
-            />
-          </div>
-        ) : null}
-        {view === "today" ? (
-          <div className="grid gap-5 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @3xl:items-start">
-            <div className="flex min-w-0 flex-col gap-5">
+          <>
+            {/* Where the day stands in four numbers; each leads to the card that explains it. */}
+            <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-4">
+              <StatTile
+                icon={<ClipboardCheckIcon />}
+                tint="bg-warning/16 text-warning-foreground"
+                count={leftCount}
+                label={gt("To do today")}
+                onClick={() => reveal(todayRef.current)}
+              />
+              <StatTile
+                icon={<BotIcon />}
+                tint="bg-info/14 text-info-foreground"
+                count={running.length}
+                label={gt("AI at work")}
+                onClick={() => reveal(runningRef.current)}
+              />
+              <StatTile
+                icon={<CalendarClockIcon />}
+                tint={
+                  overdue > 0
+                    ? "bg-destructive/12 text-destructive-foreground"
+                    : "bg-secondary text-muted-foreground"
+                }
+                countClassName={overdue > 0 ? "text-destructive-foreground" : undefined}
+                count={overdue}
+                label={gt("Overdue")}
+                onClick={() => reveal(dueRef.current)}
+              />
+              <StatTile
+                icon={<CheckIcon />}
+                tint="bg-success/15 text-success"
+                count={doneToday}
+                label={gt("Done today", { $context: "count of cards finished today" })}
+                aside={<MiniBars week={week} today={today} />}
+                onClick={() => {
+                  setSelectedDay(today);
+                  setWho(null);
+                  setView("week");
+                }}
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-5 @2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @2xl:items-start">
               {todayList}
               {runningList}
-            </div>
-            <div className="flex min-w-0 flex-col gap-5">
               {requirementList}
               {dueList}
+              {unlockList}
+              {addedList}
             </div>
-          </div>
+          </>
         ) : (
-          <div className="grid gap-5 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @3xl:items-start">
-            {finishedList}
-            {weekChart}
-          </div>
+          <>
+            <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-4">
+              <StatTile
+                icon={<CheckIcon />}
+                tint="bg-success/15 text-success"
+                count={weekAgent + weekUser}
+                label={gt("All finished")}
+                detail={
+                  <span className="min-w-0 truncate rounded-full bg-secondary px-1.5 text-2xs text-muted-foreground tabular-nums">
+                    {change.delta === 0
+                      ? gt("Same as the 7 days before")
+                      : gt("{delta} vs the 7 days before", {
+                          delta: change.delta > 0 ? `+${change.delta}` : `${change.delta}`,
+                        })}
+                  </span>
+                }
+                pressed={who === null}
+                onClick={() => setWho(null)}
+              />
+              <StatTile
+                icon={<BotIcon />}
+                tint="bg-info/14 text-info-foreground"
+                count={weekAgent}
+                label={gt("Finished by AI")}
+                pressed={who === "agent"}
+                onClick={() => setWho(who === "agent" ? null : "agent")}
+              />
+              <StatTile
+                icon={<UserRoundIcon />}
+                tint="bg-warning/16 text-warning-foreground"
+                count={weekUser}
+                label={gt("Finished by you")}
+                pressed={who === "user"}
+                onClick={() => setWho(who === "user" ? null : "user")}
+              />
+              <StatTile
+                icon={<ListTodoIcon />}
+                tint="bg-secondary text-muted-foreground"
+                count={followUps.length}
+                label={gt("Left follow-ups")}
+                onClick={() => reveal(followUpsRef.current)}
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-5 @2xl:grid-cols-12 @2xl:items-start">
+              {weekChart}
+              {followUpList}
+              {deliveryList}
+            </div>
+          </>
         )}
       </div>
     </div>
@@ -954,13 +1386,24 @@ function StatTile({
   icon,
   tint,
   count,
+  countClassName,
   label,
+  detail,
+  aside,
+  pressed,
   onClick,
 }: {
   readonly icon: ReactNode;
   readonly tint: string;
   readonly count: number;
+  readonly countClassName?: string | undefined;
   readonly label: string;
+  /** A note beside the number, such as how it compares with before. */
+  readonly detail?: ReactNode;
+  /** A small chart at the tile's end. */
+  readonly aside?: ReactNode;
+  /** For a tile that filters a list: whether its filter is on. */
+  readonly pressed?: boolean;
   readonly onClick?: () => void;
 }) {
   const body = (
@@ -970,10 +1413,16 @@ function StatTile({
       >
         {icon}
       </span>
-      <span className="min-w-0">
-        <span className="block text-lg leading-tight font-semibold tabular-nums">{count}</span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={cn("text-lg leading-tight font-semibold tabular-nums", countClassName)}>
+            {count}
+          </span>
+          {detail}
+        </span>
         <span className="block truncate text-2xs text-muted-foreground">{label}</span>
       </span>
+      {aside}
     </>
   );
   const className =
@@ -984,13 +1433,49 @@ function StatTile({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={pressed}
       className={cn(
         className,
         "cursor-pointer outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        pressed && "border-primary/40 bg-primary/6",
       )}
     >
       {body}
     </button>
+  );
+}
+
+/** The last seven days' finished counts as tiny bars, today last and strongest. */
+function MiniBars({
+  week,
+  today,
+}: {
+  readonly week: ReadonlyArray<{
+    readonly day: string;
+    readonly agent: number;
+    readonly user: number;
+  }>;
+  readonly today: string;
+}) {
+  const tallest = Math.max(1, ...week.map((day) => day.agent + day.user));
+  return (
+    <span aria-hidden className="hidden h-6 shrink-0 items-end gap-0.5 @sm:flex">
+      {week.map((day) => {
+        const count = day.agent + day.user;
+        return (
+          <span
+            key={day.day}
+            className={cn(
+              "w-1 rounded-t-xs",
+              count === 0 ? "h-px bg-border" : day.day === today ? "bg-success" : "bg-success/45",
+            )}
+            style={
+              count === 0 ? undefined : { height: `${Math.max(15, (count / tallest) * 100)}%` }
+            }
+          />
+        );
+      })}
+    </span>
   );
 }
 

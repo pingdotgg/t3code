@@ -4,13 +4,13 @@ import type { BoardColumn, BoardMutation, ProjectId, ScopedThreadRef } from "@t3
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { useGT, useMessages } from "gt-react";
 import {
-  ArchiveIcon,
   ArchiveRestoreIcon,
   ArrowLeftIcon,
   BotIcon,
   CheckIcon,
   ChevronDownIcon,
   LinkIcon,
+  MessageSquareIcon,
   MoreHorizontalIcon,
   PencilIcon,
   PinIcon,
@@ -20,10 +20,15 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { requestConfirmDialog } from "../../confirmDialog";
 import { displayThreadTitle } from "../../lib/threadTitle";
 import { cn } from "../../lib/utils";
-import { type EnvironmentBoardCard, mutateBoard, useBoard } from "../../state/board";
+import {
+  deleteCardForever,
+  deleteCardWithUndo,
+  type EnvironmentBoardCard,
+  mutateBoard,
+  useBoard,
+} from "../../state/board";
 import { useThreadShells } from "../../state/entities";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -95,7 +100,7 @@ export function BoardCardDetail({
   const gt = useGT();
   const messages = useMessages();
   const columnLabels = useBoardColumnLabels();
-  const startCardThread = useStartCardThread();
+  const startCardThread = useStartCardThread(onOpenThread);
   const board = useBoard();
   const shells = useThreadShells();
   const isTask = card.parentCardId !== null;
@@ -105,6 +110,38 @@ export function BoardCardDetail({
   const taskProgress = isRequirement
     ? requirementProgress(ownTasks, new Map(sameBoard.map((entry) => [entry.id, entry])))
     : null;
+  // A requirement's own thread, while it is there; a task looks at its requirement's.
+  const homeOf = (entry: EnvironmentBoardCard | undefined) =>
+    entry?.homeThreadId == null
+      ? null
+      : (shells.find(
+          (shell) => shell.environmentId === card.environmentId && shell.id === entry.homeThreadId,
+        ) ?? null);
+  const home = isTask ? null : homeOf(card);
+  const requirementHome = isTask
+    ? homeOf(sameBoard.find((entry) => entry.id === card.parentCardId))
+    : null;
+  const homeTask =
+    home === null
+      ? null
+      : (ownTasks.find((task) => task.column === "doing" && task.threadIds.at(-1) === home.id) ??
+        null);
+  // A sub-requirement: part of another requirement, worked in a thread of its own.
+  const whole =
+    card.partOfCardId === null
+      ? null
+      : (sameBoard.find((entry) => entry.id === card.partOfCardId) ?? null);
+  const waitedBy =
+    card.parentCardId === null
+      ? sameBoard.flatMap((task) =>
+          task.parentCardId !== null &&
+          task.parentCardId !== card.id &&
+          task.archivedAt === null &&
+          task.blockedBy.includes(card.id)
+            ? [{ task, requirement: sameBoard.find((entry) => entry.id === task.parentCardId) }]
+            : [],
+        )
+      : [];
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [detailsDraft, setDetailsDraft] = useState<string | null>(null);
   // A task's or a requirement's details are background to its steps or tasks, so they start
@@ -157,8 +194,12 @@ export function BoardCardDetail({
     void update({ details: next });
   };
 
-  // A task's thread starts from its requirement, what done means, and what came before it.
-  const handToAgent = (projectId: ProjectId) => startCardThread(card, projectId, board.cards);
+  // A task's thread starts from its requirement, what done means, and what came before it. A
+  // task whose requirement has a thread goes there; another thread on purpose is a new one.
+  const handToAgent = (projectId: ProjectId, fresh = false) =>
+    startCardThread(card, projectId, board.cards, { fresh });
+  // Where the work goes without asking: the card's project, or its requirement's thread.
+  const directProject = project?.id ?? requirementHome?.projectId ?? null;
 
   const linkable = shells
     .filter(
@@ -176,16 +217,10 @@ export function BoardCardDetail({
     .slice(0, MAX_LINKABLE_THREADS);
 
   const archive = async () => {
-    await mutate({ type: "card.archive", cardId: card.id });
-    onBack();
+    if (await deleteCardWithUndo(card)) onBack();
   };
   const deleteForever = async () => {
-    const confirmed = await requestConfirmDialog(
-      gt("Delete “{title}” for good? This cannot be undone.", { title: card.title }),
-      { variant: "destructive" },
-    );
-    if (confirmed !== true) return;
-    if (await mutate({ type: "card.delete", cardId: card.id })) onBack();
+    if (await deleteCardForever(card)) onBack();
   };
 
   return (
@@ -230,7 +265,7 @@ export function BoardCardDetail({
             {!card.draft && card.threadIds.length > 0 ? (
               <>
                 {project !== null ? (
-                  <MenuItem onClick={() => void handToAgent(project.id)}>
+                  <MenuItem onClick={() => void handToAgent(project.id, true)}>
                     <BotIcon />
                     {gt("Start another thread")}
                   </MenuItem>
@@ -242,7 +277,7 @@ export function BoardCardDetail({
                     </MenuSubTrigger>
                     <MenuSubPopup>
                       {environmentProjects.map((entry) => (
-                        <MenuItem key={entry.id} onClick={() => void handToAgent(entry.id)}>
+                        <MenuItem key={entry.id} onClick={() => void handToAgent(entry.id, true)}>
                           <ProjectDot name={entry.title} />
                           {entry.title}
                         </MenuItem>
@@ -281,8 +316,12 @@ export function BoardCardDetail({
             ) : null}
             {card.archivedAt === null ? (
               <MenuItem onClick={() => void archive()}>
-                <ArchiveIcon />
-                {gt("Archive card")}
+                <Trash2Icon />
+                {isTask
+                  ? gt("Delete task")
+                  : isRequirement
+                    ? gt("Delete requirement")
+                    : gt("Delete card")}
               </MenuItem>
             ) : (
               <>
@@ -322,6 +361,15 @@ export function BoardCardDetail({
           className="field-sizing-content w-full resize-none bg-transparent text-base leading-6 font-semibold text-foreground outline-none"
         />
 
+        {whole !== null ? (
+          <button
+            type="button"
+            onClick={() => onOpenCard(whole)}
+            className="block max-w-full cursor-pointer truncate text-left text-xs text-primary outline-none hover:underline focus-visible:underline"
+          >
+            {gt("Part of “{title}” →", { title: whole.title })}
+          </button>
+        ) : null}
         {/* Where the card stands and what to do next come first; its fields follow. */}
         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
           <span className="flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-muted-foreground">
@@ -344,6 +392,55 @@ export function BoardCardDetail({
             </span>
           ) : null}
         </div>
+        {/* A requirement's agent tasks are done in its own thread, one after another. */}
+        {!isTask && (isRequirement || whole !== null || card.homeThreadId !== null) ? (
+          <div className="mt-2 flex min-w-0 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs">
+            <span className="shrink-0 text-muted-foreground">{gt("Requirement thread")}</span>
+            {home === null ? (
+              <span className="min-w-0 flex-1 text-muted-foreground">
+                {gt("The first agent task starts one.")}
+              </span>
+            ) : (
+              <>
+                <MessageSquareIcon
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {displayThreadTitle(home.title, messages)}
+                </span>
+                {homeTask !== null ? (
+                  <span className="max-w-[45%] min-w-0 truncate text-muted-foreground">
+                    {gt("Working on {task}", { task: homeTask.title })}
+                  </span>
+                ) : null}
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => onOpenThread(scopeThreadRef(card.environmentId, home.id))}
+                >
+                  {gt("Open", { $context: "open the requirement thread" })}
+                </Button>
+              </>
+            )}
+          </div>
+        ) : null}
+        {/* Tasks of other requirements that wait on this card start once its work is done. */}
+        {waitedBy.length > 0 ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+            <span>{gt("Waited on by")}</span>
+            {waitedBy.map(({ task, requirement }) => (
+              <button
+                key={task.id}
+                type="button"
+                onClick={() => onOpenCard(task)}
+                className="cursor-pointer rounded px-1 text-primary outline-none hover:underline focus-visible:underline"
+              >
+                {requirement === undefined ? task.title : `${requirement.title} › ${task.title}`}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {/* A requirement is accepted once its tasks are done, which puts it in review. */}
         {card.column !== "done" &&
         card.archivedAt === null &&
@@ -501,7 +598,14 @@ export function BoardCardDetail({
               </MenuRadioGroup>
             </MenuPopup>
           </Menu>
-          {isRequirement ? (
+          {isRequirement && whole !== null ? (
+            <>
+              <span className="text-muted-foreground">{gt("Auto advance")}</span>
+              <span className="min-w-0 text-muted-foreground">
+                {gt("Follows “{title}”, the requirement it is part of", { title: whole.title })}
+              </span>
+            </>
+          ) : isRequirement ? (
             <>
               <span className="text-muted-foreground">{gt("Auto advance")}</span>
               <label className="flex min-w-0 items-center gap-2 text-muted-foreground">
@@ -512,19 +616,19 @@ export function BoardCardDetail({
                 />
                 <span className="min-w-0">
                   {gt(
-                    "Agent tasks start in a new thread once what they wait on is done, with the agent of this requirement's latest thread",
+                    "Once what they wait on is done, agent tasks continue in the requirement thread and sub-requirements open a new thread",
                   )}
                 </span>
               </label>
               {card.autoAdvance ? (
                 <>
-                  <span className="text-muted-foreground">{gt("Task checkout")}</span>
+                  <span className="text-muted-foreground">{gt("Sub-requirement checkout")}</span>
                   <Menu>
                     <MenuTrigger
                       render={<Button size="xs" variant="outline" className="justify-self-start" />}
                     >
                       {card.taskWorkspace === "worktree"
-                        ? gt("New worktree per task")
+                        ? gt("New worktree")
                         : gt("Shared checkout")}
                     </MenuTrigger>
                     <MenuPopup align="start">
@@ -534,9 +638,7 @@ export function BoardCardDetail({
                           void update({ taskWorkspace: next === "shared" ? "shared" : "worktree" })
                         }
                       >
-                        <MenuRadioItem value="worktree">
-                          {gt("New worktree per task")}
-                        </MenuRadioItem>
+                        <MenuRadioItem value="worktree">{gt("New worktree")}</MenuRadioItem>
                         <MenuRadioItem value="shared">{gt("Shared checkout")}</MenuRadioItem>
                       </MenuRadioGroup>
                     </MenuPopup>
@@ -545,10 +647,10 @@ export function BoardCardDetail({
                   <p className="text-muted-foreground text-xs">
                     {card.taskWorkspace === "worktree"
                       ? gt(
-                          "Each task branches from the task it waited on, so tasks running at once never edit the same files. Agents commit before handing back.",
+                          "Each sub-requirement works in a new worktree, so it can run alongside this requirement's tasks.",
                         )
                       : gt(
-                          "Every task works in the latest thread's folder. Tasks that can run at once may edit the same files.",
+                          "Sub-requirements work in this requirement's checkout, starting once the task under way here is done.",
                         )}
                   </p>
                 </>
@@ -716,8 +818,8 @@ export function BoardCardDetail({
               with a thread already offers more from the card's menu. */}
           {card.draft || card.threadIds.length > 0 ? null : (
             <div className="flex flex-wrap items-center gap-1.5">
-              {card.projectId !== null && project !== null ? (
-                <Button size="xs" onClick={() => void handToAgent(project.id)}>
+              {directProject !== null ? (
+                <Button size="xs" onClick={() => void handToAgent(directProject)}>
                   <BotIcon />
                   {gt("Hand to an agent")}
                 </Button>

@@ -83,6 +83,24 @@ describe("pickThreadFolderForRule", () => {
       null,
     );
   });
+
+  it("prefers a matching subfolder over its parent", () => {
+    const folders = [
+      { id: "other-child", parentFolderId: "other", rule: { pullRequest: true }, autoFile: true },
+      { id: "parent", parentFolderId: null, rule: { pullRequest: true }, autoFile: true },
+      { id: "off-child", parentFolderId: "parent", rule: { pullRequest: true }, autoFile: false },
+      {
+        id: "child",
+        parentFolderId: "parent",
+        rule: { titleKeywords: ["review"] },
+        autoFile: true,
+      },
+    ];
+    expect(pickThreadFolderForRule(folders.slice(1), thread)?.id).toBe("child");
+    expect(pickThreadFolderForRule(folders.slice(1), { ...thread, title: "x" })?.id).toBe("parent");
+    // A subfolder that matches first wins on its own, as any first match does.
+    expect(pickThreadFolderForRule(folders, thread)?.id).toBe("other-child");
+  });
 });
 
 describe("inferThreadFolderRule", () => {

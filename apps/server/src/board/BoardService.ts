@@ -16,6 +16,7 @@ import {
   type BoardSummaryInput,
   BoardSummaryFacts,
   BoardSummaryOutput,
+  blockersOf,
   boardTaskPrompt,
   BoardTaskStep,
   MAX_TASK_STEPS,
@@ -129,6 +130,14 @@ export class BoardService extends Context.Service<
     /** Gives back a claimed task whose launch did not happen, if no thread got on it since. */
     readonly releaseTask: (cardId: BoardCardId) => Effect.Effect<void, BoardError>;
     /**
+     * Makes a thread a requirement's own thread, unless the requirement has a live one or the
+     * thread already is another live requirement's own.
+     */
+    readonly claimHome: (
+      requirementId: BoardCardId,
+      threadId: ThreadId,
+    ) => Effect.Effect<void, BoardError>;
+    /**
      * Replaces a card's steps with the agent's latest list. Steps already done stay even when
      * the new list leaves them out, so finished work never drops off the board.
      */
@@ -167,6 +176,8 @@ interface CardRow {
   readonly origin_card_id: string | null;
   readonly added_by: string | null;
   readonly steps: string | null;
+  readonly home_thread_id: string | null;
+  readonly part_of_card_id: string | null;
 }
 
 interface ModuleRow {
@@ -209,6 +220,10 @@ export interface NewTask {
   readonly steps?:
     | ReadonlyArray<{ readonly text: string; readonly doneWhen?: string | undefined }>
     | undefined;
+  /** A sub-requirement of the requirement instead of a task: a card of its own with tasks. */
+  readonly subRequirement?: boolean | undefined;
+  /** The `ref` of the sub-requirement in the same call this task belongs to. */
+  readonly partOf?: string | undefined;
 }
 
 interface CompleteInput {
@@ -387,6 +402,7 @@ const toCard = (
   row: CardRow,
   threadIds: ReadonlyArray<ThreadId>,
   blockedBy: ReadonlyArray<string>,
+  pastThreadIds: ReadonlyArray<ThreadId> = [],
 ): BoardCard => ({
   id: BoardCardId.make(row.card_id),
   title: row.title,
@@ -417,6 +433,9 @@ const toCard = (
   originCardId: row.origin_card_id === null ? null : BoardCardId.make(row.origin_card_id),
   addedByAgent: row.added_by === "agent",
   steps: decodeSteps(row.steps),
+  homeThreadId: row.home_thread_id as ThreadId | null,
+  partOfCardId: row.part_of_card_id === null ? null : BoardCardId.make(row.part_of_card_id),
+  pastThreadIds: [...pastThreadIds],
 });
 
 const boardError = (message: string, options?: { cardId?: string; cause?: unknown }) =>
@@ -480,7 +499,8 @@ const make = Effect.gen(function* () {
       SELECT card_id, title, details, column_key, project_id, due_date, pinned, sort_order,
         side_task_id, created_at, updated_at, completed_at, archived_at, parent_card_id, executor,
         acceptance, summary_headline, auto_advance, task_workspace, doc_path, start_date,
-        started_at, draft, module_id, origin_card_id, added_by, steps
+        started_at, draft, module_id, origin_card_id, added_by, steps, home_thread_id,
+        part_of_card_id
       FROM board_cards
       ORDER BY archived_at IS NOT NULL, created_at DESC, rowid DESC
       LIMIT ${LIST_LIMIT}
@@ -508,8 +528,26 @@ const make = Effect.gen(function* () {
       list.push(dep.blocked_by_card_id);
       blockersByCard.set(dep.card_id, list);
     }
+    const past = yield* sql<ThreadRow>`
+      SELECT past.thread_id, past.card_id
+      FROM board_card_past_threads AS past
+      JOIN orchestration_v2_projection_threads AS threads
+        ON threads.thread_id = past.thread_id AND threads.deleted_at IS NULL
+      ORDER BY past.left_at, past.rowid
+    `;
+    const pastByCard = new Map<string, Array<ThreadId>>();
+    for (const link of past) {
+      const list = pastByCard.get(link.card_id) ?? [];
+      list.push(link.thread_id as ThreadId);
+      pastByCard.set(link.card_id, list);
+    }
     const cards = rows.map((row) =>
-      toCard(row, byCard.get(row.card_id) ?? [], blockersByCard.get(row.card_id) ?? []),
+      toCard(
+        row,
+        byCard.get(row.card_id) ?? [],
+        blockersByCard.get(row.card_id) ?? [],
+        pastByCard.get(row.card_id) ?? [],
+      ),
     );
     const brief = yield* sql<{ value: string }>`
       SELECT value FROM board_prefs WHERE pref_key = ${BRIEF_PREF}
@@ -554,7 +592,8 @@ const make = Effect.gen(function* () {
       SELECT card_id, title, details, column_key, project_id, due_date, pinned, sort_order,
         side_task_id, created_at, updated_at, completed_at, archived_at, parent_card_id, executor,
         acceptance, summary_headline, auto_advance, task_workspace, doc_path, start_date,
-        started_at, draft, module_id, origin_card_id, added_by, steps
+        started_at, draft, module_id, origin_card_id, added_by, steps, home_thread_id,
+        part_of_card_id
       FROM board_cards WHERE card_id = ${cardId}
     `.pipe(Effect.map((rows) => rows[0] ?? null));
 
@@ -583,12 +622,26 @@ const make = Effect.gen(function* () {
       WHERE card_id = ${cardId}
     `;
 
-  const attach = (cardId: string, threadId: string, now: string) =>
-    sql`
-      INSERT INTO board_card_threads (thread_id, card_id, attached_at)
-      VALUES (${threadId}, ${cardId}, ${now})
-      ON CONFLICT (thread_id) DO UPDATE SET card_id = excluded.card_id, attached_at = excluded.attached_at
-    `;
+  const attach = Effect.fn("BoardService.attach")(function* (
+    cardId: string,
+    threadId: string,
+    now: string,
+  ) {
+    // The card it leaves keeps a note of it, so its work can still be found and sent back.
+    yield* sql`
+        INSERT OR IGNORE INTO board_card_past_threads (card_id, thread_id, left_at)
+        SELECT card_id, thread_id, ${now} FROM board_card_threads
+        WHERE thread_id = ${threadId} AND card_id <> ${cardId}
+      `;
+    yield* sql`
+        DELETE FROM board_card_past_threads WHERE card_id = ${cardId} AND thread_id = ${threadId}
+      `;
+    yield* sql`
+        INSERT INTO board_card_threads (thread_id, card_id, attached_at)
+        VALUES (${threadId}, ${cardId}, ${now})
+        ON CONFLICT (thread_id) DO UPDATE SET card_id = excluded.card_id, attached_at = excluded.attached_at
+      `;
+  });
 
   const liveTaskColumns = (parentId: string) =>
     sql<{ column_key: string }>`
@@ -612,6 +665,42 @@ const make = Effect.gen(function* () {
     if (next !== null) yield* setColumn(parentId, next, now);
   });
 
+  /** A sub-requirement is part of a live top-level requirement that is not itself a part. */
+  const requireSubRequirementParent = Effect.fn("BoardService.requireSubRequirementParent")(
+    function* (partOf: string, cardId: string) {
+      const whole = yield* requireCard(partOf);
+      if (
+        partOf === cardId ||
+        whole.parent_card_id !== null ||
+        whole.part_of_card_id !== null ||
+        whole.archived_at !== null
+      ) {
+        return yield* boardError(
+          "A sub-requirement belongs to a live top-level requirement that is not a sub-requirement itself.",
+          { cardId },
+        );
+      }
+    },
+  );
+
+  /**
+   * The first thread to work a requirement's tasks becomes its own thread, and takes over from
+   * one that was deleted.
+   */
+  const claimHome = (requirementId: string, threadId: string) =>
+    sql`
+      UPDATE board_cards SET home_thread_id = ${threadId}
+      WHERE card_id = ${requirementId}
+        AND (home_thread_id IS NULL OR home_thread_id NOT IN (
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        ))
+        AND NOT EXISTS (
+          SELECT 1 FROM board_cards AS other
+          WHERE other.home_thread_id = ${threadId} AND other.card_id <> ${requirementId}
+            AND other.archived_at IS NULL AND other.column_key <> 'done'
+        )
+    `;
+
   /** Replaces a card's dependencies after checking they stay on one level and form no cycle. */
   const replaceDeps = Effect.fn("BoardService.replaceDeps")(function* (
     row: CardRow,
@@ -624,9 +713,22 @@ const make = Effect.gen(function* () {
     }
     for (const blockerId of wanted) {
       const blocker = yield* requireCard(blockerId);
-      if (blocker.parent_card_id !== row.parent_card_id) {
+      if (blocker.parent_card_id === row.parent_card_id) continue;
+      // A task may also wait on another top-level card, such as a requirement whose work must
+      // be done first, but not on its own requirement, which only finishes after it.
+      const otherTopLevel =
+        row.parent_card_id !== null &&
+        blocker.parent_card_id === null &&
+        blocker.card_id !== row.parent_card_id &&
+        (blocker.draft === 0 || blocker.part_of_card_id === row.parent_card_id);
+      // A sub-requirement may start after some of its requirement's tasks.
+      const partWaitsOnWhole =
+        row.parent_card_id === null &&
+        row.part_of_card_id !== null &&
+        blocker.parent_card_id === row.part_of_card_id;
+      if (!otherTopLevel && !partWaitsOnWhole) {
         return yield* boardError(
-          "A task can only wait on tasks of its own requirement, and a top-level card on top-level cards.",
+          "A task can wait on tasks of its own requirement or on another top-level card; a top-level card only on top-level cards.",
           { cardId: row.card_id },
         );
       }
@@ -635,11 +737,18 @@ const make = Effect.gen(function* () {
       SELECT card_id, blocked_by_card_id FROM board_card_deps WHERE card_id <> ${row.card_id}
     `;
     const graph = new Map<string, Array<string>>();
-    for (const dep of others) {
-      const list = graph.get(dep.card_id) ?? [];
-      list.push(dep.blocked_by_card_id);
-      graph.set(dep.card_id, list);
-    }
+    const link = (from: string, to: string) => {
+      const list = graph.get(from) ?? [];
+      list.push(to);
+      graph.set(from, list);
+    };
+    for (const dep of others) link(dep.card_id, dep.blocked_by_card_id);
+    // A requirement finishes only after its tasks, so it waits on each of them: a task waiting
+    // on another requirement whose tasks wait back on it is a circle too.
+    const children = yield* sql<{ card_id: string; parent_card_id: string }>`
+      SELECT card_id, parent_card_id FROM board_cards WHERE parent_card_id IS NOT NULL
+    `;
+    for (const child of children) link(child.parent_card_id, child.card_id);
     if (wanted.some((blockerId) => dependsOn(graph, blockerId, row.card_id))) {
       return yield* boardError("That would make the cards wait on each other in a circle.", {
         cardId: row.card_id,
@@ -929,11 +1038,20 @@ const make = Effect.gen(function* () {
         projectId = parent.project_id as ProjectId | null;
       }
     }
+    const partOf = mutation.partOfCardId ?? null;
+    if (partOf !== null) {
+      if (parentId !== null) {
+        return yield* boardError("A task cannot be a sub-requirement.", {
+          cardId: mutation.cardId,
+        });
+      }
+      yield* requireSubRequirementParent(partOf, mutation.cardId);
+    }
     yield* sql`
       INSERT INTO board_cards (card_id, title, details, column_key, project_id, due_date,
         pinned, sort_order, side_task_id, created_at, updated_at, completed_at, archived_at,
         parent_card_id, executor, acceptance, started_at, draft, module_id, added_by,
-        origin_card_id, steps)
+        origin_card_id, steps, part_of_card_id)
       VALUES (${mutation.cardId}, ${mutation.title}, ${mutation.details ?? ""}, ${column},
         ${projectId}, ${mutation.dueDate ?? null},
         ${mutation.pinned === true ? 1 : 0}, NULL, ${mutation.sideTaskId ?? null},
@@ -941,7 +1059,7 @@ const make = Effect.gen(function* () {
         ${parentId}, ${mutation.executor ?? "agent"}, ${mutation.acceptance ?? ""},
         ${column === "todo" ? null : now}, ${options.draft === true ? 1 : 0},
         ${parentId === null ? (mutation.moduleId ?? null) : null}, ${options.addedBy ?? null},
-        ${options.originCardId ?? null}, ${steps})
+        ${options.originCardId ?? null}, ${steps}, ${partOf})
     `;
     const blockedBy = mutation.blockedBy ?? [];
     if (blockedBy.length > 0) {
@@ -974,6 +1092,8 @@ const make = Effect.gen(function* () {
       yield* write(
         Effect.gen(function* () {
           const requirement = yield* requireCard(input.requirementId);
+          // A requirement still waiting for the user takes new tasks into its plan.
+          const draft = input.draft === true || requirement.draft !== 0;
           if (requirement.parent_card_id !== null) {
             return yield* boardError(
               "That card is a task; add the new task to its requirement instead.",
@@ -983,10 +1103,7 @@ const make = Effect.gen(function* () {
           // One plan waits per requirement: a new one takes the place of the last, never of tasks
           // the user already confirmed.
           if (input.replaceDrafts !== undefined && input.replaceDrafts !== false) {
-            const drafts = (yield* sql<{ card_id: string }>`
-              SELECT card_id FROM board_cards
-              WHERE parent_card_id = ${input.requirementId} AND draft = 1
-            `).map((row) => row.card_id);
+            const drafts = yield* planCardsToDelete(input.requirementId);
             if (drafts.length === 0 && input.replaceDrafts === "required") {
               return yield* boardError(
                 "That plan no longer waits for the user: they confirmed or turned it down. Tell the user before changing tasks already on the board.",
@@ -995,20 +1112,59 @@ const make = Effect.gen(function* () {
             }
             yield* deleteCards(drafts);
           }
+          const firstPart = input.tasks.findIndex((task) => task.subRequirement === true);
+          if (firstPart !== -1) {
+            yield* requireSubRequirementParent(input.requirementId, ids[firstPart] as string);
+          }
+          // In the plan's order, so the board lists them as planned; a sub-requirement comes
+          // before its tasks.
           for (const [index, task] of input.tasks.entries()) {
+            if (task.subRequirement === true) {
+              if (task.partOf !== undefined) {
+                return yield* boardError("A sub-requirement cannot be part of another one.");
+              }
+              yield* createCard(
+                {
+                  type: "card.create",
+                  cardId: ids[index] as BoardCardId,
+                  title: task.title as BoardCard["title"],
+                  partOfCardId: input.requirementId,
+                  projectId: requirement.project_id as ProjectId | null,
+                  ...(task.details === undefined ? {} : { details: task.details }),
+                  ...(task.acceptance === undefined ? {} : { acceptance: task.acceptance }),
+                },
+                now,
+                {
+                  draft,
+                  ...(input.addedBy === undefined ? {} : { addedBy: input.addedBy }),
+                },
+              );
+              continue;
+            }
+            const part = task.partOf === undefined ? undefined : byRef.get(task.partOf);
+            if (
+              task.partOf !== undefined &&
+              (part === undefined ||
+                input.tasks[ids.indexOf(part)]?.subRequirement !== true ||
+                ids.indexOf(part) > index)
+            ) {
+              return yield* boardError(
+                `“${task.title}” is part of “${task.partOf}”, which is no sub-requirement of this plan.`,
+              );
+            }
             yield* createCard(
               {
                 type: "card.create",
                 cardId: ids[index] as BoardCardId,
                 title: task.title as BoardCard["title"],
-                parentCardId: input.requirementId,
+                parentCardId: part ?? input.requirementId,
                 ...(task.details === undefined ? {} : { details: task.details }),
                 ...(task.acceptance === undefined ? {} : { acceptance: task.acceptance }),
                 ...(task.executor === undefined ? {} : { executor: task.executor }),
               },
               now,
               {
-                draft: input.draft === true,
+                draft,
                 ...(input.addedBy === undefined ? {} : { addedBy: input.addedBy }),
                 originCardId: input.originCardId ?? null,
                 steps: (task.steps ?? []).map((step) => ({
@@ -1038,11 +1194,54 @@ const make = Effect.gen(function* () {
             }
           }
           yield* rollup(input.requirementId, now);
+          for (const [index, task] of input.tasks.entries()) {
+            if (task.subRequirement === true) yield* rollup(ids[index] as string, now);
+          }
         }),
       );
       return ids;
     },
   );
+
+  /** A requirement's planned sub-requirements that still wait for the user. */
+  const draftParts = (requirementId: string) =>
+    sql<{ card_id: string }>`
+      SELECT card_id FROM board_cards
+      WHERE part_of_card_id = ${requirementId} AND draft = 1 AND archived_at IS NULL
+    `.pipe(Effect.map((rows) => rows.map((row) => row.card_id)));
+
+  /**
+   * What a requirement's plan waiting for the user holds: its draft tasks, its draft
+   * sub-requirements, and their draft tasks.
+   */
+  const planCards = Effect.fn("BoardService.planCards")(function* (requirementId: string) {
+    const tasks = (yield* sql<{ card_id: string }>`
+      SELECT card_id FROM board_cards
+      WHERE parent_card_id = ${requirementId} AND draft = 1 AND archived_at IS NULL
+    `).map((row) => row.card_id);
+    const parts = yield* draftParts(requirementId);
+    const partTasks = yield* Effect.forEach(parts, (part) =>
+      sql<{ card_id: string }>`
+        SELECT card_id FROM board_cards
+        WHERE parent_card_id = ${part} AND draft = 1 AND archived_at IS NULL
+      `.pipe(Effect.map((rows) => rows.map((row) => row.card_id))),
+    );
+    return [...tasks, ...parts, ...partTasks.flat()];
+  });
+
+  /** A plan's cards with everything under its sub-requirements, for taking the plan away. */
+  const planCardsToDelete = Effect.fn("BoardService.planCardsToDelete")(function* (
+    requirementId: string,
+  ) {
+    const planned = yield* planCards(requirementId);
+    const parts = yield* draftParts(requirementId);
+    const under = yield* Effect.forEach(parts, (part) =>
+      sql<{ card_id: string }>`SELECT card_id FROM board_cards WHERE parent_card_id = ${part}`.pipe(
+        Effect.map((rows) => rows.map((row) => row.card_id)),
+      ),
+    );
+    return [...new Set([...planned, ...under.flat()])];
+  });
 
   /**
    * Refuses when the planned tasks are not the ones the user saw: an agent revised the plan
@@ -1053,9 +1252,7 @@ const make = Effect.gen(function* () {
     seen: ReadonlyArray<string> | undefined,
   ) {
     if (seen === undefined) return;
-    const now = (yield* sql<{ card_id: string }>`
-      SELECT card_id FROM board_cards WHERE parent_card_id = ${requirementId} AND draft = 1
-    `).map((row) => row.card_id);
+    const now = yield* planCards(requirementId);
     if (now.length !== seen.length || now.some((id) => !seen.includes(id))) {
       return yield* boardError("The plan changed since you looked at it. Look at it again.", {
         cardId: requirementId,
@@ -1070,11 +1267,13 @@ const make = Effect.gen(function* () {
       (id) =>
         Effect.gen(function* () {
           yield* sql`DELETE FROM board_card_threads WHERE card_id = ${id}`;
+          yield* sql`DELETE FROM board_card_past_threads WHERE card_id = ${id}`;
           yield* sql`
             DELETE FROM board_card_deps WHERE card_id = ${id} OR blocked_by_card_id = ${id}
           `;
           yield* sql`DELETE FROM board_card_summaries WHERE card_id = ${id}`;
           yield* sql`DELETE FROM board_cards WHERE card_id = ${id}`;
+          yield* sql`UPDATE board_cards SET part_of_card_id = NULL WHERE part_of_card_id = ${id}`;
         }),
       { discard: true },
     );
@@ -1154,13 +1353,30 @@ const make = Effect.gen(function* () {
       WHERE links.card_id = ${cardId} AND links.thread_id <> ${threadId ?? ""}
     `;
 
-  /** What a card still waits on: blockers neither done nor archived. */
+  /**
+   * What a card still waits on: blockers not archived and not finished. A blocker with tasks is
+   * finished when all its live tasks are done (`blockerHolds`).
+   */
   const waitingOn = (cardId: string) =>
     sql<{ title: string }>`
       SELECT blocker.title FROM board_card_deps AS dep
       JOIN board_cards AS blocker ON blocker.card_id = dep.blocked_by_card_id
-      WHERE dep.card_id = ${cardId}
-        AND blocker.archived_at IS NULL AND blocker.column_key <> 'done'
+      WHERE (dep.card_id = ${cardId}
+        OR dep.card_id = (SELECT parent_card_id FROM board_cards WHERE card_id = ${cardId}))
+        AND blocker.archived_at IS NULL
+        AND CASE
+          WHEN EXISTS (
+            SELECT 1 FROM board_cards AS task
+            WHERE task.parent_card_id = blocker.card_id AND task.archived_at IS NULL
+              AND task.draft = 0
+          )
+          THEN EXISTS (
+            SELECT 1 FROM board_cards AS task
+            WHERE task.parent_card_id = blocker.card_id AND task.archived_at IS NULL
+              AND task.draft = 0 AND task.column_key <> 'done'
+          )
+          ELSE blocker.column_key <> 'done'
+        END
     `;
 
   const claimTask: BoardService["Service"]["claimTask"] = Effect.fn("BoardService.claimTask")(
@@ -1179,9 +1395,14 @@ const make = Effect.gen(function* () {
             return false;
           }
           const requirement = yield* readCardRow(row.parent_card_id);
+          // A sub-requirement follows the switch of the requirement it is part of.
+          const whole =
+            requirement?.part_of_card_id == null
+              ? null
+              : yield* readCardRow(requirement.part_of_card_id);
           if (
             requirement === null ||
-            requirement.auto_advance === 0 ||
+            (requirement.auto_advance === 0 && whole?.auto_advance !== 1) ||
             requirement.archived_at !== null ||
             requirement.draft !== 0 ||
             requirement.column_key === "done"
@@ -1300,6 +1521,7 @@ const make = Effect.gen(function* () {
             );
           }
           yield* attach(input.cardId, input.threadId, now);
+          if (row.parent_card_id !== null) yield* claimHome(row.parent_card_id, input.threadId);
           if (row.column_key !== "doing") yield* setColumn(input.cardId, "doing", now);
           else
             yield* sql`UPDATE board_cards SET updated_at = ${now} WHERE card_id = ${input.cardId}`;
@@ -1316,17 +1538,43 @@ const make = Effect.gen(function* () {
       const task = cards.find((card) => card.id === cardId);
       if (task === undefined) return yield* boardError("The card was not found.", { cardId });
       const requirement = cards.find((card) => card.id === task.parentCardId) ?? null;
+      const byId = new Map(cards.map((card) => [card.id, card]));
+      const waitedOn = new Set(blockersOf(task, byId));
       const upstream = yield* Effect.forEach(
-        cards.filter((card) => task.blockedBy.includes(card.id)),
+        cards.filter((card) => waitedOn.has(card.id)),
         (card) =>
-          newestSummary(card.id).pipe(
-            Effect.map((summary) => ({
+          Effect.gen(function* () {
+            const summary = yield* newestSummary(card.id);
+            const parts = cards.filter(
+              (entry) =>
+                entry.parentCardId === card.id && entry.archivedAt === null && !entry.draft,
+            );
+            // Another requirement, finished but not yet accepted, has no summary of its own yet:
+            // its tasks' newest ones say what came of it.
+            const partSummaries =
+              summary === null && parts.length > 0
+                ? (yield* Effect.forEach(parts, (part) => newestSummary(part.id))).filter(
+                    (entry): entry is BoardCardSummary => entry !== null,
+                  )
+                : [];
+            return {
               title: card.title,
-              headline: summary?.headline ?? card.summaryHeadline,
-              decisions: summary?.decisions ?? [],
-              openItems: summary?.openItems ?? "",
+              headline:
+                summary?.headline ??
+                card.summaryHeadline ??
+                (partSummaries.length > 0
+                  ? partSummaries.map((entry) => entry.headline).join("; ")
+                  : null),
+              decisions: summary?.decisions ?? partSummaries.flatMap((entry) => entry.decisions),
+              openItems:
+                summary?.openItems ??
+                partSummaries
+                  .map((entry) => entry.openItems.trim())
+                  .filter((text) => text.length > 0)
+                  .join("\n"),
               branch: options.upstreamBranches?.get(card.id) ?? null,
-            })),
+            };
+          }).pipe(
             Effect.mapError((cause) => boardError("Could not read a summary.", { cardId, cause })),
           ),
       );
@@ -1353,6 +1601,25 @@ const make = Effect.gen(function* () {
           yield* write(
             Effect.gen(function* () {
               const row = yield* requireCard(mutation.cardId);
+              const partOf =
+                mutation.partOfCardId === undefined ? row.part_of_card_id : mutation.partOfCardId;
+              if (partOf !== null && partOf !== row.part_of_card_id) {
+                if (row.parent_card_id !== null) {
+                  return yield* boardError("A task cannot be a sub-requirement.", {
+                    cardId: mutation.cardId,
+                  });
+                }
+                const parts = yield* sql<{ card_id: string }>`
+                  SELECT card_id FROM board_cards WHERE part_of_card_id = ${mutation.cardId}
+                `;
+                if (parts.length > 0) {
+                  return yield* boardError(
+                    "That requirement has sub-requirements of its own; sub-requirements go one level deep.",
+                    { cardId: mutation.cardId },
+                  );
+                }
+                yield* requireSubRequirementParent(partOf, mutation.cardId);
+              }
               const steps =
                 mutation.steps === undefined
                   ? row.steps
@@ -1380,6 +1647,8 @@ const make = Effect.gen(function* () {
                   start_date = ${mutation.startDate === undefined ? row.start_date : mutation.startDate},
                   module_id = ${mutation.moduleId === undefined ? row.module_id : mutation.moduleId},
                   steps = ${steps},
+                  home_thread_id = ${mutation.homeThreadId === undefined ? row.home_thread_id : mutation.homeThreadId},
+                  part_of_card_id = ${partOf},
                   updated_at = ${now}
                 WHERE card_id = ${mutation.cardId}
               `;
@@ -1409,9 +1678,11 @@ const make = Effect.gen(function* () {
         case "card.attachThread": {
           yield* write(
             Effect.gen(function* () {
-              yield* requireCard(mutation.cardId);
+              const row = yield* requireCard(mutation.cardId);
               yield* attach(mutation.cardId, mutation.threadId, now);
               yield* sql`UPDATE board_cards SET updated_at = ${now} WHERE card_id = ${mutation.cardId}`;
+              if (row.parent_card_id !== null)
+                yield* claimHome(row.parent_card_id, mutation.threadId);
               // A running thread brings its card along; one that already stopped leaves it be.
               yield* flowCard(mutation.cardId, { allowReview: false }, now);
             }),
@@ -1431,6 +1702,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const row = yield* requireCard(mutation.cardId);
               const archiving = mutation.type === "card.archive";
+              if (archiving === (row.archived_at !== null)) return;
               yield* sql`
                 UPDATE board_cards
                 SET archived_at = ${archiving ? now : null}, updated_at = ${now}
@@ -1534,7 +1806,11 @@ const make = Effect.gen(function* () {
                   cardId: mutation.cardId,
                 });
               }
-              if (row.column_key !== "doing") yield* setColumn(mutation.cardId, "doing", now);
+              // With no thread on it any more, nothing would pick it up in doing: it waits to be
+              // started again, by the requirement's thread or the user.
+              const working = (yield* otherLiveThreads(mutation.cardId, null)).length > 0;
+              const column = working || row.parent_card_id === null ? "doing" : "todo";
+              if (row.column_key !== column) yield* setColumn(mutation.cardId, column, now);
               yield* rollup(row.parent_card_id, now);
             }),
           );
@@ -1552,7 +1828,7 @@ const make = Effect.gen(function* () {
                   cardId: mutation.cardId,
                 });
               }
-              if (row.column_key !== "todo" || threads.length > 0) {
+              if (row.column_key !== "todo" || threads.length > 0 || row.started_at !== null) {
                 return yield* boardError("That task has started; archive it instead.", {
                   cardId: mutation.cardId,
                 });
@@ -1571,8 +1847,17 @@ const make = Effect.gen(function* () {
               yield* sql`
                 UPDATE board_cards SET draft = 0, updated_at = ${now}
                 WHERE (card_id = ${mutation.cardId} OR parent_card_id = ${mutation.cardId})
-                  AND draft = 1
+                  AND draft = 1 AND archived_at IS NULL
               `;
+              // Its sub-requirements and their tasks come with it.
+              for (const part of yield* draftParts(mutation.cardId)) {
+                yield* sql`
+                  UPDATE board_cards SET draft = 0, updated_at = ${now}
+                  WHERE (card_id = ${part} OR parent_card_id = ${part})
+                    AND draft = 1 AND archived_at IS NULL
+                `;
+                yield* rollup(part, now);
+              }
               yield* rollup(mutation.cardId, now);
             }),
           );
@@ -1584,17 +1869,17 @@ const make = Effect.gen(function* () {
               const row = yield* requireCard(mutation.cardId);
               yield* samePlan(mutation.cardId, mutation.taskIds);
               if (row.draft !== 0) {
-                // A draft requirement goes with all of its tasks.
+                // A draft requirement goes with all of its tasks and planned sub-requirements.
                 const tasks = (yield* sql<{ card_id: string }>`
                   SELECT card_id FROM board_cards WHERE parent_card_id = ${mutation.cardId}
                 `).map((task) => task.card_id);
-                yield* deleteCards([mutation.cardId, ...tasks]);
+                yield* deleteCards([
+                  mutation.cardId,
+                  ...tasks,
+                  ...(yield* planCardsToDelete(mutation.cardId)),
+                ]);
               } else {
-                const drafts = (yield* sql<{ card_id: string }>`
-                  SELECT card_id FROM board_cards
-                  WHERE parent_card_id = ${mutation.cardId} AND draft = 1
-                `).map((task) => task.card_id);
-                yield* deleteCards(drafts);
+                yield* deleteCards(yield* planCardsToDelete(mutation.cardId));
                 yield* rollup(mutation.cardId, now);
               }
             }),
@@ -1712,6 +1997,9 @@ const make = Effect.gen(function* () {
     addTasks,
     startTask,
     claimTask,
+    claimHome: Effect.fn("BoardService.claimHome")(function* (requirementId, threadId) {
+      yield* write(claimHome(requirementId, threadId));
+    }),
     releaseTask,
     setSteps,
     taskPrompt,

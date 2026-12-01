@@ -23,6 +23,7 @@ import {
   ChevronDownIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -31,6 +32,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import {
+  deleteCardForever,
   type EnvironmentBoardCard,
   mutateBoard,
   newBoardCardId,
@@ -666,6 +668,7 @@ export function BoardView({
         <BoardCardItem
           card={card}
           tasks={tasksFor(card)}
+          board={board.cards}
           projectName={projectNameOf(card)}
           today={today}
           onOpen={() => openCardView(card)}
@@ -770,6 +773,14 @@ export function BoardView({
               <ArchiveRestoreIcon />
               {gt("Restore")}
             </Button>
+            <Button
+              size="xs"
+              variant="ghost-destructive"
+              onClick={() => void deleteCardForever(card)}
+            >
+              <Trash2Icon />
+              {gt("Delete for good")}
+            </Button>
           </div>
         ))
       )}
@@ -835,6 +846,7 @@ export function BoardView({
       briefEnabled={board.briefEnabled}
       modules={board.modules}
       cards={board.cards.filter(matchesProject)}
+      boardCards={board.cards}
       projects={projects}
       now={now}
       onOpenCard={openCardView}

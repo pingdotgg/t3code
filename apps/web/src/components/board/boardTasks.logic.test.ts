@@ -1,25 +1,30 @@
-import { type BoardCard, BoardCardId, ThreadId } from "@t3tools/contracts";
+import { type BoardCard, BoardCardId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type ThreadActivity,
   parseStepLines,
   applyBrief,
+  planIdsOf,
+  planRowsOf,
   briefHint,
   draftPlans,
-  expandedTaskOf,
+  elapsedClock,
   groupDecisions,
   joinDocPath,
   lastSevenDays,
   matchDecisions,
   mergeTodayList,
+  openTasksOf,
   parseDecisionLines,
   planToday,
   requirementProgress,
   stepProgress,
   taskPrompt,
+  taskRunOf,
   taskState,
   tasksOf,
+  toggleOpen,
   upcomingDue,
 } from "./boardTasks.logic";
 
@@ -58,6 +63,9 @@ const card = (name: string, fields: Partial<BoardCard> = {}): Card => ({
   originCardId: null,
   addedByAgent: false,
   steps: [],
+  homeThreadId: null,
+  partOfCardId: null,
+  pastThreadIds: [],
   ...fields,
 });
 
@@ -79,6 +87,17 @@ describe("task state", () => {
       waiting: 1,
       total: 3,
     });
+  });
+
+  it("waits on what its requirement waits on too", () => {
+    // A sub-requirement starts after the whole's "api"; its own first task waits with it.
+    const api = card("api", { parentCardId: id("pay") });
+    const refunds = card("refunds", { partOfCardId: id("pay"), blockedBy: [id("api")] });
+    const endpoint = card("endpoint", { parentCardId: id("refunds") });
+    const byId = new Map([api, refunds, endpoint].map((entry) => [entry.id, entry]));
+    expect(taskState(endpoint, byId)).toBe("waiting");
+    const done = new Map(byId).set(api.id, { ...api, column: "done" });
+    expect(taskState(endpoint, done)).toBe("ready");
   });
 
   it("does not wait on a blocker that was archived or deleted", () => {
@@ -369,6 +388,50 @@ describe("proposed plans", () => {
   });
 });
 
+describe("sub-requirements in a plan", () => {
+  it("lists them among the tasks in plan order, archived ones left out", () => {
+    const at = (day: number) => `2026-11-0${day}T00:00:00.000Z`;
+    const cards = [
+      card("ship", { parentCardId: id("pay"), createdAt: at(4) }),
+      card("refunds", { partOfCardId: id("pay"), createdAt: at(3) }),
+      card("old", { partOfCardId: id("pay"), createdAt: at(2), archivedAt: at(5) }),
+      card("api", { parentCardId: id("pay"), createdAt: at(1) }),
+      card("endpoint", { parentCardId: id("refunds"), createdAt: at(3) }),
+      card("other", { createdAt: at(1) }),
+    ];
+    expect(planRowsOf(cards, id("pay")).map((entry) => entry.key)).toEqual([
+      "api",
+      "refunds",
+      "ship",
+    ]);
+  });
+
+  it("takes or turns down a plan with every task, sub-requirement and sub-requirement task", () => {
+    const drafts = [
+      card("ship", { draft: true, parentCardId: id("pay") }),
+      card("recon", { draft: true, parentCardId: id("refunds") }),
+      card("endpoint", { draft: true, parentCardId: id("refunds") }),
+      card("refunds", { draft: true, partOfCardId: id("pay") }),
+      card("api", { draft: true, parentCardId: id("pay") }),
+      card("elsewhere", { draft: true, parentCardId: id("other") }),
+    ];
+    expect(planIdsOf(drafts, id("pay"))).toEqual(
+      ["api", "refunds", "endpoint", "recon", "ship"].map(id),
+    );
+  });
+
+  it("keeps a draft sub-requirement inside its requirement's plan", () => {
+    const env = (entry: Card) => ({ ...entry, environmentId: "local" });
+    const pay = env(card("pay"));
+    const refunds = env(card("refunds", { draft: true, partOfCardId: id("pay") }));
+    const endpoint = env(card("endpoint", { draft: true, parentCardId: id("refunds") }));
+    const plans = draftPlans([pay], [endpoint, refunds]);
+    expect(
+      plans.map((plan) => [plan.requirement.key, plan.isNew, plan.tasks.map((t) => t.key)]),
+    ).toEqual([["pay", false, ["endpoint"]]]);
+  });
+});
+
 describe("a task's steps", () => {
   it("counts the agent's steps and names the one it is on", () => {
     expect(stepProgress([])).toBeNull();
@@ -381,12 +444,27 @@ describe("a task's steps", () => {
     ).toEqual({ done: 1, total: 3, current: "Embed the form" });
   });
 
-  it("opens the task under way until the user picks one or closes it", () => {
-    const tasks = [card("a", { column: "done" }), card("b", { column: "doing" })];
-    expect(expandedTaskOf(tasks, undefined)).toBe(tasks[1]?.id);
-    expect(expandedTaskOf(tasks, tasks[0]?.id)).toBe(tasks[0]?.id);
-    expect(expandedTaskOf(tasks, null)).toBeNull();
-    expect(expandedTaskOf([card("c")], undefined)).toBeNull();
+  it("opens every task under way until the user opens or closes one", () => {
+    const tasks = [
+      card("a", { column: "done" }),
+      card("b", { column: "doing" }),
+      card("c", { column: "doing" }),
+      card("d", { column: "review" }),
+    ];
+    const [a, b, c] = tasks.map((task) => task.id as string);
+    expect([...openTasksOf(tasks, undefined)]).toEqual([b, c]);
+    expect([...openTasksOf([card("e")], undefined)]).toEqual([]);
+    // Opened from elsewhere, one more joins the ones under way.
+    expect([...openTasksOf(tasks, { ids: [a!], toggled: false })]).toEqual([b, c, a]);
+    // Once the user toggles in the list, only their own set is open.
+    expect([...openTasksOf(tasks, { ids: [c!], toggled: true })]).toEqual([c]);
+    expect([...openTasksOf(tasks, { ids: [], toggled: true })]).toEqual([]);
+  });
+
+  it("opens or closes only the task clicked", () => {
+    expect(toggleOpen(new Set(["b", "c"]), "a")).toEqual(["b", "c", "a"]);
+    expect(toggleOpen(new Set(["b", "c"]), "b")).toEqual(["c"]);
+    expect(toggleOpen([], "a")).toEqual(["a"]);
   });
 });
 
@@ -423,5 +501,66 @@ describe("typed steps", () => {
     // Saved as shown, a step whose text has a bar in it stays whole.
     const piped = [{ text: "Run build | tee log", status: "pending" as const }];
     expect(parseStepLines("Run build | tee log", piped)).toEqual(piped);
+  });
+});
+
+describe("a task's run", () => {
+  const idleThread = {
+    hasActionableProposedPlan: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    interactionMode: "default" as const,
+    latestRun: null,
+    runtime: {
+      status: "idle" as const,
+      providerName: "Codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      activeRunId: null,
+      lastError: null,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    },
+  };
+  const working = {
+    ...idleThread,
+    runtime: {
+      ...idleThread.runtime,
+      status: "running" as const,
+      activeRunId: "run-1" as never,
+      activityStartedAt: "2026-12-01T10:00:00.000Z",
+    },
+  };
+  const older = ThreadId.make("thread:older");
+  const newest = ThreadId.make("thread:newest");
+  const task = card("task", { column: "doing", threadIds: [older, newest] });
+  const runWith = (
+    shell: ReturnType<Parameters<typeof taskRunOf>[1]>,
+    fields: Partial<BoardCard> = {},
+  ) =>
+    taskRunOf({ ...task, ...fields }, (threadId) =>
+      threadId === newest ? shell : { ...idleThread, hasPendingApprovals: true },
+    );
+
+  it("reads the newest thread: working since it started, waiting on the user, or idle", () => {
+    expect(runWith(working)).toEqual({ kind: "working", since: "2026-12-01T10:00:00.000Z" });
+    expect(runWith({ ...idleThread, hasPendingApprovals: true })).toEqual({ kind: "waiting" });
+    expect(runWith({ ...idleThread, hasPendingUserInput: true })).toEqual({ kind: "waiting" });
+    // A question beats work, as on the sidebar's pill.
+    expect(runWith({ ...working, hasPendingUserInput: true })).toEqual({ kind: "waiting" });
+    expect(runWith(idleThread)).toEqual({ kind: "idle" });
+    expect(runWith(undefined)).toEqual({ kind: "idle" });
+  });
+
+  it("runs only for a task under way, review included", () => {
+    expect(runWith(working, { column: "review" }).kind).toBe("working");
+    expect(runWith(working, { column: "todo" }).kind).toBe("idle");
+    expect(runWith(working, { column: "done" }).kind).toBe("idle");
+    expect(runWith(working, { threadIds: [] }).kind).toBe("idle");
+  });
+
+  it("shows how long it has run as a clock", () => {
+    expect(elapsedClock(192_000)).toBe("3:12");
+    expect(elapsedClock(5_400)).toBe("0:05");
+    expect(elapsedClock(3_725_000)).toBe("1:02:05");
+    expect(elapsedClock(-1_000)).toBe("0:00");
   });
 });

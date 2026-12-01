@@ -152,6 +152,23 @@ export const BoardCard = Schema.Struct({
   addedByAgent: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   /** The agent's steps for this task, in order, as it last reported them. */
   steps: Schema.Array(BoardTaskStep).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /**
+   * A requirement's own thread: its agent tasks are done there one after another. Null until a
+   * thread plans or starts its work.
+   */
+  homeThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /**
+   * The requirement this one is a part of: a sub-requirement, worked in its own thread, that
+   * tasks of that requirement wait on.
+   */
+  partOfCardId: Schema.NullOr(BoardCardId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  /**
+   * Threads that worked on it and moved on to another card, such as a requirement's thread on
+   * its next task. Oldest first.
+   */
+  pastThreadIds: Schema.Array(ThreadId).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 export type BoardCard = typeof BoardCard.Type;
 
@@ -347,6 +364,8 @@ export const BoardMutation = Schema.Union([
     blockedBy: Schema.optional(Schema.Array(BoardCardId).check(Schema.isMaxLength(MAX_BLOCKERS))),
     /** Only a top-level card takes a module; a task belongs to its requirement's. */
     moduleId: Schema.optional(Schema.NullOr(BoardModuleId)),
+    /** Makes the top-level card a sub-requirement of this requirement. */
+    partOfCardId: Schema.optional(Schema.NullOr(BoardCardId)),
   }),
   Schema.Struct({
     type: Schema.Literal("card.update"),
@@ -364,6 +383,10 @@ export const BoardMutation = Schema.Union([
     moduleId: Schema.optional(Schema.NullOr(BoardModuleId)),
     /** The whole step list, as the user edits a planned task's steps. */
     steps: Schema.optional(Schema.Array(BoardTaskStep).check(Schema.isMaxLength(MAX_TASK_STEPS))),
+    /** A requirement's own thread; null lets the next task start a new one. */
+    homeThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+    /** Makes the top-level card a sub-requirement of this requirement, or null a plain one again. */
+    partOfCardId: Schema.optional(Schema.NullOr(BoardCardId)),
   }),
   Schema.Struct({
     // Replaces the card's whole dependency list. Tasks depend on tasks of the same requirement,
@@ -487,6 +510,41 @@ export interface BoardTaskPromptOptions {
  * The first message for a task's thread: the work, its requirement, what done means, what the
  * tasks before it concluded, and how to hand it back. Agent-facing, so it stays English.
  */
+/**
+ * Whether a card something waits on still holds it back. Archived or gone, it does not. A card
+ * with tasks (a requirement another requirement's task waits on) holds it until every live task is
+ * done, whichever column it sits in, so its own acceptance does not keep the next work waiting;
+ * a card without tasks holds it until it is done.
+ */
+export function blockerHolds(
+  blocker: Pick<BoardCard, "id" | "column" | "archivedAt" | "parentCardId"> | undefined,
+  cards: Iterable<Pick<BoardCard, "parentCardId" | "archivedAt" | "draft" | "column">>,
+): boolean {
+  if (blocker === undefined || blocker.archivedAt !== null) return false;
+  // A task has no tasks of its own: its column says it all.
+  if (blocker.parentCardId !== null) return blocker.column !== "done";
+  let tasks = 0;
+  for (const card of cards) {
+    if (card.parentCardId !== blocker.id || card.archivedAt !== null || card.draft) continue;
+    if (card.column !== "done") return true;
+    tasks += 1;
+  }
+  return tasks === 0 && blocker.column !== "done";
+}
+
+/**
+ * Every card a card waits on: its own, and for a task its requirement's too, so a
+ * sub-requirement's work starts only once what the sub-requirement waits on is done.
+ */
+export function blockersOf(
+  card: Pick<BoardCard, "blockedBy" | "parentCardId">,
+  byId: { readonly get: (id: BoardCardId) => Pick<BoardCard, "blockedBy"> | undefined },
+): ReadonlyArray<BoardCardId> {
+  const inherited =
+    card.parentCardId === null ? [] : (byId.get(card.parentCardId)?.blockedBy ?? []);
+  return inherited.length === 0 ? card.blockedBy : [...card.blockedBy, ...inherited];
+}
+
 export function boardTaskPrompt(
   task: Pick<BoardCard, "title" | "details" | "acceptance"> & Partial<Pick<BoardCard, "steps">>,
   requirement: Pick<BoardCard, "title"> | null,

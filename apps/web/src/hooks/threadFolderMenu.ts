@@ -1,12 +1,14 @@
 import {
   type EnvironmentThreadFolder,
   scopedThreadFolderKey,
+  threadFolderTree,
 } from "@t3tools/client-runtime/state/thread-folders";
 import {
   type ContextMenuItem,
   type EnvironmentId,
   MAX_THREAD_FOLDER_MOVE_THREADS,
   ThreadFolderId,
+  threadFolderPath,
   type ThreadId,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
@@ -60,15 +62,18 @@ export function moveToFolderMenuItem(
     disabled,
     children: [
       { id: "folder:new", label: resolve(msg("New folder…")), disabled },
-      ...folders.map((folder, index) => ({
-        id: `${FOLDER_ID_PREFIX}${folder.id}` as const,
-        label: folder.name,
-        checked:
-          input.threadIds.length > 0 &&
-          input.threadIds.every((id) => folder.threadIds.includes(id)),
-        separatorBefore: index === 0,
-        disabled,
-      })),
+      // Screen order; a subfolder reads "Parent / Child".
+      ...threadFolderTree(folders)
+        .flatMap(({ folder, children }) => [folder, ...children])
+        .map((folder, index) => ({
+          id: `${FOLDER_ID_PREFIX}${folder.id}` as const,
+          label: threadFolderPath(folders, folder),
+          checked:
+            input.threadIds.length > 0 &&
+            input.threadIds.every((id) => folder.threadIds.includes(id)),
+          separatorBefore: index === 0,
+          disabled,
+        })),
       ...(isFiled
         ? [
             {

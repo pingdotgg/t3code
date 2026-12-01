@@ -1,7 +1,10 @@
 import {
   layoutThreadFolders,
-  resolveThreadFolderPlacement,
+  resolveThreadFolderBlockPlacement,
+  threadFolderBlockThreads,
   type EnvironmentThreadFolder,
+  type ThreadFolderBlock,
+  type ThreadFolderPlacement,
 } from "@t3tools/client-runtime/state/thread-folders";
 import { sortActiveThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -113,58 +116,93 @@ export function foldSidebarThreadFolders<T extends EnvironmentThreadShell>(input
   const unfiled = new Set(layout.unfiled);
   const sectionOf = new Map(ordered.map(({ thread, section }) => [thread, section]));
   const isRoute = (thread: T) => `${thread.environmentId}:${thread.id}` === input.routeThreadKey;
+  const isParked = (row: { readonly section: SidebarFolderSection }) =>
+    row.section === "snoozed" || row.section === "settled";
+  // A subfolder shows inside its parent, on the parent's shelf, and folds away with it.
+  const foldBlock = (
+    block: ThreadFolderBlock<T>,
+    placement: ThreadFolderPlacement,
+    parent: { readonly key: string; readonly folderCollapsed: boolean } | null,
+  ) => {
+    const own = block.threads.map((thread) => ({ thread, section: sectionOf.get(thread)! }));
+    // A parent's header speaks for its subfolders too.
+    const all = threadFolderBlockThreads(block).map((thread) => ({
+      thread,
+      section: sectionOf.get(thread)!,
+    }));
+    const parked = own.filter(isParked);
+    // Only an open folder folds its parked members; on a shelf they are the whole folder.
+    const parkedFolded =
+      placement === "open" && parked.length > 0 && !input.parkedOpenKeys.has(block.key);
+    const rows = parkedFolded ? own.filter((row) => !parked.includes(row)) : own;
+    // Settled folders start collapsed, so a stored key flips each folder from its default.
+    const settled = placement === "settled";
+    const folderCollapsed =
+      parent?.folderCollapsed === true || input.collapsedKeys.has(block.key) !== settled;
+    const collapsed = folderCollapsed || (placement !== "open" && !input.shelfExpanded[placement]);
+    // Fork: a folder the user closed hides every member; only a closed shelf keeps the open
+    // thread in view.
+    const keptRows = folderCollapsed ? [] : own.filter((row) => isRoute(row.thread));
+    const hidden = collapsed ? all.filter((row) => !keptRows.includes(row)) : [];
+    const snoozed = all.filter((row) => row.section === "snoozed").map((row) => row.thread);
+    const ownSnoozed = parked.filter((row) => row.section === "snoozed").map((row) => row.thread);
+    return {
+      folder: block.folder,
+      key: block.key,
+      /** The threads filed in this folder itself. */
+      threads: block.threads,
+      /** Every thread the header counts: a parent's own and its subfolders'. */
+      groupThreads: all.map((row) => row.thread),
+      parentKey: parent?.key ?? null,
+      subfolderCount: block.children.length,
+      placement,
+      folderCollapsed,
+      collapsed,
+      settled,
+      // Every member settled, wherever the folder shows (a pinned one stays on top).
+      allSettled: all.length > 0 && all.every((row) => row.section === "settled"),
+      rows: collapsed ? keptRows : rows,
+      hiddenThreads: hidden.map((row) => row.thread),
+      // The header tally counts live members only; parked ones never light it.
+      liveThreads: all.filter((row) => !isParked(row)).map((row) => row.thread),
+      parked:
+        collapsed || placement !== "open" || parked.length === 0
+          ? null
+          : {
+              expanded: !parkedFolded,
+              snoozedCount: ownSnoozed.length,
+              settledCount: parked.length - ownSnoozed.length,
+              nextWakeAt: earliestSnoozeWake(ownSnoozed),
+            },
+      snoozedCount: snoozed.length,
+      nextWakeAt: placement === "snoozed" ? earliestSnoozeWake(snoozed) : null,
+    };
+  };
   return {
     pinnedThreads: input.pinnedThreads.filter((thread) => unfiled.has(thread)),
     activeThreads: input.activeThreads.filter((thread) => unfiled.has(thread)),
     workingThreads: input.workingThreads.filter((thread) => unfiled.has(thread)),
     snoozedThreads: input.snoozedThreads.filter((thread) => unfiled.has(thread)),
     settledThreads: input.settledThreads.filter((thread) => unfiled.has(thread)),
-    blocks: layout.blocks.map((block) => {
-      const all = block.threads.map((thread) => ({ thread, section: sectionOf.get(thread)! }));
-      const placement = resolveThreadFolderPlacement(
-        all.map((row) => row.section),
-        { folderPinned: block.folder.pinnedAt != null },
+    // Each parent then its subfolders. Every folder is listed, so counts add up even when a
+    // closed parent hides its subfolders; `shown` says which headers render.
+    blocks: layout.blocks.flatMap((block) => {
+      const placement = resolveThreadFolderBlockPlacement(block, (thread) =>
+        sectionOf.get(thread)!,
       );
-      const parked = all.filter((row) => row.section === "snoozed" || row.section === "settled");
-      // Only an open folder folds its parked members; on a shelf they are the whole folder.
-      const parkedFolded =
-        placement === "open" && parked.length > 0 && !input.parkedOpenKeys.has(block.key);
-      const rows = parkedFolded ? all.filter((row) => !parked.includes(row)) : all;
-      // Settled folders start collapsed, so a stored key flips each folder from its default.
-      const settled = placement === "settled";
-      const folderCollapsed = input.collapsedKeys.has(block.key) !== settled;
-      const collapsed =
-        folderCollapsed || (placement !== "open" && !input.shelfExpanded[placement]);
-      // Fork: a folder the user closed hides every member; only a closed shelf keeps the open
-      // thread in view.
-      const keptRows = folderCollapsed ? [] : all.filter((row) => isRoute(row.thread));
-      const hidden = collapsed ? all.filter((row) => !keptRows.includes(row)) : [];
-      const snoozed = parked.filter((row) => row.section === "snoozed").map((row) => row.thread);
-      return {
-        ...block,
-        placement,
-        collapsed,
-        settled,
-        // Every member settled, wherever the folder shows (a pinned one stays on top).
-        allSettled: all.length > 0 && all.every((row) => row.section === "settled"),
-        rows: collapsed ? keptRows : rows,
-        hiddenThreads: hidden.map((row) => row.thread),
-        // The header tally counts live members only; parked ones never light it.
-        liveThreads: all
-          .filter((row) => row.section !== "snoozed" && row.section !== "settled")
-          .map((row) => row.thread),
-        parked:
-          collapsed || placement !== "open" || parked.length === 0
-            ? null
-            : {
-                expanded: !parkedFolded,
-                snoozedCount: snoozed.length,
-                settledCount: parked.length - snoozed.length,
-                nextWakeAt: earliestSnoozeWake(snoozed),
-              },
-        snoozedCount: snoozed.length,
-        nextWakeAt: placement === "snoozed" ? earliestSnoozeWake(snoozed) : null,
-      };
+      const parent = foldBlock(block, placement, null);
+      const children = block.children.map((child) => foldBlock(child, placement, parent));
+      // A shelf folder folds away with its shelf, except the one holding the open thread.
+      const onScreen = placement === "open" || input.shelfExpanded[placement];
+      const parentShown =
+        onScreen || parent.rows.length > 0 || children.some((child) => child.rows.length > 0);
+      return [
+        { ...parent, shown: parentShown },
+        ...children.map((child) => ({
+          ...child,
+          shown: parentShown && !parent.folderCollapsed && (onScreen || child.rows.length > 0),
+        })),
+      ];
     }),
   };
 }
@@ -205,19 +243,24 @@ export function planThreadFolderMemberMove(input: {
 }
 
 /**
- * The folders a folder can move among (same section, same pin state, in screen order) and the
- * stored order the server's `beforeFolderId` is relative to.
+ * The folders a folder can move among (siblings in the same section with the same pin state, in
+ * screen order) and the stored order the server's `beforeFolderId` is relative to.
  */
 export function resolveThreadFolderSection(
   folder: EnvironmentThreadFolder,
-  blocks: ReadonlyArray<{ readonly folder: EnvironmentThreadFolder; readonly placement: string }>,
+  blocks: ReadonlyArray<{
+    readonly folder: EnvironmentThreadFolder;
+    readonly placement: string;
+    readonly parentKey: string | null;
+  }>,
   stored: ReadonlyArray<EnvironmentThreadFolder>,
 ) {
   const inEnvironment = blocks.filter(
     (block) => block.folder.environmentId === folder.environmentId,
   );
-  const placement =
-    inEnvironment.find((block) => block.folder.id === folder.id)?.placement ?? "open";
+  const own = inEnvironment.find((block) => block.folder.id === folder.id);
+  const placement = own?.placement ?? "open";
+  const parentKey = own?.parentKey ?? null;
   const pinned = folder.pinnedAt != null;
   return {
     order: stored
@@ -225,7 +268,10 @@ export function resolveThreadFolderSection(
       .map((candidate) => candidate.id),
     shown: inEnvironment
       .filter(
-        (block) => block.placement === placement && (block.folder.pinnedAt != null) === pinned,
+        (block) =>
+          block.placement === placement &&
+          block.parentKey === parentKey &&
+          (block.folder.pinnedAt != null) === pinned,
       )
       .map((block) => block.folder),
   };

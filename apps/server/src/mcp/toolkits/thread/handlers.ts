@@ -6,6 +6,7 @@ import {
   type ThreadFolderRule,
   ThreadFolderId,
   type ThreadFolderMutation,
+  threadFolderPath,
   ThreadSideTaskId,
   ThreadId,
   BoardCardId,
@@ -15,6 +16,8 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  blockerHolds,
+  blockersOf,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -182,6 +185,33 @@ const requirementOf = Effect.fn("mcp.boardRequirementOf")(function* (threadId: T
   return card === null ? null : (card.parentCardId ?? card.id);
 });
 
+/** The card a board tool acts on: the one named, or the thread's own. */
+const targetCard = Effect.fn("mcp.boardTargetCard")(function* (
+  threadId: ThreadId,
+  cardId: BoardCardId | undefined,
+) {
+  if (cardId === undefined) {
+    const own = yield* workingCardOf(threadId);
+    if (own === null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "This thread is on no board card; pass `cardId` (board_find_cards finds it).",
+      });
+    }
+    return own;
+  }
+  const board = yield* Board.BoardService;
+  const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+  const card = cards.find((entry) => entry.id === cardId);
+  if (card === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `No card ${cardId} on the board; board_find_cards finds cards by title.`,
+    });
+  }
+  return card;
+});
+
 /** A side chat adds tasks and cards; taking, finishing and planning stay with the main thread. */
 const refuseSideChat = Effect.fn("mcp.boardRefuseSideChat")(function* (
   threadId: ThreadId,
@@ -197,6 +227,51 @@ const refuseSideChat = Effect.fn("mcp.boardRefuseSideChat")(function* (
   }
 });
 
+/**
+ * What is wrong with how a plan's sub-requirements are laid out, if anything: each has no steps
+ * and at least two tasks naming it in `partOf`; `partOf` names one of them; and a
+ * sub-requirement's task waits only on tasks of the same sub-requirement.
+ */
+export function planShapeProblem(
+  tasks: ReadonlyArray<{
+    readonly ref: string;
+    readonly title: string;
+    readonly subRequirement?: boolean | undefined;
+    readonly partOf?: string | undefined;
+    readonly waitsOn?: ReadonlyArray<string> | undefined;
+    readonly steps?: ReadonlyArray<unknown> | undefined;
+  }>,
+): string | null {
+  const byRef = new Map(tasks.map((task) => [task.ref, task]));
+  for (const task of tasks) {
+    if (task.subRequirement === true) {
+      if (task.partOf !== undefined) {
+        return `“${task.title}” is a sub-requirement; sub-requirements go one level deep, so it cannot be part of another.`;
+      }
+      if ((task.steps ?? []).length > 0) {
+        return `“${task.title}” is a sub-requirement: give its steps to its tasks, not to it.`;
+      }
+      const parts = tasks.filter((other) => other.partOf === task.ref).length;
+      if (parts < 2) {
+        return `“${task.title}” has ${parts} task${parts === 1 ? "" : "s"}. A sub-requirement holds several tasks; make it an ordinary task with steps instead.`;
+      }
+      continue;
+    }
+    if (task.partOf === undefined) continue;
+    if (byRef.get(task.partOf)?.subRequirement !== true) {
+      return `“${task.title}” is part of “${task.partOf}”, which is no sub-requirement of this plan.`;
+    }
+    if (tasks.findIndex((other) => other.ref === task.partOf) > tasks.indexOf(task)) {
+      return `List the sub-requirement “${task.partOf}” before its task “${task.title}”.`;
+    }
+    const outside = (task.waitsOn ?? []).find((ref) => byRef.get(ref)?.partOf !== task.partOf);
+    if (outside !== undefined) {
+      return `“${task.title}” waits on “${outside}” outside its sub-requirement. Put that in the sub-requirement's own \`waitsOn\` instead.`;
+    }
+  }
+  return null;
+}
+
 /** A requirement's tasks that can start now, in plan order. */
 function readyTasks(cards: ReadonlyArray<BoardCard>, requirementId: BoardCardId) {
   const byId = new Map(cards.map((card) => [card.id, card]));
@@ -209,12 +284,7 @@ function readyTasks(cards: ReadonlyArray<BoardCard>, requirementId: BoardCardId)
           !card.draft &&
           card.column === "todo" &&
           card.threadIds.length === 0 &&
-          card.blockedBy.every((id) => {
-            const blocker = byId.get(id);
-            return (
-              blocker === undefined || blocker.archivedAt !== null || blocker.column === "done"
-            );
-          }),
+          blockersOf(card, byId).every((id) => !blockerHolds(byId.get(id), cards)),
       )
       // The board lists newest first; turned around, tasks planned together keep their plan order.
       .toReversed()
@@ -243,12 +313,22 @@ const listFolders = Effect.fn("mcp.listThreadFolders")(function* () {
   return yield* folders.list().pipe(Effect.mapError(unavailable));
 });
 
+// "Parent / Child" as list shows a folder; spacing and case do not matter.
+const normalizeFolderPath = (path: string) =>
+  path
+    .split("/")
+    .map((part) => part.trim().toLowerCase())
+    .join(" / ");
+
 const writeFolders = Effect.fn("mcp.writeThreadFolders")(function* (input: {
-  readonly action: "create" | "update" | "delete" | "move" | "reorder" | "apply_rule";
+  readonly action: "create" | "update" | "delete" | "move" | "reorder" | "nest" | "apply_rule";
   readonly beforeFolderId?: ThreadFolderId | null | undefined;
   readonly rule?: ThreadFolderRule | null | undefined;
   readonly autoFile?: boolean | undefined;
   readonly folderId?: ThreadFolderId | null | undefined;
+  readonly folderPath?: string | undefined;
+  readonly parentFolderId?: ThreadFolderId | null | undefined;
+  readonly parentFolderPath?: string | undefined;
   readonly name?: string | undefined;
   readonly icon?: ProjectIconOverride | null | undefined;
   readonly threadIds?: ReadonlyArray<ThreadId> | undefined;
@@ -256,7 +336,32 @@ const writeFolders = Effect.fn("mcp.writeThreadFolders")(function* (input: {
 }) {
   const { caller } = yield* readCaller();
   const folders = yield* ThreadFolders.ThreadFolderService;
-  const folderId = () => required(input.folderId ?? undefined, "folderId");
+  const byPath = (id: ThreadFolderId | null | undefined, path: string | undefined) =>
+    id !== undefined || path === undefined
+      ? Effect.succeed(id)
+      : folders.list().pipe(
+          Effect.mapError(unavailable),
+          Effect.flatMap(({ folders: all }) => {
+            const matches = all.filter(
+              (folder) =>
+                normalizeFolderPath(threadFolderPath(all, folder)) === normalizeFolderPath(path),
+            );
+            return matches.length === 1
+              ? Effect.succeed(matches[0]!.id)
+              : Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message:
+                      matches.length === 0
+                        ? `No folder is at "${path}".`
+                        : `Several folders are at "${path}". Use the folder id.`,
+                  }),
+                );
+          }),
+        );
+  const targetFolderId = yield* byPath(input.folderId, input.folderPath);
+  const parentFolderId = yield* byPath(input.parentFolderId, input.parentFolderPath);
+  const folderId = () => required(targetFolderId ?? undefined, "folderId");
   let mutation: ThreadFolderMutation;
   switch (input.action) {
     case "create": {
@@ -271,9 +376,17 @@ const writeFolders = Effect.fn("mcp.writeThreadFolders")(function* (input: {
         ...(input.threadIds === undefined || input.threadIds.length === 0
           ? {}
           : { threadIds: input.threadIds }),
+        ...(parentFolderId == null ? {} : { parentFolderId }),
       };
       break;
     }
+    case "nest":
+      mutation = {
+        type: "folder.nest",
+        folderId: yield* folderId(),
+        parentFolderId: yield* required(parentFolderId, "parentFolderId"),
+      };
+      break;
     case "update":
       if (
         input.name === undefined &&
@@ -318,7 +431,7 @@ const writeFolders = Effect.fn("mcp.writeThreadFolders")(function* (input: {
       mutation = {
         type: "folder.move",
         threadIds: yield* required(threadIds, "threadIds"),
-        folderId: yield* required(input.folderId, "folderId"),
+        folderId: yield* required(targetFolderId, "folderId"),
       };
       break;
     }
@@ -664,6 +777,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               input.action === "create" ||
               input.action === "delete" ||
               input.action === "reorder" ||
+              input.action === "nest" ||
               input.action === "apply_rule"
                 ? input.action
                 : "update",
@@ -764,6 +878,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         if (crowded !== undefined) {
           return yield* tooManySteps(crowded.title, (crowded.steps ?? []).length);
         }
+        const misplanned = planShapeProblem(input.tasks);
+        if (misplanned !== null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: misplanned,
+          });
+        }
         let requirementId = input.requirementId ?? (yield* requirementOf(threadId));
         let draft: boolean;
         if (requirementId === null) {
@@ -820,6 +941,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             replaceDrafts: input.revise === true ? "required" : draft,
           })
           .pipe(Effect.mapError(boardFailure));
+        // The thread that plans a requirement is its own thread, where its tasks are done.
+        yield* board.claimHome(requirementId, threadId).pipe(Effect.mapError(boardFailure));
         return {
           requirementId,
           draft,
@@ -981,6 +1104,182 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return { cardId, steps };
       }),
   ),
+  board_find_cards: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const board = yield* Board.BoardService;
+      const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+      const query = input.query?.trim().toLowerCase() ?? "";
+      const archived = input.archived === true;
+      const found = cards
+        .filter(
+          (card) =>
+            (card.archivedAt !== null) === archived &&
+            (query === "" || card.title.toLowerCase().includes(query)) &&
+            (input.requirementId === undefined ||
+              card.parentCardId === input.requirementId ||
+              card.partOfCardId === input.requirementId),
+        )
+        .slice(0, input.limit ?? 30);
+      return {
+        cards: found.map((card) => ({
+          cardId: card.id,
+          title: card.title,
+          column: card.column,
+          requirementId: card.parentCardId,
+          partOfCardId: card.partOfCardId,
+          executor: card.executor,
+          archived: card.archivedAt !== null,
+          draft: card.draft,
+          tasks: cards.filter((task) => task.parentCardId === card.id && task.archivedAt === null)
+            .length,
+          waitsOn: card.blockedBy,
+        })),
+      };
+    }),
+  ),
+  // Board cards belong to the environment, not to a thread: linked callers are refused.
+  board_update_card: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      const { threadId, board } = yield* boardThread("board_update_card");
+      const card = yield* targetCard(threadId, input.cardId);
+      const fields = {
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.details === undefined ? {} : { details: input.details }),
+        ...(input.acceptance === undefined ? {} : { acceptance: input.acceptance }),
+        ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
+        ...(input.startDate === undefined ? {} : { startDate: input.startDate }),
+        ...(input.executor === undefined ? {} : { executor: input.executor }),
+      };
+      const removed = new Set<string>(input.removeWaitsOn ?? []);
+      const waitsOn = [
+        ...new Set([
+          ...card.blockedBy.filter((id) => !removed.has(id)),
+          ...(input.addWaitsOn ?? []),
+        ]),
+      ];
+      if (
+        waitsOn.length !== card.blockedBy.length ||
+        waitsOn.some((id) => !card.blockedBy.includes(id))
+      ) {
+        yield* board
+          .mutate({ type: "card.setDeps", cardId: card.id, blockedBy: waitsOn })
+          .pipe(Effect.mapError(boardFailure));
+      }
+      // After the waits, which are the part that can be refused, so a refusal changes nothing.
+      if (Object.keys(fields).length > 0) {
+        yield* board
+          .mutate({ type: "card.update", cardId: card.id, ...fields })
+          .pipe(Effect.mapError(boardFailure));
+      }
+      return { cardId: card.id, title: input.title ?? card.title, waitsOn };
+    }),
+  ),
+  board_card_action: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      const { threadId, board } = yield* boardThread("board_card_action");
+      const card = yield* targetCard(threadId, input.cardId);
+      const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+      const liveTasks = cards.filter(
+        (task) => task.parentCardId === card.id && task.archivedAt === null,
+      ).length;
+      const after = (result: { readonly cards: ReadonlyArray<BoardCard> }) =>
+        result.cards.find((entry) => entry.id === card.id);
+      switch (input.action) {
+        case "move": {
+          if (input.column === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "`move` needs `column`: todo, doing or review.",
+            });
+          }
+          const result = yield* board
+            .mutate({ type: "card.move", cardId: card.id, column: input.column })
+            .pipe(Effect.mapError(boardFailure));
+          return {
+            cardId: card.id,
+            column: after(result)?.column ?? input.column,
+            archived: false,
+            removed: false,
+            alongWith: 0,
+          };
+        }
+        case "send_back": {
+          // The thread on it, or the one that worked on it before moving on. The agent tells it
+          // with t3_thread_send, which checks it may write to that thread.
+          const target = card.threadIds.at(-1) ?? card.pastThreadIds.at(-1);
+          const result = yield* board
+            .mutate({ type: "card.sendBack", cardId: card.id, note: "" })
+            .pipe(Effect.mapError(boardFailure));
+          return {
+            cardId: card.id,
+            column: after(result)?.column ?? null,
+            archived: false,
+            removed: false,
+            alongWith: 0,
+            ...(target === undefined ? {} : { threadId: target }),
+          };
+        }
+        case "delete": {
+          // A planned task never confirmed holds no work: it goes outright.
+          if (card.draft && card.parentCardId !== null) {
+            yield* board
+              .mutate({ type: "card.delete", cardId: card.id })
+              .pipe(Effect.mapError(boardFailure));
+            return {
+              cardId: card.id,
+              column: null,
+              archived: false,
+              removed: true,
+              alongWith: 0,
+            };
+          }
+          yield* board
+            .mutate({ type: "card.archive", cardId: card.id })
+            .pipe(Effect.mapError(boardFailure));
+          return {
+            cardId: card.id,
+            column: card.column,
+            archived: true,
+            removed: false,
+            alongWith: card.archivedAt === null ? liveTasks : 0,
+          };
+        }
+        case "restore": {
+          const result = yield* board
+            .mutate({ type: "card.restore", cardId: card.id })
+            .pipe(Effect.mapError(boardFailure));
+          const back = result.cards.filter(
+            (task) => task.parentCardId === card.id && task.archivedAt === null,
+          ).length;
+          return {
+            cardId: card.id,
+            column: after(result)?.column ?? card.column,
+            archived: false,
+            removed: false,
+            alongWith: Math.max(0, back - liveTasks),
+          };
+        }
+      }
+    }),
+  ),
+  board_delete_permanently: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      const { threadId, board } = yield* boardThread("board_delete_permanently");
+      const card = yield* targetCard(threadId, input.cardId);
+      if (card.archivedAt === null && !card.draft) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `“${card.title}” is not archived. Delete it with board_card_action first; it can then be deleted for good from the archive.`,
+        });
+      }
+      const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+      const tasks = cards.filter((task) => task.parentCardId === card.id).length;
+      yield* board
+        .mutate({ type: "card.delete", cardId: card.id })
+        .pipe(Effect.mapError(boardFailure));
+      return { cardId: card.id, deleted: 1 + tasks };
+    }),
+  ),
   board_complete_task: McpToolAccess.writesThreads(
     () => [undefined],
     (input) =>
@@ -1024,7 +1323,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               entry.column !== "done" &&
               entry.blockedBy.includes(cardId),
           );
-        if (feedsWorktrees && input.leaveUncommitted !== true) {
+        // A sub-requirement's work goes back as its branch, and work another requirement waits on
+        // is read from what is committed.
+        const handsBack =
+          requirementOfTask !== undefined &&
+          (requirementOfTask.partOfCardId !== null ||
+            before.cards.some(
+              (entry) =>
+                entry.archivedAt === null &&
+                entry.column !== "done" &&
+                entry.blockedBy.includes(requirementOfTask.id),
+            ));
+        if ((feedsWorktrees || handsBack) && input.leaveUncommitted !== true) {
           const dirty = yield* uncommittedFiles(cwd);
           if (dirty.length > 0) {
             return yield* new OrchestratorMcpFailure({

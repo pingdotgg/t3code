@@ -4,6 +4,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  ThreadFolder,
   ThreadFolderId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -17,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -30,6 +32,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ThreadFolderService from "./ThreadFolderService.ts";
+import { ensureThreadFolderSchema } from "./threadFolderSchema.ts";
 
 const live = ThreadId.make("thread:live");
 const other = ThreadId.make("thread:other");
@@ -39,6 +42,7 @@ const deleted = ThreadId.make("thread:deleted");
 const reviews = ThreadFolderId.make("folder:reviews");
 const fixes = ThreadFolderId.make("folder:fixes");
 const web = ThreadFolderId.make("folder:web");
+const decodeFolder = Schema.decodeEffect(ThreadFolder);
 
 // Shells take their title and settled flag from the seeded row, so a test can change them with SQL.
 const projectionLayer = Layer.unwrap(
@@ -708,6 +712,205 @@ it.effect("files validated title picks and batches only eligible smart threads",
       .pipe(Effect.flip);
     assert.match(switched.message, /changed while threads were sorted/);
     assert.notInclude((yield* folders.list()).folders[0]!.threadIds, other);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("nests folders two levels deep at most and orders them among siblings", () =>
+  Effect.gen(function* () {
+    const folders = yield* ThreadFolderService.ThreadFolderService;
+    const docs = ThreadFolderId.make("folder:docs");
+    const third = ThreadFolderId.make("folder:third");
+    const shape = Effect.map(folders.list(), (result) =>
+      result.folders.map((folder) => [folder.id, folder.parentFolderId]),
+    );
+    yield* folders.mutate({ type: "folder.create", folderId: reviews, name: "Reviews" });
+    yield* folders.mutate({ type: "folder.create", folderId: web, name: "Web" });
+    yield* folders.mutate({
+      type: "folder.create",
+      folderId: fixes,
+      name: "Fixes",
+      parentFolderId: web,
+    });
+    assert.deepStrictEqual(yield* shape, [
+      [fixes, web],
+      [web, null],
+      [reviews, null],
+    ]);
+    for (const [mutation, message] of [
+      [
+        { type: "folder.create", folderId: third, name: "Third", parentFolderId: fixes },
+        /two levels/,
+      ],
+      [{ type: "folder.nest", folderId: reviews, parentFolderId: fixes }, /two levels/],
+      [{ type: "folder.nest", folderId: web, parentFolderId: reviews }, /has subfolders/],
+      [{ type: "folder.nest", folderId: reviews, parentFolderId: reviews }, /itself/],
+      [
+        { type: "folder.nest", folderId: reviews, parentFolderId: ThreadFolderId.make("gone") },
+        /does not exist/,
+      ],
+    ] as const) {
+      const error = yield* folders.mutate(mutation).pipe(Effect.flip);
+      assert.match(error.message, message);
+      assert.isUndefined(error.cause);
+    }
+    // A folder moved in lands last among its new siblings.
+    yield* folders.mutate({ type: "folder.nest", folderId: reviews, parentFolderId: web });
+    assert.deepStrictEqual(yield* shape, [
+      [fixes, web],
+      [reviews, web],
+      [web, null],
+    ]);
+    const reordered = yield* folders.mutate({
+      type: "folder.reorder",
+      folderId: reviews,
+      beforeFolderId: fixes,
+    });
+    assert.deepStrictEqual(
+      reordered.folders.filter((folder) => folder.parentFolderId === web).map((f) => f.id),
+      [reviews, fixes],
+    );
+    // Moved out, it sits right below the folder it left.
+    yield* folders.mutate({ type: "folder.create", folderId: docs, name: "Docs" });
+    yield* folders.mutate({ type: "folder.nest", folderId: reviews, parentFolderId: null });
+    const topLevel = (yield* folders.list()).folders.filter(
+      (folder) => folder.parentFolderId === null,
+    );
+    assert.deepStrictEqual(
+      topLevel.map((folder) => folder.id),
+      [docs, web, reviews],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("deleting a folder moves its subfolders to the top level with their threads", () =>
+  Effect.gen(function* () {
+    yield* seedThreads;
+    const folders = yield* ThreadFolderService.ThreadFolderService;
+    const docs = ThreadFolderId.make("folder:docs");
+    const first = ThreadFolderId.make("folder:first");
+    yield* folders.mutate({ type: "folder.create", folderId: docs, name: "Docs" });
+    yield* folders.mutate({ type: "folder.create", folderId: web, name: "Web", threadIds: [live] });
+    yield* folders.mutate({
+      type: "folder.create",
+      folderId: fixes,
+      name: "Fixes",
+      parentFolderId: web,
+      threadIds: [other],
+    });
+    yield* folders.mutate({
+      type: "folder.create",
+      folderId: reviews,
+      name: "Reviews",
+      parentFolderId: web,
+    });
+    yield* folders.mutate({ type: "folder.create", folderId: first, name: "First" });
+    // Stored order is now Reviews, Fixes, First, Web, Docs.
+    yield* folders.mutate({ type: "folder.reorder", folderId: first, beforeFolderId: web });
+    const deleted = yield* folders.mutate({ type: "folder.delete", folderId: web });
+    // The subfolders take the deleted folder's place, in their order; its own thread leaves.
+    assert.deepStrictEqual(
+      deleted.folders.map((folder) => [folder.id, folder.parentFolderId, folder.threadIds]),
+      [
+        [first, null, []],
+        [reviews, null, []],
+        [fixes, null, [other]],
+        [docs, null, []],
+      ],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("auto-files into the matching subfolder and names smart subfolders by path", () =>
+  Effect.gen(function* () {
+    yield* seedThreads;
+    const folders = yield* ThreadFolderService.ThreadFolderService;
+    yield* TestClock.setTime(DateTime.toEpochMillis(liveThreadShell(live).createdAt) - 1);
+    yield* folders.mutate({
+      type: "folder.create",
+      folderId: web,
+      name: "Web",
+      rule: { titleKeywords: ["thread"] },
+      autoFile: true,
+    });
+    yield* folders.mutate({
+      type: "folder.create",
+      folderId: fixes,
+      name: "Fixes",
+      parentFolderId: web,
+      rule: { titleKeywords: ["thread:live"] },
+      autoFile: true,
+    });
+    // The parent comes first in folder order, yet the closer subfolder wins.
+    yield* folders.mutate({ type: "folder.reorder", folderId: web, beforeFolderId: fixes });
+    yield* folders.autoFile(live);
+    yield* folders.autoFile(other);
+    assert.deepStrictEqual(
+      (yield* folders.list()).folders.map((folder) => [folder.id, folder.threadIds]),
+      [
+        [web, [other]],
+        [fixes, [live]],
+      ],
+    );
+    // Filed into the parent, it moves down once the subfolder's rule matches it too.
+    const db = yield* SqlClient.SqlClient;
+    yield* db`UPDATE orchestration_v2_projection_threads SET title = ${"thread:live too"} WHERE thread_id = ${other}`;
+    yield* folders.autoFile(other);
+    assert.deepStrictEqual(
+      (yield* folders.list()).folders.map((folder) => [folder.id, folder.threadIds]),
+      [
+        [web, []],
+        [fixes, [live, other]],
+      ],
+    );
+    yield* folders.mutate({
+      type: "folder.create",
+      folderId: reviews,
+      name: "Reviews",
+      parentFolderId: web,
+      rule: { smart: true },
+      autoFile: true,
+    });
+    yield* folders.mutate({ type: "folder.move", threadIds: [other], folderId: null });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM thread_folder_explicit_moves WHERE thread_id = ${other}`;
+    assert.deepStrictEqual(yield* folders.smartCandidates(other), [
+      { id: reviews, name: "Web / Reviews", examples: [] },
+    ]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads folders saved before subfolders as top level", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE thread_folder_members`;
+    yield* sql`DROP TABLE thread_folders`;
+    yield* sql`
+      CREATE TABLE thread_folders (
+        folder_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        icon_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        sort_key INTEGER NOT NULL DEFAULT 0,
+        rule_json TEXT,
+        auto_file INTEGER NOT NULL DEFAULT 0,
+        rule_set_at TEXT,
+        pinned_at TEXT
+      )
+    `;
+    yield* sql`
+      INSERT INTO thread_folders (folder_id, name, created_at, updated_at)
+      VALUES (${reviews}, 'Reviews', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    `;
+    yield* ensureThreadFolderSchema;
+    const folders = yield* ThreadFolderService.ThreadFolderService;
+    assert.deepStrictEqual(
+      (yield* folders.list()).folders.map((folder) => [folder.id, folder.parentFolderId]),
+      [[reviews, null]],
+    );
+    // A client reading an older server's list sees top-level folders too.
+    const { parentFolderId: _parentFolderId, ...older } = (yield* folders.list()).folders[0]!;
+    assert.isNull((yield* decodeFolder(older)).parentFolderId);
   }).pipe(Effect.provide(layer)),
 );
 

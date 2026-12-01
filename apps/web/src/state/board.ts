@@ -18,6 +18,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { requestConfirmDialog } from "../confirmDialog";
 import { m } from "../i18n/messages";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -192,6 +193,66 @@ export async function mutateBoard(
     );
   }
   return false;
+}
+
+/**
+ * Deletes a card the way the board does: into the archive, a requirement with its tasks, with a
+ * toast that brings it back for ten seconds. Resolves to true when it was archived.
+ */
+export async function deleteCardWithUndo(card: EnvironmentBoardCard): Promise<boolean> {
+  const archived = await mutateBoard(
+    card.environmentId,
+    { type: "card.archive", cardId: card.id },
+    m(msg("Could not delete “{title}”", { title: card.title })),
+  );
+  if (!archived) return false;
+  const toastId = toastManager.add(
+    stackedThreadToast({
+      type: "success",
+      title: m(msg("Deleted “{title}”", { title: card.title })),
+      timeout: 10_000,
+      actionProps: {
+        children: m(msg("Undo")),
+        onClick: () => {
+          toastManager.close(toastId);
+          void mutateBoard(
+            card.environmentId,
+            { type: "card.restore", cardId: card.id },
+            m(msg("Could not restore the card")),
+          );
+        },
+      },
+    }),
+  );
+  return true;
+}
+
+/**
+ * Deletes an archived card for good, a requirement with all its tasks, once the user confirms.
+ * Resolves to true when it is gone.
+ */
+export async function deleteCardForever(card: EnvironmentBoardCard): Promise<boolean> {
+  const { cards, drafts } = readBoard();
+  const tasks = [...cards, ...drafts].filter(
+    (entry) => entry.environmentId === card.environmentId && entry.parentCardId === card.id,
+  ).length;
+  const confirmed = await requestConfirmDialog(
+    tasks === 0
+      ? m(msg("Delete “{title}” for good? This cannot be undone.", { title: card.title }))
+      : m(
+          msg("Delete “{title}” and its {count} tasks for good? This cannot be undone.", {
+            title: card.title,
+            count: tasks,
+          }),
+        ),
+    { variant: "destructive" },
+  );
+  if (confirmed !== true) return false;
+  return mutateBoard(
+    card.environmentId,
+    { type: "card.delete", cardId: card.id },
+    m(msg("Could not delete “{title}”", { title: card.title })),
+  );
 }
 
 /** The merged board, read outside React (menus, commands). */

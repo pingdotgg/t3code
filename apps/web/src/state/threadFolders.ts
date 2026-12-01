@@ -161,6 +161,8 @@ export async function createThreadFolder(input: {
   readonly threadIds: ReadonlyArray<ThreadId>;
   readonly name?: string;
   readonly icon?: ProjectIconOverride | null;
+  /** Makes it a subfolder of this top-level folder. */
+  readonly parentFolderId?: ThreadFolderId;
 }): Promise<ThreadFolderId | null> {
   const folderId = ThreadFolderId.make(`folder:${randomUUID()}`);
   const result = await mutateThreadFolders(
@@ -171,6 +173,7 @@ export async function createThreadFolder(input: {
       name: input.name ?? m(msg("New folder", { $context: "default name of a new thread folder" })),
       ...(input.icon === undefined ? {} : { icon: input.icon }),
       ...(input.threadIds.length > 0 ? { threadIds: [...input.threadIds] } : {}),
+      ...(input.parentFolderId === undefined ? {} : { parentFolderId: input.parentFolderId }),
     },
     m(msg("Could not create folder")),
   );

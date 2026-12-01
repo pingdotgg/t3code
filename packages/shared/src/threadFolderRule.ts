@@ -180,14 +180,21 @@ export function threadMatchesFolderRule(
   return true;
 }
 
-/** The first folder, in folder order, whose enabled rule matches the thread. */
+/**
+ * The first folder, in folder order, whose enabled rule matches the thread. When one of its
+ * subfolders matches too, the subfolder wins: it is the closer fit.
+ */
 export function pickThreadFolderForRule<
-  F extends { readonly rule: ThreadFolderRule | null; readonly autoFile: boolean },
+  F extends {
+    readonly id: string;
+    readonly parentFolderId?: string | null;
+    readonly rule: ThreadFolderRule | null;
+    readonly autoFile: boolean;
+  },
 >(folders: ReadonlyArray<F>, thread: ThreadFolderRuleSubject): F | null {
-  return (
-    folders.find(
-      (folder) =>
-        folder.autoFile && folder.rule !== null && threadMatchesFolderRule(folder.rule, thread),
-    ) ?? null
-  );
+  const matches = (folder: F) =>
+    folder.autoFile && folder.rule !== null && threadMatchesFolderRule(folder.rule, thread);
+  const first = folders.find(matches);
+  if (first === undefined) return null;
+  return folders.find((folder) => folder.parentFolderId === first.id && matches(folder)) ?? first;
 }

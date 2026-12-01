@@ -2,13 +2,14 @@ import { readThreadFolderMembers } from "@t3tools/client-runtime/state/thread-fo
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { ThreadFolderId, type ThreadFolderMutation } from "@t3tools/contracts";
+import { ThreadFolderId, type ThreadFolderMutation, type ThreadId } from "@t3tools/contracts";
 import {
   type EnvironmentThreadFolder,
   resolveFolderReorder,
   scopedThreadFolderKey,
   type ThreadFolderCollectChoice,
   threadFolderCollectUpdate,
+  withSubfolderThreads,
 } from "@t3tools/client-runtime/state/thread-folders";
 import { uuidv4 } from "../../lib/uuid";
 import { serverEnvironment, threadFoldersAtom } from "../../state/server";
@@ -274,6 +275,11 @@ export function useThreadListActions(): {
     folderId: ThreadFolderId | null,
   ) => Promise<boolean>;
   readonly createFolder: (thread: EnvironmentThreadShell) => void;
+  readonly createSubfolder: (parent: EnvironmentThreadFolder) => void;
+  readonly nestFolder: (
+    folder: EnvironmentThreadFolder,
+    parentFolderId: ThreadFolderId | null,
+  ) => Promise<boolean>;
   readonly renameFolder: (folder: EnvironmentThreadFolder) => void;
   readonly deleteFolder: (folder: EnvironmentThreadFolder, withThreads: boolean) => Promise<void>;
   readonly moveFolder: (
@@ -400,7 +406,8 @@ export function useThreadListActions(): {
       return null;
     }
   };
-  // Members that need the user cannot snooze, so a snoozed folder skips them.
+  // Members that need the user cannot snooze, so a snoozed folder skips them. A parent's
+  // actions cover its subfolders too.
   const parkFolder = async (folder: EnvironmentThreadFolder, action: ThreadFolderParkAction) => {
     if (action === "pin" || action === "unpin") {
       return mutateFolder(folder, {
@@ -409,7 +416,9 @@ export function useThreadListActions(): {
         pinned: action === "pin",
       });
     }
-    const allMembers = await loadFolderMembers(folder);
+    const allMembers = await loadFolderMembers(
+      withSubfolderThreads(appAtomRegistry.get(threadFoldersAtom), folder),
+    );
     if (allMembers === null) return false;
     const now = new Date().toISOString();
     const results = await Promise.all(
@@ -427,10 +436,17 @@ export function useThreadListActions(): {
   };
   const moveThreadToFolder = (thread: EnvironmentThreadShell, folderId: ThreadFolderId | null) =>
     mutateFolder(thread, { type: "folder.move", threadIds: [thread.id], folderId });
-  const createFolder = (thread: EnvironmentThreadShell) => {
-    if (!checkThreadOperationPermission(thread, m(msg("Could not create folder")))) return;
+  const nestFolder = (folder: EnvironmentThreadFolder, parentFolderId: ThreadFolderId | null) =>
+    mutateFolder(folder, { type: "folder.nest", folderId: folder.id, parentFolderId });
+  // A folder for a thread, or an empty subfolder inside a top-level folder.
+  const promptNewFolder = (
+    target: Pick<EnvironmentThreadShell, "environmentId">,
+    title: string,
+    contents: { readonly threadIds: [ThreadId] } | { readonly parentFolderId: ThreadFolderId },
+  ) => {
+    if (!checkThreadOperationPermission(target, m(msg("Could not create folder")))) return;
     Dialog.prompt({
-      title: m(msg("New folder")),
+      title,
       initialValue: "",
       confirmText: m(msg("Create", { $context: "verb, confirms creating a folder" })),
       onConfirm: (value) => {
@@ -442,15 +458,19 @@ export function useThreadListActions(): {
           );
           return;
         }
-        void mutateFolder(thread, {
+        void mutateFolder(target, {
           type: "folder.create",
           folderId: ThreadFolderId.make(`folder:${uuidv4()}`),
           name,
-          threadIds: [thread.id],
+          ...contents,
         });
       },
     });
   };
+  const createFolder = (thread: EnvironmentThreadShell) =>
+    promptNewFolder(thread, m(msg("New folder")), { threadIds: [thread.id] });
+  const createSubfolder = (parent: EnvironmentThreadFolder) =>
+    promptNewFolder(parent, m(msg("New subfolder")), { parentFolderId: parent.id });
   const renameFolder = (folder: EnvironmentThreadFolder) => {
     if (!checkThreadOperationPermission(folder, m(msg("Could not rename folder")))) return;
     Dialog.prompt({
@@ -475,6 +495,28 @@ export function useThreadListActions(): {
     if (!checkThreadOperationPermission(folder, m(msg("Could not delete folder")))) return;
     const threads = withThreads ? await loadFolderMembers(folder) : [];
     if (threads === null) return;
+    const subfolders = appAtomRegistry
+      .get(threadFoldersAtom)
+      .filter(
+        (candidate) =>
+          candidate.environmentId === folder.environmentId &&
+          candidate.parentFolderId === folder.id,
+      );
+    // Its subfolders move to the top level and keep their threads.
+    const subfoldersMoveUp =
+      subfolders.length === 0
+        ? []
+        : [
+            m(
+              msg(
+                "{count, plural, one {{count} subfolder ({names}) moves to the top level; its threads stay in it.} other {{count} subfolders ({names}) move to the top level; their threads stay in them.}}",
+                {
+                  count: subfolders.length,
+                  names: subfolders.map((child) => child.name).join(", "),
+                },
+              ),
+            ),
+          ];
     Dialog.confirm({
       title: withThreads
         ? m(
@@ -484,9 +526,12 @@ export function useThreadListActions(): {
             ),
           )
         : m(msg("Delete folder?")),
-      message: withThreads
-        ? m(msg("The threads will be permanently deleted, including their terminal history."))
-        : m(msg("Threads will stay in your thread list.")),
+      message: [
+        withThreads
+          ? m(msg("The threads will be permanently deleted, including their terminal history."))
+          : m(msg("Threads will stay in your thread list.")),
+        ...subfoldersMoveUp,
+      ].join("\n"),
       confirmText: m(msg("Delete", { $context: "verb, confirms deleting a folder" })),
       destructive: true,
       onConfirm: () => {
@@ -1074,6 +1119,8 @@ export function useThreadListActions(): {
   return {
     moveThreadToFolder,
     createFolder,
+    createSubfolder,
+    nestFolder,
     renameFolder,
     deleteFolder,
     moveFolder,

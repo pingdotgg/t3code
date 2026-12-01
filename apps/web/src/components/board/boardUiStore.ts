@@ -2,6 +2,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { BoardCardId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
+import type { OpenTasks } from "./boardTasks.logic";
+
 export interface BoardCardKey {
   readonly environmentId: EnvironmentId;
   readonly cardId: BoardCardId;
@@ -32,10 +34,12 @@ interface BoardUiState {
   readonly showArchive: boolean;
   readonly showOlderDone: boolean;
   /**
-   * The task open in each requirement's list, by requirement key: a task id, or null once the
-   * user closed it. A requirement not here opens on its task under way.
+   * The tasks open in each requirement's list, by requirement key. A requirement not here opens
+   * its tasks under way; see `openTasksOf`.
    */
-  readonly expandedTasks: Readonly<Record<string, string | null>>;
+  readonly expandedTasks: Readonly<Record<string, OpenTasks>>;
+  /** How each requirement shows its tasks, by requirement key; a list unless the user chose. */
+  readonly taskViews: Readonly<Record<string, "list" | "graph">>;
   /** Opens a card from a list: its path starts over. Null closes it. */
   openCardDetail: (pathKey: string, key: BoardCardKey | null) => void;
   /** Opens a card from the open one, so back returns there. */
@@ -54,7 +58,11 @@ interface BoardUiState {
   setModuleFilter: (filter: string | null) => void;
   setShowArchive: (show: boolean) => void;
   setShowOlderDone: (show: boolean) => void;
-  setExpandedTask: (requirementKey: string, taskId: string | null) => void;
+  /** Opens one more task in a requirement's list, as when a task is opened from elsewhere. */
+  setExpandedTask: (requirementKey: string, taskId: string) => void;
+  /** The list's own toggle: exactly these tasks are open from now on. */
+  setOpenTasks: (requirementKey: string, ids: ReadonlyArray<string>) => void;
+  setTaskView: (requirementKey: string, view: "list" | "graph") => void;
 }
 
 export const useBoardUiStore = create<BoardUiState>((set) => ({
@@ -65,6 +73,7 @@ export const useBoardUiStore = create<BoardUiState>((set) => ({
   showArchive: false,
   showOlderDone: false,
   expandedTasks: {},
+  taskViews: {},
   openCardDetail: (pathKey, key) =>
     set((state) => ({ cardPaths: { ...state.cardPaths, [pathKey]: key === null ? [] : [key] } })),
   followCard: (pathKey, key, fallback = []) =>
@@ -87,7 +96,25 @@ export const useBoardUiStore = create<BoardUiState>((set) => ({
   setShowArchive: (show) => set({ showArchive: show }),
   setShowOlderDone: (show) => set({ showOlderDone: show }),
   setExpandedTask: (requirementKey, taskId) =>
-    set((state) => ({ expandedTasks: { ...state.expandedTasks, [requirementKey]: taskId } })),
+    set((state) => {
+      const chosen = state.expandedTasks[requirementKey];
+      const ids = chosen?.ids ?? [];
+      return {
+        expandedTasks: {
+          ...state.expandedTasks,
+          [requirementKey]: {
+            ids: ids.includes(taskId) ? ids : [...ids, taskId],
+            toggled: chosen?.toggled ?? false,
+          },
+        },
+      };
+    }),
+  setOpenTasks: (requirementKey, ids) =>
+    set((state) => ({
+      expandedTasks: { ...state.expandedTasks, [requirementKey]: { ids, toggled: true } },
+    })),
+  setTaskView: (requirementKey, view) =>
+    set((state) => ({ taskViews: { ...state.taskViews, [requirementKey]: view } })),
 }));
 
 export const sameCardKey = (a: BoardCardKey | null, b: BoardCardKey | null) =>

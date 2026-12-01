@@ -55,6 +55,7 @@ export function ProjectDot({ name, className }: { name: string | null; className
 export function BoardCardItem({
   card,
   tasks = [],
+  board = [],
   projectName,
   today,
   dragging,
@@ -65,6 +66,8 @@ export function BoardCardItem({
   readonly card: EnvironmentBoardCard;
   /** A requirement's tasks, listed on its face under a progress bar. */
   readonly tasks?: ReadonlyArray<EnvironmentBoardCard>;
+  /** The card's board, for what its tasks wait on outside it. */
+  readonly board?: ReadonlyArray<EnvironmentBoardCard>;
   readonly onOpenTask?: ((task: EnvironmentBoardCard) => void) | undefined;
   readonly projectName: string | null;
   readonly today: string;
@@ -76,7 +79,11 @@ export function BoardCardItem({
   const progress = checklistProgress(card.details);
   const hasDetails = card.details.trim().length > 0;
   const done = card.column === "done";
-  const taskById = new Map(tasks.map((task) => [task.id, task]));
+  const taskById = new Map(
+    [...board, ...tasks]
+      .filter((entry) => entry.environmentId === card.environmentId)
+      .map((entry) => [entry.id, entry]),
+  );
   const taskProgress = tasks.length > 0 ? requirementProgress(tasks, taskById) : null;
   // The face shows what matters now: work under way and the user's own ready tasks first, then
   // what can start, then what waits. Finished tasks are in the bar.

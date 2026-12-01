@@ -1,12 +1,14 @@
 import { msg } from "gt-react-native";
 import {
   layoutThreadFolders,
-  resolveThreadFolderPlacement,
+  resolveThreadFolderBlockPlacement,
   type ThreadFolderPlacement,
   scopedThreadFolderKey,
   findThreadFolder,
   type EnvironmentThreadFolder,
+  threadFolderBlockThreads,
   threadFolderCollectChoices,
+  threadFolderDestinations,
 } from "@t3tools/client-runtime/state/thread-folders";
 import {
   canSnooze,
@@ -42,7 +44,12 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadFolderId,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -571,12 +578,21 @@ export interface ThreadListV2FolderHeaderListItem {
     readonly settledCount: number;
     readonly expanded: boolean;
   } | null;
-  /** The folders of this header's section, in screen order, for Move up/down. */
+  /** The folder's siblings in its section, in screen order, for Move up/down. */
   readonly sectionFolders: ReadonlyArray<EnvironmentThreadFolder>;
   readonly key: string;
   readonly folderKey: string;
   readonly environmentId: EnvironmentId;
   readonly folder: EnvironmentThreadFolder;
+  /** 1 for a subfolder, shown inside its parent. */
+  readonly depth: 0 | 1;
+  /** Folders "Move to…" lists, by full path; the ones it cannot go in are disabled. */
+  readonly destinations: ReadonlyArray<{
+    readonly folderId: ThreadFolderId;
+    readonly path: string;
+    readonly current: boolean;
+    readonly disabled: boolean;
+  }>;
   /** Branches and worktrees the Collect menu offers. */
   readonly collectChoices: ReturnType<typeof threadFolderCollectChoices>;
   readonly count: number;
@@ -624,6 +640,8 @@ export function threadListV2ListItemsAreEqual(
         previous.type === item.type &&
         previous.key === item.key &&
         previous.folder === item.folder &&
+        previous.depth === item.depth &&
+        JSON.stringify(previous.destinations) === JSON.stringify(item.destinations) &&
         JSON.stringify(previous.collectChoices) === JSON.stringify(item.collectChoices) &&
         previous.count === item.count &&
         previous.settled === item.settled &&
@@ -1146,18 +1164,16 @@ export function buildThreadListV2Items(input: {
   const pinnedThreads = new Set(pinned);
   const folderHeaders: Array<ThreadListV2FolderHeaderListItem & { readonly index: number }> = [];
   type FolderBlock = (typeof folderLayout.blocks)[number];
+  // A parent is placed by every thread in it, so its subfolders share its shelf.
   const placementOf = (block: FolderBlock) =>
-    resolveThreadFolderPlacement(
-      block.threads.map((thread) =>
-        snoozedThreads.has(thread)
-          ? "snoozed"
-          : settledThreads.has(thread)
-            ? "settled"
-            : pinnedThreads.has(thread)
-              ? "pinned"
-              : "active",
-      ),
-      { folderPinned: block.folder.pinnedAt != null },
+    resolveThreadFolderBlockPlacement(block, (thread) =>
+      snoozedThreads.has(thread)
+        ? "snoozed"
+        : settledThreads.has(thread)
+          ? "settled"
+          : pinnedThreads.has(thread)
+            ? "pinned"
+            : "active",
     );
   const blocksAt = (placement: ThreadFolderPlacement) =>
     folderLayout.blocks.filter((block) => placementOf(block) === placement);
@@ -1166,66 +1182,104 @@ export function buildThreadListV2Items(input: {
     snoozed: input.snoozedShelfExpanded === true,
     settled: input.settledShelfExpanded !== false,
   };
-  const pushFolder = (block: FolderBlock) => {
-    const placement = placementOf(block);
+  const scopedFolders = (input.folders ?? []).filter(
+    (folder) => input.environmentId === null || folder.environmentId === input.environmentId,
+  );
+  const isSelected = (thread: EnvironmentThreadShell) =>
+    `${thread.environmentId}:${thread.id}` === selectedThreadKey;
+  const folderItem = (thread: EnvironmentThreadShell, folderKey: string): ThreadListV2Item => {
+    const parked = snoozedThreads.has(thread) || settledThreads.has(thread);
+    return {
+      thread,
+      variant: parked ? "slim" : "card",
+      snoozed: snoozedThreads.has(thread),
+      pinned: pinnedThreads.has(thread),
+      folderKey,
+      wokeAt: parked ? null : resolveThreadListV2WokeAt(thread, { now }),
+      isLast: false,
+    };
+  };
+  const pushFolder = (
+    block: FolderBlock,
+    placement: ThreadFolderPlacement,
+    parentKey: string | null,
+  ) => {
     const settled = placement === "settled";
     // Settled folders start collapsed, and shelf folders fold away with a closed shelf.
     const expanded =
       (input.collapsedFolderKeys?.has(block.key) ?? false) === settled &&
       !(placement !== "open" && !shelfExpanded[placement]);
+    // A parent's header counts and acts for its subfolders too.
+    const groupThreads = threadFolderBlockThreads(block);
     const parkedMembers = block.threads.filter(
       (thread) => snoozedThreads.has(thread) || settledThreads.has(thread),
     );
-    const snoozedMembers = parkedMembers.filter((thread) => snoozedThreads.has(thread));
-    let nextWakeAt: string | null = null;
-    for (const thread of snoozedMembers) {
-      if (
-        thread.snoozedUntil != null &&
-        (nextWakeAt === null ||
-          parseTimestampMs(thread.snoozedUntil) < parseTimestampMs(nextWakeAt))
-      ) {
-        nextWakeAt = thread.snoozedUntil;
+    const snoozedMembers = groupThreads.filter((thread) => snoozedThreads.has(thread));
+    const ownSnoozedCount = parkedMembers.filter((thread) => snoozedThreads.has(thread)).length;
+    const soonestWake = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
+      let soonest: string | null = null;
+      for (const thread of threads) {
+        if (
+          thread.snoozedUntil != null &&
+          (soonest === null || parseTimestampMs(thread.snoozedUntil) < parseTimestampMs(soonest))
+        ) {
+          soonest = thread.snoozedUntil;
+        }
       }
-    }
-    // Only an open top folder folds its parked members; on a shelf they are the whole folder.
+      return soonest;
+    };
+    // Only an open folder folds its own parked members; on a shelf they are the whole folder.
     const parked =
       expanded && placement === "open" && parkedMembers.length > 0
         ? {
-            snoozedCount: snoozedMembers.length,
-            settledCount: parkedMembers.length - snoozedMembers.length,
+            snoozedCount: ownSnoozedCount,
+            settledCount: parkedMembers.length - ownSnoozedCount,
             expanded: input.collapsedFolderKeys?.has(threadListV2ParkedKey(block.key)) ?? false,
           }
         : null;
+    // Siblings: top-level folders on the same shelf, or the same parent's subfolders.
+    const siblings =
+      parentKey === null
+        ? blocksAt(placement)
+        : (folderLayout.blocks.find((candidate) => candidate.key === parentKey)?.children ?? []);
     folderHeaders.push({
       type: "v2-folder-header",
       key: `v2-folder:${block.key}`,
       folderKey: block.key,
       environmentId: block.folder.environmentId,
       folder: block.folder,
+      depth: parentKey === null ? 0 : 1,
+      destinations: threadFolderDestinations(scopedFolders, { folder: block.folder }).map(
+        (destination) => ({
+          folderId: destination.folder.id,
+          path: destination.path,
+          current: destination.current,
+          disabled: destination.disabled,
+        }),
+      ),
       collectChoices: threadFolderCollectChoices(block.folder, input.threads),
-      count: block.threads.length,
+      count: groupThreads.length,
       settled,
       allSettled:
-        block.threads.length > 0 && block.threads.every((thread) => settledThreads.has(thread)),
+        groupThreads.length > 0 && groupThreads.every((thread) => settledThreads.has(thread)),
       placement,
-      snoozableCount: block.threads.filter(
+      snoozableCount: groupThreads.filter(
         (thread) =>
           !snoozedThreads.has(thread) && !settledThreads.has(thread) && canSnooze(thread, { now }),
       ).length,
-      snoozedCount: block.threads.filter((thread) => snoozedThreads.has(thread)).length,
+      snoozedCount: snoozedMembers.length,
       tally: resolveThreadListV2FolderTally(
-        block.threads.filter(
-          (thread) => !snoozedThreads.has(thread) && !settledThreads.has(thread),
-        ),
+        groupThreads.filter((thread) => !snoozedThreads.has(thread) && !settledThreads.has(thread)),
       ),
-      nextWakeAt: placement === "snoozed" || parked !== null ? nextWakeAt : null,
-      hiddenCount: expanded
-        ? 0
-        : block.threads.filter(
-            (thread) => `${thread.environmentId}:${thread.id}` !== selectedThreadKey,
-          ).length,
+      nextWakeAt:
+        placement === "snoozed"
+          ? soonestWake(snoozedMembers)
+          : parked !== null
+            ? soonestWake(parkedMembers)
+            : null,
+      hiddenCount: expanded ? 0 : groupThreads.filter((thread) => !isSelected(thread)).length,
       parked,
-      sectionFolders: blocksAt(placement)
+      sectionFolders: siblings
         .filter(
           (candidate) => (candidate.folder.pinnedAt != null) === (block.folder.pinnedAt != null),
         )
@@ -1235,36 +1289,31 @@ export function buildThreadListV2Items(input: {
       index: items.length,
     });
     for (const thread of block.threads) {
-      const selected = `${thread.environmentId}:${thread.id}` === selectedThreadKey;
-      if (!expanded && !selected) continue;
+      if (!expanded && !isSelected(thread)) continue;
       if (parked !== null && !parked.expanded && parkedMembers.includes(thread)) continue;
-      items.push({
-        thread,
-        variant: snoozedThreads.has(thread) || settledThreads.has(thread) ? "slim" : "card",
-        snoozed: snoozedThreads.has(thread),
-        pinned: pinnedThreads.has(thread),
-        folderKey: block.key,
-        wokeAt:
-          snoozedThreads.has(thread) || settledThreads.has(thread)
-            ? null
-            : resolveThreadListV2WokeAt(thread, { now }),
-        isLast: false,
-      });
+      items.push(folderItem(thread, block.key));
+    }
+    return expanded;
+  };
+  // Subfolders follow their parent; a closed parent keeps only the selected thread in view.
+  const pushFolderGroup = (block: FolderBlock) => {
+    const placement = placementOf(block);
+    const expanded = pushFolder(block, placement, null);
+    for (const child of block.children) {
+      if (expanded) pushFolder(child, placement, block.key);
+      else items.push(...child.threads.filter(isSelected).map((t) => folderItem(t, child.key)));
     }
   };
   const pushShelfFolders = (placement: "snoozed" | "settled") => {
     for (const block of blocksAt(placement)) {
-      if (
-        shelfExpanded[placement] ||
-        block.threads.some((thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey)
-      ) {
-        pushFolder(block);
+      if (shelfExpanded[placement] || threadFolderBlockThreads(block).some(isSelected)) {
+        pushFolderGroup(block);
       }
     }
   };
   const shelfFolderCount = (placement: "snoozed" | "settled") =>
-    blocksAt(placement).reduce((total, block) => total + block.threads.length, 0);
-  for (const block of blocksAt("open")) pushFolder(block);
+    blocksAt(placement).reduce((total, block) => total + threadFolderBlockThreads(block).length, 0);
+  for (const block of blocksAt("open")) pushFolderGroup(block);
   const workingCount = orderedWorking.length;
   const workingShelfHeaderIndex = workingCount > 0 ? items.length : null;
   for (const thread of visibleWorking) {

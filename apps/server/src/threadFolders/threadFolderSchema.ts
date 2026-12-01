@@ -27,6 +27,10 @@ export const ensureThreadFolderSchema = Effect.gen(function* () {
   if (!columns.some((column) => column.name === "workspace_root")) {
     yield* sql`ALTER TABLE thread_folders ADD COLUMN workspace_root TEXT`;
   }
+  // Null is the top level; the service keeps nesting to two levels.
+  if (!columns.some((column) => column.name === "parent_folder_id")) {
+    yield* sql`ALTER TABLE thread_folders ADD COLUMN parent_folder_id TEXT`;
+  }
   yield* sql`
     CREATE TABLE IF NOT EXISTS thread_folder_members (
       thread_id TEXT PRIMARY KEY,

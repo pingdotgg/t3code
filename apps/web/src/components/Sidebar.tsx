@@ -3,6 +3,7 @@ import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { orchestrationEnvironment } from "../state/orchestration";
 import {
+  canNestThreadFolder,
   type EnvironmentThreadFolder,
   resolveFolderReorder,
   scopedThreadFolderKey,
@@ -10,9 +11,12 @@ import {
   threadFolderCollectChoices,
   threadFolderCollectLabel,
   threadFolderCollectUpdate,
+  threadFolderDestinations,
+  withSubfolderThreads,
 } from "@t3tools/client-runtime/state/thread-folders";
 import {
   addRelatedThreads,
+  createThreadFolder,
   isAddingRelatedThreads,
   useThreadFolders,
   mutateThreadFolders,
@@ -35,6 +39,7 @@ import {
   sidebarThreadFolderRowId,
   threadFolderMemberClassName,
   threadFolderParkedLabel,
+  threadSubfolderMemberClassName,
 } from "./sidebar/SidebarThreadFolderHeader";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -1968,6 +1973,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       gt("Could not move folder"),
     );
   };
+  const nestThreadFolder = (
+    folder: EnvironmentThreadFolder,
+    parent: EnvironmentThreadFolder | null,
+  ) => {
+    void mutateThreadFolders(
+      folder.environmentId,
+      { type: "folder.nest", folderId: folder.id, parentFolderId: parent?.id ?? null },
+      gt("Could not move folder"),
+    );
+  };
   const attemptUnsettle = (threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await unsettleThread(threadRef);
@@ -2007,9 +2022,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return null;
     }
   };
+  // A parent's actions cover its subfolders too.
   const handleThreadFolderSettle = useStableCallback(
     async (folder: EnvironmentThreadFolder, action: "settle" | "unsettle") => {
-      const members = await loadThreadFolderMembers(folder);
+      const members = await loadThreadFolderMembers(withSubfolderThreads(threadFolders, folder));
       if (members === null) return;
       if (action === "settle") {
         const coSettlingKeys = new Set(members.map(threadShellKey));
@@ -2058,6 +2074,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [folderReorder, setFolderReorder] = useState<{
     readonly key: string;
     readonly marks: ReadonlyMap<string, "before" | "after">;
+    /** The folder row under the pointer's middle, where a drop puts the dragged folder inside. */
+    readonly nest: { readonly key: string; readonly valid: boolean } | null;
   } | null>(null);
   const startFolderReorder = useStableCallback(
     (folder: EnvironmentThreadFolder, event: PointerEvent) => {
@@ -2065,19 +2083,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const key = scopedThreadFolderKey(folder);
       const { order, shown } = folderSection(folder);
       const siblingKeys = shown.map(scopedThreadFolderKey);
+      const parentKey =
+        threadFolderBlocksRef.current.find((block) => block.key === key)?.parentKey ?? null;
       let index: number | null = null;
+      let nest: { readonly parent: EnvironmentThreadFolder; readonly valid: boolean } | null = null;
+      const headerRect = (folderKey: string) =>
+        threadListRef.current
+          ?.querySelector<HTMLElement>(
+            `li[data-testid="sidebar-thread-folder"][data-thread-folder-drop="${CSS.escape(folderKey)}"]`,
+          )
+          ?.getBoundingClientRect();
       const indexAt = (y: number) => {
-        const headers = siblingKeys.map((siblingKey) =>
-          threadListRef.current?.querySelector<HTMLElement>(
-            `li[data-testid="sidebar-thread-folder"][data-thread-folder-drop="${CSS.escape(siblingKey)}"]`,
-          ),
-        );
-        const next = headers.findIndex((header) => {
-          const rect = header?.getBoundingClientRect();
+        const next = siblingKeys.findIndex((siblingKey) => {
+          const rect = headerRect(siblingKey);
           return rect !== undefined && y < rect.top + rect.height / 2;
         });
         return next === -1 ? siblingKeys.length : next;
       };
+      // The middle half of another folder's row nests; its edges and the gaps reorder.
+      const nestTargetAt = (y: number) =>
+        threadFolderBlocksRef.current.find((block) => {
+          if (block.key === key || !block.shown) return false;
+          if (block.folder.environmentId !== folder.environmentId) return false;
+          const rect = headerRect(block.key);
+          return (
+            rect !== undefined &&
+            y > rect.top + rect.height / 4 &&
+            y < rect.bottom - rect.height / 4
+          );
+        });
       dragSensorRef.current = new SidebarPointerSensor({
         active: key,
         event,
@@ -2094,9 +2128,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           index = indexAt(y);
         },
         onMove: ({ y }) => {
-          index = indexAt(y);
+          const target = nestTargetAt(y);
+          // Over its own parent's row, the folder is already where a drop would put it.
+          nest =
+            target === undefined || target.key === parentKey
+              ? null
+              : {
+                  parent: target.folder,
+                  valid: canNestThreadFolder(threadFolders, folder, target.folder),
+                };
+          index = target === undefined ? indexAt(y) : null;
           const marks = new Map<string, "before" | "after">();
           if (
+            index !== null &&
             resolveFolderReorder(
               order,
               shown.map((candidate) => candidate.id),
@@ -2107,14 +2151,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             if (index < siblingKeys.length) marks.set(siblingKeys[index]!, "before");
             else marks.set(siblingKeys.at(-1)!, "after");
           }
-          setFolderReorder({ key, marks });
+          setFolderReorder({
+            key,
+            marks,
+            nest:
+              nest === null ? null : { key: scopedThreadFolderKey(nest.parent), valid: nest.valid },
+          });
         },
         onEnd: () => {
-          if (index !== null) moveThreadFolder(folder, index);
+          if (nest?.valid === true) nestThreadFolder(folder, nest.parent);
+          else if (index !== null) moveThreadFolder(folder, index);
         },
         onCancel: () => {},
         onAbort: () => {
           index = null;
+          nest = null;
         },
       });
     },
@@ -2565,12 +2616,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       folderKey: block.key,
     });
     // A shelf folder folds away with its shelf, except the one holding the open thread.
-    const shelfFolders = (placement: "snoozed" | "settled", expanded: boolean) =>
+    const shelfFolders = (placement: "snoozed" | "settled") =>
       threadFolderBlocks
-        .filter((block) => block.placement === placement && (expanded || block.rows.length > 0))
+        .filter((block) => block.placement === placement && block.shown)
         .map(folderMarker);
     const items: SidebarListItem[] = threadFolderBlocks
-      .filter((block) => block.placement === "open")
+      .filter((block) => block.placement === "open" && block.shown)
       .map(folderMarker);
     items.push({ kind: "marker", marker: "pinned-header" });
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
@@ -2585,13 +2636,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (snoozedCount > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
-      items.push(...shelfFolders("snoozed", snoozedShelfExpanded));
+      items.push(...shelfFolders("snoozed"));
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
     }
     items.push({ kind: "marker", marker: "settled-header" });
     const settledRows = rowsOf(renderedSettledThreads, "settled");
     items.push({ kind: "marker", marker: "settled-placeholder" });
-    items.push(...shelfFolders("settled", settledShelfExpanded));
+    items.push(...shelfFolders("settled"));
     items.push(...settledRows);
     return items;
   })();
@@ -2939,7 +2990,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Members that need the user cannot snooze, so they stay live and keep the folder on top.
   const handleThreadFolderSnooze = useStableCallback(
     async (folder: EnvironmentThreadFolder, preset: Pick<SnoozePreset, "snoozedUntil">) => {
-      const members = await loadThreadFolderMembers(folder);
+      const members = await loadThreadFolderMembers(withSubfolderThreads(threadFolders, folder));
       if (members === null) return;
       const now = new Date().toISOString();
       const snoozing = members.filter(
@@ -2975,7 +3026,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const handleThreadFolderWake = useStableCallback(async (folder: EnvironmentThreadFolder) => {
-    const members = await loadThreadFolderMembers(folder);
+    const members = await loadThreadFolderMembers(withSubfolderThreads(threadFolders, folder));
     if (members === null) return;
     for (const thread of members) {
       if (thread.snoozedUntil != null) {
@@ -2989,19 +3040,64 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const api = readLocalApi();
       if (!api) return;
       const canOperate = readEnvironmentScope(folder.environmentId, AuthOrchestrationOperateScope);
-      const members =
-        threadFolderBlocks.find((block) => block.key === scopedThreadFolderKey(folder))?.threads ??
-        [];
-      const settling = members.filter((thread) => thread.settledOverride !== "settled");
-      const unsettling = members.filter((thread) => thread.settledOverride === "settled");
+      const block = threadFolderBlocks.find(
+        (candidate) => candidate.key === scopedThreadFolderKey(folder),
+      );
+      const members = block?.threads ?? [];
+      // Snoozing and settling a parent covers its subfolders.
+      const groupMembers = block?.groupThreads ?? [];
+      const settling = groupMembers.filter((thread) => thread.settledOverride !== "settled");
+      const unsettling = groupMembers.filter((thread) => thread.settledOverride === "settled");
       const menuOpenedAt = new Date();
-      const snoozable = members.filter(
+      const snoozable = groupMembers.filter(
         (thread) =>
           thread.settledOverride !== "settled" &&
           !effectiveSnoozed(thread, { now: menuOpenedAt.toISOString() }) &&
           canSnooze(thread, { now: menuOpenedAt.toISOString() }),
       );
-      const waking = members.filter((thread) => thread.snoozedUntil != null);
+      const waking = groupMembers.filter((thread) => thread.snoozedUntil != null);
+      const isSubfolder = block?.parentKey != null;
+      const subfolders = threadFolders.filter(
+        (candidate) =>
+          candidate.environmentId === folder.environmentId &&
+          candidate.parentFolderId === folder.id,
+      );
+      // Other top-level folders it can go in; one with subfolders stays at the top level.
+      const nestTargets = threadFolderDestinations(threadFolders, { folder })
+        .filter((destination) => !destination.disabled && !destination.current)
+        .map((destination) => ({ id: `nest:${destination.folder.id}`, label: destination.path }));
+      const nestItems = isSubfolder
+        ? [
+            {
+              id: "nest",
+              label: gt("Move to another folder…"),
+              icon: "folder",
+              separatorBefore: true,
+              disabled: !canOperate || nestTargets.length === 0,
+              children: nestTargets,
+            },
+            { id: "unnest", label: gt("Move to top level"), disabled: !canOperate },
+          ]
+        : [
+            {
+              id: "new-subfolder",
+              label: gt("New subfolder"),
+              icon: "folder-plus",
+              separatorBefore: true,
+              disabled: !canOperate,
+            },
+            ...(subfolders.length === 0
+              ? [
+                  {
+                    id: "nest",
+                    label: gt("Put in another folder…"),
+                    icon: "folder",
+                    disabled: !canOperate || nestTargets.length === 0,
+                    children: nestTargets,
+                  },
+                ]
+              : []),
+          ];
       const snoozePresets =
         snoozable.length > 0
           ? resolveSnoozePresets(menuOpenedAt, timestampFormat, folder.environmentId)
@@ -3049,8 +3145,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               icon: "folder",
               disabled: !canOperate,
             },
+            ...nestItems,
             {
               id: "collect",
+              separatorBefore: true,
               label: gt("Collect new threads"),
               icon: "folder-tree",
               disabled: !canOperate,
@@ -3212,6 +3310,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (preset) handleThreadFolderSnooze(folder, preset);
         return;
       }
+      if (clicked.value.startsWith("nest:")) {
+        const parentId = clicked.value.slice("nest:".length);
+        const parent = threadFolders.find(
+          (candidate) =>
+            candidate.environmentId === folder.environmentId && candidate.id === parentId,
+        );
+        if (parent) nestThreadFolder(folder, parent);
+        return;
+      }
+      const subfoldersMoveUp = gt(
+        "{count, plural, one {{count} subfolder ({names}) moves to the top level; its threads stay in it.} other {{count} subfolders ({names}) move to the top level; their threads stay in them.}}",
+        { count: subfolders.length, names: subfolders.map((child) => child.name).join(", ") },
+      );
       const [, by, ...value] = clicked.value.split(":");
       if (clicked.value.startsWith("collect:")) {
         const update =
@@ -3248,12 +3359,54 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         case "move-down":
           moveThreadFolder(folder, clicked.value === "move-up" ? index - 1 : index + 2);
           return;
-        case "delete":
+        case "new-subfolder": {
+          const parentKey = scopedThreadFolderKey(folder);
+          // The new subfolder's name field shows only inside an open parent.
+          if (block?.folderCollapsed === true) toggleThreadFolder(parentKey);
+          const id = await createThreadFolder({
+            environmentId: folder.environmentId,
+            threadIds: [],
+            parentFolderId: folder.id,
+          });
+          if (id !== null) {
+            requestThreadFolderRename(
+              scopedThreadFolderKey({ environmentId: folder.environmentId, id }),
+            );
+          }
+          return;
+        }
+        case "unnest":
+          nestThreadFolder(folder, null);
+          return;
+        case "delete": {
+          // Say what happens to the subfolders before they move; threads and chats stay.
+          if (subfolders.length > 0) {
+            const confirmed = await settlePromise(() =>
+              api.dialogs.confirm(
+                [
+                  gt('Delete folder "{name}"?', { name: folder.name }),
+                  subfoldersMoveUp,
+                  ...(folder.threadIds.length > 0
+                    ? [
+                        gt(
+                          '{count, plural, one {{count} thread directly in "{name}" leaves the folder.} other {{count} threads directly in "{name}" leave the folder.}}',
+                          { count: folder.threadIds.length, name: folder.name },
+                        ),
+                      ]
+                    : []),
+                  gt("Threads and their chats are all kept."),
+                ].join("\n"),
+                { variant: "destructive" },
+              ),
+            );
+            if (confirmed._tag === "Failure" || !confirmed.value) return;
+          }
           void mutateThreadFolders(folder.environmentId, {
             type: "folder.delete",
             folderId: folder.id,
           });
           return;
+        }
         case "delete-threads": {
           const allMembers = await loadThreadFolderMembers(folder);
           if (allMembers === null) return;
@@ -3267,6 +3420,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     { count, name: folder.name },
                   ),
                   gt("This permanently clears conversation history for these threads."),
+                  ...(subfolders.length > 0 ? [subfoldersMoveUp] : []),
                 ].join("\n"),
                 { variant: "destructive" },
               ),
@@ -4676,23 +4830,63 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ];
                     for (const item of sidebarListItems) {
                       if (item.kind === "marker" && item.marker === "thread-folder") {
-                        const block = threadFolderBlocks.find(
+                        const blockIndex = threadFolderBlocks.findIndex(
                           (block) => block.key === item.folderKey,
-                        )!;
+                        );
+                        const block = threadFolderBlocks[blockIndex]!;
+                        const parent =
+                          block.parentKey === null
+                            ? null
+                            : threadFolderBlocks.find(
+                                (candidate) => candidate.key === block.parentKey,
+                              )!;
+                        // A subfolder shown below keeps the parent's card open.
+                        const cardContinues = threadFolderBlocks
+                          .slice(blockIndex + 1)
+                          .some(
+                            (candidate) =>
+                              candidate.parentKey === (block.parentKey ?? block.key) &&
+                              candidate.shown,
+                          );
+                        // Subfolders sit in their parent's card, so they take its color.
+                        const card = parent ?? block;
+                        const cardIcon = card.settled ? null : card.folder.icon;
+                        const nest =
+                          folderReorder?.nest?.key === block.key ? folderReorder.nest : null;
                         items.push(
                           <SidebarThreadFolderHeader
                             key={sidebarThreadFolderRowId(block.key)}
                             folder={block.folder}
                             folderKey={block.key}
+                            parentKey={block.parentKey}
+                            cardClassName={
+                              parent === null
+                                ? null
+                                : threadFolderMemberClassName(cardIcon, threadFolderStyle)
+                            }
+                            closesCard={
+                              !cardContinues &&
+                              (block.collapsed || (parent === null && block.threads.length === 0))
+                            }
                             style={threadFolderStyle}
                             placement={block.placement}
                             collapsed={block.collapsed}
-                            threads={block.threads}
+                            threads={block.groupThreads}
                             hiddenThreads={block.hiddenThreads}
                             liveThreads={block.liveThreads}
                             nextWakeAt={block.nextWakeAt}
                             timestampFormat={timestampFormat}
-                            isDropTarget={folderDropKey === block.key}
+                            isDropTarget={folderDropKey === block.key || nest?.valid === true}
+                            nestHint={
+                              nest === null
+                                ? null
+                                : {
+                                    valid: nest.valid,
+                                    text: nest.valid
+                                      ? gt("Drop to put in {name}", { name: block.folder.name })
+                                      : gt("Can't go here: two levels at most"),
+                                  }
+                            }
                             isDragging={folderReorder?.key === block.key}
                             reorderMark={
                               folderReorder === null
@@ -4702,7 +4896,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onDragStart={startFolderReorder}
                             settleAction={
                               !serverConfigs.has(block.folder.environmentId) ||
-                              block.threads.length === 0
+                              block.groupThreads.length === 0
                                 ? null
                                 : block.allSettled
                                   ? "unsettle"
@@ -4726,10 +4920,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onNewThread={startThreadInThreadFolder}
                           />,
                         );
-                        const memberTint = threadFolderMemberClassName(
-                          block.settled ? null : block.folder.icon,
-                          threadFolderStyle,
-                        );
+                        const memberTint =
+                          parent === null
+                            ? threadFolderMemberClassName(cardIcon, threadFolderStyle)
+                            : threadSubfolderMemberClassName(cardIcon, threadFolderStyle);
                         const parkedStart =
                           block.parked === null
                             ? -1
@@ -4744,6 +4938,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               folder={block.folder}
                               folderKey={block.key}
                               style={threadFolderStyle}
+                              tintClassName={parent === null ? undefined : memberTint}
                               label={threadFolderParkedLabel(
                                 block.parked,
                                 timestampFormat,
@@ -4751,7 +4946,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               )}
                               snoozed={block.parked.snoozedCount > 0}
                               expanded={block.parked.expanded}
-                              closesCard={parkedStart === -1}
+                              closesCard={parkedStart === -1 && !cardContinues}
                               onToggle={handleToggleThreadFolderParked}
                             />,
                           );
@@ -4764,19 +4959,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               parent: sidebarThreadFolderRowId(block.key),
                               tintClassName: memberTint,
                               isLast:
+                                !cardContinues &&
                                 (block.parked === null || parkedStart !== -1) &&
                                 index === block.rows.length - 1,
                             }),
                           );
                         }
                         if (parkedStart === -1) pushParked();
-                        if (!block.collapsed && block.threads.length === 0) {
+                        // A parent with subfolders needs no "drag threads here" line.
+                        if (
+                          !block.collapsed &&
+                          block.threads.length === 0 &&
+                          block.subfolderCount === 0
+                        ) {
                           items.push(
                             <SidebarThreadFolderEmptyRow
                               key={`empty:${block.key}`}
                               folder={block.folder}
                               folderKey={block.key}
                               style={threadFolderStyle}
+                              tintClassName={parent === null ? undefined : memberTint}
+                              closesCard={!cardContinues}
                             />,
                           );
                         }
