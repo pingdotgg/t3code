@@ -193,13 +193,18 @@ export function useUsage(
   const [derived, setDerived] = useState(() =>
     deriveSelection(environments, selectedEnvironmentIds, hiddenProviders),
   );
+  const effectiveHiddenProviders =
+    derived.hiddenProviders.size === hiddenProviders.size &&
+    [...derived.hiddenProviders].every((provider) => hiddenProviders.has(provider))
+      ? derived.hiddenProviders
+      : hiddenProviders;
   let current = derived;
   if (
     derived.environments !== environments ||
     derived.selectedEnvironmentIds !== selectedEnvironmentIds ||
-    derived.hiddenProviders !== hiddenProviders
+    derived.hiddenProviders !== effectiveHiddenProviders
   ) {
-    current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders);
+    current = deriveSelection(environments, selectedEnvironmentIds, effectiveHiddenProviders);
     setDerived(current);
   }
   const { selectedEnvironments, merged } = current;
@@ -239,18 +244,19 @@ export function useUsage(
     (lastAnswered?.merged !== merged ||
       lastAnswered.window !== input ||
       lastAnswered.selection !== selectedEnvironmentIds ||
-      lastAnswered.hidden !== hiddenProviders)
+      lastAnswered.hidden !== effectiveHiddenProviders)
   ) {
     setLastAnswered({
       window: input,
       merged,
       environments: selectedEnvironments,
       selection: selectedEnvironmentIds,
-      hidden: hiddenProviders,
+      hidden: effectiveHiddenProviders,
     });
   }
   const kept =
-    lastAnswered?.selection === selectedEnvironmentIds && lastAnswered.hidden === hiddenProviders
+    lastAnswered?.selection === selectedEnvironmentIds &&
+    lastAnswered.hidden === effectiveHiddenProviders
       ? lastAnswered
       : null;
   const fresh = { window: input, merged, environments: selectedEnvironments };

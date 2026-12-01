@@ -108,7 +108,7 @@ function setup() {
 }
 
 function ModelDialogOnUsage({ input }: { readonly input: UsageSummaryInput }) {
-  const { shown } = useUsage(input);
+  const { shown } = useUsage(input, null, new Set());
   const model = shown?.merged.models[0];
   if (shown === null || model === undefined) return null;
   return (
@@ -183,7 +183,7 @@ describe("UsageModelDialog", () => {
     }
   });
 
-  it("keeps the trend on the retained window until the next window answers", async () => {
+  it("keeps the trend on the retained window without a render loop", async () => {
     const { registry, month, week } = setup();
     registry.set(month, AsyncResult.success(summary("2026-11-01", 10)));
     const ui = (input: UsageSummaryInput) => (
