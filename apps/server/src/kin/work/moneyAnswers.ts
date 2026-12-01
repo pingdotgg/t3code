@@ -603,15 +603,16 @@ export const cashAnswer = (cash: CashPosition) => {
   };
 };
 
-const FIGURE_KEYS = 20;
+const FIGURE_ROWS = 20;
 /** What a figure is made of: its first entries' keys, each in a person's words, and how many more. */
 const entriesBehind = (entries: ReadonlyArray<KinFigureEntry>) => {
   const distinct = [...new Set(entries.map((one) => one.key))];
+  const rows = entries.slice(0, FIGURE_ROWS);
   return {
     _tag: "entries" as const,
-    keys: distinct.slice(0, FIGURE_KEYS),
-    more: Math.max(distinct.length - FIGURE_KEYS, 0),
-    rows: entries.slice(0, FIGURE_KEYS),
+    keys: distinct.slice(0, FIGURE_ROWS),
+    more: entries.length - rows.length,
+    rows,
   };
 };
 /** `2 Oct`: a day in the company's own words. */

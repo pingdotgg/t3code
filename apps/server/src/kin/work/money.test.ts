@@ -7895,6 +7895,37 @@ describe("money answers", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("counts every omitted payment row, even on the same invoice", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* defined(1, { template: "invoices" });
+      const records = yield* KinRecords.KinRecords;
+      const { row: invoice } = yield* records.create(orgId, system, {
+        list: "invoices",
+        title: "Invented instalments",
+        owner,
+        amount: inr(50),
+        originKey: "instalments",
+      });
+      for (let index = 0; index < 21; index += 1) {
+        yield* records.pay(orgId, system, invoice.key, {
+          amount: inr(1),
+          paidOn: "2026-11-06",
+          originKey: `instalment-${index}`,
+        });
+      }
+      yield* hdfc("2026-11-04", 100_000_00);
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      const [moved] = named(cash, "cash.moved_since");
+      assert.deepStrictEqual(moved?.values, [inr(21)]);
+      const behind = moved?.behind;
+      if (behind?._tag !== "entries") return assert.fail("expected the counted payments");
+      assert.deepStrictEqual(behind.keys, [invoice.key]);
+      assert.lengthOf(behind.rows ?? [], 20);
+      assert.strictEqual(behind.more, 1);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("partner totals are their own figures", () =>
     Effect.gen(function* () {
       yield* seed;
