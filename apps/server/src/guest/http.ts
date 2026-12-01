@@ -139,6 +139,10 @@ const UPLOAD_LIMITS = Multipart.limitsServices({
   fieldMimeTypes: [],
 });
 
+/** Browsers send a quote, CR and LF in a form file name as %22, %0D and %0A. */
+const fileNameFromForm = (name: string) =>
+  name.replace(/%(22|0D|0A)/gi, (escaped) => String.fromCharCode(parseInt(escaped.slice(1), 16)));
+
 /** A message as JSON (text only), or as multipart form data with `file` parts. */
 export const readSubmission = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -170,7 +174,7 @@ export const readSubmission = Effect.gen(function* () {
   const files = parts.file;
   const uploads: ReadonlyArray<GuestUpload> = Array.isArray(files)
     ? files.filter(Multipart.isPersistedFile).map(({ name, contentType, path }) => ({
-        name,
+        name: fileNameFromForm(name),
         contentType,
         path,
       }))
