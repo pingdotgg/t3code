@@ -1083,7 +1083,7 @@ function CheckoutGitActionsControl({
   );
   const projectId = owner?.projectId ?? null;
   const [inlineSuccess, setInlineSuccess] = useState<InlineGitActionSuccess | null>(null);
-  const [isForcePushDialogOpen, setIsForcePushDialogOpen] = useState(false);
+  const [forcePushAction, setForcePushAction] = useState<RunGitActionWithToastInput | null>(null);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
     useState<PendingDefaultBranchAction | null>(null);
   const pendingThreadBranchSyncRef = useRef<PendingThreadBranchSync | null>(null);
@@ -1657,7 +1657,7 @@ function CheckoutGitActionsControl({
       return;
     }
     if (refreshedQuickAction.kind === "open_push_dialog") {
-      setIsForcePushDialogOpen(true);
+      setForcePushAction({ action: "push" });
       return;
     }
     if (refreshedQuickAction.kind === "run_pull") {
@@ -1736,8 +1736,12 @@ function CheckoutGitActionsControl({
       return;
     }
     if (item.dialogAction === "push") {
-      if (requiresForcePushConfirmation(gitStatusForActions)) {
-        setIsForcePushDialogOpen(true);
+      if (item.featureBranch !== true && requiresForcePushConfirmation(gitStatusForActions)) {
+        setForcePushAction({
+          action: gitStatusForActions?.hasWorkingTreeChanges ? "commit_push" : "push",
+          featureBranch: false,
+          ...(instructions ? { instructions } : {}),
+        });
         return;
       }
       void runGitActionWithToast({
@@ -2494,7 +2498,12 @@ function CheckoutGitActionsControl({
         />
       ) : null}
 
-      <Dialog open={isForcePushDialogOpen} onOpenChange={setIsForcePushDialogOpen}>
+      <Dialog
+        open={forcePushAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setForcePushAction(null);
+        }}
+      >
         <DialogPopup className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Force push with lease?</DialogTitle>
@@ -2526,13 +2535,15 @@ function CheckoutGitActionsControl({
             <div className="flex gap-2 rounded-lg border border-warning/25 bg-warning/8 p-3 text-sm">
               <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
               <p>
-                This rewrites the upstream branch. The lease prevents the push if it changed since
-                this environment last fetched it.
+                {forcePushAction?.action === "commit_push"
+                  ? "This commits pending changes and rewrites the upstream branch."
+                  : "This rewrites the upstream branch."}{" "}
+                The lease prevents the push if it changed since this environment last fetched it.
               </p>
             </div>
           </DialogPanel>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setIsForcePushDialogOpen(false)}>
+            <Button variant="outline" size="sm" onClick={() => setForcePushAction(null)}>
               Cancel
             </Button>
             <Button
@@ -2540,15 +2551,18 @@ function CheckoutGitActionsControl({
               size="sm"
               disabled={!canWriteSourceControl || !canForcePushWithLease}
               onClick={() => {
-                setIsForcePushDialogOpen(false);
+                if (!forcePushAction) return;
+                setForcePushAction(null);
                 void runGitActionWithToast({
-                  action: "push",
+                  ...forcePushAction,
                   forceWithLease: true,
                   skipDefaultBranchPrompt: true,
                 });
               }}
             >
-              Force push with lease
+              {forcePushAction?.action === "commit_push"
+                ? "Commit & force push with lease"
+                : "Force push with lease"}
             </Button>
           </DialogFooter>
         </DialogPopup>

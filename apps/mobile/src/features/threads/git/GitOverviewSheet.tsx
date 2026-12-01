@@ -350,22 +350,26 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     }
     if (item.dialogAction === "push") {
       const status = gitStatus.data;
-      if (status && requiresForcePushConfirmation(status)) {
+      if (item.featureBranch !== true && status && requiresForcePushConfirmation(status)) {
         Dialog.alert(
           "Force push with lease?",
           `${status.refName} is ${status.aheadCount} ahead and ${status.behindCount} behind its upstream. This rewrites the upstream branch, but stops if it changed since this environment last fetched it.`,
           [
             { text: "Cancel", style: "cancel" },
             {
-              text: "Force Push with Lease",
+              text: status.hasWorkingTreeChanges
+                ? "Commit & Force Push with Lease"
+                : "Force Push with Lease",
               style: "destructive",
               onPress: () => {
                 if (!isInspector) {
                   navigation.goBack();
                 }
                 void gitActions.onRunSelectedThreadGitAction({
-                  action: "push",
+                  action: status.hasWorkingTreeChanges ? "commit_push" : "push",
                   forceWithLease: true,
+                  featureBranch: false,
+                  ...(instructions ? { instructions } : {}),
                 });
               },
             },

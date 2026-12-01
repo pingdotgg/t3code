@@ -170,7 +170,7 @@ describe("when: local changes are behind upstream", () => {
     } as const;
     assert.deepEqual(resolveQuickAction(behind, false), commit);
     assert.equal(
-      pushDisabledReason({ ...behind, aheadCount: 1 }),
+      pushDisabledReason({ ...behind, aheadCount: 0 }),
       "Branch is behind upstream. Pull/rebase before pushing.",
     );
     assert.deepEqual(
@@ -384,9 +384,9 @@ describe("when: ref has diverged from upstream", () => {
     assert.deepInclude(push, { disabled: false, dialogAction: "push" });
   });
 
-  it("requires force-push confirmation only for a clean divergent upstream", () => {
+  it("requires force-push confirmation for divergent upstreams even with pending changes", () => {
     assert.isTrue(requiresForcePushConfirmation(divergedStatus));
-    assert.isFalse(
+    assert.isTrue(
       requiresForcePushConfirmation(
         status({ aheadCount: 2, behindCount: 1, hasWorkingTreeChanges: true }),
       ),
@@ -394,12 +394,12 @@ describe("when: ref has diverged from upstream", () => {
     assert.isFalse(requiresForcePushConfirmation(status({ aheadCount: 0, behindCount: 1 })));
   });
 
-  it("keeps Push disabled while the divergent worktree is dirty", () => {
+  it("enables Commit & push while the divergent worktree is dirty", () => {
     const push = buildMenuItems(
       status({ aheadCount: 2, behindCount: 1, hasWorkingTreeChanges: true }),
       false,
     ).find((item) => item.id === "push");
-    assert.deepInclude(push, { disabled: true });
+    assert.deepInclude(push, { disabled: false, label: "Commit & push", action: "commit_push" });
   });
 });
 

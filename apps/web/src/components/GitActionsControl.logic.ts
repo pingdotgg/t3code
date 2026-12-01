@@ -228,7 +228,7 @@ export function buildMenuItems(
       : gitStatus.aheadCount > 0 || hasChanges || needsRestack) &&
     (needsFeatureBranch ||
       (isBehind
-        ? !hasChanges && gitStatus.hasUpstream
+        ? gitStatus.hasUpstream && (!hasChanges || gitStatus.aheadCount > 0)
         : gitStatus.hasUpstream || canPushWithoutUpstream));
   const canCreatePr =
     !isBusy &&
@@ -592,7 +592,6 @@ export function requiresForcePushConfirmation(gitStatus: VcsStatusResult | null)
     gitStatus !== null &&
     gitStatus.refName !== null &&
     gitStatus.hasUpstream &&
-    !gitStatus.hasWorkingTreeChanges &&
     gitStatus.aheadCount > 0 &&
     gitStatus.behindCount > 0
   );

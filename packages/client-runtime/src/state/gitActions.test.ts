@@ -237,11 +237,20 @@ describe("diverged git actions", () => {
     });
   });
 
-  it("enables the Push menu item for clean rewritten history", () => {
-    expect(buildMenuItems(divergedStatus, false).find((item) => item.id === "push")).toMatchObject({
-      disabled: false,
-      dialogAction: "push",
-    });
-    expect(requiresForcePushConfirmation(divergedStatus)).toBe(true);
-  });
+  it.each([false, true])(
+    "enables Push for rewritten history with pending changes: %s",
+    (hasWorkingTreeChanges) => {
+      const current = { ...divergedStatus, hasWorkingTreeChanges };
+      expect(buildMenuItems(current, false).find((item) => item.id === "push")).toMatchObject({
+        disabled: false,
+        dialogAction: "push",
+      });
+      expect(requiresForcePushConfirmation(current)).toBe(true);
+      const behindOnly = { ...current, aheadCount: 0 };
+      expect(buildMenuItems(behindOnly, false).find((item) => item.id === "push")?.disabled).toBe(
+        true,
+      );
+      expect(requiresForcePushConfirmation(behindOnly)).toBe(false);
+    },
+  );
 });

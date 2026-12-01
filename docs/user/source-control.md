@@ -124,6 +124,9 @@ Use **Push** to group pending changes into logical commits and push the branch.
 **Create MR/PR** commits pending changes, pushes, and creates the request from that updated state.
 With a clean worktree, both actions skip committing.
 
+After rebasing a published branch, use **Push** (or **Commit & push** with pending changes) and
+confirm **Force push with lease**. The push
+stops if the upstream changed since T3 Code last fetched it.
 
 ### Include project files in a PR or MR description
 
