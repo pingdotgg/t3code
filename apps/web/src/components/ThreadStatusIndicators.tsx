@@ -13,6 +13,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
+  type ProjectId,
   type ScopedThreadRef,
   type ThreadLinkedPullRequest,
   type ThreadPullRequestLink,
@@ -99,6 +100,7 @@ export function useLinkedThreadPullRequest(
   enabled = true,
   pullRequests?: ReadonlyArray<ThreadPullRequestLink>,
   branchPullRequest?: ThreadLinkedPullRequest | null,
+  projectId?: ProjectId,
 ): LinkedThreadPullRequestStatus | null {
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
   const current = supportsLinks ? resolveThreadCurrentPullRequestLink(pullRequests ?? []) : null;
@@ -113,11 +115,16 @@ export function useLinkedThreadPullRequest(
       ? null
       : linkedPullRequestDetailAtom({ environmentId, input: reference }),
   );
-  const detail = useSharedPullRequestSummary(environmentId, reference);
+  const detail = useSharedPullRequestSummary(
+    environmentId,
+    current !== null && projectId !== undefined
+      ? { projectId, host: current.host, repository: current.repository, number: current.number }
+      : reference,
+    { restoreDetail: current !== null },
+  );
 
-  if (current !== null) return currentStatus;
   return detail === null
-    ? null
+    ? currentStatus
     : {
         pr: pullRequestDetailToVcsStatus(detail),
         sourceControlProvider: {
@@ -133,7 +140,7 @@ export function useThreadDisplayedPullRequest(
   environmentId: EnvironmentId,
   thread: Pick<
     EnvironmentThreadShell,
-    "pullRequests" | "linkedPullRequest" | "branchPullRequest"
+    "projectId" | "pullRequests" | "linkedPullRequest" | "branchPullRequest"
   > | null,
   branchPr: ThreadPr = null,
   branchSourceControlProvider?: VcsStatusResult["sourceControlProvider"],
@@ -146,6 +153,7 @@ export function useThreadDisplayedPullRequest(
     true,
     thread?.pullRequests,
     thread?.branchPullRequest,
+    thread?.projectId,
   );
   const currentLink = supportsLinks
     ? resolveThreadCurrentPullRequestLink(thread?.pullRequests ?? [])
@@ -969,6 +977,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     leaseLiveStatus,
     thread.pullRequests,
     thread.branchPullRequest,
+    thread.projectId,
   );
   const gitStatus = useEnvironmentQuery(
     leaseLiveStatus &&
@@ -1145,6 +1154,7 @@ export function ThreadSearchPullRequestNumber({
     enabled && matched,
     thread.pullRequests,
     thread.branchPullRequest,
+    thread.projectId,
   );
   const m = useMessages();
   if (!matched) return null;

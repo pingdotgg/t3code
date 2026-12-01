@@ -1,4 +1,11 @@
-import type { ProjectId, ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import type {
+  PullRequestRef,
+  PullRequestSummary,
+  ScopedThreadRef,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -31,7 +38,7 @@ import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-r
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
-import { useSharedPullRequestSummary } from "~/state/pullRequests";
+import { sharedPullRequestSummaryAtom } from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
@@ -98,7 +105,8 @@ function ChecksGlyph({
 function LinkRowImpl({
   line,
   threadRef,
-  projectId,
+  reference,
+  summary,
   speedMode,
   onUnlink,
   onSetWatching,
@@ -107,7 +115,8 @@ function LinkRowImpl({
 }: {
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
-  projectId: ProjectId | null;
+  reference: PullRequestRef | null;
+  summary: PullRequestSummary | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
@@ -124,13 +133,6 @@ function LinkRowImpl({
     : undefined;
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
-  const reference =
-    projectId === null
-      ? null
-      : { projectId, host: link.host, repository: link.repository, number: link.number };
-  const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
-    restoreDetail: true,
-  });
   const status = summary ?? snapshot;
   const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
   const open = status === null || status.state === "open";
@@ -142,6 +144,7 @@ function LinkRowImpl({
     reference !== null && status !== null && status.state !== "merged"
       ? {
           ...reference,
+          host: link.host,
           environmentId: threadRef.environmentId,
           state: status.state,
           isDraft,
@@ -246,7 +249,7 @@ function LinkRowImpl({
             ) : null
           }
           status={
-            projectId === null ? (
+            reference === null ? (
               <PullRequestDiffStat
                 additions={snapshot?.additions ?? 0}
                 deletions={snapshot?.deletions ?? 0}
@@ -255,12 +258,7 @@ function LinkRowImpl({
             ) : (
               <PullRequestChangeBreakdownStat
                 environmentId={threadRef.environmentId}
-                reference={{
-                  projectId,
-                  host: link.host,
-                  repository: link.repository,
-                  number: link.number,
-                }}
+                reference={reference}
                 additions={snapshot?.additions ?? 0}
                 deletions={snapshot?.deletions ?? 0}
                 className="font-mono"
@@ -439,9 +437,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
   const links = visibleThreadPullRequests(thread?.pullRequests ?? []);
   const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
-  const openCount = links.filter(
-    (link) => link.snapshot === null || link.snapshot.state === "open",
-  ).length;
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
   const modifiers = useShortcutModifierState(true);
@@ -451,6 +446,35 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
+  const references = new Map(
+    links.map((link) => {
+      const projectId =
+        capabilities === undefined
+          ? null
+          : (findProjectOnChangeRequestHost(environmentProjects, link)?.id ??
+            thread?.projectId ??
+            null);
+      return [
+        link,
+        projectId === null
+          ? null
+          : { projectId, host: link.host, repository: link.repository, number: link.number },
+      ] as const;
+    }),
+  );
+  const summaryAtom = Atom.make(
+    (get) =>
+      new Map(
+        [...references].map(([link, reference]) => [
+          link,
+          get(sharedPullRequestSummaryAtom(threadRef.environmentId, reference, true)),
+        ]),
+      ),
+  );
+  const summaries = useAtomValue(summaryAtom);
+  const openCount = links.filter(
+    (link) => ((summaries.get(link) ?? link.snapshot)?.state ?? "open") === "open",
+  ).length;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const opensInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const prefetch = usePullRequestIntentPrefetch((target) =>
@@ -512,8 +536,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   // Legend rows update only for data/extraData changes; include all external inputs.
   const rowInputs = {
     speedMode,
-    environmentProjects,
-    capabilities,
+    references,
+    summaries,
     supportsWatch,
     thread,
     opensInApp,
@@ -576,13 +600,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
             <LinkRow
               line={line}
               threadRef={threadRef}
-              projectId={
-                capabilities !== undefined
-                  ? (findProjectOnChangeRequestHost(environmentProjects, line.link)?.id ??
-                    thread?.projectId ??
-                    null)
-                  : null
-              }
+              reference={references.get(line.link) ?? null}
+              summary={summaries.get(line.link) ?? null}
               speedMode={speedMode}
               onUnlink={handleUnlink}
               onSetWatching={supportsWatch ? handleSetWatching : null}

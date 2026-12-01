@@ -1,3 +1,4 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -50,6 +51,7 @@ import {
 import { pullRequestChecksState } from "../components/pullRequest/pullRequestPresentation";
 import { useGuideRunStore } from "../components/pullRequest/guide/guideRunStore";
 import { formatEnvironmentQueryError } from "./query";
+import { environmentProjects } from "./projects";
 import { environmentThreadShells } from "./threads";
 
 export interface ObservedPullRequestSummary {
@@ -115,6 +117,22 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
   };
 }
 
+function checkoutObservationReference(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+): PullRequestRef {
+  if (reference.host !== undefined) return reference;
+  const project = get(
+    environmentProjects.projectAtom(scopeProjectRef(environmentId, reference.projectId)),
+  );
+  const identity = project?.repositoryIdentity;
+  const host = identity?.provider
+    ? sourceControlClients.changeRequestHost(identity, identity.provider)
+    : null;
+  return host === null ? reference : { ...reference, host };
+}
+
 function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
   return JSON.stringify([
     environmentId,
@@ -123,6 +141,17 @@ function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequ
       ? [reference.repository.toLowerCase(), reference.number]
       : threadPullRequestKeyOf({ ...reference, host: reference.host }),
   ]);
+}
+
+function checkoutObservationKey(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+): string {
+  return pullRequestSummaryKey(
+    environmentId,
+    checkoutObservationReference((atom) => registry.get(atom), environmentId, reference),
+  );
 }
 
 export function newestPullRequestObservation(
@@ -439,10 +468,15 @@ export function subscribePullRequestFilesViewedAnswers(
 export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
   acceptedEdit: ({ environmentId, input }, edit, registry) =>
     Effect.map(Clock.currentTimeMillis, (observedAt) => {
-      const saved = registry.get(
-        savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, input)),
+      const reference = checkoutObservationReference(
+        (atom) => registry.get(atom),
+        environmentId,
+        input,
       );
-      recordObservation(registry, pullRequestSummaryKey(environmentId, input), (current) => {
+      const saved = registry.get(
+        savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, reference)),
+      );
+      recordObservation(registry, pullRequestSummaryKey(environmentId, reference), (current) => {
         const summary = applyPullRequestSummaryEdits(
           input,
           newestPullRequestSummary(saved, observedPullRequestSummary(current)),
@@ -476,7 +510,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       }
       observePullRequestSummary(
         registry,
-        pullRequestSummaryKey(environmentId, input),
+        checkoutObservationKey(registry, environmentId, input),
         { ...detail, checksState: pullRequestChecksState(detail.checks) },
         at,
       );
@@ -484,12 +518,15 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
   checks: ({ environmentId, input }, checks, registry) =>
     Effect.map(Clock.currentTimeMillis, (observedAt) => {
       if (checks === null) return;
-      recordObservation(registry, pullRequestSummaryKey(environmentId, input), (current) =>
-        observePullRequestChecks(current, {
-          checksState: pullRequestChecksState(checks.checks),
-          readAt: checks.observedAt,
-          observedAt,
-        }),
+      recordObservation(
+        registry,
+        checkoutObservationKey(registry, environmentId, input),
+        (current) =>
+          observePullRequestChecks(current, {
+            checksState: pullRequestChecksState(checks.checks),
+            readAt: checks.observedAt,
+            observedAt,
+          }),
       );
     }),
   // Covers runs started elsewhere (another client, an agent) as well as this client's own.
@@ -515,7 +552,7 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
     Effect.map(Clock.currentTimeMillis, (observedAt) =>
       observePullRequestSummary(
         registry,
-        pullRequestSummaryKey(environmentId, input),
+        checkoutObservationKey(registry, environmentId, input),
         summary,
         observedAt,
       ),
@@ -576,8 +613,9 @@ export function observedPullRequestTitle(
   reference: PullRequestRef,
 ): string | null {
   return (
-    registry.get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, reference)))
-      .metadata?.summary.title ?? null
+    registry.get(
+      pullRequestObservationsAtom(checkoutObservationKey(registry, environmentId, reference)),
+    ).metadata?.summary.title ?? null
   );
 }
 
@@ -589,44 +627,61 @@ const restoredPullRequestDetailAtom = Atom.family((key: string) =>
   }),
 );
 
-/** The newest of every list, detail, checks and linked-summary answer and the thread's saved link. */
+const emptyPullRequestSummaryAtom = Atom.make(null);
+
+const sharedPullRequestSummaries = Atom.family((key: string) => {
+  const [environmentId, reference, restoreDetail] = JSON.parse(key) as [
+    EnvironmentId,
+    PullRequestRef,
+    boolean,
+  ];
+  return Atom.make((get) => {
+    const observationReference = checkoutObservationReference(get, environmentId, reference);
+    const observed = observedPullRequestSummary(
+      get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference))),
+    );
+    const saved = get(
+      savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
+    );
+    // The detail panel restores using the RPC reference, including its checkout-based cache key.
+    const cached = restoreDetail
+      ? get(restoredPullRequestDetailAtom(JSON.stringify([environmentId, reference])))
+      : null;
+    const remembered = newestPullRequestSummary(saved, cached);
+    const summary = newestPullRequestSummary(remembered, observed);
+    const withDraft =
+      summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
+        ? { ...summary, isDraft: remembered.isDraft }
+        : summary;
+    return applyPullRequestSummaryEdits(
+      reference,
+      withDraft,
+      get(pullRequestPendingEditsFor(environmentId, reference)),
+    );
+  }).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));
+});
+
+/** Reconciles list, detail, checks and linked-summary answers with the thread's saved link. */
+export function sharedPullRequestSummaryAtom(
+  environmentId: EnvironmentId | null,
+  reference: PullRequestRef | null,
+  restoreDetail = false,
+): Atom.Atom<PullRequestSummary | null> {
+  if (environmentId === null || reference === null) return emptyPullRequestSummaryAtom;
+  const { projectId, host, repository, number } = reference;
+  return sharedPullRequestSummaries(
+    JSON.stringify([environmentId, { projectId, host, repository, number }, restoreDetail]),
+  );
+}
+
 export function useSharedPullRequestSummary(
   environmentId: EnvironmentId | null,
   reference: PullRequestRef | null,
-  options: { readonly restoreDetail?: boolean; readonly storedHost?: string | undefined } = {},
+  options: { readonly restoreDetail?: boolean } = {},
 ): PullRequestSummary | null {
-  const key =
-    environmentId === null || reference === null
-      ? "none"
-      : pullRequestSummaryKey(environmentId, reference);
-  // Selected, so a reread that changes no field leaves its readers alone.
-  const observed = useAtomValue(pullRequestObservationsAtom(key), observedPullRequestSummary);
-  const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  const storedReference =
-    reference !== null && reference.host === undefined && options.storedHost !== undefined
-      ? { ...reference, host: options.storedHost }
-      : reference;
-  const saved = useAtomValue(
-    savedPullRequestSummaryAtom(
-      environmentId === null || storedReference === null
-        ? ""
-        : savedPullRequestKey(environmentId, storedReference),
-    ),
+  return useAtomValue(
+    sharedPullRequestSummaryAtom(environmentId, reference, options.restoreDetail),
   );
-  const cached = useAtomValue(
-    restoredPullRequestDetailAtom(
-      options.restoreDetail && environmentId !== null && storedReference !== null
-        ? JSON.stringify([environmentId, storedReference])
-        : "",
-    ),
-  );
-  const remembered = newestPullRequestSummary(saved, cached);
-  const summary = newestPullRequestSummary(remembered, observed);
-  const withDraft =
-    summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
-      ? { ...summary, isDraft: remembered.isDraft }
-      : summary;
-  return applyPullRequestSummaryEdits(reference, withDraft, edits);
 }
 export const pullRequestStackAtom = createPullRequestStackAtomFamily(
   connectionAtomRuntime,

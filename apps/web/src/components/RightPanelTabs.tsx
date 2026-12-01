@@ -906,7 +906,7 @@ function PullRequestSurfaceIcon({
   const summary = useSharedPullRequestSummary(
     resolvedEnvironmentId,
     capabilities === undefined ? null : reference,
-    { restoreDetail: true, storedHost },
+    { restoreDetail: true },
   );
   const status = summary ?? seed ?? null;
   if (status === null) {

@@ -1,9 +1,11 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
 import {
   EnvironmentId,
   ProjectId,
+  type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestListInput,
   PullRequestUnavailableError,
@@ -17,8 +19,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
-const listObservation = vi.hoisted(() => ({
-  onAnswer: undefined as PullRequestAnswerHandlers["list"],
+const observations = vi.hoisted(() => ({
+  handlers: undefined as PullRequestAnswerHandlers | undefined,
 }));
 const registry = await vi.hoisted(async () =>
   (await import("effect/reactivity")).AtomRegistry.make(),
@@ -40,7 +42,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
     createPullRequestEnvironmentAtoms: (
       ...args: Parameters<typeof actual.createPullRequestEnvironmentAtoms>
     ) => {
-      listObservation.onAnswer = args[1]?.list;
+      observations.handlers = args[1];
       return {
         ...actual.createPullRequestEnvironmentAtoms(...args),
         list: ({ environmentId }: { readonly environmentId: string }) =>
@@ -50,6 +52,11 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
   };
 });
 
+import {
+  readPullRequestDetailSnapshot,
+  writePullRequestDetailSnapshot,
+} from "../components/pullRequest/pullRequestDetail.logic";
+import { environmentProjects } from "./projects";
 import {
   newestPullRequestObservation,
   observedPullRequestSummary,
@@ -353,6 +360,119 @@ describe("pull request list answers across a reload", () => {
   const remote = EnvironmentId.make("env-remote");
   const input: PullRequestListInput = { state: "open", involvement: "all", limit: 99 };
 
+  const gitlabEnvironment = EnvironmentId.make("gitlab-checkout");
+  const openMergeRequest = {
+    ...listEntry(7),
+    provider: SourceControlProviderKind.make("gitlab"),
+    host: "gitlab.com",
+    url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/7",
+    workspaceRoot: "/repo",
+    body: "",
+    changedFiles: 1,
+    closedAt: null,
+    mergedAt: null,
+    reviewers: [],
+    checks: [],
+    mergeCapabilities: { merge: true, squash: true, rebase: false },
+    capabilities: {
+      diff: true,
+      comment: false,
+      search: true,
+      actions: [],
+      mergeMethods: [],
+      review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+      reviewers: { request: false, listCandidates: false },
+    },
+    viewerPermissions: {
+      actions: [],
+      comment: false,
+      resolve: false,
+      verdicts: [],
+      requestReviewers: false,
+    },
+  } satisfies PullRequestDetail & PullRequestListEntry;
+  const checkout = {
+    projectId: openMergeRequest.projectId,
+    repository: openMergeRequest.repository,
+    number: openMergeRequest.number,
+  };
+  const hosted = { ...checkout, host: openMergeRequest.host };
+  const mergedAt = "2026-07-03T00:00:00Z";
+  const mergedMergeRequest = {
+    ...openMergeRequest,
+    state: "merged",
+    updatedAt: mergedAt,
+    closedAt: mergedAt,
+    mergedAt,
+  } satisfies PullRequestDetail;
+  const project: EnvironmentProject = {
+    id: checkout.projectId,
+    environmentId: gitlabEnvironment,
+    title: "t3code",
+    workspaceRoot: "/repo",
+    repositoryIdentity: {
+      canonicalKey: "gitlab.com/pingdotgg/t3code",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://gitlab.com/pingdotgg/t3code.git",
+      },
+      provider: openMergeRequest.provider,
+    },
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: openMergeRequest.createdAt,
+    updatedAt: openMergeRequest.updatedAt,
+  };
+
+  it("restores the checkout detail on reload when the hosted snapshot still says open", () => {
+    const environmentId = EnvironmentId.make("gitlab-reloaded");
+    const storage = makeStorage();
+    writePullRequestDetailSnapshot(storage, environmentId, hosted, openMergeRequest);
+    writePullRequestDetailSnapshot(storage, environmentId, checkout, mergedMergeRequest);
+    const projectLookup = vi
+      .spyOn(environmentProjects, "projectAtom")
+      .mockReturnValue(Atom.make(project));
+    vi.stubGlobal("window", { localStorage: storage });
+    try {
+      expect(readPullRequestDetailSnapshot(storage, environmentId, hosted)?.state).toBe("open");
+      expect(
+        useSharedPullRequestSummary(environmentId, checkout, { restoreDetail: true })?.state,
+      ).toBe("merged");
+    } finally {
+      vi.unstubAllGlobals();
+      projectLookup.mockRestore();
+    }
+  });
+
+  effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
+    Effect.gen(function* () {
+      const projectLookup = vi
+        .spyOn(environmentProjects, "projectAtom")
+        .mockReturnValue(Atom.make(project));
+      try {
+        const detail = observations.handlers!.detail!;
+        yield* detail(
+          { environmentId: gitlabEnvironment, input: checkout },
+          openMergeRequest,
+          registry,
+        );
+        expect(useSharedPullRequestSummary(gitlabEnvironment, hosted)?.state).toBe("open");
+        yield* detail(
+          { environmentId: gitlabEnvironment, input: hosted },
+          mergedMergeRequest,
+          registry,
+        );
+        expect(useSharedPullRequestSummary(gitlabEnvironment, checkout)?.state).toBe("merged");
+        expect(
+          useSharedPullRequestSummary(gitlabEnvironment, { ...hosted, host: "gitlab.example.com" }),
+        ).toBeNull();
+      } finally {
+        projectLookup.mockRestore();
+      }
+    }),
+  );
+
   effectIt.effect(
     "shares observed status across host aliases and keeps distinct hosts separate",
     () =>
@@ -366,7 +486,7 @@ describe("pull request list answers across a reload", () => {
           url: "https://bitbucket.org/pingdotgg/t3code/pull-requests/7",
           state: "open",
         } satisfies PullRequestListEntry;
-        yield* listObservation.onAnswer!(
+        yield* observations.handlers!.list!(
           { environmentId, input: { state: "all", involvement: "all" } },
           {
             viewers: {},
